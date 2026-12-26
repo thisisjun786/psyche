@@ -22,6 +22,14 @@ mod tests;
 // Independent of the seat's try limit: an unavailable model refunds its try.
 const DRAIN_FAILURES: u32 = 3;
 
+const MODEL_REFUSED: &str = "model refused the request";
+
+fn pending(worker: &str, reason: &str, attempts: u32) {
+    eprintln!(
+        "psyche: {worker} could not finish its step ({reason}, attempts: {attempts}). Leaving work pending."
+    );
+}
+
 // The driver's cancellation flag alone cannot wake a sleeping job.
 #[derive(Clone, Default)]
 pub(crate) struct Stop {
@@ -96,6 +104,7 @@ impl Background {
                 max_tries: 3,
             };
             let mut held: Option<(At, Instant)> = None;
+            let mut refused = false;
             loop {
                 let mut failures = 0_u32;
                 while !cancel.token.is_cancelled() {
@@ -116,6 +125,7 @@ impl Background {
                         );
                     }
                     let previous = held.take();
+                    let was_refused = std::mem::take(&mut refused);
                     let exhausted = failures >= DRAIN_FAILURES - 1;
                     let (reason, stop_on_close) = match result.outcome {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
@@ -126,6 +136,10 @@ impl Background {
                         }
                         Outcome::Quiet | Outcome::Yielded => break,
                         Outcome::Held(until) => {
+                            // The first hold after refusal supplies its expiry.
+                            // A different expiry belongs to a new lease.
+                            refused =
+                                was_refused && previous.is_none_or(|(prior, _)| prior == until);
                             let mut deadline = started + Duration::from_millis(until.0 - now.0);
                             if let Some((prior, end)) = previous
                                 && prior == until
@@ -139,11 +153,21 @@ impl Background {
                                 );
                             }
                             held = Some((until, deadline));
-                            // Closing the sender drains work under --wait-engines.
-                            // Only an actual new wake interrupts the timer.
+                            // Drain ordinary leases even after the sender closes.
+                            // A refused request stays pending instead.
                             tokio::select! {
                                 _ = cancel.cancelled() => return,
-                                Ok(()) = wakes.changed() => {},
+                                wake = async {
+                                    let wake = wakes.changed().await;
+                                    if wake.is_err() && !refused {
+                                        std::future::pending().await
+                                    } else {
+                                        wake
+                                    }
+                                } => if wake.is_err() {
+                                    pending(worker.name(), MODEL_REFUSED, failures);
+                                    return;
+                                },
                                 _ = sleep_until(deadline) => {},
                             }
                             continue;
@@ -165,7 +189,10 @@ impl Background {
                         // The seat counts unreadable answers through to give-up.
                         Outcome::Unreadable => ("unreadable answer", false),
                         // Leave a refused request pending rather than holding up exit.
-                        Outcome::ModelRefused(_) => ("model refused the request", true),
+                        Outcome::ModelRefused(_) => {
+                            refused = true;
+                            (MODEL_REFUSED, true)
+                        }
                         Outcome::ModelFailed(_) => ("model unavailable", exhausted),
                         Outcome::Worker(_) => ("worker could not select work", exhausted),
                         Outcome::Unsure(_) => ("uncertain step state", exhausted),
@@ -193,10 +220,7 @@ impl Background {
                         _ = cancel.cancelled() => return,
                         _ = async { while wakes.changed().await.is_ok() {} },
                             if report_wait && stop_on_close => {
-                            eprintln!(
-                                "psyche: {} could not finish its step ({reason}, attempts: {failures}). Leaving work pending.",
-                                worker.name()
-                            );
+                            pending(worker.name(), reason, failures);
                             return;
                         }
                         _ = sleep_until(Instant::now() + delay) => {}

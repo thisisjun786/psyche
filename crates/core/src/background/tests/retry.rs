@@ -4,6 +4,8 @@ use psyche_runtime::drive::DriverSeat;
 use psyche_types::Block;
 use psyche_world::{Activity, Day, Participant, Schedule, World};
 
+mod refusal;
+
 fn away(_: u64) -> Result<Piece, ModelError> {
     Err(ModelError::Fatal("gateway away".into()))
 }
@@ -44,7 +46,7 @@ impl Journal {
         }
     }
 
-    async fn start(&self, slots: u64, wait: bool) -> Background {
+    fn world(&self, slots: u64) -> World {
         let day = Activity::Journal(Day {
             name: "day".into(),
             agent: Participant {
@@ -59,11 +61,15 @@ impl Journal {
             observations: vec![],
             basis: vec![],
         });
-        let world = World::new(
+        World::new(
             Schedule::new(self.owner.clone(), vec![day]).unwrap(),
             self.seat.clone(),
             "script".into(),
-        );
+        )
+    }
+
+    async fn start(&self, slots: u64, wait: bool) -> Background {
+        let world = self.world(slots);
         let mut bg = Background::new(wait);
         bg.start_with(
             &Handle::current(),

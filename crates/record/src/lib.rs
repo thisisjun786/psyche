@@ -274,8 +274,13 @@ impl<S: Store> Session<S> {
         }
     }
 
+    /// Preview a note's stored text for comparison without appending it.
+    pub fn stored_text(&self, text: &str) -> String {
+        text::stored(text, &self.hidden, None)
+    }
+
     pub async fn note(&mut self, line: &str) -> Result<(), StoreError> {
-        let masked = text::stored(line, &self.hidden, None);
+        let masked = self.stored_text(line);
         self.append(json!({"session": identity(self.key()), "run": self.run.0, "note": masked}))
             .await
     }

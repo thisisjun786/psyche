@@ -34,6 +34,7 @@ fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
                 unanswered: None,
                 ended: None,
                 trail: vec![],
+                changed: 0,
             },
         );
         l.stays.insert(

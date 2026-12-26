@@ -263,6 +263,7 @@ fn shared_changes_reach_only_the_other_partners() {
             unanswered: None,
             ended: None,
             trail: vec![],
+            changed: 0,
         },
     );
     teach(

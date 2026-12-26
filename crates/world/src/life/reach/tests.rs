@@ -121,6 +121,38 @@ fn only_new_changes_follow_a_dated_cause_and_its_receipt() {
 }
 
 #[test]
+fn a_change_of_heart_is_told_once_with_what_came_before_it() {
+    let s = setting();
+    let days = [
+        trip(0, "Kite lost the book.", Outcome::Went),
+        trip(1, "Kite brought it back.", Outcome::Went),
+    ];
+    let mut life = fold(&s, &days);
+    let hurt = Bond {
+        way: Way::Cooler,
+        note: "I waited all day.".into(),
+        ..shift(3, 1)
+    };
+    let again = Bond {
+        note: "Kite said it first.".into(),
+        ..shift(4, 2)
+    };
+    life.bonds.extend([hurt, shift(4, 2), again]);
+    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+    assert_eq!(note.text.lines().count(), 2, "one item about one friend");
+    assert!(note.text.contains("closer to kite: Kite said it first."));
+    assert!(
+        note.text
+            .contains("Before that, more distant from: I waited all day.")
+    );
+    assert_eq!(note.text.matches("Kite brought it back.").count(), 1);
+    assert_eq!(numbers(&note), [2, 3, 4].into());
+    assert_eq!(tell(&s, &life, "reed", &numbers(&note)), None);
+    // Once the turn is told, what came before it is no news either.
+    assert_eq!(tell(&s, &life, "reed", &[4].into()), None);
+}
+
+#[test]
 fn a_change_with_two_causes_is_told_only_once() {
     let s = setting();
     let days = [
@@ -197,7 +229,7 @@ fn completed_dropped_and_lapsed_plans_are_private_to_participants() {
     );
     let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
     assert!(note.text.contains("Completed: Chart."));
-    assert!(note.text.contains("Dropped: Atlas."));
+    assert!(note.text.contains("2026-03-03 — Dropped: Atlas. No ink."));
     assert_eq!(tell(&s, &life, "kite", &BTreeSet::new()), None);
     let missed = trip(0, "Charted tides.", Outcome::Closed);
     let lapsed = fold(&s, &[missed, wake(vec![])]);
@@ -236,7 +268,15 @@ fn three_recent_items_put_a_bond_before_a_same_day_miss() {
             trip(2, "Gauge.", Outcome::Closed),
         ],
     );
-    life.bonds.extend([shift(3, 1), shift(4, 1), shift(5, 1)]);
+    let to = |who: &str, bond| Bond {
+        toward: who.into(),
+        ..bond
+    };
+    life.bonds.extend([
+        to("fern", shift(3, 1)),
+        to("moss", shift(4, 1)),
+        shift(5, 1),
+    ]);
     life.bonds[2].at = at(2, 0, 1);
     let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
     assert_eq!(numbers(&note), [1, 3, 4, 5].into());

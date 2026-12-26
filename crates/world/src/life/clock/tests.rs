@@ -613,6 +613,7 @@ fn moving_then_dropping_changes_the_other_schedule() {
             unanswered: None,
             ended: None,
             trail: vec![sim.life.seq],
+            changed: 0,
         },
     );
     let moved = at(0, 17, 0);

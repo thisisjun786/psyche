@@ -1,2 +1,99 @@
 // SPDX-License-Identifier: MIT
 //! Reads the committed records into a `Life` and keeps it current.
+use super::{body, ledger::*};
+use contracts::{commit::Commit, outlets::SourceRef, run::WorkerError};
+use std::sync::Arc;
+
+const PAGE: usize = 128;
+
+pub(super) struct Book {
+    setting: Arc<Setting>,
+    life: Life,
+    seen: Seq,
+    sources: Vec<SourceRef>,
+}
+
+impl Book {
+    pub(super) fn new(setting: Arc<Setting>) -> Self {
+        Self {
+            life: Life::start(&setting),
+            setting,
+            seen: 0,
+            sources: Vec::new(),
+        }
+    }
+
+    pub(super) async fn read(&mut self, seat: &dyn Commit) -> Result<(Life, Seq), WorkerError> {
+        loop {
+            self.advance(seat).await?;
+            // Check after paging so a withdrawal during the read also counts.
+            if self.sources.is_empty()
+                || seat
+                    .fallen(&self.sources)
+                    .await
+                    .map_err(|e| WorkerError(e.0))?
+                    .is_empty()
+            {
+                return Ok((self.life.clone(), self.seen));
+            }
+            *self = Self::new(self.setting.clone());
+        }
+    }
+
+    async fn advance(&mut self, seat: &dyn Commit) -> Result<(), WorkerError> {
+        let owner = &self.setting.owner;
+        let mut through = self.seen;
+        loop {
+            let page = seat
+                .done("world", owner, through, PAGE)
+                .await
+                .map_err(|e| WorkerError(e.0))?;
+            if page.is_empty() {
+                break;
+            }
+            for (seq, _) in page {
+                if seq <= through {
+                    return Err(WorkerError("unordered world progress".into()));
+                }
+                through = seq;
+            }
+        }
+
+        while self.seen < through {
+            let page = seat
+                .read("world", owner, self.seen, PAGE)
+                .await
+                .map_err(|e| WorkerError(e.0))?;
+            if page.is_empty() {
+                break;
+            }
+            let mut after = self.seen;
+            for record in &page {
+                if record.seq <= after {
+                    return Err(WorkerError("unordered world records".into()));
+                }
+                after = record.seq;
+            }
+            // A concurrent commit belongs to the next read.
+            for record in page.into_iter().take_while(|r| r.seq <= through) {
+                self.life.apply(&self.setting, &record)?;
+                if let Some(Body::In(words)) = body(&record)? {
+                    self.sources.push(SourceRef {
+                        id: words.source,
+                        revision: words.revision,
+                    });
+                }
+                // No await between applying a record and advancing its cursor.
+                self.seen = record.seq;
+            }
+            if after >= through {
+                break;
+            }
+        }
+        self.seen = through;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

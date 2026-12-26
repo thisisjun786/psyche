@@ -35,6 +35,20 @@ The original placeholder stays unchanged.
 Opening rebuilds the validator once. Each subsequent append validates only
 the new entries. Requesting a snapshot with `items()` copies the journal.
 
+Use `record_batch` or `record_batch_at` for an opening with notes, placement
+with notes or withdrawal with replacement. All entries share a timestamp and
+one physical line. Resolve required hooks before creating a file. Optional
+failures become `PlugFailed` entries with a masked, single-line reason.
+`rebuild_progress(target)` selects a checkpoint whose inputs have survived
+withdrawal. Both positions are inclusive. Checkpoints are private to recovery.
+`proposed(run, id)` returns the sequence of the answer that first proposed
+the act, across revisions. Use `QuestionWhy::Unknown` for uncertain outcomes.
+
+`Running::stop` returns `Stopped { gone, text }`. Use `into_result()` for
+the same `ActResult::Stopped` that `finish` can return on a limit. Pass
+`result.into_entry(call_id)` to `record` for a full masked result. A survivor
+has `How::Unknown` until the host can establish its fate.
+
 Pass the full tool output to `record`. It masks the whole string before
 clamping the requested byte range inward to UTF-8 boundaries. Use
 `0..usize::MAX` for the whole string. Paging uses the full masked text.

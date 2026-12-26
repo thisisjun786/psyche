@@ -10,6 +10,12 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct QuestionId(pub u64);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuestionWhy {
+    Permission,
+    Unknown,
+}
+
 pub const PENDING_RESULT: &str = "Not finished. The result comes later as a message.";
 
 /// The first logical entry. On resume the journal supplies every setting.
@@ -71,6 +77,7 @@ pub enum Entry {
         view: core::ops::Range<usize>,
     },
     Question {
+        why: QuestionWhy,
         id: QuestionId,
         call_id: String,
         call: Call,
@@ -81,7 +88,19 @@ pub enum Entry {
     },
     Shortened(Shortened),
     Withdrawn {
-        source: String,
+        source: crate::SourceRef,
+    },
+    /// Private checkpoint. Both journal positions are inclusive.
+    RebuildProgress {
+        target: u64,
+        upto: u64,
+        summary: String,
+        from: Vec<crate::SourceRef>,
+    },
+    PlugFailed {
+        plug: String,
+        outlet: String,
+        why: String,
     },
     ModelChanged {
         model: String,
@@ -109,4 +128,23 @@ pub enum How {
     Blocked,
     Cut,
     Unknown,
+}
+
+impl crate::ActResult {
+    /// Record the complete output. The journal masks it before applying bounds.
+    pub fn into_entry(self, id: String) -> Entry {
+        let (how, text) = match self {
+            Self::Completed(text) => (How::Done, text),
+            Self::Failed(text) => (How::Failed, text),
+            Self::Interrupted => (How::Cut, String::new()),
+            Self::Unknown => (How::Unknown, String::new()),
+            Self::Stopped { gone, text } => (if gone { How::Cut } else { How::Unknown }, text),
+        };
+        Entry::ToolResult {
+            id,
+            text,
+            how,
+            view: 0..usize::MAX,
+        }
+    }
 }

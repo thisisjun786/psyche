@@ -278,6 +278,34 @@ fn visible_text(item: &Json) -> Vec<Block> {
 /// The caller supplies the frozen account affinity and clears provider call
 /// item IDs when migrating history to another model.
 pub fn wire(request: &Request, format: Format, affinity: &str) -> Result<Wire, ModelError> {
+    wire_after(request, format, affinity, None)
+}
+
+/// Select the last distinct request in this run. Failed attempts at the
+/// current request must never become their own previous breakpoint.
+pub fn previous(items: &[Item], run: RunId, request: u64) -> Option<&Receipt> {
+    for item in items.iter().rev() {
+        if let Entry::Used(receipt) = &item.event {
+            if item.run == run && receipt.request == request {
+                if receipt.reset.is_some() {
+                    return None;
+                }
+                continue;
+            }
+            return Some(receipt);
+        }
+    }
+    None
+}
+
+/// Preserve the previous automatic tail beyond the provider's 20-position
+/// window. Pass no previous receipt on reset. Verify both boundary and bytes.
+pub fn wire_after(
+    request: &Request,
+    format: Format,
+    affinity: &str,
+    prior: Option<&Receipt>,
+) -> Result<Wire, ModelError> {
     let tools = sorted_tools(request);
     let mut marks = Vec::new();
     let mut out = format!(r#"{{"model":{},"stream":true"#, quote(&request.model));
@@ -286,12 +314,31 @@ pub fn wire(request: &Request, format: Format, affinity: &str) -> Result<Wire, M
         Format::Responses => responses_header(&mut out, request, &tools)?,
     }
     let mut ends = Vec::with_capacity(request.messages.len());
+    let mut last = None;
+    let mut anchor = None;
     for message in &request.messages {
         let mut items = Vec::new();
         let mut content = Vec::new();
+        let mut trailing = 0;
+        let mut eligible = false;
         let mut append = |block: &Block| -> Result<(), ModelError> {
             match format {
-                Format::Messages => content.push(messages_block(block)?),
+                Format::Messages => {
+                    let encoded = messages_block(block)?;
+                    let cacheable = match block {
+                        Block::Text(text) => !text.is_empty(),
+                        Block::Image { .. } => message.role == Role::User,
+                        Block::Call { .. } | Block::Result { .. } => true,
+                        Block::Opaque { .. } => false,
+                    };
+                    if cacheable {
+                        eligible = true;
+                        trailing = 0
+                    } else {
+                        trailing += encoded.len() + 1
+                    }
+                    content.push(encoded)
+                }
                 Format::Responses if matches!(block, Block::Text(_) | Block::Image { .. }) => {
                     content.push(responses_block(block)?);
                 }
@@ -328,6 +375,23 @@ pub fn wire(request: &Request, format: Format, affinity: &str) -> Result<Wire, M
         }
         out.push_str(&items.join(","));
         ends.push(out.len());
+        if eligible {
+            // Last block's closing brace, before ]}, minus later blocks and commas.
+            last = Some(out.len() - 3 - trailing);
+        }
+        if let Some(receipt) = prior
+            && format == Format::Messages
+            && receipt.format == format
+            && receipt.front_len == out.len()
+            && Sha256::digest(out.as_bytes())[..] == receipt.front
+        {
+            anchor = last;
+        }
+    }
+    if let Some(position) = anchor
+        && Some(position) != last
+    {
+        marks.push(position)
     }
     out.push_str("]}");
     // Insert only our own marks. Recorded JSON can contain identically named fields.

@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+//! A single transport attempt. The runtime owns the retry budget and journal.
+mod anthropic;
+mod failure;
+mod responses;
+mod sse;
+mod transport;
+use crate::usage::{self, Attempt};
+use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
+use std::sync::Arc;
+pub use transport::Gateway;
+
+pub trait Clock: Send + Sync {
+    fn now(&self) -> At;
+}
+
+/// Per-send samples, including failed and cancelled sends.
+pub struct Measurement {
+    pub model: String,
+    pub format: Format,
+    pub sent: At,
+    pub first_piece: Option<At>,
+    pub ended: At,
+    pub usage: Usage,
+    /// Safe to show after the caller has exhausted its retry budget.
+    pub retry_reason: Option<&'static str>,
+}
+
+impl Measurement {
+    pub fn receipt(
+        self,
+        number: (u64, u64),
+        wire: &Wire,
+        reset: Option<Reset>,
+        prior: Option<(&Wire, &Receipt)>,
+    ) -> Receipt {
+        usage::receipt(
+            Attempt {
+                request: number.0,
+                attempt: number.1,
+                model: &self.model,
+                format: self.format,
+                sent_ms: self.sent.0,
+                first_piece_ms: self.first_piece.map(|at| at.0),
+                ended_ms: self.ended.0,
+                reset,
+            },
+            wire,
+            self.usage,
+            prior,
+        )
+    }
+}
+
+struct Recorder {
+    clock: Arc<dyn Clock>,
+    emit: Arc<dyn Fn(Measurement) + Send + Sync>,
+}
+
+struct SendGuard<'a> {
+    recorder: &'a Recorder,
+    model: String,
+    format: Format,
+    sent: At,
+    first_piece: Option<At>,
+    usage: Usage,
+    retry_reason: Option<&'static str>,
+}
+
+impl Recorder {
+    fn start(&self, model: String, format: Format) -> SendGuard<'_> {
+        SendGuard {
+            recorder: self,
+            model,
+            format,
+            sent: self.clock.now(),
+            first_piece: None,
+            usage: Usage::default(),
+            retry_reason: None,
+        }
+    }
+}
+
+impl SendGuard<'_> {
+    fn received(&mut self) {
+        self.first_piece
+            .get_or_insert_with(|| self.recorder.clock.now());
+    }
+}
+
+impl Drop for SendGuard<'_> {
+    fn drop(&mut self) {
+        (self.recorder.emit)(Measurement {
+            model: std::mem::take(&mut self.model),
+            format: self.format,
+            sent: self.sent,
+            first_piece: self.first_piece,
+            ended: self.recorder.clock.now(),
+            usage: std::mem::take(&mut self.usage),
+            retry_reason: self.retry_reason,
+        });
+    }
+}
+
+/// Both decoders validate the complete argument string before releasing any calls.
+fn validate_arguments(args: &str) -> Result<(), psyche_types::ModelError> {
+    let raw: &serde_json::value::RawValue =
+        serde_json::from_str(args).map_err(|_| failure::later())?;
+    if !raw.get().starts_with('{') {
+        return Err(failure::later());
+    }
+    Ok(())
+}

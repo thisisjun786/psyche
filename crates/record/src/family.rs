@@ -68,14 +68,14 @@ pub(super) fn decode_limits(v: &Value) -> Result<Limits, StoreError> {
     })
 }
 
-fn encode_sources(sources: &[SourceRef]) -> Vec<Value> {
+pub(super) fn encode_sources(sources: &[SourceRef]) -> Vec<Value> {
     sources
         .iter()
         .map(|source| json!({"id": source.id, "revision": source.revision}))
         .collect()
 }
 
-fn decode_source(source: &Value) -> Result<SourceRef, StoreError> {
+pub(super) fn decode_source(source: &Value) -> Result<SourceRef, StoreError> {
     Ok(SourceRef {
         id: string(&source["id"])?,
         revision: number(&source["revision"])?,
@@ -105,6 +105,7 @@ pub(super) fn decode_note(v: &Value) -> Result<Note, StoreError> {
 pub(super) fn encode_shortened(x: &Shortened) -> Value {
     json!({
         "cut": x.cut,
+        "views":x.views.iter().map(|(seq,r)|json!({"seq":seq,"start":r.start,"end":r.end})).collect::<Vec<_>>(),
         "summary": x.summary,
         "from": encode_sources(&x.from),
         "notes": x.notes.iter().map(encode_note).collect::<Vec<_>>(),
@@ -120,6 +121,12 @@ pub(super) fn encode_shortened(x: &Shortened) -> Value {
 pub(super) fn decode_shortened(v: &Value) -> Result<Shortened, StoreError> {
     let anchors = &v["anchors"];
     Ok(Shortened {
+        views: list(&v["views"], |v| {
+            Ok((
+                number(&v["seq"])?,
+                crate::codec::get(v, "start")?..crate::codec::get(v, "end")?,
+            ))
+        })?,
         cut: number(&v["cut"])?,
         summary: string(&v["summary"])?,
         from: list(&v["from"], decode_source)?,
@@ -272,6 +279,7 @@ mod tests {
     #[test]
     fn shortening_keeps_order_visibility_and_exact_text() {
         let item = Shortened {
+            views: vec![(7, 1..4)],
             cut: u64::MAX,
             summary: " résumé\n\"quoted\" ".into(),
             from: vec![

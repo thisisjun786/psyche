@@ -91,7 +91,7 @@ fn note(s: &str) -> Note {
     }
 }
 fn withdraw(s: &str) -> Entry {
-    Entry::Withdrawn { source: s.into() }
+    Entry::Withdrawn { source: source(s) }
 }
 fn text(s: &str) -> Block {
     Block::Text(s.into())
@@ -125,6 +125,7 @@ fn result(id: &str) -> Entry {
 }
 fn question(call_id: &str) -> Entry {
     Entry::Question {
+        why: QuestionWhy::Permission,
         id: QuestionId(42),
         call_id: call_id.into(),
         call: Call {
@@ -161,6 +162,7 @@ fn used() -> Entry {
 }
 fn shorten(cut: u64) -> Shortened {
     Shortened {
+        views: vec![],
         cut,
         summary: "  recorded summary\n".into(),
         from: vec![source("memory")],
@@ -172,6 +174,217 @@ fn shorten(cut: u64) -> Shortened {
 fn projected(items: &[Item]) -> (Request, Option<Reset>) {
     let (_, request, reset) = replay(&key("fork"), items).unwrap();
     (request, reset)
+}
+
+#[test]
+fn ready_seals_words_even_when_power_fails_before_the_receipt() {
+    use events::Event;
+    let mut items = journal();
+    words(&mut items, "first");
+    push(&mut items, Entry::Loop(Event::Ready { attempt: 1 }));
+    let sent = projected(&items).0;
+    push(&mut items, Entry::Loop(Event::PowerOn));
+    push(&mut items, Entry::Note("context".into(), note("new")));
+    push(&mut items, Entry::Loop(Event::Ready { attempt: 2 }));
+    let (next, reset) = projected(&items);
+    assert_eq!(reset, None);
+    for format in [Format::Messages, Format::Responses] {
+        let encode =
+            |request: &Request| wire(request, format, &affinity(request, b"salt")).unwrap();
+        assert!(encode(&sent).is_continued_by(&encode(&next)), "{format:?}");
+    }
+    assert_eq!(next.messages[1].blocks, [text("new")]);
+}
+
+#[test]
+fn ready_preserves_prior_messages_across_random_arrivals_and_interruptions() {
+    use events::Event;
+    for seed in 1..=3000u64 {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut roll = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) % n
+        };
+        let mut items = journal();
+        words(&mut items, "start");
+        let mut earlier = Vec::new();
+        let mut pending = Vec::new();
+        let mut arrivals = std::collections::VecDeque::new();
+        for attempt in 1..=8 {
+            push(&mut items, Entry::Loop(Event::Ready { attempt }));
+            let (request, reset) = projected(&items);
+            assert_eq!(reset, None);
+            assert!(
+                request.messages.starts_with(&earlier),
+                "seed {seed}, attempt {attempt}"
+            );
+            earlier = request.messages;
+            if roll(2) == 0 {
+                arrivals.push_back(arrive(&mut items, "queued"));
+            }
+            let receipt = roll(3) == 0;
+            if receipt {
+                push(&mut items, used());
+            }
+            match roll(6) {
+                0 => push(&mut items, Entry::Loop(Event::PowerOn)),
+                1 => push(
+                    &mut items,
+                    Entry::Loop(Event::Failed {
+                        attempt,
+                        error: events::ModelError::Later,
+                    }),
+                ),
+                2 => words(&mut items, "interrupt"),
+                3 => {
+                    push(&mut items, answer(vec![text("done")], Some(Stop::Done)));
+                    if !receipt {
+                        push(&mut items, used());
+                    }
+                    words(&mut items, "next");
+                }
+                _ => {
+                    let id = format!("call-{attempt}");
+                    push(
+                        &mut items,
+                        answer(vec![call(&id), call("last")], Some(Stop::Calls)),
+                    );
+                    if !receipt {
+                        push(&mut items, used());
+                    }
+                    if roll(2) == 0 {
+                        pending.push(id.clone());
+                        push(&mut items, Entry::Pending { id });
+                    } else {
+                        push(&mut items, result(&id));
+                    }
+                    push(&mut items, result("last"));
+                }
+            }
+            for _ in 0..roll(4) {
+                match roll(4) {
+                    0 => arrivals.push_back(arrive(&mut items, "arrived")),
+                    1 => {
+                        if let Some(id) = pending.pop() {
+                            push(
+                                &mut items,
+                                Entry::LateTool {
+                                    id,
+                                    text: "late".into(),
+                                    how: How::Done,
+                                    view: 0..4,
+                                },
+                            );
+                        }
+                    }
+                    2 => push(&mut items, Entry::Note("context".into(), note("new"))),
+                    _ => {
+                        if let Some(id) = arrivals.pop_front() {
+                            push(&mut items, Entry::Placed(id));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn checkpoints_failures_and_other_revisions_leave_the_request_unchanged() {
+    let mut items = journal();
+    words(&mut items, "first");
+    push(&mut items, Entry::Note("fixture".into(), note("memory")));
+    let before = projected(&items);
+    push(
+        &mut items,
+        Entry::RebuildProgress {
+            target: 4,
+            upto: 3,
+            summary: "private".into(),
+            from: vec![source("memory")],
+        },
+    );
+    push(
+        &mut items,
+        Entry::PlugFailed {
+            plug: "fixture".into(),
+            outlet: "before".into(),
+            why: "private".into(),
+        },
+    );
+    push(
+        &mut items,
+        Entry::Withdrawn {
+            source: SourceRef {
+                revision: 1,
+                ..source("memory")
+            },
+        },
+    );
+    assert_eq!(projected(&items), before);
+    push(&mut items, withdraw("memory"));
+    assert_eq!(projected(&items).0.messages[0].blocks, [text("first")]);
+}
+
+#[test]
+fn fork_and_retry_recover_the_previous_mark_across_a_long_append() {
+    use psyche_model::usage::{Attempt, receipt};
+    use psyche_model::wire::{previous, wire_after};
+    let mut items = journal();
+    let Entry::Opened(opening) = &mut items[0].event else {
+        unreachable!()
+    };
+    opening.format = Format::Messages;
+    words(&mut items, "earlier");
+    let (first, _) = projected(&items);
+    let account = affinity(&first, b"installation");
+    let before = wire(&first, Format::Messages, &account).unwrap();
+    assert_eq!(before.marks.len(), 3);
+    let used = |request, w: &Wire| {
+        Entry::Used(Box::new(receipt(
+            Attempt {
+                request,
+                attempt: 1,
+                model: &first.model,
+                format: Format::Messages,
+                sent_ms: 1,
+                first_piece_ms: None,
+                ended_ms: 2,
+                reset: None,
+            },
+            w,
+            Usage::default(),
+            None,
+        )))
+    };
+    push(&mut items, used(1, &before));
+    for n in 0..25 {
+        words(&mut items, &format!("new {n}"));
+    }
+    let rebuild = |session: &str, journal: &[Item], run, number| {
+        let (format, request, reset) = replay(&key(session), journal).unwrap();
+        assert_eq!(reset, None);
+        wire_after(
+            &request,
+            format,
+            &affinity(&request, b"installation"),
+            previous(journal, run, number),
+        )
+        .unwrap()
+    };
+    let next = rebuild("parent", &items, RunId(3), 2);
+    assert_eq!(next.marks.len(), 4);
+    assert!(before.is_continued_by(&next));
+    let parsed: serde_json::Value = serde_json::from_slice(&next.bytes).unwrap();
+    assert_eq!(
+        parsed["messages"][0]["content"][0]["cache_control"]["type"],
+        "ephemeral"
+    );
+    assert_eq!(next.bytes, rebuild("fork", &items, RunId(4), 1).bytes);
+    push(&mut items, used(2, &next));
+    assert_eq!(next.bytes, rebuild("parent", &items, RunId(3), 2).bytes);
 }
 
 #[test]

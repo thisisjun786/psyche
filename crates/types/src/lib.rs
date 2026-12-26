@@ -107,6 +107,7 @@ pub enum ActResult {
     Completed(String),
     Failed(String),
     Interrupted,
+    Stopped { gone: bool, text: String },
     Unknown,
 }
 

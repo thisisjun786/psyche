@@ -172,3 +172,96 @@ async fn a_second_writer_is_refused() {
     let _session = p.session(&gate).await.unwrap();
     assert_eq!(p.open().await, Err(StoreError::Taken));
 }
+
+#[tokio::test]
+async fn every_byte_cut_discards_the_whole_typed_batch() {
+    use psyche_types::*;
+    let p = Fixture::new("typed");
+    let gate = Gate::new(Box::new(Yes));
+    let mut s = p.session(&gate).await.unwrap();
+    let opening = Opening {
+        affinity: key(),
+        format: Format::Messages,
+        model: "m".into(),
+        effort: "".into(),
+        thinking: None,
+        max_output: 10,
+        lane: Lane("l".into()),
+        fixed: String::new(),
+        tail: String::new(),
+        tools: vec![],
+        shape: None,
+        parent: None,
+        grant: ChildGrant {
+            tools: vec![],
+            folder: ".".into(),
+            limits: Limits {
+                turns: 1,
+                retries: 1,
+                deaths: 1,
+                all_deaths: 1,
+                ms: 100,
+            },
+        },
+    };
+    s.record_batch(vec![
+        Entry::Opened(Box::new(opening)),
+        Entry::PlugFailed {
+            plug: "context".into(),
+            outlet: "open".into(),
+            why: "bad\nreply".into(),
+        },
+    ])
+    .await
+    .unwrap();
+    let old = SourceRef {
+        id: "memory".into(),
+        revision: 1,
+    };
+    s.record(Entry::RebuildProgress {
+        target: 2,
+        upto: 1,
+        summary: "partial".into(),
+        from: vec![old.clone()],
+    })
+    .await
+    .unwrap();
+    s.record(Entry::Withdrawn {
+        source: SourceRef {
+            revision: 2,
+            ..old.clone()
+        },
+    })
+    .await
+    .unwrap();
+    assert!(s.rebuild_progress(2).is_some());
+    let start = fs::read(&p.0).unwrap().len();
+    s.record_batch(vec![
+        Entry::Withdrawn { source: old },
+        Entry::Note(
+            "context".into(),
+            Note {
+                text: "updated".into(),
+                from: vec![],
+                seen: Seen::Everyone,
+            },
+        ),
+    ])
+    .await
+    .unwrap();
+    drop(s);
+    let bytes = fs::read(&p.0).unwrap();
+    for cut in start..=bytes.len() {
+        fs::write(&p.0, &bytes[..cut]).unwrap();
+        let s = p.session(&gate).await.unwrap();
+        assert_eq!(
+            s.read().len(),
+            if cut == bytes.len() { 6 } else { 4 },
+            "cut {cut}"
+        );
+        assert_eq!(s.rebuild_progress(2).is_some(), cut != bytes.len());
+        assert!(
+            matches!(&s.items().unwrap()[1].event,Entry::PlugFailed{why,..} if why=="bad reply")
+        );
+    }
+}

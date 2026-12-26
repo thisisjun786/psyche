@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: MIT
+use psyche_types::ModelError;
+use serde_json::Value;
+use std::time::SystemTime;
+
+pub(crate) fn later() -> ModelError {
+    ModelError::Later { after_ms: None }
+}
+
+pub(crate) fn malformed() -> ModelError {
+    ModelError::Fatal("Invalid model stream".into())
+}
+
+fn retry_delay(value: &str) -> Option<u64> {
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(seconds.saturating_mul(1000));
+    }
+    let until = httpdate::parse_http_date(value).ok()?;
+    u64::try_from(
+        until
+            .duration_since(SystemTime::now())
+            .unwrap_or_default()
+            .as_millis(),
+    )
+    .ok()
+}
+
+/// Never interpolate provider messages, credentials or request URLs into diagnostics.
+pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelError {
+    let error = body
+        .pointer("/response/error")
+        .or_else(|| body.get("error"))
+        .unwrap_or(body);
+    let kind = error["type"].as_str().unwrap_or_default();
+    let code = error["code"].as_str().unwrap_or(kind);
+    let message = error["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    // A gateway may wrap account failures in invalid_request_error or HTTP 503.
+    // They must never spend a private worker's per-source refusal budget.
+    if matches!(status, 401 | 403)
+        || matches!(
+            code,
+            "insufficient_quota"
+                | "billing_error"
+                | "authentication_error"
+                | "permission_error"
+                | "invalid_api_key"
+                | "account_not_found"
+                | "no_account"
+                | "unknown_account"
+                | "unauthorized"
+        )
+        || [
+            "no such account",
+            "account not found",
+            "unknown account",
+            "invalid api key",
+            "login required",
+        ]
+        .iter()
+        .any(|s| message.contains(s))
+    {
+        return ModelError::Fatal("Model access unavailable".into());
+    }
+    // A gateway can report exhausted capacity inside an invalid-request envelope.
+    if matches!(
+        code,
+        "no_available_accounts" | "gateway_unavailable" | "account_unavailable"
+    ) || [
+        "no available account",
+        "no eligible account",
+        "gateway unavailable",
+    ]
+    .iter()
+    .any(|phrase| message.contains(phrase))
+    {
+        return ModelError::Later {
+            after_ms: retry.and_then(retry_delay),
+        };
+    }
+    if matches!(status, 400 | 413 | 422 | 200)
+        && (matches!(
+            code,
+            "context_length_exceeded"
+                | "prompt_too_long"
+                | "input_too_long"
+                | "context_window_exceeded"
+        ) || [
+            "prompt is too long",
+            "maximum context length",
+            "exceeds the context window",
+            "input exceeds the context window",
+            "input is too long",
+        ]
+        .iter()
+        .any(|phrase| message.contains(phrase)))
+    {
+        return ModelError::TooLong;
+    }
+    if matches!(
+        code,
+        "model_not_found" | "invalid_model" | "unknown_model" | "unsupported_model"
+    ) || (code == "not_found_error" && message.starts_with("model:"))
+        || message.contains("unknown model")
+        || message.contains("model not found")
+    {
+        return ModelError::Refused("Unknown model".into());
+    }
+    if matches!(
+        code,
+        "content_policy_violation"
+            | "content_filter"
+            | "safety_violation"
+            | "refusal"
+            | "content_blocked"
+    ) {
+        return ModelError::Refused("Content refused".into());
+    }
+    if matches!(
+        code,
+        "invalid_request_error"
+            | "invalid_request"
+            | "invalid_value"
+            | "invalid_json"
+            | "invalid_json_schema"
+            | "invalid_enum_value"
+            | "invalid_type"
+            | "missing_required_parameter"
+            | "unknown_parameter"
+            | "unsupported_value"
+            | "malformed_request"
+            | "invalid_prompt"
+            | "invalid_tool_schema"
+            | "invalid_parameter"
+            | "unsupported_parameter"
+    ) {
+        return ModelError::Refused("Invalid model input".into());
+    }
+    if matches!(status, 408 | 425 | 429 | 500 | 502..=504 | 529)
+        || matches!(
+            code,
+            "rate_limit_exceeded"
+                | "rate_limit_error"
+                | "server_error"
+                | "overloaded_error"
+                | "api_error"
+        )
+    {
+        return ModelError::Later {
+            after_ms: retry.and_then(retry_delay),
+        };
+    }
+    // A provider-specific code can accompany a definitive request rejection.
+    // Prefer the specific diagnoses above, including context and service errors.
+    if status == 400 && matches!(kind, "invalid_request_error" | "invalid_request") {
+        return ModelError::Refused("Invalid model input".into());
+    }
+    ModelError::Fatal(format!("Model unavailable (HTTP {status})"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_context_errors_ask_the_loop_to_shorten() {
+        for (status, error) in [
+            (400, json!({"message":"prompt is too long: 12 > 10"})),
+            (200, json!({"code":"context_length_exceeded"})),
+        ] {
+            assert_eq!(
+                classify(status, &json!({"error":error}), None),
+                ModelError::TooLong
+            );
+        }
+        for status in [400, 401, 403, 413, 422] {
+            assert!(matches!(
+                classify(
+                    status,
+                    &json!({"error":{"message":"image too large"}}),
+                    None
+                ),
+                ModelError::Fatal(_)
+            ));
+        }
+        assert_eq!(
+            classify(429, &Value::Null, Some("12")),
+            ModelError::Later {
+                after_ms: Some(12000)
+            }
+        );
+        assert!(matches!(
+            classify(429, &json!({"error":{"code":"insufficient_quota"}}), None),
+            ModelError::Fatal(_)
+        ));
+        assert_eq!(
+            classify(
+                200,
+                &json!({"response":{"error":{"code":"server_error"}}}),
+                None
+            ),
+            later()
+        );
+    }
+}

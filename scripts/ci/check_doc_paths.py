@@ -18,6 +18,7 @@ TOKEN = re.compile(
     re.IGNORECASE,
 )
 COMPONENTS = re.compile(r"[\w.-]+(?:/[\w.-]+)*/?")
+ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 LOCATION = re.compile(r":\d+(?::\d+)?$")
 
 
@@ -42,7 +43,10 @@ def references(text: str) -> Iterator[tuple[int, str, bool]]:
         for token in TOKEN.finditer(line):
             span = token["span"]
             raw = span or token["angled"] or token["link"] or token["html"]
-            path = unquote(re.split(r"[?#]", raw, maxsplit=1)[0])
+            if token["angled"] or token["link"]:
+                raw = ESCAPE.sub(r"\1", raw)
+            # In code a question mark is a pattern, which COMPONENTS refuses below. In a link it starts a query.
+            path = unquote(re.split("#" if span else r"[?#]", raw, maxsplit=1)[0])
             if not path or path.startswith(("/", "~", "$")) or any(c in path for c in "*<>"):
                 continue
             if span:

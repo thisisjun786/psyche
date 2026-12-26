@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+
+import pytest
+
+from scripts.ci import nightly_issue
 from scripts.ci.nightly_issue import report
 
 
@@ -84,3 +90,31 @@ def test_an_issue_opened_before_the_rename_stays_the_one_issue_until_main_is_gre
     assert len(repo.issues) == 1
     repo.run(3, "success")
     assert report(repo, "o/r", 3) == "closed #500"
+
+
+@pytest.mark.parametrize("method,error,asked", [
+    ("GET", subprocess.CalledProcessError(1, "gh"), 3), ("POST", subprocess.CalledProcessError(1, "gh"), 1),
+    # A request that used its whole minute is not repeated: some jobs that read have five minutes in all.
+    ("GET", subprocess.TimeoutExpired("gh", 60), 1),
+])
+def test_only_a_quick_read_is_asked_for_again(monkeypatch, method, error, asked):
+    calls = []
+
+    def gh(command, **kwargs):
+        calls.append(command)
+        raise error
+
+    monkeypatch.setattr(nightly_issue.subprocess, "run", gh)
+    monkeypatch.setattr(nightly_issue.time, "sleep", lambda seconds: None)
+    with pytest.raises(type(error)):
+        nightly_issue._gh("repos/o/r", method=method)
+    assert len(calls) == asked
+
+
+@pytest.mark.parametrize("bad", ["<html>Bad gateway</html>", "", "\n"])
+def test_a_read_returns_the_first_good_answer(monkeypatch, bad):
+    answers = iter([bad, json.dumps({"id": 1})])
+    monkeypatch.setattr(nightly_issue.subprocess, "run",
+                        lambda command, **kwargs: subprocess.CompletedProcess(command, 0, stdout=next(answers)))
+    monkeypatch.setattr(nightly_issue.time, "sleep", lambda seconds: None)
+    assert nightly_issue._gh("repos/o/r") == {"id": 1}

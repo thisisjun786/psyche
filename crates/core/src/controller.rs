@@ -37,7 +37,14 @@ impl Controller {
     /// Feed only current events here. A historical replay never opens an act.
     pub fn observe(&mut self, event: &Event) {
         match event {
-            Event::Accepted { run, .. } | Event::Status { run: Some(run), .. } => {
+            // Words can open a run before the previous run's end is delivered.
+            Event::Accepted { run, .. } => {
+                if self.active() != Some(run) {
+                    self.active = Some(run.clone());
+                    self.pending.clear();
+                }
+            }
+            Event::Status { run: Some(run), .. } => {
                 self.active.get_or_insert_with(|| run.clone());
             }
             Event::Permission {

@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import time
+from http.client import HTTPException
 from urllib.parse import quote
 
 from scripts.ci.flaky_checks import _job_log
@@ -70,7 +71,7 @@ def _job(repo: str, run_id: int, attempt: int, job: str) -> dict:
 def _log(repo: str, row: dict) -> str:
     try:
         raw = _job_log(repo)(row["id"])
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, HTTPException, ValueError):
         raise Unproved(f"Could not read the log of job {row['id']} from GitHub.") from None
     clean = re.sub(r"\x1b\[[0-9;]*m", "", raw)
     return re.sub(r"(?m)^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ", "", clean)

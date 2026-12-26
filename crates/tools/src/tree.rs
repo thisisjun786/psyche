@@ -134,13 +134,22 @@ mod platform {
         // A zombie thread-group leader can still have executing siblings.
         let threads = fields.nth(13).ok_or_else(malformed)?;
         // Field 22 is starttime in clock ticks since boot.
-        let start = fields.nth(1).ok_or_else(malformed)?;
+        let start = fields
+            .nth(1)
+            .ok_or_else(malformed)?
+            .parse()
+            .map_err(|_| malformed())?;
+        // During release_task, procfs can still return a row after the last
+        // thread and both PID links have been detached. State can still be R.
+        if (parent, group, session, threads) == ("0", "-1", "-1", "0") {
+            return Err(io::Error::from_raw_os_error(libc::ESRCH));
+        }
         Ok(Task {
             pid,
             parent: parent.parse().map_err(|_| malformed())?,
             group: group.parse().map_err(|_| malformed())?,
             session: session.parse().map_err(|_| malformed())?,
-            start: start.parse().map_err(|_| malformed())?,
+            start,
             dead: dead && threads == "1",
             stopped: state == Some("T"),
         })
@@ -347,6 +356,14 @@ mod platform {
                 }
                 if self.marked(&env) {
                     return Ok(members);
+                }
+                // An exiting leader can lose its environment before stat
+                // reports a zombie. A previous match permits another walk,
+                // never a signal or a conclusion that the tree is gone.
+                if !internal && pid == self.pid && previous.get(&pid) == Some(&task.start) {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    std::thread::sleep(Duration::from_millis(5).min(remaining));
+                    return Err(io::Error::from_raw_os_error(libc::ESRCH));
                 }
             }
             Err(io::Error::other("cannot verify worker launch marker"))
@@ -595,6 +612,57 @@ mod platform {
             );
             assert!(parse(43, row).is_err());
             assert!(parse(42, b"42 (broken) S 1 42 42").is_err());
+        }
+
+        #[test]
+        fn detached_stat_only_reports_disappearance_after_the_last_thread() {
+            for state in ["R", "X"] {
+                let row =
+                    format!("42 (x) {state} 0 -1 -1 0 -1 4227084 452 0 0 0 0 0 0 0 20 0 0 0 123");
+                assert!(vanished(&parse(42, row.as_bytes()).unwrap_err()));
+                for invalid in [
+                    row.replace("0 -1 -1", "0 42 -1"),
+                    row.replace("20 0 0", "20 0 1"),
+                ] {
+                    assert_eq!(
+                        parse(42, invalid.as_bytes()).unwrap_err().kind(),
+                        io::ErrorKind::InvalidData
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn lost_leader_marker_allows_only_a_fresh_walk() {
+            use std::os::unix::process::CommandExt;
+            let mut command = std::process::Command::new("sleep");
+            command.arg("10").env_remove("PSYCHE_LAUNCH");
+            // SAFETY: setsid is async-signal-safe and takes no arguments.
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::setsid() < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            let mut child = command.spawn().unwrap();
+            let pid = child.id();
+            let start = started(pid).unwrap();
+            let worker = super::launch(pid, start, "missing").unwrap();
+            let scan = |previous| {
+                worker.snapshot(Instant::now() + Duration::from_secs(1), &previous, false)
+            };
+            let first = scan(HashMap::new());
+            let changed = scan(HashMap::from([(pid, start + 1)]));
+            let lost = scan(HashMap::from([(pid, start)]));
+            let status = child.try_wait().unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert_eq!(status, None);
+            assert_eq!(first.unwrap_err().kind(), io::ErrorKind::Other);
+            assert_eq!(changed.unwrap_err().kind(), io::ErrorKind::Other);
+            assert!(vanished(&lost.unwrap_err()));
         }
 
         #[test]

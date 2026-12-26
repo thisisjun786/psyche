@@ -92,7 +92,7 @@ async fn meeting(home: &std::path::Path) -> (Village, mpsc::Receiver<Call>) {
     let village = Village::open(home, vec![Activity::Meet(pair)], Arc::new(Paused(send))).await;
     assert_eq!(
         bounded(village.wake(NOW)).await,
-        Outcome::Committed(Committed::Written(1))
+        Outcome::Committed(Committed::Written(vec![1]))
     );
     (village, calls)
 }
@@ -118,7 +118,7 @@ async fn advance(village: &Village, calls: &mut mpsc::Receiver<Call>) -> Wire {
     let end = bounded(work).await;
     let records = village.records().await;
     let last = records.last().unwrap();
-    assert_eq!(end, Outcome::Committed(Committed::Written(last.seq)));
+    assert_eq!(end, Outcome::Committed(Committed::Written(vec![last.seq])));
     assert_eq!(input(&wire)["step"], last.key.0);
     wire
 }

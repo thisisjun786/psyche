@@ -43,12 +43,12 @@ fn prepare(
         .any(|line| !plain(&line.source.id, 128) || !seen.insert(&line.source.id))
     {
         let refused = proposal(&step, at, "give_up", json!({}));
-        return Ok(Todo::Ready(step, refused));
+        return Ok(Todo::Ready(step, vec![refused]));
     }
     if stretch.lines.is_empty() {
         let mut empty = proposal(&step, at, "memory", json!({"facts":[]}));
         empty.made_from.clear();
-        return Ok(Todo::Ready(step, empty));
+        return Ok(Todo::Ready(step, vec![empty]));
     }
     let verify = draft.is_some();
     let stage = if verify { "verify" } else { "draw" };
@@ -150,7 +150,8 @@ impl Worker for Moirai {
             let done = super::finished(self.seat.as_ref(), owner).await?;
             let memories = super::records(self.seat.as_ref(), owner).await?;
             if let Some(todo) = journal::settle_corrections(&memories, &done)? {
-                if let Todo::Ready(step, proposal) = &todo
+                if let Todo::Ready(step, proposals) = &todo
+                    && let [proposal] = proposals.as_slice()
                     && proposal.kind == "memory"
                 {
                     let mut batch = step.basis.clone();
@@ -176,19 +177,19 @@ impl Worker for Moirai {
         })
     }
 
-    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
+    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
         let [Asked { run, answer }] = asked else {
             return Err(WorkerError("expected one answered request".into()));
         };
         let input = material(step, run).ok_or_else(|| WorkerError("wrong source".into()))?;
         #[cfg(test)]
         if std::env::var_os("MOIRAI_TEST_PAIR").is_some() {
-            return pair::draw(step, &input);
+            return Ok(vec![pair::draw(step, &input)?]);
         }
-        draw(step, &input, answer)
+        Ok(vec![draw(step, &input, answer)?])
     }
 
-    fn give_up(&self, step: &Step) -> Proposal {
+    fn give_up(&self, step: &Step) -> Vec<Proposal> {
         let pending = self
             .shortened
             .lock()
@@ -201,7 +202,7 @@ impl Worker for Moirai {
         }
         let mut receipt = proposal(step, At(0), "give_up", body);
         receipt.made_from.truncate(1);
-        receipt
+        vec![receipt]
     }
 
     fn shorter(&self, step: &Step, asked: &Private) -> Option<Private> {

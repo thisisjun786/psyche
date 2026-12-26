@@ -91,7 +91,7 @@ impl Worker for Scheduled {
                     body: Json("{}".into()),
                     made_from: vec![],
                 };
-                return Ok(Some(Todo::Ready(step, entry)));
+                return Ok(Some(Todo::Ready(step, vec![entry])));
             }
             Ok(None)
         })
@@ -116,7 +116,7 @@ impl Worker for Scheduled {
         })
     }
 
-    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
+    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
         panic!("ready step")
     }
 
@@ -124,7 +124,7 @@ impl Worker for Scheduled {
         panic!("ready step")
     }
 
-    fn give_up(&self, _: &Step) -> Proposal {
+    fn give_up(&self, _: &Step) -> Vec<Proposal> {
         panic!("ready step")
     }
 }

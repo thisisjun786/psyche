@@ -1124,8 +1124,11 @@ async fn committed_note_from(seat: &FileSeat, sources: Vec<SourceRef>) -> Note {
         body: Json(serde_json::to_string(&note.text).unwrap()),
         made_from: sources,
     };
-    let Committed::Written(seq) = seat.commit(claim, proposal).await.unwrap() else {
+    let Committed::Written(seqs) = seat.commit(claim, vec![proposal]).await.unwrap() else {
         panic!("missing record")
+    };
+    let [seq] = seqs.as_slice() else {
+        panic!("expected one note record")
     };
     note.from[0].id = format!("record:{seq}");
     note

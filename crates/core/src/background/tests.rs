@@ -145,22 +145,22 @@ impl Worker for Work {
             }
             Ok(Some(Todo::Ready(
                 step(),
-                Proposal {
+                vec![Proposal {
                     kind: "result".into(),
                     at: now,
                     body: Json("{}".into()),
                     made_from: vec![],
-                },
+                }],
             )))
         })
     }
-    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
+    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
         panic!("unexpected read")
     }
     fn shorter(&self, _: &Step, _: &Private) -> Option<Private> {
         panic!("unexpected shortening")
     }
-    fn give_up(&self, _: &Step) -> Proposal {
+    fn give_up(&self, _: &Step) -> Vec<Proposal> {
         panic!("unexpected give-up")
     }
 }

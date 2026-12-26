@@ -79,8 +79,9 @@ impl Commit for Watch {
     delegate!(start(engine: &'a str) -> u64);
     delegate!(stop(engine: &'a str) -> u64);
     delegate!(release(c: Claim) -> ());
-    delegate!(commit(c: Claim, p: Proposal) -> Committed);
+    delegate!(commit(c: Claim, p: Vec<Proposal>) -> Committed);
     delegate!(fallen(s: &'a [SourceRef]) -> Vec<SourceRef>);
+    delegate!(fallen_since(n: u64, l: usize) -> Vec<(u64, SourceRef)>);
     delegate!(read(e: &'a str, o: &'a Owner, n: u64, l: usize) -> Vec<Record>);
     delegate!(done(e: &'a str, o: &'a Owner, n: u64, l: usize) -> Vec<(u64, StepKey)>);
 
@@ -109,14 +110,14 @@ impl DriverSeat for Watch {
     fn finish_step(
         &self,
         c: Claim,
-        p: Proposal,
+        p: Vec<Proposal>,
         d: Disposition,
     ) -> BoxFuture<'_, Result<Committed, Unsure>> {
         Box::pin(async move {
             boundary("prepared", &c.step().key.0);
             let result = self.0.finish_step(c, p, d).await?;
-            if let Committed::Written(seq) = result {
-                boundary("written", seq);
+            if let Committed::Written(seqs) = &result {
+                boundary("written", format_args!("{seqs:?}"));
             }
             Ok(result)
         })
@@ -171,7 +172,12 @@ async fn after_claim() {
     let v = Village::open(Path::new(&home), plan(1), model).await;
     if phase == "resume" {
         match v.wake(now).await {
-            Outcome::Committed(Committed::Written(seq)) => println!("\nworld:resume {seq}"),
+            Outcome::Committed(Committed::Written(seqs)) => {
+                let [seq] = seqs[..] else {
+                    panic!("one record per step: {seqs:?}")
+                };
+                println!("\nworld:resume {seq}");
+            }
             Outcome::Held(until) => println!("\nworld:resume held {}", until.0),
             Outcome::Quiet => println!("\nworld:resume quiet"),
             other => panic!("unexpected wake: {other:?}"),
@@ -265,12 +271,12 @@ async fn takeover_fences_the_dead_holder() {
     };
     let proposal = uninterrupted().await.remove(0).proposal;
     assert_eq!(
-        seat.commit(late, proposal.clone()).await.unwrap(),
+        seat.commit(late, vec![proposal.clone()]).await.unwrap(),
         Committed::Refused(Refusal::NotHeld)
     );
     assert_eq!(
-        seat.commit(next, proposal).await.unwrap(),
-        Committed::Written(1)
+        seat.commit(next, vec![proposal]).await.unwrap(),
+        Committed::Written(vec![1])
     );
 }
 

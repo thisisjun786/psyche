@@ -29,9 +29,11 @@ pub(super) fn bundle(
             return Err(invalid());
         }
         let mut item = match line.what {
-            What::Said { by, text } => {
-                json!({"by":if by==By::Person {"person"} else {"agent"},"text":text})
-            }
+            What::Said { by, text } => match by {
+                By::Person => json!({"by":"person","text":text}),
+                By::Agent => json!({"by":"agent","text":text}),
+                By::Other(name) => json!({"by":"other","speaker":name,"text":text}),
+            },
             What::Did {
                 tool,
                 args,
@@ -428,7 +430,7 @@ fn publication(
         body: Json(json!({"facts":facts}).to_string()),
         made_from,
     };
-    Ok(Some(Todo::Ready(step, memory)))
+    Ok(Some(Todo::Ready(step, vec![memory])))
 }
 
 pub(super) fn settle_corrections(
@@ -465,7 +467,7 @@ pub(super) fn settle_corrections(
                 seen: None,
             };
             let p = proposal(&step, r.proposal.at, "replace", json!({"old":old}));
-            return Ok(Some(Todo::Ready(step, p)));
+            return Ok(Some(Todo::Ready(step, vec![p])));
         }
     }
     Ok(None)

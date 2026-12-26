@@ -84,13 +84,13 @@ fn proposal_alone_registers_an_outside_revision() {
     let todo = next(&p.1);
     let c = claim(&p.1, &todo, 0);
     let mut proposal = propose(&p.1, todo);
-    proposal.made_from.push(SourceRef {
+    proposal[0].made_from.push(SourceRef {
         id: "line/3".into(),
         revision: 2,
     });
     assert_eq!(
         block(p.1.commit(c, proposal)).unwrap(),
-        Committed::Written(1)
+        Committed::Written(vec![1])
     );
     p.reopen();
     assert_eq!(
@@ -117,13 +117,13 @@ fn a_newer_proposal_revision_retires_the_previous_record() {
             panic!()
         };
         let mut proposal = world(&p.1).give_up(c.step());
-        proposal.made_from = vec![SourceRef {
+        proposal[0].made_from = vec![SourceRef {
             id: "line/5".into(),
             revision: rev,
         }];
         assert_eq!(
             block(p.1.commit(c, proposal)).unwrap(),
-            Committed::Written(rev)
+            Committed::Written(vec![rev])
         );
     }
     p.reopen();
@@ -220,8 +220,11 @@ fn competing_clocks_gap_once_and_cannot_go_back() {
     let a = claim(seat, &early, 0);
     let b = claim(seat, &gap, 0);
     let Todo::Ready(_, skip) = gap else { panic!() };
-    assert_eq!(skip.kind, "world_gap");
-    assert_eq!(block(seat.commit(b, skip)).unwrap(), Committed::Written(1));
+    assert_eq!(skip[0].kind, "world_gap");
+    assert_eq!(
+        block(seat.commit(b, skip)).unwrap(),
+        Committed::Written(vec![1])
+    );
     assert_eq!(
         block(seat.commit(a, propose(seat, early))).unwrap(),
         Committed::Refused(Refusal::Changed)
@@ -248,8 +251,11 @@ fn absence_is_final_and_never_prompts_for_an_encounter() {
     let todo = block(w.next(&owner(), END)).unwrap().unwrap();
     let c = claim(&p.1, &todo, 0);
     let Todo::Ready(_, skip) = todo else { panic!() };
-    assert_eq!(skip.kind, "world_absent");
-    assert_eq!(block(p.1.commit(c, skip)).unwrap(), Committed::Written(1));
+    assert_eq!(skip[0].kind, "world_absent");
+    assert_eq!(
+        block(p.1.commit(c, skip)).unwrap(),
+        Committed::Written(vec![1])
+    );
     assert!(step(&next(&p.1)).key.0.starts_with("day/"));
     assert!(block(w.next(&Owner::new("archive", "other", "world").unwrap(), END)).is_err());
 }
@@ -379,7 +385,7 @@ fn private_outputs_cannot_grant_authority_or_add_participants() {
         );
     }
     let mut bad = propose(seat, todo);
-    bad.kind = "calendar".into();
+    bad[0].kind = "calendar".into();
     assert_eq!(
         block(seat.commit(c, bad)).unwrap(),
         Committed::Refused(Refusal::NotAllowed)

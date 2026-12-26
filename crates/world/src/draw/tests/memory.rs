@@ -141,7 +141,7 @@ const REED: &str =
     "Reed sat at the blue table. The brass compass was hidden under the loose plank. Nobody knew.";
 const KITE: &str = "Kite waited. The violet bottle rolled toward the stairs.";
 
-fn check(n: u64, path: &str, text: &str, notes: Notes) -> Result<Proposal, WorkerError> {
+fn check(n: u64, path: &str, text: &str, notes: Notes) -> Result<Vec<Proposal>, WorkerError> {
     let p = start();
     for t in 0..n {
         advance(&p.1, t);
@@ -279,10 +279,10 @@ fn name_only_memory_allows_the_diary_and_close_to_reach_quiet() {
                 }],
             )
             .unwrap();
-        assert_eq!(proposal.kind, kind);
+        assert_eq!(proposal[0].kind, kind);
         assert_eq!(
             block(p.1.commit(c, proposal)).unwrap(),
-            Committed::Written(i as u64 + 1)
+            Committed::Written(vec![i as u64 + 1])
         );
     }
     assert!(block(worker.next(&owner(), END)).unwrap().is_none());
@@ -348,7 +348,7 @@ fn memory_retry_explains_the_refusal_then_the_seat_exhausts_the_step() {
             let Claimed::GiveUp(c) = claim else { panic!() };
             assert_eq!(
                 block(p.1.commit(c, w.give_up(&s))).unwrap(),
-                Committed::Written(2)
+                Committed::Written(vec![2])
             );
             break;
         }
@@ -476,6 +476,6 @@ fn ignorable_only_prose_is_refused_without_memories() {
 fn ignorable_characters_survive_in_accepted_prose() {
     let text = "👩\u{200d}🚀 ✈\u{fe0f} می\u{200c}روم";
     let proposal = check(4, "/detail", text, Notes(REED, KITE)).unwrap();
-    let body: Value = serde_json::from_str(&proposal.body.0).unwrap();
+    let body: Value = serde_json::from_str(&proposal[0].body.0).unwrap();
     assert_eq!(body["detail"], text);
 }

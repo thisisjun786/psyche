@@ -144,7 +144,7 @@ fn claim(seat: &Seat, step: &Step) -> Claimed {
 }
 
 fn write(seat: &Seat, held: Claim, proposal: Proposal) {
-    let receipt = block(seat.commit(held, proposal)).unwrap();
+    let receipt = block(seat.commit(held, vec![proposal])).unwrap();
     assert!(matches!(receipt, Committed::Written(_)), "{receipt:?}");
 }
 
@@ -228,7 +228,12 @@ fn ask(worker: &Moirai, owner: &Owner) -> (Step, Private) {
 
 fn read_one(worker: &Moirai, step: &Step, run: &Private, answer: &Json) -> Proposal {
     assert!(run.looks.is_empty());
-    worker.read(step, &[Asked { run, answer }]).unwrap()
+    let [proposal]: [Proposal; 1] = worker
+        .read(step, &[Asked { run, answer }])
+        .unwrap()
+        .try_into()
+        .unwrap();
+    proposal
 }
 
 #[test]
@@ -271,7 +276,7 @@ fn claiming_a_higher_external_revision_fences_earlier_work() {
         made_from: vec![],
     };
     assert_eq!(
-        block(db.seat.commit(lease, p)).unwrap(),
+        block(db.seat.commit(lease, vec![p])).unwrap(),
         Committed::Refused(Refusal::Changed)
     );
 }
@@ -617,7 +622,7 @@ fn changed_revision_refuses_old_verification_and_starts_a_new_draw() {
     source.revision += 1;
     close(&db.seat, &owner, &source, &conversation());
     assert_eq!(
-        block(db.seat.commit(held, proposal)).unwrap(),
+        block(db.seat.commit(held, vec![proposal])).unwrap(),
         Committed::Refused(Refusal::Changed)
     );
     let replacement = run(&db.seat, &worker, &owner, false);
@@ -638,7 +643,7 @@ fn withdrawal_in_flight_blocks_both_stages() {
         withdraw_conversation(&db, &source);
         let proposal = read_one(&worker, &step, &asked, &answer(verify));
         assert_eq!(
-            block(db.seat.commit(held, proposal)).unwrap(),
+            block(db.seat.commit(held, vec![proposal])).unwrap(),
             Committed::Refused(Refusal::Withdrawn)
         );
         assert!(block(worker.next(&owner, At(2))).unwrap().is_none());
@@ -657,7 +662,7 @@ fn restarting_fences_the_old_claim() {
     assert_eq!(claim(&db.seat, &step), Claimed::No(Refusal::Stopped));
     block(db.seat.start(worker.name())).unwrap();
     assert_eq!(
-        block(db.seat.commit(held, proposal)).unwrap(),
+        block(db.seat.commit(held, vec![proposal])).unwrap(),
         Committed::Refused(Refusal::Stopped)
     );
     assert_eq!(run(&db.seat, &worker, &owner, false), step);
@@ -717,6 +722,7 @@ fn malformed_messages_give_up_without_a_model_then_advance() {
         panic!("expected a ready refusal");
     };
     assert_eq!(step.basis, [bad]);
+    let [proposal]: [Proposal; 1] = proposal.try_into().unwrap();
     assert_eq!(proposal.kind, "give_up");
     assert_eq!(proposal.made_from, step.basis);
     write(&db.seat, hold(&db.seat, &step), proposal);
@@ -738,6 +744,7 @@ fn empty_stretch_settles_without_a_model() {
         panic!("expected a ready empty memory");
     };
     assert_eq!(step.basis, [empty]);
+    let [proposal]: [Proposal; 1] = proposal.try_into().unwrap();
     assert_eq!(proposal.kind, "memory");
     assert_eq!(parse(&proposal.body.0), json!({"facts":[]}));
     assert!(proposal.made_from.is_empty());

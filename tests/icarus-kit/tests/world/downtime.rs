@@ -115,7 +115,7 @@ async fn a_week_later_the_second_beat_and_both_views_come_first() {
     for seq in [5, 6] {
         assert_eq!(
             village.wake(hour(13)).await,
-            Outcome::Committed(Committed::Written(seq))
+            Outcome::Committed(Committed::Written(vec![seq]))
         );
     }
     let later = hour(7 * 24 + 13);

@@ -11,7 +11,11 @@ pub trait Bench {
 
 const ENGINE: &str = "driver-proof";
 
-async fn write(bench: &dyn Bench, owner: &Owner, key: &str, how: Disposition) -> u64 {
+async fn write(
+    bench: &dyn Bench,
+    owner: &Owner,
+    (key, how, expected): (&str, Disposition, &[u64]),
+) {
     let step = Step {
         engine: ENGINE.into(),
         owner: owner.clone(),
@@ -23,20 +27,23 @@ async fn write(bench: &dyn Bench, owner: &Owner, key: &str, how: Disposition) ->
     let Claimed::Yours(claim) = seat.claim(step.clone(), At(1), 10, 2).await.unwrap() else {
         panic!("claim {key}")
     };
-    let proposal = Proposal {
-        kind: "proof".into(),
-        body: Json("{}".into()),
-        made_from: vec![],
-        at: At(1),
-    };
-    let Committed::Written(seq) = seat.finish_step(claim, proposal, how).await.unwrap() else {
+    let proposals = expected
+        .iter()
+        .map(|seq| Proposal {
+            kind: "proof".into(),
+            body: Json(format!(r#"{{"n":{seq}}}"#)),
+            made_from: vec![],
+            at: At(1),
+        })
+        .collect();
+    let Committed::Written(seqs) = seat.finish_step(claim, proposals, how).await.unwrap() else {
         panic!("commit {key}")
     };
+    assert_eq!(seqs, expected);
     assert_eq!(
         seat.claim(step, At(99), 10, 2).await.unwrap(),
         Claimed::Already
     );
-    seq
 }
 
 pub async fn check(mut bench: impl Bench) {
@@ -44,31 +51,32 @@ pub async fn check(mut bench: impl Bench) {
     let first = Owner::new("kit", "first", "a").unwrap();
     let other = Owner::new("kit", "other", "a").unwrap();
     bench.seat().start(ENGINE).await.unwrap();
-    for (key, how) in [
-        ("x", GiveUp),
-        ("y", GiveUp),
-        ("answer", Answer),
-        ("a", GiveUp),
-        ("gap", Ready),
-        ("b", GiveUp),
+    // Two records count as one give-up. An empty answer still resets the streak.
+    for batch in [
+        ("x", GiveUp, &[1, 2][..]),
+        ("y", GiveUp, &[3]),
+        ("answer", Answer, &[]),
+        ("a", GiveUp, &[5]),
+        ("gap", Ready, &[6]),
+        ("b", GiveUp, &[]),
     ] {
-        write(&bench, &first, key, how).await;
+        write(&bench, &first, batch).await;
         bench.reopen();
         assert_eq!(bench.seat().halted(ENGINE, &first).await.unwrap(), None);
     }
-    let third = write(&bench, &first, "c", GiveUp).await;
+    write(&bench, &first, ("c", GiveUp, &[8])).await;
     let expected = Some(["a", "b", "c"].map(|s| StepKey(s.into())));
     assert_eq!(bench.seat().halted(ENGINE, &first).await.unwrap(), expected);
-    bench.withdraw(&format!("record:{third}"));
+    bench.withdraw("record:8");
     bench.reopen();
     bench.seat().start(ENGINE).await.unwrap();
     assert_eq!(bench.seat().halted(ENGINE, &first).await.unwrap(), expected);
     assert_eq!(bench.seat().halted("another", &first).await.unwrap(), None);
-    write(&bench, &other, "c", Answer).await;
+    write(&bench, &other, ("c", Answer, &[9])).await;
     bench.seat().resume(ENGINE, &other).await.unwrap();
     assert_eq!(bench.seat().halted(ENGINE, &first).await.unwrap(), expected);
     bench.seat().resume(ENGINE, &first).await.unwrap();
     bench.reopen();
-    write(&bench, &first, "d", GiveUp).await;
+    write(&bench, &first, ("d", GiveUp, &[10])).await;
     assert_eq!(bench.seat().halted(ENGINE, &first).await.unwrap(), None);
 }

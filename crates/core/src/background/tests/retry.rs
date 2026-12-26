@@ -246,7 +246,7 @@ impl Worker for Reselect {
         })
     }
 
-    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
+    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
         panic!("unexpected read")
     }
 
@@ -254,7 +254,7 @@ impl Worker for Reselect {
         panic!("unexpected shortening")
     }
 
-    fn give_up(&self, _: &Step) -> Proposal {
+    fn give_up(&self, _: &Step) -> Vec<Proposal> {
         panic!("unexpected give-up")
     }
 }

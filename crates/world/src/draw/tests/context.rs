@@ -169,10 +169,10 @@ fn withdrawn_observation_leaves_the_other_two_for_the_next_entry() {
             }],
         )
         .unwrap();
-    assert!(proposal.made_from.is_empty());
+    assert!(proposal[0].made_from.is_empty());
     assert_eq!(
         block(p.1.commit(c, proposal)).unwrap(),
-        Committed::Written(1)
+        Committed::Written(vec![1])
     );
     let rows = block(p.1.read("world", &owner(), 0, 1)).unwrap();
     assert_eq!(rows[0].proposal.kind, "world_day");
@@ -197,8 +197,11 @@ fn a_withdrawn_plan_still_skips_a_day_or_meeting() {
         let todo = block(worker.next(&owner(), END)).unwrap().unwrap();
         let c = claim(&p.1, &todo, 0);
         let Todo::Ready(_, skip) = todo else { panic!() };
-        assert_eq!(skip.kind, "world_skipped");
-        assert_eq!(block(p.1.commit(c, skip)).unwrap(), Committed::Written(1));
+        assert_eq!(skip[0].kind, "world_skipped");
+        assert_eq!(
+            block(p.1.commit(c, skip)).unwrap(),
+            Committed::Written(vec![1])
+        );
     }
 }
 
@@ -220,7 +223,7 @@ fn timeline_is_atomic_with_the_event_and_survives_outside_withdrawal() {
     let c = claim(&p.1, &todo, 0);
     assert_eq!(
         block(p.1.commit(c, propose(&p.1, todo))).unwrap(),
-        Committed::Written(1)
+        Committed::Written(vec![1])
     );
     for t in 1..4 {
         advance(&p.1, t);
@@ -321,8 +324,8 @@ fn forgetting_vetoes_inflight_work_but_does_not_erase_an_event() {
                 }],
             )
             .unwrap();
-        assert!(!proposal.made_from.contains(&src("remembered")));
-        assert!(!proposal.body.0.contains("compass"));
+        assert!(!proposal[0].made_from.contains(&src("remembered")));
+        assert!(!proposal[0].body.0.contains("compass"));
         if before {
             p.withdraw("remembered");
         }
@@ -330,7 +333,7 @@ fn forgetting_vetoes_inflight_work_but_does_not_erase_an_event() {
         if before {
             assert_eq!(result, Committed::Refused(Refusal::Withdrawn));
         } else {
-            assert_eq!(result, Committed::Written(2));
+            assert_eq!(result, Committed::Written(vec![2]));
             p.withdraw("remembered");
             assert_eq!(block(p.1.read("world", &owner(), 1, 1)).unwrap().len(), 1);
         }
@@ -390,7 +393,7 @@ fn restarted_character_gets_recent_unposted_backstory_across_days() {
             .unwrap();
         assert_eq!(
             block(p.1.commit(c, proposal)).unwrap(),
-            Committed::Written(seq + 1)
+            Committed::Written(vec![seq + 1])
         );
     }
 }

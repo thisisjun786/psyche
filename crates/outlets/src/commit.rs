@@ -57,11 +57,13 @@ pub trait Commit: Send + Sync {
     /// Gives the step back without counting the try: it yielded to something urgent or was cancelled.
     fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>>;
     /// All of it or nothing, in one write with the mark that the step is done. Checks again, in that same write: the
-    /// generation, the fence, `seen`, and that every source of the step and the proposal is alive at that revision.
+    /// generation, the fence, `seen`, the step's basis and every proposal's `made_from` at the stated revisions.
+    /// Records take consecutive seat numbers in proposal order. An empty batch takes one
+    /// number but returns `Written(vec![])`. A replay returns `Already` with the original numbers.
     fn commit<'a>(
         &'a self,
         claim: Claim,
-        proposal: Proposal,
+        proposals: Vec<Proposal>,
     ) -> BoxFuture<'a, Result<Committed, Unsure>>;
     /// Committed and still standing, in order. Never a withdrawn record or one made from a withdrawn source.
     fn read<'a>(
@@ -71,7 +73,10 @@ pub trait Commit: Send + Sync {
         after: u64,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>>;
-    /// Every step that is finished, also when its content was withdrawn, and nothing else about it. `next` finds its place
+    /// Each finished step once, including empty and withdrawn steps, ordered by the last
+    /// seat number it took, strictly after `after`. This is also the number compared with
+    /// `Step::seen` for this engine and owner. Reading through it includes exactly the
+    /// standing records of the steps seen. `next` finds its place
     /// with this and never with `read`: `read` hides what was withdrawn, and the same step would be chosen for ever.
     fn done<'a>(
         &'a self,
@@ -87,6 +92,14 @@ pub trait Commit: Send + Sync {
         &'a self,
         sources: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>>;
+    /// First withdrawals in order, strictly after `after`, up to `limit`. This independent
+    /// sequence starts at one and includes outside sources and every fallen `record:<seq>`.
+    /// Repeats and restarts preserve numbers. Revision zero denotes an unknown revision.
+    fn fallen_since<'a>(
+        &'a self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>>;
     /// Stops an engine and raises its generation, so whatever is still running can no longer commit.
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>>;
     fn start<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>>;

@@ -200,7 +200,7 @@ fn nexts(w: &W, off: &'static str) -> Result<Vec<(String, W)>, String> {
                     made_from: s.basis.clone(),
                 };
                 let st = seat(&w.data, off);
-                let r = block(st.commit(Claim::issue(s, g, f), p)).unwrap();
+                let r = block(st.commit(Claim::issue(s, g, f), vec![p])).unwrap();
                 let mut n = w.clone();
                 n.data = st.data.lock().unwrap().clone();
                 n.p[i] = At_::Look;

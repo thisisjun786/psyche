@@ -19,7 +19,9 @@ type State = (
     BTreeMap<String, Option<u64>>,
     BTreeMap<String, (u64, Option<Lease>)>,
     u64,
-    Vec<Row>,
+    Vec<Option<Row>>, // Empty steps reserve a number without a record.
+    Vec<(u64, Key)>,
+    Sources, // First withdrawals in order.
 );
 
 fn key(s: &Step) -> Key {
@@ -36,26 +38,25 @@ fn sources(refs: &[SourceRef]) -> Sources {
     refs.iter().map(|s| (s.id.clone(), s.revision)).collect()
 }
 
+fn in_scope(k: &Key, engine: &str, owner: &Owner) -> bool {
+    k.0 == engine && k.1 == owner.product() && k.2 == owner.person() && k.3 == owner.agent()
+}
+
 fn rows<'a>(
     d: &'a State,
     engine: &'a str,
     owner: &'a Owner,
     after: u64,
 ) -> impl Iterator<Item = (u64, &'a Row)> + 'a {
-    d.4.iter().enumerate().filter_map(move |(i, row)| {
-        let seq = i as u64 + 1;
-        let k = &row.0;
-        (seq > after
-            && k.0 == engine
-            && k.1 == owner.product()
-            && k.2 == owner.person()
-            && k.3 == owner.agent())
-        .then_some((seq, row))
+    (1u64..).zip(&d.4).filter_map(move |(seq, row)| {
+        let row = row.as_ref()?;
+        (seq > after && in_scope(&row.0, engine, owner)).then_some((seq, row))
     })
 }
 
 fn record<'a>(d: &'a State, number: &str) -> Option<&'a Row> {
-    d.4.get(number.parse::<usize>().ok()?.checked_sub(1)?)
+    d.4.get(number.parse::<usize>().ok()?.checked_sub(1)?)?
+        .as_ref()
 }
 
 fn standing(d: &State, id: &str) -> bool {
@@ -206,7 +207,24 @@ impl Seat {
 
     pub fn withdraw(&self, id: &str) {
         self.access(|d| {
-            d.1.insert(id.into(), None);
+            let revision = match d.1.insert(id.into(), None) {
+                Some(None) => return,
+                Some(Some(revision)) => revision,
+                None => 0,
+            };
+            d.6.push((id.into(), revision));
+            // Every descendant includes the original source in its flattened dependencies.
+            for (seq, row) in (1u64..).zip(&d.4) {
+                if row
+                    .as_ref()
+                    .is_some_and(|r| r.5.iter().any(|(key, _)| key == id))
+                {
+                    let record = format!("record:{seq}");
+                    if d.1.insert(record.clone(), None) != Some(None) {
+                        d.6.push((record, 1));
+                    }
+                }
+            }
         })
         .unwrap();
     }
@@ -251,7 +269,7 @@ impl Commit for Seat {
         Box::pin(async move {
             self.access(|d| {
                 let k = key(&step);
-                if d.4.iter().any(|row| row.0 == k) {
+                if d.5.iter().any(|(_, key)| *key == k) {
                     return Claimed::Already;
                 }
                 let Some(&(true, generation)) = d.0.get(&step.engine) else {
@@ -303,7 +321,11 @@ impl Commit for Seat {
         })
     }
 
-    fn commit<'a>(&'a self, claim: Claim, p: Proposal) -> BoxFuture<'a, Result<Committed, Unsure>> {
+    fn commit<'a>(
+        &'a self,
+        claim: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'a, Result<Committed, Unsure>> {
         Box::pin(async move {
             let result = self.access(|d| {
                 let s = claim.step();
@@ -311,35 +333,50 @@ impl Commit for Seat {
                     return Committed::Refused(Refusal::Stopped);
                 }
                 let k = key(s);
+                if d.5.iter().any(|(_, key)| *key == k) {
+                    return Committed::Already(
+                        rows(d, &s.engine, &s.owner, 0)
+                            .filter_map(|(seq, row)| (row.0 == k).then_some(seq))
+                            .collect(),
+                    );
+                }
                 let id = serde_json::to_string(&k).unwrap();
                 if !holds(d, &id, &claim) {
                     return Committed::Refused(Refusal::NotHeld);
                 }
-                if s.seen
-                    .is_some_and(|n| rows(d, &s.engine, &s.owner, n).next().is_some())
-                {
+                let last =
+                    d.5.iter()
+                        .rev()
+                        .find(|(_, key)| in_scope(key, &s.engine, &s.owner))
+                        .map_or(0, |(seq, _)| *seq);
+                if s.seen.is_some_and(|n| n != last) {
                     return Committed::Refused(Refusal::Changed);
                 }
-                let from = sources(&p.made_from);
-                // The stretch guards the write. Only cited lines support the
-                // settled memory when a later edit changes the stretch.
-                if let Err(reason) = dependencies(d, &k, sources(&s.basis)) {
-                    return Committed::Refused(reason);
+                // Check revisions together, but retain only each record's own dependencies.
+                let mut all = sources(&s.basis);
+                for p in &proposals {
+                    all.extend(sources(&p.made_from));
                 }
-                let deps = match dependencies(d, &k, from.clone()) {
-                    Ok(deps) => deps,
-                    Err(r) => return Committed::Refused(r),
-                };
-                // A proposal may also name a source from the claim at a
-                // higher revision. Never commit against the old basis.
-                if let Err(reason) = check(d, &sources(&s.basis)) {
+                let prior = d.1.clone();
+                if let Err(reason) = dependencies(d, &k, all) {
+                    d.1 = prior;
                     return Committed::Refused(reason);
                 }
                 d.2.remove(&id);
-                d.4.push((k, p.kind, p.at.0, p.body.0, from, deps));
-                let seq = d.4.len() as u64;
-                d.1.entry(format!("record:{seq}")).or_insert(Some(1));
-                Committed::Written(seq)
+                let mut numbers = Vec::with_capacity(proposals.len());
+                if proposals.is_empty() {
+                    d.4.push(None);
+                }
+                for p in proposals {
+                    let from = sources(&p.made_from);
+                    let deps = dependencies(d, &k, from.clone()).expect("batch already checked");
+                    d.4.push(Some((k.clone(), p.kind, p.at.0, p.body.0, from, deps)));
+                    let seq = u64::try_from(d.4.len()).unwrap();
+                    d.1.entry(format!("record:{seq}")).or_insert(Some(1));
+                    numbers.push(seq);
+                }
+                d.5.push((u64::try_from(d.4.len()).unwrap(), k));
+                Committed::Written(numbers)
             })?;
             if self.pause_after_commit && matches!(result, Committed::Written(_)) {
                 super::crash::pause(&self.dir);
@@ -398,9 +435,10 @@ impl Commit for Seat {
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
         Box::pin(async move {
             self.access(|d| {
-                rows(d, engine, owner, after)
+                d.5.iter()
+                    .filter(|(seq, k)| *seq > after && in_scope(k, engine, owner))
                     .take(limit)
-                    .map(|(seq, (k, ..))| (seq, StepKey(k.4.clone())))
+                    .map(|(seq, k)| (*seq, StepKey(k.4.clone())))
                     .collect()
             })
         })
@@ -433,6 +471,31 @@ impl Commit for Seat {
                     .iter()
                     .filter(|s| !standing(d, &s.id))
                     .cloned()
+                    .collect()
+            })
+        })
+    }
+
+    fn fallen_since<'a>(
+        &'a self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        Box::pin(async move {
+            self.access(|d| {
+                (1u64..)
+                    .zip(&d.6)
+                    .filter(|(seq, _)| *seq > after)
+                    .take(limit)
+                    .map(|(seq, (id, revision))| {
+                        (
+                            seq,
+                            SourceRef {
+                                id: id.clone(),
+                                revision: *revision,
+                            },
+                        )
+                    })
                     .collect()
             })
         })

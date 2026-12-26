@@ -206,8 +206,8 @@ pub async fn broken(
             bad.insert("a finished key again".into());
             break;
         }
-        let (proposal, how) = match &todo {
-            Todo::Ready(_, proposal) => (proposal.clone(), Disposition::Ready),
+        let (proposals, how) = match &todo {
+            Todo::Ready(_, proposals) => (proposals.clone(), Disposition::Ready),
             Todo::Ask(_, runs) => {
                 asked += 1;
                 for run in runs.iter() {
@@ -217,7 +217,7 @@ pub async fn broken(
                 (worker.give_up(current), Disposition::GiveUp)
             }
         };
-        if !sound(&proposal) {
+        if !proposals.iter().all(sound) {
             bad.insert(
                 if how == Disposition::Ready {
                     "unsound ready proposal"
@@ -232,7 +232,7 @@ pub async fn broken(
             bad.insert("cannot claim its step".into());
             break;
         };
-        let result = seat.finish_step(claim, proposal, how).await.unwrap();
+        let result = seat.finish_step(claim, proposals, how).await.unwrap();
         if !matches!(result, Committed::Written(_)) {
             bad.insert(format!("the seat refuses its own proposal: {result:?}"));
             break;

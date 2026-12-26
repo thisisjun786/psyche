@@ -120,37 +120,56 @@ pub(super) fn copied(
     let history = input["history"]
         .as_array()
         .ok_or_else(|| WorkerError("missing meeting history".into()))?;
-    for person in history {
-        let id = &person["agent_id"];
-        let mut notes: Vec<_> = person["events"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|event| event["detail"].as_str())
-            .collect();
-        if let Some(note) = person["peer_update"]["note"].as_str() {
-            notes.push(note);
-        }
+    let [a, b] = history.as_slice() else {
+        return Err(WorkerError("expected both meeting histories".into()));
+    };
+    // New fields default to shared. Only explicitly attributed prose can
+    // reuse a passage found in both histories.
+    let mut common = body.clone();
+    let fields = common
+        .as_object_mut()
+        .ok_or_else(|| WorkerError("missing meeting answer".into()))?;
+    for key in ["participant_views", "peer_updates", "post"] {
+        fields.remove(key);
+    }
+    for (writer, peer) in [(a, b), (b, a)] {
+        let notes = passages(peer);
         if notes.is_empty() {
             continue;
         }
-        // Remove only the writer's own prose. All shared fields stay in scope.
-        let mut other = body.clone();
-        if let Some(views) = other
-            .get_mut("participant_views")
-            .and_then(Value::as_object_mut)
-        {
-            views.retain(|agent, _| id != agent);
+        if super::memory::copied(&common, &notes, &shared) {
+            return Ok(true);
         }
-        if let Some(updates) = other.get_mut("peer_updates").and_then(Value::as_array_mut) {
-            updates.retain(|update| update["agent_id"] != *id);
+        let id = writer["agent_id"]
+            .as_str()
+            .ok_or_else(|| WorkerError("missing history owner".into()))?;
+        let mut own = vec![&body["participant_views"][id]];
+        if body["post"]["who"] == id {
+            own.push(&body["post"]["text"]);
         }
-        if other["post"]["who"] == *id {
-            other["post"] = Value::Null;
+        if let Some(updates) = body["peer_updates"].as_array() {
+            own.extend(
+                updates
+                    .iter()
+                    .filter(|u| u["agent_id"] == id)
+                    .map(|u| &u["note"]),
+            );
         }
-        if super::memory::copied(&other, &notes, &shared) {
+        let mut allowed = shared.clone();
+        allowed.extend(passages(writer));
+        if super::memory::copied(&json!(own), &notes, &allowed) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+fn passages(person: &Value) -> Vec<&str> {
+    person["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|event| event["detail"].as_str())
+        .chain(person["peer_update"]["note"].as_str())
+        .collect()
 }

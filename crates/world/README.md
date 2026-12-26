@@ -11,8 +11,7 @@ Cradle is [MIT licensed](../../LICENSE). The [licence policy](../../docs/license
 
 1. Give `Schedule::new` the product and person with agent `world`. Supply the same
    slots on restart and append future slots in order. Times are epoch milliseconds.
-   A day key uses the UTC day number and milliseconds within that day. The caller
-   supplies the participants' character, place, availability and prior stance.
+   The caller supplies the participants' character, place, availability and prior stance.
 2. Start the seat once. Pass `World::new(schedule, seat, model)` to the runtime
    driver on each wake. The driver claims one step, runs it at idle priority and
    commits the proposal. When interrupted it releases the claim. `done` includes
@@ -23,6 +22,29 @@ Cradle is [MIT licensed](../../LICENSE). The [licence policy](../../docs/license
    work. Each character keeps up to three distinct waiting times less than a
    day old. A single `gap/<character>/<from>/<to>` closes that character's
    older slots, including meetings with them. Other entries stay due.
+
+## Naming a day
+
+Set `Day.name` to a stable identifier for one waking period and `Day.close`
+to the time the character falls asleep. The caller converts local times to
+instants. A day can cross midnight or last longer than 24 hours. Each slot
+must be distinct and strictly before `close`. A day with no slots still
+has a close.
+
+Use a different name for each day of the same character. Different characters
+may use the same name. As with agent IDs, names must be nonempty, have no
+leading or trailing whitespace and contain no control characters, `/` or `+`.
+Keep the name and slot instants unchanged on restart. Entry keys are
+`day/<agent>/named/<name>/<epoch-ms>` and the close key is
+`day/<agent>/named/<name>/close`.
+
+Older `day/<agent>/<UTC-day>/<ms-within-day>` and corresponding `/close`
+records stay readable as history. They cannot complete a named step, even
+when its name is numeric. Cradle does not rewrite old keys. To avoid replaying
+work during an upgrade, finish any open day with the old worker and start
+the named schedule with the next waking period.
+
+## Events and memory
 
 Each optional timeline post belongs to its event and shares its commit. It has
 an author and text. The worker assigns the event time as posting time. The product decides
@@ -39,7 +61,10 @@ depends only on World records.
 
 Before proposing an event, the worker checks every answer string, including
 views and posts, for copied passages. Comparison ignores case and folds
-punctuation and whitespace into word boundaries. Hangul, kana and Han
+punctuation and whitespace into word boundaries. Comparison skips Unicode
+default-ignorable characters, including zero-width joiners and variation
+selectors. Prose containing only whitespace and these characters is refused.
+Accepted text retains its original joiners and selectors. Hangul, kana and Han
 runs can match across spaces. Five consecutive words or ten consecutive
 Hangul, kana or Han characters count across sentence boundaries. A complete sentence
 counts from three words or eight such characters. Two words from the end
@@ -51,8 +76,10 @@ A two-word memory such as 비가 왔다 still blocks 아침부터 비가 왔다.
 
 In a meeting the same check protects each participant's earlier views, day
 entries and last note about the other participant. Only the writer's own
-view, note and post may repeat those passages. The meeting's place, topic
-and observed events are shared. When a request is shortened, the worker
+view, note and post may repeat those passages. When both histories contain
+one passage, either writer may reuse it in their own prose. Shared fields
+still reject it unless it appears in the meeting's place, topic or observed
+events. When a request is shortened, the worker
 keeps one original meeting history and its observations locally for this check.
 **The check cannot detect a paraphrase of private history or recalled memory.**
 On the same worker, a retry of that step gets a brief explanation without

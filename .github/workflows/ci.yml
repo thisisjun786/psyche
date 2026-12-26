@@ -136,6 +136,12 @@ jobs:
         run: cargo clippy --manifest-path tests/icarus-replay/Cargo.toml --locked --all-targets -- -D warnings
       - name: Test Icarus replay
         run: cargo test --manifest-path tests/icarus-replay/Cargo.toml --locked
+      - name: Check Icarus kit formatting
+        run: cargo fmt --manifest-path tests/icarus-kit/Cargo.toml --all -- --check
+      - name: Lint Icarus kit
+        run: cargo clippy --manifest-path tests/icarus-kit/Cargo.toml --locked --workspace --all-targets -- -D warnings
+      - name: Test Icarus kit
+        run: cargo test --manifest-path tests/icarus-kit/Cargo.toml --locked --workspace
 
   toolbox:
     name: Toolbox

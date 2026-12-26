@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io,
+    io::{self, Write},
     path::PathBuf,
 };
 
@@ -172,11 +172,10 @@ impl Seat {
         };
         let result = f(&mut state);
         let tmp = self.0.join("pending");
-        let file = File::create(&tmp)?;
-        serde_json::to_writer(&file, &state)?;
-        file.sync_all()?;
+        let mut file = File::create(&tmp)?;
+        file.write_all(&serde_json::to_vec(&state)?)?;
+        // Tests kill the writer process. Atomic rename suffices for readers that survive it.
         fs::rename(tmp, path)?;
-        File::open(&self.0)?.sync_all()?;
         Ok(result)
     }
     fn apply<'a, T: Send + 'a>(

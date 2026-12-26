@@ -175,6 +175,65 @@ fn projected(items: &[Item]) -> (Request, Option<Reset>) {
 }
 
 #[test]
+fn fork_and_retry_recover_the_previous_mark_across_a_long_append() {
+    use psyche_model::usage::{Attempt, receipt};
+    use psyche_model::wire::{previous, wire_after};
+    let mut items = journal();
+    let Entry::Opened(opening) = &mut items[0].event else {
+        unreachable!()
+    };
+    opening.format = Format::Messages;
+    words(&mut items, "earlier");
+    let (first, _) = projected(&items);
+    let account = affinity(&first, b"installation");
+    let before = wire(&first, Format::Messages, &account).unwrap();
+    assert_eq!(before.marks.len(), 3);
+    let used = |request, w: &Wire| {
+        Entry::Used(Box::new(receipt(
+            Attempt {
+                request,
+                attempt: 1,
+                model: &first.model,
+                format: Format::Messages,
+                sent_ms: 1,
+                first_piece_ms: None,
+                ended_ms: 2,
+                reset: None,
+            },
+            w,
+            Usage::default(),
+            None,
+        )))
+    };
+    push(&mut items, used(1, &before));
+    for n in 0..25 {
+        words(&mut items, &format!("new {n}"));
+    }
+    let rebuild = |session: &str, journal: &[Item], run, number| {
+        let (format, request, reset) = replay(&key(session), journal).unwrap();
+        assert_eq!(reset, None);
+        wire_after(
+            &request,
+            format,
+            &affinity(&request, b"installation"),
+            previous(journal, run, number),
+        )
+        .unwrap()
+    };
+    let next = rebuild("parent", &items, RunId(3), 2);
+    assert_eq!(next.marks.len(), 4);
+    assert!(before.is_continued_by(&next));
+    let parsed: serde_json::Value = serde_json::from_slice(&next.bytes).unwrap();
+    assert_eq!(
+        parsed["messages"][0]["content"][0]["cache_control"]["type"],
+        "ephemeral"
+    );
+    assert_eq!(next.bytes, rebuild("fork", &items, RunId(4), 1).bytes);
+    push(&mut items, used(2, &next));
+    assert_eq!(next.bytes, rebuild("parent", &items, RunId(3), 2).bytes);
+}
+
+#[test]
 fn fork_replays_exact_opening_and_receipts_seal_messages() {
     let mut items = journal();
     push(&mut items, Entry::Note("fixture".into(), note("opening")));

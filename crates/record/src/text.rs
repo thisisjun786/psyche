@@ -115,6 +115,44 @@ pub(super) fn check(value: &Value, hidden: &[String], seq: u64) -> Result<(), St
     Ok(())
 }
 
+/// Reserved journal representation of a blocked call. Never dispatch it,
+/// including when restoring a run before its permission decision.
+pub const MASKED_ARGUMENTS: &str = r#"{"_psyche_masked":true}"#;
+
+fn answer_text(answer: &mut Answer, hidden: &[String]) {
+    for block in &mut answer.blocks {
+        match block {
+            Block::Text(s) | Block::Result { text: s, .. } => *s = stored(s, hidden, None),
+            Block::Call { .. } | Block::Image { .. } | Block::Opaque { .. } => {}
+        }
+    }
+    if let Some(stop) = &mut answer.native_stop {
+        *stop = stored(stop, hidden, None);
+    }
+}
+
+/// Return the recordable answer and zero-based indices in `Answer::blocks`
+/// of calls the runtime must refuse. Drop the answer on `None`: a sensitive
+/// field remains that cannot safely be changed, such as a provider signature.
+/// Clean argument JSON keeps its exact spelling. The writer still checks
+/// every field independently and never grants permission through this helper.
+pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<usize>)> {
+    let mut answer = answer.clone();
+    answer_text(&mut answer, hidden);
+    let mut blocked = Vec::new();
+    for (index, block) in answer.blocks.iter_mut().enumerate() {
+        let Block::Call { args, .. } = block else {
+            continue;
+        };
+        if args.0 == MASKED_ARGUMENTS || check(&Value::String(args.0.clone()), hidden, 0).is_err() {
+            args.0 = MASKED_ARGUMENTS.into();
+            blocked.push(index);
+        }
+    }
+    check(&crate::pieces::encode_answer(&answer), hidden, 0).ok()?;
+    Some((answer, blocked))
+}
+
 pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) {
     let hidden = &session.hidden;
     let mask = |s: &mut String| *s = session.stored_text(s);
@@ -132,17 +170,7 @@ pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) {
             mask(plug);
             mask(&mut n.text)
         }
-        Entry::Answer { answer, .. } => {
-            for block in &mut answer.blocks {
-                match block {
-                    Block::Text(s) | Block::Result { text: s, .. } => mask(s),
-                    Block::Call { .. } | Block::Image { .. } | Block::Opaque { .. } => {}
-                }
-            }
-            if let Some(stop) = &mut answer.native_stop {
-                mask(stop)
-            }
-        }
+        Entry::Answer { answer, .. } => answer_text(answer, hidden),
         Entry::Used(r) => {
             mask(&mut r.model);
             for field in [&mut r.actual_model, &mut r.account, &mut r.miss_reason]

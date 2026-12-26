@@ -12,6 +12,7 @@ mod pieces;
 mod sessions;
 mod text;
 pub use sessions::{SessionInfo, Sessions};
+pub use text::{MASKED_ARGUMENTS, mask_answer};
 pub mod tools;
 pub use file::FileStore;
 pub use psyche_outlets::Store;

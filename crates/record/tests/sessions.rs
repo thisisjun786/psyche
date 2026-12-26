@@ -178,6 +178,104 @@ async fn start(db: &Sessions) -> Session<FileStore> {
 }
 
 #[tokio::test]
+async fn hidden_arguments_stay_blocked_after_reopen() {
+    use psyche_record::{MASKED_ARGUMENTS, mask_answer};
+    let folder = Folder::new("masked-call");
+    let db = Sessions::at(&folder.0);
+    let hidden = vec!["violet meadow".into()];
+    let mut s = start(&db).await.with_hidden(hidden.clone());
+    let call = |id: &str, args: &str| Block::Call {
+        id: id.into(),
+        item_id: None,
+        tool: "read".into(),
+        args: Json(args.into()),
+    };
+    let clean = r#" { "z":1.00e+2, "a":"\u0061" } "#;
+    let answer = Answer {
+        blocks: vec![
+            Block::Text("violet meadow".into()),
+            call("a", r#"{"path":["violet\tmeadow"]}"#),
+            call("b", clean),
+            call("c", r#"{"violet\u0020meadow":true}"#),
+            call("d", r#"{"nested":"{\"value\":\"violet\\nmeadow\"}"}"#),
+        ],
+        end: Some(Stop::Calls),
+        native_stop: None,
+    };
+    let entry = |answer| Entry::Answer {
+        request: 9,
+        attempt: 1,
+        answer,
+    };
+    let path = folder.journal();
+    let before = fs::read(&path).unwrap();
+    assert_eq!(
+        s.record(entry(answer.clone())).await,
+        Err(StoreError::Damaged { seq: 12 })
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let (safe, blocked) = mask_answer(&answer, &hidden).unwrap();
+    assert_eq!(blocked, [1, 3, 4]);
+    assert_eq!(safe.blocks[0], Block::Text(psyche_masking::SECRET.into()));
+    assert_eq!(safe.blocks[2], call("b", clean));
+    for i in blocked {
+        let Block::Call { args, .. } = &safe.blocks[i] else {
+            panic!("missing call")
+        };
+        assert_eq!(args.0, MASKED_ARGUMENTS);
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&args.0)
+                .unwrap()
+                .is_object()
+        );
+    }
+    s.record(entry(safe.clone())).await.unwrap();
+    drop(s);
+    assert!(!fs::read_to_string(&path).unwrap().contains("violet"));
+    let items = resume(&db, &key()).await.items().unwrap();
+    let Entry::Answer {
+        answer: recovered, ..
+    } = &items.last().unwrap().event
+    else {
+        panic!("missing answer")
+    };
+    assert_eq!(recovered, &safe);
+    assert_eq!(mask_answer(recovered, &[]).unwrap().1, [1, 3, 4]);
+}
+
+#[test]
+fn sensitive_immutable_answer_fields_require_dropping_the_answer() {
+    let secret = "violet meadow";
+    let call = |id: &str, item_id: Option<String>, tool: &str| Block::Call {
+        id: id.into(),
+        item_id,
+        tool: tool.into(),
+        args: Json("{}".into()),
+    };
+    for block in [
+        call(secret, None, "read"),
+        call("c", Some(secret.into()), "read"),
+        call("c", None, secret),
+        Block::Opaque {
+            provider: "provider".into(),
+            model: "model".into(),
+            raw: Json(r#"{"signature":"violet\tmeadow"}"#.into()),
+        },
+        Block::Image {
+            mime: "image/png".into(),
+            base64: secret.into(),
+        },
+    ] {
+        let answer = Answer {
+            blocks: vec![block],
+            end: Some(Stop::Done),
+            native_stop: None,
+        };
+        assert_eq!(psyche_record::mask_answer(&answer, &[secret.into()]), None);
+    }
+}
+
+#[tokio::test]
 async fn heard_note_comparison_matches_the_reopened_journal() {
     let folder = Folder::new("heard");
     let db = Sessions::at(&folder.0);

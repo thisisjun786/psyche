@@ -90,6 +90,10 @@ names and PIDs, or that exit could not be confirmed. A stop cannot report
 success while that check still fails. Closing and reopening keeps the check
 in force until the adapter confirms the command is gone.
 
+On reopening, if Psyche cannot confirm that a child's command ended, it
+reports the outcome as unknown and warns that the command may still be running.
+Psyche then stops watching that command and does not block new outward actions because of it.
+
 Clone `Live` to send commands from several tasks. `say` returns a durable
 message ID. `take_back` accepts queued words until reserved. `stop` waits
 for termination or reports survivors. `close` parks the session and releases

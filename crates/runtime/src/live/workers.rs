@@ -28,6 +28,10 @@ pub(super) struct Workers {
 }
 
 impl Workers {
+    pub(super) fn unconfirmed(&self) -> bool {
+        !self.uncertain.is_empty() || !self.descendants.is_empty()
+    }
+
     pub(super) fn new(tools: Arc<dyn Tools>) -> Self {
         Self {
             tools,

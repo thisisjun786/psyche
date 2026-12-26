@@ -8,6 +8,8 @@ use std::time::Duration;
 use tokio::task::JoinSet;
 
 pub(super) struct Job {
+    pub reopening: bool,
+    pub ready: Option<oneshot::Sender<bool>>,
     pub act: Act,
     pub start: ChildStarted,
     pub opening: Opening,
@@ -20,7 +22,8 @@ pub(super) struct Job {
 pub(super) struct Completion {
     pub act: Act,
     pub start: ChildStarted,
-    pub items: Result<Vec<Item>, Error>,
+    /// None means an earlier launch could not be confirmed gone on reopening.
+    pub items: Result<Option<Vec<Item>>, Error>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -33,9 +36,10 @@ enum Control {
 
 #[derive(Default)]
 pub(super) struct Group {
+    pub(super) unconfirmed: Vec<Act>,
     tasks: JoinSet<Completion>,
     control: watch::Sender<Control>,
-    running: std::collections::HashSet<u64>,
+    pub(super) running: std::collections::HashSet<u64>,
 }
 
 impl Group {
@@ -108,7 +112,7 @@ impl Job {
         &mut self,
         app: &mut Icarus,
         mut control: watch::Receiver<Control>,
-    ) -> Result<Vec<Item>, Error> {
+    ) -> Result<Option<Vec<Item>>, Error> {
         let key = &self.start.child;
         let grant = &self.start.grant;
         app.child = true;
@@ -133,8 +137,21 @@ impl Job {
         )
         .await?;
         let items = driver.session.items()?;
+        // Opening has already checked the original launch. Do not run
+        // the child again if that check left a worker outstanding.
+        let unresolved = self.reopening
+            && driver
+                .workers
+                .as_ref()
+                .is_some_and(workers::Workers::unconfirmed);
+        if let Some(ready) = self.ready.take() {
+            let _ = ready.send(unresolved);
+        }
+        if unresolved {
+            return Ok(None);
+        }
         if !driver.active {
-            return Ok(items);
+            return Ok(Some(items));
         }
         let action = self
             .book
@@ -154,7 +171,7 @@ impl Job {
             driver.input(Input::Stop).await?;
         } else if initial == Control::Park {
             driver.command(Command::Close).await?;
-            return Ok(driver.session.items()?);
+            return Ok(Some(driver.session.items()?));
         }
         let (tx, rx) = mpsc::channel(1);
         let result = {
@@ -182,7 +199,7 @@ impl Job {
             driver.cut().await?;
             return Err(error);
         }
-        Ok(driver.session.items()?)
+        Ok(Some(driver.session.items()?))
     }
 }
 

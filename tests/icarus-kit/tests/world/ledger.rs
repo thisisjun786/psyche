@@ -113,7 +113,7 @@ async fn reopening_at_every_boundary_preserves_keys_and_requests() {
             for _ in 0..steps {
                 seq += 1;
                 let fresh = Village::open(restart.path(), plan(2), replay.clone()).await;
-                let written = Outcome::Committed(Committed::Written(seq));
+                let written = Outcome::Committed(Committed::Written(vec![seq]));
                 assert_eq!(
                     driver.work(&world, now, &Cancel::default()).await.outcome,
                     written
@@ -169,7 +169,10 @@ async fn simultaneous_wakes_write_once_in_either_order() {
             matches!(other, Outcome::Held(until) if until > now),
             "{other:?}"
         );
-        assert_eq!(wake.await, Outcome::Committed(Committed::Written(seq)));
+        assert_eq!(
+            wake.await,
+            Outcome::Committed(Committed::Written(vec![seq]))
+        );
         let rows = second.records().await;
         let calls = std::mem::take(&mut *model.0.lock().unwrap());
         assert_eq!(calls.len(), 1);

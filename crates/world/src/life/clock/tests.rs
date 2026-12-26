@@ -339,6 +339,35 @@ fn outside_waits_and_counts_once() {
 }
 
 #[test]
+fn a_talk_already_told_does_not_count_again_under_another_name() {
+    let mut sim = Sim::new(2);
+    let talked = |agent: &str, id: &str, until| Outside::Talked {
+        agent: agent.into(),
+        source: SourceRef {
+            id: id.into(),
+            revision: 1,
+        },
+        until,
+    };
+    let told = talked("fern", "noon", at(0, 6, 30));
+    sim.outside = vec![told.clone()];
+    let t = at(0, 6, 50);
+    assert_eq!(sim.step(t), Some(Due::Outside(told)));
+    // The first exchange cannot be read any more, or the wall clock went back.
+    let other = talked("kite", "tea", at(0, 6, 20));
+    let later = talked("fern", "evening", at(0, 6, 40));
+    sim.outside = vec![
+        talked("fern", "noon-2", at(0, 6, 30)),
+        talked("fern", "earlier", at(0, 6, 10)),
+        other.clone(),
+        later.clone(),
+    ];
+    assert_eq!(sim.step(t), Some(Due::Outside(other)));
+    assert_eq!(sim.step(t), Some(Due::Outside(later)));
+    assert_eq!(sim.step(t), None);
+}
+
+#[test]
 fn timer_matches_minute_polling() {
     let run = |timer| {
         let mut sim = Sim::new(4);

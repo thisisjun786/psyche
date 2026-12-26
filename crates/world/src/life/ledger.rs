@@ -577,6 +577,8 @@ pub struct Life {
     pub days: BTreeMap<AgentId, DayState>,
     /// `clock`: keys of the outside items already recorded.
     pub outside: BTreeSet<String>,
+    /// `clock`: the end of the latest talk with the person each character has told of.
+    pub talked: BTreeMap<AgentId, Ms>,
     /// `clock`: words that reached someone awake who has not thought about them.
     pub unweighed: BTreeMap<AgentId, Vec<Seq>>,
     /// `judge`

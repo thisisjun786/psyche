@@ -46,6 +46,9 @@ impl Clock for Wall {
 #[derive(Clone)]
 struct Locked(Arc<FileStore>);
 
+#[cfg(test)]
+mod talks;
+
 struct JournalTalks {
     db: Sessions,
     key: SessionKey,

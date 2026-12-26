@@ -21,6 +21,19 @@ propagates through `Proposal.made_from` and its descendants. The proposing
 engine must include every contributing source there. For example, a step
 can check a whole stretch while a record depends on just one quoted line.
 
+The seat numbers a step's records consecutively. Its completion takes the
+last of those numbers, or the next number alone for an empty step. This
+advances `seen` even when there is nothing to read. One snapshot publishes
+the records, completion and driver disposition together.
+
+`fallen_since` numbers the withdrawn source first, then newly fallen
+descendants in record order. The revision is the last known revision or
+zero for an unseen outside source. Older snapshots kept only tombstones.
+On upgrade, outside tombstones are ordered by ID with revision zero, then
+record tombstones by record number with revision one. Old record numbers
+remain the completion numbers. The next update persists the reconstructed
+history and all subsequent withdrawals append to it.
+
 Keys and retry counts are scoped by engine and owner. Expiry permits takeover
 at the next `claim`. The commit contract supplies no clock, so takeover fences
 the previous holder. `Proposal.at` is event time. By default the seat accepts

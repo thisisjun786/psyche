@@ -57,6 +57,8 @@ pub struct Step {
     pub owner: Owner,
     pub key: StepKey,
     pub basis: Vec<SourceRef>,
+    /// Last completion number for this engine and owner, including empty steps.
+    /// Zero means no completed steps. None skips the comparison.
     pub seen: Option<u64>,
 }
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -75,10 +77,12 @@ pub enum Refusal {
     NotAllowed,
     Invalid,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Committed {
-    Written(u64),
-    Already(u64),
+    /// Record numbers in proposal order. Empty for a step without records.
+    Written(Vec<u64>),
+    /// The original receipt, including any records since withdrawn.
+    Already(Vec<u64>),
     Refused(Refusal),
 }
 /// It is not known whether it was written. The caller asks again with `claim`: the key makes that safe.

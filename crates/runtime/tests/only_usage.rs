@@ -138,14 +138,14 @@ impl Worker for Two {
             )))
         })
     }
-    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
-        Ok(says("memory"))
+    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
+        Ok(vec![says("memory")])
     }
     fn shorter(&self, _: &Step, _: &Private) -> Option<Private> {
         None
     }
-    fn give_up(&self, _: &Step) -> Proposal {
-        says("none")
+    fn give_up(&self, _: &Step) -> Vec<Proposal> {
+        vec![says("none")]
     }
 }
 async fn nothing_is_given_up(bad: Bad) {
@@ -244,7 +244,10 @@ async fn exhausted_later_retries_refund_the_claim_until_the_gateway_recovers() {
             assert!(rows.is_empty());
             assert!(seat.done("two", &owner, 0, 9).await.unwrap().is_empty());
         } else {
-            assert_eq!(work.outcome, Outcome::Committed(Committed::Written(1)));
+            assert_eq!(
+                work.outcome,
+                Outcome::Committed(Committed::Written(vec![1]))
+            );
             assert_eq!(work.usage.len(), 1);
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].key, StepKey("0".into()));

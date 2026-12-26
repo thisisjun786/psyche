@@ -47,21 +47,24 @@ impl DriverSeat for FileSeat {
     fn finish_step(
         &self,
         claim: Claim,
-        proposal: Proposal,
+        proposals: Vec<Proposal>,
         disposition: Disposition,
     ) -> BoxFuture<'_, Result<Committed, Unsure>> {
         Box::pin(async move {
             let step = claim.step();
-            let allowed = (self.allows)(&step.engine, &step.owner, &proposal.kind);
-            self.file.update(|state| {
-                if let Some(seq) = state.finished(step) {
-                    return Ok(Committed::Already(seq));
+            let allowed = proposals
+                .iter()
+                .all(|p| (self.allows)(&step.engine, &step.owner, &p.kind));
+            let written = |result: &Committed| matches!(result, Committed::Written(_));
+            self.file.update_if(written, |state| {
+                if let Some(done) = state.finished(step) {
+                    return Ok(Committed::Already(done.records.clone()));
                 }
-                let index = match state.authorize(&claim, &proposal) {
+                let index = match state.authorize(&claim, &proposals) {
                     Ok(i) => i,
                     Err(reason) => return Ok(Committed::Refused(reason)),
                 };
-                if proposal.kind.trim().is_empty() {
+                if proposals.iter().any(|p| p.kind.trim().is_empty()) {
                     return Ok(Committed::Refused(Refusal::Invalid));
                 }
                 if !allowed {
@@ -74,20 +77,34 @@ impl DriverSeat for FileSeat {
                 if engine.halted(&step.owner).is_some() {
                     return Ok(Committed::Refused(Refusal::Stopped));
                 }
-                let seq = increment(state.records.len() as u64)?;
-                let row = Row {
-                    seq,
-                    work: state.pending.swap_remove(index).work,
-                    kind: proposal.kind,
-                    at: proposal.at.0,
-                    body: proposal.body.0,
-                    made_from: sources(&proposal.made_from),
-                };
-                for (id, revision) in &row.made_from {
-                    state.sources.insert(id.clone(), Some(*revision));
+                let work = state.pending.swap_remove(index).work;
+                let mut last = state.completed.last().map_or(0, |done| done.last);
+                let mut records = Vec::with_capacity(proposals.len());
+                if proposals.is_empty() {
+                    last = increment(last)?;
                 }
-                state.sources.insert(row.source(), Some(1));
-                state.records.push(row);
+                for proposal in proposals {
+                    last = increment(last)?;
+                    let row = Row {
+                        seq: last,
+                        work: work.clone(),
+                        kind: proposal.kind,
+                        at: proposal.at.0,
+                        body: proposal.body.0,
+                        made_from: sources(&proposal.made_from),
+                    };
+                    for (id, revision) in &row.made_from {
+                        state.sources.insert(id.clone(), Some(*revision));
+                    }
+                    state.sources.insert(row.source(), Some(1));
+                    state.records.push(row);
+                    records.push(last);
+                }
+                state.completed.push(Completion {
+                    last,
+                    work,
+                    records: records.clone(),
+                });
                 match disposition {
                     Disposition::Ready => {}
                     Disposition::Answer => engine.clear(&step.owner),
@@ -110,7 +127,7 @@ impl DriverSeat for FileSeat {
                         }
                     }
                 }
-                Ok(Committed::Written(seq))
+                Ok(Committed::Written(records))
             })
         })
     }

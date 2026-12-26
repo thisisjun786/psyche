@@ -21,8 +21,11 @@ use std::{
 const ENGINE: &str = "recovery";
 const CHILD_PATH: &str = "RECOVERY_DRIVER_PATH";
 const PAUSE: &str = "RECOVERY_DRIVER_PAUSE";
-const WRITTEN: Outcome = Outcome::Committed(Committed::Written(1));
 const EXPIRES: u64 = 2 * 100;
+
+fn written() -> Outcome {
+    Outcome::Committed(Committed::Written(vec![1]))
+}
 
 fn owner() -> Owner {
     Owner::new("app", "reader", "agent").unwrap()
@@ -161,7 +164,7 @@ impl Worker for Script {
         None
     }
 
-    fn read(&self, _: &Step, asked: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
+    fn read(&self, _: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
         checkpoint("read");
         let [answer] = asked else {
             panic!("expected one answer")
@@ -169,7 +172,7 @@ impl Worker for Script {
         if answer.answer.0 == "0" {
             return Err(WorkerError("zero is outside the worker's range".into()));
         }
-        Ok(proposal("answer", answer.answer.clone()))
+        Ok(vec![proposal("answer", answer.answer.clone())])
     }
 
     fn shorter(&self, _: &Step, asked: &Private) -> Option<Private> {
@@ -179,8 +182,8 @@ impl Worker for Script {
         Some(run)
     }
 
-    fn give_up(&self, _: &Step) -> Proposal {
-        proposal("gave-up", Json("null".into()))
+    fn give_up(&self, _: &Step) -> Vec<Proposal> {
+        vec![proposal("gave-up", Json("null".into()))]
     }
 }
 
@@ -232,7 +235,7 @@ async fn death_at_each_boundary() {
         let expected = if env::var(PAUSE).unwrap() == "restart" {
             Outcome::Committed(Committed::Refused(Refusal::Stopped))
         } else {
-            WRITTEN
+            written()
         };
         assert_eq!(result.outcome, expected);
         checkpoint("after-commit");
@@ -255,7 +258,7 @@ async fn death_at_each_boundary() {
         let recovery = drive(path, 1, "2");
         let expected = match point {
             "next" => {
-                assert_eq!(recovery.outcome, WRITTEN);
+                assert_eq!(recovery.outcome, written());
                 assert_eq!(recovery.usage.len(), 1);
                 proposal("answer", Json("2".into()))
             }
@@ -268,7 +271,7 @@ async fn death_at_each_boundary() {
                 assert_eq!(recovery.outcome, Outcome::Held(At(EXPIRES)), "{point}");
                 assert!(recovery.usage.is_empty());
                 let expired = drive(path, EXPIRES, "2");
-                assert_eq!(expired.outcome, WRITTEN, "{point}");
+                assert_eq!(expired.outcome, written(), "{point}");
                 assert!(expired.usage.is_empty());
                 proposal("gave-up", Json("null".into()))
             }
@@ -287,7 +290,7 @@ async fn killed_during_call_can_be_reclaimed_at_twice_the_run_limit() {
     assert_eq!(held.outcome, Outcome::Held(At(EXPIRES)));
     assert!(held.usage.is_empty());
     let recovered = drive_with_tries(dir.path(), EXPIRES, "2", 2);
-    assert_eq!(recovered.outcome, WRITTEN);
+    assert_eq!(recovered.outcome, written());
     assert_eq!(recovered.usage.len(), 1);
     assert_finished(dir.path(), proposal("answer", Json("2".into())));
 }
@@ -313,7 +316,7 @@ async fn restart_during_answer_fences_the_old_driver() {
     resume(child);
     assert!(block(seat.done(ENGINE, &owner(), 0, 1)).unwrap().is_empty());
     let replacement = drive(dir.path(), 1, "2");
-    assert_eq!(replacement.outcome, WRITTEN);
+    assert_eq!(replacement.outcome, written());
     assert_eq!(replacement.usage.len(), 1);
     assert_finished(dir.path(), proposal("answer", Json("2".into())));
 }
@@ -325,7 +328,7 @@ async fn worker_read_error_keeps_usage_and_spends_the_try() {
     assert_eq!(invalid.outcome, Outcome::Unreadable);
     assert_eq!(invalid.usage.len(), 1);
     let expired = drive(dir.path(), EXPIRES, "2");
-    assert_eq!(expired.outcome, WRITTEN);
+    assert_eq!(expired.outcome, written());
     assert!(expired.usage.is_empty());
     assert_finished(dir.path(), proposal("gave-up", Json("null".into())));
 }

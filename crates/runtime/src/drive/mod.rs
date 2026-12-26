@@ -49,10 +49,11 @@ pub trait DriverSeat: Commit {
     ) -> BoxFuture<'a, Result<Option<[StepKey; 3]>, Unsure>>;
     fn resume<'a>(&'a self, engine: &'a str, owner: &'a Owner)
     -> BoxFuture<'a, Result<(), Unsure>>;
+    /// Apply the disposition once for the entire step, even for an empty batch.
     fn finish_step(
         &self,
         claim: Claim,
-        proposal: Proposal,
+        proposals: Vec<Proposal>,
         disposition: Disposition,
     ) -> BoxFuture<'_, Result<Committed, Unsure>>;
 }
@@ -196,11 +197,11 @@ impl Driver<'_> {
             }
             Claimed::Yours(c) => c,
         };
-        let proposal = match todo {
-            Todo::Ready(_, p) => (p, Disposition::Ready),
+        let batch = match todo {
+            Todo::Ready(_, proposals) => (proposals, Disposition::Ready),
             Todo::Ask(_, run) => {
                 match self.draw(worker, &claim, run, cancel, tally, budget).await {
-                    Ok(p) => p,
+                    Ok(batch) => batch,
                     // Leave the counted attempt in place until the lease expires.
                     Err(
                         reason @ (Outcome::TimedOut
@@ -220,13 +221,13 @@ impl Driver<'_> {
                 }
             }
         };
-        self.finish(claim, proposal, cancel).await
+        self.finish(claim, batch, cancel).await
     }
 
     async fn finish(
         &self,
         claim: Claim,
-        (proposal, disposition): (Proposal, Disposition),
+        (proposals, disposition): (Vec<Proposal>, Disposition),
         cancel: &Cancel,
     ) -> Result<Outcome, Unsure> {
         if cancel.is_cancelled() {
@@ -235,7 +236,7 @@ impl Driver<'_> {
         }
         // Never replay a write after Unsure. The next wake claims by the same stable key.
         self.seat
-            .finish_step(claim, proposal, disposition)
+            .finish_step(claim, proposals, disposition)
             .await
             .map(Outcome::Committed)
     }
@@ -248,7 +249,7 @@ impl Driver<'_> {
         cancel: &Cancel,
         tally: &mut Tally,
         budget: Budget,
-    ) -> Result<(Proposal, Disposition), Outcome> {
+    ) -> Result<(Vec<Proposal>, Disposition), Outcome> {
         let step = claim.step();
         let mut remaining = MAX_SHORTENINGS;
         let mut answers = Vec::new();
@@ -350,7 +351,7 @@ impl Driver<'_> {
             .collect();
         worker
             .read(step, &asked)
-            .map(|p| (p, Disposition::Answer))
+            .map(|proposals| (proposals, Disposition::Answer))
             .map_err(|_| Outcome::Unreadable)
     }
 }

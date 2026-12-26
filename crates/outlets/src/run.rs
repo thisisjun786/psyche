@@ -39,23 +39,31 @@ pub trait Worker: Send + Sync {
         owner: &'a Owner,
         now: At,
     ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>>;
+    /// When to ask again if nothing else wakes this worker. None means only when woken.
+    fn wake_at<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _now: At,
+    ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
+        Box::pin(async { Ok(None) })
+    }
     /// HYPOTHESIS. Who answers the looks of its runs. None is a worker that only asks.
     fn looks(&self) -> Option<&dyn Looks> {
         None
     }
-    /// Turns the answers into one proposal, in the order of the runs. `asked` holds what was really sent, so a quote is checked against the
+    /// Turns the answers in run order into proposals. `asked` holds what was really sent, so a quote is checked against the
     /// very text the model saw. It checks everything that needs no store; it writes nothing.
-    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Proposal, WorkerError>;
+    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError>;
     /// The same question with less in it, after `TooLong`. The driver asks once per claim. A message is kept whole with its
     /// number or left out whole, so a quote can still be checked. `None`: it cannot be made shorter, and it is given up.
     fn shorter(&self, step: &Step, asked: &Private) -> Option<Private>;
     /// What to commit when the model gave no usable answer for good, so that one bad source does not hold the next.
-    fn give_up(&self, step: &Step) -> Proposal;
+    fn give_up(&self, step: &Step) -> Vec<Proposal>;
 }
 /// `Ready` needs no model: a long gap is closed with one of these.
 pub enum Todo {
     Ask(Step, Runs),
-    Ready(Step, Proposal),
+    Ready(Step, Vec<Proposal>),
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerError(pub String);

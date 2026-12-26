@@ -30,7 +30,7 @@ fn ready(step: Step, at: At, kind: &str, body: Value) -> Todo {
         body: Json(body.to_string()),
         made_from: vec![],
     };
-    Todo::Ready(step, p)
+    Todo::Ready(step, vec![p])
 }
 
 impl World {
@@ -168,7 +168,7 @@ impl Worker for World {
             }
         })
     }
-    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
+    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
         let slot = self
             .schedule
             .slots
@@ -193,7 +193,7 @@ impl Worker for World {
         {
             *key = Some(step.key.clone());
         }
-        result
+        Ok(vec![result?])
     }
     fn shorter(&self, step: &Step, asked: &Private) -> Option<Private> {
         let mut input: Value = serde_json::from_str(&asked.input).ok()?;
@@ -230,19 +230,19 @@ impl Worker for World {
             ..asked.clone()
         })
     }
-    fn give_up(&self, step: &Step) -> Proposal {
+    fn give_up(&self, step: &Step) -> Vec<Proposal> {
         let at = self
             .schedule
             .slots
             .iter()
             .find(|s| s.key == step.key.0)
             .map_or(At(0), |s| s.at);
-        Proposal {
+        vec![Proposal {
             kind: "world_give_up".into(),
             at,
             body: Json("{}".into()),
             made_from: vec![],
-        }
+        }]
     }
 }
 

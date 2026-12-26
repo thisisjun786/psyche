@@ -18,14 +18,28 @@ Use `with_past` to read the host journal. `Past::ended` lists stretches by end
 time. `Past::stretch` supplies original lines with message IDs and revisions,
 including actions, actual settlements and the notes that were supplied.
 Agent words and recalled notes can give context but cannot support a fact.
-Each proposal names the lines it quotes. The claim names the stretch.
+Each proposal names the lines it quotes. Before building a request, the
+worker checks the stretch, lines and note sources together with `Commit::fallen`.
+This also covers an original journal that still contains words forgotten in
+a damaged fork. Unknown external sources stand. An unavailable seat defers
+the request. If no lines survive, an empty result advances the stretch.
+The claim guards the stretch and all exposed sources until commit. Only
+quoted lines remain dependencies of the settled facts.
+
+Shortening keeps the original claim and its full basis. The driver and
+private host must await the source check before sending a shortened
+request. A pending check never counts as a failed shortening. Withdrawal
+invalidates the claim even if it happens after dispatch.
 
 The host can also offer `Remember` as an outward tool during a session.
 Pass the original person line to `keep` or `replace`. For `replace`, select
 the old fact with `FactPlace::from_fact(record, fact)` using the note's record
 number and the corresponding fact. `start` and `end` are UTF-8 byte offsets
 in the original line, with `end` excluded. Wait for settlement
-before acknowledging it. After a crash, check the exact key with `done`.
+before acknowledging it. Compute the key without a seat using
+`Remember::keep_key(line, quote)` or `Remember::replace_key(&old, line, quote)`.
+After a crash, pass that key to `done` with the same owner, even if the
+write never returned. Only `replace` checks the old record's visibility.
 The next recall can use the new fact without waiting for the session to end.
 Background extraction drops overlapping quotes. A replacement receipt
 names the old line and byte range and the new line. Overlapping quotes stay

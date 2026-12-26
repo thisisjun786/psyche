@@ -355,7 +355,7 @@ fn a_host_can_supply_closed_messages_without_a_conversation_store() {
         let (step, run) = ask(&worker, &owner);
         let held = hold(&db.seat, &step);
         let proposal = read_one(&worker, &step, &run, &reply);
-        assert_eq!(step.basis, std::slice::from_ref(&source));
+        assert_eq!(step.basis, [source.clone(), cited[0].clone()]);
         assert_eq!(proposal.at, END);
         assert_eq!(proposal.made_from, cited);
         assert_eq!(
@@ -461,7 +461,7 @@ fn only_verified_facts_survive_as_recallable_memory() {
     let unconnected = Moirai::new(db.seat.clone(), "model".into(), "low".into());
     assert!(block(unconnected.next(&owner, At(1))).unwrap().is_none());
     let draw = run(&db.seat, &worker, &owner, false);
-    assert_eq!(draw.basis, std::slice::from_ref(&source));
+    assert_eq!(draw.basis, guarded(source.clone()));
     silent(&Recall::new(db.seat.clone()), &owner, &context());
 
     db.reopen();
@@ -622,7 +622,7 @@ fn changed_revision_refuses_old_verification_and_starts_a_new_draw() {
     );
     let replacement = run(&db.seat, &worker, &owner, false);
     assert_ne!(draw.key, replacement.key);
-    assert_eq!(replacement.basis, [source]);
+    assert_eq!(replacement.basis, guarded(source));
 }
 
 #[test]
@@ -697,7 +697,7 @@ fn empty_answer_advances_to_the_next_source() {
         assert!(proposal.made_from.is_empty());
         assert_eq!(parse(&proposal.body.0), json!({"facts":[]}));
         write(&db.seat, held, proposal);
-        assert_eq!(ask(&worker, &owner).0.basis, [second]);
+        assert_eq!(ask(&worker, &owner).0.basis, guarded(second));
         silent(&Recall::new(db.seat.clone()), &owner, &context());
     }
 }
@@ -720,7 +720,12 @@ fn malformed_messages_give_up_without_a_model_then_advance() {
     assert_eq!(proposal.kind, "give_up");
     assert_eq!(proposal.made_from, step.basis);
     write(&db.seat, hold(&db.seat, &step), proposal);
-    assert_eq!(ask(&worker, &owner).0.basis, [next]);
+    assert_eq!(ask(&worker, &owner).0.basis, guarded(next));
+}
+
+fn guarded(source: SourceRef) -> [SourceRef; 3] {
+    let [a, b] = citations(source.revision);
+    [source, a, b]
 }
 
 #[test]

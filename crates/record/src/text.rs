@@ -161,10 +161,15 @@ pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<us
     Some((answer, blocked))
 }
 
-pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) -> Option<()> {
+pub(super) fn prepare(
+    event: &mut Entry,
+    session: &Session<impl Store>,
+    output_cut: Option<usize>,
+) -> Option<()> {
     let hidden = &session.hidden;
     let mask = |s: &mut String| *s = session.stored_text(s);
     match event {
+        Entry::Truncated { .. } => return None,
         Entry::Opened(o) => {
             o.tools.sort_by(|a, b| a.name.cmp(&b.name));
             mask(&mut o.fixed);
@@ -217,7 +222,7 @@ pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) -> Optio
                 How::Unknown => "\n[tool outcome unknown]",
                 How::Done | How::Failed | How::Blocked => "",
             };
-            let cut = (!status.is_empty()).then_some(text.len());
+            let cut = output_cut.or_else(|| (!status.is_empty()).then_some(text.len()));
             text.push_str(status);
             *text = stored(text, hidden, cut);
             view.start = text.ceil_char_boundary(view.start);

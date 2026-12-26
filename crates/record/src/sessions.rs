@@ -279,7 +279,7 @@ impl Sessions {
                 let mut withdrawal = item;
                 withdrawal.seq = prefix.len() as u64 + 1;
                 prefix.push(Json(
-                    serde_json::json!({"item":crate::codec::encode(&withdrawal)}).to_string(),
+                    serde_json::json!({"item":crate::codec::encode(&withdrawal)?}).to_string(),
                 ));
             }
         }

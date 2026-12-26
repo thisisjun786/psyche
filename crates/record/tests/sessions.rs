@@ -595,6 +595,29 @@ async fn unlocked_reader_observes_only_complete_batches() {
 }
 
 #[tokio::test]
+async fn old_session_keeps_original_speakers() {
+    let folder = Folder::new("before-speakers");
+    let db = Sessions::at(&folder.0);
+    drop(db.create(&key()).unwrap());
+    fs::write(
+        folder.journal(),
+        include_bytes!("support/before-speakers.jsonl"),
+    )
+    .unwrap();
+    let owner = &key().owner;
+    let (source, at) = db.ended(owner).await.unwrap().pop().unwrap();
+    assert_eq!(at, At(10));
+    let past = db.stretch(owner, &source).await.unwrap().unwrap();
+    println!("{past:#?}");
+    assert!(
+        matches!(&past.lines[0].what, What::Said { by: By::Person, text } if text == "original")
+    );
+    assert!(
+        matches!(&past.lines[3].what, What::Said { by: By::Agent, text } if text == "checking")
+    );
+}
+
+#[tokio::test]
 async fn past_tracks_original_results_and_invalidates_only_matching_revisions() {
     let folder = Folder::new("past");
     let db = Sessions::at(&folder.0);

@@ -28,6 +28,8 @@ On resume, use the recorded instructions and notes.
 * [Past](src/past.rs) lists ended runs in end-time order and reads a
   particular revision of a run. The reader includes model-only notes and
   recorded act outcomes, skips withdrawn lines and takes no writer lock.
+  A caller can identify another speaker with `By::Other(String)`. The
+  supplied name carries no authority to speak for the person or agent.
 
 * [Model](src/model.rs) separates preparing bytes with `Model::wire` from
   sending them with `Model::send`. The returned `Answering` stream must

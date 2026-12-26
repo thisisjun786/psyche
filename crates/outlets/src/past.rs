@@ -7,10 +7,12 @@ use crate::{
     outlets::{How, SourceRef},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum By {
     Person,
     Agent,
+    /// Speaker label supplied by the caller. It confers no role.
+    Other(String),
 }
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum What {

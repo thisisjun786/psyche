@@ -287,16 +287,23 @@ async fn exercise(format: Format, result: ActResult, how: Outcome, text: &str) {
 
 #[tokio::test(flavor = "current_thread")]
 async fn immediate_preserves_an_outward_result_already_returned_by_finish() {
-    let mut cases = Vec::new();
+    let mut failures = Vec::new();
     for format in [Format::Messages, Format::Responses] {
-        for (result, how, text) in [
-            (ActResult::Completed("sent".into()), Outcome::Done, "sent"),
+        for (name, result, how, text) in [
             (
+                "completed",
+                ActResult::Completed("sent".into()),
+                Outcome::Done,
+                "sent",
+            ),
+            (
+                "failed",
                 ActResult::Failed("refused".into()),
                 Outcome::Failed,
                 "refused",
             ),
             (
+                "truncated",
                 ActResult::Truncated {
                     text: "sent violet [limit]".into(),
                     cut: "sent violet".len(),
@@ -306,21 +313,18 @@ async fn immediate_preserves_an_outward_result_already_returned_by_finish() {
                 "sent «redacted-secret» [limit]",
             ),
         ] {
-            cases.push((
-                format,
-                text,
-                tokio::spawn(async move {
-                    timeout(Duration::from_secs(5), exercise(format, result, how, text))
-                        .await
-                        .unwrap();
-                }),
-            ));
-        }
-    }
-    let mut failures = Vec::new();
-    for (format, text, task) in cases {
-        if task.await.is_err() {
-            failures.push((format, text));
+            // Await each case before starting the next one's disk deadline.
+            let start = std::time::Instant::now();
+            let case = tokio::spawn(async move {
+                timeout(Duration::from_secs(5), exercise(format, result, how, text))
+                    .await
+                    .unwrap();
+            })
+            .await;
+            eprintln!("known_cut {format:?} {name} {:?}", start.elapsed());
+            if case.is_err() {
+                failures.push((format, name));
+            }
         }
     }
     assert!(failures.is_empty(), "{failures:?}");

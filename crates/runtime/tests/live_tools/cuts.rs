@@ -157,20 +157,21 @@ async fn replay_cut(format: Format, first_tool: &'static str) {
 
 #[tokio::test]
 async fn limited_read_replays_after_two_more_calls() {
-    let (messages, responses) = tokio::join!(
-        tokio::spawn(replay_cut(Format::Messages, "read_limited")),
-        tokio::spawn(replay_cut(Format::Responses, "read_limited"))
-    );
-    messages.unwrap();
-    responses.unwrap();
+    for format in [Format::Messages, Format::Responses] {
+        let start = std::time::Instant::now();
+        replay_cut(format, "read_limited").await;
+        eprintln!("limited_read {format:?} {:?}", start.elapsed());
+    }
 }
 
 #[tokio::test]
 async fn immediate_read_cut_replays_after_two_more_calls() {
     for format in [Format::Messages, Format::Responses] {
+        let start = std::time::Instant::now();
         timeout(Duration::from_secs(10), replay_cut(format, "read_slow"))
             .await
             .unwrap();
+        eprintln!("immediate_read {format:?} {:?}", start.elapsed());
     }
 }
 

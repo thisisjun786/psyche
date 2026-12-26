@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_loop::{Do, Event, Found, Limits, Mark, ModelError, Run, State, Why};
 use psyche_types::{Delivery, Kind, MessageId};
 use std::sync::{Barrier, mpsc};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Journal payloads for shortening and child sessions. The enclosing record
 //! supplies the sequence number when reporting damage.
 

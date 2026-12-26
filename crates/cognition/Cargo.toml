@@ -6,7 +6,7 @@ name = "psyche-cognition"
 version.workspace = true
 edition = "2024"
 publish = false
-license = "LicenseRef-LINA-Module-1.1"
+license = "MIT"
 
 [dependencies]
 psyche-outlets = { path = "../outlets" }

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Preserve raw provider fragments as strings inside the versioned envelope.
 use super::{family::*, pieces::*};
 use psyche_outlets::store::StoreError;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Only a complete model response can supply executable calls.
 #![forbid(unsafe_code)]
 mod live;

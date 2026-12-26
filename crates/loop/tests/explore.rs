@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Exhaust the reachable graph including crashes between individual effects.
 use psyche_loop::{Do, Event, Found, Limits, Mark, ModelError, Run, State, Why};
 use psyche_types::{

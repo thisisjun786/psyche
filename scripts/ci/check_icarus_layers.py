@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-"""Check the direct dependencies of required and optional Icarus crates."""
+# SPDX-License-Identifier: MIT
+"""Check Icarus layers and keep every engine independent of both core directories."""
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from graphlib import CycleError, TopologicalSorter
@@ -24,15 +25,55 @@ ALLOWED = {
 OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-cognition"}
 
 
-def check_repo(root: Path) -> list[str]:
+def packages(root: Path) -> list[dict]:
     result = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"],
         cwd=root, capture_output=True, text=True, check=True,
     )
-    metadata = json.loads(result.stdout)
-    members = {pkg["name"]: pkg for pkg in metadata["packages"]}
-    paths = {name: Path(pkg["manifest_path"]).parent.resolve() for name, pkg in members.items()}
+    return json.loads(result.stdout)["packages"]
+
+
+def core_dependencies(root: Path, workspace: list[dict]) -> list[str]:
+    cores = (root / "core", root / "crates/core")
     errors = []
+    seen = set()
+
+    def inspect(group: list[dict]) -> None:
+        for package in group:
+            source = Path(package["manifest_path"]).parent.resolve()
+            if source in seen or any(source.is_relative_to(core) for core in cores):
+                continue
+            seen.add(source)
+            for dep in package["dependencies"]:
+                if not dep.get("path"):
+                    continue
+                target = Path(dep["path"]).resolve()
+                if any(target.is_relative_to(core) for core in cores):
+                    errors.append(
+                        f"{package['name']} -> {dep['name']} ({dep['kind'] or 'normal'}): "
+                        f"remove the dependency on {target.relative_to(root)}. The core assembles engines."
+                    )
+
+    inspect(workspace)
+    # Replay and the inherited runtime have separate workspaces. Cargo expands
+    # renamed, inherited and target-specific dependencies for each of them.
+    for directory, children, files in os.walk(root):
+        here = Path(directory)
+        children[:] = [d for d in children if d not in {".git", "target", "node_modules"} and here / d not in cores]
+        if "Cargo.toml" in files and here != root and here not in seen:
+            try:
+                inspect(packages(here))
+            except subprocess.CalledProcessError as error:
+                errors.append(f"Cannot check {here.relative_to(root)}/Cargo.toml: {error.stderr.strip()}")
+    return errors
+
+
+def check_repo(root: Path) -> list[str]:
+    root = root.resolve()
+    workspace = packages(root)
+    members = {pkg["name"]: pkg for pkg in workspace}
+    paths = {name: Path(pkg["manifest_path"]).parent.resolve() for name, pkg in members.items()}
+    errors = core_dependencies(root, workspace)
     for name, allowed in ALLOWED.items():
         if name not in members:
             if name not in OPTIONAL:

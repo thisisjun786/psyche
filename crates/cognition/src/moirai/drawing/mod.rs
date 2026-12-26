@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! The replaceable drawing method. Only this adapter splits drawing across
 //! the driver's request, shortening and answer callbacks.
 use super::{ENGINE, Material, Moirai, VERSION, part_key};

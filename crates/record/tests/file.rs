@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_outlets::store::{StoreError, Writer};
 use psyche_record::{FileStore, Store};
 use psyche_types::{Json, Owner, SessionKey};

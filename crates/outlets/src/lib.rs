@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! The contracts between Icarus and what is plugged into it. Shapes only: nothing here does input or output.
 #![forbid(unsafe_code)]
 pub use psyche_types::{At, Cancel, Json, Owner};

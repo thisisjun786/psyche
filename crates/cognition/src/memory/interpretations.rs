@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Private per-agent interpretations of permitted World observations (`docs/core/world.md`).
 //!
 //! Stored in `memory.world_interpretations` under strict per-agent RLS so each agent keeps its own

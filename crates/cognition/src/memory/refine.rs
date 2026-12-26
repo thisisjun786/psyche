@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Background refine loop: derives summaries, person facts, extracted lines, promotions, consolidations, and vectors.
 
 #[path = "refine/consolidate.rs"]

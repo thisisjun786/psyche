@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_model::usage::{Attempt, Observations, below_half, miss, receipt, total};
 use psyche_model::{collect, wire};
 use psyche_outlets::{BoxFuture, model::Answering};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Outlets: named moments of a run. What a plug may give back is fixed by the type of the outlet, and so is what
 //! happens when it fails, is late or is cancelled. A plug cannot change either.
 use crate::{At, BoxFuture, Cancel, Owner};

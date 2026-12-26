@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! The consolidate refiner (lina#1412, R4): nightly compiled truth for DB-backed memory pages.
 
 use crate::memory::refine::{self, Admit, ModelSpec, Night, Refiner};

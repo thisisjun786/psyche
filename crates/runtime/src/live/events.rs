@@ -341,6 +341,7 @@ mod tests {
     async fn reissued_question_neither_hides_later_output_nor_repeats_on_replay() {
         let history = revised_questions_and_late_output();
         let live = Live {
+            hidden: Default::default(),
             tx: mpsc::channel(1).0,
             feed: Feed::new(),
             opened: 12,

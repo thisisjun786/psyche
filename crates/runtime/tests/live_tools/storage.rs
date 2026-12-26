@@ -114,6 +114,38 @@ async fn failed_answer(format: Format, error: StoreError) {
 }
 
 #[tokio::test]
+async fn opening_errors_keep_the_cause_and_mask_private_text() {
+    let mut parts = Parts::new(
+        Arc::new(SafeCall {
+            format: Format::Messages,
+            sends: AtomicUsize::new(0),
+        }),
+        Gate::new(Box::new(Policy { ask: false })),
+        |_| Err::<FileStore, _>(StoreError::Unsure("disk full near VQKPZ\t NRYHW".into())),
+    );
+    parts.hidden.push("VQKPZ NRYHW".into());
+    let err = Icarus::new(parts)
+        .open(key(), opening("read"), How::Resume, None)
+        .await
+        .err()
+        .expect("store factory must fail");
+    let text = err.to_string();
+    assert!(text.contains("disk full"));
+    assert!(!text.contains("VQKPZ") && !text.contains("NRYHW"));
+    assert!(!text.contains("Unsure("));
+}
+
+#[test]
+fn display_explains_where_the_journal_is_damaged() {
+    let text = Error::Store(StoreError::Damaged { seq: 37 }).to_string();
+    assert_eq!(text, "The session journal is damaged at entry 37.");
+    assert_eq!(
+        Error::Failure("The disk is full.".into()).to_string(),
+        "The disk is full."
+    );
+}
+
+#[tokio::test]
 async fn damaged_answer_append_stops_the_live_session() {
     for format in [Format::Messages, Format::Responses] {
         timeout(

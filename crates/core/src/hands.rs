@@ -33,6 +33,16 @@ struct Policy {
 }
 
 impl Rules for Policy {
+    fn may_resume(&self, key: &SessionKey, call: &Call) -> bool {
+        self.parent.as_ref().is_some_and(|parent| {
+            key.owner == parent.owner
+                && (key == parent || worker_tool(&call.tool))
+                && classify(&call.tool) == Kind::Outward
+                && call.act.kind == Kind::Outward
+                && self.allow.iter().any(|s| s == "all" || s == &call.tool)
+        })
+    }
+
     fn may(&self, key: &SessionKey, call: &Call, said_yes: bool) -> Option<bool> {
         if call.act.kind != classify(&call.tool) {
             return Some(false);

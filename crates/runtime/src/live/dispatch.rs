@@ -5,6 +5,97 @@ use psyche_outlets::outlets::Narrow;
 use psyche_permission::{Answer, Decision as Judgment};
 use psyche_record::tools::{Effect, LaunchError};
 
+// An act number indexes one immutable call in this run. A positive answer
+// may be durable before Allowed. Once Allowed is written, only Checked(Not)
+// can return that outward act to judgment, advancing its revision by one.
+fn renewable(items: &[Item], run: RunId, call: &Call, opened: u64) -> bool {
+    let act = call.act;
+    let mut allowed = None;
+    let mut approved = false;
+    for item in items.iter().filter(|i| i.run == run) {
+        match &item.event {
+            Entry::Question {
+                call: prior, why, ..
+            } if prior.act.id == act.id => {
+                if *why != QuestionWhy::Permission
+                    || prior.tool != call.tool
+                    || prior.args != call.args
+                {
+                    return false;
+                }
+                approved = false;
+            }
+            Entry::Loop(Input::Yes { id, rev }) if *id == act.id => {
+                approved = item.seq <= opened && *rev == act.rev;
+            }
+            Entry::Loop(Input::Allowed { id, rev }) if *id == act.id => {
+                allowed = (item.seq <= opened).then_some(*rev);
+                approved = false;
+            }
+            Entry::Loop(Input::Checked { id, found }) if *id == act.id => {
+                approved = *found == Found::Not
+                    && allowed.take().and_then(|rev| rev.checked_add(1)) == Some(act.rev);
+            }
+            _ => {}
+        }
+    }
+    approved
+}
+
+#[test]
+fn a_grant_follows_only_the_checked_revision_of_the_same_proposal() {
+    let run = RunId(8);
+    let mut call = Call {
+        act: Act {
+            id: 3,
+            rev: 2,
+            kind: Kind::Outward,
+        },
+        tool: "write".into(),
+        args: r#"{"path":"first"}"#.into(),
+    };
+    let events = [
+        Entry::Question {
+            id: QuestionId(1),
+            why: QuestionWhy::Permission,
+            call_id: "write-3".into(),
+            call: call.clone(),
+        },
+        Entry::QuestionClosed {
+            id: QuestionId(1),
+            yes: true,
+        },
+        Entry::Loop(Input::Yes { id: 3, rev: 2 }),
+        Entry::Loop(Input::Allowed { id: 3, rev: 2 }),
+        Entry::Loop(Input::Checked {
+            id: 3,
+            found: Found::Not,
+        }),
+    ];
+    let items = events
+        .into_iter()
+        .enumerate()
+        .map(|(i, event)| Item {
+            seq: i as u64 + 1,
+            revision: 1,
+            run,
+            at: psyche_types::At(0),
+            event,
+        })
+        .collect::<Vec<_>>();
+    assert!(renewable(&items[..3], run, &call, 3));
+    assert!(!renewable(&items[..4], run, &call, 4));
+    call.act.rev = 3;
+    assert!(!renewable(&items[..3], run, &call, 3));
+    assert!(renewable(&items, run, &call, 4));
+    assert!(!renewable(&items, RunId(9), &call, 4));
+    call.act.rev = 4;
+    assert!(!renewable(&items, run, &call, 4));
+    call.act.rev = 3;
+    call.args = r#"{"path":"second"}"#.into();
+    assert!(!renewable(&items, run, &call, 4));
+}
+
 impl Driver {
     pub(in crate::live) async fn decide(
         &mut self,
@@ -70,9 +161,6 @@ impl Driver {
                         )
                         .await;
                 }
-                let approved = self.run.acts[a.id as usize].1 == Mark::Answered;
-                let answer =
-                    approved.then(|| Answer::new(self.session.key(), self.session.run(), &call));
                 let objection = self.outlets().before(&call).await?;
                 let items = self.session.items()?;
                 let opening = delegation::settings(&items)?;
@@ -89,6 +177,17 @@ impl Driver {
                         .session
                         .proposed(self.session.run(), a.id)
                         .is_none_or(|seq| seq <= self.opened);
+                let run = self.session.run();
+                let approved = self.run.acts[a.id as usize].1 == Mark::Answered
+                    && (!old_outward || items.iter().rev().take_while(|i| i.seq > self.opened).any(|i| {
+                        i.run == run && matches!(i.event, Entry::Loop(Input::Yes { id, rev }) if id == a.id && rev == a.rev)
+                    }));
+                let renewed = old_outward
+                    && matches!(objection, Narrow::NoObjection)
+                    && self.app.parts.gate.may_resume(self.session.key(), &call)
+                    && renewable(&items, run, &call, self.opened);
+                let answer =
+                    (approved || renewed).then(|| Answer::new(self.session.key(), run, &call));
                 let risk = a.kind == Kind::Outward
                     && !self.run.accepted_risk(a)
                     && risk::uncertain(&items, &call);
@@ -117,7 +216,9 @@ impl Driver {
                     _ if risk => Input::Unsure { id, rev },
                     Judgment::Ask => Input::Ask { id, rev },
                     Judgment::Allowed(_)
-                        if !approved && (old_outward || matches!(objection, Narrow::Ask(_))) =>
+                        if !approved
+                            && !renewed
+                            && (old_outward || matches!(objection, Narrow::Ask(_))) =>
                     {
                         Input::Ask { id, rev }
                     }

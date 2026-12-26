@@ -96,9 +96,12 @@ in argument order, separated by newlines. Use `--jsonl` for streamed events.
 
 Reads need no approval. `--allow write,shell` permits those tools to pass
 the caller's permission check. `--allow all` covers every tool. Both grants
-apply only to new acts in this invocation and expire when it ends. Policy
-and plug refusals still hold. `run` immediately denies other permission
-requests and tells the model so it can finish its answer.
+expire when this invocation ends. They cover new acts and one recovery
+case. An earlier command or write can proceed if it was already approved,
+recovery confirms it never started and this invocation grants it again.
+`run` refuses unanswered questions left by an earlier invocation. Chat
+and RPC ask again. Policy and plug restrictions still hold. `run` tells
+the model about refusals so it can finish its answer.
 
 ## Known limit with Opus through Magpie
 

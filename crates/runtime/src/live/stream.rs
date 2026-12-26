@@ -166,7 +166,7 @@ fn merge(total: &mut Usage, update: Usage) {
 
 // Responses may carry the finished text inside a signed item. Preserve that
 // item verbatim and avoid sending a second copy of the preview on replay.
-pub(super) fn visible(blocks: &mut Vec<Block>, deltas: String) -> String {
+pub(crate) fn visible(blocks: &mut Vec<Block>, deltas: String) -> String {
     let mut text = String::new();
     let mut finished = false;
     for block in blocks.iter() {

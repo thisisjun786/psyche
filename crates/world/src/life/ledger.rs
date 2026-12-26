@@ -172,6 +172,7 @@ impl Setting {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Body {
     Wake(Wake),
+    Rethink(Rethink),
     Tick(Tick),
     Chat(Chat),
     Open(Open),
@@ -198,6 +199,21 @@ pub struct Wake {
     pub read: Vec<Seq>,
     pub comments: Vec<Comment>,
     /// The model gave no usable answer. The day has no attempts.
+    pub gave_up: bool,
+}
+
+/// The rest of a day, decided again after words from outside reached someone awake.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rethink {
+    pub agent: AgentId,
+    pub day: u32,
+    pub at: Ms,
+    /// The words that were taken in.
+    pub about: Vec<Seq>,
+    /// Replaces every attempt not judged yet.
+    pub tries: Vec<Attempt>,
+    pub plans: Vec<PlanMove>,
+    /// The model gave no usable answer. `tries` repeats what stood.
     pub gave_up: bool,
 }
 
@@ -496,6 +512,8 @@ pub struct Life {
     pub days: BTreeMap<AgentId, DayState>,
     /// `clock`: keys of the outside items already recorded.
     pub outside: BTreeSet<String>,
+    /// `clock`: words that reached someone awake who has not thought about them.
+    pub unweighed: BTreeMap<AgentId, Vec<Seq>>,
     /// `judge`
     pub stays: BTreeMap<AgentId, Stay>,
     /// `judge`: pairs who have shared a sight or a meeting.
@@ -647,6 +665,12 @@ pub enum Due {
         day: u32,
         at: Ms,
     },
+    Rethink {
+        agent: AgentId,
+        day: u32,
+        at: Ms,
+        about: Vec<Seq>,
+    },
     Tick {
         at: Ms,
     },
@@ -688,6 +712,12 @@ impl Due {
         match self {
             Self::Wake { agent, day, .. } => format!("life/{agent}/{day}/wake"),
             Self::Sleep { agent, day, .. } => format!("life/{agent}/{day}/sleep"),
+            Self::Rethink {
+                agent, day, about, ..
+            } => {
+                let last = about.last().copied().unwrap_or_default();
+                format!("life/{agent}/{day}/again/{last}")
+            }
             Self::Tick { at } => format!("tick/{at}"),
             Self::Chat { at, encounter } => format!("{}/chat", meeting_id(*at, encounter)),
             Self::Open { at, encounter } => format!("{}/open", meeting_id(*at, encounter)),

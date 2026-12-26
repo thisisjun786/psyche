@@ -286,8 +286,7 @@ impl Sessions {
         prefix[0] = Json(opening.to_string());
         if !self.hidden.is_empty() {
             for line in &prefix {
-                let value = serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
-                crate::text::check(&value, &self.hidden, seq)?;
+                crate::text::check_copy(&line.0, &self.hidden, seq)?;
             }
         }
         if !validate(&key, &prefix)?.checked.settled() {

@@ -526,8 +526,8 @@ mod tests {
         let runs = [40, 0, 20, 100];
         assert_eq!(told(&runs[..3], 69), []);
         let first = ("talk/0".to_owned(), 40);
-        assert_eq!(told(&runs[..3], 70), [first.clone()]);
-        assert_eq!(told(&runs, 129), [first.clone()]);
+        assert_eq!(told(&runs[..3], 70), std::slice::from_ref(&first));
+        assert_eq!(told(&runs, 129), std::slice::from_ref(&first));
         assert_eq!(told(&runs, 130), [first, ("talk/100".to_owned(), 100)]);
         // Half an hour apart is already the next one.
         assert_eq!(told(&[0, 30], 60).len(), 2);

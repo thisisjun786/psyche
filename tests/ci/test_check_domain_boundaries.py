@@ -291,7 +291,7 @@ def test_rust_paths_stop_at_the_other_domains_public_name(tmp_path: Path) -> Non
 
 
 def test_cognition_and_world_reach_neither_the_code_nor_the_tables_of_each_other(tmp_path: Path) -> None:
-    feels, met = "core/src/memory/friendships.rs", "core/src/world/encounters.rs"
+    feels, met = "core/src/memory/friendships.rs", "world-engine/src/world/encounters.rs"
     tables = {"0001_a.sql": "CREATE SCHEMA memory; CREATE SCHEMA world; CREATE TABLE memory.friendships (id bigint); "
                             "CREATE TABLE world.observations (id bigint);"}
     core = {"core/src/application/friendships.rs": "use crate::{memory::friendships, world::encounters};"}

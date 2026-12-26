@@ -8,7 +8,7 @@ ARCHITECTURE.md (Core domains) gives each domain its own code and schema.
 
 - use: domain imports follow ARROWS, with memory also allowed to use talk::records and goals also allowed to use talk::goals.
   The node binary uses lina_core only through NODE_API.
-- read / write / call: production SQL anywhere under lina-core/src may name domain objects only from the
+- read / write / call: production SQL under the core and engine source roots may name domain objects only from the
   owning module. Only the platform owner may name its listed public tables.
 - In migrations, check the latest definition of each domain function, procedure or view. Other domains' functions
   and public objects are allowed. Identify the definition by migration path and qualified name.
@@ -59,6 +59,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 from domain_rust import RustPaths, lex, test_items
@@ -85,22 +86,28 @@ PLATFORM = {
               ("public", "machine_roster")},
     "storage_results": {("public", "storage_results")},
 }
-SRC = "core/src"
+SOURCE_ROOTS = ("core/src", "world-engine/src")
 NODE_SRC = "services/node/src"
 ALLOWLIST = ".github/domain-boundary-allowlist.txt"
 RULES = ("use", "read", "write", "call")
 PERMANENT = "# permanent:"
 
 
+def rust_sources(repo: Path) -> Iterator[tuple[Path, Path]]:
+    """Preserve the logical module path below each source root."""
+    for source in SOURCE_ROOTS:
+        root = repo / source
+        for path in sorted(root.rglob("*.rs")):
+            yield path, path.relative_to(root)
+
+
 def rust_findings(repo: Path, objects: set[tuple[str, str]]) -> Counter:
     found: Counter = Counter()
-    root = repo / SRC
     owned = set().union(*PLATFORM.values())
     node = RustPaths()
     # Stop at the public path of another domain, even if it re-exports an internal module.
     domains = {owner: RustPaths() for owner in DOMAINS}
-    for path in sorted(root.rglob("*.rs")):
-        rel_src = path.relative_to(root)
+    for path, rel_src in rust_sources(repo):
         owner = (
             rel_src.parts[1].removesuffix(".rs")
             if rel_src.parts[0] == "platform" and len(rel_src.parts) >= 2

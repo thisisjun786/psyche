@@ -1,10 +1,11 @@
-//! Real-model check for the live World engine runner (`core/src/world/runner.rs`, lina#1635).
+//! Real-model check for the live World engine runner (`world-engine/src/world/runner.rs`, lina#1635).
 //! Run with Magpie credentials:
 //!   MAGPIE_BASE_URL=http://127.0.0.1:3425/v1 MAGPIE_API_KEY=local-magpie \
 //!     LINA_LIVE_MODEL=hub/experiential/deepseek-v4.1-flash-1214 \
 //!     cargo test --locked -p lina-core --features real-model --test world_runner_live -- --nocapture
 
 #[allow(dead_code, reason = "standalone test uses a subset of support helpers")]
+#[path = "../../core/tests/support/mod.rs"]
 mod support;
 
 use std::collections::BTreeMap;

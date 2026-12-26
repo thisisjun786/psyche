@@ -15,6 +15,13 @@ When something here runs again, take it off this page and out of the list in `ci
 | Dependency rules (`cargo-deny.yml`) and Dependabot | They open issues and pull requests by themselves, and name LINA's folders | With the revert. **Until then nothing checks new dependencies** |
 | macOS and Linux arm64 | No job builds the runtime there | After the runtime |
 
+## Cradle
+
+`world-engine/` holds the World simulation. Its modules still use the core's store and model client.
+The excluded `core` package points to these sources and to the `world_runner` and `world_runner_live`
+tests. CI builds neither the simulation nor those tests. The live test also needs `real-model`
+and model credentials. No standalone Cradle package exists yet.
+
 ## Checks that are missing
 
 | Check | Why |

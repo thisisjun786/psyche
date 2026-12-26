@@ -255,11 +255,17 @@ fn encounters(
             let known = setting.ties.iter().any(|tie| {
                 (&tie.from == a && &tie.toward == b) || (&tie.from == b && &tie.toward == a)
             });
-            // Within one local day only a deliberate visit starts another talk.
+            // Within one local day only a deliberate visit starts another talk, and nobody
+            // visits a person they are already beside.
             let talked = life
                 .chatted
                 .get(&format!("{a}+{b}"))
                 .is_some_and(|&last| setting.day(last) == setting.day(at));
+            let beside = [a, b].into_iter().all(|id| {
+                life.stays
+                    .get(id)
+                    .is_some_and(|stay| stay.place == sight.place)
+            });
             let (priority, why) = if !known && !life.met.contains(&(a.clone(), b.clone())) {
                 (0, Meaning::First)
             } else if !talked
@@ -269,7 +275,7 @@ fn encounters(
                 })
             {
                 (1, Meaning::Unsettled)
-            } else if sought.contains_key(&(a, b)) {
+            } else if sought.contains_key(&(a, b)) && !(talked && beside) {
                 (2, Meaning::Sought)
             } else if talked {
                 continue;

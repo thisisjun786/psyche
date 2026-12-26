@@ -331,7 +331,10 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
         met.first().map(|e| e.why)
     };
     assert_eq!(why(&life, &[], later), None);
-    assert_eq!(why(&life, &["moss"], later), Some(Meaning::Sought));
+    assert_eq!(why(&life, &["moss"], later), None, "still side by side");
+    let mut away = life.clone();
+    away.stays.get_mut("fern").unwrap().place = "fern-home".into();
+    assert_eq!(why(&away, &["moss"], later), Some(Meaning::Sought));
     for day in life.days.values_mut() {
         day.until = at(1, 18, 0);
     }

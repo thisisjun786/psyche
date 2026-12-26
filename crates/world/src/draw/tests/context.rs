@@ -11,6 +11,62 @@ fn src(id: &str) -> SourceRef {
 }
 
 #[test]
+fn day_and_meeting_windows_keep_the_later_record_at_a_tied_boundary() {
+    let p = start();
+    let mut activities = plan();
+    let Activity::Journal(day) = &mut activities[0] else {
+        panic!()
+    };
+    for h in 2..=8 {
+        day.observations.push(Observation {
+            agent_id: "reed".into(),
+            source: src(&format!("outside-{h}")),
+            occurred_at: At(8 * HOUR),
+            learned_at: At(8 * HOUR),
+            how: How::Witnessed,
+            detail: format!("Outside {h}"),
+        });
+    }
+    let schedule = Schedule::new(owner(), activities).unwrap();
+    let rows: Vec<_> = (1..=9)
+        .map(|seq| Record {
+            seq,
+            engine: "world".into(),
+            owner: owner(),
+            key: StepKey(format!("day/reed/0/{seq}")),
+            proposal: Proposal {
+                kind: "world_day".into(),
+                at: At(seq.saturating_sub(1).max(1) * HOUR),
+                body: Json(json!({"detail":format!("Record {seq}")}).to_string()),
+                made_from: vec![],
+            },
+        })
+        .collect();
+    let input = |phase, records: &[Record]| {
+        let slot = schedule.slots.iter().find(|s| s.phase == phase).unwrap();
+        block(super::super::request::input(
+            slot,
+            &schedule.activities[slot.activity],
+            records,
+            &p.1,
+        ))
+        .unwrap()
+        .0
+    };
+    let beat = input(Phase::Beat, &rows);
+    let events = beat["history"][1]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 8);
+    assert_eq!(events[0]["detail"], "Record 2");
+    assert_eq!(events[7]["detail"], "Record 9");
+    let day = input(Phase::Entry, &rows[..2]);
+    let observations = day["observations"].as_array().unwrap();
+    assert_eq!(observations.len(), 8);
+    assert_eq!(observations[0]["event_ref"], "record:2@1");
+    assert_eq!(observations[1]["detail"], "Outside 2");
+    assert_eq!(observations[7]["detail"], "Outside 8");
+}
+
+#[test]
 fn a_day_remembers_the_meeting_partner_without_their_impression() {
     let mut p = start();
     for t in 0..4 {

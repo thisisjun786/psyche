@@ -131,21 +131,31 @@ pub(crate) async fn input(
             let id = &d.agent.agent_id;
             let mut recent = Vec::new();
             let end = d.observations.partition_point(|o| o.learned_at <= slot.at);
-            for o in standing(seat, &d.observations[..end]).await? {
-                recent.push((o.learned_at,o.source.clone(),json!({"event_ref":format!("{}@{}",o.source.id,o.source.revision),
-                    "occurred_at":o.occurred_at.0,"learned_at":o.learned_at.0,"how":o.how,"detail":o.detail})));
+            // Restore schedule order for tied outside observations. World records
+            // at the same time follow them in commit order.
+            for o in standing(seat, &d.observations[..end])
+                .await?
+                .into_iter()
+                .rev()
+            {
+                let item = json!({
+                    "event_ref":format!("{}@{}",o.source.id,o.source.revision),
+                    "occurred_at":o.occurred_at.0,"learned_at":o.learned_at.0,
+                    "how":o.how,"detail":o.detail
+                });
+                recent.push(((o.learned_at, None), o.source.clone(), item));
             }
             let mut included = 0;
             for r in records.iter().rev().filter(|r| r.proposal.at <= slot.at) {
                 if let Some((src, item)) = history::day_observation(records, r, id)? {
-                    recent.push((r.proposal.at, src, item));
+                    recent.push(((r.proposal.at, Some(r.seq)), src, item));
                     included += 1;
                     if included == WINDOW {
                         break;
                     }
                 }
             }
-            recent.sort_by_key(|(at, _, _)| *at);
+            recent.sort_by_key(|(order, _, _)| *order);
             for (_, src, o) in recent.drain(recent.len().saturating_sub(WINDOW)..) {
                 basis.push(src);
                 observations.push(o);

@@ -6,6 +6,9 @@ use psyche_outlets::outlets::Plugs;
 use psyche_runtime::{Live, host::dispatch::Dispatcher};
 use scenarios::{BatchNote, scenario};
 
+#[path = "after.rs"]
+mod after;
+
 fn settings(tools: &[&str]) -> Opening {
     let mut settings = opening(tools[0]);
     for name in &tools[1..] {

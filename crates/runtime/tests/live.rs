@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 mod common;
+#[path = "live/compact_mask.rs"]
+mod compact_mask;
+#[path = "live/rebuild_mask.rs"]
+mod rebuild_mask;
 
 use psyche_outlets::{
     BoxFuture,

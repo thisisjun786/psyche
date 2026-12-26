@@ -18,7 +18,10 @@ impl Driver {
         {
             self.outlets().place(id).await?;
         }
-        self.input(Input::Ready { attempt }).await
+        // Every route to the next request has now filled its result slots.
+        // Commit the notes with Ready so replay can never see just one.
+        let entries = self.after_entries().await?;
+        self.transition(Input::Ready { attempt }, entries).await
     }
     pub(super) async fn send(&mut self, attempt: u64) -> Result<(), Error> {
         let (format, request, reset) = self.request().await?;

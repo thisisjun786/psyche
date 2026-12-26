@@ -3,8 +3,8 @@ use super::{Commit, Error, driver::Driver};
 use crate::host::history;
 use psyche_model::replay::replay;
 use psyche_types::{
-    Anchors, Block, ChildHow, ConversationItem, Entry, Format, How, Item, Request, Reset, Role,
-    Shortened, SourceRef, Stop,
+    Anchors, Answer, Block, ChildHow, ConversationItem, Entry, Format, How, Item, Request, Reset,
+    Role, Shortened, SourceRef, Stop,
 };
 use std::collections::BTreeSet;
 
@@ -23,9 +23,22 @@ fn extract(messages: &[ConversationItem], hidden: &[String]) -> String {
                 Block::Result { text, .. } => ("Result", text),
                 Block::Call { .. } | Block::Image { .. } | Block::Opaque { .. } => continue,
             };
-            if text.trim().is_empty() || hidden.iter().any(|s| !s.is_empty() && text.contains(s)) {
+            if text.trim().is_empty() {
                 continue;
             }
+            // An older exchange can predate today's hidden values. Match the
+            // whole block while both sides of the excerpt boundary are intact.
+            let block = Answer {
+                blocks: vec![Block::Text(text.clone())],
+                end: None,
+                native_stop: None,
+            };
+            let Some((masked, _)) = psyche_record::mask_answer(&block, hidden) else {
+                continue;
+            };
+            let [Block::Text(text)] = masked.blocks.as_slice() else {
+                continue;
+            };
             let end = text.floor_char_boundary(remaining.min(256));
             excerpts.push(format!("{label}: {}", &text[..end]));
             remaining = remaining.saturating_sub(end + label.len() + 3);

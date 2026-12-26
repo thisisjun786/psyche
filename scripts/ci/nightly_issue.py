@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 
 Api = Callable[..., object]
@@ -97,11 +98,26 @@ def record_failure(api: Api, repo: str, name: str, text: str, summary: str, done
     return "opened", opened["number"]
 
 
+def patiently(ask: Callable[[], object]) -> object:
+    """Ask GitHub up to three times. Only for a request that changes nothing when it is sent again."""
+    for pause in (5, 15):
+        try:
+            return ask()
+        except (subprocess.CalledProcessError, ValueError):
+            time.sleep(pause)
+    return ask()
+
+
 def _gh(path: str, method: str = "GET", body: dict | None = None) -> object:
     command = ["gh", "api", "--method", method, path] + (["--input", "-"] if body is not None else [])
-    out = subprocess.run(command, input=json.dumps(body) if body is not None else None, check=True,
-                         capture_output=True, text=True, timeout=60).stdout
-    return json.loads(out) if out.strip() else None
+
+    def ask() -> object:
+        out = subprocess.run(command, input=json.dumps(body) if body is not None else None, check=True,
+                             capture_output=True, text=True, timeout=60).stdout
+        # Only a write may answer with nothing. A blank answer to a read raises here and is asked for again.
+        return None if method != "GET" and not out.strip() else json.loads(out)
+
+    return patiently(ask) if method == "GET" else ask()
 
 
 def main() -> int:

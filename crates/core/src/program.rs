@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Dispatch CLI operations without giving read-only commands a live runtime.
 use crate::cli::{self, Command, Exit, Options};
 use crate::guides::{self, Snapshot};
@@ -57,7 +58,7 @@ fn scan_guides(cwd: &Path, err: &mut impl Write) -> io::Result<Snapshot> {
     let mut warnings = Vec::new();
     let result = guides::snapshot_with_warnings(cwd, |warning| warnings.push(warning));
     for warning in warnings {
-        writeln!(err, "icarus: {}", warning.escape_debug())?;
+        writeln!(err, "psyche: {}", warning.escape_debug())?;
     }
     result
 }
@@ -141,14 +142,14 @@ pub fn execute(
     let mut first = match input::first_message(&parts, cwd, &mut stdin) {
         Ok(first) => first,
         Err(error) => {
-            writeln!(err, "icarus: {error}")?;
+            writeln!(err, "psyche: {error}")?;
             return Err(Failure(Exit::Usage, "cannot read first message"));
         }
     };
     let mut guides = match scan_guides(cwd, err) {
         Ok(snapshot) => snapshot,
         Err(error) => {
-            writeln!(err, "icarus: {error}")?;
+            writeln!(err, "psyche: {error}")?;
             return Err(Failure(Exit::Config, "cannot read folder instructions"));
         }
     };
@@ -190,7 +191,7 @@ pub fn execute(
                             }
                         }
                         Err(error) => {
-                            writeln!(err, "icarus: keeping previous folder instructions: {error}")?
+                            writeln!(err, "psyche: keeping previous folder instructions: {error}")?
                         }
                     }
                 }

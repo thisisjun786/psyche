@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Public pipe format. No outlet, execution or journal types cross this boundary.
 use psyche_types::{Delivery, Entry, Item, Reset};
 pub use psyche_types::{How as Outcome, QuestionWhy as QuestionReason, Role};

@@ -1,12 +1,13 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 [package]
-name = "psyche-icarus"
+name = "psyche-core"
 version.workspace = true
 edition = "2024"
-license-file = "../../LICENSE"
+license-file = "LICENSE"
 publish = false
 
 [[bin]]
-name = "icarus"
+name = "psyche"
 path = "src/main.rs"
 
 [dependencies]

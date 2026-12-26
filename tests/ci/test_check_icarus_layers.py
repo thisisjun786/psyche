@@ -85,6 +85,20 @@ def test_the_showroom_can_assemble_engines_and_core_parts(workspace: Path) -> No
     assert check_icarus_layers.check_repo(workspace) == []
 
 
+@pytest.mark.parametrize("owner", ["model", "masking", "other"])
+@pytest.mark.parametrize("section", ["dependencies", "dev-dependencies", "build-dependencies"])
+def test_no_workspace_member_can_import_the_application(
+    workspace: Path, owner: str, section: str,
+) -> None:
+    crate(workspace / "crates/core", "psyche-core", 'psyche-types.workspace = true')
+    crate(workspace / "crates/other", "psyche-other")
+    assert check_icarus_layers.check_repo(workspace) == []
+    header = "" if section == "dependencies" else f"[{section}]\n"
+    add(workspace, owner, header + 'app = { package = "psyche-core", path = "../core" }')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any(f"psyche-{owner} -> psyche-core as app" in error for error in errors)
+
+
 @pytest.mark.parametrize("names", [("compact",), ("children",), ("compact", "children")])
 def test_optional_layers_can_arrive_independently(workspace: Path, names: tuple[str, ...]) -> None:
     for name in names:

@@ -1,27 +1,34 @@
-# Icarus JSONL v1
+<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+
+# Psyche Core JSONL v1
+
+See the [Psyche Core license](LICENSE).
 
 The [library](README.md) exercises this interface with a scripted runtime.
-Once the live runtime is linked, launch `icarus rpc` for a new session or `icarus rpc --session SESSION` to
+Once the live runtime is linked, launch `psyche rpc` for a new session or `psyche rpc --session SESSION` to
 open or create a known ID. One process serves one session. Wait for `ready`. Write one UTF-8
 JSON object per line to stdin and read flushed lines from stdout continuously.
 Diagnostics go to stderr. End each request with LF. The limit is 1 MiB
 including LF. A malformed line produces an error without echoing its contents.
 
 Set `ICARUS_BASE_URL` and `ICARUS_API_KEY` in the environment. Both API
-formats accept the root with or without a final `/v1`. There are no other
-variable names or default address. If either value is missing, the program
+formats accept the root with or without a final `/v1`. The engine accepts
+no other variable names or default address. If either value is missing, the program
 fails before sending a request. It never prints or records either value.
+
+Psyche Core reads `PSYCHE_HOME` (default `$HOME/.psyche`), `PSYCHE_MODEL`
+and `PSYCHE_FORMAT`.
 
 For measurements run these commands. The second `run` with the same
 name continues the session. Effort is fixed at creation. `run` prints
 the final answer. Add `--jsonl` to stream events. `cache` is read-only.
 
 ```sh
-icarus run --model M --effort E --sessions DIR --session NAME "Explain this file"
-icarus cache --sessions DIR --session NAME --jsonl
+psyche run --model M --effort E --sessions DIR --session NAME "Explain this file"
+psyche cache --sessions DIR --session NAME --jsonl
 ```
 
-`icarus run` never waits for permission. Reading tools need no permission.
+`psyche run` never waits for permission. Reading tools need no permission.
 Use `--allow NAME[,NAME]` for a comma-separated list of tools or `--allow all`
 for every tool. This applies only to the current run and is never saved in
 the session. Policies and plugs can still refuse an action. The model learns
@@ -142,5 +149,5 @@ Tool outcomes are `done`, `failed`, `blocked`, `cut` and `unknown`.
 The [pi RPC types](https://github.com/earendil-works/pi/blob/99807607b652a36197568751315ed14405b5c9d4/packages/coding-agent/src/modes/rpc/rpc-types.ts)
 informed request correlation and the two midway choices. The inherited
 [frames](../../agent-runtime/lina/frames.ts) informed stream boundaries,
-usage and stop confirmation. Icarus adds explicit permission decisions.
+usage and stop confirmation. Psyche Core adds explicit permission decisions.
 No code was copied.

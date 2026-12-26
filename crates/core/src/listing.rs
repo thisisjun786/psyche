@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Read-only CLI views of sessions and recorded model usage.
 use crate::{cli::valid_session, protocol::Event};
 use std::io::{self, Write};

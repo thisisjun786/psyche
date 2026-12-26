@@ -1,4 +1,5 @@
-use psyche_icarus::protocol::{Event, Request, receive};
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use psyche_core::protocol::{Event, Request, receive};
 use serde_json::Value;
 
 #[test]

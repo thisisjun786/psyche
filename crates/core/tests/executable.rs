@@ -2,7 +2,7 @@
 use std::process::{Command, Output};
 
 fn binary(args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_icarus"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
     command.env_clear().args(args);
     command
 }
@@ -18,7 +18,7 @@ fn failure(output: Output, code: i32, cause: &str) {
 #[test]
 fn local_commands_work_without_a_home_or_gateway() {
     for (flag, expected) in [
-        ("--help", "icarus run"),
+        ("--help", "psyche run"),
         ("--version", env!("CARGO_PKG_VERSION")),
     ] {
         let result = binary(&[flag]).output().unwrap();

@@ -13,7 +13,7 @@ members = [
     "crates/behavior",
     "crates/runtime",
     "crates/tools",
-    "crates/icarus",
+    "crates/core",
 ]
 # Here with its history, but it does not build alone yet (docs/development/not-running-yet.md).
 exclude = ["core"]

@@ -1,5 +1,6 @@
-use psyche_icarus::controller::Controller;
-use psyche_icarus::protocol::{Event, QuestionReason, Request, When};
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use psyche_core::controller::Controller;
+use psyche_core::protocol::{Event, QuestionReason, Request, When};
 
 fn ready(resumed: bool) -> Controller {
     let mut controller = Controller::default();

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Assemble the first message, fixed instructions and opening notes separately.
 
 use crate::cli::{Input, Options};
@@ -166,7 +167,7 @@ mod tests {
 
     #[test]
     fn file_errors_identify_invalid_utf8_blank_content_and_excess_bytes() {
-        let path = std::env::temp_dir().join(format!("icarus-input-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("psyche-core-input-{}", std::process::id()));
         File::create_new(&path).unwrap();
         let file = Input::File(path.clone());
         let read_error = |parts: &[Input]| {

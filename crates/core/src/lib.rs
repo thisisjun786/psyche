@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 

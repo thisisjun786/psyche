@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use std::{env, ffi::OsString, path::PathBuf};
 
 pub use psyche_types::Format;
@@ -46,32 +47,32 @@ pub fn home() -> Result<PathBuf, &'static str> {
 }
 
 fn home_from(lookup: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, &'static str> {
-    if let Some(path) = lookup("ICARUS_HOME").filter(|path| !path.is_empty()) {
+    if let Some(path) = lookup("PSYCHE_HOME").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
     }
     lookup("HOME")
         .filter(|path| !path.is_empty())
-        .map(|path| PathBuf::from(path).join(".icarus"))
-        .ok_or("set ICARUS_HOME or HOME")
+        .map(|path| PathBuf::from(path).join(".psyche"))
+        .ok_or("set PSYCHE_HOME or HOME")
 }
 
 pub fn model(selected: Option<&str>) -> Result<ModelConfig, &'static str> {
     model_from(|name| match name {
-        "ICARUS_MODEL" if selected.is_some() => selected.map(str::to_owned),
+        "PSYCHE_MODEL" if selected.is_some() => selected.map(str::to_owned),
         _ => env::var(name).ok(),
     })
 }
 
 fn model_from(lookup: impl Fn(&str) -> Option<String>) -> Result<ModelConfig, &'static str> {
-    let model = lookup("ICARUS_MODEL")
+    let model = lookup("PSYCHE_MODEL")
         .filter(|value| !value.trim().is_empty() && !value.contains(char::is_control))
-        .ok_or("missing or invalid ICARUS_MODEL")?;
-    let format = match lookup("ICARUS_FORMAT").as_deref() {
+        .ok_or("missing or invalid PSYCHE_MODEL")?;
+    let format = match lookup("PSYCHE_FORMAT").as_deref() {
         Some("anthropic-messages") => Format::Messages,
         Some("openai-responses") => Format::Responses,
         None if model.to_ascii_lowercase().contains("opus") => Format::Messages,
         None if model.to_ascii_lowercase().contains("astra") => Format::Responses,
-        _ => return Err("set ICARUS_FORMAT to anthropic-messages or openai-responses"),
+        _ => return Err("set PSYCHE_FORMAT to anthropic-messages or openai-responses"),
     };
     let Gateway { base_url, api_key } = gateway_from(lookup)?;
     Ok(ModelConfig {
@@ -89,18 +90,22 @@ mod tests {
     #[test]
     fn home_prefers_override_then_uses_home_directory() {
         let path = home_from(|name| {
-            assert_eq!(name, "ICARUS_HOME");
+            assert_eq!(name, "PSYCHE_HOME");
             Some("override".into())
         });
         assert_eq!(path, Ok(PathBuf::from("override")));
         for unset in [None, Some(OsString::new())] {
             let path = home_from(|name| match name {
-                "ICARUS_HOME" => unset.clone(),
+                "PSYCHE_HOME" => unset.clone(),
                 "HOME" => Some("parent".into()),
-                _ => None,
+                _ => panic!("unexpected lookup: {name}"),
             });
-            assert_eq!(path, Ok(PathBuf::from("parent").join(".icarus")));
-            assert!(home_from(|_| unset.clone()).is_err());
+            assert_eq!(path, Ok(PathBuf::from("parent").join(".psyche")));
+            let missing = home_from(|name| match name {
+                "PSYCHE_HOME" | "HOME" => unset.clone(),
+                _ => panic!("unexpected lookup: {name}"),
+            });
+            assert_eq!(missing, Err("set PSYCHE_HOME or HOME"));
         }
     }
 
@@ -110,11 +115,11 @@ mod tests {
 
     fn synthetic(name: &str) -> Option<String> {
         match name {
-            "ICARUS_MODEL" => Some("synthetic-model".into()),
-            "ICARUS_FORMAT" => Some("anthropic-messages".into()),
+            "PSYCHE_MODEL" => Some("synthetic-model".into()),
+            "PSYCHE_FORMAT" => Some("anthropic-messages".into()),
             "ICARUS_BASE_URL" => Some(endpoint()),
             "ICARUS_API_KEY" => Some("key-marker".into()),
-            _ => None,
+            _ => panic!("unexpected lookup: {name}"),
         }
     }
 
@@ -125,7 +130,7 @@ mod tests {
             ("openai-responses", Format::Responses),
         ] {
             let config = model_from(|name| match name {
-                "ICARUS_FORMAT" => Some(input.into()),
+                "PSYCHE_FORMAT" => Some(input.into()),
                 _ => synthetic(name),
             })
             .unwrap();
@@ -144,7 +149,7 @@ mod tests {
                 let root = format!("{}{prefix}", endpoint());
                 for suffix in ["", "/", "///", "/v1", "/v1/", "/v1///"] {
                     let config = model_from(|name| match name {
-                        "ICARUS_FORMAT" => Some(format.into()),
+                        "PSYCHE_FORMAT" => Some(format.into()),
                         "ICARUS_BASE_URL" => Some(format!("{root}{suffix}")),
                         _ => synthetic(name),
                     })
@@ -183,8 +188,8 @@ mod tests {
     fn default_formats_match_the_two_live_routes() {
         for (name, expected) in [("opus", Format::Messages), ("astra", Format::Responses)] {
             let selected = model_from(|field| match field {
-                "ICARUS_MODEL" => Some(name.into()),
-                "ICARUS_FORMAT" => None,
+                "PSYCHE_MODEL" => Some(name.into()),
+                "PSYCHE_FORMAT" => None,
                 _ => synthetic(field),
             })
             .unwrap();
@@ -195,8 +200,8 @@ mod tests {
     #[test]
     fn errors_identify_the_variable_without_echoing_values() {
         for field in [
-            "ICARUS_MODEL",
-            "ICARUS_FORMAT",
+            "PSYCHE_MODEL",
+            "PSYCHE_FORMAT",
             "ICARUS_BASE_URL",
             "ICARUS_API_KEY",
         ] {
@@ -215,12 +220,12 @@ mod tests {
             }
         }
         let error = model_from(|name| match name {
-            "ICARUS_FORMAT" => Some("unknown-marker".into()),
+            "PSYCHE_FORMAT" => Some("unknown-marker".into()),
             _ => synthetic(name),
         })
         .err()
         .unwrap();
-        assert!(error.contains("ICARUS_FORMAT"));
+        assert!(error.contains("PSYCHE_FORMAT"));
         assert!(!error.contains("marker"));
     }
 }

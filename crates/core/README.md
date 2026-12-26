@@ -1,14 +1,17 @@
-# Icarus
+<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
 
-This crate provides command dispatch, plug assembly and the [JSONL protocol](PROTOCOL.md).
+# Psyche Core
+
+The `psyche-core` crate provides command dispatch, plug assembly and the [JSONL protocol](PROTOCOL.md).
+See the [Psyche Core license](LICENSE).
 From the repository root, use the pinned Rust toolchain to install and
 start the command interface. Put Cargo's install directory on your `PATH`.
 
 ```sh
-cargo install --locked --path crates/icarus && icarus --help
+cargo install --locked --path crates/core && psyche --help
 ```
 
-`icarus --version` works without settings. In this build, live commands
+`psyche --version` works without settings. In this build, live commands
 check `ICARUS_BASE_URL` and `ICARUS_API_KEY` and exit 3 if either is
 missing. With both set they exit 1 and report that the live runtime is
 missing. `sessions`, `cache` and `fork` report the missing session index
@@ -18,7 +21,7 @@ session yet.
 Run the library and integration tests from the repository root.
 
 ```sh
-cargo test --locked -p psyche-icarus
+cargo test --locked -p psyche-core
 ```
 
 The integration tests use the file journal and both request encoders.
@@ -29,14 +32,16 @@ built. The commands below describe the planned live interface.
 
 Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`
 and `ICARUS_API_KEY` through the environment of the process. Keep both
-out of arguments, project files and session logs. Set `ICARUS_MODEL` to
-the model name supplied by your gateway. `ICARUS_FORMAT` selects
+out of arguments, project files and session logs.
+
+`PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
+the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 `anthropic-messages` for Opus or `openai-responses` for Astra.
 
 Start a named session.
 
 ```sh
-icarus chat --session first
+psyche chat --session first
 ```
 
 Type a question. While the agent works, use `/interrupt TEXT` to steer at
@@ -48,10 +53,10 @@ An approval belongs to one run, act and revision. `/stop` requests a stop.
 Wait for confirmation. Use `/close` when idle.
 
 ```sh
-icarus sessions
-icarus resume first
-icarus run --session first "Summarize the last answer."
-icarus cache --session first --jsonl
+psyche sessions
+psyche resume first
+psyche run --session first "Summarize the last answer."
+psyche cache --session first --jsonl
 ```
 
 `resume` alone chooses the most recent session. An ID, title or list number
@@ -72,7 +77,7 @@ requests and tells the model so it can finish its answer.
 
 ## Continuing after a forced end
 
-Use `icarus run --session first "Report what finished."` with the same
+Use `psyche run --session first "Report what finished."` with the same
 session ID and record directory. If another live process has the session
 open, `run` exits with code 4 and records nothing. An unfinished run keeps
 its recorded tools, instructions, model and effort. Until it finishes,
@@ -126,7 +131,7 @@ session to leave those messages behind.
 Read one command without invoking a model.
 
 ```rust
-use psyche_icarus::protocol::{Request, receive};
+use psyche_core::protocol::{Request, receive};
 
 let mut line = &b"{\"type\":\"status\",\"id\":7}\n"[..];
 assert_eq!(receive(&mut line).unwrap(), Some(Ok(Request::Status { id: 7 })));

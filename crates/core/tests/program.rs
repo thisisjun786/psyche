@@ -1,9 +1,10 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 #[path = "program/script.rs"]
 mod script;
 
-use psyche_icarus::cli::{self, Exit};
-use psyche_icarus::program::{Failure, execute};
-use psyche_icarus::protocol::Event;
+use psyche_core::cli::{self, Exit};
+use psyche_core::program::{Failure, execute};
+use psyche_core::protocol::Event;
 use psyche_model::wire;
 use psyche_types::{Entry, Format, How, MessageId, RunId, Wire};
 use script::{Script, prompts};

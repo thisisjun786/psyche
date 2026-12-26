@@ -1347,7 +1347,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-icarus"
+name = "psyche-core"
 version = "0.1.0-alpha.2"
 dependencies = [
  "base16ct",

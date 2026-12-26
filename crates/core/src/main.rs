@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 #![forbid(unsafe_code)]
 
-use psyche_icarus::cli::{self, Command, Exit};
-use psyche_icarus::config;
-use psyche_icarus::program::Failure;
+use psyche_core::cli::{self, Command, Exit};
+use psyche_core::config;
+use psyche_core::program::Failure;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -43,7 +43,7 @@ fn main() -> ExitCode {
     match start() {
         Ok(exit) => exit.into(),
         Err(Failure(exit, cause)) => {
-            if writeln!(io::stderr().lock(), "icarus: {cause}").is_err() {
+            if writeln!(io::stderr().lock(), "psyche: {cause}").is_err() {
                 return Exit::Failed.into();
             }
             exit.into()

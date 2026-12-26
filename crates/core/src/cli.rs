@@ -1,33 +1,37 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use std::{path::PathBuf, process::ExitCode};
 
-pub const VERSION: &str = concat!("icarus ", env!("CARGO_PKG_VERSION"), "\n");
+pub const VERSION: &str = concat!("psyche ", env!("CARGO_PKG_VERSION"), "\n");
 
 pub const HELP: &str = "\
+Psyche Core
 Usage:
-  icarus [chat] [OPTIONS] [INPUT]       Chat, optionally with an initial message
-  icarus run [OPTIONS] [--jsonl] [--allow NAME[,NAME]] INPUT
+  psyche [chat] [OPTIONS] [INPUT]       Chat, optionally with an initial message
+  psyche run [OPTIONS] [--jsonl] [--allow NAME[,NAME]] INPUT
                                        Run one instruction and exit
-  icarus rpc [OPTIONS]                  Exchange JSON lines over stdin and stdout
-  icarus sessions [--sessions DIR]      List sessions with numbers, IDs and names
-  icarus resume [--sessions DIR] [SESSION]
+  psyche rpc [OPTIONS]                  Exchange JSON lines over stdin and stdout
+  psyche sessions [--sessions DIR]      List sessions with numbers, IDs and names
+  psyche resume [--sessions DIR] [SESSION]
                                        Continue a session (default: latest)
-  icarus fork [--sessions DIR] SESSION NEW_ID
+  psyche fork [--sessions DIR] SESSION NEW_ID
                                        Copy a session to a fresh ID
-  icarus cache [--sessions DIR] [--session] ID [--jsonl]
+  psyche cache [--sessions DIR] [--session] ID [--jsonl]
                                        Show cache use and misses by request
-  icarus -h, --help                     Show this help
-  icarus -V, --version                  Show the version
+  psyche -h, --help                     Show this help
+  psyche -V, --version                  Show the version
 
 This build includes the command interface. The live runtime and session
 index are not linked yet. Live commands check ICARUS_BASE_URL and
 ICARUS_API_KEY before reporting the missing runtime.
 
 Run and inspect a session:
-  icarus run --model M --effort E --sessions DIR [--session NAME] TEXT
-  icarus cache --sessions DIR --session NAME --jsonl
+  psyche run --model M --effort E --sessions DIR [--session NAME] TEXT
+  psyche cache --sessions DIR --session NAME --jsonl
   NAME here is the same session ID in both commands.
 
 Use --sessions DIR to select the session directory for all session operations.
+The default is PSYCHE_HOME/sessions, with PSYCHE_HOME defaulting to $HOME/.psyche.
+PSYCHE_MODEL and PSYCHE_FORMAT select the model and request format at creation.
 
 OPTIONS for chat, run and rpc:
   --model M                    Select the model
@@ -50,7 +54,7 @@ Run only:
 Reading tools need no permission. Policy and plug restrictions still apply.
 Run never prompts. It refuses acts that lack permission.
 
-After a forced end, use icarus run --session ID TEXT with the same ID.
+After a forced end, use psyche run --session ID TEXT with the same ID.
 If another live process has the session open, run records nothing and exits 4.
 An unfinished run keeps its recorded tools, instructions, model and effort.
 A different --model or --effort exits 2 while that run is unfinished.

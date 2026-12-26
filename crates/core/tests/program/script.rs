@@ -1,11 +1,12 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Script only the live handle and directory operations missing from the skeleton.
-use psyche_icarus::cli::{Exit, Options};
-use psyche_icarus::guides::Snapshot;
-use psyche_icarus::input;
-use psyche_icarus::listing::Row;
-use psyche_icarus::program::{Backend, Connection, Failure, Start};
-use psyche_icarus::protocol::{self, Event, Outcome, QuestionReason, Request};
-use psyche_icarus::session::Input;
+use psyche_core::cli::{Exit, Options};
+use psyche_core::guides::Snapshot;
+use psyche_core::input;
+use psyche_core::listing::Row;
+use psyche_core::program::{Backend, Connection, Failure, Start};
+use psyche_core::protocol::{self, Event, Outcome, QuestionReason, Request};
+use psyche_core::session::Input;
 use psyche_model::{replay::replay, usage, wire};
 use psyche_outlets::store::StoreError;
 use psyche_permission::{Gate, Rules};
@@ -63,7 +64,7 @@ impl Script {
     pub fn new(format: Format) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "icarus-program-{}-{}",
+            "psyche-core-program-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -78,7 +79,7 @@ impl Script {
 
     fn journal(&self, name: &str, run: RunId) -> Result<Journal, Failure> {
         let key = SessionKey {
-            owner: Owner::new("icarus", "reader", "script").unwrap(),
+            owner: Owner::new("psyche", "reader", "script").unwrap(),
             name: name.into(),
         };
         let runtime = Builder::new_current_thread().build()?;
@@ -140,7 +141,7 @@ impl Journal {
     fn opening(&mut self, options: &Options, format: Format, guides: Vec<String>) {
         use psyche_outlets::outlets::{Cx, OpeningIn, Plugs};
         use psyche_types::{At, Cancel};
-        let plugs = psyche_icarus::assembly::assemble(
+        let plugs = psyche_core::assembly::assemble(
             Plugs::default(),
             input::instructions(options, ""),
             guides,
@@ -433,7 +434,7 @@ impl Backend for Script {
                 state.instructions = options.instructions;
                 state.guides = guides;
             } else if pending.is_none()
-                && let Some(note) = psyche_icarus::guides::change_note(&state.guides, &guides)
+                && let Some(note) = psyche_core::guides::change_note(&state.guides, &guides)
             {
                 journal.append(Entry::Note("folder".into(), input::guide_note(note)));
                 state.guides = guides;

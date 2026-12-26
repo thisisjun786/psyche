@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Record `snapshot` at opening. On resume compare with the last recorded
 //! snapshot, append the note and new snapshot together, and keep the original
 //! instructions intact. Retries use the recorded text without reading again.
@@ -157,7 +158,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let path = std::env::temp_dir().join(format!(
-                "icarus-guides-{}-{}",
+                "psyche-core-guides-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

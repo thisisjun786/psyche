@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Keep the caller's view of pending work. The runtime remains authoritative.
 use crate::protocol::{Event, Request};
 use std::collections::BTreeSet;

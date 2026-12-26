@@ -1,6 +1,7 @@
-use psyche_icarus::cli::Exit;
-use psyche_icarus::protocol::{Event, QuestionReason, Request};
-use psyche_icarus::session::{Input, Mode, drive, read_commands};
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use psyche_core::cli::Exit;
+use psyche_core::protocol::{Event, QuestionReason, Request};
+use psyche_core::session::{Input, Mode, drive, read_commands};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::sync::mpsc::{channel, sync_channel};
@@ -303,7 +304,7 @@ fn even_a_new_unknown_act_never_gets_automatic_approval() {
 
 #[test]
 fn failure_precedes_unknown_outcome_which_precedes_refusal() {
-    use psyche_icarus::protocol::Outcome;
+    use psyche_core::protocol::Outcome;
     for failed in [false, true] {
         let result = if failed {
             Event::Error {
@@ -374,9 +375,9 @@ fn unattended_shell_is_answered_immediately_and_refusals_survive_a_final_answer(
                         call: "c2".into(),
                         tool: "shell".into(),
                         outcome: if blocked {
-                            psyche_icarus::protocol::Outcome::Blocked
+                            psyche_core::protocol::Outcome::Blocked
                         } else {
-                            psyche_icarus::protocol::Outcome::Done
+                            psyche_core::protocol::Outcome::Done
                         },
                     },
                     Event::Done {
@@ -559,7 +560,7 @@ fn stop_keeps_the_run_busy_until_the_runtime_confirms_it_stopped() {
                 run: "r1".into(),
                 call: "c1".into(),
                 tool: "read".into(),
-                outcome: psyche_icarus::protocol::Outcome::Cut,
+                outcome: psyche_core::protocol::Outcome::Cut,
             }),
             Input::live(Event::Stopped {
                 seq: 3,

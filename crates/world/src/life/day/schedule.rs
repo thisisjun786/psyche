@@ -198,14 +198,16 @@ impl Day<'_> {
 
     pub(super) fn schedule(&self, input: &Value, answer: &Value) -> Result<Body, WorkerError> {
         let mut done = Changes::default();
-        // Letting go of one thing makes room for another, in whatever order they were written.
-        let (drops, rest): (Vec<_>, Vec<_>) = items(answer, "plans")
-            .iter()
-            .partition(|v| v["move"] == "drop");
+        // Letting go of one plan makes room for another, in whatever order they were written.
+        // About one and the same plan the first word counts.
+        let written = items(answer, "plans");
+        let (drops, rest): (Vec<_>, Vec<_>) = written.iter().enumerate().partition(|(i, v)| {
+            v["move"] == "drop" && written[..*i].iter().all(|w| w["plan"] != v["plan"])
+        });
         let plans: Vec<_> = drops
             .into_iter()
             .chain(rest)
-            .filter_map(|v| self.change(v, &mut done))
+            .filter_map(|(_, v)| self.change(v, &mut done))
             .collect();
         let mut tries = self.promised(&done.plans);
         for a in self.dated(&plans) {

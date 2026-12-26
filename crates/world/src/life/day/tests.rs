@@ -706,6 +706,12 @@ fn no_step_is_set_over_another_date_or_into_sleep() {
         {"move":"drop","plan":"promise#0","why":"Rain."},
     ]));
     assert_eq!(freed.len(), 2);
+    // About one plan the first word counts.
+    let twice = moves(json!([
+        {"move":"next","plan":"promise#1","next":step("15:00")},
+        {"move":"drop","plan":"promise#1","why":"Rain."},
+    ]));
+    assert!(matches!(&twice[..], [PlanMove::Next { .. }]));
 }
 
 #[test]

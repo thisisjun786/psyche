@@ -363,6 +363,11 @@ fn whoever_sleeps_late_is_not_up_at_the_usual_hour() {
     // Reed is usually up from 7:30 to 23:30 and needs five hours.
     assert!(!super::up_at(&s, &life, "reed", at(0, 7, 29)));
     assert!(super::up_at(&s, &life, "reed", at(0, 7, 30)));
+    // A world that begins in the middle of a day is slept through until the next waking.
+    let mut late = s.clone();
+    late.begin = at(0, 10, 0);
+    assert!(!super::up_at(&late, &life, "reed", at(0, 12, 0)));
+    assert!(super::up_at(&late, &life, "reed", at(1, 7, 30)));
     let mut day = DayState {
         day: 0,
         awake: true,

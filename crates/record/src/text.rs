@@ -58,6 +58,21 @@ fn match_end(text: &str, hidden: &[String], cut: Option<usize>, at: usize, ch: c
     end
 }
 
+fn matches_in<'a>(
+    text: &'a str,
+    hidden: &'a [String],
+    cut: Option<usize>,
+) -> impl Iterator<Item = (usize, char, usize)> + 'a {
+    let mut marker_end = 0;
+    text.char_indices().map(move |(at, ch)| {
+        if matches!(ch, '«' | '[') {
+            marker_end = at + psyche_masking::marker_len(&text[at..]);
+        }
+        let end = match_end(text, hidden, cut, at, ch);
+        (at, ch, if end <= marker_end { at } else { end })
+    })
+}
+
 fn configured(text: &str, hidden: &[String], cut: Option<usize>) -> String {
     if hidden.is_empty() {
         return text.to_owned();
@@ -66,8 +81,8 @@ fn configured(text: &str, hidden: &[String], cut: Option<usize>) -> String {
     // status boundary. Scan all starts so both participate in the same union.
     let mut out = String::with_capacity(text.len());
     let mut covered = 0;
-    for (at, ch) in text.char_indices() {
-        let end = covered.max(match_end(text, hidden, cut, at, ch));
+    for (at, ch, matched) in matches_in(text, hidden, cut) {
+        let end = covered.max(matched);
         if end <= at {
             out.push(ch)
         } else if at == 0 || covered < at {

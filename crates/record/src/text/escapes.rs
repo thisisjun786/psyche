@@ -68,8 +68,7 @@ pub(super) fn mask(text: &str, hidden: &[String], cut: Option<usize>) -> String 
     let mut current = text;
     let mut boundary = cut;
     loop {
-        for (at, ch) in current.char_indices() {
-            let end = super::match_end(current, hidden, boundary, at, ch);
+        for (at, _, end) in super::matches_in(current, hidden, boundary) {
             if end > at {
                 let mut span = at..end;
                 for layer in layers.iter().rev() {

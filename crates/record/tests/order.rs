@@ -412,6 +412,22 @@ async fn words_can_be_read_while_a_person_is_asked() {
     );
 }
 #[tokio::test]
+async fn redaction_markers_survive_repeated_checks_without_hiding_neighboring_values() {
+    let mut s = session()
+        .await
+        .with_hidden(vec!["redacted".into(), "secret".into()]);
+    let marker = psyche_masking::SECRET;
+    let key = format!("ghp_{}", "A1".repeat(18));
+    let text = format!("redacted {marker} secret {key} «redacted:secret…»");
+    let expected = format!("{marker} {marker} {marker} «redacted:ghp_…» «{marker}:{marker}…»");
+    assert_eq!(s.stored_text(&text), expected);
+    assert_eq!(s.stored_text(&expected), expected);
+    s.record(calls(&["c1"])).await.unwrap();
+    let item = s.record(result("c1", &text)).await.unwrap();
+    assert!(matches!(item.event, Entry::ToolResult { text, .. } if text == expected));
+}
+
+#[tokio::test]
 async fn interrupted_child_masks_only_a_terminal_prefix() {
     for how in [ChildHow::Cut, ChildHow::Unknown, ChildHow::Done] {
         let mut s = session()

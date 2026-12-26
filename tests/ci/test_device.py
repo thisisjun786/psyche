@@ -171,13 +171,31 @@ def test_device_revision_precedes_the_suspect(green, tmp_path):
         assert (result.returncode == 0) == (revision == green)
 
 
+@pytest.mark.parametrize("issue, path", [("", "repos/o/r/issues"), ("9", "repos/o/r/issues/9/comments")])
+def test_a_broken_device_still_reaches_an_issue(tmp_path, issue, path):
+    jobs = YAML(typ="safe").load(WORKFLOWS / "auto-revert.yml")["jobs"]
+    report = jobs["report"]
+    assert set(report["needs"]) == set(jobs) - {"report"}
+    [step] = report["steps"]
+    assert "uses" not in step
+    sent = tmp_path / "sent"
+    env = dict(os.environ, SENT=str(sent), ISSUE=issue, HEAD="a" * 40, FAILED="https://example.com/failed",
+               GITHUB_REPOSITORY="o/r", GITHUB_SERVER_URL="https://example.com", GITHUB_RUN_ID="7")
+    stub = 'gh() { printf "%s\\n" "$@" > "$SENT"; }\n'
+    subprocess.run(["bash", "-eo", "pipefail", "-c", stub + step["run"]], cwd=tmp_path, env=env, check=True)
+    call = sent.read_text()
+    assert call.splitlines()[:2] == ["api", path]
+    assert "https://example.com/failed" in call and "https://example.com/o/r/actions/runs/7" in call
+
+
 def test_only_trusted_code_receives_write_permissions():
     loader = YAML(typ="safe")
     workflow = loader.load(WORKFLOWS / "auto-revert.yml")
     assert workflow["permissions"] == {}
     jobs = workflow["jobs"]
-    assert set(jobs) == {"baseline", "investigate", "publish", "mirror", "merge"}
+    assert set(jobs) == {"baseline", "investigate", "publish", "mirror", "merge", "report"}
     baseline = jobs.pop("baseline")
+    assert jobs.pop("report")["permissions"] == {"issues": "write"}
     assert baseline["permissions"] == {"actions": "read"}
     assert baseline["outputs"]["sha"] == "${{ steps.select.outputs.sha }}"
     assert len(baseline["steps"]) == 1 and baseline["steps"][0]["id"] == "select"

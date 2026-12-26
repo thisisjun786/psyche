@@ -3,7 +3,7 @@ name: Investigate a failed merge
 on:
   workflow_run:
     workflows: [CI]
-    branches: [main, dev]
+    branches: [main]
     types: [completed]
 
 permissions: {}
@@ -147,3 +147,26 @@ jobs:
           persist-credentials: false
       - env: *repair
         run: python3 -m scripts.ci.device merge
+
+  report:
+    needs: [baseline, investigate, publish, mirror, merge]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      # Uses nothing from the repository, so a merge that breaks the device cannot silence it.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ needs.investigate.outputs.issue }}
+          FAILED: ${{ github.event.workflow_run.html_url }}
+          HEAD: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          device="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          text="CI failed at $HEAD ($FAILED), and the job that takes a bad merge back stopped before it was done ($device). Repair main by hand."
+          if [[ -n "$ISSUE" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -f body="$text"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="CI: main failed at ${HEAD:0:12} and was not repaired" -f body="$text"
+          fi

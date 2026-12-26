@@ -56,17 +56,12 @@ def test_reproduction_needs_the_same_failed_jobs_on_attempt_two():
     ({"head_branch": "dev"}, False), ({"head_branch": "feature/1-x"}, False), ({"conclusion": "success"}, False),
     ({"run_attempt": 2}, False), ({"path": ".github/workflows/other.yml"}, False),
 ])
-@pytest.mark.parametrize("default", ["main", "dev"])
-def test_only_the_initial_trunk_failure_can_request_a_retry(change, starts, default):
-    """The trunk is the default branch: dev until the rename, main after it. Both names start the workflow."""
+def test_only_the_initial_trunk_failure_can_request_a_retry(change, starts):
     workflow = YAML(typ="safe").load((WORKFLOWS / "auto-revert.yml").read_text())
     trigger = workflow["on"]["workflow_run"]
     assert trigger["workflows"] == ["CI"] and trigger["types"] == ["completed"]
-    assert set(trigger["branches"]) == {"dev", "main"}
-    swap = {"main": default, "dev": "main" if default == "dev" else "dev"}
-    run = {**RUN, **change}
-    run["head_branch"] = swap.get(run["head_branch"], run["head_branch"])
-    ctx = {"github": {"event": {"workflow_run": run, "repository": {"default_branch": default}}}}
+    assert trigger["branches"] == ["main"]
+    ctx = {"github": {"event": {"workflow_run": {**RUN, **change}, "repository": {"default_branch": "main"}}}}
     assert condition(workflow["jobs"]["investigate"]["if"], ctx) is starts
 
 

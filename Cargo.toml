@@ -19,4 +19,5 @@ resolver = "3"
 
 # The one version of everything this repository ships (docs/development/versioning.md).
 [workspace.package]
+license = "MIT"
 version = "0.1.0-alpha.2"

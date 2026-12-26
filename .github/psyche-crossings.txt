@@ -151,10 +151,6 @@ tests/ci/test_dev_tooling.py apps/web/src/app.tsx 3
 tests/ci/test_dev_tooling.py apps/web/src/moved.tsx 2
 tests/ci/test_dev_tooling.py core/src/goals/check.rs
 tests/ci/test_dev_tooling.py core/src/moved.rs 2
-tests/ci/test_release_notices.py core/src/application/inner_new.rs 4
-tests/ci/test_release_notices.py core/src/application/intake.rs
-tests/ci/test_release_notices.py core/src/application/intake/new.rs
-tests/ci/test_release_notices.py core/src/application/refiner/new.rs 2
 crates/method/skills/container-image/scripts/check.test.mjs deploy/slot/Dockerfile
 crates/method/skills/report-document/references/maintaining.md apps/web/src/markdown.tsx
 crates/method/skills/report-document/references/maintaining.md core/src/adapters/tools/report.rs

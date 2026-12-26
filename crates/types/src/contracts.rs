@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use crate::Owner;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::{

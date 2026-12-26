@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Compare the batch validator with single-entry replay on 21,000 batches.
 use super::*;
 

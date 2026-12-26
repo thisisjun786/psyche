@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
@@ -8,6 +8,7 @@ mod events;
 mod family;
 mod file;
 mod pieces;
+mod text;
 pub mod tools;
 pub use file::FileStore;
 pub use psyche_outlets::Store;
@@ -198,6 +199,7 @@ impl<S: Store> Session<S> {
     }
 
     async fn append(&mut self, entry: Value) -> Result<(), StoreError> {
+        text::check(&entry, &self.hidden, self.lines.len() as u64 + 1)?;
         self.append_batch(vec![Json(entry.to_string())]).await
     }
 
@@ -225,8 +227,7 @@ impl<S: Store> Session<S> {
     }
 
     pub async fn note(&mut self, line: &str) -> Result<(), StoreError> {
-        let masked =
-            psyche_masking::file_content(&psyche_masking::exact(&self.hidden, line), false);
+        let masked = text::stored(line, &self.hidden, None);
         self.append(json!({"session": identity(self.key()), "run": self.run.0, "note": masked}))
             .await
     }

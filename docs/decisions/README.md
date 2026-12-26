@@ -38,11 +38,12 @@ Each record explains a choice that a future contributor might otherwise reverse 
 | [0030](0030-judge-improvement-on-a-cheap-model.md) | An improvement counts when it shows on a cheap model in a paired comparison | Accepted |
 | [0031](0031-first-version-builds-itself.md) | 0.1.0 is complete when LINA can be used to develop LINA | Accepted |
 | [0032](0032-core-serves-apps-and-os.md) | The core is the server, and apps and LINA OS are its clients | Accepted |
-| [0033](0033-psyche-system.md) | Three agent engines run on one runtime, inside the Psyche System | Accepted, partly built |
+| [0033](0033-psyche-system.md) | Three agent engines run on one runtime, inside the Psyche System | Accepted, partly built. Licence superseded by 0038 |
 | [0034](0034-psyche-proposes-core-commits.md) | Psyche proposes, the core commits, and foundation engines keep what lasts | Accepted, partly built |
-| [0035](0035-lina-is-built-on-psyche.md) | Psyche sets the rules of a core and brings one, and LINA is a product built on them | Accepted, not built |
+| [0035](0035-lina-is-built-on-psyche.md) | Psyche sets the rules of a core and brings one, and LINA is a product built on them | Accepted, not built. Licence superseded by 0038 |
 | [0036](0036-riya-connects-models.md) | RIYA connects Psyche to models, and the core decides which model and account | Accepted, not built |
 | [0037](0037-release-number-names-the-contract.md) | A release number says which contract it keeps, and counts releases | Accepted, not built |
+| [0038](0038-licence-boundary.md) | The core slot is MIT and Psyche Core is source-available | Accepted |
 
 ## Adding a record
 

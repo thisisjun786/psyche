@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: MIT
+
+use psyche_outlets::{
+    BoxFuture, Owner,
+    commit::Commit,
+    outlets::{
+        Cx, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet, Plug,
+        PlugError, Seen, SourceRef,
+    },
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::{Arc, Mutex, PoisonError},
+};
+
+const MAX_FACTS: usize = 6;
+const FACT_CHARS: usize = 2_400;
+const NOTE_CHARS: usize = 9_000;
+
+fn stopped(cx: &Cx) -> bool {
+    cx.now >= cx.deadline || cx.cancel.is_cancelled()
+}
+
+// The committed record sequence and original position survive filtering and replay.
+type FactId = (u64, usize);
+
+const INVALIDATION: &str = "The identified fact no longer holds.";
+
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    const STOP_WORDS: &[&str] = &[
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "for",
+        "from",
+        "i",
+        "in",
+        "is",
+        "it",
+        "my",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "this",
+        "to",
+        "was",
+        "we",
+        "with",
+        "you",
+        "그",
+        "그리고",
+        "나",
+        "나는",
+        "내",
+        "내가",
+        "너",
+        "이",
+        "저",
+        "저는",
+        "제",
+        "제가",
+    ];
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .filter(|word| !STOP_WORDS.contains(&word.as_str()))
+        .map(|mut word| {
+            // Use the same key for both sides even when Korean particles differ.
+            let mut chars = word.chars();
+            if let (Some('가'..='힣'), Some('가'..='힣')) = (chars.next(), chars.next()) {
+                word.truncate(word.len() - chars.as_str().len());
+            }
+            word
+        })
+}
+
+#[derive(Default)]
+struct Session {
+    epoch: u64,
+    said: HashMap<FactId, super::FactPlace>,
+    invalidated: HashSet<FactId>,
+}
+
+type Sessions = HashMap<(Owner, String), Arc<Mutex<Session>>>;
+
+/// Clone for the separate outlet boxes so opening and heard share one index.
+#[derive(Clone)]
+pub struct Recall {
+    seat: Arc<dyn Commit>,
+    sessions: Arc<Mutex<Sessions>>,
+}
+
+impl Recall {
+    pub fn new(seat: Arc<dyn Commit>) -> Self {
+        Self {
+            seat,
+            sessions: Arc::default(),
+        }
+    }
+
+    fn session(&self, owner: &Owner, session: &str) -> Arc<Mutex<Session>> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry((owner.clone(), session.into()))
+            .or_default()
+            .clone()
+    }
+
+    /// Supply the retained notes for this owner and session after replay or withdrawal.
+    pub fn restore(&self, owner: &Owner, session: &str, notes: &[Note]) {
+        let mut said = HashMap::new();
+        let mut invalidated = HashSet::new();
+        for note in notes {
+            if note.seen != Seen::ModelOnly {
+                continue;
+            }
+            let Ok(mut body) = serde_json::from_str::<Value>(&note.text) else {
+                continue;
+            };
+            if body["kind"] == "moirai.invalidation"
+                && body["text"] == INVALIDATION
+                && let Some(seq) = body["seq"].as_u64()
+                && let Some(position) = body["position"].as_u64()
+            {
+                invalidated.insert((seq, position as usize));
+            } else if body["kind"] == "moirai"
+                && !note.from.is_empty()
+                && let Ok(ids) = serde_json::from_value::<Vec<FactId>>(body["ids"].take())
+                && body["facts"]
+                    .as_array()
+                    .is_some_and(|v| v.len() == ids.len())
+            {
+                for (i, id) in ids.into_iter().enumerate() {
+                    if let Some(place) = super::FactPlace::from_fact(id.0, &body["facts"][i]) {
+                        said.insert(id, place);
+                    }
+                }
+            }
+        }
+        let index = self.session(owner, session);
+        let mut state = index.lock().unwrap_or_else(PoisonError::into_inner);
+        state.epoch += 1;
+        state.said = said;
+        state.invalidated = invalidated;
+    }
+
+    async fn notes(
+        &self,
+        owner: &Owner,
+        session: &str,
+        heard: Option<&str>,
+        cx: &Cx,
+    ) -> Result<Vec<Note>, PlugError> {
+        if stopped(cx) {
+            return Ok(vec![]);
+        }
+        let query = heard.map(|s| words(s).collect::<HashSet<_>>());
+        let index = self.session(owner, session);
+        let epoch = index.lock().unwrap_or_else(PoisonError::into_inner).epoch;
+        let records = super::records(self.seat.as_ref(), owner)
+            .await
+            .map_err(|e| PlugError(e.0))?;
+        if stopped(cx) {
+            return Ok(vec![]);
+        }
+        // Receipts outlive the correcting record. Read them after the live rows.
+        let mut replaced: Vec<_> = super::finished(self.seat.as_ref(), owner)
+            .await
+            .map_err(|e| PlugError(e.0))?
+            .iter()
+            .filter_map(super::told::replaced)
+            .collect();
+        replaced.extend(super::drawing::approved_ranges(&records).map_err(|e| PlugError(e.0))?);
+        let obsolete = |p: &super::FactPlace| {
+            replaced
+                .iter()
+                .any(|(line, start, end)| p.line == *line && p.start < *end && *start < p.end)
+        };
+        let mut state = index.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.epoch != epoch || stopped(cx) {
+            return Ok(vec![]);
+        }
+
+        let mut notes = Vec::new();
+        let mut invalidated = Vec::new();
+        let mut budget = Heard::MAX_CHARS;
+        if heard.is_some() {
+            let pending: BTreeSet<_> = state
+                .said
+                .iter()
+                .filter_map(|(id, place)| {
+                    (obsolete(place) && !state.invalidated.contains(id)).then_some(*id)
+                })
+                .collect();
+            for (seq, position) in pending {
+                if stopped(cx) {
+                    return Ok(vec![]);
+                }
+                let text =
+                    json!({"kind":"moirai.invalidation","seq":seq,"position":position,"text":INVALIDATION}).to_string();
+                let Some(left) = budget.checked_sub(text.len()) else {
+                    break;
+                };
+                budget = left;
+                let from = records
+                    .binary_search_by_key(&seq, |row| row.seq)
+                    .map(|i| records[i].proposal.made_from.clone())
+                    .unwrap_or_default();
+                notes.push(Note {
+                    text,
+                    from,
+                    seen: Seen::ModelOnly,
+                });
+                invalidated.push((seq, position));
+            }
+        }
+
+        let mut ids = Vec::new();
+        let mut places = Vec::new();
+        let mut from = Vec::new();
+        let mut packed = Vec::new();
+        let mut chars = json!({"kind":"moirai","facts":[],"ids":[]})
+            .to_string()
+            .len();
+        'records: for record in records.into_iter().rev() {
+            let proposal = record.proposal;
+            if record.owner != *owner || proposal.kind != "memory" || proposal.made_from.is_empty()
+            {
+                continue;
+            }
+            let Ok(body) = serde_json::from_str::<Value>(&proposal.body.0) else {
+                continue;
+            };
+            let Some(facts) = body["facts"].as_array() else {
+                continue;
+            };
+            // Consume dependencies only when the first fact from this record fits.
+            let mut sources = proposal
+                .made_from
+                .into_iter()
+                .chain(std::iter::once_with(|| SourceRef {
+                    id: format!("record:{}", record.seq),
+                    revision: 1,
+                }));
+            for (position, fact) in facts.iter().enumerate() {
+                if stopped(cx) {
+                    return Ok(vec![]);
+                }
+                let id = (record.seq, position);
+                let Some(place) = super::FactPlace::from_fact(record.seq, fact) else {
+                    continue;
+                };
+                let (Some(date), Some(text), Some(quote), Some(standing)) = (
+                    fact["date"].as_str(),
+                    fact["text"].as_str(),
+                    fact["quote"].as_str(),
+                    fact["standing"].as_bool(),
+                ) else {
+                    continue;
+                };
+                if date.trim().is_empty()
+                    || text.trim().is_empty()
+                    || !fact["message"].is_string()
+                    || fact.as_object().is_none_or(|fields| fields.len() != 7)
+                    || state.said.contains_key(&id)
+                    || obsolete(&place)
+                {
+                    continue;
+                }
+                let matches = match &query {
+                    None => standing,
+                    Some(terms) => words(text).chain(words(quote)).any(|w| terms.contains(&w)),
+                };
+                if !matches {
+                    continue;
+                }
+                let size = fact.to_string().chars().count();
+                // One separator in each array after the first pair.
+                let next =
+                    chars + size + json!(id).to_string().len() + 2 * usize::from(!ids.is_empty());
+                if size > FACT_CHARS || next > NOTE_CHARS.min(budget) {
+                    continue;
+                }
+                chars = next;
+                packed.push(fact.clone());
+                ids.push(id);
+                places.push(place);
+                for source in sources.by_ref() {
+                    if !from.contains(&source) {
+                        from.push(source);
+                    }
+                }
+                if packed.len() == MAX_FACTS {
+                    break 'records;
+                }
+            }
+        }
+        if !packed.is_empty() {
+            notes.insert(
+                0,
+                Note {
+                    text: json!({"kind":"moirai","facts":packed,"ids":ids}).to_string(),
+                    from,
+                    seen: Seen::ModelOnly,
+                },
+            );
+        }
+        // No await after taking the session lock. Undo only this attempt's additions.
+        state.said.extend(ids.iter().copied().zip(places));
+        state.invalidated.extend(invalidated.iter().copied());
+        if stopped(cx) {
+            for id in ids {
+                state.said.remove(&id);
+            }
+            for seq in invalidated {
+                state.invalidated.remove(&seq);
+            }
+            return Ok(vec![]);
+        }
+        Ok(notes)
+    }
+}
+
+impl Plug<Opening> for Recall {
+    fn name(&self) -> &str {
+        "moirai.opening"
+    }
+
+    fn at<'a>(
+        &'a self,
+        input: &'a OpeningIn,
+        cx: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(self.notes(&input.owner, &input.session, None, cx))
+    }
+}
+
+impl Plug<Heard> for Recall {
+    fn name(&self) -> &str {
+        "moirai.heard"
+    }
+
+    fn at<'a>(
+        &'a self,
+        input: &'a HeardIn,
+        cx: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(self.notes(&input.owner, &input.session, Some(&input.words), cx))
+    }
+}
+
+impl Plug<Ended> for Recall {
+    fn name(&self) -> &str {
+        "moirai.ended"
+    }
+
+    fn at<'a>(&'a self, input: &'a EndedIn, cx: &'a Cx) -> BoxFuture<'a, Result<Look, PlugError>> {
+        Box::pin(async move {
+            Ok(if input.session.is_some() && !stopped(cx) {
+                Look::Soon
+            } else {
+                Look::Nothing
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashSet, words};
+
+    fn matches(query: &str, fact: &str) -> bool {
+        let terms: HashSet<_> = words(query).collect();
+        words(fact).any(|word| terms.contains(&word))
+    }
+
+    #[test]
+    fn matches_two_initial_hangul_syllables_or_exact_english_words() {
+        assert!(matches("서울에서?", "서울로"));
+        assert!(matches("커피", "커피를"));
+        assert!(matches("I prefer TEA", "the tea."));
+    }
+
+    #[test]
+    fn ignores_common_words_and_unrelated_prefixes() {
+        assert!(!matches("I saw the moon", "i heard THE rain"));
+        assert!(!matches("저는 서울", "저는 서점"));
+        assert!(!matches("서울", "남서울"));
+        assert!(!matches("tea", "team"));
+    }
+}

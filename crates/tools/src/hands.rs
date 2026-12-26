@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use crate::{catalog, process::Process, tree};
 use psyche_outlets::BoxFuture;
 use psyche_record::{

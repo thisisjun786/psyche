@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_outlets::{
     BoxFuture, Store,
     store::{Opened, StoreError, Writer},
@@ -445,6 +445,25 @@ async fn rejected_batch_leaves_arrival_and_placement_retryable() {
     let batch = s.record_batch(vec![words(7), placed]).await.unwrap();
     assert_eq!(s.validation_visits() - before, 2);
     assert_eq!(batch[1].seq, 3);
+}
+
+#[tokio::test]
+async fn only_the_interrupted_suffix_is_a_partial_value() {
+    let mut s = session().await.with_hidden(vec!["violet meadow".into()]);
+    s.record(calls(&["a"])).await.unwrap();
+    let item = s
+        .record(Entry::ToolResult {
+            id: "a".into(),
+            text: "violet sky\nviolet".into(),
+            how: How::Cut,
+            view: 0..usize::MAX,
+        })
+        .await
+        .unwrap();
+    let Entry::ToolResult { text, .. } = item.event else {
+        unreachable!()
+    };
+    assert_eq!(text, "violet sky\n«redacted-secret»\n[tool stopped]");
 }
 
 #[tokio::test]

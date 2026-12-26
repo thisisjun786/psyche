@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Typed entries share the session sequence with starts and launch receipts.
 use crate::{Session, Store, StoreError, codec};
 use psyche_types::events::Event;
@@ -339,71 +339,11 @@ impl<S: Store> Session<S> {
             },
             other => other,
         };
-        let mask = |s: &mut String| {
-            *s = psyche_masking::file_content(&psyche_masking::exact(&self.hidden, s), false)
-        };
-        match &mut event {
-            Entry::Opened(o) => o.tools.sort_by(|a, b| a.name.cmp(&b.name)),
-            Entry::Note(_, n) => mask(&mut n.text),
-            Entry::PlugFailed { plug, outlet, why } => {
-                for (field, fallback) in [
-                    (plug, "unnamed"),
-                    (outlet, "unnamed"),
-                    (why, "no reason given"),
-                ] {
-                    mask(field);
-                    *field = field.split_whitespace().collect::<Vec<_>>().join(" ");
-                    if field.is_empty() {
-                        field.push_str(fallback);
-                    }
-                }
-            }
-            Entry::RebuildProgress { summary, .. } => mask(summary),
-            Entry::ToolResult {
-                text, view, how, ..
-            }
-            | Entry::LateTool {
-                text, view, how, ..
-            } => {
-                let status = match how {
-                    How::Cut => "\n[tool stopped]",
-                    How::Unknown => "\n[tool outcome unknown]",
-                    How::Done | How::Blocked | How::Failed => "",
-                };
-                if status.is_empty() {
-                    mask(text);
-                } else {
-                    let masked = psyche_masking::interrupted(&self.hidden, text);
-                    *text = psyche_masking::file_content(&masked, false);
-                }
-                text.push_str(status);
-                view.start = text.ceil_char_boundary(view.start);
-                view.end = text.floor_char_boundary(view.end);
-                if view.start > view.end {
-                    view.start = view.end;
-                }
-            }
-            Entry::ChildSettled(c) => mask(&mut c.result),
-            Entry::Shortened(s) => {
-                for n in &mut s.notes {
-                    mask(&mut n.text)
-                }
-            }
-            Entry::Loop(_)
-            | Entry::Words(_)
-            | Entry::Placed(_)
-            | Entry::Pending { .. }
-            | Entry::Answer { .. }
-            | Entry::Used(_)
-            | Entry::Question { .. }
-            | Entry::QuestionClosed { .. }
-            | Entry::Withdrawn { .. }
-            | Entry::ModelChanged { .. }
-            | Entry::ChildStarted(_)
-            | Entry::Retrying { .. }
-            | Entry::Ended { .. } => {}
-        }
+        crate::text::prepare(&mut event, &self.hidden);
         let base = self.lines.len() as u64 + 1;
+        if batch.is_empty() && !self.hidden.is_empty() {
+            crate::text::check(&crate::identity(self.key()), &self.hidden, base)?;
+        }
         let start = batch.len();
         let first = base + start as u64;
         let mut push = |event| {
@@ -436,7 +376,8 @@ impl<S: Store> Session<S> {
         push(event);
         for (index, item) in batch.iter().enumerate().skip(start) {
             let data = codec::encode(item);
-            if codec::decode(&data).as_ref() != Ok(item)
+            if crate::text::check(&data["data"], &self.hidden, item.seq).is_err()
+                || codec::decode(&data).as_ref() != Ok(item)
                 || !self
                     .checked
                     .check(self.writer.key(), item, &self.items, &batch[..index])

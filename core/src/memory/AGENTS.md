@@ -39,7 +39,7 @@ The core module list also loads interpretation, learning and recall from `crates
 - **Writes** of lines, findings, habits, inner notes and feed items go through stored functions such as `memory.add_line` and `memory.feed_contribute`, which hold the checks. A new rule for them usually needs a migration.
 - **Forget lock.** A writer that quotes a message or summary, or locks lines and messages in another order than a forget, calls `forget::hold_off` before it locks any row. Take `forget::LOCK` before `events::LOCK`.
 - **Receipts.** Code that hands a line, rule, span, summary, finding or inner note to a turn or a run records it with the matching `record_*` function of `reads.rs`.
-- **Licence list.** Every file here needs a `covered` or `excluded` entry in `LICENSES/module-files.txt`. A covered Rust file starts with the SPDX line of the LINA Module License. Moving or deleting a file changes its entry too.
+- **Licence.** `impact.rs` is an MIT engine file. Other project files here follow [the core licence](../../LICENSE). Keep the [exception list](../../../docs/licenses.md#licence-policy) and notice checker in sync when moving an exception.
 
 ## ANTI-PATTERNS
 

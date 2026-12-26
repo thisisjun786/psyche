@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! One sound seat, and one broken seat for each rule. The public test must catch every broken one.
 mod common;
 use common::seat;

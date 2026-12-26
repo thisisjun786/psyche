@@ -43,7 +43,7 @@ fn review_batch_scans_the_eight_mib_input_once() {
         .collect();
     SCANS.set(0);
     let start = Instant::now();
-    locate(&text, &mut ranges).unwrap();
+    locate(&text, &mut ranges, Deadline::new()).unwrap();
     println!(
         "{} bytes, 2700 replacements, {} long scans, {:?}",
         text.len(),
@@ -64,7 +64,7 @@ fn compare(text: &str, words: &[&str]) {
         .collect();
     let mut expected = actual.clone();
     let old = reference(text, &mut expected).map_err(|e| e.to_string());
-    let new = locate(text, &mut actual).map_err(|e| e.to_string());
+    let new = locate(text, &mut actual, Deadline::new()).map_err(|e| e.to_string());
     assert_eq!(new, old);
     if old.is_ok() {
         expected.sort_unstable();

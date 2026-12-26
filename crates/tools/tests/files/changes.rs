@@ -6,6 +6,18 @@ use std::fs;
 thread_local! {
     static SAVE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     static BEFORE_OPEN: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    static AFTER_ROW: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    pub(super) static ELAPSED: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(super) fn after_row() {
+    if let Some(change) = AFTER_ROW.take() {
+        change();
+    }
+}
+
+fn expire() {
+    ELAPSED.set(120);
 }
 
 pub(super) fn before_open() {
@@ -38,7 +50,74 @@ impl Drop for Folder {
     fn drop(&mut self) {
         SAVE.take();
         BEFORE_OPEN.take();
+        AFTER_ROW.take();
+        ELAPSED.set(0);
         fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn deadline_stops_find_and_grep_with_the_completed_row() {
+    for names in [true, false] {
+        let folder = Folder::new();
+        let first = folder.path("a.log");
+        fs::write(&first, "hit\nhit again").unwrap();
+        fs::write(folder.path("b.log"), "hit").unwrap();
+        AFTER_ROW.set(Some(Box::new(expire)));
+        let output = search(&folder.0, if names { ".log" } else { "hit" }, names).unwrap();
+        let row = if names {
+            first
+        } else {
+            format!("{first}:1:hit")
+        };
+        assert_eq!(
+            output,
+            format!("[Partial output: 120 s time limit reached]\n{row}")
+        );
+    }
+}
+
+#[test]
+fn deadline_before_rename_preserves_existing_and_absent_destinations() {
+    for action in ["edit", "overwrite", "create"] {
+        let folder = Folder::new();
+        let path = folder.path("notes");
+        if action != "create" {
+            fs::write(&path, "original").unwrap();
+        }
+        SAVE.set(Some(Box::new(expire)));
+        let outcome = if action == "edit" {
+            edit(&path, &[("original", "replacement")])
+        } else {
+            write(&path, "replacement")
+        };
+        assert!(outcome.unwrap_err().contains("120 s time limit"));
+        if action == "create" {
+            assert!(!std::path::Path::new(&path).exists());
+        } else {
+            assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+        }
+        assert_eq!(
+            fs::read_dir(&folder.0).unwrap().count(),
+            usize::from(action != "create")
+        );
+    }
+}
+
+#[test]
+fn deadline_expiring_at_open_stops_read_and_edit() {
+    for editing in [false, true] {
+        let folder = Folder::new();
+        let path = folder.path("file");
+        fs::write(&path, "first\nsecond").unwrap();
+        BEFORE_OPEN.set(Some(Box::new(expire)));
+        let outcome = if editing {
+            edit(&path, &[("first", "new")])
+        } else {
+            read(&path, 2, 1)
+        };
+        assert!(outcome.unwrap_err().contains("120 s time limit"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "first\nsecond");
     }
 }
 

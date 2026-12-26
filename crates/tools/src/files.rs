@@ -17,16 +17,44 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::time::{Duration, Instant};
+
+const LIMIT: Duration = Duration::from_secs(120);
+
+#[derive(Clone, Copy)]
+struct Deadline(Instant);
+
+impl Deadline {
+    fn new() -> Self {
+        Self(Instant::now() + LIMIT)
+    }
+
+    fn check(self) -> io::Result<()> {
+        let now = Instant::now();
+        #[cfg(test)]
+        let now = now + Duration::from_secs(changes::ELAPSED.get());
+        if now >= self.0 {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "120 s time limit reached",
+            ));
+        }
+        Ok(())
+    }
+}
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
-fn result(path: &str, action: impl FnOnce() -> io::Result<String>) -> Result<String, String> {
+fn result(
+    path: &str,
+    action: impl FnOnce(Deadline) -> io::Result<String>,
+) -> Result<String, String> {
     if path.len() >= libc::PATH_MAX as usize {
         return Err("path exceeds the system path limit".into());
     }
-    action().map_err(|error| format!("{path}: {error}"))
+    action(Deadline::new()).map_err(|error| format!("{path}: {error}"))
 }
 
 fn too_large() -> io::Error {
@@ -48,9 +76,14 @@ fn prepend_notice(text: &mut String, mut header: String) {
 
 // Stop before growing the allocation past the cap, even for a single
 // unterminated line. Probe EOF separately so an exact fit stays complete.
-fn prefix(reader: &mut impl BufRead, mut lines: usize) -> io::Result<(String, bool)> {
+fn prefix(
+    reader: &mut impl BufRead,
+    mut lines: usize,
+    deadline: Deadline,
+) -> io::Result<(String, bool)> {
     let mut bytes = Vec::new();
     while bytes.len() < MAX_BYTES && lines > 0 {
+        deadline.check()?;
         let chunk = reader.fill_buf()?;
         if chunk.is_empty() {
             break;
@@ -69,6 +102,7 @@ fn prefix(reader: &mut impl BufRead, mut lines: usize) -> io::Result<(String, bo
         reader.consume(take);
     }
     let more = !reader.fill_buf()?.is_empty();
+    deadline.check()?;
     if more
         && bytes.len() == MAX_BYTES
         && let Err(error) = std::str::from_utf8(&bytes)
@@ -249,18 +283,33 @@ fn load(dir: &File, name: &CStr) -> io::Result<Original> {
 }
 
 pub(crate) fn read(path: &str, offset: usize, limit: usize) -> Result<String, String> {
-    result(path, || {
+    result(path, |deadline| {
         if offset == 0 || limit == 0 {
             return Err(invalid("offset and limit must be positive"));
         }
         let (dir, name) = parent(path, false)?;
         let mut reader = BufReader::new(open_regular(&dir, &name, libc::O_RDONLY)?.file);
-        for _ in 1..offset {
-            if reader.skip_until(b'\n')? == 0 {
+        // A single skipped line may itself be arbitrarily large.
+        let mut remaining = offset - 1;
+        while remaining > 0 {
+            deadline.check()?;
+            let bytes = reader.fill_buf()?;
+            if bytes.is_empty() {
                 return Err(invalid("offset is past the end of the file"));
             }
+            let mut consumed = bytes.len();
+            for (i, &byte) in bytes.iter().enumerate() {
+                if byte == b'\n' {
+                    remaining -= 1;
+                    if remaining == 0 {
+                        consumed = i + 1;
+                        break;
+                    }
+                }
+            }
+            reader.consume(consumed);
         }
-        let (mut page, more) = prefix(&mut reader, limit)?;
+        let (mut page, more) = prefix(&mut reader, limit, deadline)?;
         if page.is_empty() && offset > 1 {
             return Err(invalid("offset is past the end of the file"));
         }
@@ -288,7 +337,14 @@ pub(crate) fn read(path: &str, offset: usize, limit: usize) -> Result<String, St
     })
 }
 
-fn replace(dir: &File, name: &CStr, original: Option<&Original>, text: &str) -> io::Result<()> {
+fn replace(
+    dir: &File,
+    name: &CStr,
+    original: Option<&Original>,
+    text: &str,
+    deadline: Deadline,
+) -> io::Result<()> {
+    deadline.check()?;
     let nonce = RandomState::new().hash_one(name);
     let temp = CString::new(format!(".psyche-{nonce:016x}")).unwrap();
     if temp.as_c_str() == name {
@@ -296,7 +352,10 @@ fn replace(dir: &File, name: &CStr, original: Option<&Original>, text: &str) -> 
     }
     let mut file = open(dir, &temp, libc::O_CREAT | libc::O_EXCL | libc::O_WRONLY)?;
     let mut update = || {
-        file.write_all(text.as_bytes())?;
+        for chunk in text.as_bytes().chunks(64 * 1024) {
+            deadline.check()?;
+            file.write_all(chunk)?;
+        }
         if let Some(old) = original {
             file.set_permissions(Permissions::from_mode(old.file.metadata()?.mode() & 0o777))?;
         }
@@ -304,11 +363,13 @@ fn replace(dir: &File, name: &CStr, original: Option<&Original>, text: &str) -> 
         #[cfg(test)]
         changes::after_staging();
         unchanged(&descriptor_stat(&file)?, &stat(dir, &temp)?)?;
+        deadline.check()?;
         let fd = dir.as_raw_fd();
         let rc = if let Some(old) = original {
             // A fresh fstat of the original descriptor would also see an
             // in-place save. Compare the name to the pre-read snapshot.
             unchanged(&old.before, &stat(dir, name)?)?;
+            deadline.check()?;
             // SAFETY: both names are live, single components on the same fd.
             unsafe { libc::renameat(fd, temp.as_ptr(), fd, name.as_ptr()) }
         } else {
@@ -343,7 +404,7 @@ fn replace(dir: &File, name: &CStr, original: Option<&Original>, text: &str) -> 
 }
 
 pub(crate) fn write(path: &str, content: &str) -> Result<String, String> {
-    result(path, || {
+    result(path, |deadline| {
         if content.len() > MAX_BYTES {
             return Err(too_large());
         }
@@ -353,7 +414,7 @@ pub(crate) fn write(path: &str, content: &str) -> Result<String, String> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        replace(&dir, &name, original.as_ref(), content)?;
+        replace(&dir, &name, original.as_ref(), content, deadline)?;
         Ok(format!("Wrote {} bytes to {path}", content.len()))
     })
 }
@@ -361,9 +422,14 @@ pub(crate) fn write(path: &str, content: &str) -> Result<String, String> {
 // Index an eight-byte prefix of each long match. A matching window only
 // selects candidates; check every byte before accepting a position. Scan
 // overlapping windows so a repeated match cannot hide behind the first.
-fn locate_long(original: &str, ranges: &mut [(usize, &str, &str)]) -> io::Result<()> {
+fn locate_long(
+    original: &str,
+    ranges: &mut [(usize, &str, &str)],
+    deadline: Deadline,
+) -> io::Result<()> {
     if ranges.len() <= 32 || ranges[0].1.len() < 8 {
         for (position, old, _) in ranges {
+            deadline.check()?;
             #[cfg(test)]
             matcher::scan();
             let start = original.find(*old).ok_or_else(|| invalid("no match"))?;
@@ -388,6 +454,9 @@ fn locate_long(original: &str, ranges: &mut [(usize, &str, &str)]) -> io::Result
     #[cfg(test)]
     matcher::scan();
     for (at, window) in original.as_bytes().windows(8).enumerate() {
+        if at % 4096 == 0 {
+            deadline.check()?;
+        }
         let Some(indices) = prefixes.get(window) else {
             continue;
         };
@@ -421,7 +490,11 @@ fn locate_long(original: &str, ranges: &mut [(usize, &str, &str)]) -> io::Result
 // A valid batch is prefix-free: matching both a word and its prefix would
 // violate uniqueness or overlap. Thus one binary search per character finds
 // every short match. At most sqrt(n) longer patterns can fit in n bytes.
-fn locate(original: &str, ranges: &mut [(usize, &str, &str)]) -> io::Result<()> {
+fn locate(
+    original: &str,
+    ranges: &mut [(usize, &str, &str)],
+    deadline: Deadline,
+) -> io::Result<()> {
     let threshold = original.len().isqrt();
     ranges.sort_unstable_by_key(|&(_, old, _)| old.len());
     let split = if ranges.len() <= 32 {
@@ -430,7 +503,7 @@ fn locate(original: &str, ranges: &mut [(usize, &str, &str)]) -> io::Result<()> 
         ranges.partition_point(|&(_, old, _)| old.len() <= threshold)
     };
     let (short, long) = ranges.split_at_mut(split);
-    locate_long(original, long)?;
+    locate_long(original, long, deadline)?;
     if !short.is_empty() {
         short.sort_unstable_by(|a, b| a.1.cmp(b.1));
         if short
@@ -439,7 +512,10 @@ fn locate(original: &str, ranges: &mut [(usize, &str, &str)]) -> io::Result<()> 
         {
             return Err(invalid("edits overlap or match is not unique"));
         }
-        for (start, _) in original.char_indices() {
+        for (i, (start, _)) in original.char_indices().enumerate() {
+            if i % 1024 == 0 {
+                deadline.check()?;
+            }
             let suffix = &original[start..];
             let index = short.partition_point(|&(_, old, _)| old <= suffix);
             if index != 0 && suffix.starts_with(short[index - 1].1) {
@@ -458,7 +534,7 @@ fn locate(original: &str, ranges: &mut [(usize, &str, &str)]) -> io::Result<()> 
 }
 
 pub(crate) fn edit(path: &str, edits: &[(&str, &str)]) -> Result<String, String> {
-    result(path, || {
+    result(path, |deadline| {
         if edits.is_empty() {
             return Err(invalid("provide at least one edit"));
         }
@@ -467,7 +543,7 @@ pub(crate) fn edit(path: &str, edits: &[(&str, &str)]) -> Result<String, String>
         if source.before.st_size > MAX_BYTES as i64 {
             return Err(too_large());
         }
-        let (original, more) = prefix(&mut BufReader::new(&source.file), usize::MAX)?;
+        let (original, more) = prefix(&mut BufReader::new(&source.file), usize::MAX, deadline)?;
         if more || edits.len() > MAX_BYTES / size_of::<(usize, &str, &str)>() {
             return Err(too_large());
         }
@@ -489,7 +565,7 @@ pub(crate) fn edit(path: &str, edits: &[(&str, &str)]) -> Result<String, String>
         if size > MAX_BYTES {
             return Err(too_large());
         }
-        locate(&original, &mut ranges)?;
+        locate(&original, &mut ranges, deadline)?;
         ranges.sort_unstable_by_key(|range| range.0);
         let mut output = String::with_capacity(size);
         let mut cursor = 0;
@@ -502,12 +578,16 @@ pub(crate) fn edit(path: &str, edits: &[(&str, &str)]) -> Result<String, String>
             cursor = start + old.len();
         }
         output.push_str(&original[cursor..]);
-        replace(&dir, &name, Some(&source), &output)?;
+        replace(&dir, &name, Some(&source), &output, deadline)?;
         Ok(format!("Applied {} edits to {path}", edits.len()))
     })
 }
 
-fn entries(dir: &File, mut visit: impl FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+fn entries(
+    dir: &File,
+    deadline: Deadline,
+    mut visit: impl FnMut(&str) -> io::Result<()>,
+) -> io::Result<()> {
     struct Stream(*mut libc::DIR);
     impl Drop for Stream {
         fn drop(&mut self) {
@@ -527,6 +607,7 @@ fn entries(dir: &File, mut visit: impl FnMut(&str) -> io::Result<()>) -> io::Res
     }
     let stream = Stream(raw);
     loop {
+        deadline.check()?;
         // SAFETY: clear thread-local errno to distinguish EOF from an error.
         // Only this thread accesses the stream or its current directory entry.
         let entry = unsafe {
@@ -610,6 +691,7 @@ impl Pending {
 struct Output {
     text: String,
     partial: bool,
+    timed_out: bool,
     skipped: usize,
 }
 
@@ -628,6 +710,8 @@ impl Output {
                 return false;
             }
         }
+        #[cfg(test)]
+        changes::after_row();
         true
     }
 
@@ -643,6 +727,12 @@ impl Output {
         } else {
             String::new()
         };
+        if self.timed_out {
+            if !header.is_empty() {
+                header.push('\n');
+            }
+            header.push_str("[Partial output: 120 s time limit reached]");
+        }
         if self.skipped > 0 {
             let plural = if self.skipped == 1 { "" } else { "s" };
             let skipped = format!("[Skipped {} unreadable path{plural}]", self.skipped);
@@ -664,15 +754,16 @@ impl Output {
 }
 
 pub(crate) fn ls(path: &str) -> Result<String, String> {
-    result(path, || {
+    result(path, |deadline| {
         let dir = directory(&components(path)?, false)?;
         let mut pending = Pending::new();
-        entries(&dir, |name| {
+        entries(&dir, deadline, |name| {
             pending.push(name);
             Ok(())
         })?;
         let mut output = Output::default();
         while let Some(name) = pending.pop() {
+            deadline.check()?;
             let component = CString::new(name.as_bytes()).unwrap();
             let is_dir = stat(&dir, &component)?.st_mode & libc::S_IFMT == libc::S_IFDIR;
             if !output.row(&[&name, if is_dir { "/" } else { "" }]) {
@@ -686,7 +777,7 @@ pub(crate) fn ls(path: &str) -> Result<String, String> {
 /// Search session-relative paths or UTF-8 lines. Skip links, special files
 /// and non-UTF-8 content during a walk. Explicit unsafe targets fail closed.
 pub(crate) fn search(path: &str, query: &str, names: bool) -> Result<String, String> {
-    result(path, || {
+    result(path, |deadline| {
         if query.is_empty() {
             return Err(invalid("provide a nonempty search string"));
         }
@@ -700,10 +791,14 @@ pub(crate) fn search(path: &str, query: &str, names: bool) -> Result<String, Str
         pending.push(&start);
         let mut output = Output::default();
         while let Some(base) = pending.pop() {
-            match search_path(&base, query, names, &mut pending, &mut output) {
+            match search_path(&base, query, names, &mut pending, &mut output, deadline) {
                 Ok(true) => {}
                 Ok(false) => break,
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => output.skipped += 1,
+                Err(e) if e.kind() == io::ErrorKind::TimedOut && deadline.check().is_err() => {
+                    output.timed_out = true;
+                    break;
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -718,19 +813,22 @@ fn search_path(
     names: bool,
     pending: &mut Pending,
     output: &mut Output,
+    deadline: Deadline,
 ) -> io::Result<bool> {
+    deadline.check()?;
     let dir = if base.is_empty() {
         File::open(".")?
     } else {
         let (parent, name) = parent(base.trim_end_matches('/'), false)?;
         let info = stat(&parent, &name)?;
+        deadline.check()?;
         if regular(&info) {
             if names {
                 return Ok(!base.contains(query) || output.row(&[base]));
             }
             let file = open(&parent, &name, libc::O_RDONLY)?;
             same_file(&info, &descriptor_stat(&file)?)?;
-            let (text, more) = match prefix(&mut BufReader::new(file), usize::MAX) {
+            let (text, more) = match prefix(&mut BufReader::new(file), usize::MAX, deadline) {
                 Ok(page) => page,
                 Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(true),
                 Err(e) => return Err(e),
@@ -738,6 +836,7 @@ fn search_path(
             output.partial |= more;
             let mut lines = text.lines().enumerate().peekable();
             while let Some((index, line)) = lines.next() {
+                deadline.check()?;
                 if !line.contains(query) {
                     continue;
                 }
@@ -758,7 +857,7 @@ fn search_path(
     } else {
         "/"
     };
-    entries(&dir, |child| {
+    entries(&dir, deadline, |child| {
         let info = match stat(&dir, &CString::new(child).unwrap()) {
             Ok(info) => info,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
@@ -898,7 +997,7 @@ mod tests {
         let old = load(&dir, &name).unwrap();
         fs::rename(tree.path("sub"), tree.path("moved")).unwrap();
         symlink(format!("../{}", other.0), tree.path("sub")).unwrap();
-        replace(&dir, &name, Some(&old), "changed").unwrap();
+        replace(&dir, &name, Some(&old), "changed", Deadline::new()).unwrap();
         assert_eq!(ls(&other.0).unwrap(), "");
         assert_eq!(read(&tree.path("moved/file"), 1, 1).unwrap(), "changed");
     }

@@ -47,7 +47,14 @@ timestamps can also miss a same-size save within one clock tick.
 
 Replacement preserves the ordinary permission bits. An edit or overwrite
 loses the original ACLs and extended attributes and can change ownership.
-File tools have no time limit.
+
+Each file operation has a 120-second budget starting at dispatch in the
+worker, after the session lock. `find` and `grep` return collected rows
+with a time-limit notice. `read` and `ls` report a timeout. `write` and
+`edit` check before publication and discard staged output on timeout.
+New parent directories can remain. A rename already in progress can finish.
+Checks run between chunks, directory entries and matching steps. A blocked
+system call or waiting for the session lock requires host cancellation.
 
 ## Shell execution
 

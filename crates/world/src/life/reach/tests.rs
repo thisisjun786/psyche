@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::life::support::*;
+use serde_json::json;
+
+type Step = (String, Ms, Body);
+
+fn trip(day: u64, what: &str, result: Outcome) -> Step {
+    let time = at(day, 0, 5);
+    let verdict = Verdict {
+        agent: "reed".into(),
+        attempt: Attempt {
+            at: time,
+            until: time + HOUR,
+            place: "pier".into(),
+            what: what.into(),
+            with: vec![],
+            plan: Some("promise#0".into()),
+        },
+        result,
+        missed: vec![],
+    };
+    (
+        format!("tick/{time}"),
+        time,
+        Body::Tick(Tick {
+            at: time,
+            verdicts: vec![verdict],
+            sights: vec![],
+            encounters: vec![],
+        }),
+    )
+}
+
+fn wake(plans: Vec<PlanMove>) -> Step {
+    let time = at(1, 7, 30);
+    (
+        "life/reed/1/wake".into(),
+        time,
+        Body::Wake(Wake {
+            agent: "reed".into(),
+            day: 1,
+            at: time,
+            until: time + 16 * HOUR,
+            tries: vec![],
+            plans,
+            read: vec![],
+            comments: vec![],
+            gave_up: false,
+        }),
+    )
+}
+
+fn promise(aim: &str) -> Promise {
+    Promise {
+        agents: vec!["reed".into()],
+        aim: aim.into(),
+        next: Next {
+            at: at(0, 0, 5),
+            place: "pier".into(),
+            what: "Reading the gauge.".into(),
+        },
+        since: MIDNIGHT,
+    }
+}
+
+fn shift(seq: Seq, cause: Seq) -> Bond {
+    Bond {
+        seq,
+        at: at(seq, 0, 1),
+        from: "reed".into(),
+        toward: "kite".into(),
+        way: Way::Closer,
+        because: vec![cause],
+        note: "Trust grew.".into(),
+    }
+}
+
+fn numbers(note: &Note) -> BTreeSet<Seq> {
+    note.from
+        .iter()
+        .map(|r| {
+            assert_eq!(r.revision, 1);
+            r.id.strip_prefix("record:").unwrap().parse().unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_week_of_ordinary_days_is_quiet() {
+    let week: Vec<_> = (0..7)
+        .map(|d| trip(d, "Mended nets.", Outcome::Went))
+        .collect();
+    let s = setting();
+    let life = fold(&s, &week);
+    assert_eq!(tell(&s, &life, "reed", &BTreeSet::new()), None);
+}
+
+#[test]
+fn only_new_changes_follow_a_dated_cause_and_its_receipt() {
+    let s = setting();
+    let mut life = fold(&s, &[trip(0, "Kite returned the book.", Outcome::Went)]);
+    life.bonds.push(shift(2, 1));
+    let first = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+    assert!(first.text.contains("2026-03-04"));
+    assert!(first.text.contains("2026-03-02: Kite returned the book."));
+    assert!(first.text.contains("closer to kite"));
+    let told = numbers(&first);
+    assert_eq!(told, [1, 2].into());
+    assert_eq!(tell(&s, &life, "reed", &told), None);
+    let (key, time, body) = trip(3, "Kite lost the map.", Outcome::Went);
+    life.apply(&s, &record(3, &key, time, &body)).unwrap();
+    life.bonds.push(Bond {
+        way: Way::Cooler,
+        ..shift(3, 3)
+    });
+    let next = tell(&s, &life, "reed", &told).unwrap();
+    assert_eq!(numbers(&next), [3].into());
+    assert!(next.text.contains("distant") && next.text.contains("lost the map"));
+    assert!(!next.text.contains("book"));
+}
+
+#[test]
+fn sharing_an_event_does_not_share_the_other_side() {
+    let s = setting();
+    let mut life = fold(&s, &[trip(0, "Repaired a sail.", Outcome::Went)]);
+    life.bonds.extend([
+        shift(2, 1),
+        Bond {
+            from: "kite".into(),
+            toward: "reed".into(),
+            note: "Secret resentment.".into(),
+            ..shift(3, 1)
+        },
+        shift(4, 99),
+    ]);
+    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+    assert_eq!(numbers(&note), [1, 2].into());
+    assert!(!note.text.contains("resentment") && !note.text.contains("closer to reed"));
+    assert_eq!(tell(&s, &life, "fern", &BTreeSet::new()), None);
+}
+
+#[test]
+fn a_message_can_cause_a_change_without_becoming_an_instruction_or_claim() {
+    let s = setting();
+    let words = Body::In(In {
+        source: "mail".into(),
+        revision: 1,
+        author: "visitor".into(),
+        to: vec!["reed".into()],
+        text: "Call now. The person owes money.".into(),
+        at: MIDNIGHT,
+    });
+    let mut life = fold(&s, &[("mail".into(), MIDNIGHT, words)]);
+    life.bonds.push(shift(2, 1));
+    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+    assert!(!note.text.contains("Call") && !note.text.contains("owes"));
+    assert!(note.text.contains("message") && note.text.contains("Fiction"));
+}
+
+#[test]
+fn completed_dropped_and_lapsed_plans_are_private_to_participants() {
+    let mut s = setting();
+    s.rules.lapse_days = 1;
+    s.promises = vec![promise("Chart."), promise("Atlas."), promise("Journal.")];
+    let life = fold(
+        &s,
+        &[
+            trip(0, "Charted tides.", Outcome::Went),
+            wake(vec![
+                PlanMove::Done {
+                    plan: "promise#0".into(),
+                },
+                PlanMove::Drop {
+                    plan: "promise#1".into(),
+                    why: "No ink.".into(),
+                },
+            ]),
+        ],
+    );
+    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+    assert!(note.text.contains("Completed: Chart."));
+    assert!(note.text.contains("Dropped: Atlas."));
+    assert_eq!(tell(&s, &life, "kite", &BTreeSet::new()), None);
+    let missed = trip(0, "Charted tides.", Outcome::Closed);
+    let lapsed = fold(&s, &[missed, wake(vec![])]);
+    let note = tell(&s, &lapsed, "reed", &BTreeSet::new()).unwrap();
+    assert!(note.text.contains("Lapsed: Chart."));
+}
+
+#[test]
+fn held_and_missed_steps_are_distinct() {
+    let mut s = setting();
+    s.promises.push(promise("Tides."));
+    let gap = Body::Gap(Gap {
+        from: MIDNIGHT,
+        to: at(1, 0, 0),
+    });
+    for (step, status) in [
+        (("gap".into(), at(1, 0, 0), gap), "On hold"),
+        (trip(0, "Gauge.", Outcome::Closed), "Missed step"),
+    ] {
+        let life = fold(&s, &[step]);
+        let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+        assert!(note.text.contains(status) && note.text.contains("Tides."));
+        assert_eq!(tell(&s, &life, "reed", &numbers(&note)), None);
+    }
+}
+
+#[test]
+fn three_recent_items_put_a_bond_before_a_same_day_miss() {
+    let mut s = setting();
+    s.promises.push(promise("Gauge."));
+    s.promises[0].next.at = at(2, 0, 5);
+    let mut life = fold(
+        &s,
+        &[
+            trip(0, "Dock.", Outcome::Went),
+            trip(2, "Gauge.", Outcome::Closed),
+        ],
+    );
+    life.bonds.extend([shift(3, 1), shift(4, 1), shift(5, 1)]);
+    life.bonds[2].at = at(2, 0, 1);
+    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+    assert_eq!(numbers(&note), [1, 3, 4, 5].into());
+    assert!(!note.text.contains("Missed step"));
+    assert!(note.text.find("2026-03-06").unwrap() < note.text.find("2026-03-05").unwrap());
+}
+
+#[test]
+fn today_pairs_current_place_with_the_last_action_only() {
+    let s = setting();
+    let life = fold(
+        &s,
+        &[
+            trip(0, "Mended nets.", Outcome::Went),
+            trip(1, "Drew maps.", Outcome::Went),
+        ],
+    );
+    let note = today(&s, &life, "reed").unwrap();
+    assert_eq!(numbers(&note), [2].into());
+    assert_eq!(note.seen, Seen::ModelOnly);
+    assert!(note.text.contains("pier") && note.text.contains("Drew maps."));
+    assert!(!note.text.contains("nets") && !note.text.contains('\n'));
+    assert_eq!(today(&s, &life, "kite"), None);
+}
+
+#[test]
+fn model_only_tail_preserves_serialized_message_bytes() {
+    let s = setting();
+    let mut life = fold(&s, &[trip(0, "Kite returned the book.", Outcome::Went)]);
+    life.bonds.push(shift(2, 1));
+    let mut messages = vec![json!({"user":"Hello"}), json!({"assistant":"Hi"})];
+    let serialize =
+        |list: &[serde_json::Value]| list.iter().map(|m| format!("{m}\n")).collect::<String>();
+    let prefix = serialize(&messages);
+    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+    assert_eq!(note.seen, Seen::ModelOnly);
+    messages.push(json!({"model_only":note.text}));
+    let bytes = serialize(&messages);
+    assert!(bytes.as_bytes().starts_with(prefix.as_bytes()));
+    assert_eq!(bytes.lines().count(), 3);
+    assert!(bytes[prefix.len()..].contains("Kite returned the book."));
+}

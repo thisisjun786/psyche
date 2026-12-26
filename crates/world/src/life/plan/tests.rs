@@ -44,6 +44,44 @@ fn wake(agent: &str, day: u32, plans: Vec<PlanMove>) -> Step {
     )
 }
 
+#[test]
+fn an_aim_stands_from_its_own_day_and_is_never_planted_twice() {
+    let mut s = setting();
+    s.seeds.push(Seed {
+        agent: "reed".into(),
+        day: 1,
+        aim: "Mend the gauge.".into(),
+    });
+    let start = Life::start(&s);
+    assert_eq!(start.plans["seed#0"].agents, ["reed"]);
+    assert!(!start.plans.contains_key("seed#1"));
+    let drop = PlanMove::Drop {
+        plan: "seed#0".into(),
+        why: "Enough.".into(),
+    };
+    let night = at(0, 23, 0);
+    let sleep = Body::Sleep(Sleep {
+        agent: "reed".into(),
+        day: 0,
+        at: night,
+        next_wake: at(1, 7, 30),
+        went: vec![],
+        summary: None,
+        post: None,
+        shifts: vec![],
+        matters: vec![],
+    });
+    let life = fold(
+        &s,
+        &[
+            wake("reed", 0, vec![drop]),
+            ("life/reed/0/sleep".into(), night, sleep),
+        ],
+    );
+    assert_eq!(life.plans["seed#0"].state, PlanState::Dropped);
+    assert_eq!(life.plans["seed#1"].state, PlanState::Open);
+}
+
 fn again(plans: Vec<PlanMove>) -> Step {
     let time = at(1, 12, 0);
     (

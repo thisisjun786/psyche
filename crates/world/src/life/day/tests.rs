@@ -23,7 +23,7 @@ fn wake_shows_local_context_and_held_plans() {
         json!({"at":at(0,7,30),"date":"2026-03-02","weekday":"Monday","time":"07:30"})
     );
     assert_eq!(input["bedtime"]["time"], "23:30");
-    assert_eq!(input["aim"], s.seeds[0].aim);
+    assert_eq!(input["plans"]["seed#0"]["aim"], s.seeds[0].aim);
     assert_eq!(input["places"][0]["open"], json!([["09:00", "22:00"]]));
     assert_eq!(input["places"][0]["travel_minutes"], 20);
     assert_eq!(input["people"][0]["id"], "kite");

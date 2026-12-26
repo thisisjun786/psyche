@@ -319,6 +319,34 @@ fn every_schema_object_is_closed_and_requires_all_fields() {
 }
 
 #[test]
+fn strangers_are_not_given_a_name_and_each_turn_knows_how_many_remain() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    for (why, met) in [(Meaning::First, false), (Meaning::Sought, true)] {
+        let e = encounter(why);
+        let o = open(&s, &Life::default(), AT, &e, &[]);
+        let mut l = fold(
+            &s,
+            &[
+                ("tick".into(), AT, tick(vec![e])),
+                ("open".into(), AT, Body::Open(o)),
+            ],
+        );
+        for left in [2, 1] {
+            let step = due(&s, &l).unwrap();
+            let runs = ask(&s, &l, &step, &[]).unwrap();
+            let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+            assert_eq!(input["turns_left"], left);
+            for person in input["scene"]["people"].as_array().unwrap() {
+                let own = person["id"] == input["you"];
+                assert_eq!(person["name"].is_string(), own || met);
+            }
+            speak(&s, &mut l, say("Hello."));
+        }
+    }
+}
+
+#[test]
 fn an_unsettled_matter_is_a_reason_only_for_the_one_who_holds_it() {
     let mut s = setting();
     s.rules.turns = 2;

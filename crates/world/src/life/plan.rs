@@ -45,6 +45,19 @@ pub(super) fn start(life: &mut Life, setting: &Setting) {
             Plan::open(p.agents.clone(), &p.aim, Some(p.next.clone()), None),
         );
     }
+    sprout(life, setting);
+}
+
+/// Opens the seeds whose day has come, so an aim stands before its waking is asked.
+fn sprout(life: &mut Life, setting: &Setting) {
+    for (n, seed) in setting.seeds.iter().enumerate() {
+        let day = life.days.get(&seed.agent).map_or(0, |d| d.day);
+        if seed.day <= day {
+            life.plans
+                .entry(format!("seed#{n}"))
+                .or_insert_with(|| Plan::open(vec![seed.agent.clone()], &seed.aim, None, None));
+        }
+    }
 }
 
 fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, changes: &[PlanMove]) {
@@ -130,7 +143,10 @@ fn judge(life: &mut Life, setting: &Setting, tick: &Tick, seq: Seq) {
 
 pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
     match entry.body {
-        Body::Sleep(sleep) => overdue(life, &sleep.agent, sleep.at, entry.seq),
+        Body::Sleep(sleep) => {
+            overdue(life, &sleep.agent, sleep.at, entry.seq);
+            sprout(life, setting);
+        }
         Body::Wake(wake) => {
             overdue(life, &wake.agent, wake.at, entry.seq);
             moves(life, entry, &wake.agent, &wake.plans);

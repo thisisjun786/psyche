@@ -16,21 +16,21 @@ from pathlib import Path
 GRAPH_PATH = "contracts/module-graph.json"
 EXPECTED_MODULES = frozenset({
     "core",
-    "agents",
+    "behavior-engine",
     "agent-runtime",
     "cognition-engine",
     "world-engine",
-    "storage",
+    "storage-engine",
     "apps",
     "services",
     "contracts",
-    "toolbox",
+    "method-engine",
 })
 
 _CARGO_MANIFESTS = (
     ("contracts", "contracts/masking/Cargo.toml"),
     ("core", "core/Cargo.toml"),
-    ("storage", "storage/Cargo.toml"),
+    ("storage-engine", "storage-engine/Cargo.toml"),
     ("cognition-engine", "cognition-engine/Cargo.toml"),
     ("agent-runtime", "agent-runtime/Cargo.toml"),
     ("apps", "apps/native/Cargo.toml"),

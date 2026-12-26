@@ -12,17 +12,17 @@ A person asks what changed in a new contract. The agent compares the two version
 2. The engine thinks or acts within them and returns its result to the core.
 3. Only what the core has checked becomes a record. When an engine stops, identity, permissions, records and unfinished work are still there, even where [the product stops until the engine is back](0016-required-module-failure-stops-product.md).
 
-The Psyche System has seven engines. Icarus is the runtime. The other six form two groups:
+The Psyche System has seven engines. The runtime (`agent-runtime/`) is called Icarus. The other six form two groups.
 
 | | Agent engines | Foundation engines |
 | --- | --- | --- |
-| Engines | Pieria, Moirai, Cradle | Mnemosyne, Larnax, RIYA |
+| Engines | Behavior (Pieria), cognition (Moirai), world (Cradle) | Storage (Mnemosyne), methods (Larnax), model gateway (RIYA) |
 | What they give | What differs between agents: behavior, understanding, a life | What all agents stand on: records, methods and the connection to models |
 | How they decide | With a model, on Icarus | By fixed rules, without a model |
 
-**Mnemosyne is the storage engine** (`psyche/storage-engine`). It keeps the database, the Forge and large files as one record, finds what is missing or damaged, restores all three to the same moment, and makes sure that what a person withdrew does not come back with a backup. Mnemosyne knows whether a record is intact. Moirai knows what it means.
+**The storage engine (Mnemosyne)** lives in `storage-engine/`. It keeps the database, the Forge and large files as one record, finds what is missing or damaged, restores all three to the same moment, and makes sure that what a person withdrew does not come back with a backup. Mnemosyne knows whether a record is intact. Moirai knows what it means.
 
-**Larnax is the method engine** (`psyche/method-engine`). It finds the method that fits a request, puts the parts together, fixes their versions for the run, and tests a method before it is used again. The workflows, kits and skills are its material. Larnax never grants a permission, runs a tool or decides that work is done.
+**The method engine (Larnax)** lives in `method-engine/`. It finds the method that fits a request, puts the parts together, fixes their versions for the run, and tests a method before it is used again. The workflows, kits and skills are its material. Larnax never grants a permission, runs a tool or decides that work is done.
 
 **RIYA is the model gateway.** It carries each call to the model and account the core chose. It has [a decision of its own](0036-riya-connects-models.md) and no code yet.
 
@@ -42,12 +42,12 @@ A World event is an original record. It is a fact inside World, nobody rewrites 
 
 ## Consequences
 
-The folders `storage/` and `toolbox/` take their new names in Psyche's own repository, [right after the code moves there](https://github.com/lina-system/lina/issues/3052), together with the code packages that carry LINA's name. This replaces the two names in 0033. Stored data and release archives stay as they are.
+After the [move from LINA](https://github.com/lina-system/lina/issues/3052), `storage/` became `storage-engine/` and `toolbox/` became `method-engine/`. These replace the original names in 0033. The folder changes leave package names and stored data alone.
 
 Much of Mnemosyne and Larnax is still inside the core's code. Backup, restore and removal are there, and so are the code that selects and reads methods and the code that keeps agents' own skills. Psyche [takes these parts out of today's core](0035-lina-is-built-on-psyche.md), and from there they can move to their engine step by step. Checks of permission and completion stay in the core.
 
 Larnax does not yet test everything it hands out: a skill that an agent writes is [active at once](https://github.com/lina-system/lina/issues/2606). Official methods still change only [through a reviewed release](0020-library-layers-and-skill-ownership.md), whatever an agent learns.
 
-Affection, friendship and tastes are still in the world code. [Issue 3069](https://github.com/lina-system/lina/issues/3069) moves them before `0.1.0`.
+Affection, friendship and tastes moved from the world code to `core/src/memory/` ([issue 3069](https://github.com/lina-system/lina/issues/3069)).
 
 A later change must keep a model out of the foundation engines, and must keep the commit of every record in the core.

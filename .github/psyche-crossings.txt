@@ -25,7 +25,7 @@ core/tests/fixtures/judge/world-eval.md core/src/adapters/serve.rs 3
 core/tests/fixtures/judge/world-eval.md core/src/platform/outgoing/dispatch.rs
 core/tests/fixtures/judge/world-eval.md core/src/talk/awaiting.rs
 core/tests/kits/browser.rs services/browser/test/kit.test.ts
-core/tests/kits/refs.rs agents/prompts/workers/lead.md
+core/tests/kits/refs.rs behavior-engine/prompts/workers/lead.md
 core/tests/memory_suite/storage_backup.rs deploy/server/install.sh
 core/tests/runtime_comparison.rs core/src/talk/before.rs
 core/tests/talk/harness.rs contracts/openapi/talk.yaml
@@ -104,27 +104,10 @@ docs/decisions/0026-return-to-the-same-place.md apps/web/src/chrome.test.tsx
 docs/decisions/0026-return-to-the-same-place.md apps/web/src/desk-edit-recovery.test.tsx
 docs/decisions/0026-return-to-the-same-place.md apps/web/src/kept-drafts.test.tsx
 docs/decisions/0029-team-authority.md core/src/adapters/serve/gate.rs
-docs/development/modules.md agents/prompts/workers
-docs/development/modules.md apps/client
-docs/development/modules.md apps/client/src/api
-docs/development/modules.md apps/glasses
-docs/development/modules.md apps/native
-docs/development/modules.md apps/web
-docs/development/modules.md deploy/server
-docs/development/modules.md deploy/slot
 docs/development/modules.md docs/releases
-docs/development/modules.md services/browser
-docs/development/modules.md services/helper/macos
-docs/development/modules.md services/node
-docs/development/modules.md services/telegram
 docs/development/not-running-yet.md apps/client/src/words.ts
 docs/development/not-running-yet.md apps/web/src/markdown.tsx
 docs/development/not-running-yet.md deploy/slot/Dockerfile
-docs/development/versioning.md apps/scripts/version.ts
-docs/development/versioning.md contracts/openapi/platform.yaml
-docs/development/versioning.md docs/releases 3
-docs/development/versioning.md docs/releases/0.1.0-alpha.N.md
-docs/development/versioning.md docs/releases/README.md]
 docs/store.md core/src/data_report.rs
 ruff.toml services/helper/macos/unlock/tools/installer.py
 scripts/ci/check_domain_boundaries.py services/node/src
@@ -185,7 +168,7 @@ scripts/ci/classify_changes.py services/node/Cargo.toml 2
 scripts/ci/classify_changes.py services/telegram
 scripts/ci/classify_changes.py services/telegram/Cargo.toml 2
 scripts/dev/verify_plan.py services/helper/macos
-storage/README.md core/src/forge
+storage-engine/README.md core/src/forge
 tests/ci/test_check_anti_slop.py apps/client/src/api/schema.generated.ts
 tests/ci/test_check_anti_slop.py apps/web/src/bad.test.ts 2
 tests/ci/test_check_anti_slop.py apps/web/src/focus.test.tsx
@@ -250,17 +233,17 @@ tests/ci/test_release_notices.py core/src/application/inner_new.rs 4
 tests/ci/test_release_notices.py core/src/application/intake.rs
 tests/ci/test_release_notices.py core/src/application/intake/new.rs
 tests/ci/test_release_notices.py core/src/application/refiner/new.rs 2
-toolbox/AGENTS.md core/src/adapters/tools/report/length.rs
-toolbox/README.md agents/prompts/workers 4
-toolbox/README.md core/src/goals/assign.rs
-toolbox/kits/README.md core/src/kits.rs
-toolbox/skills/container-image/scripts/check.test.mjs deploy/slot/Dockerfile
-toolbox/skills/report-document/references/maintaining.md apps/web/src/markdown.tsx
-toolbox/skills/report-document/references/maintaining.md core/src/adapters/tools/report.rs
-toolbox/skills/report-document/references/maintaining.md core/src/adapters/tools/report/length.rs
-toolbox/skills/report-document/references/maintaining.md core/src/adapters/tools/report_guide.rs
-toolbox/skills/report-document/references/maintaining.md core/src/talk/attempts.rs
-toolbox/skills/report-document/references/maintaining.md core/src/talk/run.rs
-toolbox/skills/report-document/scripts/check.mjs apps/client/src/words.ts
-toolbox/skills/report-document/scripts/check.mjs apps/web/src/markdown.tsx
-toolbox/skills/report-document/scripts/check.test.mjs apps/client/src/words.ts
+method-engine/AGENTS.md core/src/adapters/tools/report/length.rs
+method-engine/README.md behavior-engine/prompts/workers 4
+method-engine/README.md core/src/goals/assign.rs
+method-engine/kits/README.md core/src/kits.rs
+method-engine/skills/container-image/scripts/check.test.mjs deploy/slot/Dockerfile
+method-engine/skills/report-document/references/maintaining.md apps/web/src/markdown.tsx
+method-engine/skills/report-document/references/maintaining.md core/src/adapters/tools/report.rs
+method-engine/skills/report-document/references/maintaining.md core/src/adapters/tools/report/length.rs
+method-engine/skills/report-document/references/maintaining.md core/src/adapters/tools/report_guide.rs
+method-engine/skills/report-document/references/maintaining.md core/src/talk/attempts.rs
+method-engine/skills/report-document/references/maintaining.md core/src/talk/run.rs
+method-engine/skills/report-document/scripts/check.mjs apps/client/src/words.ts
+method-engine/skills/report-document/scripts/check.mjs apps/web/src/markdown.tsx
+method-engine/skills/report-document/scripts/check.test.mjs apps/client/src/words.ts

@@ -11,7 +11,7 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/ci/check_psyche_alone.py"
 CROSSINGS = ".github/psyche-crossings.txt"
-CODE = "toolbox/a.mjs"
+CODE = "method-engine/a.mjs"
 OPENS = 'read("../../apps/client/words.json")\n'
 
 
@@ -51,6 +51,7 @@ def run(repo: Path, *args: str) -> tuple[int, str]:
     ('include_str!("../../../services/node/src/run.rs")\n', "services/node/src/run.rs"),
     ("// As in services/node/src/drive.rs.\n", "services/node/src/drive.rs"),
     ("See [the installer](../deploy/server/install.sh).\n", "deploy/server/install.sh"),
+    ("read(`../../../behavior-engine/prompts/workers/${name}.md`)\n", "behavior-engine/prompts/workers"),
     ("read(`../../../agents/prompts/workers/${name}.md`)\n", "agents/prompts/workers"),
 ])
 def test_a_new_path_into_lina_fails_with_its_line(repo: Path, text: str, path: str):
@@ -61,10 +62,10 @@ def test_a_new_path_into_lina_fails_with_its_line(repo: Path, text: str, path: s
 
 
 def test_a_link_into_lina_fails(repo: Path):
-    (repo / "toolbox/words.json").symlink_to("../../lina/apps/client/words.json")
-    (repo / "toolbox/near.json").symlink_to("../apps/client/words.json")
+    (repo / "method-engine/words.json").symlink_to("../../lina/apps/client/words.json")
+    (repo / "method-engine/near.json").symlink_to("../apps/client/words.json")
     git(repo, "add", "--all")
-    assert "toolbox/near.json:1: a path into LINA's files: apps/client/words.json\n" in run(repo)[1]
+    assert "method-engine/near.json:1: a path into LINA's files: apps/client/words.json\n" in run(repo)[1]
 
 
 @pytest.mark.parametrize("text", [
@@ -103,12 +104,24 @@ def test_shrink_adds_nothing(repo: Path):
 def test_the_list_gains_nothing_but_moves_with_a_file(repo: Path):
     write(repo, {CODE: OPENS, CROSSINGS: f"{CODE} apps/client/words.json\n"})
     git(repo, "commit", "-q", "-m", "known")
-    write(repo, {CODE: None, "toolbox/b.mjs": OPENS, CROSSINGS: "toolbox/b.mjs apps/client/words.json\n"})
+    write(repo, {CODE: None, "method-engine/b.mjs": OPENS, CROSSINGS: "method-engine/b.mjs apps/client/words.json\n"})
     assert run(repo, "--base", "HEAD")[0] == 0
-    write(repo, {CODE: OPENS, CROSSINGS: f"{CODE} apps/client/words.json\ntoolbox/b.mjs apps/client/words.json\n"})
+    write(repo, {CODE: OPENS, CROSSINGS: f"{CODE} apps/client/words.json\nmethod-engine/b.mjs apps/client/words.json\n"})
     code, out = run(repo, "--base", "HEAD")
     assert code == 1
-    assert "the list only shrinks, and this is not in it at HEAD: toolbox/b.mjs apps/client/words.json\n" in out
+    assert "the list only shrinks, and this is not in it at HEAD: method-engine/b.mjs apps/client/words.json\n" in out
+
+
+def test_moving_both_ends_of_a_prompt_crossing_keeps_its_count(repo: Path):
+    old = "agents/prompts/workers"
+    new = "behavior-engine/prompts/workers"
+    write(repo, {CODE: None, "toolbox/a.mjs": old, CROSSINGS: f"toolbox/a.mjs {old}\n"})
+    git(repo, "commit", "-q", "-m", "known")
+    write(repo, {"toolbox/a.mjs": None, CODE: new, CROSSINGS: f"{CODE} {new}\n"})
+    assert run(repo, "--base", "HEAD")[0] == 0
+    write(repo, {CODE: f"{new}\n{new}\n", CROSSINGS: f"{CODE} {new} 2\n"})
+    code, out = run(repo, "--base", "HEAD")
+    assert code == 1 and "the list only shrinks" in out
 
 
 def test_what_list_prints_is_a_list_that_passes(repo: Path):

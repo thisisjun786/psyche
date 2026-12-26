@@ -12,7 +12,7 @@ use super::{Kit, assemble, manifest};
 use crate::goals::run_skills::{Folder, GatherError};
 use crate::kits;
 
-const ADAPTER: &str = include_str!("../../../../toolbox/kits/browser/adapter.md");
+const ADAPTER: &str = include_str!("../../../../method-engine/kits/browser/adapter.md");
 
 /// How long the core waits for one rerun of the check.
 pub const RERUN_LIMIT: Duration = Duration::from_secs(60);

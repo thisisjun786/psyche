@@ -1,31 +1,38 @@
 # Module names
 
-[Documentation map](../README.md) · [Development](README.md)
+[Psyche](../../README.md) · [Development](README.md)
 
-The [architecture](../ARCHITECTURE.md#product-modules) defines ten product modules. This table maps them to current source files, packages, programs and release archives (#2184). A program can combine several modules. The source paths describe this checkout. The aliases appear only in documentation. The engine folders will move under `psyche/`, and `agents` becomes the behavior engine (Pieria), as [record 0033](../decisions/0033-psyche-system.md) decides. That move has not happened, so this page still shows the current places.
+Psyche has seven engines. Each folder at the repository root names its role. The names in parentheses are aliases used in prose. The [core](#core-and-terminal) sits beside the engines and checks what they propose before it becomes a record.
 
-| Module | Alias | Responsibility | Source today | Packages | Binaries | Shipped in |
-| --- | --- | --- | --- | --- | --- | --- |
-| `core` | | Identity, access, source records, work state and verification | `core/` (domains `talk`, `goals`, `memory`, `world`, `permissions`, `channels`, `capture`; internal layers `platform`, `adapters`, `application`, `cli`). The server still keeps identity in `world` and DB-backed memory adapters in `memory`. See [record ownership](#record-ownership). | Cargo `lina-core` | `lina-core` | `lina-server` archive |
-| `agents` | | General agent behaviour: the shared rules and the worker roles | `agents/prompts/base`, `agents/prompts/workers` (#2187) | None | None | Compiled into `lina-core` |
-| `agent-runtime` | Icarus | Runs sessions, model calls and tools | `agent-runtime/` | `lina-agent-runtime`, `@lina-agent-runtime/*` and `lina-agent-runtime-<role>` for Rust | `lina-agent-runtime` | `lina-server` archive (Linux), `lina-agent-runtime` archive (macOS arm64) |
-| `cognition-engine` | Moirai | Cognition | `cognition-engine/` (`lina-cognition`: `ontology`, `trust`, `recall`). DB-coupled memory adapters (`learn`, `notebook`, `refine`, SQL loaders in `trust`/`recall`), affection, friendships and tastes remain in `core/src/memory/`. Related proposals: [learning](../core/learn.md) and [ontology](../core/ontology.md) | Cargo `lina-cognition` | None | Compiled into `lina-core` |
-| `world-engine` | Cradle | World simulation | No folder or package. The server’s `world` code (`core/src/world`) keeps identity access when simulation is off ([world](../core/world.md)) | None | None | None |
-| `storage` | Mnemosyne | Storage and recovery | `storage/` (`lina-storage`: `src/store.rs`, `src/large_files.rs`, `src/http_client.rs`; `postgres/` schemas and migrations, and in `postgres/server/` the build of the PostgreSQL that comes with storage). Goal-coupled `forge/` and `artifacts.rs` and the `storage backup`/`storage check` CLI commands stay in `core` until decoupled | Cargo `lina-storage` | Commands of `lina-core` | `store/` of the `lina-server` archive |
-| `apps` | | The owner's clients | `apps/client/` (shared API/model/data client), `apps/web/` (web app), `apps/glasses/` (Even Realities G2 client), `apps/native/` (native skeleton) | npm `lina-app`; Cargo `lina-native-app`, `lina-native-client` | `lina-proto`, `lina-proto-ios` | `app/` of the `lina-server` archive |
-| `services` | | Nodes, the device helper and the messenger bridges, and the hosts they use | `services/node/` (`lina-node`), `services/telegram/` (`lina-telegram`), `services/helper/macos/` (LINA Helper), `services/browser/`. Deployment recipes live in `deploy/server/` and `deploy/slot/`; the development gateway lives in `tests/mock-gateway/` | Cargo `lina-node`, `lina-telegram`; npm `lina-browser-host`, Cargo `lina-mock-magpie` | `lina-node`, `lina-telegram`, `lina-helper`, `lina-mock-magpie` | `lina-node`, `lina-telegram`, `install.sh`, `install-node.sh` and `lina-server.service` of the `lina-server` archive |
-| `contracts` | | The shared contracts | `contracts/openapi/*.yaml` (`talk`, `goals`, `world`, `memory`, `permissions`, `channels`, `capture`, `platform`, `platform-node`), `contracts/module-graph.json` (DAG checked by `scripts/ci/check_module_graph.py`), the runtime frames (`agent-runtime/lina/frames.ts`, `core/src/adapters/wire/frame.rs`), the generated app types (`apps/client/src/api/*.generated.ts`) | None | None | None |
-| `toolbox` | Larnax | Workflows, work kits, skills and official scenarios | `toolbox/`, with the skills' helper tools under `toolbox/skills/*/scripts` | npm `@lina-skill/*` (private helper tools: `@lina-skill/statechart`, `@lina-skill/follow-playbook-tools`) | None | `skills/` of the `lina-server` archive |
+| Folder | Role | What is here today |
+| --- | --- | --- |
+| [`agent-runtime/`](../../agent-runtime/) | Runtime (Icarus) | Sessions, model calls and tools. The runtime builds here. Its [checks run by hand](not-running-yet.md). |
+| [`behavior-engine/`](../../behavior-engine/) | Behavior engine (Pieria) | Shared instructions in `prompts/base/`. A product supplies its own agents and worker roles. |
+| [`cognition-engine/`](../../cognition-engine/) | Cognition engine (Moirai) | Ontology, trust ranking and recall. Database access, relationships and tastes still live in `core/src/memory/`. |
+| [`world-engine/`](../../world-engine/) | World engine (Cradle) | README only. The World records inherited from LINA are in `core/src/world/`. |
+| [`storage-engine/`](../../storage-engine/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../storage-engine/postgres/server/README.md) under `postgres/`, the store and large files under `src/`. Backup code remains in `core/`. |
+| [`method-engine/`](../../method-engine/) | Method engine (Larnax) | Reviewed workflows, kits, skills and scenarios. Method selection has yet to move here. |
+| [`model-gateway/`](../../model-gateway/) | Model gateway (RIYA) | README only. The current gateway is external (Magpie). |
+
+The behavior, cognition and world engines run on the runtime. The storage engine, method engine and model gateway serve all agents by fixed rules. [Decision 0034](../decisions/0034-psyche-proposes-core-commits.md) explains who owns each record.
+
+## Core and terminal
+
+[`core/`](../../core/) holds parts of LINA's core, including permissions, memory, World records and backup. The default Psyche Core is still to be built. [Any core](../decisions/0035-lina-is-built-on-psyche.md) must define the agents, supply resources, decide permissions, check and commit results, and stop runs.
+
+[`terminal/`](../../terminal/) is the screen for Psyche Core. It has a README only. It will display the session and pass input to the core.
+
+[`contracts/`](../../contracts/) holds shared contracts. Product apps, services and the way LINA organizes conversations, goals and workers belong to LINA.
 
 ## Record ownership
-
-In the current server, [conversation code](../core/talk.md) records turns and [goal code](../core/goals.md) records work and evidence. [Permissions](../core/permissions.md) enforces grants. [Channel handling](../core/channels.md) keeps outside accounts, rooms and messages. Capture outside conversations has a separate source contract (#1965, #2039). These are implementation details of the core.
-
-[Standing duties](../core/goals.md#standing-duties) keep their records in the core, in the `goals` schema (#2115). The scheduler supplies only their due times.
 
 A shared event belongs to the world engine (Cradle). The cognition engine interprets an agent’s permitted observations and owns what they mean to it, including affection, friendship and tastes ([record 0034](../decisions/0034-psyche-proposes-core-commits.md)). The core checks access and provenance, commits each record and passes events on. Storage preserves the resulting data. Stopping simulation leaves identity and work available.
 
 ## Compatibility and history
+
+The [folder rename](https://github.com/thisisjun786/psyche/issues/19) changed `agents/` to `behavior-engine/`, `storage/` to `storage-engine/` and `toolbox/` to `method-engine/`. Earlier decisions and migrations retain historical names. Package names such as `lina-storage` and `lina-cognition`, tool identifiers, environment variables and stored data are unchanged by the move.
+
+The following notes record the earlier rename in LINA.
 
 - **The tool `lina-engine`.** Runs, settings (`worker.runners`), node reports and kit manifests store the tool identifier `lina-engine`. Its program is `lina-agent-runtime`. A node whose `PATH` has no `lina-agent-runtime` runs
   `lina-engine`, the program's name before the rename ([nodes.md](../core/nodes.md#worker-engine-protocol)).

@@ -14,8 +14,8 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
-DIR = "storage/postgres/migrations"
-LEGACY_DIRS = ("services/store/migrations",)
+DIR = "storage-engine/postgres/migrations"
+LEGACY_DIRS = ("storage/postgres/migrations", "services/store/migrations")
 _NAME = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 
 class GitError(RuntimeError):

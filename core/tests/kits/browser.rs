@@ -17,12 +17,12 @@ use lina_core::nodes::outbound::{Origin, Outbound, Sends, Verdict as Sent};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const MANIFEST: &str = include_str!("../../../toolbox/kits/browser/manifest.yaml");
-const ADAPTER: &str = include_str!("../../../toolbox/kits/browser/adapter.md");
-const PAGE: &str = include_str!("../../../toolbox/skills/browser-record/SKILL.md");
+const MANIFEST: &str = include_str!("../../../method-engine/kits/browser/manifest.yaml");
+const ADAPTER: &str = include_str!("../../../method-engine/kits/browser/adapter.md");
+const PAGE: &str = include_str!("../../../method-engine/skills/browser-record/SKILL.md");
 
 fn library() -> Folder {
-    Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../toolbox/skills")).unwrap()
+    Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine/skills")).unwrap()
 }
 
 fn manifest() -> &'static Manifest {

@@ -1,4 +1,4 @@
-//! Official scenarios (lina#851): the reviewed definitions in `toolbox/scenarios/` (toolbox/scenarios/README.md), parsed
+//! Official scenarios (lina#851): the reviewed definitions in `method-engine/scenarios/` (method-engine/scenarios/README.md), parsed
 //! from the text the build holds. Nothing here reads a file, so a definition written at runtime is never one. A
 //! definition promises a result and names the playbook and kits behind it; it approves nothing and runs nothing.
 
@@ -17,7 +17,7 @@ use crate::permissions::redact;
 
 /// `(file name without .yaml, file text)` of each definition, by name.
 const FILES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/scenarios.rs"));
-const RETIRED: &str = include_str!("../../../../toolbox/scenarios/retired.txt");
+const RETIRED: &str = include_str!("../../../../method-engine/scenarios/retired.txt");
 
 /// The definitions of one release and the IDs no release may use again.
 #[derive(Debug, Serialize)]
@@ -187,7 +187,7 @@ pub enum DocumentForm {
     TextFile,
 }
 
-/// The method and the target of `toolbox/workflows/index.yaml` that hold the procedure.
+/// The method and the target of `method-engine/workflows/index.yaml` that hold the procedure.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Playbook {
@@ -305,7 +305,7 @@ impl TryFrom<Text> for Address {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("toolbox/scenarios/{file}: {fault}")]
+#[error("method-engine/scenarios/{file}: {fault}")]
 pub struct Error {
     pub file: String,
     pub fault: Fault,
@@ -325,9 +325,9 @@ pub enum Fault {
     FileName(String),
     #[error("the ID {0} is retired and is never used again")]
     Reused(String),
-    #[error("toolbox/workflows/index.yaml has no such method or target: {0:?}")]
+    #[error("method-engine/workflows/index.yaml has no such method or target: {0:?}")]
     Playbook(Playbook),
-    #[error("toolbox/kits has no kit {0}")]
+    #[error("method-engine/kits has no kit {0}")]
     Kit(String),
     #[error("the kits declare the writes {kits:?}, and effects.writes says {declared:?}")]
     Writes {

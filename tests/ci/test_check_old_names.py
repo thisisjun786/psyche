@@ -32,7 +32,7 @@ def _check(tmp_path: Path, files: dict[str, str]) -> subprocess.CompletedProcess
     root = tmp_path / "repo"
     root.mkdir()
     _git(root, "init", "-q", "-b", "main")
-    for rel, text in {"storage/postgres/renames.tsv": MAP, **files}.items():
+    for rel, text in {"storage-engine/postgres/renames.tsv": MAP, **files}.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -122,7 +122,7 @@ def test_an_index_name_of_the_map_is_not_an_old_store_name(tmp_path: Path):
 def test_what_already_ran_or_was_released_keeps_its_names(tmp_path: Path):
     old = "ALTER TABLE work.machines RENAME TO nodes; -- lina-runner\n"
     proc = _check(tmp_path, {
-        "storage/postgres/migrations/0207_nodes.sql": old,
+        "storage-engine/postgres/migrations/0207_nodes.sql": old,
         "CHANGELOG.md": old,
         "changelog.d/627.md": old,
         "docs/releases/v0.0.1.md": old,
@@ -134,9 +134,9 @@ def test_what_already_ran_or_was_released_keeps_its_names(tmp_path: Path):
 
 
 def test_a_migration_written_after_the_move_is_checked(tmp_path: Path):
-    proc = _check(tmp_path, {"storage/postgres/migrations/0209_next.sql": "ALTER TABLE work.machines ADD COLUMN note text;\n"})
+    proc = _check(tmp_path, {"storage-engine/postgres/migrations/0209_next.sql": "ALTER TABLE work.machines ADD COLUMN note text;\n"})
     assert proc.returncode == 1
-    assert "storage/postgres/migrations/0209_next.sql:1: old store name 'work.machines'" in proc.stderr
+    assert "storage-engine/postgres/migrations/0209_next.sql:1: old store name 'work.machines'" in proc.stderr
 
 
 def test_the_names_that_replaced_the_old_ones_pass(tmp_path: Path):
@@ -165,7 +165,7 @@ def test_a_listed_file_may_hold_only_the_kinds_it_is_listed_for(tmp_path: Path):
     ("src/a.rs", "fn a() {}\n/// Kept until the release\n/// channel closes.\n", 3, "release channel"),
     ("src/a.ts", "const a = 1; /* the event channel */\n", 1, "event channel"),
     ("src/a.py", "a = 1  # the event channel\n", 1, "event channel"),
-    ("storage/postgres/migrations/0380_a.sql", "-- The event channel.\n", 1, "event channel"),
+    ("storage-engine/postgres/migrations/0380_a.sql", "-- The event channel.\n", 1, "event channel"),
     # A backtick in a fence hides nothing after it, nor does an open one past its paragraph.
     ("docs/a.md", "```sh\necho `date`\n```\n\nThe event channel.\n\n```sh\nls\n```\n", 5, "event channel"),
     ("docs/a.md", "An open ` mark.\n\nThe event channel and `code`.\n", 3, "event channel"),
@@ -214,6 +214,6 @@ def test_a_listed_exception_may_use_channel_otherwise(tmp_path: Path):
         "agent-runtime/docs/a.md": text,
         "CHANGELOG.md": text,
         "docs/ARCHITECTURE.md": text,
-        "storage/postgres/migrations/0379_a.sql": "-- " + text,
+        "storage-engine/postgres/migrations/0379_a.sql": "-- " + text,
     })
     assert proc.returncode == 0, proc.stderr

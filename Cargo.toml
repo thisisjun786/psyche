@@ -1,5 +1,5 @@
 [workspace]
-members = ["storage", "cognition-engine", "contracts/masking", "tests/mock-gateway"]
+members = ["storage-engine", "cognition-engine", "contracts/masking", "tests/mock-gateway"]
 # Here with its history, but it does not build alone yet (docs/development/not-running-yet.md).
 exclude = ["core"]
 resolver = "3"

@@ -79,7 +79,7 @@ The invented set (`core/tests/fixtures/voice`) has one situation for each behavi
 
 ### Everyday messages
 
-Each shape of [Talking to the person](../../agents/prompts/base/talking-to-the-person.md) (`say-1` to `say-9`) has a situation. The test of the set holds a failing answer for each.
+Each shape of [Talking to the person](../../behavior-engine/prompts/base/talking-to-the-person.md) (`say-1` to `say-9`) has a situation. The test of the set holds a failing answer for each.
 
 | Shape | Situation | Checks |
 | --- | --- | --- |

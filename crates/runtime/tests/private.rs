@@ -62,6 +62,55 @@ fn done(text: &str) -> Script {
     Script::Stream(vec![Piece::Text(text.into()), Piece::End(Stop::Done)])
 }
 
+fn message(text: &str) -> Block {
+    Block::Opaque {
+        provider: Format::Responses.name().into(),
+        model: run().model,
+        raw: Json(
+            serde_json::json!({
+                "type": "message", "role": "assistant", "id": "msg_1",
+                "content": [{"type": "output_text", "text": text}]
+            })
+            .to_string(),
+        ),
+    }
+}
+
+#[tokio::test]
+async fn private_output_without_deltas() {
+    let (host, _) = host(vec![Script::Stream(vec![
+        Piece::Block(message("2")),
+        Piece::End(Stop::Done),
+    ])]);
+    let mut input = run();
+    input.shape.tries = 1;
+    let result = host.private(input, None, &Cancel::default()).await;
+    assert_eq!(result.end, PrivateEnd::Answer(Json("2".into())));
+}
+
+#[tokio::test]
+async fn private_output_replays_only_the_completed_message_when_preview_differs() {
+    let opaque = message("0");
+    let (host, log) = host(vec![
+        Script::Stream(vec![
+            Piece::Text("1".into()),
+            Piece::Block(opaque.clone()),
+            Piece::End(Stop::Done),
+        ]),
+        done("3"),
+    ]);
+    let result = host.private(run(), None, &Cancel::default()).await;
+    assert_eq!(result.end, PrivateEnd::Answer(Json("3".into())));
+    assert_eq!(log.requests.lock().unwrap()[1].messages[1].blocks, [opaque]);
+}
+
+#[tokio::test]
+async fn private_output_uses_plain_deltas_when_there_is_no_message() {
+    let (host, _) = host(vec![done("4")]);
+    let result = host.private(run(), None, &Cancel::default()).await;
+    assert_eq!(result.end, PrivateEnd::Answer(Json("4".into())));
+}
+
 fn report() -> Usage {
     Usage {
         cache_read: Some(11),

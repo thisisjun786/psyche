@@ -14,6 +14,7 @@ mod opening;
 mod replay;
 mod risk;
 mod stream;
+pub(crate) use stream::visible;
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};
 pub use events::{Event, EventKind, Reason};

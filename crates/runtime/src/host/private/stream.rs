@@ -75,8 +75,6 @@ async fn receive(
     let mut stream = model.send(wire, &control.admission.cancel).await?;
     let mut blocks = vec![];
     let mut preview = String::new();
-    let mut text = String::new();
-    let mut final_text = false;
     loop {
         if control.stopped().is_some() {
             return Err(ModelError::Cancelled);
@@ -95,11 +93,7 @@ async fn receive(
             Piece::Text(piece) => preview.push_str(&piece),
             Piece::Block(block) => {
                 match &block {
-                    Block::Text(value) => {
-                        final_text = true;
-                        text.push_str(value);
-                    }
-                    Block::Opaque { .. } | Block::Call { .. } => {}
+                    Block::Text(_) | Block::Opaque { .. } | Block::Call { .. } => {}
                     Block::Image { .. } | Block::Result { .. } => return Ok(Reply::Unreadable),
                 }
                 blocks.push(block);
@@ -111,11 +105,7 @@ async fn receive(
                 {
                     return Ok(Reply::Unreadable);
                 }
-                // Deltas are previews when the provider also sends finished blocks.
-                if !final_text {
-                    text = preview;
-                    blocks.push(Block::Text(text.clone()));
-                }
+                let text = crate::live::visible(&mut blocks, preview);
                 return Ok(Reply::Done(text, blocks));
             }
             Piece::End(Stop::Calls) => return Ok(Reply::Calls(blocks)),

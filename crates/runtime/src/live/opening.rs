@@ -7,7 +7,12 @@ use psyche_types::{Cancel, Entry, Item};
 #[path = "recovery.rs"]
 mod recovery;
 
-fn settings(original: &Opening, items: &[Item], mut supplied: Opening) -> Result<(), Error> {
+fn settings(
+    original: &Opening,
+    items: &[Item],
+    mut supplied: Opening,
+    first: &Json,
+) -> Result<(), Error> {
     let mut actual = original.clone();
     supplied.tools.sort_by(|a, b| a.name.cmp(&b.name));
     for item in items {
@@ -29,7 +34,18 @@ fn settings(original: &Opening, items: &[Item], mut supplied: Opening) -> Result
     compare!(
         format, model, effort, thinking, max_output, tools, lane, shape, grant, parent
     );
-    if actual.fixed != supplied.fixed || actual.tail != supplied.tail {
+    let line: serde_json::Value =
+        serde_json::from_str(&first.0).map_err(|_| Error::Invalid("invalid opening"))?;
+    // Legacy journals only identify the complete frozen strings. Never
+    // guess a boundary by accepting arbitrary prefixes.
+    let [fixed, tail] = match line.get("caller_bytes") {
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|_| Error::Invalid("invalid instruction lengths"))?,
+        None => [actual.fixed.len(), actual.tail.len()],
+    };
+    if actual.fixed.get(..fixed) != Some(supplied.fixed.as_str())
+        || actual.tail.get(..tail) != Some(supplied.tail.as_str())
+    {
         return Err(Error::Setting("instructions"));
     }
     Ok(())
@@ -82,6 +98,7 @@ impl Driver {
         let limits = opening.grant.limits.clone();
         let mut run_id = RunId(1);
         let mut active = false;
+        let mut caller_bytes = None;
         if let Some(first) = items.first() {
             if how == How::Create {
                 return Err(Error::Exists);
@@ -89,7 +106,7 @@ impl Driver {
             let Entry::Opened(saved) = &first.event else {
                 return Err(Error::Invalid("missing opening"));
             };
-            settings(saved, &items, opening)?;
+            settings(saved, &items, opening, &session.read()[0])?;
             run_id = items.last().map_or(first.run, |item| item.run);
             active = items
                 .iter()
@@ -117,10 +134,16 @@ impl Driver {
             if how == How::Resume {
                 return Err(Error::Missing);
             }
+            let lengths = [opening.fixed.len(), opening.tail.len()];
             let batch = match creation {
                 Some(entries) => entries,
                 None => opening_batch(&key, &parts.plugs, &cancel, opening).await?,
             };
+            if let Some(Entry::Opened(saved)) = batch.first()
+                && [saved.fixed.len(), saved.tail.len()] != lengths
+            {
+                caller_bytes = Some(lengths);
+            }
             session.record_batch(batch).await?;
         }
         let bounds = psyche_loop::Limits {
@@ -173,7 +196,7 @@ impl Driver {
         if opened > 0 {
             d.sync_withdrawals(None).await?;
         }
-        d.journal.commit_open(opened).await?;
+        d.journal.commit_open(opened, caller_bytes).await?;
         Ok(d)
     }
     pub(super) fn publish_open(&mut self) -> Result<usize, Error> {

@@ -3,7 +3,7 @@
 
 This crate rebuilds model requests from a session journal, encodes them for
 Anthropic Messages or OpenAI Responses, collects streamed replies and accounts
-for usage. The host supplies the [transport](../outlets/src/model.rs).
+for usage. `Gateway` implements the [model outlet](../outlets/src/model.rs).
 
 ## Prepare a request
 
@@ -13,10 +13,17 @@ for usage. The host supplies the [transport](../outlets/src/model.rs).
    notes without invoking plugs. It removes notes from withdrawn sources and
    discards a summary if a source it summarizes was withdrawn.
 2. Supply the installation's stable salt to [`wire::affinity`](src/wire.rs)
-   to derive account affinity. Pass the resulting value to `wire::wire`.
+   to derive account affinity. Pass the resulting value to `Gateway::from_env`
+   along with the format, an injected `Clock` and a measurement callback.
+   Set `ICARUS_BASE_URL` (with or without a final `/v1`) and `ICARUS_API_KEY`.
    Messages includes it in request metadata. For Responses the transport
    carries it in headers.
-3. Send `Wire.bytes`. `Wire.plain` omits the encoder's cache markers.
+3. Use `wire::previous(items, run, request_number).cloned()` with
+   `Gateway::with_previous` before `Model::wire`. Pass `None` on reset.
+   The Messages encoder verifies the prior receipt against the unmarked
+   prefix and retains its last eligible block beyond the 20-block lookup
+   window. Use `wire::wire_after` for the same operation offline.
+4. Send `Wire.bytes`. `Wire.plain` omits the encoder's cache markers.
    Between resets, `Wire::is_continued_by` checks that the next request
    preserves the previous bytes through the last complete message, including
    that message boundary. An identical retry can pass this check.
@@ -41,8 +48,15 @@ the same request again. Use `ModelError::Fatal` for an unavailable model or
 when the cause is unclear. `collect` preserves errors from the transport.
 Never dispatch calls from the recording callback.
 
-Feed each provider usage object to a fresh [`usage::Observations`](src/usage.rs)
-for that attempt. Later counts replace earlier readings. Responses includes
+`Gateway` emits a `Measurement` on completion, error or drop. Bind a
+nonblocking callback per attempt with `with_observer`. Use `Measurement::receipt`
+with the request and attempt numbers, wire, reset and previous wire and receipt.
+Keep this receipt even when the attempt failed. The caller schedules retries
+on `Later` using the same wire and account, respecting `after_ms`. The HTTP
+client never retries internally. Five minutes of silence ends the attempt.
+
+The decoders use [`usage::Observations`](src/usage.rs) for each attempt.
+Later counts replace earlier readings. Responses includes
 cached tokens in its input count, so plain input requires both counts.
 Missing counts stay unknown. Use `usage::receipt` with the attempt timings,
 wire and normalized usage even when the stream was interrupted.

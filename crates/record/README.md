@@ -45,6 +45,8 @@ without changing the source of surviving words. Ask again for `ended` when
 An ended run is offered even while a tool result is pending. Later evidence
 raises the same stretch's revision. Its end time and earlier line IDs stay
 unchanged. Both history and `Past` include visible Responses refusals.
+`Past` assigns results to the run that proposed the call, even when
+another run records them. `history` keeps the flat journal order.
 
 `Past` and `history` collect withdrawals from the owner's readable journals.
 `Past` skips damaged files individually. Check `list` for those files.

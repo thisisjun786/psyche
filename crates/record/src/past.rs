@@ -56,7 +56,7 @@ fn stretches(
     readable_through: &HashMap<String, u64>,
 ) -> Result<Vec<(Stretch, At)>, Unsure> {
     let mut runs = HashMap::new();
-    let mut calls = HashMap::new();
+    let mut calls = HashMap::<String, (RunId, String, Json)>::new();
     let mut ends = HashMap::new();
     let session = crate::identity(key).to_string();
     let mut origins = journal
@@ -80,7 +80,13 @@ fn stretches(
         }
         let unavailable = origins.peek().is_some_and(|(_, last, _)| *last < item.seq);
         let origin = origins.peek().map(|(_, _, id)| id);
-        let run = item.run;
+        // The writer may have reopened for another run before the result.
+        let run = match &item.event {
+            Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } => calls.get(id),
+            Entry::ChildSettled(child) => calls.get(&child.call_id),
+            _ => None,
+        }
+        .map_or(item.run, |call| call.0);
         let stretch = runs.entry(run).or_insert_with(|| Stretch {
             source: SourceRef {
                 id: format!("run/{session}/{}", run.0),
@@ -120,7 +126,7 @@ fn stretches(
             }
         };
         let mut result = |id: String, how: How, text: String| -> Result<(), Unsure> {
-            let (tool, args) = calls
+            let (_, tool, args) = calls
                 .remove(&id)
                 .ok_or_else(|| Unsure("missing original call".into()))?;
             add(
@@ -162,7 +168,7 @@ fn stretches(
                             },
                         ),
                         Block::Call { id, tool, args, .. } if answer.end == Some(Stop::Calls) => {
-                            calls.insert(id, (tool, args));
+                            calls.insert(id, (run, tool, args));
                         }
                         _ => {}
                     }

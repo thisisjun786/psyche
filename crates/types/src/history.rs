@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Immutable journal entries and pure decisions for replay.
 
-use crate::{Entry, Item, Limits, Note, SessionKey, SourceRef};
+use crate::{Entry, Item, Limits, Note, RunId, SessionKey, SourceRef};
 use alloc::{string::String, vec::Vec};
 
 /// Call IDs and question item IDs still needed after the cut, in journal order.
@@ -141,6 +141,7 @@ pub enum ChildError {
     DuplicateChild,
     UnknownCall,
     AlreadySettled,
+    WrongRun,
     JournalMismatch,
 }
 
@@ -161,13 +162,19 @@ pub enum ChildRevival<'a> {
     Settled(&'a ChildSettled),
 }
 
-/// Rebuilt from one parent's entries in append order. Settled calls keep their
-/// identities reserved for the lifetime of the session.
+#[derive(Clone, Debug)]
+struct Delegation {
+    run: Option<RunId>,
+    start: ChildStarted,
+    settled: Option<ChildSettled>,
+}
+
+/// Child keys stay unique for the parent session. Only open calls reserve IDs.
 #[derive(Clone, Debug)]
 pub struct ChildHistory {
     parent: SessionKey,
     grant: ChildGrant,
-    calls: Vec<(ChildStarted, Option<ChildSettled>)>,
+    calls: Vec<Delegation>,
 }
 
 impl ChildHistory {
@@ -179,7 +186,16 @@ impl ChildHistory {
         }
     }
 
+    /// For a single history without run metadata. Journal writers use `start_in`.
     pub fn start(&mut self, start: ChildStarted) -> Result<(), ChildError> {
+        self.register(None, start)
+    }
+
+    pub fn start_in(&mut self, run: RunId, start: ChildStarted) -> Result<(), ChildError> {
+        self.register(Some(run), start)
+    }
+
+    fn register(&mut self, run: Option<RunId>, start: ChildStarted) -> Result<(), ChildError> {
         if start.call_id.trim().is_empty()
             || start.child.name.trim().is_empty()
             || start.child.owner != self.parent.owner
@@ -190,35 +206,62 @@ impl ChildHistory {
         if !start.grant.is_subset_of(&self.grant) {
             return Err(ChildError::GrantExceeded);
         }
-        for (known, _) in &self.calls {
-            if known.call_id == start.call_id {
+        for known in &self.calls {
+            if known.start.call_id == start.call_id && known.settled.is_none() {
                 return Err(ChildError::DuplicateCall);
             }
-            if known.child == start.child {
+            if known.start.child == start.child {
                 return Err(ChildError::DuplicateChild);
             }
         }
-        self.calls.push((start, None));
+        self.calls.push(Delegation {
+            run,
+            start,
+            settled: None,
+        });
         Ok(())
     }
 
+    /// Only settles calls registered without run metadata.
     pub fn settle(&mut self, entry: ChildSettled) -> Result<(), ChildError> {
-        let (_, settled) = self
+        self.complete(None, entry)
+    }
+
+    pub fn settle_in(&mut self, run: RunId, entry: ChildSettled) -> Result<(), ChildError> {
+        self.complete(Some(run), entry)
+    }
+
+    fn complete(&mut self, run: Option<RunId>, entry: ChildSettled) -> Result<(), ChildError> {
+        let call = self
             .calls
             .iter_mut()
-            .find(|(start, _)| start.call_id == entry.call_id)
+            .rfind(|call| call.start.call_id == entry.call_id)
             .ok_or(ChildError::UnknownCall)?;
-        if settled.is_some() {
+        if call.run != run {
+            return Err(ChildError::WrongRun);
+        }
+        if call.settled.is_some() {
             return Err(ChildError::AlreadySettled);
         }
-        *settled = Some(entry);
+        call.settled = Some(entry);
         Ok(())
     }
 
     pub fn pending(&self) -> impl Iterator<Item = &ChildStarted> {
         self.calls
             .iter()
-            .filter_map(|(start, settled)| settled.is_none().then_some(start))
+            .filter_map(|call| call.settled.is_none().then_some(&call.start))
+    }
+
+    pub fn pending_in(&self, run: RunId) -> impl Iterator<Item = &ChildStarted> {
+        self.calls.iter().filter_map(move |call| {
+            (call.run == Some(run) && call.settled.is_none()).then_some(&call.start)
+        })
+    }
+
+    /// An interim provider result leaves the child open until settlement.
+    pub fn has_open(&self, run: RunId) -> bool {
+        self.pending_in(run).next().is_some()
     }
 
     /// Read the journal under `child` for each pending start. A proposed
@@ -229,10 +272,10 @@ impl ChildHistory {
         child: &SessionKey,
         journal: ChildJournal<'_>,
     ) -> Result<ChildRevival<'_>, ChildError> {
-        let (start, settled) = self
+        let Delegation { start, settled, .. } = self
             .calls
             .iter()
-            .find(|(start, _)| start.call_id == call_id)
+            .rfind(|call| call.start.call_id == call_id)
             .ok_or(ChildError::UnknownCall)?;
         if child != &start.child {
             return Err(ChildError::JournalMismatch);
@@ -457,13 +500,6 @@ mod tests {
             h.revive("call", &entry.child, journal),
             Ok(ChildRevival::Settle(proposed))
         );
-        h.settle(result.clone()).unwrap();
-        assert_eq!(h.pending().count(), 0);
-        assert_eq!(h.settle(result.clone()), Err(ChildError::AlreadySettled));
-        assert_eq!(
-            h.revive("call", &entry.child, journal),
-            Ok(ChildRevival::Settled(&result))
-        );
         assert_eq!(
             h.start(ChildStarted {
                 child: session("other"),
@@ -471,6 +507,17 @@ mod tests {
             }),
             Err(ChildError::DuplicateCall)
         );
+        h.settle(result.clone()).unwrap();
+        assert_eq!(h.pending().count(), 0);
+        assert_eq!(h.settle(result.clone()), Err(ChildError::AlreadySettled));
+        assert_eq!(
+            h.revive("call", &entry.child, journal),
+            Ok(ChildRevival::Settled(&result))
+        );
+        let mut fresh = entry.clone();
+        fresh.child = session("other");
+        h.start(fresh.clone()).unwrap();
+        assert_eq!(h.pending().collect::<Vec<_>>(), vec![&fresh]);
         assert_eq!(
             h.start(ChildStarted {
                 call_id: "other".into(),
@@ -478,5 +525,57 @@ mod tests {
             }),
             Err(ChildError::DuplicateChild)
         );
+    }
+
+    #[test]
+    fn newest_child_owns_the_reused_id_and_only_its_run_can_settle() {
+        let mut h = history();
+        let first = start();
+        let mut next = first.clone();
+        next.child = session("next");
+        let a = RunId(0);
+        let b = RunId(2);
+        let old = ChildSettled {
+            call_id: "call".into(),
+            how: ChildHow::Unknown,
+            result: String::new(),
+        };
+        h.start_in(a, first.clone()).unwrap();
+        assert!(h.has_open(a));
+        assert!(!h.has_open(b));
+        assert_eq!(h.start_in(b, next.clone()), Err(ChildError::DuplicateCall));
+        assert_eq!(h.settle(old.clone()), Err(ChildError::WrongRun));
+        h.settle_in(a, old.clone()).unwrap();
+        assert!(!h.has_open(a));
+        assert_eq!(
+            h.start_in(b, first.clone()),
+            Err(ChildError::DuplicateChild)
+        );
+        h.start_in(b, next.clone()).unwrap();
+        assert_eq!(h.settle_in(a, old), Err(ChildError::WrongRun));
+        assert_eq!(h.pending_in(b).collect::<Vec<_>>(), vec![&next]);
+        assert!(!h.has_open(a));
+        assert_eq!(
+            h.revive("call", &first.child, ChildJournal::Empty),
+            Err(ChildError::JournalMismatch)
+        );
+        let header = next.first(&session("parent"));
+        let journal = ChildJournal::Ended(&header, ChildHow::Done, "new");
+        let new = ChildSettled {
+            call_id: "call".into(),
+            how: ChildHow::Done,
+            result: "new".into(),
+        };
+        assert_eq!(
+            h.revive("call", &next.child, journal),
+            Ok(ChildRevival::Settle(new.clone()))
+        );
+        h.settle_in(b, new.clone()).unwrap();
+        assert_eq!(
+            h.revive("call", &next.child, journal),
+            Ok(ChildRevival::Settled(&new))
+        );
+        assert_eq!(h.settle_in(b, new), Err(ChildError::AlreadySettled));
+        assert!(!h.has_open(b));
     }
 }

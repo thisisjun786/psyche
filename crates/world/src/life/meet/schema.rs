@@ -25,8 +25,11 @@ pub(super) fn what() -> Value {
 pub(super) fn turn() -> Value {
     let text = json!({"type":"string"});
     let number = json!({"type":"integer"});
-    let next = object(json!({"place":text,"what":text,"at":number}));
-    let offer = object(json!({"aim":text,"next":optional(next)}));
+    let next = object(json!({"place":text,"what":text,
+        "days":{"type":"integer","minimum":0},
+        "at":{"type":"string","pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"}}));
+    let offer = object(json!({"plan":optional(text.clone()),"aim":text,
+        "next":optional(next),"over":{"type":"boolean"}}));
     let answer = object(json!({"offer":number,"yes":{"type":"boolean"}}));
     object(
         json!({"say":text,"does":optional(text.clone()),"offer":optional(offer),

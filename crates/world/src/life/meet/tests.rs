@@ -188,7 +188,9 @@ fn replay_resumes_each_number_and_stops_at_limit() {
 
 fn offer(at: Ms, place: &str) -> Value {
     let mut v = say("Meet later?");
-    v["offer"] = json!({"aim":"check tide","next":{"what":"read scale","place":place,"at":at}});
+    v["offer"] = json!({"aim":"check tide","next":{"what":"read scale","place":place,
+        "days":(at - MIDNIGHT) / (24 * HOUR),
+        "at":format!("{:02}:{:02}", (at - MIDNIGHT) / HOUR % 24, (at - MIDNIGHT) / MINUTE % 60)}});
     v
 }
 
@@ -220,6 +222,78 @@ fn claims_wrong_numbers_self_answers_and_refusals_make_no_plan() {
         );
         assert!(finish(&s, &l).agreed.is_empty());
     }
+}
+
+#[test]
+fn two_people_move_or_end_the_plan_they_share_only_together() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let step = |hour| Next {
+        at: at(0, hour, 0),
+        place: "pier".into(),
+        what: "Unroll the chart.".into(),
+    };
+    s.promises = [["reed", "kite"], ["reed", "fern"]]
+        .map(|pair| Promise {
+            agents: pair.map(Into::into).into(),
+            aim: "Compare the charts.".into(),
+            next: step(15),
+            since: MIDNIGHT,
+        })
+        .into();
+    let ask_for = |plan: &str, over: bool| {
+        let mut v = offer(at(0, 17, 0), "cafe");
+        v["offer"]["plan"] = json!(plan);
+        v["offer"]["over"] = json!(over);
+        v
+    };
+    let after = |line: Value, yes: bool| {
+        let mut l = start(&s);
+        speak(&s, &mut l, line);
+        speak(&s, &mut l, answer(1, yes));
+        for id in ["kite", "reed"] {
+            let tries = vec![Attempt {
+                at: at(0, 15, 0),
+                until: at(0, 16, 0),
+                place: "pier".into(),
+                what: "Unroll the chart.".into(),
+                with: vec![],
+                plan: Some("promise#0".into()),
+            }];
+            let day = DayState {
+                day: 0,
+                awake: true,
+                until: at(0, 23, 0),
+                tries,
+            };
+            l.days.insert(id.into(), day);
+        }
+        let b = Body::Close(finish(&s, &l));
+        push(&s, &mut l, &b);
+        l
+    };
+    let moved = after(ask_for("promise#0", false), true);
+    assert_eq!(moved.plans.len(), 3, "two promises and a seed, nothing new");
+    assert_eq!(
+        moved.plans["promise#0"].next.as_ref().unwrap().at,
+        at(0, 17, 0)
+    );
+    let ended = after(ask_for("promise#0", true), true);
+    assert_eq!(ended.plans["promise#0"].state, PlanState::Dropped);
+    let refused = after(ask_for("promise#0", true), false);
+    assert_eq!(refused.plans["promise#0"].next, Some(step(15)));
+    for id in ["kite", "reed"] {
+        let hours = |l: &Life| l.days[id].tries.iter().map(|a| a.at).collect::<Vec<_>>();
+        assert_eq!(hours(&moved), [at(0, 17, 0)]);
+        assert!(hours(&ended).is_empty());
+        assert_eq!(hours(&refused), [at(0, 15, 0)]);
+    }
+    // Reed's plan with Fern is not Kite's to end or move.
+    let others = after(ask_for("promise#1", true), true);
+    assert_eq!(others.plans["promise#1"].next, Some(step(15)));
+    let new = after(ask_for("promise#1", false), true);
+    assert_eq!(new.plans["promise#1"].next, Some(step(15)));
+    assert_eq!(new.plans.len(), 4);
 }
 
 #[test]
@@ -256,6 +330,8 @@ fn invalid_step_loses_only_the_step_and_bad_lines_retry() {
         assert_eq!(
             w.offer,
             Some(Offer {
+                plan: None,
+                over: false,
                 aim: "check tide".into(),
                 next: None
             })

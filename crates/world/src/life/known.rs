@@ -176,9 +176,15 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                     );
                 }
             }
-            changes(before, seq, (&wake.agent, wake.at, &wake.plans), add);
+            changes(
+                setting,
+                before,
+                seq,
+                (&wake.agent, wake.at, &wake.plans),
+                add,
+            );
         }
-        Body::Rethink(r) => changes(before, seq, (&r.agent, r.at, &r.plans), add),
+        Body::Rethink(r) => changes(setting, before, seq, (&r.agent, r.at, &r.plans), add),
         Body::Turn(_) | Body::Open(_) | Body::Gap(_) => {}
     }
     day_so_far(life, entry);
@@ -220,6 +226,7 @@ fn day_so_far(life: &mut Life, entry: &Entry<'_>) {
 }
 
 fn changes(
+    setting: &Setting,
     before: &Life,
     seq: Seq,
     (agent, at, moves): (&AgentId, Ms, &[PlanMove]),
@@ -229,7 +236,12 @@ fn changes(
         let (id, what) = match change {
             PlanMove::Next { plan, next } => (
                 plan,
-                format!("Moved to {} at {}: {}", next.place, next.at, next.what),
+                format!(
+                    "Moved to {} at {}: {}",
+                    next.place,
+                    setting.stamp(next.at),
+                    next.what
+                ),
             ),
             PlanMove::Drop { plan, why } => (plan, format!("Dropped: {why}")),
             PlanMove::New { .. } | PlanMove::Done { .. } => continue,

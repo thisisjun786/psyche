@@ -18,11 +18,8 @@ fn wake_shows_local_context_and_held_plans() {
         },
     );
     let input: Value = parse(&request(&s, &life, &wake()).input).unwrap();
-    assert_eq!(
-        input["now"],
-        json!({"at":at(0,7,30),"date":"2026-03-02","weekday":"Monday","time":"07:30"})
-    );
-    assert_eq!(input["bedtime"]["time"], "23:30");
+    assert_eq!(input["now"], "2026-03-02 Monday 07:30");
+    assert_eq!(input["bedtime"], "2026-03-02 Monday 23:30");
     assert_eq!(input["plans"]["seed#0"]["aim"], s.seeds[0].aim);
     assert_eq!(input["places"][0]["open"], json!([["09:00", "22:00"]]));
     assert_eq!(input["places"][0]["travel_minutes"], 20);
@@ -288,7 +285,10 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
     // Before the first waking there is no state, only the usual hour.
     for life in [Life::start(&s), asleep] {
         let input: Value = parse(&request(&s, &life, &wake()).input).unwrap();
-        assert_eq!(input["plans"]["promise#0"]["not_before"]["time"], "08:00");
+        assert_eq!(
+            input["plans"]["promise#0"]["not_before"],
+            "2026-03-02 Monday 08:00"
+        );
         assert!(input["plans"]["seed#0"]["not_before"].is_null());
         for (time, moved) in [("07:45", false), ("08:00", true)] {
             let Body::Wake(w) = answer(
@@ -317,6 +317,47 @@ fn new_steps_use_visible_actions_and_count_only_new_plans() {
     ]})).unwrap() else {panic!()};
     assert!(
         matches!(&w.tries[..],[a] if a.plan.as_deref()==Some("life/reed/0/wake#1") && a.what=="Fold paper." && a.until==at(0,23,30))
+    );
+}
+
+#[test]
+fn there_is_always_time_to_get_there() {
+    let s = promise();
+    let go = |place: &str, start: &str, end: &str| {
+        let mut a = attempt(start, end);
+        a["place"] = json!(place);
+        a
+    };
+    let Body::Wake(w) = answer(
+        &s,
+        &Life::start(&s),
+        &wake(),
+        json!({"plans":[],"comments":[],"tries":[
+            go("pier","07:31","09:30"), go("cafe","09:30","11:55"),
+            go("cafe","13:00","14:00"), go("pier","14:00","14:10"), go("pier","15:00","16:00")
+        ]}),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    let road = |a: &str, b: &str| s.travel(a, b);
+    assert_eq!(
+        (road("reed-home", "pier"), road("cafe", "pier")),
+        (15 * MINUTE, 20 * MINUTE)
+    );
+    assert_eq!(
+        w.tries
+            .iter()
+            .map(|a| (a.place.as_str(), a.at, a.until))
+            .collect::<Vec<_>>(),
+        [
+            ("pier", at(0, 7, 45), at(0, 9, 30)),
+            ("cafe", at(0, 9, 50), at(0, 11, 40)),
+            // The promise keeps its hour.
+            ("pier", at(0, 12, 0), at(0, 13, 0)),
+            ("cafe", at(0, 13, 20), at(0, 14, 0)),
+            ("pier", at(0, 15, 0), at(0, 16, 0)),
+        ]
     );
 }
 
@@ -426,7 +467,7 @@ fn changed_day() -> (Setting, Life) {
 fn cancellation_drops_plan_and_its_attempt() {
     let (s, mut life) = changed_day();
     let input: Value = parse(&request(&s, &life, &rethink()).input).unwrap();
-    assert_eq!(input["words"][0]["what"], "Cancel today.");
+    assert_eq!(input["news"][0]["what"], "Cancel today.");
     assert_eq!(input["today"].as_array().unwrap().len(), 2);
     let body = answer(
         &s,

@@ -477,6 +477,51 @@ fn cancellation_at_1500_precedes_the_1900_attempt() {
 }
 
 #[test]
+fn a_meeting_that_was_felt_reopens_what_is_left_of_the_day() {
+    let (mut sim, open) = meeting();
+    let left = attempt(at(0, 19, 0));
+    for id in ["fern", "kite"] {
+        sim.life.days.get_mut(id).unwrap().tries.clear();
+    }
+    sim.life.days.get_mut("kite").unwrap().tries.push(left);
+    let due = Due::Close {
+        meeting: open.meeting.clone(),
+    };
+    let side = |id: &str| Side {
+        agent: id.into(),
+        felt: "Glad.".into(),
+        told: vec![],
+        heard: vec![],
+        shifts: vec![],
+        matters: vec![],
+    };
+    sim.commit(
+        &due,
+        Body::Close(Close {
+            meeting: open.meeting.clone(),
+            at: open.at,
+            until: open.at + HOUR,
+            ending: Ending::Left,
+            what: Some("They spoke.".into()),
+            agreed: vec![],
+            sides: vec![side("fern"), side("kite")],
+        }),
+    );
+    sim.life.meeting = None;
+    // Fern had nothing left to do, so only Kite is asked again.
+    assert_eq!(
+        sim.due(open.at),
+        Some(Due::Rethink {
+            agent: "kite".into(),
+            day: 0,
+            at: open.at,
+            about: vec![sim.life.seq],
+        })
+    );
+    assert!(!sim.life.unweighed.contains_key("fern"));
+}
+
+#[test]
 fn no_addressed_words_no_rethink() {
     let mut sim = Sim::new(2);
     sim.outside.push(words("early", at(0, 6, 0)));
@@ -524,6 +569,8 @@ fn date(at: Ms) -> Next {
 fn agreement() -> (Sim, String) {
     let (mut sim, open) = meeting();
     let offers = [at(0, 10, 0), at(0, 12, 30), at(1, 10, 0)].map(|t| Offer {
+        plan: None,
+        over: false,
         aim: "Draw a map.".into(),
         next: Some(date(t)),
     });

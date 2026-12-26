@@ -167,12 +167,53 @@ impl Setting {
         local.rem_euclid(1440) as u32
     }
 
+    /// Local days since 1970-01-01.
+    pub(crate) fn day(&self, at: Ms) -> i128 {
+        (i128::from(at / 60_000) + i128::from(self.utc_offset_min)).div_euclid(1440)
+    }
+
+    /// An instant as a character reads it: `2026-03-02 Monday 07:30`.
+    pub(crate) fn stamp(&self, at: Ms) -> String {
+        const WEEK: [&str; 7] = [
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+        ];
+        let (day, minute) = (self.day(at), self.minute(at));
+        let weekday = WEEK[day.rem_euclid(7) as usize];
+        format!(
+            "{} {weekday} {:02}:{:02}",
+            date(day),
+            minute / 60,
+            minute % 60
+        )
+    }
+
     /// The first instant after `after` at this local minute.
     pub(crate) fn upcoming(&self, after: Ms, minute: u32) -> Ms {
         let start = after - after % 60_000;
         let ahead = (minute + 1440 - self.minute(after)) % 1440;
         start + Ms::from(if ahead == 0 { 1440 } else { ahead }) * 60_000
     }
+}
+
+/// The date of a day counted from 1970-01-01. Gregorian cycles that start in
+/// March put the leap day at the end of the year.
+pub(crate) fn date(day: i128) -> String {
+    let days = day + 719_468;
+    let era = days.div_euclid(146_097);
+    let d = days.rem_euclid(146_097);
+    let y = (d - d / 1460 + d / 36524 - d / 146096) / 365;
+    let ordinal = d - (365 * y + y / 4 - y / 100);
+    let m = (5 * ordinal + 2) / 153;
+    let day = ordinal - (153 * m + 2) / 5 + 1;
+    let month = (m + 2) % 12 + 1;
+    let year = era * 400 + y + i128::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 // ---- The records ----
@@ -378,8 +419,14 @@ pub struct Words {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Offer {
+    /// A plan the two already share, to be moved or ended. None starts a new one.
+    #[serde(default)]
+    pub plan: Option<PlanId>,
     pub aim: String,
     pub next: Option<Next>,
+    /// Let go of `plan` together.
+    #[serde(default)]
+    pub over: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

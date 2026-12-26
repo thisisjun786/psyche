@@ -159,7 +159,7 @@ fn judged_visit_schedules_both_only_after_close() {
     let mut s = setting();
     s.cast.retain(|p| matches!(p.id.as_str(), "kite" | "reed"));
     s.rules.turns = 2;
-    for when in [AT + MINUTE, AT + MINUTE + 1] {
+    for when in [AT + MINUTE, AT + 2 * MINUTE] {
         let mut l = Life::start(&s);
         for id in ["reed", "kite"] {
             let wake = Body::Wake(Wake {
@@ -332,17 +332,21 @@ fn strangers_are_not_given_a_name_and_each_turn_knows_how_many_remain() {
                 ("open".into(), AT, Body::Open(o)),
             ],
         );
+        let mut numbers = String::new();
         for left in [2, 1] {
             let step = due(&s, &l).unwrap();
             let runs = ask(&s, &l, &step, &[]).unwrap();
             let input: Value = serde_json::from_str(&runs.first.input).unwrap();
             assert_eq!(input["turns_left"], left);
+            assert_eq!(input["scene"]["at"], "2026-03-02 Monday 12:00");
+            numbers.push_str(&input["scene"].to_string());
             for person in input["scene"]["people"].as_array().unwrap() {
                 let own = person["id"] == input["you"];
                 assert_eq!(person["name"].is_string(), own || met);
             }
             speak(&s, &mut l, say("Hello."));
         }
+        assert!(!numbers.contains(&AT.to_string()));
     }
 }
 

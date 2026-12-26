@@ -121,13 +121,32 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             {
                 let agents = &m.open.encounter.agents;
                 for (n, offer) in c.agreed.iter().enumerate() {
+                    if offer.plan.is_some() && (offer.over || offer.next.is_some()) {
+                        for agent in agents {
+                            if let Some(d) = life.days.get_mut(agent) {
+                                d.tries.retain(|a| a.plan != offer.plan);
+                            }
+                        }
+                    }
                     if let Some(step) = &offer.next
                         && step.at > c.until
                     {
-                        let id = format!("{}#{n}", entry.key);
+                        let new = || format!("{}#{n}", entry.key);
+                        let id = offer.plan.clone().unwrap_or_else(new);
                         for agent in agents {
                             schedule(life, agents, agent, &id, step);
                         }
+                    }
+                }
+                // What was said may have settled what they still meant to do.
+                for side in &c.sides {
+                    if life
+                        .days
+                        .get(&side.agent)
+                        .is_some_and(|d| d.awake && !d.tries.is_empty())
+                    {
+                        let news = life.unweighed.entry(side.agent.clone()).or_default();
+                        news.push(entry.seq);
                     }
                 }
             }

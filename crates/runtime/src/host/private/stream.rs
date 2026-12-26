@@ -16,11 +16,13 @@ pub(super) async fn answer(
     wire: &mut Option<Wire>,
     control: &Control<'_>,
     usage: &mut Vec<Usage>,
+    log: Option<&super::ClaimLog>,
 ) -> Result<Reply, ModelError> {
     if control.stopped().is_some() {
         return Err(ModelError::Cancelled);
     }
     // A transport retry resends exactly the same bytes.
+    let new_request = wire.is_none();
     let wire = match wire {
         Some(wire) => wire,
         None => wire.insert(model.wire(request)?),
@@ -28,6 +30,7 @@ pub(super) async fn answer(
     if control.stopped().is_some() {
         return Err(ModelError::Cancelled);
     }
+    let _measurement = log.map(|log| log.begin(wire, new_request));
     let index = usage.len();
     usage.push(Usage::default());
     let mut stream = model.send(wire, &control.admission.cancel).await?;

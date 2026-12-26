@@ -5,6 +5,7 @@ mod looks;
 mod priority;
 mod stream;
 
+use crate::drive::receipts::{ClaimLog, MeasuredModel, Outlet};
 use std::{
     sync::{
         Arc,
@@ -17,7 +18,7 @@ use priority::{Admission, Priority};
 use psyche_loop::{Do, Event, ModelError as Failure, Run};
 use psyche_outlets::{
     BoxFuture, Cancel, Json,
-    commit::{Commit, Step},
+    commit::{Claim, Commit, Step},
     model::*,
     outlets::SourceRef,
     run::*,
@@ -29,6 +30,8 @@ pub struct PrivateHost {
     max_output: u32,
     priority: Arc<Priority>,
     sources: Option<(Arc<dyn Commit>, Vec<SourceRef>)>,
+    recording: Option<(Arc<dyn MeasuredModel>, Arc<dyn Outlet>)>,
+    log: Option<ClaimLog>,
 }
 
 impl PrivateHost {
@@ -38,7 +41,29 @@ impl PrivateHost {
             max_output,
             priority: Arc::default(),
             sources: None,
+            recording: None,
+            log: None,
         }
+    }
+
+    /// Opt into per-attempt receipts when this host runs under a driver.
+    /// Direct private requests have no engine claim and use the original model.
+    pub fn recording(
+        model: Arc<dyn MeasuredModel>,
+        max_output: u32,
+        outlet: Arc<dyn Outlet>,
+    ) -> Self {
+        let mut host = Self::new(model.clone(), max_output);
+        host.recording = Some((model, outlet));
+        host
+    }
+
+    pub(crate) fn bind_receipts(&mut self, claim: &Claim) -> Option<ClaimLog> {
+        let (model, outlet) = self.recording.take()?;
+        let (observed, log) = ClaimLog::bind(claim, model.as_ref(), outlet);
+        self.model = observed;
+        self.log = Some(log.clone());
+        Some(log)
     }
 
     /// Bind this step's sources without creating a second priority domain.
@@ -48,6 +73,8 @@ impl PrivateHost {
             max_output: self.max_output,
             priority: self.priority.clone(),
             sources: Some((seat, sources)),
+            recording: self.recording.clone(),
+            log: None,
         }
     }
 
@@ -116,9 +143,15 @@ impl PrivateHost {
                     if let Err(end) = self.check_sources().await {
                         return end;
                     }
-                    let result =
-                        stream::answer(self.model.as_ref(), &request, &mut wire, control, usage)
-                            .await;
+                    let result = stream::answer(
+                        self.model.as_ref(),
+                        &request,
+                        &mut wire,
+                        control,
+                        usage,
+                        self.log.as_ref(),
+                    )
+                    .await;
                     match result {
                         Ok(stream::Reply::Unreadable) => return PrivateEnd::Unreadable,
                         Ok(stream::Reply::Calls(blocks)) => {
@@ -249,6 +282,18 @@ impl Host for PrivateHost {
         looks: Option<(&'a Step, &'a dyn Looks)>,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Finished> {
+        Box::pin(async move { self.private_at(run, looks, cancel, Instant::now()).await })
+    }
+}
+
+impl PrivateHost {
+    pub(crate) fn private_at<'a>(
+        &'a self,
+        run: Private,
+        looks: Option<(&'a Step, &'a dyn Looks)>,
+        cancel: &'a Cancel,
+        started: Instant,
+    ) -> BoxFuture<'a, Finished> {
         Box::pin(async move {
             let mut usage = vec![];
             if cancel.is_cancelled() {
@@ -266,7 +311,7 @@ impl Host for PrivateHost {
             let control = Control {
                 caller: cancel,
                 admission,
-                started: Instant::now(),
+                started,
                 limit: Duration::from_millis(run.limits.ms),
                 received: AtomicBool::new(false),
             };

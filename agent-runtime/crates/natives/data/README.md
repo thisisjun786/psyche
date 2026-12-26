@@ -125,8 +125,10 @@ padding (e.g. `cost("世" + x + "世") - 2`), byte fragments were fitted
 against per-character probes, and pieces padding cannot isolate (space
 runs, newline-final punctuation, rare fragments) were settled with probes
 built to flip on each one. The result reproduces all 638,573 recorded
-counts (`fixtures/jev.json` pins 400 live counts). Regenerate the
-blobs from the measured sets with:
+counts. Before generating `fixtures/jev-cases.json`, we checked our
+tokenizer once against all 400 previously recorded service counts. All
+matched. The new texts have regression counts from our tokenizer, not
+the live service. Regenerate the blobs from the measured sets with:
 
 ```sh
 cd ../tools

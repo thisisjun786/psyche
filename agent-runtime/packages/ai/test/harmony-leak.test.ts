@@ -9,7 +9,7 @@ import {
 	recoverHarmonyToolCall,
 	signalListLabel,
 } from "@lina-agent-runtime/ai/utils/harmony-leak";
-import corpus from "./fixtures/harmony-leak-corpus.json" with { type: "json" };
+import corpus from "./fixtures/harmony-cases.json" with { type: "json" };
 import { assistantMessage, testModel } from "./helpers/uai2";
 
 interface CorpusPositive {
@@ -57,8 +57,8 @@ function expectAbortSentinel(recovered: AssistantMessage | undefined): string {
 	return block.arguments.input;
 }
 
-// Corpus tool-arg entries are wholly-contaminated args captured from real
-// production leaks. detectHarmonyLeakInAssistantMessage keeps the tool_arg
+// Synthetic calls reproduce marker positions and co-signals from earlier
+// cases. detectHarmonyLeakInAssistantMessage keeps the tool_arg
 // surface inert without a parse boundary (the production default), so these
 // tests inject a boundary at 0 — the entire payload is treated as trailing
 // garbage past the valid parse — to exercise tool-arg detection and recovery.

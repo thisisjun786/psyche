@@ -187,13 +187,10 @@ ALLOWED = {
     "docs/core/permissions.md": {"runtime variable"},
     # The module map says which names from before the rename stay, and names the document aliases of the modules.
     "docs/development/modules.md": {"engine state", "runtime variable"},
-    # These notices and recorded token and session inputs retain the original text.
+    # These notices and recorded token inputs retain the original text.
     "agent-runtime/packages/coding-agent/THIRD-PARTY-NOTICES.txt": {"engine package"},
     "agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt": {"engine package"},
     "agent-runtime/crates/natives/src/utok/claude/testdata/fixtures.json": {"engine package"},
-    "agent-runtime/packages/ai/test/fixtures/harmony-leak-corpus.json": {"engine package"},
-    "agent-runtime/packages/coding-agent/test/fixtures/before-compaction.jsonl": {"engine package"},
-    "agent-runtime/packages/coding-agent/test/fixtures/large-session.jsonl": {"engine package"},
     # The node program moves the folder and the marker the earlier program wrote.
     "services/node/src/main.rs": {"program"},
     "services/node/src/skills.rs": {"program"},

@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "bun:test";
-import * as path from "node:path";
 import { type AgentMessage, Tokenizer } from "@lina-agent-runtime/agent-core";
 import {
 	type CompactionPreparation,
@@ -33,6 +32,7 @@ import type {
 } from "@lina-agent-runtime/coding-agent/session/session-entries";
 import { parseSessionEntries } from "@lina-agent-runtime/coding-agent/session/session-loader";
 import { migrateSessionEntries } from "@lina-agent-runtime/coding-agent/session/session-migrations";
+import { serializeTitleSlot } from "@lina-agent-runtime/coding-agent/session/session-title-slot";
 import { mockFetch } from "./helpers/fetch-mock";
 import { e2eApiKey } from "./utilities";
 
@@ -52,10 +52,61 @@ const codex: Model = {
 };
 const newCompaction = { type: "compaction", encrypted_content: "new_encrypted" };
 
-async function loadLargeSessionEntries(): Promise<SessionEntry[]> {
-	const content = await Bun.file(path.join(import.meta.dirname, "fixtures/large-session.jsonl")).text();
-	const entries = parseSessionEntries(content);
-	migrateSessionEntries(entries); // Add id/parentId for v1 fixtures
+function loadLargeSessionEntries(): SessionEntry[] {
+	// A v1 transcript has a session ID but no entry IDs or parent links.
+	const timestamp = new Date(0).toISOString();
+	const rows = [JSON.stringify({ type: "session", version: 1, id: "tide-study", timestamp, cwd: "" })];
+	function append(entry: object) {
+		rows.push(JSON.stringify({ timestamp, ...entry }));
+	}
+	function message(value: AgentMessage) {
+		append({ type: "message", message: { ...value, timestamp: rows.length } });
+	}
+	append({ type: "model_change", model: `${sonnet.provider}/${sonnet.id}` });
+	append({ type: "custom", customType: "survey", data: { unit: "cm" } });
+	let batch = 0;
+	let result = 0;
+	// Model the growing cached prefix separately from the newest sample.
+	const sampleUsage = () => usage(480, 50, result * 480);
+	for (let turn = 0; turn < 88; turn++) {
+		append({ type: "thinking_level_change", thinkingLevel: "low" });
+		message({ role: "user", timestamp: turn, content: [{ type: "text", text: `Check tide gauge ${turn}.` }] });
+		if (turn < 15) append({ type: "thinking_level_change", thinkingLevel: "high" });
+		// 366 batches, including two triples and a quartet, yield 373 results.
+		for (let step = 0; step < (turn < 14 ? 5 : 4); step++, batch++) {
+			const reply = assistant(`Inspect sample ${batch}.`, sampleUsage());
+			reply.stopReason = "toolUse";
+			if (batch >= 172) reply.content = [];
+			const width = [3, 3, 4][batch] ?? 1;
+			const results: AgentMessage[] = [];
+			for (let i = 0; i < width; i++, result++) {
+				const id = `sample-${result}`;
+				const name = result < 50 ? "read" : result < 242 ? "bash" : result < 245 ? "write" : "edit";
+				reply.content.push({ type: "toolCall", id, name, arguments: { gauge: turn, sample: result } });
+				const output = `Gauge ${turn} sample ${result}: high tide 128 cm, low tide 32 cm.\n`.repeat(36);
+				results.push({ ...toolResult(id, output, name), isError: result % 20 === 0 });
+			}
+			message(reply);
+			for (const item of results) message(item);
+		}
+		// Interrupted edits have no matching result. The final batch ends the file.
+		if (turn === 87) break;
+		const reply = assistant(`Gauge ${turn} checked.`, sampleUsage());
+		if (turn === 0) reply.content.unshift({ type: "thinking", thinking: "Compare both tides." });
+		if (turn >= 65) {
+			reply.stopReason = turn === 86 ? "error" : "aborted";
+			if (turn < 79 || turn === 84) reply.content = [];
+			if (turn >= 84) {
+				for (let i = 0; i < (turn === 86 ? 16 : 1); i++) {
+					reply.content.push({ type: "toolCall", id: `pending-${turn}-${i}`, name: "edit", arguments: { turn } });
+				}
+			}
+		}
+		message(reply);
+	}
+	const title = serializeTitleSlot({ title: "Tide study", updatedAt: timestamp });
+	const entries = parseSessionEntries(title + rows.join("\n"));
+	migrateSessionEntries(entries);
 	return entries.filter((e): e is SessionEntry => e.type !== "session");
 }
 
@@ -115,7 +166,11 @@ function toolCall(id: string, args: Record<string, unknown> = {}): AssistantMess
 	};
 }
 
-const toolResult = (toolCallId: string, text: string, toolName = "read"): AgentMessage => ({
+const toolResult = (
+	toolCallId: string,
+	text: string,
+	toolName = "read",
+): Extract<AgentMessage, { role: "toolResult" }> => ({
 	role: "toolResult",
 	toolCallId,
 	toolName,
@@ -644,9 +699,12 @@ describe("findCutPoint", () => {
 		expect(findCutPoint(entries, tokenizer, 0, entries.length, 50000).firstKeptEntryIndex).toBe(0);
 	});
 
-	it("cuts the large session fixture at a user or assistant message", async () => {
-		const entries = await loadLargeSessionEntries();
+	it("cuts the large session fixture at a user or assistant message", () => {
+		const entries = loadLargeSessionEntries();
+		expect(entries).toHaveLength(1019);
+		expect(entries.every((entry, i) => entry.id && entry.parentId === (entries[i - 1]?.id ?? null))).toBe(true);
 		const cut = findCutPoint(entries, tokenizer, 0, entries.length, DEFAULT_COMPACTION_SETTINGS.keepRecentTokens);
+		expect(cut.firstKeptEntryIndex).toBeGreaterThan(0);
 		const entry = entries[cut.firstKeptEntryIndex] as SessionMessageEntry;
 		expect(entry.type).toBe("message");
 		expect(["user", "assistant"]).toContain(entry.message.role);
@@ -755,7 +813,7 @@ describe("buildSessionContext", () => {
 
 describe.skipIf(!e2eApiKey("ANTHROPIC_API_KEY"))("LLM summarization", () => {
 	it("should produce valid session after compaction", async () => {
-		const entries = await loadLargeSessionEntries();
+		const entries = loadLargeSessionEntries();
 		const loaded = buildSessionContext(entries);
 		const result = await compact(prepare(entries, {}), sonnet, e2eApiKey("ANTHROPIC_API_KEY")!);
 		const reloaded = buildSessionContext([

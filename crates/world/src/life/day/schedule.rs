@@ -7,6 +7,8 @@ const MINUTE: Ms = 60_000;
 /// What the answer being read has changed so far.
 #[derive(Default)]
 struct Changes {
+    /// Every plan a move was written about, refused or not.
+    named: BTreeSet<PlanId>,
     plans: BTreeSet<PlanId>,
     /// When its new steps start.
     times: Vec<Ms>,
@@ -108,6 +110,10 @@ impl Day<'_> {
         let id = v["plan"].as_str()?;
         let p = self.life.plans.get(id).filter(|p| self.open(p))?;
         let plan = id.to_owned();
+        // A plan ends only by the first word about it, even when that word was refused.
+        if !done.named.insert(plan.clone()) && v["move"] != "next" {
+            return None;
+        }
         let change = match v["move"].as_str()? {
             "next" | "done" if self.agreed(p) => return None,
             "next" => PlanMove::Next {

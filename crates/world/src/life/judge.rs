@@ -318,11 +318,7 @@ fn encounters(
                     .get(id)
                     .is_some_and(|stay| stay.place == sight.place)
             });
-            let met = |a: &AgentId, b: &AgentId| life.met.contains(&(a.clone(), b.clone()));
-            let strangers = !known && !(met(a, b) && met(b, a));
-            let (priority, why) = if strangers && talked {
-                continue;
-            } else if strangers {
+            let (priority, why) = if !known && last.is_none() {
                 (0, Meaning::First)
             } else if !talked
                 && life.matters.values().any(|m| {

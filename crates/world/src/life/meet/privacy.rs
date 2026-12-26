@@ -322,7 +322,11 @@ fn every_schema_object_is_closed_and_requires_all_fields() {
 fn strangers_are_not_given_a_name_and_each_turn_knows_how_many_remain() {
     let mut s = setting();
     s.rules.turns = 2;
+    let ties = std::mem::take(&mut s.ties);
     for (why, met) in [(Meaning::First, false), (Meaning::Sought, true)] {
+        if met {
+            s.ties.clone_from(&ties);
+        }
         let e = encounter(why);
         let o = open(&s, &Life::default(), AT, &e, &[]);
         let mut l = fold(

@@ -290,11 +290,10 @@ fn open_matter_beats_a_visit_and_everyday_in_either_direction() {
     plan(&mut life, "fern", visit("pier", t, &["kite"]));
     plan(&mut life, "kite", visit("pier", t, &[]));
     plan(&mut life, "reed", visit("pier", t, &[]));
-    life.met.extend([
-        ("fern".into(), "kite".into()),
-        ("fern".into(), "reed".into()),
-        ("kite".into(), "fern".into()),
-        ("reed".into(), "fern".into()),
+    let yesterday = t - 24 * HOUR;
+    life.chatted.extend([
+        ("fern+kite".into(), yesterday),
+        ("fern+reed".into(), yesterday),
     ]);
     for (of, toward) in [("reed", "kite"), ("kite", "reed")] {
         life.matters.insert(
@@ -312,7 +311,7 @@ fn open_matter_beats_a_visit_and_everyday_in_either_direction() {
         assert_eq!(result.encounters[0].why, Meaning::Unsettled);
     }
     let mut strangers = life.clone();
-    strangers.met.remove(&("fern".into(), "reed".into()));
+    strangers.chatted.remove("fern+reed");
     assert_eq!(tick(&s, &strangers, t).encounters[0].why, Meaning::First);
     life.matters.get_mut("book").unwrap().settled = Some(3);
     assert_eq!(tick(&s, &life, t).encounters[0].why, Meaning::Sought);
@@ -383,7 +382,7 @@ fn only_words_make_strangers_known_to_each_other() {
         plan(&mut tomorrow, "fern", visit("pier", at(1, 10, 0), &[]));
         plan(&mut tomorrow, "moss", visit("pier", at(1, 10, 0), &[]));
         let again = tick(&s, &tomorrow, at(1, 10, 0)).encounters;
-        assert_eq!(again[0].why, Meaning::First);
+        assert_eq!(again[0].why, Meaning::Everyday, "never met is said once");
         // They do not stand there wordless again and again on one day.
         for id in ["fern", "moss"] {
             plan(&mut life, id, visit("pier", t + HOUR, &[]));
@@ -429,10 +428,6 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
     let s = setting();
     let t = at(0, 10, 0);
     let mut life = awake(&s, t - HOUR);
-    life.met.extend([
-        ("fern".into(), "moss".into()),
-        ("moss".into(), "fern".into()),
-    ]);
     life.matters.insert(
         "tie/fern+moss".into(),
         Matter {

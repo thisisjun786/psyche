@@ -287,7 +287,8 @@ fn everyone_is_told_the_time_that_is_kept() {
 
 #[test]
 fn a_name_is_hidden_only_from_who_has_not_heard_it() {
-    let s = setting();
+    let mut s = setting();
+    s.ties.clear();
     let mut l = start(&s);
     let name = |l: &Life, reader: usize| {
         let run = ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;

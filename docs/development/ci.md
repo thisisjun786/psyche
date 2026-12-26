@@ -36,6 +36,27 @@ For a future review gate, require the same repository, PR author `github-actions
 
 `Cargo.toml` names the crates that build alone. `core/` is here with its history and stands under `exclude`. `agent-runtime/` is a workspace of its own.
 
+Run `python3 scripts/ci/check_icarus_layers.py` from the root to check Icarus
+dependencies. The workspace must contain the six required packages below.
+The check also covers `psyche-compact` and `psyche-children` independently
+as each joins the workspace. `Checks` uses `cargo metadata --format-version 1 --no-deps --offline`
+to read declarations without fetching or building dependencies.
+
+| Package | Allowed direct workspace dependencies | External libraries |
+| --- | --- | --- |
+| `psyche-types` | None | No |
+| `psyche-loop` | `psyche-types` | No |
+| `psyche-outlets` | `psyche-types` | Yes |
+| `psyche-permission`, `psyche-model` | `psyche-types`, `psyche-outlets` | Yes |
+| `psyche-compact`, `psyche-children` (optional) | `psyche-types`, `psyche-outlets` | Yes |
+| `psyche-record` | `psyche-types`, `psyche-outlets`, `psyche-permission`, `psyche-masking` | Yes |
+
+These rules include optional, target-specific, build and dev dependencies.
+Local paths must lead to the listed workspace packages, even under an alias.
+Remove forbidden declarations and break any reachable workspace dependency
+cycle. Run `python3 -m pytest tests/ci/test_check_icarus_layers.py` to test
+the check against temporary Cargo workspaces.
+
 ## Guide paths
 
 Run `python3 scripts/ci/check_doc_paths.py` before and after moving a folder.

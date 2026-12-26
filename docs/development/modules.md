@@ -10,7 +10,7 @@ Psyche has seven engines. Each folder at the repository root names its role. The
 | [`behavior-engine/`](../../behavior-engine/) | Behavior engine (Pieria) | Shared instructions in `prompts/base/`. A product supplies its own agents and worker roles. |
 | [`cognition-engine/`](../../cognition-engine/) | Cognition engine (Moirai) | Ontology, trust ranking and recall. Database access, relationships and tastes still live in `core/src/memory/`. |
 | [`world-engine/`](../../world-engine/) | World engine (Cradle) | `world-engine/src/world` holds the simulation. `core/src/world` keeps identity access when simulation is off. |
-| [`storage-engine/`](../../storage-engine/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../storage-engine/postgres/server/README.md) under `postgres/`, the store and large files under `src/`. Backup code remains in `core/`. |
+| [`storage-engine/`](../../storage-engine/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../storage-engine/postgres/server/README.md) under `postgres/`, the store and large files under `src/`. The backup and restore code in `src/cli/` still depends on core. |
 | [`method-engine/`](../../method-engine/) | Method engine (Larnax) | Reviewed workflows, kits, skills and scenarios. Method selection has yet to move here. |
 | [`model-gateway/`](../../model-gateway/) | Model gateway (RIYA) | README only. The current gateway is external (Magpie). |
 

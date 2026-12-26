@@ -17,7 +17,7 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 | Build of the PostgreSQL that comes with storage | `storage-engine/postgres/server/` |
 | Old names and their current ones | `storage-engine/postgres/renames.tsv` |
 | How migrations get into the binary | `core/build.rs` |
-| Backup, restore, check, data report | `core/src/cli/` |
+| Backup, restore, check, data report | `storage-engine/src/cli/` |
 | Tests of the whole migration chain | `core/tests/memory_suite/migrate.rs` |
 | Tests of rules the database holds | `core/tests/store_rules/` |
 

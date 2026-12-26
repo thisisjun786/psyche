@@ -89,11 +89,11 @@ core/src/main.rs read talk.session_lines  # permanent: data lines restores missi
 core/src/application/upkeep/removal.rs call talk.stored_files  # permanent: removal checks stored references before deleting files
 core/src/application/upkeep/removal.rs read goals.artifacts 2  # permanent: removal checks stored references before deleting files
 core/src/application/upkeep/removal.rs read goals.runs 2  # permanent: removal checks stored references before deleting files
-core/src/cli/storage_check.rs call talk.stored_files  # permanent: storage checks verify references across schemas
-core/src/cli/storage_check.rs read goals.artifacts  # permanent: storage checks verify references across schemas
-core/src/cli/storage_check.rs read goals.pull_request_checks  # permanent: storage checks verify references across schemas
-core/src/cli/storage_check.rs read goals.pull_requests  # permanent: storage checks verify references across schemas
-core/src/cli/storage_check.rs read goals.runs 2  # permanent: storage checks verify references across schemas
+storage-engine/src/cli/storage_check.rs call talk.stored_files  # permanent: storage checks verify references across schemas
+storage-engine/src/cli/storage_check.rs read goals.artifacts  # permanent: storage checks verify references across schemas
+storage-engine/src/cli/storage_check.rs read goals.pull_request_checks  # permanent: storage checks verify references across schemas
+storage-engine/src/cli/storage_check.rs read goals.pull_requests  # permanent: storage checks verify references across schemas
+storage-engine/src/cli/storage_check.rs read goals.runs 2  # permanent: storage checks verify references across schemas
 core/src/store.rs call talk.recover_turns  # permanent: startup settles interrupted turns under the core lock
 core/src/application/evaluation/voice.rs write goals.todos  # permanent: voice check prepares and retires fixtures
 core/src/application/evaluation/voice.rs write memory.lines  # permanent: voice check prepares and retires fixtures

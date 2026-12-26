@@ -204,7 +204,7 @@ ALLOWED = {
     "deploy/server/install.sh": {"store"},
     "scripts/release/check_upgrade.sh": {"store"},
     "core/tests/memory_suite/migrate.rs": {"store", "settings key", "events source"},
-    "core/tests/memory_suite/data_report.rs": {"store", "events source"},
+    "storage-engine/tests/memory_suite/data_report.rs": {"store", "events source"},
     # The core moves each agent's folder once, and the notes say where it was.
     "core/src/world/folders.rs": {"agent folder"},
     "core/src/adapters/serve.rs": {"agent folder"},

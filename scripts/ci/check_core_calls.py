@@ -21,6 +21,8 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+from check_domain_boundaries import rust_sources
+
 SRC = "core/src"
 MODEL = f"{SRC}/platform/models/model/"
 ENDPOINT = re.compile(r"chat/completions|/v1/messages|/responses\b")
@@ -250,7 +252,7 @@ def main() -> int:
         print(f"{SRC}/lib.rs is not there: this check reads the core's sources", file=sys.stderr)
         return 1
     found = []
-    for path in sorted(src.rglob("*.rs")):
+    for path, _ in rust_sources(root):
         rel = path.relative_to(root).as_posix()
         found += check_file(rel, path.read_text(encoding="utf-8"))
     for finding in found:

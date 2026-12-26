@@ -14,8 +14,12 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
   When checking an earlier unknown outcome, consult `Run::accepted_risk`
   for this act and revision. A yes to that specific risk suppresses the
   repeated warning. Always apply the permission policy and plug vetoes.
-* Give each `Said` a stable `MessageId`. `Immediate` interrupts a stream or
-  reads and lets a running outward action finish. `Boundary` preserves all
+* Give each `Said` a stable `MessageId`. Record `Immediate` words before
+  interrupting the stream or cutting the whole running tool batch. Wait for
+  the matching `Gone` before preparing another request. Check a confirmed
+  outward interruption and retain its output. Only `Found::Not` establishes
+  that it did not happen. Never retry an interrupted action automatically.
+  Keep open questions and approvals for unstarted work. `Boundary` preserves all
   calls in the current answer. `FollowUp` waits for an otherwise final answer.
   Any delivery wakes a parked run. At `Prepare`, use `Run::reading` to select
   one message. Deduplicate by id on replay. Only a successful model response

@@ -252,6 +252,23 @@ impl Driver {
                     .ok_or(Error::Invalid("missing recovery adapter"))?
                     .check(&mut self.session, a)
                     .await?;
+                if self.run.interrupting() {
+                    let text = workers::cut_output(&self.session, a.id).unwrap_or_default();
+                    let (found, how) = match outcome {
+                        Effect::Happened => (Found::Happened, Outcome::Done),
+                        Effect::DidNotHappen => (Found::Not, Outcome::Blocked),
+                        Effect::Unknown => (Found::CannotTell, Outcome::Unknown),
+                    };
+                    let entry = Entry::ToolResult {
+                        id: self.call(a)?.0,
+                        how,
+                        text,
+                        view: 0..usize::MAX,
+                    };
+                    return self
+                        .transition(Input::Checked { id: a.id, found }, vec![entry])
+                        .await;
+                }
                 let (found, entries) = match outcome {
                     Effect::Happened => (
                         Found::Happened,

@@ -119,18 +119,10 @@ impl Driver {
                 self.say(text, Delivery::Boundary).await?;
             }
         }
-        let left = workers::settle(&mut self.session, items, self.workers.as_mut()).await?;
-        if continuing
-            && left.iter().any(|receipt| receipt.run == self.session.run())
-            && self.run.unread.iter().any(|(id, delivery)| {
-                *delivery == Delivery::Immediate
-                    && !items.iter().any(|i| i.event == Entry::Placed(*id))
-            })
-        {
-            // The interrupted run cannot issue another request. Reconciliation
-            // already tried to stop the tree, so record that failed confirmation.
-            self.input(Input::Stop).await?;
-            self.queue.clear();
+        let interrupted = self.run.interrupting();
+        let left =
+            workers::settle(&mut self.session, items, self.workers.as_mut(), interrupted).await?;
+        if interrupted && left.iter().any(|receipt| receipt.run == self.session.run()) {
             self.input(Input::Gone {
                 cut: self.run.cuts,
                 sure: false,

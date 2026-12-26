@@ -9,14 +9,28 @@ use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
 impl Driver {
     pub(super) async fn prepare(&mut self, attempt: u64) -> Result<(), Error> {
         self.pending_slots().await?;
-        if let Some(id) = self.run.reading
-            && !self
-                .session
-                .items()?
-                .iter()
-                .any(|i| i.event == Entry::Placed(id))
-        {
-            self.outlets().place(id).await?;
+        if let Some(id) = self.run.reading {
+            let items = self.session.items()?;
+            let placed = |id| items.iter().any(|i| i.event == Entry::Placed(id));
+            if !placed(id) {
+                self.outlets().place(id).await?;
+            } else {
+                // A cancelled request still reserves its original prompt.
+                // Include the interrupt in the replacement before Ready.
+                let pending: Vec<_> = self
+                    .run
+                    .unread
+                    .iter()
+                    .filter_map(|&(id, delivery)| {
+                        (delivery == Delivery::Immediate && !placed(id)).then_some(id)
+                    })
+                    .collect();
+                for next in pending {
+                    self.outlets().place(next).await?;
+                }
+            }
+            // Append the parent's running-child list here after Immediate
+            // words once child control is available. Keep prior messages frozen.
         }
         // Every route to the next request has now filled its result slots.
         // Commit the notes with Ready so replay can never see just one.

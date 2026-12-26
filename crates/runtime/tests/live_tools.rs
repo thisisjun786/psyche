@@ -10,6 +10,10 @@ mod cuts;
 mod deaths;
 #[path = "live_tools/doubtful.rs"]
 mod doubtful;
+#[path = "live_tools/immediate.rs"]
+mod immediate;
+#[path = "live_tools/immediate_crash.rs"]
+mod immediate_crash;
 #[path = "live_tools/interruptions.rs"]
 mod interruptions;
 #[path = "live_tools/masking.rs"]
@@ -214,6 +218,7 @@ struct Counts {
     releases: AtomicUsize,
     ledger: std::sync::Mutex<Vec<String>>,
     checks: AtomicUsize,
+    checked_effect: Option<Effect>,
     first_started: Notify,
     last_finished: Notify,
 }
@@ -326,7 +331,7 @@ impl Tools for Hands {
     fn check<'a>(&'a self, gone: Gone<'a>) -> BoxFuture<'a, Effect> {
         assert_eq!(gone.receipt().identity, IDENTITY);
         self.counts.checks.fetch_add(1, SeqCst);
-        Box::pin(async { Effect::Unknown })
+        Box::pin(async { self.counts.checked_effect.unwrap_or(Effect::Unknown) })
     }
 }
 

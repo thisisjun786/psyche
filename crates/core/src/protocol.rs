@@ -17,7 +17,7 @@ pub enum When {
 impl From<When> for Delivery {
     fn from(when: When) -> Self {
         match when {
-            When::Interrupt => Self::Boundary,
+            When::Interrupt => Self::Immediate,
             When::Follow => Self::FollowUp,
         }
     }

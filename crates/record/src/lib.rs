@@ -305,6 +305,12 @@ impl<S: Store> Session<S> {
         text::stored(text, &self.hidden, None)
     }
 
+    /// Mask a worker's partial output before saving it for an effect check.
+    /// The last bytes may be only the beginning of a hidden value.
+    pub fn stored_fragment(&self, text: &str) -> String {
+        text::stored(text, &self.hidden, Some(text.len()))
+    }
+
     pub async fn note(&mut self, line: &str) -> Result<(), StoreError> {
         let masked = self.stored_text(line);
         self.append(json!({"session": identity(self.key()), "run": self.run.0, "note": masked}))

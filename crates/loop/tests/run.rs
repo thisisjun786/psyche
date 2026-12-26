@@ -181,21 +181,62 @@ fn missing_child_result_keeps_the_run_parked_across_recovery() {
 }
 
 #[test]
-fn immediate_waits_for_outward_and_blocks_unstarted_calls() {
+fn immediate_checks_the_cut_outward_and_blocks_unstarted_calls() {
     let mut run = thinking();
     run.on(Event::Called {
         attempt: 1,
         kinds: vec![Kind::Outward, Kind::Read],
     });
     run.on(Event::Allowed { id: 0, rev: 0 });
-    assert_eq!(run.on(said(7, Delivery::Immediate)), [Do::Write]);
-    assert_eq!(run.state, State::Acting);
+    let act = run.acts[0].0;
     assert_eq!(
-        run.on(Event::Result { id: 0 }),
+        run.on(said(7, Delivery::Immediate)),
+        [Do::Write, Do::Cut(1)]
+    );
+    assert_eq!(run.state, State::Reviving);
+    assert!(run.on(Event::Result { id: 0 }).is_empty());
+    assert!(
+        run.on(Event::Checked {
+            id: 0,
+            found: Found::Not
+        })
+        .is_empty()
+    );
+    assert_eq!(
+        run.on(Event::Gone { cut: 1, sure: true }),
+        [Do::Write, Do::Check(act)]
+    );
+    assert!(run.on(Event::Result { id: 0 }).is_empty());
+    assert_eq!(
+        run.on(Event::Checked {
+            id: 0,
+            found: Found::CannotTell
+        }),
         [Do::Write, Do::Prepare { attempt: 2 }]
     );
+    assert_eq!(run.acts[0].1, Mark::Unknown);
     assert_eq!(run.acts[1].1, Mark::Blocked);
     assert_eq!(run.reading, Some(MessageId(7)));
+}
+
+#[test]
+fn deferred_words_wait_for_outward_and_preserve_unstarted_calls() {
+    for delivery in [Delivery::Boundary, Delivery::FollowUp] {
+        let mut run = thinking();
+        run.on(Event::Called {
+            attempt: 1,
+            kinds: vec![Kind::Outward, Kind::Read],
+        });
+        run.on(Event::Allowed { id: 0, rev: 0 });
+        assert_eq!(run.on(said(7, delivery)), [Do::Write]);
+        assert_eq!(run.state, State::Acting);
+        assert_eq!(
+            run.on(Event::Result { id: 0 }),
+            [Do::Write, Do::Judge(run.acts[1].0)]
+        );
+        assert_eq!(run.acts[0].1, Mark::Done);
+        assert_eq!(run.acts[1].1, Mark::Proposed);
+    }
 }
 
 #[test]

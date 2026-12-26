@@ -67,9 +67,13 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 ```
 
 `Prompt` starts work while idle. `TakeBack` retracts only unsent input.
-`Words` uses `When::Interrupt` at the next safe boundary or
-`When::Follow` after the current work. Words received during tools follow
-their recorded results. `Stop` requests cancellation. Keep reading until
+`Words` with `when` set to `interrupt` records the words immediately and
+cancels the current model call or running tools. The next request waits
+for confirmed tool exit and includes the results before the new words.
+If exit cannot be confirmed, the run ends with `StillRunning` and returns
+the unread words. An interrupted action may already have taken effect.
+`follow` waits until the current work finishes. `Stop` requests cancellation.
+Keep reading until
 `stopped` or another terminal event. Never infer cancellation from silence.
 `Decision` must echo `run`, `act`, `revision` and `permission` in the
 same session. Act numbers restart in each run. Only the

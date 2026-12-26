@@ -47,8 +47,11 @@ Start a named session.
 psyche chat --session first
 ```
 
-Type a question. While the agent works, use `/interrupt TEXT` to steer at
-the next safe boundary or `/follow TEXT` to queue a follow-up. Inspect the
+Type a question. While the agent works, use `/interrupt TEXT` to cancel
+the current model call or running tools and give new instructions. The
+agent waits for tool exit before continuing. An interrupted command may
+already have changed files or sent data. Use `/follow TEXT` to queue a
+follow-up without interrupting the work. Inspect the
 exact arguments before entering the displayed `/yes` or `/no` command.
 With one open question, `/yes` or `/no` alone answers it. With several,
 include the displayed run, act, revision and permission ID.

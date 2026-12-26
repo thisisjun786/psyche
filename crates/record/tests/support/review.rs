@@ -2,6 +2,60 @@
 use super::*;
 
 #[tokio::test]
+async fn refusal_masking_preserves_provider_bytes_and_visible_history() {
+    let folder = Folder::new("refusal-mask");
+    let db = Sessions::at(&folder.0);
+    let hidden = vec!["violet meadow".into()];
+    let mut s = start_format(&db, Format::Responses)
+        .await
+        .with_hidden(hidden.clone());
+    let key_shape = format!("ghp_{}", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+    let text = format!("Cannot show violet meadow or {key_shape}.");
+    let expected = s.stored_text(&text);
+    assert!(!expected.contains("violet") && !expected.contains(&key_shape));
+    let answer = |value: &str| Answer {
+        blocks: vec![Block::Opaque {
+            provider: Format::Responses.name().into(),
+            model: "m".into(),
+            raw: Json(format!(
+                r#"{{ "type":"message","role":"assistant","content":[{{"type":"refusal","refusal": "{value}"}}], "n":1.00 }}"#
+            )),
+        }],
+        end: Some(Stop::Refused),
+        native_stop: None,
+    };
+    assert_eq!(
+        psyche_record::mask_answer(&answer(&text), &hidden),
+        Some((answer(&expected), vec![]))
+    );
+    s.record(Entry::Answer {
+        request: 9,
+        attempt: 1,
+        answer: answer(&text),
+    })
+    .await
+    .unwrap();
+    drop(s);
+    let bytes = fs::read_to_string(folder.journal()).unwrap();
+    assert!(!bytes.contains("violet") && !bytes.contains(&key_shape));
+    let s = Session::open(
+        key(),
+        RunId(3),
+        &Gate::new(Box::new(Deny)),
+        db.resume(&key()).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(&s.items().unwrap().last().unwrap().event,Entry::Answer{answer:a,..} if a==&answer(&expected))
+    );
+    assert_eq!(
+        said(&past_lines(&db, &key().name).await).last().unwrap(),
+        &expected
+    );
+}
+
+#[tokio::test]
 async fn review_refusal_is_visible_without_reasoning() {
     let folder = Folder::new("refusal");
     let db = Sessions::at(&folder.0);

@@ -17,6 +17,8 @@ struct Part<'a> {
     kind: Option<String>,
     #[serde(borrow)]
     text: Option<&'a RawValue>,
+    #[serde(borrow)]
+    refusal: Option<&'a RawValue>,
 }
 
 pub(super) fn mask(raw: &mut String, hidden: &[String]) -> Option<()> {
@@ -28,12 +30,14 @@ pub(super) fn mask(raw: &mut String, hidden: &[String]) -> Option<()> {
     let mut out = String::new();
     let mut cursor = 0;
     for part in parts {
-        if part.kind.as_deref() != Some("output_text") {
-            continue;
-        }
         // Borrowed RawValue identifies the exact token even if another
         // field elsewhere in the object contains identical bytes.
-        let token = part.text?.get();
+        let token = match part.kind.as_deref() {
+            Some("output_text") => part.text?,
+            Some("refusal") => part.refusal?,
+            _ => continue,
+        }
+        .get();
         let text: String = serde_json::from_str(token).ok()?;
         let masked = super::stored(&text, hidden, None);
         if masked != text {

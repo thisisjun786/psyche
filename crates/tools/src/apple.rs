@@ -81,7 +81,14 @@ fn listed() -> io::Result<Vec<i32>> {
     Ok(pids)
 }
 
-fn marked(pid: u32, marker: &[u8], data: &mut [u8]) -> io::Result<bool> {
+#[derive(Debug, PartialEq)]
+enum Marker {
+    Present,
+    Absent,
+    NoEnvironment,
+}
+
+fn marked(pid: u32, marker: &[u8], data: &mut [u8]) -> io::Result<Marker> {
     let mut len = data.len();
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as i32];
     // SAFETY: the MIB and output are valid for their supplied lengths.
@@ -112,7 +119,7 @@ impl std::fmt::Display for AmbiguousMarker {
 
 impl std::error::Error for AmbiguousMarker {}
 
-fn parse_marker(bytes: &[u8], marker: &[u8]) -> io::Result<bool> {
+fn parse_marker(bytes: &[u8], marker: &[u8]) -> io::Result<Marker> {
     // KERN_PROCARGS2 returns argc, executable path, NUL padding, argv,
     // then envp. Never accept an argument containing an assignment.
     let (argc, rest) = bytes.split_first_chunk::<4>().ok_or_else(invalid)?;
@@ -135,15 +142,20 @@ fn parse_marker(bytes: &[u8], marker: &[u8]) -> io::Result<bool> {
             return Err(io::Error::other(AmbiguousMarker));
         }
     }
+    // XNU sysctl_procargsx can end the reply exactly at argv for a
+    // restricted executable. A readable but different environment is
+    // distinct from this case, as are syscall errors and ambiguous argv.
+    let mut result = Marker::NoEnvironment;
     for field in fields {
+        result = Marker::Absent;
         if field == [0] {
             break;
         }
         if field.strip_suffix(&[0]).ok_or_else(invalid)? == marker {
-            return Ok(true);
+            return Ok(Marker::Present);
         }
     }
-    Ok(false)
+    Ok(result)
 }
 
 fn raced() -> io::Error {
@@ -216,13 +228,20 @@ impl Task {
     }
 }
 
+#[derive(PartialEq)]
+enum Mode {
+    List,
+    Inspect,
+    Stop,
+}
+
 struct Launch {
     pid: u32,
     start: u64,
     marker: String,
     deadline: Instant,
     writer: Option<pipe::Endpoints>,
-    stop: bool,
+    mode: Mode,
 }
 
 struct Snapshot {
@@ -277,6 +296,17 @@ fn report_programs(programs: Vec<Task>) {
 }
 
 impl Launch {
+    // XNU reserves the SID while any group in the session survives.
+    // A later leaderless session could reuse it after the original ended.
+    // This evidence is only for display, never for reopening or signaling.
+    fn can_list_session(&self, members: &[Task], uid: u32, no_environment: bool) -> bool {
+        self.mode == Mode::List
+            && no_environment
+            && members
+                .iter()
+                .all(|t| t.pid != self.pid && t.uid == uid && t.start >= self.start)
+    }
+
     fn snapshot(&self, data: &mut [u8], known: &HashMap<u32, u64>) -> io::Result<Snapshot> {
         let rows = listed()?.into_iter().filter(|&pid| pid > 1).map(|raw| {
             let pid = raw as u32;
@@ -291,7 +321,7 @@ impl Launch {
         &self,
         known: &HashMap<u32, u64>,
         rows: impl Iterator<Item = (u32, io::Result<libc::proc_bsdinfo>)>,
-        mut marker: impl FnMut(Task) -> io::Result<bool>,
+        mut marker: impl FnMut(Task) -> io::Result<Marker>,
     ) -> io::Result<Snapshot> {
         let mut tasks = HashMap::new();
         let mut seen = HashSet::new();
@@ -357,6 +387,7 @@ impl Launch {
         let mut programs = Vec::new();
         let mut included = HashSet::new();
         let mut authenticated = false;
+        let mut no_environment = true;
         let leader = tasks.contains_key(&self.pid);
         for &task in tasks.values() {
             remaining(self.deadline)?;
@@ -371,7 +402,7 @@ impl Launch {
                 || (original && !leader && !authenticated)
                 // A verified live leader suffices for recovery inspection.
                 || (!original
-                    && (self.stop || !leader)
+                    && (self.mode == Mode::Stop || !leader)
                     && task.uid == uid
                     && !tasks.contains_key(&task.parent));
             let marked = if inspect && !remembered && !holds_pipe {
@@ -389,7 +420,12 @@ impl Launch {
                         task.verify()?;
                         return Err(error);
                     }
-                    Ok(found) => found,
+                    Ok(found) => {
+                        if original {
+                            no_environment &= found == Marker::NoEnvironment;
+                        }
+                        found == Marker::Present
+                    }
                 }
             } else {
                 false
@@ -408,9 +444,6 @@ impl Launch {
                 programs.push(task);
             }
         }
-        if !authenticated && members.iter().any(|t| t.session == self.pid) {
-            return Err(io::Error::other("cannot verify surviving worker session"));
-        }
         let mut index = 0;
         while index < members.len() {
             let parent = members[index];
@@ -423,6 +456,12 @@ impl Launch {
                 }
             }
             index += 1;
+        }
+        if !authenticated
+            && members.iter().any(|t| t.session == self.pid)
+            && !self.can_list_session(&members, uid, no_environment)
+        {
+            return Err(io::Error::other("cannot verify surviving worker session"));
         }
         let mut buffer = vec![0; seen.len() + 128];
         for task in members.iter().rev() {
@@ -496,7 +535,7 @@ fn prepare(
     pid: u32,
     start: u64,
     nonce: &str,
-    stop: bool,
+    mode: Mode,
     inside: bool,
 ) -> io::Result<(Launch, Vec<u8>)> {
     if !(2..=i32::MAX as u32).contains(&pid)
@@ -513,7 +552,7 @@ fn prepare(
         marker: format!("PSYCHE_LAUNCH={nonce}"),
         deadline: Instant::now() + Duration::from_secs(1),
         writer: None,
-        stop,
+        mode,
     };
     // SAFETY: sysconf takes only a scalar query selector.
     let max = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
@@ -525,7 +564,7 @@ fn prepare(
 
 pub(super) fn survivors(pid: u32, start: u64, nonce: &str) -> io::Result<Vec<(u32, String)>> {
     use std::os::unix::ffi::OsStrExt;
-    let (launch, mut data) = prepare(pid, start, nonce, false, false)?;
+    let (launch, mut data) = prepare(pid, start, nonce, Mode::List, false)?;
     let mut scan = || {
         launch
             .snapshot(&mut data, &HashMap::new())
@@ -567,7 +606,8 @@ fn walk(
     mut reader: Option<io::PipeReader>,
 ) -> io::Result<bool> {
     let inside = reader.is_some();
-    let (mut launch, mut data) = prepare(pid, start, nonce, stop, inside)?;
+    let mode = if stop { Mode::Stop } else { Mode::Inspect };
+    let (mut launch, mut data) = prepare(pid, start, nonce, mode, inside)?;
     let mut known = HashMap::new();
     let mut empty = false;
     let mut ended = false;
@@ -611,7 +651,7 @@ fn walk(
             }
             empty = true;
         } else {
-            if !launch.stop || Instant::now() + Duration::from_millis(50) >= launch.deadline {
+            if !stop || Instant::now() + Duration::from_millis(50) >= launch.deadline {
                 if inside {
                     return Err(io::ErrorKind::TimedOut.into());
                 }
@@ -639,7 +679,7 @@ mod tests {
             marker: String::from("PSYCHE_LAUNCH=test"),
             deadline: Instant::now() + Duration::from_secs(1),
             writer: None,
-            stop: true,
+            mode: Mode::Stop,
         }
     }
 
@@ -649,10 +689,14 @@ mod tests {
         let rows = || std::iter::once((pid, Err(io::Error::from_raw_os_error(libc::EPERM))));
         let launch = launch();
         let known = HashMap::from([(pid, started(pid).unwrap())]);
-        assert!(launch.collect(&known, rows(), |_| Ok(false)).is_err());
         assert!(
             launch
-                .collect(&HashMap::new(), rows(), |_| Ok(false))
+                .collect(&known, rows(), |_| Ok(Marker::Absent))
+                .is_err()
+        );
+        assert!(
+            launch
+                .collect(&HashMap::new(), rows(), |_| Ok(Marker::Absent))
                 .unwrap()
                 .members
                 .is_empty()
@@ -664,7 +708,7 @@ mod tests {
         let rows = std::iter::once((std::process::id(), Err(raced())));
         assert!(
             launch()
-                .collect(&HashMap::new(), rows, |_| Ok(false))
+                .collect(&HashMap::new(), rows, |_| Ok(Marker::Absent))
                 .unwrap()
                 .members
                 .is_empty()
@@ -679,7 +723,7 @@ mod tests {
         let rows = std::iter::once((pid, Ok(row)));
         assert!(
             launch()
-                .collect(&HashMap::new(), rows, |_| Ok(false))
+                .collect(&HashMap::new(), rows, |_| Ok(Marker::Absent))
                 .unwrap()
                 .members
                 .is_empty()

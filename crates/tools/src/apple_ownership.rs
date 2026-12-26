@@ -3,6 +3,56 @@ use std::io::Read;
 use std::process::{Command, Stdio};
 
 #[test]
+fn leaderless_listing_requires_consistent_identity_and_no_visible_environment() {
+    let task = Task {
+        pid: 43,
+        start: 101,
+        parent: 1,
+        session: 42,
+        uid: 501,
+    };
+    let mut launch = Launch {
+        pid: task.session,
+        start: task.start,
+        marker: "PSYCHE_LAUNCH=test".into(),
+        deadline: Instant::now() + Duration::from_secs(1),
+        writer: None,
+        mode: Mode::List,
+    };
+    assert!(launch.can_list_session(&[task], task.uid, true));
+    assert!(!launch.can_list_session(&[task], task.uid.wrapping_add(1), true));
+    assert!(!launch.can_list_session(
+        &[
+            task,
+            Task {
+                pid: 44,
+                uid: 502,
+                ..task
+            }
+        ],
+        task.uid,
+        true
+    ));
+    assert!(!launch.can_list_session(&[task], task.uid, false));
+    launch.start += 1;
+    assert!(!launch.can_list_session(&[task], task.uid, true));
+    launch.start = task.start;
+    for mode in [Mode::Inspect, Mode::Stop] {
+        launch.mode = mode;
+        assert!(!launch.can_list_session(&[task], task.uid, true));
+    }
+}
+
+#[test]
+fn missing_environment_is_distinct_from_a_visible_mismatch() {
+    let bytes = [1i32.to_ne_bytes().as_slice(), b"bin\0bin\0"].concat();
+    let marker = b"PSYCHE_LAUNCH=x";
+    assert_eq!(parse_marker(&bytes, marker).unwrap(), Marker::NoEnvironment);
+    let visible = [bytes.as_slice(), b"PSYCHE_LAUNCH=y\0"].concat();
+    assert_eq!(parse_marker(&visible, marker).unwrap(), Marker::Absent);
+}
+
+#[test]
 fn program_name_cannot_inject_worker_notes() {
     let bytes = "app\r\n\t\u{1b}\u{85}\u{2028}\u{2029}name\0ignored"
         .bytes()
@@ -29,7 +79,10 @@ fn assignment_argument_is_never_proof_of_ownership() {
         b"bin\0bin\0PSYCHE_LAUNCH=x\0PATH=bin\0",
     ]
     .concat();
-    assert!(!parse_marker(&bytes, b"PSYCHE_LAUNCH=x").unwrap());
+    assert_ne!(
+        parse_marker(&bytes, b"PSYCHE_LAUNCH=x").unwrap(),
+        Marker::Present
+    );
 }
 
 #[test]
@@ -40,7 +93,7 @@ fn marker_alone_does_not_authorize_a_detached_process() {
         marker: "PSYCHE_LAUNCH=x".into(),
         deadline: Instant::now() + Duration::from_secs(1),
         writer: None,
-        stop: true,
+        mode: Mode::Stop,
     };
     let mut child = Command::new("/bin/cat")
         .stdin(Stdio::piped())
@@ -48,7 +101,7 @@ fn marker_alone_does_not_authorize_a_detached_process() {
         .unwrap();
     let pid = child.id();
     let result = launch.collect(&HashMap::new(), std::iter::once((pid, info(pid))), |_| {
-        Ok(true)
+        Ok(Marker::Present)
     });
     let ambiguous = launch.collect(&HashMap::new(), std::iter::once((pid, info(pid))), |_| {
         Err(io::Error::other(AmbiguousMarker))
@@ -88,7 +141,7 @@ fn stop_does_not_remove_a_supervisor_with_an_open_pipe() {
         marker: "PSYCHE_LAUNCH=test".into(),
         deadline: Instant::now() + Duration::from_secs(1),
         writer: None,
-        stop: true,
+        mode: Mode::Stop,
     };
     let mut ended = false;
     launch.stop(&[task], &mut ended).unwrap();

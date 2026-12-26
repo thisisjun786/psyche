@@ -5,6 +5,8 @@ mod crashes;
 mod disk;
 #[path = "live_scenes/model.rs"]
 mod model;
+#[path = "live_scenes/overflow.rs"]
+mod overflow;
 #[path = "live_scenes/shell.rs"]
 mod shell;
 
@@ -30,6 +32,7 @@ const CHILD: &str = "inspect the eastern bridge";
 const RESULT: &str = "eastern bridge is clear";
 const STALE: &str = "discard this partial summary";
 const FRESH: &str = "replacement handoff";
+const ACCEPTED: &str = "accepted route handoff";
 const ACK: &str = "redirect accepted";
 const DONE: &str = "survey complete";
 const FORMATS: [Format; 2] = [Format::Messages, Format::Responses];
@@ -127,6 +130,14 @@ async fn run(dir: &Path, scene: Scene, format: Format, kill: Option<usize>) {
     let redirected = history
         .iter()
         .any(|i| matches!(&i.event,Entry::Words(m) if m.text == URGENT));
+    if scene == Scene::Overflow
+        && redirected
+        && !history
+            .iter()
+            .any(|i| matches!(i.event, Entry::Shortened(_)))
+    {
+        overflow::record(dir, "reopen");
+    }
     let ended = history
         .iter()
         .any(|i| matches!(i.event, Entry::Ended { .. }));
@@ -175,10 +186,19 @@ async fn run(dir: &Path, scene: Scene, format: Format, kill: Option<usize>) {
                     // The command following say runs only after its effects have drained.
                     live.take_back(MessageId(u64::MAX)).await.unwrap();
                 }
-                if !scene.child() {
+                if scene.child() {
+                    assert!(!script.held.lock().unwrap().as_ref().unwrap().is_cancelled());
+                    if scene == Scene::Shell && !resume {
+                        assert!(dir.join("shell-stopped").exists());
+                    }
+                } else {
                     let cancelled = script.held.lock().unwrap().as_ref().unwrap().is_cancelled();
+                    if scene == Scene::Overflow {
+                        assert!(!cancelled, "immediate words cut an active recovery");
+                        assert!(fs::read_to_string(dir.join("overflow")).unwrap().ends_with("words\n"));
+                    }
                     script.release.notify_one();
-                    if !cancelled {
+                    if scene != Scene::Overflow && !cancelled {
                         fs::write(dir.join("not-cancelled"), []).unwrap();
                     }
                 }
@@ -243,6 +263,10 @@ async fn run(dir: &Path, scene: Scene, format: Format, kill: Option<usize>) {
         1
     );
     assert!(dir.join("replacement").exists());
+    if scene == Scene::Overflow {
+        overflow::verify(dir, &items);
+        return;
+    }
     check_cancellation();
     if scene.child() {
         let starts: Vec<_> = items

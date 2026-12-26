@@ -38,6 +38,9 @@ async fn sweep(scene: Scene, format: Format, name: &str) {
                 String::from_utf8_lossy(&output.stderr)
             );
             assert!(!labels.is_empty());
+            if scene == Scene::Overflow {
+                assert_eq!(labels.len(), 14, "overflow durability boundaries changed");
+            }
             eprintln!(
                 "{name}: {} boundaries, {} failed reopens, control passed={}",
                 prefix.len(),

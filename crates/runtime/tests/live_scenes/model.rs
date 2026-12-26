@@ -4,6 +4,7 @@ use super::*;
 struct Stream {
     pieces: std::vec::IntoIter<Piece>,
     hold: Option<Arc<ScriptGate>>,
+    recovery: Option<(PathBuf, Cancel)>,
 }
 impl Answering for Stream {
     fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
@@ -14,6 +15,14 @@ impl Answering for Stream {
             {
                 gate.entered.notify_one();
                 gate.release.notified().await;
+                if gate.must_continue {
+                    assert!(!gate.held.lock().unwrap().as_ref().unwrap().is_cancelled());
+                }
+            }
+            if matches!(piece, Piece::End(_))
+                && let Some((dir, token)) = self.recovery.take()
+            {
+                overflow::record(&dir, overflow::terminal(&token));
             }
             Some(Ok(piece))
         })
@@ -22,13 +31,14 @@ impl Answering for Stream {
 
 #[derive(Default)]
 pub(super) struct ScriptGate {
+    must_continue: bool,
     pub entered: Notify,
     pub release: Notify,
     pub held: Mutex<Option<Cancel>>,
 }
 pub(super) struct Script {
     dir: PathBuf,
-    scene: Scene,
+    pub(super) scene: Scene,
     format: Format,
     redirected: bool,
     gate: Arc<ScriptGate>,
@@ -48,7 +58,10 @@ impl Script {
             scene,
             format,
             redirected,
-            gate: Arc::default(),
+            gate: Arc::new(ScriptGate {
+                must_continue: scene.child(),
+                ..Default::default()
+            }),
             candidate: Mutex::default(),
         }
     }
@@ -65,100 +78,124 @@ impl Script {
     fn reply(&self, wire: &Wire, cancel: &Cancel) -> Result<Stream, ModelError> {
         let text = std::str::from_utf8(&wire.plain).unwrap();
         let mut hold = None;
+        let mut recovery = None;
         let done = |s: &str| vec![Piece::Text(s.into()), Piece::End(Stop::Done)];
-        let pieces = if text.contains(CHILD)
-            && !text.contains("choose route")
-            && !text.contains(URGENT)
-        {
-            // The parent also sees CHILD in the call arguments, alongside the original goal.
-            assert!(self.dir.join("start-synced").exists());
-            if !self.dir.join("ack").exists() {
-                hold = Some(self.gate.clone());
-            }
-            done(RESULT)
-        } else {
-            let front = self.dir.join("front");
-            if front.exists() {
-                let accepted = fs::read(front).unwrap();
-                assert!(
-                    wire.ends.contains(&accepted.len()) && wire.plain.starts_with(&accepted),
-                    "last accepted parent front changed before a recorded cut"
-                );
-            }
-            if text.contains(STALE) {
-                fs::write(self.dir.join("stale-used"), []).unwrap();
-            }
-            let calls = check_pairs(wire, self.format);
-            let summary = text.contains("Write only a concise handoff")
-                || text.contains("Summarize the accepted history");
-            if summary {
-                if !self.redirected && !text.contains(URGENT) && self.held.lock().unwrap().is_none()
-                {
-                    *self.held.lock().unwrap() = Some(cancel.clone());
+        let pieces =
+            if text.contains(CHILD) && !text.contains("choose route") && !text.contains(URGENT) {
+                // The parent also sees CHILD in the call arguments, alongside the original goal.
+                assert!(self.dir.join("start-synced").exists());
+                // A reopened process gets a new Script. A redirect in this
+                // process must leave the original child stream alive.
+                assert!(self.held.lock().unwrap().replace(cancel.clone()).is_none());
+                if !self.dir.join("ack").exists() {
                     hold = Some(self.gate.clone());
-                    done(STALE)
-                } else {
-                    if !self.scene.overflow() {
-                        assert_eq!(text.matches(URGENT).count(), 1);
-                    }
-                    done(FRESH)
                 }
-            } else if text.contains(URGENT) {
-                assert_eq!(text.matches(URGENT).count(), 1);
-                fs::write(self.dir.join("replacement"), &wire.bytes).unwrap();
-                if self.scene.child() {
-                    if self.scene == Scene::Shell {
-                        assert_eq!(calls, ["survey_one", "shell_one"]);
-                    } else {
-                        assert_eq!(calls, ["survey_one"]);
-                    }
-                    if text.contains(RESULT) {
-                        assert_eq!(text.matches(RESULT).count(), 1);
-                        fs::write(self.dir.join("delivered"), &wire.bytes).unwrap();
-                        done(DONE)
-                    } else {
-                        assert!(text.contains(PENDING_RESULT));
-                        assert!(!text.contains(ACK), "child outcome was not delivered");
-                        done(ACK)
-                    }
-                } else {
-                    assert!(
-                        text.contains(FRESH) || text.contains(STALE),
-                        "missing handoff"
-                    );
-                    done(DONE)
-                }
-            } else if self.scene.child() {
-                assert!(!text.contains("survey_one"), "missing immediate words");
-                let mut batch = vec![self.call(
-                    "survey_one",
-                    "delegate",
-                    r#"{"name":"east","task":"inspect the eastern bridge","tools":[]}"#,
-                )];
-                if self.scene == Scene::Shell {
-                    batch.push(self.call("shell_one", "shell", r#"{"command":"read line"}"#));
-                }
-                batch.push(Piece::End(Stop::Calls));
-                batch
-            } else if text.contains("probe_one") {
-                assert!(self.scene.overflow(), "expected automatic shortening");
-                return Err(ModelError::TooLong);
+                done(RESULT)
             } else {
-                vec![
-                    Piece::Usage(Usage {
-                        input: Some(2300),
-                        output: Some(700),
-                        ..Default::default()
-                    }),
-                    Piece::Block(Block::Text("work ".repeat(530))),
-                    self.call("probe_one", "unavailable", "{}"),
-                    Piece::End(Stop::Calls),
-                ]
-            }
-        };
+                let front = self.dir.join("front");
+                if front.exists() {
+                    let accepted = fs::read(front).unwrap();
+                    assert!(
+                        wire.ends.contains(&accepted.len()) && wire.plain.starts_with(&accepted),
+                        "last accepted parent front changed before a recorded cut"
+                    );
+                }
+                if text.contains(STALE) {
+                    fs::write(self.dir.join("stale-used"), []).unwrap();
+                }
+                let calls = check_pairs(wire, self.format);
+                let summary = text.contains("Write only a concise handoff")
+                    || text.contains("Summarize the accepted history");
+                if self.scene == Scene::Overflow && self.dir.join("overflow").exists() {
+                    overflow::sent(&self.dir, wire, summary);
+                    if summary {
+                        recovery = Some((self.dir.clone(), cancel.clone()));
+                    }
+                }
+                if summary {
+                    if self.scene == Scene::Overflow {
+                        assert!(self.held.lock().unwrap().replace(cancel.clone()).is_none());
+                        if !self.redirected {
+                            hold = Some(self.gate.clone());
+                        }
+                        done(ACCEPTED)
+                    } else if !self.redirected
+                        && !text.contains(URGENT)
+                        && self.held.lock().unwrap().is_none()
+                    {
+                        *self.held.lock().unwrap() = Some(cancel.clone());
+                        hold = Some(self.gate.clone());
+                        done(STALE)
+                    } else {
+                        if !self.scene.overflow() {
+                            assert_eq!(text.matches(URGENT).count(), 1);
+                        }
+                        done(FRESH)
+                    }
+                } else if text.contains(URGENT) {
+                    assert_eq!(text.matches(URGENT).count(), 1);
+                    fs::write(self.dir.join("replacement"), &wire.bytes).unwrap();
+                    if self.scene.child() {
+                        if self.scene == Scene::Shell {
+                            assert_eq!(calls, ["survey_one", "shell_one"]);
+                        } else {
+                            assert_eq!(calls, ["survey_one"]);
+                        }
+                        if text.contains(RESULT) {
+                            assert_eq!(text.matches(RESULT).count(), 1);
+                            fs::write(self.dir.join("delivered"), &wire.bytes).unwrap();
+                            done(DONE)
+                        } else {
+                            assert!(text.contains(PENDING_RESULT));
+                            assert!(!text.contains(ACK), "child outcome was not delivered");
+                            done(ACK)
+                        }
+                    } else {
+                        assert!(
+                            if self.scene == Scene::Overflow {
+                                text.contains(ACCEPTED)
+                            } else {
+                                text.contains(FRESH) || text.contains(STALE)
+                            },
+                            "missing handoff"
+                        );
+                        done(DONE)
+                    }
+                } else if self.scene.child() {
+                    assert!(!text.contains("survey_one"), "missing immediate words");
+                    let mut batch = vec![self.call(
+                        "survey_one",
+                        "delegate",
+                        r#"{"name":"east","task":"inspect the eastern bridge","tools":[]}"#,
+                    )];
+                    if self.scene == Scene::Shell {
+                        batch.push(self.call("shell_one", "shell", r#"{"command":"read line"}"#));
+                    }
+                    batch.push(Piece::End(Stop::Calls));
+                    batch
+                } else if text.contains("probe_one") {
+                    assert!(self.scene.overflow(), "expected automatic shortening");
+                    if self.scene == Scene::Overflow {
+                        overflow::record(&self.dir, "refused");
+                    }
+                    return Err(ModelError::TooLong);
+                } else {
+                    vec![
+                        Piece::Usage(Usage {
+                            input: Some(2300),
+                            output: Some(700),
+                            ..Default::default()
+                        }),
+                        Piece::Block(Block::Text("work ".repeat(530))),
+                        self.call("probe_one", "unavailable", "{}"),
+                        Piece::End(Stop::Calls),
+                    ]
+                }
+            };
         Ok(Stream {
             pieces: pieces.into_iter(),
             hold,
+            recovery,
         })
     }
 }

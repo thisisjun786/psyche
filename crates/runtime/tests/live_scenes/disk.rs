@@ -69,8 +69,24 @@ impl Store for Disk {
                     continue;
                 }
                 match label {
+                    "words" if line.0.contains(URGENT) && f.script.scene == Scene::Overflow => {
+                        // Exit 8 occurs here, before say returns to the caller.
+                        assert!(
+                            !f.script
+                                .held
+                                .lock()
+                                .unwrap()
+                                .as_ref()
+                                .unwrap()
+                                .is_cancelled()
+                        );
+                        overflow::record(&f.dir, "words");
+                    }
                     "child_started" => fs::write(f.dir.join("start-synced"), []).unwrap(),
                     "shortened" => {
+                        if f.script.scene == Scene::Overflow {
+                            overflow::record(&f.dir, "cut");
+                        }
                         let path = f.dir.join("front");
                         if path.exists() {
                             fs::remove_file(path).unwrap();

@@ -13,8 +13,12 @@ license = "MIT"
 [dev-dependencies]
 psyche-behavior = { path = "../../crates/behavior" }
 psyche-cognition = { path = "../../crates/cognition" }
+psyche-model = { path = "../../crates/model" }
 psyche-outlets = { path = "../../crates/outlets" }
+psyche-permission = { path = "../../crates/permission" }
+psyche-record = { path = "../../crates/record" }
 psyche-runtime = { path = "../../crates/runtime" }
+psyche-types = { path = "../../crates/types" }
 psyche-world = { path = "../../crates/world" }
 serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"

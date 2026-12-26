@@ -706,6 +706,89 @@ async fn nested_forks_keep_each_segments_origin_and_share_withdrawals() {
     }
 }
 
+async fn past_lines(db: &Sessions, name: &str) -> Vec<psyche_outlets::past::Line> {
+    let owner = &key().owner;
+    for (source, _) in db.ended(owner).await.unwrap() {
+        let stretch = db.stretch(owner, &source).await.unwrap().unwrap();
+        if stretch.session == name {
+            return stretch.lines;
+        }
+    }
+    panic!("missing stretch for {name}");
+}
+
+#[tokio::test]
+async fn unreadable_root_cannot_restore_withdrawn_words_through_nested_forks() {
+    let folder = Folder::new("lost-root");
+    let db = Sessions::at(&folder.0);
+    let mut root = start(&db).await;
+    let path = folder.journal();
+    let source = past_lines(&db, &key().name).await[0].source.clone();
+    let branch = db.fork(&key(), 8, "branch").await.unwrap();
+    let mut child = resume(&db, &branch).await;
+    let cut = say(&mut child, 2, "branch words").await;
+    let leaf = db.fork(&branch, cut, "leaf").await.unwrap();
+    let mut writer = resume(&db, &leaf).await;
+    say(&mut writer, 3, "leaf words").await;
+    finish(&mut writer).await;
+    finish(&mut child).await;
+    root.record(Entry::Withdrawn { source }).await.unwrap();
+    drop(root);
+    let before = past_lines(&db, "leaf").await;
+    assert_eq!(said(&before), ["checking", "branch words", "leaf words"]);
+    fs::write(&path, b"damaged\n").unwrap();
+    assert_eq!(past_lines(&db, "branch").await, before[4..5]);
+    assert_eq!(past_lines(&db, "leaf").await, before[4..]);
+}
+
+#[tokio::test]
+async fn unreadable_middle_preserves_root_and_leaf_evidence() {
+    let folder = Folder::new("lost-middle");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let root = folder.journal();
+    let branch = db.fork(&key(), 8, "branch").await.unwrap();
+    let path = fs::read_dir(root.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|p| p != &root && p.extension().unwrap() == "jsonl")
+        .unwrap();
+    let mut child = resume(&db, &branch).await;
+    let cut = say(&mut child, 2, "branch words").await;
+    let leaf = db.fork(&branch, cut, "leaf").await.unwrap();
+    let mut writer = resume(&db, &leaf).await;
+    say(&mut writer, 3, "leaf words").await;
+    finish(&mut writer).await;
+    drop(child);
+    let mut expected = past_lines(&db, "leaf").await;
+    assert_eq!(
+        said(&expected),
+        ["original", "checking", "branch words", "leaf words"]
+    );
+    expected.remove(5);
+    fs::write(path, b"damaged\n").unwrap();
+    assert_eq!(past_lines(&db, "leaf").await, expected);
+}
+
+#[tokio::test]
+async fn unreadable_missing_origin_invalidates_old_stretch_and_keeps_new_words() {
+    let folder = Folder::new("missing-origin");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let path = folder.journal();
+    let branch = db.fork(&key(), 8, "branch").await.unwrap();
+    let mut writer = resume(&db, &branch).await;
+    say(&mut writer, 2, "branch words").await;
+    finish(&mut writer).await;
+    let owner = &key().owner;
+    let old = db.ended(owner).await.unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(said(&past_lines(&db, "branch").await), ["branch words"]);
+    for (source, _) in old {
+        assert!(db.stretch(owner, &source).await.unwrap().is_none());
+    }
+}
+
 #[tokio::test]
 async fn completed_prefix_is_offered_once_through_two_forks() {
     let folder = Folder::new("ended-prefix");

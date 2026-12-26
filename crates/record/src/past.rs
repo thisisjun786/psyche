@@ -50,6 +50,7 @@ fn stretches(
     key: &SessionKey,
     journal: crate::Validated,
     fallen: &HashSet<SourceRef>,
+    readable_through: &HashMap<String, u64>,
 ) -> Result<Vec<(Stretch, At)>, Unsure> {
     let mut runs = HashMap::new();
     let mut calls = HashMap::new();
@@ -61,6 +62,7 @@ fn stretches(
         .map(|(end, name)| {
             (
                 end,
+                readable_through.get(&name).copied().unwrap_or(0),
                 crate::identity(&SessionKey {
                     owner: key.owner.clone(),
                     name,
@@ -70,10 +72,11 @@ fn stretches(
         })
         .peekable();
     for item in journal.items {
-        while origins.peek().is_some_and(|(end, _)| *end < item.seq) {
+        while origins.peek().is_some_and(|(end, ..)| *end < item.seq) {
             origins.next();
         }
-        let origin = origins.peek().map(|(_, id)| id);
+        let unavailable = origins.peek().is_some_and(|(_, last, _)| *last < item.seq);
+        let origin = origins.peek().map(|(_, _, id)| id);
         let run = item.run;
         let stretch = runs.entry(run).or_insert_with(|| Stretch {
             source: SourceRef {
@@ -92,10 +95,11 @@ fn stretches(
                 What::Noted { from, .. } => from.as_slice(),
                 _ => &[],
             };
-            if dependencies
-                .iter()
-                .chain([&source])
-                .any(|s| fallen.contains(s))
+            if unavailable
+                || dependencies
+                    .iter()
+                    .chain([&source])
+                    .any(|s| fallen.contains(s))
             {
                 // Different journals have unrelated counters. Count each lost line once.
                 stretch.source.revision += 1;
@@ -187,14 +191,19 @@ impl Sessions {
         let error = |e| Unsure(format!("cannot read session: {e:?}"));
         let mut journals = Vec::new();
         let mut fallen = HashSet::new();
+        // Only trust copies covered by the same snapshots that supplied withdrawals.
+        let mut readable_through = HashMap::new();
         for key in self.keys(owner).map_err(error)? {
             if let Ok(journal) = self.journal(&key) {
+                if let Some(last) = journal.items.last() {
+                    readable_through.insert(key.name.clone(), last.seq);
+                }
                 fallen.extend(withdrawals(&journal.items));
                 journals.push((key, journal));
             }
         }
         for (key, journal) in journals {
-            if let Ok(runs) = stretches(&key, journal, &fallen) {
+            if let Ok(runs) = stretches(&key, journal, &fallen, &readable_through) {
                 history.extend(runs);
             }
         }

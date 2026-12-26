@@ -43,7 +43,10 @@ without changing the source of surviving words. Ask again for `ended` when
 
 `Past` and `history` collect withdrawals from the owner's readable journals.
 `Past` skips damaged files individually. Check `list` for those files.
-A withdrawal stored only in an unreadable file is unavailable until recovery.
+`Past` offers a copied line only while it can read the original session
+through that line. In a nested fork, each segment has its own origin.
+If an origin is missing or damaged, words added after that fork and
+segments from other readable origins remain available.
 
 Each physical line is a v1 JSON object with `v`, `session`, the first
 logical sequence number `seq` (starting at 1), and `lines`, an array of

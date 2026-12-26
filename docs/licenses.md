@@ -81,6 +81,7 @@ Origin or licence not fully confirmed:
 | Path | What it is |
 | --- | --- |
 | `crates/runtime/examples/one_turn.rs` | Original standalone runtime example. The MIT licence in the file applies to this example alone. |
+| `crates/record/src/text/escapes.rs`, `crates/record/src/text/inspect.rs`, `crates/record/src/text/responses.rs`, `crates/record/tests/support/free_text.rs` | Original journal masking code and free-text tests. These four files carry the MIT licence. |
 | `LICENSE` | The Sustainable Use License 1.0 text with the licensor named, below a note on the files it does not cover. |
 | `LICENSES/LINA-Module-1.1.txt`, `LICENSES/module-files.txt` | The LINA Module License 1.1 and the list of what it covers. |
 | `apps/LICENSE` | The same text, kept with the app. |

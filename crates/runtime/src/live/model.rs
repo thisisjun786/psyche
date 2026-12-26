@@ -169,26 +169,7 @@ impl Driver {
         let event = if end == Some(Stop::CutOff) {
             Input::CutOff { attempt, kinds }
         } else if let Some(error) = report.error {
-            let error = match error {
-                ModelError::Later { after_ms } => {
-                    self.delay = crate::retry_ms(self.run.fails, after_ms);
-                    Failure::Later
-                }
-                ModelError::TooLong => {
-                    if self.run.compacted {
-                        self.failure(
-                            "The shortened request still exceeds the model context.".into(),
-                        );
-                    }
-                    Failure::TooLong
-                }
-                ModelError::Fatal(reason) | ModelError::Refused(reason) => {
-                    self.failure(self.session.stored_text(&reason));
-                    Failure::Fatal
-                }
-                ModelError::Cancelled => Failure::Fatal,
-            };
-            Input::Failed { attempt, error }
+            self.model_failure(error)
         } else if end == Some(Stop::Calls) {
             Input::Called { attempt, kinds }
         } else {
@@ -201,5 +182,29 @@ impl Driver {
                 .transient(self.session.run(), EventKind::Text(text));
         }
         Ok(())
+    }
+
+    pub(super) fn model_failure(&mut self, error: ModelError) -> Input {
+        let error = match error {
+            ModelError::Later { after_ms } => {
+                self.delay = crate::retry_ms(self.run.fails, after_ms);
+                Failure::Later
+            }
+            ModelError::TooLong => {
+                if self.run.compacted {
+                    self.failure("The shortened request still exceeds the model context.".into());
+                }
+                Failure::TooLong
+            }
+            ModelError::Fatal(reason) | ModelError::Refused(reason) => {
+                self.failure(self.session.stored_text(&reason));
+                Failure::Fatal
+            }
+            ModelError::Cancelled => Failure::Fatal,
+        };
+        Input::Failed {
+            attempt: self.run.attempt,
+            error,
+        }
     }
 }

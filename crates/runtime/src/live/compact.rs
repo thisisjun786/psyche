@@ -282,24 +282,44 @@ impl Driver {
             });
             return Ok(());
         }
+        if !overflow
+            && let Some(error) = report.error.take_if(|e| !matches!(e, ModelError::TooLong))
+        {
+            let failed = self.model_failure(error);
+            // Ask the reducer whether this optional send has another retry.
+            // Exhaustion must leave the ordinary request in Thinking.
+            if !matches!(
+                failed,
+                Input::Failed {
+                    error: Failure::Later,
+                    ..
+                }
+            ) || self
+                .run
+                .clone()
+                .on(failed.clone())
+                .iter()
+                .any(|d| matches!(d, Do::WakeLater { .. }))
+            {
+                let entries = report
+                    .receipt
+                    .into_iter()
+                    .map(|r| Entry::Used(Box::new(r)))
+                    .collect();
+                return self.transition(failed, entries).await;
+            }
+            return self.send_unshortened(report).await;
+        }
         let text = match report.error.take() {
             Some(ModelError::TooLong) => None,
             None if report.answer.end == Some(Stop::Done) && !report.text.trim().is_empty() => {
                 Some(self.session.stored_text(&report.text))
             }
-            _ => {
+            _ if overflow => {
                 self.receipt(&mut report).await?;
-                if overflow {
-                    return self.no_room(attempt).await;
-                }
-                self.failure("The model did not return a complete text summary.".into());
-                return self
-                    .input(Input::Failed {
-                        attempt,
-                        error: Failure::Fatal,
-                    })
-                    .await;
+                return self.no_room(attempt).await;
             }
+            _ => return self.send_unshortened(report).await,
         };
         let local = text.is_none();
         let mut shortened = match summary {
@@ -356,6 +376,14 @@ impl Driver {
         } else {
             self.queue.push_back(Do::CallModel { attempt });
         }
+        Ok(())
+    }
+
+    async fn send_unshortened(&mut self, mut report: Report) -> Result<(), Error> {
+        self.receipt(&mut report).await?;
+        // Bypass planning once. An actual length refusal can still trigger Compact.
+        let (format, request, reset) = self.request().await?;
+        self.launch_model(format, request, reset, &self.session.items()?);
         Ok(())
     }
 }

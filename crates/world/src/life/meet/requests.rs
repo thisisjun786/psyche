@@ -61,6 +61,13 @@ pub(super) fn runs(
     common["ending"] = json!(ending(setting, r));
     let private = |id: &AgentId| {
         let other = &e.agents[usize::from(id == &e.agents[0])];
+        // Only the holder of an unsettled matter knows it is why they meet.
+        let reason = (e.why != Meaning::Unsettled
+            || life
+                .matters
+                .values()
+                .any(|m| m.settled.is_none() && m.of == *id && m.toward == *other))
+        .then_some(e.why);
         let plans: Vec<_> = life.plans.iter()
             .filter(|(_,p)| p.agents.contains(id) && matches!(p.state,PlanState::Open|PlanState::Held))
             .map(|(key,p)| {
@@ -71,7 +78,7 @@ pub(super) fn runs(
             .filter(|(a, _)| a == id)
             .map(|(_, text)| text)
             .collect();
-        json!({"you":id,"other":other,"scene":common,"reason":e.why,
+        json!({"you":id,"other":other,"scene":common,"reason":reason,
             "brief":known::brief(setting,life,id),"toward":bond::toward(setting,life,id,other),
             "plans":plans,"remembered":notes})
     };

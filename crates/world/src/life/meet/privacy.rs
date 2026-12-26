@@ -317,3 +317,32 @@ fn every_schema_object_is_closed_and_requires_all_fields() {
     speak(&s, &mut l, say("Hi."));
     verify(&l);
 }
+
+#[test]
+fn an_unsettled_matter_is_a_reason_only_for_the_one_who_holds_it() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let e = encounter(Meaning::Unsettled);
+    let o = open(&s, &Life::default(), AT, &e, &[]);
+    let mut l = fold(
+        &s,
+        &[
+            ("tick".into(), AT, tick(vec![e])),
+            ("open".into(), AT, Body::Open(o)),
+        ],
+    );
+    let mut reasons = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let step = due(&s, &l).unwrap();
+        let Due::Turn { agent, .. } = &step else {
+            panic!()
+        };
+        let runs = ask(&s, &l, &step, &[]).unwrap();
+        let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+        reasons.insert(agent.clone(), input["reason"].clone());
+        speak(&s, &mut l, say("Hello."));
+    }
+    // Reed holds the matter. Kite has not been told that anything is wrong.
+    assert_eq!(reasons["reed"], "unsettled");
+    assert_ne!(reasons["kite"], "unsettled");
+}

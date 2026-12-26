@@ -75,14 +75,15 @@ impl Driver {
                     approved.then(|| Answer::new(self.session.key(), self.session.run(), &call));
                 let objection = self.outlets().before(&call).await?;
                 let items = self.session.items()?;
-                let available = self.workers.is_some()
-                    && items.first().is_some_and(|i| {
-                        let Entry::Opened(o) = &i.event else {
-                            return false;
-                        };
-                        o.tools.iter().any(|t| t.name == call.tool)
-                            && o.grant.tools.contains(&call.tool)
-                    });
+                let opening = delegation::settings(&items)?;
+                let child = self.child_grant(&call, opening);
+                let available = opening.tools.iter().any(|t| t.name == call.tool)
+                    && opening.grant.tools.contains(&call.tool)
+                    && if a.kind == Kind::Child {
+                        child.is_some()
+                    } else {
+                        self.workers.is_some()
+                    };
                 let old_outward = a.kind == Kind::Outward
                     && self
                         .session
@@ -91,10 +92,7 @@ impl Driver {
                 let risk = a.kind == Kind::Outward
                     && !self.run.accepted_risk(a)
                     && risk::uncertain(&items, &call);
-                let decision = if !available
-                    || a.kind == Kind::Child
-                    || matches!(objection, Narrow::Deny(_))
-                {
+                let decision = if !available || matches!(objection, Narrow::Deny(_)) {
                     Judgment::Denied
                 } else {
                     self.app.parts.gate.decide(
@@ -124,6 +122,9 @@ impl Driver {
                         Input::Ask { id, rev }
                     }
                     Judgment::Allowed(grant) => {
+                        if let Some(child) = child {
+                            return self.authorize_child(grant, child).await;
+                        }
                         self.allowed.insert(id, grant);
                         Input::Allowed { id, rev }
                     }
@@ -171,7 +172,17 @@ impl Driver {
                         })
                         .await?;
                 }
+                if self.app.child {
+                    self.refuse_question(a).await?;
+                }
                 self.settled().await?;
+            }
+            Do::Spawn(a) if self.call(a)?.1.tool == delegation::NAME => {
+                if let Some(job) = self.child_job(a)? {
+                    self.children.launch(self.app.clone(), job);
+                } else {
+                    self.input(Input::ChildDone { id: a.id }).await?;
+                }
             }
             Do::Spawn(a) => {
                 // On revival the reducer reissues Spawn for every handed

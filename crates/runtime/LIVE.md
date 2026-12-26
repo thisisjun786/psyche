@@ -17,11 +17,26 @@ including after reopening. Only a session with no receipt starts at `first`.
 Set `parts.hands` to the tool adapter, and supply a trusted `parts.classify`
 function. The default treats tools as outward actions. Include each available
 tool in both the opening's definitions and its grant. A plug can narrow
-permission. The gate decides again after a person answers. Child execution
-requires a separate adapter and is unavailable in this assembly.
-When finishing a recovered run, the writer keeps child results already
-recorded by the parent. It marks each remaining started child `Unknown`
-in the same batch as `Ended`, including when the crash budget runs out.
+permission. The gate decides again after a person answers.
+
+To enable delegation, include `psyche_runtime::delegate_tool()` in the
+parent's catalog and `delegate` in its grant. The runtime classifies this
+call as `Kind::Child`. The gate must allow it. A request supplies `name`
+and `task`, with optional `tools` and a relative `folder` under the
+canonical parent directory. The child cannot delegate or ask a person.
+Only the parent's remaining turns are available, and the child's deadline
+runs from its recorded start, including time spent offline.
+
+The store factory must open or create a separate journal for each supplied
+same-owner key. Set `parts.child_hands` to a factory that binds a fresh
+tool adapter to the child key and confines it to the granted directory.
+The host must verify directory identity on reopen and enforce confinement
+on every access. Without this factory a child can only use the model.
+
+The parent syncs the child key before launch. Several children can run
+together. Each records its end before the parent delivers the result once.
+Reopening uses the recorded key. An inaccessible child yields `Unknown`.
+Stopping the parent waits for its children and discards late answers.
 
 ```rust,ignore
 let first = Some((text, Delivery::Boundary));

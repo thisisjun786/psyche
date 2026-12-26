@@ -35,6 +35,13 @@ fn completed_answers(items: &[Item], run: RunId) -> Vec<Vec<Settled>> {
                     *last = item.seq;
                 }
             }
+            Entry::ChildSettled(end) => {
+                if let Some((batch, slot)) = open.remove(&end.call_id) {
+                    let (last, slots) = &mut batches[batch];
+                    slots[slot].1 = Some(events::child_outcome(end.how));
+                    *last = item.seq;
+                }
+            }
             Entry::Loop(Input::Ready { .. }) => ready = item.seq,
             _ => {}
         }

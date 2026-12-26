@@ -1,0 +1,95 @@
+# psyche-children
+
+An editor can delegate a review with read access to one directory. A batch
+runner can use the same protocol for independent reports. The runtime drives
+the loops and owns the session writers. This crate uses `psyche_types` for
+history, grants and entries, and `psyche_outlets` for the completion notice.
+
+## Dispatch and recovery
+
+1. Hold the authenticated parent writer. Pass its key, run and complete
+   `Session::items()` snapshot to `Children::replay`. Rebuild the projection
+   after other code writes to that session. Preserve the original answer and
+   arguments. Each child requires a nonblank `Block::Call` tool name and ID
+   from an answer ending in `Stop::Calls`. Allocate a fresh child session for
+   the same owner. Resolve session names through the store. A later answer
+   may reuse a settled call ID with a different child session. Use the
+   current `pending()` entry to find that session before calling `revive`.
+2. Check permission and obtain the matching `Begun` in the host. Pass
+   `ChildStarted` to `start` in call order. Its callback must sync the entry
+   with `Session::record` and return that exact `Item`. The host adapts the
+   async store on a blocking worker. Each failed or interrupted write requires
+   reopening and reading the journals before further dispatch.
+3. For each `pending()` child lock its recorded session and pass its key and
+   complete items to `revive`. Only a successful empty read permits launch.
+   The initialization callback records `Entry::Opened` with the supplied
+   `ChildFirst` in `Opening.parent` and its identical grant in `Opening.grant`.
+   `Action::Run` starts or resumes that same run and any unresolved work.
+   A child session is dedicated to one delegation.
+4. After confirming termination, record `Entry::Ended` in the child with
+   `why` set to `done`, `failed`, `blocked`, `cut` or `unknown`, and `answer`
+   holding the result. Supply the updated snapshot to `revive`. Only
+   `Action::Delivered` permits enqueueing its `notification` for `ChildEnded`.
+   The runtime may lose that notification. Never replay it.
+
+```rust
+use psyche_children::{Action, Children};
+use psyche_types::*;
+use std::io;
+
+fn launch(
+    book: &mut Children,
+    start: ChildStarted,
+    mut opening: Opening,
+    mut parent_record: impl FnMut(Entry) -> io::Result<Item>,
+    child_record: impl FnOnce(Entry) -> io::Result<Item>,
+) -> io::Result<Action> {
+    book.start(start.clone(), &mut parent_record)?;
+    // The host has locked start.child and confirmed it is empty.
+    book.revive(&start.call_id, &start.child, &[], |first| {
+        opening.grant = first.grant.clone();
+        opening.parent = Some(first);
+        child_record(Entry::Opened(Box::new(opening)))
+    }, &mut parent_record)
+}
+```
+
+## Conversation order
+
+Supply available child ends in call order before advancing. An early result
+fills its original slot. A later child can finish immediately while an earlier
+one runs. `Session::record` syncs the earlier `Entry::Pending` and the later
+`Entry::ChildSettled` in one batch. The same rule applies to outward results.
+Call `advance` when the conversation itself needs to pass outstanding children.
+Process preceding non-child calls in the runtime first.
+
+`psyche_model::replay` renders `PENDING_RESULT` and appends late settlements
+as messages naming the original tool, call, outcome and text. Both entries
+remain in the journal. Send the recorded result once. Never add a second
+tool result or render a replacement from mutable state.
+
+## Authority and stopping
+
+Resolve roots to canonical absolute directories before recording grants.
+The shared subset check covers tools, folder components, turns, retries,
+deaths, total deaths and milliseconds. The host charges shared budgets,
+restores usage and enforces deadlines. This crate checks paths again before
+dispatch and pins Unix directory identities for the projection's lifetime.
+`ChildGrant` stores only the path. The host must bind the sandbox securely,
+verify root identity across reopen and confine every actual tool access.
+
+Serialize dispatch and stop. `cancel` records `Event::Stop` on the initialized
+child run. `stop` records it on the parent run and signals every pending child.
+Supply a nonblocking callback that cancels the appropriate shared `Cancel`
+tokens. Forward stops to descendants and repeat signaling on recovery.
+`Action::Stop` requires reaping survivors before recording the end. Discard
+late text and preserve an unknown outcome. Acknowledge parent stop only when
+all pending children have settled.
+
+Before recording `Ended` for any reason, including `KeepsDying`, collect
+every pending child in the owning run. Use `unknown` when the outcome
+cannot be determined. An interim `Pending` only fills a conversation slot.
+It leaves the child open. After a crash, reopen the owning run and finish
+collecting its children there. A different run cannot settle them.
+
+Run `cargo test --locked -p psyche-children` from the workspace root.

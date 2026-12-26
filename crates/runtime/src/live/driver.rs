@@ -23,6 +23,7 @@ pub(super) struct Driver {
     pub(super) feed: Feed,
     pub(super) active: bool,
     pub(super) workers: Option<Workers>,
+    pub(super) children: child::Group,
     pub(super) timeout: Duration,
     pub(super) cancel: Cancel,
     pub(super) queue: VecDeque<Do>,
@@ -201,6 +202,7 @@ impl Driver {
             }
         }
         if self.active && self.run.state == State::Ended {
+            self.stop_children().await?;
             let mut entries = self.complete_slots(vec![])?;
             // A child settlement is itself the parent's result. Keep the
             // start order and consume only settlements in this run, even
@@ -225,7 +227,11 @@ impl Driver {
                     result: "The child outcome is unknown.".into(),
                 })
             }));
-            let why = format!("{:?}", self.run.why);
+            let why = if self.app.child {
+                child::reason(self.run.why).into()
+            } else {
+                format!("{:?}", self.run.why)
+            };
             let answer = if self.run.why == Why::Answer {
                 self.answer.take()
             } else {
@@ -261,10 +267,11 @@ impl Driver {
         self.notify_end().await?;
         loop {
             self.effects().await?;
-            if self.closing {
+            if self.closing || self.app.child && !self.active {
                 return Ok(());
             }
             tokio::select! {
+                child=self.children.next()=>self.collect_child(child?, false).await?,
                 command=rx.recv()=>self.command(command.unwrap_or(Command::Close)).await?,
                 report=async{match &mut self.flight{Some(task)=>task.await,None=>pending().await}}=>{
                     self.flight=None;

@@ -1,0 +1,217 @@
+//! One worker per launch. The parent sends the complete request only after
+//! the launch record is durable. A broken pipe cannot release a partial act.
+mod confine;
+mod files;
+
+use catalog::Action;
+use psyche_tools::catalog;
+use psyche_tools::output::MAX_BYTES;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
+#[cfg(target_os = "linux")]
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
+
+fn execute(action: Action) -> Result<(String, bool), String> {
+    let text = match action {
+        Action::Read {
+            path,
+            offset,
+            limit,
+        } => files::read(&path, offset, limit),
+        Action::Write { path, content } => files::write(&path, &content),
+        Action::Edit { path, edits } => {
+            let replacements = edits
+                .iter()
+                .map(|edit| (edit.old_text.as_str(), edit.new_text.as_str()))
+                .collect::<Vec<_>>();
+            files::edit(&path, &replacements)
+        }
+        Action::Find { path, pattern } => files::search(&path, &pattern, true).map(|s| {
+            if s.is_empty() {
+                "No matching paths.".into()
+            } else {
+                s
+            }
+        }),
+        Action::Grep { path, pattern } => files::search(&path, &pattern, false).map(|s| {
+            if s.is_empty() {
+                "No matching lines.".into()
+            } else {
+                s
+            }
+        }),
+        Action::Ls { path } => files::ls(&path).map(|s| {
+            if s.is_empty() {
+                "Empty directory.".into()
+            } else {
+                s
+            }
+        }),
+        Action::Shell { command, .. } => return supervise(&command),
+    }?;
+    Ok((text, true))
+}
+
+fn supervise(command: &str) -> Result<(String, bool), String> {
+    #[cfg(target_os = "linux")]
+    // SAFETY: this worker has not started children or threads.
+    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+        return Err("cannot supervise shell descendants".into());
+    }
+    let mut shell = Command::new("/bin/sh");
+    // Merge the command's stderr into its stdout. The worker's own stderr
+    // carries completion metadata, never bytes of interrupted output.
+    let errors = io::stdout()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|e| e.to_string())?;
+    shell
+        .stdin(Stdio::null())
+        .stderr(errors)
+        .args(["-c", command]);
+    #[cfg(target_os = "macos")]
+    let (reader, writer) = io::pipe().map_err(|e| e.to_string())?;
+    let status = if std::env::args_os().nth(1).as_deref() == Some("--confined".as_ref()) {
+        shell.env("PATH", "/usr/lib/klibc/bin:/usr/bin:/bin");
+        confined(shell)?
+    } else {
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::process::CommandExt;
+
+            let fd = writer.as_raw_fd();
+            // SAFETY: fcntl is async-signal-safe. Only the child duplicates
+            // the live writer, above the shell's usual redirection slots.
+            unsafe {
+                shell.pre_exec(move || {
+                    if libc::fcntl(fd, libc::F_DUPFD, 10) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            let mut child = shell
+                .spawn()
+                .map_err(|e| format!("cannot run shell: {e}"))?;
+            drop(writer);
+            child
+                .wait()
+                .map_err(|e| format!("cannot wait for shell: {e}"))?
+        }
+        #[cfg(not(target_os = "macos"))]
+        shell
+            .status()
+            .map_err(|e| format!("cannot run shell: {e}"))?
+    };
+    let cleanup = || {
+        psyche_tools::finish_background(
+            #[cfg(target_os = "macos")]
+            reader.try_clone()?,
+        )
+    };
+    let ended = match cleanup() {
+        Ok(ended) => ended,
+        Err(_) => {
+            // Keep this launch identity, the directory lock and (on Darwin)
+            // the original pipe reader until termination is certain. A lost
+            // parent must not make a failed status write abort cleanup.
+            let _ = io::stderr().write_all(psyche_tools::CLEANUP_UNCONFIRMED.as_bytes());
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                if cleanup().is_ok() {
+                    break;
+                }
+            }
+            std::process::exit(1);
+        }
+    };
+    let note = if ended {
+        "\nBackground processes ended."
+    } else {
+        ""
+    };
+    eprint!("\n[{status}]{note}");
+    Ok((String::new(), status.success()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn confined(mut shell: Command) -> Result<ExitStatus, String> {
+    confine::restrict_shell()?;
+    shell.status().map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn confined(mut shell: Command) -> Result<ExitStatus, String> {
+    // SAFETY: this standalone worker never creates threads. The child
+    // inherits no runtime locks and immediately confines itself and execs.
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err("could not start shell".into());
+    }
+    if pid == 0 {
+        confine::restrict_shell()?;
+        return Err(format!("could not start shell: {}", shell.exec()));
+    }
+    loop {
+        let mut status = 0;
+        // SAFETY: wait for the foreground child only, writing a live int.
+        let child = unsafe { libc::waitpid(pid, &mut status, 0) };
+        if child == pid {
+            return Ok(ExitStatus::from_raw(status));
+        } else if child < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(format!("shell wait failed: {error}"));
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let mut bytes = Vec::new();
+    if io::stdin()
+        .take((MAX_BYTES + 6) as u64)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.pop() != Some(0xff)
+    {
+        return ExitCode::FAILURE;
+    }
+    if bytes.is_empty() || bytes.len() > MAX_BYTES + 4 {
+        print!("Tool refused: arguments exceed the {MAX_BYTES}-byte limit");
+        return ExitCode::from(psyche_tools::TOOL_FAILED);
+    }
+    let Some((header, data)) = bytes.split_first_chunk::<4>() else {
+        return ExitCode::FAILURE;
+    };
+    let Ok(data) = std::str::from_utf8(data) else {
+        return ExitCode::FAILURE;
+    };
+    let Some((name, arguments)) = data.split_at_checked(u32::from_be_bytes(*header) as usize)
+    else {
+        return ExitCode::FAILURE;
+    };
+    let (text, success) = catalog::parse(name, arguments)
+        .and_then(|action| {
+            let _lock = if catalog::is_read(name) {
+                None
+            } else {
+                let folder = File::open(".").map_err(|e| e.to_string())?;
+                folder
+                    .lock()
+                    .map_err(|e| format!("cannot lock session folder: {e}"))?;
+                Some(folder)
+            };
+            execute(action)
+        })
+        .unwrap_or_else(|reason| (format!("Tool refused: {reason}"), false));
+    match io::stdout().write_all(text.as_bytes()) {
+        Ok(()) if success => ExitCode::SUCCESS,
+        Ok(()) => ExitCode::from(psyche_tools::TOOL_FAILED),
+        Err(_) => ExitCode::FAILURE,
+    }
+}

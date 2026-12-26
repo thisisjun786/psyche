@@ -387,11 +387,13 @@ dependencies = [
 name = "icarus-replay"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "psyche-loop",
  "psyche-model",
  "psyche-outlets",
  "psyche-permission",
  "psyche-record",
+ "psyche-tools",
  "psyche-types",
 ]
 
@@ -678,6 +680,19 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "psyche-tools"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "libc",
+ "psyche-outlets",
+ "psyche-record",
+ "psyche-types",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

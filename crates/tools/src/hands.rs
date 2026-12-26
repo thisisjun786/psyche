@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: MIT
+use crate::{catalog, process::Process, tree};
+use psyche_outlets::BoxFuture;
+use psyche_record::{
+    Begun,
+    tools::{
+        Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Tools,
+    },
+};
+use psyche_types::{ActResult, Kind, SessionKey};
+use std::path::PathBuf;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tokio::sync::oneshot;
+
+/// A trusted session binding. The worker executable must be outside the session.
+///
+/// ```compile_fail,E0308
+/// use psyche_tools::Hands;
+/// use psyche_record::tools::Tools;
+/// fn bypass(hands: &Hands, call: psyche_types::Call) {
+///     let _future = hands.launch(call);
+/// }
+/// ```
+///
+/// ```compile_fail,E0382
+/// use psyche_tools::Hands;
+/// use psyche_record::{Begun, tools::Tools};
+/// fn twice(hands: &Hands, begun: Begun) {
+///     drop(hands.launch(begun));
+///     drop(hands.launch(begun));
+/// }
+/// ```
+pub struct Hands {
+    key: SessionKey,
+    root: PathBuf,
+    worker: PathBuf,
+    confined: bool,
+}
+
+impl Hands {
+    pub fn new(key: SessionKey, root: PathBuf, worker: PathBuf) -> Self {
+        Self {
+            key,
+            root,
+            worker,
+            confined: false,
+        }
+    }
+
+    /// Require OS confinement for shell calls. Refuse if unavailable.
+    pub fn with_confinement(mut self, required: bool) -> Self {
+        self.confined = required;
+        self
+    }
+}
+
+fn marker(id: &Identity) -> String {
+    format!("{:032x}", u128::from_be_bytes(id.launch_id))
+}
+
+struct Waiting {
+    expected: Launched,
+    gate: std::sync::mpsc::Sender<()>,
+    handle: Handle,
+}
+
+impl Pending for Waiting {
+    fn identity(&self) -> Identity {
+        self.expected.identity.clone()
+    }
+    fn release(self: Box<Self>, permit: Release<'_>) -> Option<Box<dyn Running>> {
+        if permit.receipt() != &self.expected {
+            return None;
+        }
+        self.gate.send(()).ok()?;
+        Some(Box::new(self.handle))
+    }
+}
+
+struct Handle {
+    identity: Identity,
+    cancel: Arc<AtomicBool>,
+    done: Option<oneshot::Receiver<(ActResult, usize)>>,
+    gone: bool,
+}
+
+impl Running for Handle {
+    fn finish(&mut self) -> BoxFuture<'_, ActResult> {
+        Box::pin(async move {
+            let Some(rx) = &mut self.done else {
+                return ActResult::Unknown;
+            };
+            // Await by reference. A cancelled finish still owns the receiver.
+            let result = rx.await;
+            self.done = None;
+            match result {
+                Ok((result, _)) => {
+                    self.gone = !matches!(
+                        result,
+                        ActResult::Stopped { gone: false, .. } | ActResult::Unknown
+                    );
+                    result
+                }
+                Err(_) => ActResult::Unknown,
+            }
+        })
+    }
+
+    fn stop(mut self: Box<Self>) -> BoxFuture<'static, Stopped> {
+        // Cancellation belongs to the call. The receiver only waits for
+        // the process thread, which must finish even if nobody polls it.
+        self.cancel.store(true, Ordering::Release);
+        if !self.gone && self.done.is_none() {
+            return stop_recorded(self.identity);
+        }
+        Box::pin(async move {
+            if self.gone {
+                return Stopped {
+                    gone: true,
+                    text: String::new(),
+                };
+            }
+            if let Some(rx) = self.done.take() {
+                match rx.await {
+                    Ok((ActResult::Stopped { gone, text }, _)) => return Stopped { gone, text },
+                    Ok((ActResult::Completed(mut text) | ActResult::Failed(mut text), raw_len)) => {
+                        // Completion may already be queued when the caller stops.
+                        text.truncate(raw_len);
+                        return Stopped { gone: true, text };
+                    }
+                    Ok((ActResult::Unknown | ActResult::Interrupted, _)) | Err(_) => {}
+                }
+            }
+            stop_recorded(self.identity).await
+        })
+    }
+}
+
+fn stop_recorded(id: Identity) -> BoxFuture<'static, Stopped> {
+    let (tx, rx) = oneshot::channel();
+    let _ = std::thread::Builder::new().spawn(move || {
+        let _ = tx.send(tree::stop(id.pid, id.start_time, &marker(&id)).unwrap_or(false));
+    });
+    Box::pin(async move {
+        Stopped {
+            gone: rx.await.unwrap_or(false),
+            text: String::new(),
+        }
+    })
+}
+
+fn drive(process: &mut Process, cancel: &AtomicBool) -> std::io::Result<String> {
+    process.release()?;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return process.interrupt("Stopped");
+        }
+        if let Some(text) = process.poll()? {
+            return Ok(text);
+        }
+    }
+}
+
+impl Tools for Hands {
+    fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
+        Box::pin(async move {
+            let call = begun.call();
+            let kind = if catalog::is_read(&call.tool) {
+                Kind::Read
+            } else {
+                Kind::Outward
+            };
+            if begun.session() != &self.key || call.act.kind != kind {
+                return Err("session or tool kind does not match authorization".into());
+            }
+            if !self.worker.is_absolute() || !self.root.is_absolute() {
+                return Err("worker and session paths must be absolute".into());
+            }
+            let mut process = if self.confined {
+                Process::gated_with(&self.worker, &self.root, &call.tool, &call.args, true)
+            } else {
+                Process::gated(&self.worker, &self.root, &call.tool, &call.args)
+            }
+            .map_err(|e| format!("cannot launch worker: {e}"))?;
+            let identity = Identity {
+                pid: process.pid(),
+                start_time: process.start,
+                launch_id: u128::from_str_radix(&process.nonce, 16)
+                    .expect("generated hex")
+                    .to_be_bytes(),
+            };
+            let expected = Launched {
+                run: begun.run(),
+                act: call.act.id,
+                revision: call.act.rev,
+                identity: identity.clone(),
+            };
+            let (gate, wait) = std::sync::mpsc::channel();
+            let (tx, rx) = oneshot::channel();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let handle = Handle {
+                identity,
+                cancel: cancel.clone(),
+                done: Some(rx),
+                gone: false,
+            };
+            std::thread::Builder::new()
+                .spawn(move || {
+                    if wait.recv().is_err() {
+                        let _ = process.interrupt("Launch cancelled");
+                        let _ = process.child.wait();
+                        return;
+                    }
+                    let result = match drive(&mut process, &cancel) {
+                        Ok(_) if process.interrupted => ActResult::Stopped {
+                            gone: true,
+                            text: process.partial(),
+                        },
+                        Ok(text) if process.failed() => ActResult::Failed(text),
+                        Ok(text) => ActResult::Completed(text),
+                        Err(_) => ActResult::Stopped {
+                            gone: false,
+                            text: process.partial(),
+                        },
+                    };
+                    let _ = tx.send((result, process.raw_len));
+                    // The receipt remains live on unconfirmed cleanup. Report
+                    // immediately, then reap on this thread whenever it exits.
+                    let _ = process.child.wait();
+                })
+                .map_err(|e| e.to_string())?;
+            Ok(Box::new(Waiting {
+                expected,
+                gate,
+                handle,
+            }) as Box<dyn Pending>)
+        })
+    }
+
+    fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
+        Box::pin(async move {
+            let id = identity.clone();
+            let (tx, rx) = oneshot::channel();
+            let _ = std::thread::Builder::new().spawn(move || {
+                let _ = tx.send(tree::inspect(id.pid, id.start_time, &marker(&id)));
+            });
+            match rx.await {
+                Ok(Ok(false)) => Reopened::Gone,
+                Ok(Ok(true)) => Reopened::Alive(Box::new(Handle {
+                    identity: identity.clone(),
+                    cancel: Arc::default(),
+                    done: None,
+                    gone: false,
+                })),
+                _ => Reopened::CannotTell,
+            }
+        })
+    }
+
+    fn check<'a>(&'a self, _: Gone<'a>) -> BoxFuture<'a, Effect> {
+        // A file's current contents cannot prove which launch changed it.
+        // No external receipt exists for arbitrary shell side effects.
+        Box::pin(async { Effect::Unknown })
+    }
+}

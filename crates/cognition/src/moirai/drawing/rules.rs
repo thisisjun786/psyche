@@ -26,7 +26,7 @@ Each fact must stand alone and express one claim. Keep its reason, purpose, scop
 
 Use the language of the person's supporting words for the conclusion. English instructions do not determine the language of a fact. Preserve names, units and quantities accurately. Write plain declarative text without markup, commands, links, labels or commentary. Keep the original wording and punctuation in the evidence even when the conclusion needs rephrasing.
 
-The date field records when the person spoke. Copy the cited message date exactly. An event mentioned in the text can have a different date. Resolve relative event dates against the message date and write absolute calendar dates in YYYY-MM-DD form in the conclusion. Never resolve against the time of this run. If a date cannot be resolved without guessing and matters to the claim, omit that claim.
+The date field records when the person spoke. Copy the cited message date exactly. An event mentioned in the text can have a different date. Resolve relative event dates against the message date and write absolute calendar dates in YYYY-MM-DD form in the conclusion. Never resolve against the time of this run. If a date cannot be resolved without guessing, keep the person's own expression for it in the conclusion.
 
 Set standing to true only when the person clearly states something useful at the start of another session regardless of topic, such as an ongoing communication preference. A dated plan, past event, temporary exception or context-specific detail has standing false. For example, a preference for concise replies in general can be standing. A request for a short answer to one question cannot establish that preference. A regular restriction on all meetings differs from being unavailable for a single meeting.
 "#;
@@ -34,7 +34,7 @@ Set standing to true only when the person clearly states something useful at the
 const EXTRACT: &str = r#"
 Draw facts from the supplied messages. Each has an id, date and text. For every candidate find one exact, unique, complete supporting sentence or whole line in that message. Include final punctuation. Never cut away a qualifier, join separate passages, normalize whitespace, translate the quote or insert an ellipsis. Do not cite a line beginning with > after whitespace. If one complete passage cannot support the entire conclusion, leave it out.
 
-Return {"facts":[{"message":"the exact id","date":"YYYY-MM-DD","quote":"the exact passage","text":"one supported fact","standing":false}]}. All five fields are required. Use a JSON boolean for standing. Use {"facts":[]} when nothing qualifies. Prefer a few strong facts to filling the array."#;
+Return {"facts":[{"message":"the exact id","date":"YYYY-MM-DD","quote":"the exact passage","text":"one supported fact","standing":false,"how":null,"replaces":null}]}. All seven fields are required. Use a JSON boolean for standing. Use {"facts":[]} when nothing qualifies. Prefer a few strong facts to filling the array."#;
 
 const VERIFY: &str = r#"
 Review the supplied draft independently. The facts array is a list of candidates, not a list of established truths. Compare each text to its own quote and any available source context. Ask whether a reader could accept the quotation in full while reasonably denying the proposed conclusion. If so, reject it. Check the language, date, factual scope and standing decision as well. Reject a draft that adds a frequency, a reason, an identity or an outcome unsupported by the evidence. Reject duplicates after the first supported occurrence.
@@ -46,7 +46,7 @@ pub fn instructions(verify: bool) -> String {
     let task = if verify { VERIFY } else { EXTRACT };
     format!(
         "{RULES}{task}\nLimits per draft: {FACTS} facts, {ID} characters per message id, \
-         {QUOTE} per quote and {TEXT} per conclusion. Each field is a single line."
+         {QUOTE} per quote and {TEXT} per conclusion. Only an exact act result may span multiple lines."
     )
 }
 
@@ -62,11 +62,13 @@ pub fn schema(verify: bool) -> Value {
             "facts",
             json!({
                 "type":"object", "additionalProperties":false,
-                "required":["message","date","quote","text","standing"],
+                "required":["message","date","quote","text","standing","how","replaces"],
                 "properties":{
                     "message":string(ID),
                     "date":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
-                    "quote":string(QUOTE), "text":string(TEXT), "standing":{"type":"boolean"}
+                    "quote":string(QUOTE), "text":string(TEXT), "standing":{"type":"boolean"},
+                    "how":{"type":["string","null"],"enum":["Done","Failed","Blocked","Cut","Unknown",null]},
+                    "replaces":{"type":["array","null"],"minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0}}
                 }
             }),
         )
@@ -192,6 +194,18 @@ fn candidate(value: &Value) -> Result<bool, String> {
     let quote = field(value, "quote")?;
     let text = field(value, "text")?;
     Ok(plain(id, ID) && date(day) && plain(quote, QUOTE) && plain(text, TEXT))
+}
+
+// An act must match its entire recorded result before this check. Preserve
+// whitespace in the evidence and only fold layout for the safety checks.
+pub(super) fn act_fields(fact: &Value) -> Result<Value, String> {
+    let quote = field(fact, "quote")?;
+    if quote.chars().count() > QUOTE {
+        return Err("act quote exceeds the evidence limit".into());
+    }
+    let mut checked = fact.clone();
+    checked["quote"] = json!(quote.replace(['\n', '\r', '\t'], " ").trim());
+    Ok(checked)
 }
 
 /// A malformed response is unreadable. Unsupported facts leave no trace in the draft.

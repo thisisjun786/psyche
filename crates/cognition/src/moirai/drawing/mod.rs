@@ -10,6 +10,7 @@ use psyche_outlets::{
 use serde_json::{Value, json};
 
 mod journal;
+pub(super) use journal::approved_ranges;
 mod rules;
 pub(super) use rules::plain;
 
@@ -28,18 +29,18 @@ fn prepare(
     replaced: &[(String, usize, usize)],
 ) -> Result<Todo, WorkerError> {
     let Material {
-        step,
+        mut step,
         at,
-        recovering,
         draft,
         stretch,
         memories,
         range,
     } = material;
+    let mut seen = std::collections::HashSet::new();
     if stretch
         .lines
         .iter()
-        .any(|line| !plain(&line.source.id, 128))
+        .any(|line| !plain(&line.source.id, 128) || !seen.insert(&line.source.id))
     {
         let refused = proposal(&step, at, "give_up", json!({}));
         return Ok(Todo::Ready(step, refused));
@@ -53,14 +54,27 @@ fn prepare(
     let stage = if verify { "verify" } else { "draw" };
     let mut input = journal::bundle(stretch, &memories, replaced)?;
     input["range"] = json!(range);
-    if recovering {
-        input["recovering"] = json!(true);
-    }
     input["step"] = json!(step.key.0);
     input["at"] = json!(at.0);
     if let Some(body) = draft {
         let mut draft: Value = serde_json::from_str(&body.0)
             .map_err(|_| WorkerError("invalid recorded draft".into()))?;
+        // A word-free selection can survive withdrawal only after verification
+        // commits. Until then its draft must still stand.
+        if draft["facts"]
+            .as_array()
+            .is_some_and(|facts| facts.iter().any(|f| f.get("replaces").is_some()))
+        {
+            let draw = part_key("draw", &step.basis[0], &range);
+            let row = memories
+                .iter()
+                .find(|r| r.key == draw && r.proposal.kind == "draft")
+                .ok_or_else(|| WorkerError("missing correction draft".into()))?;
+            step.basis.push(psyche_outlets::outlets::SourceRef {
+                id: format!("record:{}", row.seq),
+                revision: 1,
+            });
+        }
         if let Some(unread) = draft["unread"].as_array() {
             input["lines"]
                 .as_array_mut()
@@ -101,9 +115,7 @@ fn prepare(
 }
 
 fn material(step: &Step, asked: &Private) -> Option<Value> {
-    let [source] = step.basis.as_slice() else {
-        return None;
-    };
+    let source = step.basis.first()?;
     let data: Value = serde_json::from_str(&asked.input).ok()?;
     let stage = if data.get("draft").is_some() {
         "verify"
@@ -141,7 +153,8 @@ impl Worker for Moirai {
             if let Some(todo) = journal::replacement(&memories, &done)? {
                 return Ok(Some(todo));
             }
-            let replaced: Vec<_> = done.iter().filter_map(super::told::replaced).collect();
+            let mut replaced = approved_ranges(&memories)?;
+            replaced.extend(done.iter().filter_map(super::told::replaced));
             self.oldest(owner, &done, memories)
                 .await?
                 .map(|m| prepare(self, m, &replaced))
@@ -181,13 +194,20 @@ impl Worker for Moirai {
                 return None;
             }
         } else {
-            let mut unread = input["unread"].as_array().cloned().unwrap_or_default();
-            unread.extend(
-                messages
-                    .drain(..messages.len() / 2)
-                    .map(|l| l["id"].clone()),
-            );
+            let mut unread: Vec<String> = input
+                .get("unread")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .ok()?
+                .unwrap_or_default();
+            for line in messages.drain(..messages.len() / 2) {
+                unread.push(line["id"].as_str()?.to_owned());
+            }
             input["unread"] = json!(unread);
+            self.shortened
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(step.owner.clone(), (step.key.clone(), unread));
         }
         input["lines"] = json!(messages);
         let mut run = asked.clone();
@@ -196,7 +216,17 @@ impl Worker for Moirai {
     }
 
     fn give_up(&self, step: &Step) -> Proposal {
-        proposal(step, At(0), "give_up", json!({}))
+        let pending = self
+            .shortened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut body = json!({});
+        if let Some((key, unread)) = pending.get(&step.owner)
+            && *key == step.key
+        {
+            body["unread"] = json!(unread);
+        }
+        proposal(step, At(0), "give_up", body)
     }
 }
 

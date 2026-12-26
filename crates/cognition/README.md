@@ -32,6 +32,16 @@ names the old line and byte range and the new line. Overlapping quotes stay
 excluded from recall and extraction even after the replacement is forgotten.
 Other facts from the same record remain eligible.
 Another session which saw the old fact receives one appended invalidation.
+Each recall note names the contributing memory records and their sources.
+An exhausted immediate write settles as `give_up` and returns an error.
+Keep failure receipts so `done` can distinguish them from withdrawn memories.
+
+For a background correction, verification commits a `selection` containing
+the old ranges and approved draft positions without the words. If the new
+line is withdrawn before verification commits, the draft ceases to stand.
+After approval, withdrawing the correcting words removes those words but
+does not restore the error. The replacement step publishes the selected
+facts only while the source draft is still available.
 
 Construct `moirai::Moirai::new(seat, model, effort).with_past(past)` using
 the host's `Commit` and `Past` implementations. Without a reader the worker
@@ -40,14 +50,15 @@ cannot select new conversations. Tests supply a scripted reader.
 The host drives the worker after a conversation or during idle time. It claims
 each step before asking the model. The worker selects the oldest live source
 without a completed draw. A nonempty draft gets a separate verification step.
-An empty result settles the source too. If withdrawing a line hid a verified
-record, a new revision can restore whole surviving person statements verbatim
-in one step. Paraphrases still need verification. The host checks the claim and source
+An empty result settles the source too. A new revision requires fresh
+verification even for verbatim statements. The host checks the claim and source
 revision again when it writes. Completed keys survive withdrawal and restart.
 If one stretch cannot be read, the worker tries later stretches and reports
 the error when no other work remains. A shortened draw records the unread
 line IDs. The next draw for that range names its first and last line in the
-key. A shortened check retains every line cited by the draft.
+key. Giving up the shortened part also records the unread prefix. A shortened
+check retains every line cited by the draft. A duplicate line ID settles the
+malformed stretch as `give_up` so the next conversation can proceed.
 
 The choice of **how to draw a result remains open**. `moirai::drawing` owns the
 private request, its shape, shortening and the checks that produce one proposal.

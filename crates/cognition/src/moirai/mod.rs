@@ -2,7 +2,10 @@
 //! Draw from a closed conversation, then verify the draft under a separate claim.
 //! The host alone owns the conversation, schedules private calls and writes receipts.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use psyche_outlets::{
     At, Json, Owner,
@@ -65,6 +68,19 @@ async fn finished(seat: &dyn Commit, owner: &Owner) -> Result<HashSet<StepKey>, 
             if seq <= after {
                 return Err(WorkerError("invalid receipt order".into()));
             }
+            if told::replaced(&key).is_some() {
+                let row = seat
+                    .read(ENGINE, owner, seq - 1, 1)
+                    .await
+                    .map_err(|_| WorkerError("replacement outcome uncertain".into()))?;
+                if row
+                    .first()
+                    .is_some_and(|r| r.seq == seq && r.key == key && r.proposal.kind == "give_up")
+                {
+                    after = seq;
+                    continue;
+                }
+            }
             done.insert(key);
             after = seq;
         }
@@ -108,7 +124,6 @@ fn day(at: At) -> String {
 struct Material {
     step: Step,
     at: At,
-    recovering: bool,
     draft: Option<Json>,
     stretch: Stretch,
     memories: Vec<Record>,
@@ -122,6 +137,9 @@ pub struct Moirai {
     model: String,
     effort: String,
     urgency: Urgency,
+    // The driver calls shorter and give_up on the same worker. Only the
+    // committed proposal owns progress across processes.
+    shortened: Mutex<HashMap<Owner, (StepKey, Vec<String>)>>,
 }
 
 fn key(stage: &str, source: &SourceRef) -> StepKey {
@@ -198,6 +216,7 @@ impl Moirai {
             model,
             effort,
             urgency: Urgency::Work,
+            shortened: Mutex::default(),
         }
     }
 
@@ -253,12 +272,10 @@ impl Moirai {
                 }
                 stretch.lines.truncate(range.len());
             }
-            // A withdrawal can hide a whole verified record even when one
-            // of its original lines survives in the new revision.
-            let recovering = source.revision.checked_sub(1).is_some_and(|revision| {
-                let previous = StepKey(format!("verify/{VERSION}/{}/{revision}", source.id));
-                done.contains(&previous) && !memories.iter().any(|r| r.key == previous)
-            });
+            self.shortened
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|who, (prior, _)| who != owner || *prior == key);
             let step = Step {
                 engine: ENGINE.into(),
                 owner: owner.clone(),
@@ -269,7 +286,6 @@ impl Moirai {
             return Ok(Some(Material {
                 step,
                 at,
-                recovering,
                 draft,
                 stretch,
                 memories,

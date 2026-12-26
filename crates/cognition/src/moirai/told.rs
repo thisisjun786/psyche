@@ -170,8 +170,22 @@ impl Remember {
             .await
     }
 
+    /// A withdrawn memory still counts as completed. A visible `give_up` does not.
+    /// If the host withdraws the failure record itself, `Commit::done` retains
+    /// only its key, indistinguishable from a withdrawn memory.
     pub async fn done(&self, owner: &Owner, key: &StepKey) -> Result<bool, WorkerError> {
         Ok(self.scan(owner, |k| k == key).await?.0.is_some())
+    }
+
+    async fn gave_up(&self, owner: &Owner, seq: u64, key: &StepKey) -> Result<bool, WorkerError> {
+        let rows = self
+            .seat
+            .read(ENGINE, owner, seq - 1, 1)
+            .await
+            .map_err(|_| WorkerError("memory outcome uncertain".into()))?;
+        Ok(rows
+            .first()
+            .is_some_and(|r| r.seq == seq && r.key == *key && r.proposal.kind == "give_up"))
     }
 
     async fn scan(
@@ -193,7 +207,7 @@ impl Remember {
                 if seq <= after {
                     return Err(WorkerError("invalid memory sequence".into()));
                 }
-                if matches(&key) {
+                if matches(&key) && !self.gave_up(owner, seq, &key).await? {
                     return Ok((Some(key), seq));
                 }
                 after = seq;
@@ -237,14 +251,31 @@ impl Remember {
             .await
             .map_err(|_| WorkerError("memory claim uncertain".into()))?;
         let seq = match claimed {
-            Claimed::Already => self.scan(owner, |k| k == &key).await?.1,
+            Claimed::Already => {
+                let (Some(_), seq) = self.scan(owner, |k| k == &key).await? else {
+                    return Err(WorkerError("recorded memory unavailable".into()));
+                };
+                seq
+            }
             Claimed::Held(_) => return Err(WorkerError("memory claim held".into())),
             Claimed::No(reason) => return Err(WorkerError(format!("memory refused: {reason:?}"))),
             Claimed::GiveUp(claim) => {
-                self.seat
-                    .release(claim)
+                // The claim still checks the line. The empty failure receipt must
+                // outlive it so withdrawal cannot turn failure into a correction.
+                let failure = Proposal {
+                    kind: "give_up".into(),
+                    at: now,
+                    body: Json("{}".into()),
+                    made_from: Vec::new(),
+                };
+                if let Committed::Refused(reason) = self
+                    .seat
+                    .commit(claim, failure)
                     .await
-                    .map_err(|_| WorkerError("memory release uncertain".into()))?;
+                    .map_err(|_| WorkerError("memory settlement uncertain".into()))?
+                {
+                    return Err(WorkerError(format!("memory refused: {reason:?}")));
+                }
                 return Err(WorkerError("memory tries exhausted".into()));
             }
             Claimed::Yours(claim) => match self
@@ -446,6 +477,71 @@ mod tests {
                     .unwrap()
             );
             assert!(seat.read(ENGINE, &owner, 0, 10).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn exhausted_immediate_claims_settle_without_replacing() {
+        let dir = Scratch::new();
+        block(async {
+            let owner = Owner::new("app", "p", "a").unwrap();
+            let seat = Arc::new(Seat::open(&dir.0));
+            seat.start(ENGINE).await.unwrap();
+            let original = person("one", "Monday");
+            let failed = person("two", "Tuesday");
+            let next = person("three", "Friday");
+            for line in [&original, &failed, &next] {
+                seat.put(&line.source);
+            }
+            let tool = Remember::new(seat.clone());
+            tool.keep(&owner, &original, "Monday", At(0)).await.unwrap();
+            let old = FactPlace {
+                record: 1,
+                line: "one".into(),
+                start: 0,
+                end: 6,
+            };
+            let keep = StepKey("told/two/0-7".into());
+            let replace = replacement_key("one", 0, 6, "two");
+            for key in [&keep, &replace] {
+                let step = Step {
+                    engine: ENGINE.into(),
+                    owner: owner.clone(),
+                    key: key.clone(),
+                    basis: vec![failed.source.clone()],
+                    seen: (key == &replace).then_some(1),
+                };
+                for now in 1..=3 {
+                    assert!(matches!(
+                        seat.claim(step.clone(), At(now), 1, 3).await.unwrap(),
+                        Claimed::Yours(_)
+                    ));
+                }
+            }
+            for now in [At(4), At(5)] {
+                let reopened = Arc::new(Seat::open(&dir.0));
+                let tool = Remember::new(reopened.clone());
+                assert!(tool.keep(&owner, &failed, "Tuesday", now).await.is_err());
+                assert!(
+                    tool.replace(&owner, old.clone(), &failed, "Tuesday", now)
+                        .await
+                        .is_err()
+                );
+                let rows = reopened.read(ENGINE, &owner, 1, 10).await.unwrap();
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0].key, keep);
+                assert_eq!(rows[1].key, replace);
+                for row in rows {
+                    assert_eq!(row.proposal.kind, "give_up");
+                    assert_eq!(row.proposal.body.0, "{}");
+                    assert!(!tool.done(&owner, &row.key).await.unwrap());
+                }
+            }
+            seat.withdraw("two");
+            assert!(!tool.done(&owner, &replace).await.unwrap());
+            tool.replace(&owner, old, &next, "Friday", At(6))
+                .await
+                .unwrap();
         });
     }
 

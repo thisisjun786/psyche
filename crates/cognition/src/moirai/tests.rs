@@ -355,7 +355,9 @@ fn memory_seq(seat: &Seat, owner: &Owner) -> u64 {
 fn check_note(notes: &[Note], cited: &[SourceRef], seq: u64, positions: &[usize]) {
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].seen, Seen::ModelOnly);
-    assert_eq!(notes[0].from, cited);
+    let mut sources = cited.to_vec();
+    sources.push(line_ref(&format!("record:{seq}"), 1));
+    assert_eq!(notes[0].from, sources);
     let body = stored();
     let expected: Vec<_> = positions.iter().map(|&i| &body["facts"][i]).collect();
     let ids: Vec<_> = positions.iter().map(|&i| (seq, i)).collect();
@@ -778,18 +780,42 @@ fn late_or_private_end_does_not_wake_a_worker() {
 }
 
 #[test]
+fn recalled_note_falls_when_only_the_memory_record_is_withdrawn() {
+    let db = Scratch::new();
+    let (_, owner, source) = verified(db.seat.clone());
+    let seq = memory_seq(&db.seat, &owner);
+    let record = line_ref(&format!("record:{seq}"), 1);
+    let notes = heard(&Recall::new(db.seat.clone()), &owner, &context());
+    let refs = &notes[0].from;
+    assert!(block(db.seat.fallen(refs)).unwrap().is_empty());
+
+    db.withdraw(&record.id);
+    assert!(
+        block(db.seat.fallen(&citations(source.revision)))
+            .unwrap()
+            .is_empty()
+    );
+    silent(&Recall::new(db.seat.clone()), &owner, &context());
+    assert_eq!(block(db.seat.fallen(refs)).unwrap(), [record]);
+}
+
+#[test]
 fn replayed_notes_identify_withdrawn_sources_after_a_restart() {
     let mut db = Scratch::new();
     let (_, owner, source) = verified(db.seat.clone());
     let notes = opening(&Recall::new(db.seat.clone()), &owner, &context());
     let refs = &notes[0].from;
     assert!(block(db.seat.fallen(refs)).unwrap().is_empty());
-    let cited = citations(source.revision);
-    assert_eq!(refs, &cited);
+    check_note(
+        &notes,
+        &citations(source.revision),
+        memory_seq(&db.seat, &owner),
+        &[0],
+    );
     withdraw_conversation(&db, &source);
     db.reopen();
     let (worker, _, _) = fixture(db.seat.clone());
-    assert_eq!(block(db.seat.fallen(refs)).unwrap(), cited);
+    assert_eq!(&block(db.seat.fallen(refs)).unwrap(), refs);
     assert!(block(worker.next(&owner, At(9))).unwrap().is_none());
     silent(&Recall::new(db.seat.clone()), &owner, &context());
 }

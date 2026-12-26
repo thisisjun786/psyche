@@ -5,7 +5,7 @@ use psyche_outlets::{
     commit::Commit,
     outlets::{
         Cx, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet, Plug,
-        PlugError, Seen,
+        PlugError, Seen, SourceRef,
     },
 };
 use serde_json::{Value, json};
@@ -172,12 +172,13 @@ impl Recall {
             return Ok(vec![]);
         }
         // Receipts outlive the correcting record. Read them after the live rows.
-        let replaced: Vec<_> = super::finished(self.seat.as_ref(), owner)
+        let mut replaced: Vec<_> = super::finished(self.seat.as_ref(), owner)
             .await
             .map_err(|e| PlugError(e.0))?
             .iter()
             .filter_map(super::told::replaced)
             .collect();
+        replaced.extend(super::drawing::approved_ranges(&records).map_err(|e| PlugError(e.0))?);
         let obsolete = |p: &super::FactPlace| {
             replaced
                 .iter()
@@ -241,6 +242,14 @@ impl Recall {
             let Some(facts) = body["facts"].as_array() else {
                 continue;
             };
+            // Consume dependencies only when the first fact from this record fits.
+            let mut sources = proposal
+                .made_from
+                .into_iter()
+                .chain(std::iter::once_with(|| SourceRef {
+                    id: format!("record:{}", record.seq),
+                    revision: 1,
+                }));
             for (position, fact) in facts.iter().enumerate() {
                 if stopped(cx) {
                     return Ok(vec![]);
@@ -284,9 +293,9 @@ impl Recall {
                 packed.push(fact.clone());
                 ids.push(id);
                 places.push(place);
-                for source in &proposal.made_from {
-                    if !from.contains(source) {
-                        from.push(source.clone());
+                for source in sources.by_ref() {
+                    if !from.contains(&source) {
+                        from.push(source);
                     }
                 }
                 if packed.len() == MAX_FACTS {

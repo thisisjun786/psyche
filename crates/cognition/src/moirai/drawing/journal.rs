@@ -66,13 +66,9 @@ pub(super) fn bundle(
 
 pub(super) fn configure(run: &mut Private, verify: bool) {
     run.lane.0.push_str("/journal");
-    run.instructions.push_str("\nThe original lines are in order. Only by=person can support a personal statement. Agent speech and notes are context only. A settled act can support its recorded result only. Quote the exact result, set how to its recorded status, and never infer success from speech. Omit any passage overlapping a kept byte range. For an explicit correction of a supplied note, copy the corresponding pair [record, position] from its ids into replaces. Otherwise omit replaces and how. Use line id as message.");
+    run.instructions.push_str("\nThe original lines are in order. Only by=person can support a personal statement. Agent speech and notes are context only. A settled act can support its recorded result only. Quote its complete result including whitespace and never infer success from speech. Omit any passage overlapping a kept byte range.");
     if !verify {
-        let mut schema = rules::schema(false);
-        let props = &mut schema["properties"]["facts"]["items"]["properties"];
-        props["how"] = json!({"enum":["Done","Failed","Blocked","Cut","Unknown"]});
-        props["replaces"] = json!({"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0}});
-        run.shape.schema = Json(schema.to_string());
+        run.instructions.push_str(" Use the line id as message. Always include how and replaces. Set how to the recorded status of an act, otherwise null. For an explicit correction of a supplied note, copy its [record, position] pair from ids into replaces, otherwise set replaces to null.");
     }
 }
 
@@ -115,7 +111,18 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
     let verify = input.get("draft").is_some();
     let candidates = if verify {
         let draft = input["draft"]["facts"].as_array().ok_or_else(invalid)?;
-        let stripped: Vec<_> = draft.iter().map(plain).collect();
+        let stripped = draft
+            .iter()
+            .map(|f| {
+                let fields = plain(f);
+                if f.get("how").is_some() {
+                    rules::act_fields(&fields)
+                } else {
+                    Ok(fields)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(WorkerError)?;
         rules::verify(&json!({"facts":stripped}), &answer).map_err(WorkerError)?;
         let indices = answer["keep"].as_array().ok_or_else(invalid)?;
         draft
@@ -128,7 +135,11 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
         if answer.as_object().is_none_or(|o| o.len() != 1) {
             return Err(invalid());
         }
-        answer["facts"].as_array().ok_or_else(invalid)?.clone()
+        let mut facts = answer["facts"].as_array().ok_or_else(invalid)?.clone();
+        for f in facts.iter_mut().filter_map(Value::as_object_mut) {
+            f.retain(|k, v| !(matches!(k.as_str(), "how" | "replaces") && v.is_null()));
+        }
+        facts
     };
     if candidates.len() > 32 {
         return Err(invalid());
@@ -136,6 +147,7 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
     let mut facts = Vec::new();
     let mut refs = Vec::new();
     let mut corrections = Vec::new();
+    let mut approved = Vec::new();
     for f in candidates {
         if !verify && (f.get("start").is_some() || f.get("end").is_some()) {
             return Err(invalid());
@@ -176,9 +188,19 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
         {
             continue;
         }
-        let message = json!({"id":line["id"],"date":line["date"],"text":text});
+        let fields = if line["by"] == "act" {
+            rules::act_fields(&fact).map_err(WorkerError)?
+        } else {
+            fact.clone()
+        };
+        let evidence = if line["by"] == "act" {
+            fields["quote"].as_str().ok_or_else(invalid)?
+        } else {
+            text
+        };
+        let message = json!({"id":line["id"],"date":line["date"],"text":evidence});
         let checked =
-            rules::draw(&json!([message]), &json!({"facts":[fact]})).map_err(WorkerError)?;
+            rules::draw(&json!([message]), &json!({"facts":[fields]})).map_err(WorkerError)?;
         if checked["facts"][0].is_null() {
             continue;
         }
@@ -209,23 +231,19 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
             }
         }
         if !facts.contains(&fact) {
+            if verify {
+                let index = input["draft"]["facts"]
+                    .as_array()
+                    .ok_or_else(invalid)?
+                    .iter()
+                    .position(|candidate| candidate == &f)
+                    .ok_or_else(invalid)?;
+                approved.push(index);
+            }
             facts.push(fact);
         }
     }
-    // Reissue only verbatim personal statements on recovery. An inferred
-    // paraphrase, act interpretation or correction still needs verification.
-    let verbatim = input["recovering"] == true
-        && facts.iter().all(|fact| {
-            fact["text"] == fact["quote"]
-                && fact.get("how").is_none()
-                && fact.get("replaces").is_none()
-                && lines.iter().any(|line| {
-                    line["by"] == "person"
-                        && line["id"] == fact["message"]
-                        && line["text"] == fact["quote"]
-                })
-        });
-    let kind = if verify || facts.is_empty() || verbatim {
+    let kind = if verify || facts.is_empty() {
         "memory"
     } else {
         "draft"
@@ -233,9 +251,6 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
     let mut body = json!({"facts":facts});
     if let Some(unread) = input.get("unread") {
         body["unread"] = unread.clone();
-    }
-    if !corrections.is_empty() {
-        body["corrections"] = json!(corrections);
     }
     let mut p = proposal(
         step,
@@ -245,6 +260,16 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
     );
     p.made_from = refs;
     validate(&p, lines)?;
+    if !corrections.is_empty() {
+        // The approved ranges are final at verification. Keep only indices
+        // and source IDs here. The draft is the only copy of the words until
+        // the replacement can be published under their original dependencies.
+        let draft = step.key.0.replacen("verify", "draw", 1);
+        p.kind = "selection".into();
+        p.body =
+            Json(json!({"draft":draft,"approved":approved,"corrections":corrections}).to_string());
+        p.made_from.clear();
+    }
     Ok(p)
 }
 
@@ -329,37 +354,90 @@ fn recorded_act_status_wins_over_any_claim_of_success() {
     }
 }
 
+pub(in super::super) fn approved_ranges(
+    records: &[Record],
+) -> Result<Vec<(String, usize, usize)>, WorkerError> {
+    let mut ranges = Vec::new();
+    for row in records.iter().filter(|r| r.proposal.kind == "selection") {
+        let body: Value = serde_json::from_str(&row.proposal.body.0).map_err(|_| invalid())?;
+        for change in body["corrections"].as_array().ok_or_else(invalid)? {
+            ranges.push((
+                change["old"].as_str().ok_or_else(invalid)?.to_owned(),
+                change["start"].as_u64().ok_or_else(invalid)? as usize,
+                change["end"].as_u64().ok_or_else(invalid)? as usize,
+            ));
+        }
+    }
+    Ok(ranges)
+}
+
+fn selected_memory(
+    records: &[Record],
+    selection: &Value,
+    p: &mut Proposal,
+) -> Result<(), WorkerError> {
+    let Some(draft) = records
+        .iter()
+        .find(|r| r.key.0 == selection["draft"] && r.proposal.kind == "draft")
+    else {
+        // Withdrawal hid the draft. Only the supersession survives.
+        return Ok(());
+    };
+    let body: Value = serde_json::from_str(&draft.proposal.body.0).map_err(|_| invalid())?;
+    let mut facts = Vec::new();
+    for index in selection["approved"].as_array().ok_or_else(invalid)? {
+        let mut fact = body["facts"][index.as_u64().ok_or_else(invalid)? as usize].clone();
+        let fields = fact.as_object_mut().ok_or_else(invalid)?;
+        fields.remove("replaces");
+        fields.remove("how");
+        let source = draft
+            .proposal
+            .made_from
+            .iter()
+            .find(|s| s.id == fact["message"])
+            .ok_or_else(invalid)?;
+        if !p.made_from.contains(source) {
+            p.made_from.push(source.clone());
+        }
+        facts.push(fact);
+    }
+    p.kind = "memory".into();
+    p.body = Json(json!({"facts":facts}).to_string());
+    Ok(())
+}
+
 pub(super) fn replacement(
     records: &[Record],
     done: &HashSet<StepKey>,
 ) -> Result<Option<Todo>, WorkerError> {
-    for r in records.iter().filter(|r| r.proposal.kind == "memory") {
+    for r in records
+        .iter()
+        .filter(|r| matches!(r.proposal.kind.as_str(), "selection" | "memory"))
+    {
         let body: Value = serde_json::from_str(&r.proposal.body.0).map_err(|_| invalid())?;
         let Some(changes) = body["corrections"].as_array() else {
             continue;
         };
-        for change in changes {
+        for (i, change) in changes.iter().enumerate() {
             let old = change["old"].as_str().ok_or_else(invalid)?;
             let start = change["start"].as_u64().ok_or_else(invalid)? as usize;
             let end = change["end"].as_u64().ok_or_else(invalid)? as usize;
-            let line = r
-                .proposal
-                .made_from
-                .iter()
-                .find(|s| s.id == change["line"])
-                .ok_or_else(invalid)?;
-            let key = replacement_key(old, start, end, &line.id);
-            if done.contains(&key) {
+            let line = change["line"].as_str().ok_or_else(invalid)?;
+            let key = replacement_key(old, start, end, line);
+            if done.contains(&key) || records.iter().any(|r| r.key == key) {
                 continue;
             }
             let step = Step {
                 key,
                 owner: r.owner.clone(),
                 engine: r.engine.clone(),
-                basis: vec![line.clone()],
+                basis: Vec::new(),
                 seen: None,
             };
-            let p = proposal(&step, r.proposal.at, "replace", json!({"old":old}));
+            let mut p = proposal(&step, r.proposal.at, "replace", json!({"old":old}));
+            if i == 0 && r.proposal.kind == "selection" {
+                selected_memory(records, &body, &mut p)?;
+            }
             return Ok(Some(Todo::Ready(step, p)));
         }
     }

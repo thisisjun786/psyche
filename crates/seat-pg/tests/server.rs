@@ -304,6 +304,28 @@ async fn check_hidden(seat: &PostgresSeat, chain: &[SourceRef], live: &[Record])
     }
 }
 
+async fn check_bodies(id: &str, original: &[Record], fallen: bool) {
+    let raw = client()
+        .await
+        .query(
+            "SELECT seq, body FROM psyche_seat.records r
+             JOIN psyche_seat.seats s ON r.seat=s.id WHERE s.name=$1 ORDER BY seq",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(raw.len(), original.len());
+    for (index, (row, record)) in raw.iter().zip(original).enumerate() {
+        assert_eq!(row.get::<_, i64>(0) as u64, record.seq);
+        let expected = if fallen && index + 1 < original.len() {
+            ""
+        } else {
+            record.proposal.body.0.as_str()
+        };
+        assert!(row.get::<_, &str>(1) == expected, "body at {}", record.seq);
+    }
+}
+
 async fn withdrawal_trial(cut: Cut) -> Outcome<()> {
     const LAST: u64 = 16_386;
     let id = name("withdraw");
@@ -334,7 +356,9 @@ async fn withdrawal_trial(cut: Cut) -> Outcome<()> {
     let recovered = open(&id).await;
     let mut live = original[LAST as usize..].to_vec();
     // Inspect both streams before an idempotent retry could hide a torn update.
-    if recovered.fallen_since(0, 1).await.unwrap().is_empty() {
+    let standing = recovered.fallen_since(0, 1).await.unwrap().is_empty();
+    check_bodies(&id, &original, !standing).await;
+    if standing {
         assert!(!outcome.acknowledged(), "lost successful withdrawal");
         assert!(rows(&recovered).await == original);
         assert!(recovered.fallen(&chain).await.unwrap().is_empty());
@@ -343,6 +367,7 @@ async fn withdrawal_trial(cut: Cut) -> Outcome<()> {
         check_hidden(&recovered, &chain, &live).await;
     }
     recovered.withdraw("journal").await.unwrap();
+    check_bodies(&id, &original, true).await;
     check_hidden(&recovered, &chain, &live).await;
     assert_eq!(done(&recovered).await, completions);
     let later = note("later", vec![]);

@@ -92,7 +92,7 @@ fn all(b: &impl Bench, w: &Owner) -> Vec<Record> {
     b.block(b.seat().read("e", w, 0, 99)).unwrap()
 }
 
-/// Run 30 rules, each on a fresh bench. One fault can break several rules.
+/// Run 31 rules, each on a fresh bench. One fault can break several rules.
 pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
     let mut out = vec![];
     let mut rule = |name: &'static str, f: &dyn Fn(&mut B) -> Option<bool>| {
@@ -379,6 +379,10 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
     rule(
         "only the dependent record falls in a batch",
         &batch::withdraw,
+    );
+    rule(
+        "a withdrawal crosses a diamond once and preserves standing relatives",
+        &batch::diamond,
     );
     rule("one refused proposal leaves no batch", &batch::refuse);
     rule("an interrupted batch is all or nothing", &batch::interrupt);

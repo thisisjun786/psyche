@@ -77,7 +77,18 @@ impl Commit for Pages {
     ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
         unreachable!()
     }
-    fn commit<'a>(&'a self, _: Claim, _: Proposal) -> BoxFuture<'a, Result<Committed, Unsure>> {
+    fn commit<'a>(
+        &'a self,
+        _: Claim,
+        _: Vec<Proposal>,
+    ) -> BoxFuture<'a, Result<Committed, Unsure>> {
+        unreachable!()
+    }
+    fn fallen_since<'a>(
+        &'a self,
+        _: u64,
+        _: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
         unreachable!()
     }
     fn release<'a>(&'a self, _: Claim) -> BoxFuture<'a, Result<(), Unsure>> {

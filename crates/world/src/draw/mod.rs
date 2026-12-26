@@ -2,7 +2,7 @@
 //! Restartable World progression. Only the host can claim and accept the proposals.
 pub(crate) mod draft;
 mod history;
-mod memory;
+pub(crate) mod memory;
 mod request;
 #[cfg(test)]
 mod tests;

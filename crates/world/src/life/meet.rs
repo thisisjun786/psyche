@@ -227,6 +227,6 @@ pub(super) fn read(
     Ok(body)
 }
 
-fn spoken(r: &Running) -> bool {
+pub(super) fn spoken(r: &Running) -> bool {
     r.turns.iter().any(|t| t.words.is_some())
 }

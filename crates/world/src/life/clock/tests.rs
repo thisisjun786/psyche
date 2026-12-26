@@ -597,7 +597,7 @@ fn date(at: Ms) -> Next {
 
 fn agreement() -> (Sim, String) {
     let (mut sim, open) = meeting();
-    let offers = [at(0, 10, 0), at(0, 12, 30), at(1, 10, 0)].map(|t| Offer {
+    let offers = [at(0, 9, 59), at(0, 12, 30), at(1, 10, 0)].map(|t| Offer {
         plan: None,
         over: false,
         aim: "Draw a map.".into(),

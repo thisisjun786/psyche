@@ -210,6 +210,23 @@ fn only_a_shared_plan_makes_two_people_do_something_together() {
 }
 
 #[test]
+fn a_step_set_for_the_middle_of_a_talk_starts_when_it_is_over() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    for (minutes, starts) in [(1, 2), (2, 2), (3, 3)] {
+        let mut l = start(&s);
+        speak(&s, &mut l, offer(AT + minutes * MINUTE, "pier"));
+        speak(&s, &mut l, answer(1, true));
+        speak(&s, &mut l, say("Ready."));
+        speak(&s, &mut l, say("Coming."));
+        let c = finish(&s, &l);
+        assert_eq!(c.until, AT + 2 * MINUTE);
+        let next = c.agreed[0].next.as_ref().unwrap();
+        assert_eq!(next.at, AT + starts * MINUTE);
+    }
+}
+
+#[test]
 fn a_talk_ends_on_a_whole_minute() {
     let mut s = setting();
     s.rules.turns = 3;

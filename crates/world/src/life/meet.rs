@@ -154,13 +154,19 @@ pub(super) fn ask(
 
 fn close(setting: &Setting, r: &Running) -> Close {
     let at = r.open.at;
+    let until = ends(at, r.turns.len());
+    let mut agreed = answers::agreements(&r.turns);
+    // Nobody can set out before the talk is over, so "right now" means its end.
+    for next in agreed.iter_mut().filter_map(|o| o.next.as_mut()) {
+        next.at = next.at.max(until);
+    }
     Close {
         meeting: r.open.meeting.clone(),
         at,
-        until: ends(at, r.turns.len()),
+        until,
         ending: ending(setting, r).unwrap_or(Ending::Limit),
         what: None,
-        agreed: answers::agreements(&r.turns),
+        agreed,
         sides: vec![],
     }
 }

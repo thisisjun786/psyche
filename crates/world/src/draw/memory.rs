@@ -14,11 +14,25 @@ const RUN: usize = 10;
 // A sentence boundary lets us match one word less than an arbitrary run.
 const SENTENCE_RUN: usize = RUN - 2;
 
-fn compact(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+// Keep boundaries around words even in mixed prose. Hangul, kana and Han
+// can run together across spaces, so only those runs omit separators.
+fn folded(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_word = false;
+    for c in text.chars().flat_map(char::to_lowercase) {
+        let word = c.is_alphanumeric() && !east_asian(c);
+        if word != in_word && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        if c.is_alphanumeric() {
+            out.push(c);
+        }
+        in_word = word;
+    }
+    if in_word {
+        out.push(' ');
+    }
+    out
 }
 
 fn east_asian(c: char) -> bool {
@@ -33,9 +47,9 @@ fn words(text: &str) -> Vec<&str> {
 
 fn windows(note: &str, patterns: &mut Vec<String>) {
     for window in words(note).windows(WORDS) {
-        patterns.push(window.concat());
+        patterns.push(folded(&window.join(" ")));
     }
-    for run in compact(note).split(|c| !east_asian(c)) {
+    for run in folded(note).split(|c| !east_asian(c)) {
         for part in run.chars().collect::<Vec<_>>().windows(RUN) {
             patterns.push(part.iter().collect());
         }
@@ -45,10 +59,10 @@ fn windows(note: &str, patterns: &mut Vec<String>) {
 fn visit(value: &Value, patterns: &[String]) -> bool {
     match value {
         Value::String(text) => {
-            let folded = compact(text);
+            let normalized = folded(text);
             patterns
                 .iter()
-                .any(|part| folded.contains(part) || text.contains(part))
+                .any(|part| normalized.contains(part) || text.contains(part))
         }
         Value::Array(items) => items.iter().any(|v| visit(v, patterns)),
         Value::Object(fields) => fields.values().any(|v| visit(v, patterns)),
@@ -60,22 +74,26 @@ pub(super) fn copied(body: &Value, memories: &[Value]) -> bool {
     let notes: Vec<_> = memories
         .iter()
         .filter_map(|m| m["detail"].as_str())
-        .map(str::to_lowercase)
+        .map(str::to_owned)
         .collect();
     let mut patterns = Vec::new();
     for note in &notes {
-        let full = compact(note);
+        let full = folded(note);
         if full.is_empty() {
             // A symbol-only memory still counts in full.
             patterns.push(note.trim().to_owned());
             continue;
         }
-        patterns.push(full);
+        // A name alone can appear in every diary entry and exhaust all retries.
+        if words(note).len() >= 2 || note.chars().filter(|&c| east_asian(c)).count() >= SENTENCE_RUN
+        {
+            patterns.push(full);
+        }
         for sentence in note.split(['.', '!', '?', '。', '！', '？']) {
             if words(sentence).len() >= SENTENCE
                 || sentence.chars().filter(|&c| east_asian(c)).count() >= SENTENCE_RUN
             {
-                patterns.push(compact(sentence));
+                patterns.push(folded(sentence));
             }
         }
     }
@@ -88,7 +106,7 @@ pub(super) fn copied(body: &Value, memories: &[Value]) -> bool {
             let l = words(left);
             let r = words(right);
             if l.len() >= 2 && r.len() >= 2 {
-                patterns.push(l[l.len() - 2..].concat() + &r[..2].concat());
+                patterns.push(folded(&[&l[l.len() - 2..], &r[..2]].concat().join(" ")));
             }
         }
     }

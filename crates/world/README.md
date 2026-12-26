@@ -36,12 +36,16 @@ observation is omitted, a lost plan skips the step, and a completed event
 depends only on World records.
 
 Before proposing an event, the worker checks every answer string, including
-views and posts, for copied passages. Comparison ignores case, punctuation
-and spacing. Five consecutive words or ten consecutive Hangul, kana or Han
-characters count, even across sentence boundaries. A complete sentence
+views and posts, for copied passages. Comparison ignores case and folds
+punctuation and whitespace into word boundaries. Hangul, kana and Han
+runs can match across spaces. Five consecutive words or ten consecutive
+Hangul, kana or Han characters count across sentence boundaries. A complete sentence
 counts from three words or eight such characters. Two words from the end
 of one memory joined to two from the start of another also count.
-A shorter memory counts when copied in full.
+A whole memory counts from two words or eight Hangul, kana or Han
+characters. This lets a diary mention a name such as 리드. It also means
+that a short unspaced sentence such as 下雨了 can pass even when copied.
+A two-word memory such as 비가 왔다 still blocks 아침부터 비가 왔다.
 **This check cannot detect a retelling in other words.** On the same worker,
 a retry of that step gets a brief explanation without quoting the memory.
 Only the step key is held in memory. Restarting loses the hint while the seat

@@ -14,7 +14,7 @@ fn scene(setting: &Setting, life: &Life, at: Ms, e: &Encounter) -> Value {
         let doing = life
             .stays
             .get(id)
-            .filter(|s| s.place == e.place)
+            .filter(|s| s.place == e.place && s.busy_until > at)
             .and_then(|s| s.what.as_deref());
         json!({"id":id,"name":setting.person(id).map(|p|&p.name),"doing":doing})
     });

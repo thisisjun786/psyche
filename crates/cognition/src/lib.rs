@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 #![cfg_attr(not(test), warn(clippy::allow_attributes_without_reason))]
 
 pub mod moirai;

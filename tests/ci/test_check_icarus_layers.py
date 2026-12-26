@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+# SPDX-License-Identifier: MIT
 """Exercise the layer check against Cargo's own description of small workspaces."""
 
 import subprocess
@@ -51,6 +51,37 @@ def add(root: Path, name: str, declaration: str) -> None:
 
 
 def test_allowed_edges_and_external_library(workspace: Path) -> None:
+    assert check_icarus_layers.check_repo(workspace) == []
+
+
+@pytest.mark.parametrize("folder", ["core", "crates/core", "crates/core/controller"])
+@pytest.mark.parametrize("section, kind", [
+    ("", "normal"),
+    ("[dev-dependencies]", "dev"),
+    ("[build-dependencies]", "build"),
+    ("[target.'cfg(windows)'.dependencies]", "normal"),
+])
+def test_every_engine_must_build_without_the_core(workspace: Path, folder: str, section: str, kind: str) -> None:
+    if folder == "crates/core/controller":
+        crate(workspace / "crates/core", "showroom")
+    crate(workspace / folder, "example-agent")
+    crate(workspace / "crates/storage", "storage",
+          f'{section}\napp = {{ package = "example-agent", path = "../../{folder}" }}')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any(f"storage -> example-agent ({kind})" in error and folder in error for error in errors)
+
+
+def test_an_independent_workspace_cannot_import_the_core(workspace: Path) -> None:
+    crate(workspace / "core", "example-agent")
+    crate(workspace / "tests/replay", "replay",
+          '[dev-dependencies]\nexample-agent = { path = "../../core" }\n[workspace]')
+    assert any("replay -> example-agent (dev)" in error for error in check_icarus_layers.check_repo(workspace))
+
+
+def test_the_showroom_can_assemble_engines_and_core_parts(workspace: Path) -> None:
+    crate(workspace / "core", "original-core")
+    crate(workspace / "crates/core", "example-agent",
+          'original-core = { path = "../../core" }\npsyche-loop = { path = "../loop" }')
     assert check_icarus_layers.check_repo(workspace) == []
 
 

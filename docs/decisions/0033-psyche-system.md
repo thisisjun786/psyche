@@ -2,6 +2,8 @@
 
 **Accepted, partly built** · [Decision index](README.md) · [Module map](../development/modules.md) · Extended by [0034](0034-psyche-proposes-core-commits.md) and [0036](0036-riya-connects-models.md)
 
+Licence terms superseded by [0038](0038-licence-boundary.md).
+
 ## The choice
 
 A person asks an agent to look into a venue. The agent answers in its own voice and hands the search to a worker. It remembers that a similar venue was too loud last year, and it mentions the cafe where it spent the morning in World. Each part of that answer comes from a different engine, and a contributor who wants to change one part must know where it lives.

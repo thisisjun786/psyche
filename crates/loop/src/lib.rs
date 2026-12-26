@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Pure run decisions. The caller performs effects in order and supplies events.
 #![no_std]
 #![forbid(unsafe_code, clippy::disallowed_methods, clippy::disallowed_types)]

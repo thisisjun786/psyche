@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 
 use psyche_outlets::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
 use std::{

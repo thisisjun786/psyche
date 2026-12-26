@@ -1,9 +1,9 @@
-# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+# SPDX-License-Identifier: MIT
 [package]
 name = "psyche-types"
 version.workspace = true
 edition = "2024"
-license-file = "../../LICENSE"
+license = "MIT"
 publish = false
 
 [dependencies]

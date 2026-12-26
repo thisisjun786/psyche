@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when a part of the tree that came from another project has no row in docs/licenses.md, or when the files under
-the LINA Module License and the list of what it covers differ, or when its terms are not the approved text.
+"""Check project licence boundaries, inherited sources and notices in release archives.
 
     python3 scripts/ci/check_ported_notices.py [--root <checkout>]
 """
@@ -9,9 +8,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 TABLE = "docs/licenses.md"
@@ -21,25 +22,104 @@ COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer"
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
 SPDX = re.compile(r"SPDX-Licen[cs]e-Identifier:\s*([^\n]*?)\s*(?:-->|\*/)?\s*$", re.IGNORECASE)
-OWN = "LicenseRef-Sustainable-Use-1.0"
-# The second licence of LINA's own code: its identifier, its text and the list of what it covers.
-MODULE = "LicenseRef-LINA-Module-1.1"
-MODULE_TEXT = "LICENSES/LINA-Module-1.1.txt"
-# The owner approved this exact text (lina#3117). Other terms need a new approval and a version of their own.
-MODULE_TEXT_SHA256 = "5500326fbe84eb89b52bb680097c5c9eafe66ef54c82522d5971d7a9e688436b"
-MODULE_LIST = "LICENSES/module-files.txt"
-MODULE_FOLDERS = ("crates/cognition/", "core/src/memory/", "core/src/world/", "crates/world/")
-# Folders that hold code of the two modules beside other code, each with its parts that are not theirs: a file or a folder
-# by its name without the extension. They are named here and not in MODULE_LIST, because the terms cover every file of a
-# folder that list names.
-MIXED_FOLDERS = {"core/src/application/": {"capture", "evaluation", "intake", "services", "sessions", "upkeep"}}
-# Covered files that need no identifier: prompts and data, whose text is used as it is.
-MODULE_TEXTS = (".md", ".txt", ".json", ".jsonl")
-# Covered files must be LINA's own, so more wordings of an outside origin count there.
-MODULE_MARKER = re.compile(
+CORE = ("core/", "crates/core/")
+SUL = "LicenseRef-Sustainable-Use-1.0"
+RETIRED = "LicenseRef-LINA-Module-1.1"
+TERMS = b"## Sustainable Use License\n"
+TERMS_SHA256 = "919f3c042e934ce1f258c85c6f99f0aa57c34e20cccb023dd95b0c41ebed564e"
+MIT_EXCEPTIONS = {
+    "core/src/application/affection.rs",
+    "core/src/application/context.rs",
+    "core/src/application/friendships.rs",
+    "core/src/application/inner_events.rs",
+    "core/src/application/inner_layer.rs",
+    "core/src/application/relationship_line.rs",
+    "core/src/application/self_refiner.rs",
+    "core/src/application/tastes.rs",
+    "core/src/memory/impact.rs",
+    "core/src/talk/bond_guard.rs",
+}
+ORIGIN = re.compile(
     r"\b(derived|copied|translated) from (https?://|(?:www|github|gitlab|codeberg|bitbucket)\.|[\w.-]+/[\w.-]+(?![\w.-])(?= *(?:$|[(,;@]|v?\d|under\b)))"
     r"|\blicensed under\b(?! (?:the )?LINA\b)"
     r"|(?:\bcopyright\b(?=\s*(?:\(c\)|©|(?:19|20)\d\d))|(?:\(c\)|©)(?=\s*(?:19|20)\d\d))(?!(?:\(c\)|[©\d\s,-])*LINA\b)", re.IGNORECASE)
+
+
+def check_terms(root: Path, tracked: set[str]) -> list[str]:
+    errors = []
+    for folder in CORE:
+        if folder == "crates/core/" and not any(p.startswith(folder) for p in tracked):
+            continue
+        path = folder + "LICENSE"
+        file = root / path
+        if path not in tracked or not file.is_file() or file.is_symlink():
+            errors.append(f"{path} is missing: commit the approved core licence")
+            continue
+        data = file.read_bytes()
+        _, heading, body = data.partition(TERMS)
+        if hashlib.sha256(heading + body).hexdigest() != TERMS_SHA256:
+            errors.append(f"{path}: differs from the text the owner approved. Restore the original terms.")
+        elif folder == "crates/core/" and (root / "core/LICENSE").is_file() and data != (root / "core/LICENSE").read_bytes():
+            errors.append(f"{path}: copy core/LICENSE including the scope note")
+    for path in sorted(MIT_EXCEPTIONS - tracked):
+        errors.append(f"{path}: missing MIT exception. Check its new location and update docs/licenses.md.")
+    return errors
+
+
+def declarations(root: Path, path: str, text: str) -> list[tuple[int, str]]:
+    result = [(n, match[1]) for n, line in enumerate(text.splitlines(), 1) if (match := SPDX.search(line))]
+    if Path(path).name == "Cargo.toml":
+        manifest = tomllib.loads(text)
+        for section in (manifest, manifest.get("workspace", {})):
+            package = section.get("package", {})
+            value = package.get("license")
+            if isinstance(value, str):
+                result.append((1, value))
+            elif value == {"workspace": True} and path.startswith(CORE):
+                # The outer workspace's default grant is MIT.
+                result.append((1, "MIT"))
+            license_file = package.get("license-file")
+            if isinstance(license_file, str):
+                target = ((root / path).parent / license_file).resolve()
+                if target == (root / "LICENSE").resolve():
+                    result.append((1, "MIT"))
+                elif target in {(root / folder / "LICENSE").resolve() for folder in CORE}:
+                    result.append((1, SUL))
+    elif Path(path).name == "package.json":
+        value = json.loads(text).get("license")
+        if isinstance(value, str):
+            result.append((1, value))
+    return result
+
+
+def check_source(root: Path, path: str, in_row: bool) -> list[str]:
+    exception = path in MIT_EXCEPTIONS
+    core = path.startswith(CORE) and not exception
+    expected = SUL if core else "MIT"
+    try:
+        text = (root / path).read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError):
+        if exception or path.startswith(("crates/cognition/", "crates/world/")) or path.endswith(".rs"):
+            return [f"{path}: cannot verify licence of unreadable source"]
+        return []
+    try:
+        names = declarations(root, path, text)
+    except (tomllib.TOMLDecodeError, json.JSONDecodeError) as error:
+        return [f"{path}: cannot read licence metadata: {error}"]
+    if exception and (in_row or not any(n <= 2 and name == "MIT" for n, name in names)):
+        return [f"{path}: keep the MIT engine exception marked in the first two lines and outside inherited slices"]
+    for number, name in names:
+        ids = set(re.findall(r"[\w.-]+", name))
+        if RETIRED in ids or (not core and SUL in ids) or (core and "MIT" in ids):
+            return [f"{path}:{number}: {name} violates the licence boundary. Use {expected} for project code."]
+        if not in_row and name != expected:
+            return [f"{path}:{number}: names another licence, and no row of {TABLE} holds the file"]
+    if not in_row:
+        for number, line in enumerate(text.splitlines(), 1):
+            if MARKER.search(line) or ORIGIN.search(line):
+                return [f"{path}:{number}: names another source or licence, and no row of {TABLE} holds the file"]
+    return []
+
 
 def check(root: Path) -> list[str]:
     table = root / TABLE
@@ -88,49 +168,8 @@ def check(root: Path) -> list[str]:
         errors.append(f"{TABLE}: no table with the columns {' | '.join(COLUMNS)}")
 
     in_slice = lambda path: any(path == c or (c.endswith("/") and path.startswith(c)) for c in covered)
-    module: set[str] = set()
-    for path in (MODULE_TEXT, MODULE_LIST):
-        if not (root / path).is_file():
-            errors.append(f"{path} is missing: it belongs to the LINA Module License")
-    if (root / MODULE_TEXT).is_file() and hashlib.sha256((root / MODULE_TEXT).read_bytes()).hexdigest() != MODULE_TEXT_SHA256:
-        errors.append(f"{MODULE_TEXT}: differs from the text the owner approved; restore it, or publish approved new terms as a new version")
-    if (root / MODULE_LIST).is_file():
-        folders, excluded = [], set()
-        for line in (root / MODULE_LIST).read_text(encoding="utf-8").splitlines():
-            if not line.strip() or line.startswith("#"):
-                continue
-            kind, _, entry = line.partition(" ")
-            path, _, reason = entry.partition(": ")
-            if kind in ("folder", "planned") and entry.endswith("/"):
-                folders.append(entry)
-                if kind == "folder" and not any(p.startswith(entry) for p in tracked):
-                    errors.append(f"{MODULE_LIST}: the folder {entry} holds no file; correct it, or name it as planned")
-                continue
-            if kind not in ("covered", "excluded") or (kind == "excluded") != bool(reason.strip()):
-                errors.append(f"{MODULE_LIST}: {line!r} is not 'folder PATH/', 'planned PATH/', 'covered PATH' or 'excluded PATH: REASON'")
-                continue
-            if path in module | excluded:
-                errors.append(f"{MODULE_LIST}: {path} has two entries")
-            if path not in tracked:
-                errors.append(f"{MODULE_LIST}: {path} is not a file of this repository")
-            elif kind == "covered" and in_slice(path):
-                errors.append(f"{MODULE_LIST}: {path} lies in a row of {TABLE}, which has its own licence")
-            elif kind == "excluded" and not path.startswith(tuple(folders)):
-                errors.append(f"{MODULE_LIST}: {path} is excluded, but no folder above it is covered")
-            (module if kind == "covered" else excluded).add(path)
-        errors.extend(f"{MODULE_LIST}: does not name the folder {f}" for f in MODULE_FOLDERS if f not in folders)
-        if not module:
-            errors.append(f"{MODULE_LIST}: names no covered file")
-        for path in tracked:
-            if path.startswith(tuple(folders)) and path not in module | excluded:
-                errors.append(f"{path}: new in a folder of the LINA Module License; add it to {MODULE_LIST} as covered, "
-                              "or as excluded with a reason")
-            for folder, others in MIXED_FOLDERS.items():
-                if path.startswith(folder) and path not in module and path[len(folder):].split("/")[0].split(".")[0] not in others:
-                    errors.append(f"{path}: new in {folder}, which holds code of the LINA Module License; add it to {MODULE_LIST} "
-                                  "as covered, or name its part in MIXED_FOLDERS of this script")
-    # The binaries of lina-server hold the covered code, so that archive carries the text and the list.
-    own = {"lina-server": {MODULE_TEXT, MODULE_LIST}}
+    errors.extend(check_terms(root, set(tracked)))
+    own = {"lina-server": {"core/LICENSE"}}
 
     carried, all_carried, release = {}, set(), root / RELEASE_LIST
     if not release.is_file():
@@ -157,28 +196,12 @@ def check(root: Path) -> list[str]:
             if path != RELEASE_LIST and path not in named_notices and path not in all_carried:
                 errors.append(f"{path}: no row of {TABLE} names it as a notice file")
             continue
+        if path in {"core/LICENSE", "crates/core/LICENSE"}:
+            continue
         if not in_row and NOTICE_NAME.match(Path(path).name):
             errors.append(f"{path}: a licence, notice or source-record file outside every row of {TABLE}")
             continue
-        try:
-            text = (root / path).read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            if path in module:
-                errors.append(f"{path}: {MODULE_LIST} covers it, and it cannot be read as text")
-            continue
-        lines = text.splitlines()
-        names = [spdx.group(1) if (spdx := SPDX.search(line)) else None for line in lines]
-        if path in module and (set(names) - {MODULE, None} or (not path.lower().endswith(MODULE_TEXTS) and MODULE not in names[:2])):
-            errors.append(f"{path}: {MODULE_LIST} covers it, so one of its first two lines, and no other licence line, must give {MODULE}")
-        elif path not in module and MODULE in names:
-            errors.append(f"{path}: carries {MODULE}, and {MODULE_LIST} does not cover it")
-        if in_row:
-            continue
-        for number, (line, name) in enumerate(zip(lines, names), 1):
-            if MARKER.search(line) or (MODULE_MARKER.search(line) if path in module else name not in (None, OWN, MODULE)):
-                errors.append(f"{path}:{number}: names another source or licence, and " + (
-                    "outside code is not accepted in covered files" if path in module else f"no row of {TABLE} holds the file"))
-                break
+        errors.extend(check_source(root, path, in_row))
     return errors
 
 def main() -> int:

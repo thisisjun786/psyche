@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 # psyche-outlets
 
 This crate defines how a host connects a run to extensions, a model and

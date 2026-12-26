@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+# SPDX-License-Identifier: MIT
 [workspace]
 
 [package]
@@ -6,7 +6,7 @@ name = "icarus-replay"
 version = "0.0.0"
 edition = "2024"
 publish = false
-license-file = "../../LICENSE"
+license = "MIT"
 
 [dev-dependencies]
 psyche-loop = { path = "../../crates/loop" }

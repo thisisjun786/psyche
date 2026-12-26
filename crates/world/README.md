@@ -1,5 +1,7 @@
 # World engine (Cradle)
 
+Cradle is [MIT licensed](../../LICENSE). The [licence policy](../../docs/licenses.md#licence-policy) lists the engine files that remain in the core.
+
 `src/world/` holds character, encounters,
 events, model choices, the runner, the World switch and whereabouts.
 Agent identity and work assignments stay in [`core/src/world/`](../../core/src/world/).

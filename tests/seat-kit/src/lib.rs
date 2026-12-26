@@ -6,7 +6,7 @@ mod process;
 mod recovery;
 mod visibility;
 
-pub use recovery::{commit, fence, race};
+pub use recovery::{batch, commit, fence, race};
 pub use visibility::{index, visible, withdrawal};
 
 use psyche_outlets::{At, Json, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
@@ -60,7 +60,15 @@ fn acquire(b: &impl Bench, step: Step, now: u64) -> Claim {
 }
 
 fn submit(b: &impl Bench, c: Claim, proposal: Proposal) -> Result<u64, Refusal> {
-    match b.block(b.seat().commit(c, proposal)).unwrap() {
+    let numbers = write(b, c, vec![proposal])?;
+    let [seq] = numbers.as_slice() else {
+        panic!("expected a single receipt, got {numbers:?}");
+    };
+    Ok(*seq)
+}
+
+fn write(b: &impl Bench, c: Claim, proposals: Vec<Proposal>) -> Result<Vec<u64>, Refusal> {
+    match b.block(b.seat().commit(c, proposals)).unwrap() {
         Committed::Written(n) => Ok(n),
         Committed::Refused(reason) => Err(reason),
         Committed::Already(_) => panic!("fresh claim was already committed"),

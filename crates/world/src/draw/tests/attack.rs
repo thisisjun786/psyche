@@ -79,7 +79,7 @@ fn go(seat: &Seat, w: &World, now: At, t: u64, reply: &Json) -> Option<(Step, St
             q.first.input.clone(),
         ),
     };
-    let kind = p.kind.clone();
+    let kind = p[0].kind.clone();
     assert!(matches!(
         block(seat.commit(c, p)).unwrap(),
         Committed::Written(_)
@@ -242,7 +242,7 @@ fn a_wrong_post_time_does_not_cost_the_event() {
         }],
     );
     assert!(got.is_ok(), "{:?}", got.err());
-    let body: serde_json::Value = serde_json::from_str(&got.unwrap().body.0).unwrap();
+    let body: serde_json::Value = serde_json::from_str(&got.unwrap()[0].body.0).unwrap();
     assert_eq!(body["post"]["posted_at"], 10 * HOUR);
     assert!(!q.first.instructions.contains("posted_at"));
     assert!(!q.first.shape.schema.0.contains("posted_at"));
@@ -288,7 +288,7 @@ fn one_action_in_the_language_of_the_character_material() {
     assert!(draw(&"a".repeat(2049)).is_err());
     let event = "파란 탁자 위에 지도를 펼쳤다.";
     let proposal = draw(event).unwrap();
-    assert!(proposal.body.0.contains(event));
+    assert!(proposal[0].body.0.contains(event));
 }
 
 #[test]

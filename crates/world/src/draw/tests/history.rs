@@ -23,7 +23,7 @@ fn return_with_view(kite: &str) -> (Place, World) {
     let proposal = check(&world(&p.1), &s, &runs.first, close).unwrap();
     assert_eq!(
         block(p.1.commit(c, proposal)).unwrap(),
-        Committed::Written(4)
+        Committed::Written(vec![4])
     );
     advance(&p.1, 4);
     let Activity::Meet(mut m) = plan().remove(1) else {
@@ -43,7 +43,7 @@ fn return_with_view(kite: &str) -> (Place, World) {
     };
     assert_eq!(
         block(p.1.commit(c, opening)).unwrap(),
-        Committed::Written(6)
+        Committed::Written(vec![6])
     );
     (p, w)
 }
@@ -55,7 +55,7 @@ fn ask(w: &World) -> (Step, Private) {
     (s, *runs.first)
 }
 
-fn check(w: &World, s: &Step, run: &Private, body: Value) -> Result<Proposal, WorkerError> {
+fn check(w: &World, s: &Step, run: &Private, body: Value) -> Result<Vec<Proposal>, WorkerError> {
     w.read(
         s,
         &[Asked {
@@ -110,7 +110,7 @@ fn develop(p: &Place, w: &World) {
         let proposal = check(w, &s, &run, json!({"event":event})).unwrap();
         assert_eq!(
             block(p.1.commit(c, proposal)).unwrap(),
-            Committed::Written(t + 1)
+            Committed::Written(vec![t + 1])
         );
     }
 }
@@ -196,7 +196,7 @@ fn history_accepts_the_original_script_at_a_return_meeting() {
             .unwrap();
         assert_eq!(
             block(p.1.commit(c, proposal)).unwrap(),
-            Committed::Written(t + 1)
+            Committed::Written(vec![t + 1])
         );
     }
     assert!(block(w.next(&owner(), END)).unwrap().is_none());

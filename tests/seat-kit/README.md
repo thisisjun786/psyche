@@ -19,7 +19,9 @@ thread. The probe re-executes that test by name with `--exact --nocapture`.
 See [the tests](tests/crash.rs) and [the adapter](tests/support/seat.rs).
 
 * `commit` compares the receipt, whole records and completion keys across
-  recovery, retry and another open.
+  recovery, retry and another open. `batch` repeats the sweep with three
+  distinct proposals and checks consecutive numbers, order and a single
+  completion at the last record.
 * `fence` kills a holder, advances logical time past expiry and submits its
   saved claim after takeover. `race` releases two ready contenders and
   checks their receipts against the surviving record.

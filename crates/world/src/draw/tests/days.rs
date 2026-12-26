@@ -46,9 +46,9 @@ fn live_day(times: &[u64], close: u64) {
                 }],
             )
             .unwrap();
-        assert_eq!(proposal.at, At(at));
+        assert_eq!(proposal[0].at, At(at));
         assert_eq!(
-            proposal.kind,
+            proposal[0].kind,
             if at == close {
                 "world_day_close"
             } else {
@@ -57,7 +57,7 @@ fn live_day(times: &[u64], close: u64) {
         );
         assert_eq!(
             block(p.1.commit(c, proposal)).unwrap(),
-            Committed::Written(i as u64 + 1)
+            Committed::Written(vec![i as u64 + 1])
         );
         assert!(block(w.next(&owner(), At(at))).unwrap().is_none());
     }
@@ -197,7 +197,10 @@ fn legacy_records_are_history_but_cannot_complete_a_named_day() {
         body: Json(r#"{"detail":"Older entry."}"#.into()),
         made_from: vec![],
     };
-    assert_eq!(block(p.1.commit(c, old)).unwrap(), Committed::Written(1));
+    assert_eq!(
+        block(p.1.commit(c, vec![old])).unwrap(),
+        Committed::Written(vec![1])
+    );
     p.reopen();
     let schedule = Schedule::new(owner(), vec![journal("0", &[HOUR], 2 * HOUR)]).unwrap();
     let w = World::new(schedule, Arc::new(p.1.clone()), "script".into());

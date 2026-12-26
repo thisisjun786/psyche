@@ -191,7 +191,7 @@ async fn rejected_counts_survive_shortening_only_in_the_audit_log() {
         &Cancel::default(),
     )
     .await;
-    assert_eq!(work.outcome, WRITTEN);
+    assert_eq!(work.outcome, written());
     assert_eq!(work.lost_receipts, 0);
     let files = FileReceipts::at(dir.path());
     let rows = files.read(&owner()).unwrap().attempts;
@@ -227,12 +227,12 @@ async fn rejection_is_excluded_even_without_an_outlet_or_when_writes_fail() {
     );
     let cancel = Cancel::default();
     let work = drive(dir.path(), 0, &cancel, &host).await;
-    assert_eq!(work.outcome, WRITTEN);
+    assert_eq!(work.outcome, written());
     assert_eq!(work.usage, [counts()]);
     assert_eq!(work.lost_receipts, 0);
     let other = fresh();
     let work = run_with(other.path(), 0, replies(), &cancel, Arc::new(Full)).await;
-    assert_eq!(work.outcome, WRITTEN);
+    assert_eq!(work.outcome, written());
     assert_eq!(work.usage, [counts()]);
     assert_eq!(work.lost_receipts, 2);
 }
@@ -269,7 +269,7 @@ async fn lost_receipts_do_not_stop_retries_or_change_the_commit() {
         Arc::new(Full),
     )
     .await;
-    assert_eq!(result.outcome, WRITTEN);
+    assert_eq!(result.outcome, written());
     assert_eq!(result.usage.len(), 3);
     assert_eq!(result.lost_receipts, 3);
     assert_finished(dir.path(), proposal("answer", Json("75231".into())));
@@ -289,7 +289,7 @@ async fn missing_or_extra_measurements_leave_the_next_attempt_intact() {
             &Cancel::default(),
         )
         .await;
-        assert_eq!(result.outcome, WRITTEN);
+        assert_eq!(result.outcome, written());
         assert_eq!(result.usage.len(), 2);
         assert_eq!(result.lost_receipts, 1);
         let rows = FileReceipts::at(dir.path())
@@ -325,7 +325,7 @@ async fn receipt_paths_are_private_on_creation_and_reopen() {
         run(dir.path(), 1, vec![Reply::Answer], &cancel)
             .await
             .outcome,
-        WRITTEN
+        written()
     );
     assert_eq!(mode(&path), 0o600);
     for folder in path.ancestors().skip(1).take_while(|p| *p != dir.path()) {
@@ -443,7 +443,7 @@ async fn engine_work_does_not_change_the_session_or_its_request() {
         )
         .await
         .outcome,
-        WRITTEN
+        written()
     );
     assert_eq!(
         FileReceipts::at(dir.path())
@@ -476,7 +476,7 @@ async fn kill_between_attempts_then_reclaim_in_another_process() {
         run(dir.path(), EXPIRES, vec![Reply::Answer], &Cancel::default())
             .await
             .outcome,
-        WRITTEN
+        written()
     );
     let rows = files.read(&owner()).unwrap().attempts;
     assert_eq!(rows.len(), 2);
@@ -497,7 +497,7 @@ async fn missing_counts_and_each_shortening_keep_the_transport_measurement() {
         &Cancel::default(),
     )
     .await;
-    assert_eq!(result.outcome, WRITTEN);
+    assert_eq!(result.outcome, written());
     let files = FileReceipts::at(path);
     let report = files.read(&owner()).unwrap();
     assert_eq!(result.lost_receipts, 0);
@@ -579,7 +579,7 @@ async fn failed_cancelled_written_and_quiet_are_distinct() {
     let fresh = Cancel::default();
     assert_eq!(
         run(path, 0, vec![Reply::Answer], &fresh).await.outcome,
-        WRITTEN
+        written()
     );
     assert_eq!(run(path, 0, vec![], &fresh).await.outcome, Outcome::Quiet);
     let rows = FileReceipts::at(path).read(&owner()).unwrap().attempts;

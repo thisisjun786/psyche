@@ -8,6 +8,7 @@ pub enum Fault {
     Clean,
     Lost,
     Duplicate,
+    Partial,
     Fence,
     Race,
     Withdrawal,
@@ -78,18 +79,25 @@ impl Commit for Fixture {
         self.seat.release(claim)
     }
 
-    fn commit(&self, claim: Claim, proposal: Proposal) -> BoxFuture<'_, Result<Committed, Unsure>> {
+    fn commit(
+        &self,
+        claim: Claim,
+        mut proposals: Vec<Proposal>,
+    ) -> BoxFuture<'_, Result<Committed, Unsure>> {
         Box::pin(async move {
             if self.fault == Fault::Lost {
-                return Ok(Committed::Written(1));
+                return Ok(Committed::Written(vec![1]));
             }
-            let result = self.seat.commit(claim, proposal).await?;
+            if self.fault == Fault::Partial {
+                proposals.truncate(1);
+            }
+            let result = self.seat.commit(claim, proposals).await?;
             Ok(match (self.fault, result) {
                 (Fault::Fence, Committed::Refused(Refusal::NotHeld))
                 | (Fault::Race, Committed::Refused(_) | Committed::Already(_)) => {
-                    Committed::Written(1)
+                    Committed::Written(vec![1])
                 }
-                _ => result,
+                (_, result) => result,
             })
         })
     }
@@ -130,6 +138,14 @@ impl Commit for Fixture {
             return Box::pin(async { Ok(Vec::new()) });
         }
         self.seat.fallen(sources)
+    }
+
+    fn fallen_since(
+        &self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        self.seat.fallen_since(after, limit)
     }
 
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {

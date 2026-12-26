@@ -32,8 +32,12 @@ impl Commit for Delayed {
     fn release(&self, c: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
         self.0.release(c)
     }
-    fn commit(&self, c: Claim, p: Proposal) -> BoxFuture<'_, Result<Committed, Unsure>> {
-        self.0.commit(c, p)
+    fn commit(
+        &self,
+        c: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'_, Result<Committed, Unsure>> {
+        self.0.commit(c, proposals)
     }
     fn read<'a>(
         &'a self,
@@ -67,6 +71,13 @@ impl Commit for Delayed {
             self.0.fallen(sources).await
         })
     }
+    fn fallen_since(
+        &self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        self.0.fallen_since(after, limit)
+    }
     fn stop<'a>(&'a self, e: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
         self.0.stop(e)
     }
@@ -93,10 +104,10 @@ impl DriverSeat for Delayed {
     fn finish_step(
         &self,
         c: Claim,
-        p: Proposal,
+        proposals: Vec<Proposal>,
         d: Disposition,
     ) -> BoxFuture<'_, Result<Committed, Unsure>> {
-        self.0.finish_step(c, p, d)
+        self.0.finish_step(c, proposals, d)
     }
 }
 
@@ -121,7 +132,10 @@ async fn repeated(delayed: bool) {
         driver.seat = slow.clone();
     }
     let result = driver.work(&s, At(0), &s.cancel).await;
-    assert_eq!(result.outcome, Outcome::Committed(Committed::Written(1)));
+    assert_eq!(
+        result.outcome,
+        Outcome::Committed(Committed::Written(vec![1]))
+    );
     let rows = s.seat().read("worker", &s.owner, 0, 2).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].proposal.kind, "xxxxxxx");
@@ -220,7 +234,7 @@ async fn shortened_calls_pay_for_source_checks_and_reserve_the_next_run() {
         } else {
             work.outcome
         };
-        assert_eq!(outcome, Outcome::Committed(Committed::Written(1)));
+        assert_eq!(outcome, Outcome::Committed(Committed::Written(vec![1])));
         assert_eq!(*host.0.lock().unwrap(), expected);
         assert_eq!(work.usage.len(), expected.len());
         let rows = s.seat().read("worker", &s.owner, 0, 2).await.unwrap();
@@ -245,7 +259,10 @@ async fn slow_claim_leaves_the_step_for_the_next_wake() {
     assert_eq!(s.run(1499, vec![]).await, Outcome::Held(At(1500)));
     driver.seat = s.seat();
     let next = driver.work(&s, At(1501), &s.cancel).await;
-    assert_eq!(next.outcome, Outcome::Committed(Committed::Written(1)));
+    assert_eq!(
+        next.outcome,
+        Outcome::Committed(Committed::Written(vec![1]))
+    );
     assert_eq!(next.usage.len(), 2);
     let rows = s.seat().read("worker", &s.owner, 0, 2).await.unwrap();
     assert_eq!(rows.len(), 1);
@@ -275,7 +292,10 @@ async fn slow_claims_spend_the_try_until_the_seat_gives_up() {
         );
     }
     let last = driver.work(&s, At(3002), &s.cancel).await;
-    assert_eq!(last.outcome, Outcome::Committed(Committed::Written(1)));
+    assert_eq!(
+        last.outcome,
+        Outcome::Committed(Committed::Written(vec![1]))
+    );
     assert!(last.usage.is_empty());
     let rows = s.seat().read("worker", &s.owner, 0, 2).await.unwrap();
     assert_eq!(rows.len(), 1);
@@ -321,7 +341,7 @@ async fn engine_restart_fences_the_next_shortened_send() {
     assert_eq!(work.usage.len(), 2);
     assert_eq!(
         s.run(0, vec![answer(), answer()]).await,
-        Outcome::Committed(Committed::Written(1))
+        Outcome::Committed(Committed::Written(vec![1]))
     );
 }
 
@@ -353,7 +373,7 @@ async fn stop_before_the_next_shortening_refunds_the_claim() {
     s.cancel = Cancel::default();
     assert_eq!(
         s.run(0, vec![answer(), answer()]).await,
-        Outcome::Committed(Committed::Written(1))
+        Outcome::Committed(Committed::Written(vec![1]))
     );
     assert_eq!(
         s.seat().read("worker", &s.owner, 0, 1).await.unwrap()[0]
@@ -375,7 +395,10 @@ async fn budget_is_shared_even_when_every_reduction_makes_progress() {
     };
     let work = s.driver(&script).work(&s, At(0), &s.cancel).await;
     assert_eq!(work.usage.len(), 14);
-    assert_eq!(work.outcome, Outcome::Committed(Committed::Written(1)));
+    assert_eq!(
+        work.outcome,
+        Outcome::Committed(Committed::Written(vec![1]))
+    );
     assert_eq!(
         s.seat().read("worker", &s.owner, 0, 1).await.unwrap()[0]
             .proposal

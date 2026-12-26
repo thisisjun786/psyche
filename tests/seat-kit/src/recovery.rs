@@ -6,36 +6,61 @@ fn work() -> Step {
     step("once", &[])
 }
 
-fn payload() -> Proposal {
-    note(&"x".repeat(128 * 1024), &[])
+fn payload() -> Vec<Proposal> {
+    vec![note(&"x".repeat(128 * 1024), &[])]
 }
 
-fn check_one(b: &impl Bench, proposal: Proposal) -> u64 {
+fn check_records(b: &impl Bench, proposals: &[Proposal]) -> Vec<u64> {
     let records = rows(b, 0);
-    assert_eq!(records.len(), 1, "missing or duplicate record");
-    let row = &records[0];
-    assert_eq!(row.engine, ENGINE);
-    assert_eq!(row.owner, owner());
-    assert_eq!(row.key, work().key);
-    assert!(row.proposal == proposal, "incomplete proposal");
+    assert_eq!(records.len(), proposals.len(), "partial or duplicate batch");
+    for (row, proposal) in records.iter().zip(proposals) {
+        assert_eq!(row.engine, ENGINE);
+        assert_eq!(row.owner, owner());
+        assert_eq!(row.key, work().key);
+        assert!(
+            &row.proposal == proposal,
+            "incomplete or reordered proposal"
+        );
+    }
+    let ids: Vec<_> = records.iter().map(|row| row.seq).collect();
+    assert!(ids.windows(2).all(|w| w[0].checked_add(1) == Some(w[1])));
     assert_eq!(done(b), [work().key], "missing or duplicate completion");
-    row.seq
+    assert_eq!(
+        b.block(b.seat().done(ENGINE, &owner(), 0, 1)).unwrap()[0].0,
+        *ids.last().unwrap()
+    );
+    ids
 }
 
 /// Re-execute the calling test against a fresh seat for each kill.
 pub fn commit<B: Bench>(open: impl Fn(&Path) -> B) {
+    recover(open, "commit", payload);
+}
+
+/// A step with distinct records must publish all of them and one completion.
+pub fn batch<B: Bench>(open: impl Fn(&Path) -> B) {
+    recover(open, "batch", || {
+        ["first", "middle", "last"]
+            .map(|key| note(&format!("{key} {}", "z".repeat(65536)), &[source(key)]))
+            .into()
+    });
+}
+
+fn recover<B: Bench>(open: impl Fn(&Path) -> B, name: &str, proposals: fn() -> Vec<Proposal>) {
     if let Some(dir) = process::child_dir() {
         let b = open(&dir);
         let c = acquire(&b, work(), 0);
-        let body = payload();
-        process::operation(|| submit(&b, c, body).unwrap().to_string());
+        let body = proposals();
+        process::operation(|| format!("{:?}", write(&b, c, body).unwrap()));
     }
     process::sweep(
-        "commit",
+        name,
         |dir| start(&open(dir)),
         |dir, outcome, ()| {
             let b = open(dir);
-            let present = !rows(&b, 0).is_empty();
+            let count = rows(&b, 0).len();
+            eprintln!("{name} {} recovered rows={count}", outcome.phase);
+            let present = count != 0;
             if matches!(outcome.phase.as_str(), "reported" | "returned") {
                 assert!(present, "lost acknowledged step");
             }
@@ -43,20 +68,20 @@ pub fn commit<B: Bench>(open: impl Fn(&Path) -> B) {
                 assert!(!present, "commit before invocation");
             }
             let seq = if present {
-                let seq = check_one(&b, payload());
+                let seq = check_records(&b, &proposals());
                 if let Some(receipt) = outcome.receipt {
-                    assert_eq!(receipt, seq.to_string());
+                    assert_eq!(receipt, format!("{seq:?}"));
                 }
                 assert_eq!(claim(&b, work(), 101), Claimed::Already);
                 seq
             } else {
                 assert!(done(&b).is_empty(), "completion without payload");
-                submit(&b, acquire(&b, work(), 101), payload()).unwrap()
+                write(&b, acquire(&b, work(), 101), proposals()).unwrap()
             };
             drop(b);
             let again = open(dir);
             assert_eq!(claim(&again, work(), 202), Claimed::Already);
-            assert_eq!(check_one(&again, payload()), seq);
+            assert_eq!(check_records(&again, &proposals()), seq);
         },
     );
 }
@@ -86,7 +111,7 @@ pub fn fence<B: Bench>(open: impl Fn(&Path) -> B) {
     assert!(rows(&b, 0).is_empty() && done(&b).is_empty());
     let seq = submit(&b, new, note("new", &[])).unwrap();
     drop(b);
-    assert_eq!(check_one(&open(dir.path()), note("new", &[])), seq);
+    assert_eq!(check_records(&open(dir.path()), &[note("new", &[])]), [seq]);
 }
 
 /// Release two ready processes together and compare their receipts to storage.
@@ -123,7 +148,7 @@ pub fn race<B: Bench>(open: impl Fn(&Path) -> B) {
     eprintln!("race SIGKILL resolved=2 winners={winners:?}");
     assert_eq!(winners.len(), 1, "expected exactly one winner");
     assert_eq!(
-        check_one(&open(dir.path()), note("winner", &[])),
-        winners[0]
+        check_records(&open(dir.path()), &[note("winner", &[])]),
+        winners
     );
 }

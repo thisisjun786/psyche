@@ -20,6 +20,17 @@ fn durable_step() {
 }
 
 #[test]
+fn atomic_batch() {
+    seat_kit::batch(open(Fault::Clean));
+}
+
+#[test]
+#[should_panic(expected = "partial or duplicate batch")]
+fn partial_batch() {
+    seat_kit::batch(open(Fault::Partial));
+}
+
+#[test]
 fn dead_fence() {
     seat_kit::fence(open(Fault::Clean));
 }

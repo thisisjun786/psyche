@@ -25,7 +25,7 @@ fn a_return_meeting_can_retry_even_before_its_first_beat() {
     };
     assert_eq!(
         block(p.1.commit(c, proposal)).unwrap(),
-        Committed::Written(6)
+        Committed::Written(vec![6])
     );
     for (t, event) in [(6, "A chart unfolded."), (7, "A mark emerged.")] {
         let todo = next();
@@ -66,7 +66,7 @@ fn a_return_meeting_can_retry_even_before_its_first_beat() {
             .unwrap();
         assert_eq!(
             block(p.1.commit(c, proposal)).unwrap(),
-            Committed::Written(t + 1)
+            Committed::Written(vec![t + 1])
         );
     }
     let Todo::Ask(step, runs) = next() else {
@@ -92,8 +92,11 @@ fn exhausted_meeting_stays_closed_after_restart_and_clock_rollback() {
     let todo = next(&p.1);
     let c = claim(&p.1, &todo, 1);
     let failed = world(&p.1).give_up(step(&todo));
-    assert_eq!(failed.kind, "world_give_up");
-    assert_eq!(block(p.1.commit(c, failed)).unwrap(), Committed::Written(2));
+    assert_eq!(failed[0].kind, "world_give_up");
+    assert_eq!(
+        block(p.1.commit(c, failed)).unwrap(),
+        Committed::Written(vec![2])
+    );
     p.reopen();
     assert!(
         block(world(&p.1).next(&owner(), At(9 * HOUR)))
@@ -125,7 +128,7 @@ fn simultaneous_encounters_cannot_double_book_one_agent() {
         panic!()
     };
     assert!(s.key.0.contains("reed+wren"));
-    assert_eq!(p.kind, "world_absent");
+    assert_eq!(p[0].kind, "world_absent");
 }
 
 #[test]
@@ -139,7 +142,7 @@ fn after_a_week_an_open_meeting_finishes_before_one_gap() {
         let proposal = propose(&p.1, todo);
         assert_eq!(
             block(p.1.commit(c, proposal)).unwrap(),
-            Committed::Written(t + 1)
+            Committed::Written(vec![t + 1])
         );
     }
     let rows = block(p.1.read("world", &owner(), 1, 9)).unwrap();

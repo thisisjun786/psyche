@@ -9,7 +9,7 @@ fn a_sound_seat_breaks_no_rule() {
 }
 #[test]
 fn each_missing_rule_is_caught() {
-    let cases: [(&str, &str); 26] = [
+    let cases: [(&str, &str); 30] = [
         ("unseen", "a first claim registers an outside source"),
         ("higher", "a higher revision fences an earlier claim"),
         ("lower", "a lower revision after commit is changed"),
@@ -66,6 +66,16 @@ fn each_missing_rule_is_caught() {
             "a step that keeps killing the process is given up",
         ),
         ("release", "yielding does not count as a try"),
+        (
+            "shared-sources",
+            "only the dependent record falls in a batch",
+        ),
+        ("partial-refusal", "one refused proposal leaves no batch"),
+        ("torn-write", "an interrupted batch is all or nothing"),
+        (
+            "forget-empty",
+            "an empty step finishes once and advances seen",
+        ),
     ];
     let mut faults = std::collections::BTreeSet::new();
     let mut rules = std::collections::BTreeSet::new();

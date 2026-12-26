@@ -15,6 +15,7 @@ ALLOWED = {
     "psyche-outlets": {"psyche-types"},
     "psyche-permission": {"psyche-types", "psyche-outlets"},
     "psyche-model": {"psyche-types", "psyche-outlets"},
+    "psyche-world": {"psyche-types", "psyche-outlets"},
     "psyche-compact": {"psyche-types", "psyche-outlets"},
     "psyche-children": {"psyche-types", "psyche-outlets"},
     "psyche-record": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-masking"},

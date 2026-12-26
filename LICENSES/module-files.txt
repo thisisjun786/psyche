@@ -13,6 +13,7 @@ folder core/src/memory/
 # Cradle (world engine)
 folder core/src/world/
 folder crates/world/
+covered crates/world/Cargo.toml
 excluded crates/world/README.md: documentation
 excluded crates/world/SOURCES.md: documentation
 covered crates/world/src/context.rs

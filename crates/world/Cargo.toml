@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+[package]
+name = "psyche-world"
+version.workspace = true
+edition = "2024"
+publish = false
+license = "LicenseRef-LINA-Module-1.1"
+# The inherited SQL targets are registered by core.
+autotests = false
+
+[dependencies]
+contracts = { package = "psyche-outlets", path = "../outlets" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

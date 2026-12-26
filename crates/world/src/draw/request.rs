@@ -176,6 +176,7 @@ pub(crate) fn ask(step: Step, slot: &Slot, model: &str, input: Value) -> Result<
             turns: 3,
             retries: 2,
             deaths: 3,
+            all_deaths: 3,
             ms: 120_000,
         },
     };

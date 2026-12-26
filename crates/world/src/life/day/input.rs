@@ -51,7 +51,13 @@ impl Day<'_> {
     /// Where this character is, and from when they can leave.
     pub(super) fn here(&self) -> (&PlaceId, Ms) {
         match self.life.stays.get(&self.who.id) {
-            Some(stay) => (&stay.place, stay.busy_until.max(self.at)),
+            Some(stay) => {
+                let free = match self.due {
+                    Due::Rethink { .. } => stay.talk_until,
+                    _ => stay.busy_until,
+                };
+                (&stay.place, free.max(self.at))
+            }
             None => (&self.who.home, self.at),
         }
     }
@@ -142,6 +148,8 @@ impl Day<'_> {
         let mut input = json!({"now":self.setting.stamp(self.at),"bedtime":self.setting.stamp(self.until()),
             "here":here,"free_from":self.setting.stamp(free),"places":places,"people":people,"plans":plans,"today":today,"unanswered":agenda.unanswered});
         if let Due::Rethink { about, .. } = self.due {
+            let doing = self.life.stays.get(id).filter(|s| s.busy_until > free);
+            input["doing"] = json!(doing.map(|s| json!({"what":s.what,"until":s.busy_until})));
             input["news"] = json!(
                 self.life
                     .known

@@ -614,6 +614,8 @@ pub struct Stay {
     pub from: Ms,
     /// They stay on after this until something else starts.
     pub busy_until: Ms,
+    /// Until then they are in a conversation, which nothing cuts short.
+    pub talk_until: Ms,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

@@ -10,8 +10,9 @@ from scripts.ci import main_gate
 
 REPO = "owner/project"
 BASE, HEAD = "a" * 40, "b" * 40
-RUNS = f"actions/workflows/ci.yml/runs?branch=main&event=push&head_sha={BASE}&per_page=1"
-DISPATCHES = f"actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&head_sha={BASE}&per_page=100&page=1"
+RUNS = "actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=100&page=1"
+DISPATCHES = ("actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed"
+              "&actor=github-actions%5Bbot%5D&per_page=100&page=1")
 JOBS = "actions/runs/42/jobs?filter=latest&per_page=100&page=1"
 PR = "pulls/7"
 REF = "git/ref/heads/main"
@@ -41,7 +42,7 @@ def responses(tmp_path, monkeypatch):
         for name, attempt in [("Checks", 1), ("Rust", 2), ("Toolbox", 1)]
     ]
     data = {
-        RUNS: {"workflow_runs": [run]}, JOBS: {"jobs": jobs},
+        RUNS: {"workflow_runs": [run]}, DISPATCHES: {"workflow_runs": []}, JOBS: {"jobs": jobs},
         PR: pr, REF: {"object": {"sha": BASE}},
     }
 
@@ -78,6 +79,35 @@ def test_latest_jobs_include_successes_from_before_rust_retry(responses):
     assert main_gate.main() == 0
 
 
+def test_main_moved_during_check(responses):
+    responses[PR]["base"]["sha"] = responses[REF]["object"]["sha"] = "c" * 40
+    assert main_gate.main() == 0
+
+
+@pytest.mark.parametrize("completed", ["success", "failure"])
+def test_running_main_uses_last_completed_result(responses, completed, capsys):
+    runs = responses[RUNS]["workflow_runs"]
+    runs[0]["conclusion"] = completed
+    runs.insert(0, dict(runs[0], id=43, head_sha="c" * 40, status="in_progress", conclusion=None))
+    assert main_gate.main() == (0 if completed == "success" else 1)
+    if completed == "failure":
+        assert f"Main CI at {BASE} (failure)" in capsys.readouterr().err
+
+
+def test_newer_red_push_beats_older_green(responses, capsys):
+    runs = responses[RUNS]["workflow_runs"]
+    red = "c" * 40
+    runs.insert(0, dict(runs[0], id=43, head_sha=red, conclusion="failure"))
+    assert main_gate.main() == 1
+    assert f"Main CI at {red} (failure)" in capsys.readouterr().err
+
+
+def test_first_failure_waits_for_retry_before_stopping_merges(responses):
+    runs = responses[RUNS]["workflow_runs"]
+    runs.insert(0, dict(runs[0], id=43, head_sha="c" * 40, conclusion="failure", run_attempt=1))
+    assert main_gate.main() == 0
+
+
 @pytest.fixture
 def dispatch(responses, monkeypatch):
     run = responses[RUNS]["workflow_runs"].pop()
@@ -104,14 +134,17 @@ def test_dispatch_must_be_exact_and_green(dispatch, change):
     run, verify = dispatch
     run.update(change)
     assert main_gate.main() == 1
-    verify.assert_not_called()
+    if change == {"conclusion": "failure"}:
+        verify.assert_called_once()
+    else:
+        verify.assert_not_called()
 
 
 def test_newer_failed_full_dispatch_blocks_older_success(responses, dispatch):
     run, verify = dispatch
     responses[DISPATCHES]["workflow_runs"].insert(0, dict(run, id=43, conclusion="failure"))
     assert main_gate.main() == 1
-    verify.assert_not_called()
+    verify.assert_called_once_with(main_gate._gh, REPO, "main", BASE, 43)
 
 
 @pytest.mark.parametrize("result", ["unproved", "missing", "failure"])
@@ -127,8 +160,49 @@ def test_dispatch_needs_verified_jobs(dispatch, result):
     verify.assert_called_once()
 
 
-def test_dispatch_still_requires_current_main(responses, dispatch):
+def test_completed_dispatch_survives_main_advancing(responses, dispatch):
     responses[REF]["object"]["sha"] = HEAD
+    responses[PR]["base"]["sha"] = HEAD
+    assert main_gate.main() == 0
+
+
+@pytest.mark.parametrize("order,push,full,expected", [
+    ("ahead", "failure", "success", 0), ("ahead", "success", "failure", 1),
+    ("behind", "failure", "success", 1), ("behind", "success", "failure", 0),
+    ("diverged", "success", "success", 1),
+])
+def test_commit_order_decides_across_sources(responses, dispatch, order, push, full, expected):
+    run, verify = dispatch
+    responses[RUNS]["workflow_runs"] = [dict(run, event="push", conclusion=push)]
+    run.update(id=43, head_sha=HEAD, display_title=f"Full CI {HEAD}", conclusion=full)
+    verify.return_value["Rust"] = full
+    responses[COMPARE] = {"status": order}
+    assert main_gate.main() == expected
+    if order == "ahead":
+        verify.assert_called_once_with(main_gate._gh, REPO, "main", HEAD, 43)
+    else:
+        verify.assert_not_called()
+
+
+def test_probes_cannot_hide_a_failed_dispatch(responses, dispatch):
+    run, verify = dispatch
+    run.update(conclusion="failure")
+    verify.return_value["Checks"] = "failure"
+    responses[DISPATCHES[:-1] + "2"] = responses[DISPATCHES]
+    responses[DISPATCHES] = {"workflow_runs": [dict(run, display_title="Probe")] * 100}
+    assert main_gate.main() == 1
+    verify.assert_called_once_with(main_gate._gh, REPO, "main", BASE, 42)
+
+
+@pytest.mark.parametrize("field", ["closed", "retargeted", "head"])
+def test_green_main_does_not_authorize_a_changed_pr(responses, field):
+    pr = responses[PR]
+    if field == "closed":
+        pr["state"] = "closed"
+    elif field == "retargeted":
+        pr["base"]["ref"] = "other"
+    else:
+        pr["head"]["sha"] = BASE
     assert main_gate.main() == 1
 
 
@@ -152,7 +226,7 @@ def test_emergency_requires_authorized_label_event(repair, result):
     label_event("synchronize")
     assert main_gate.main() == 1
     label_event()
-    assert main_gate.main() == 0
+    assert main_gate.main() == (1 if result == "missing" else 0)
 
 
 @pytest.mark.parametrize("change", [

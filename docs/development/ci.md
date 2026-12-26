@@ -12,9 +12,11 @@ Every push has its own run. A newer commit to a pull request replaces its previo
 
 ## When main fails
 
-Require merge commits, resolved conversations and the three checks above from GitHub Actions, with no bypass. Enable **Require branches to be up to date before merging** so a check on an old base cannot admit a stale PR. Enable **Allow GitHub Actions to create and approve pull requests**. The device creates PRs and never approves them.
+Require merge commits, resolved conversations and the three checks above from GitHub Actions, with no bypass. Enable **Allow GitHub Actions to create and approve pull requests**. The device creates PRs and never approves them.
 
-`Checks` requires green push CI on the current base. If it was still running, rerun the PR checks after it passes. A token merge may have no push run. In that case the gate accepts only a verified full Actions bot dispatch on the same commit. A missing or cancelled run blocks ordinary changes too.
+`Checks` uses the newest completed result on `main`. A running push or a first failure awaiting its retry leaves the previous result in effect. A failed retry or cancellation blocks ordinary PRs. A verified full Actions bot dispatch on a newer commit can supply the result after a token merge. Probes never count. If GitHub cannot provide a result, the gate stops.
+
+An ordinary PR can finish its checks once even if `main` advances or its branch falls behind. A PR that passed before `main` turned red can still merge. The device investigates from the newest tip of `main`. An investigation stops if the branch has moved, and the new push gets its own run.
 
 For a manual repair, a maintainer first reviews a same-repository PR based on the current tip and then applies `main-red-fix`. Create that label before rollout. Only the labeling event by a user with write access or higher authorizes the exception. Reapply after any change. All three jobs still have to pass. Repair a migration with a new migration.
 

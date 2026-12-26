@@ -1,4 +1,4 @@
-"""Require green CI on the current main commit before merging a pull request."""
+"""Gate a PR on the latest completed main result, independent of its original base."""
 
 import json
 import os
@@ -15,16 +15,47 @@ JOBS = {"Checks", "Rust", "Toolbox"}
 FIX = "main-red-fix"
 
 
-def _push(api: Api, repo: str, base: str) -> str:
-    query = f"branch=main&event=push&head_sha={base}&per_page=1"
-    runs = api(f"repos/{repo}/actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
-    if runs == []:
-        return "missing"
-    run = runs[0]
-    if (run["event"], run["head_branch"], run["head_sha"]) != ("push", "main", base):
-        raise ValueError("The latest main push run does not match the base. Update the PR and retry.")
-    if run["status"] != "completed":
-        raise ValueError("Wait for main push CI to finish and retry.")
+def _latest(api: Api, repo: str, event: str) -> dict | None:
+    query = f"branch=main&event={event}&status=completed"
+    if event == "workflow_dispatch":
+        query += "&actor=" + quote(revert_status.BOT["login"], safe="")
+    for page in range(1, 11):
+        path = f"repos/{repo}/actions/workflows/ci.yml/runs?{query}&per_page=100&page={page}"
+        runs = api(path)["workflow_runs"]
+        for run in runs:
+            if run["event"] != event or run["head_branch"] != "main":
+                raise ValueError("Unexpected CI run outside the requested main history.")
+            if run["status"] != "completed":
+                continue
+            if event == "workflow_dispatch":
+                if run.get("display_title") != f"Full CI {run['head_sha']}":
+                    continue
+            elif run["conclusion"] == "failure" and run["run_attempt"] == 1:
+                # The device retries failed push jobs once. The first failure is provisional.
+                continue
+            return run
+        if len(runs) < 100:
+            return None
+    raise ValueError("Cannot establish the latest main result within GitHub's search limit.")
+
+
+def _latest_main(api: Api, repo: str) -> dict:
+    push = _latest(api, repo, "push")
+    full = _latest(api, repo, "workflow_dispatch")
+    if not push and not full:
+        raise ValueError("No completed main CI result. Run CI on main.")
+    if push and full and push["head_sha"] != full["head_sha"]:
+        # A late dispatch or rerun of an older commit must not supersede a newer push.
+        pair = f"{push['head_sha']}...{full['head_sha']}"
+        order = api(f"repos/{repo}/compare/{pair}?per_page=1")["status"]
+        if order not in ("ahead", "behind"):
+            raise ValueError("Cannot order the main CI commits.")
+        if order == "ahead":
+            return full
+    return push or full
+
+
+def _push_result(api: Api, repo: str, run: dict) -> str:
     if run["conclusion"] in ("failure", "cancelled"):
         return run["conclusion"]
     if run["conclusion"] != "success":
@@ -40,22 +71,16 @@ def _push(api: Api, repo: str, base: str) -> str:
     return "success"
 
 
-def _full_dispatch(api: Api, repo: str, base: str) -> bool:
-    query = f"branch=main&event=workflow_dispatch&head_sha={base}"
-    runs = _paged(api, f"repos/{repo}/actions/workflows/ci.yml/runs?{query}", "workflow_runs")
-    # Ignore probes, but never skip a newer full run to find an older success.
-    for run in runs:
-        if run.get("display_title") != f"Full CI {base}":
-            continue
-        if (run["event"], run["head_branch"], run["head_sha"]) != ("workflow_dispatch", "main", base):
-            return False
-        if run["status"] != "completed" or run["conclusion"] != "success":
-            return False
-        try:
-            return revert_status.verify(api, repo, "main", base, run["id"]) == dict.fromkeys(JOBS, "success")
-        except Unproved:
-            return False
-    return False
+def _dispatch_result(api: Api, repo: str, run: dict) -> str:
+    if run["conclusion"] not in ("success", "failure"):
+        raise Unproved("No definitive full dispatch result.")
+    jobs = revert_status.verify(api, repo, "main", run["head_sha"], run["id"])
+    if set(jobs) != JOBS or not set(jobs.values()) <= {"success", "failure"}:
+        raise Unproved("Incomplete full dispatch evidence.")
+    result = "failure" if "failure" in jobs.values() else "success"
+    if result != run["conclusion"]:
+        raise Unproved("Full dispatch and job results disagree.")
+    return result
 
 
 def _repair(api: Api, repo: str, event: dict, pr: dict) -> bool:
@@ -89,19 +114,22 @@ def check(api: Api, repo: str, event: dict) -> str:
     head = snapshot["head"]["sha"]
     if snapshot["base"]["ref"] != "main" or not base or not head:
         raise ValueError("Expected a pull request targeting main with base and head commits.")
-    result = _push(api, repo, base)
-    dispatched = result == "missing" and _full_dispatch(api, repo, base)
+    run = _latest_main(api, repo)
+    sha = run["head_sha"]
+    if not revert_status.SHA.fullmatch(sha):
+        raise ValueError("Missing main CI commit.")
+    push = run["event"] == "push"
+    result = _push_result(api, repo, run) if push else _dispatch_result(api, repo, run)
     pr = api(f"repos/{repo}/pulls/{number}")
-    if (pr["state"] != "open" or pr["base"]["ref"] != "main" or pr["base"]["sha"] != base
-            or pr["head"]["sha"] != head or api(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] != base):
-        raise ValueError("The pull request or main changed. Run CI on the current PR.")
+    if pr["state"] != "open" or pr["base"]["ref"] != "main" or pr["head"]["sha"] != head:
+        raise ValueError("The pull request changed. Run CI on the current PR.")
     if result == "success":
-        return f"Push CI passed on main at {base}."
-    if dispatched:
-        return f"Full dispatch CI passed on main at {base}."
-    if _repair(api, repo, event, pr):
+        source = "Push" if push else "Full dispatch"
+        return f"{source} CI passed on main at {sha}."
+    if (sha == base == pr["base"]["sha"] and _repair(api, repo, event, pr)
+            and api(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == base):
         return f"Authorized {FIX} repair of {base} by PR #{number} at {head}."
-    raise ValueError(f"Main CI at {base} ({result}). Retry CI or have a maintainer label a repair PR {FIX}.")
+    raise ValueError(f"Main CI at {sha} ({result}). Retry CI or have a maintainer label a repair PR {FIX}.")
 
 
 def main() -> int:

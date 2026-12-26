@@ -1,6 +1,6 @@
 # Information feed
 
-> [Cognition engine (Moirai)](../../cognition-engine/README.md) · [Core status](../development/not-running-yet.md)
+> [Cognition engine (Moirai)](../../crates/cognition/README.md) · [Core status](../development/not-running-yet.md)
 
 This describes the retained feed store and [API contract](../../contracts/openapi/memory.yaml). The planned Psyche Core does not serve these routes yet.
 

@@ -49,35 +49,35 @@ macro_rules! srows {
     ($s:expr, $a:expr, $sql:expr $(, $p:expr)*) => { srows! { $s, $a, $sql $(, $p)* => |r| r.get(0) } };
 }
 
-#[path = "memory_suite/affection_moves.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/affection_moves.rs"]
 mod affection_moves;
 #[path = "memory_suite/agent_effort.rs"]
 mod agent_effort;
-#[path = "memory_suite/ask.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/ask.rs"]
 mod ask;
 #[path = "memory_suite/channel_backfill.rs"]
 mod channel_backfill;
 #[path = "memory_suite/channel_readers.rs"]
 mod channel_readers;
-#[path = "memory_suite/channel_search.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/channel_search.rs"]
 mod channel_search;
 #[path = "memory_suite/channels.rs"]
 mod channels;
-#[path = "../../storage-engine/tests/memory_suite/data_report.rs"]
+#[path = "../../crates/storage/tests/memory_suite/data_report.rs"]
 mod data_report;
 #[path = "memory_suite/exclusions.rs"]
 mod exclusions;
-#[path = "memory_suite/expand.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/expand.rs"]
 mod expand;
 #[path = "memory_suite/forget.rs"]
 mod forget;
 #[path = "support/git_host.rs"]
 mod git_host;
-#[path = "memory_suite/history.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/history.rs"]
 mod history;
 #[path = "memory_suite/impact.rs"]
 mod impact;
-#[path = "memory_suite/learn.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/learn.rs"]
 mod learn;
 #[path = "memory_suite/learn_findings.rs"]
 mod learn_findings;
@@ -89,19 +89,19 @@ mod migrate;
 mod milestones;
 #[path = "memory_suite/pages.rs"]
 mod pages;
-#[path = "memory_suite/peer_learn.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/peer_learn.rs"]
 mod peer_learn;
-#[path = "memory_suite/person_grounding.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/person_grounding.rs"]
 mod person_grounding;
 #[path = "memory_suite/relationship_line.rs"]
 mod relationship_line;
-#[path = "memory_suite/rhythm.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/rhythm.rs"]
 mod rhythm;
 #[path = "memory_suite/routine_outputs.rs"]
 mod routine_outputs;
-#[path = "memory_suite/search.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/search.rs"]
 mod search;
-#[path = "memory_suite/search_forgotten.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/search_forgotten.rs"]
 mod search_forgotten;
 #[path = "memory_suite/search_goals.rs"]
 mod search_goals;
@@ -115,21 +115,21 @@ mod session_backfill;
 mod session_lines;
 #[path = "memory_suite/source_dates.rs"]
 mod source_dates;
-#[path = "../../storage-engine/tests/memory_suite/storage_backup.rs"]
+#[path = "../../crates/storage/tests/memory_suite/storage_backup.rs"]
 mod storage_backup;
-#[path = "../../storage-engine/tests/memory_suite/storage_check.rs"]
+#[path = "../../crates/storage/tests/memory_suite/storage_check.rs"]
 mod storage_check;
-#[path = "../../storage-engine/tests/memory_suite/storage_restore.rs"]
+#[path = "../../crates/storage/tests/memory_suite/storage_restore.rs"]
 mod storage_restore;
-#[path = "../../storage-engine/tests/memory_suite/storage_schedule.rs"]
+#[path = "../../crates/storage/tests/memory_suite/storage_schedule.rs"]
 mod storage_schedule;
-#[path = "../../storage-engine/tests/memory_suite/storage_set.rs"]
+#[path = "../../crates/storage/tests/memory_suite/storage_set.rs"]
 mod storage_set;
 #[path = "memory_suite/store.rs"]
 mod store;
-#[path = "memory_suite/summaries.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/summaries.rs"]
 mod summaries;
-#[path = "memory_suite/extraction.rs"]
+#[path = "../../crates/cognition/tests/memory_suite/extraction.rs"]
 mod turn_extraction;
 #[path = "memory_suite/withdrawal.rs"]
 mod withdrawal;

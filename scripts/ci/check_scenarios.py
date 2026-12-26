@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Fail when a change breaks the identity of an official scenario (method-engine/scenarios/README.md).
+"""Fail when a change breaks the identity of an official scenario (crates/method/scenarios/README.md).
 
     python3 scripts/ci/check_scenarios.py [--base HEAD^1] [--head HEAD]
 
 Compared with the base commit, a removed ID must be in retired.txt, a retired ID stays there and names no
 definition again, and a changed definition has a higher version. A file the build would leave out, such as a
 definition named .yml, is refused. What else one tree alone can show, such as a duplicate ID or an unknown kit, is
-refused by the loader and its tests (method-engine/src/platform/assets/scenarios.rs), which also hold that a file is named by
+refused by the loader and its tests (crates/method/src/platform/assets/scenarios.rs), which also hold that a file is named by
 its ID.
 """
 
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from check_migration_numbers import GitError, _commit, _git
 
-DIR = "method-engine/scenarios"
+DIR = "crates/method/scenarios"
 _VERSION = re.compile(r"^version: *([0-9]+) *$", re.MULTILINE)
 
 
@@ -39,6 +39,8 @@ def catalog_at(repo: Path, rev: str, *, allow_legacy: bool = False) -> Catalog:
     retired: frozenset[str] = frozenset()
     others: set[str] = set()
     tree = _git(repo, "ls-tree", "-z", commit, "--", f"{DIR}/")
+    if allow_legacy and not tree:
+        tree = _git(repo, "ls-tree", "-z", commit, "--", "method-engine/scenarios/")
     if allow_legacy and not tree:
         tree = _git(repo, "ls-tree", "-z", commit, "--", "toolbox/scenarios/")
     for entry in filter(None, tree.split("\0")):

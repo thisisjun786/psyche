@@ -60,7 +60,7 @@ Timing boundaries in the archived reports
 
 ## Hybrid recall and index cutover benchmark
 
-[`core/benches/hybrid_recall.rs`](../../core/benches/hybrid_recall.rs) uses synthetic text, deterministic orthogonal mock vectors, a timing stand-in (`--stand-in-engine`) and `Magpie::concurrent`. It needs no built `psyche-agent-runtime` or live model. It still needs a core server binary, which this repository lacks. The options below describe the retained source.
+[`crates/cognition/benches/hybrid_recall.rs`](../../crates/cognition/benches/hybrid_recall.rs) uses synthetic text, deterministic orthogonal mock vectors, a timing stand-in (`--stand-in-engine`) and `Magpie::concurrent`. It needs no built `psyche-agent-runtime` or live model. It still needs a core server binary, which this repository lacks. The options below describe the retained source.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -80,4 +80,4 @@ Each report covers:
 - An offline-only correction comparison (`offline_comparison_only: true`) with a correction buried past the lexical top-50 window, reporting `lost_corrections`, `false_certainty`, and `unnecessary_abstentions` separately without altering production search or access checks.
 - Speed-claim gating: `valid_for_speed_claim` is `false` (and `speed_claim_status` is `WITHHELD`) whenever any error occurred or coverage is reduced (such as PostgreSQL 15 not run locally).
 
-[`core/tests/engine_local/hybrid_recall.rs`](../../core/tests/engine_local/hybrid_recall.rs) contains the parity, Korean, tie-group, source-reference, receipt, cutover, refused-embedding and offline comparison checks. These core tests are outside current CI.
+[`crates/cognition/tests/engine_local/hybrid_recall.rs`](../../crates/cognition/tests/engine_local/hybrid_recall.rs) contains the parity, Korean, tie-group, source-reference, receipt, cutover, refused-embedding and offline comparison checks. These core tests are outside current CI.

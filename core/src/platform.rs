@@ -1,4 +1,4 @@
-#[path = "../../method-engine/src/platform/assets.rs"]
+#[path = "../../crates/method/src/platform/assets.rs"]
 pub mod assets;
 pub mod crypto;
 pub mod day;
@@ -11,7 +11,7 @@ pub(crate) mod process;
 pub(crate) mod quoted;
 pub mod scheduler;
 pub mod settings;
-#[path = "../../storage-engine/src/platform/storage_results.rs"]
+#[path = "../../crates/storage/src/platform/storage_results.rs"]
 pub mod storage_results;
 pub(crate) mod text;
 pub mod views;

@@ -11,7 +11,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "ci" / "check_scenarios.py"
-DIR = "method-engine/scenarios"
+DIR = "crates/method/scenarios"
 RETIRED = f"{DIR}/retired.txt"
 
 
@@ -69,10 +69,11 @@ def test_a_release_that_adds_changes_and_retires_passes(repo: Path):
     assert "2 definition(s), 2 retired" in done.stdout
 
 
-def test_moving_the_catalog_keeps_versions_and_retirements(repo: Path):
-    (repo / "method-engine").rename(repo / "toolbox")
+@pytest.mark.parametrize("legacy", ["method-engine", "toolbox"])
+def test_moving_the_catalog_keeps_versions_and_retirements(repo: Path, legacy: str):
+    (repo / "crates/method").rename(repo / legacy)
     _commit(repo, {})
-    (repo / "toolbox").rename(repo / "method-engine")
+    (repo / legacy).rename(repo / "crates/method")
     _commit(repo, {**_definition("kept", 1, "Changed."), RETIRED: ""})
     done = _run(repo)
     assert done.returncode == 1, done.stdout + done.stderr
@@ -115,7 +116,7 @@ def test_a_change_that_makes_an_id_or_a_version_mean_two_things_fails(repo: Path
 def test_a_link_in_place_of_a_file_fails(repo: Path):
     (repo / "elsewhere.txt").write_text("gone\n", encoding="utf-8")
     (repo / RETIRED).unlink()
-    (repo / RETIRED).symlink_to("../../elsewhere.txt")
+    (repo / RETIRED).symlink_to("../../../elsewhere.txt")
     _commit(repo, {})
     done = _run(repo)
     assert done.returncode == 1, done.stdout + done.stderr

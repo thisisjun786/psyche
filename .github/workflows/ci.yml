@@ -67,9 +67,9 @@ jobs:
         run: python3 scripts/ci/check_migration_numbers.py --base HEAD^1
       - name: Store migrations remove no data
         run: python3 scripts/ci/check_migration_data.py --base HEAD^1
-      - name: Coding skills stay in method-engine/skills once
+      - name: Coding skills stay in crates/method/skills once
         run: python3 scripts/ci/check_skill_homes.py
-      - name: Every method-engine script has a test or a listed reason
+      - name: Every crates/method script has a test or a listed reason
         run: python3 scripts/ci/check_library_tests.py
       - name: Official scenario IDs and versions keep their meaning
         run: python3 scripts/ci/check_scenarios.py --base HEAD^1
@@ -148,8 +148,8 @@ jobs:
       - name: Tests of the skills
         # The two tests named here cannot run yet. A new test file runs by itself.
         run: |
-          git ls-files -z 'method-engine/skills/*/scripts/*.test.mjs' | xargs -0 node --test --test-reporter=tap \
+          git ls-files -z 'crates/method/skills/*/scripts/*.test.mjs' | xargs -0 node --test --test-reporter=tap \
             --test-skip-pattern='the base slot image recipe holds the base contract' \
             --test-skip-pattern='the word list is the app'
       - run: bun test watch-pr
-        working-directory: method-engine/skills/follow-playbook/scripts
+        working-directory: crates/method/skills/follow-playbook/scripts

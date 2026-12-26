@@ -20,9 +20,9 @@ The Psyche System has seven engines. The runtime (`agent-runtime/`) is called Ic
 | What they give | What differs between agents: behavior, understanding, a life | What all agents stand on: records, methods and the connection to models |
 | How they decide | With a model, on Icarus | By fixed rules, without a model |
 
-**The storage engine (Mnemosyne)** lives in `storage-engine/`. It keeps the database, the Forge and large files as one record, finds what is missing or damaged, restores all three to the same moment, and makes sure that what a person withdrew does not come back with a backup. Mnemosyne knows whether a record is intact. Moirai knows what it means.
+**The storage engine (Mnemosyne)** lives in `crates/storage/`. It keeps the database, the Forge and large files as one record, finds what is missing or damaged, restores all three to the same moment, and makes sure that what a person withdrew does not come back with a backup. Mnemosyne knows whether a record is intact. Moirai knows what it means.
 
-**The method engine (Larnax)** lives in `method-engine/`. It finds the method that fits a request, puts the parts together, fixes their versions for the run, and tests a method before it is used again. The workflows, kits and skills are its material. Larnax never grants a permission, runs a tool or decides that work is done.
+**The method engine (Larnax)** lives in `crates/method/`. It finds the method that fits a request, puts the parts together, fixes their versions for the run, and tests a method before it is used again. The workflows, kits and skills are its material. Larnax never grants a permission, runs a tool or decides that work is done.
 
 **RIYA is the model gateway.** It carries each call to the model and account the core chose. It has [a decision of its own](0036-riya-connects-models.md) and no code yet.
 
@@ -42,7 +42,7 @@ A World event is an original record. It is a fact inside World, nobody rewrites 
 
 ## Consequences
 
-After the [move from LINA](https://github.com/lina-system/lina/issues/3052), `storage/` became `storage-engine/` and `toolbox/` became `method-engine/`. These replace the original names in 0033. The folder changes leave package names and stored data alone.
+After the [move from LINA](https://github.com/lina-system/lina/issues/3052), `storage/` became `crates/storage/` and `toolbox/` became `crates/method/`. These replace the original names in 0033. The folder changes leave package names and stored data alone.
 
 Much of Mnemosyne and Larnax is still inside the core's code. Backup, restore and removal are there, and so are the code that selects and reads methods and the code that keeps agents' own skills. Psyche [takes these parts out of today's core](0035-lina-is-built-on-psyche.md), and from there they can move to their engine step by step. Checks of permission and completion stay in the core.
 

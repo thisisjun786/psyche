@@ -1,8 +1,8 @@
 # Event stream (`events`)
 
-> [Storage engine (Mnemosyne)](../../storage-engine/README.md) · [Core status](../development/not-running-yet.md)
+> [Storage engine (Mnemosyne)](../../crates/storage/README.md) · [Core status](../development/not-running-yet.md)
 
-The store keeps committed changes in `public.events`. [Migration 0037](../../storage-engine/postgres/migrations/0037_core_events.sql) created the append-only log with an increasing `seq`, `source`, `kind`, `id` and `at`. [Migration 0206](../../storage-engine/postgres/migrations/0206_domain_schemas.sql) moved it to `public`.
+The store keeps committed changes in `public.events`. [Migration 0037](../../crates/storage/postgres/migrations/0037_core_events.sql) created the append-only log with an increasing `seq`, `source`, `kind`, `id` and `at`. [Migration 0206](../../crates/storage/postgres/migrations/0206_domain_schemas.sql) moved it to `public`.
 
 ## Transaction order
 
@@ -12,7 +12,7 @@ A forget takes `talk.forget_quoted_results`, the messages it names in ascending 
 
 ## Talk message changes and out-of-window references
 
-[Migration 0360](../../storage-engine/postgres/migrations/0360_talk_queued_edits.sql) defines `talk.messages_emit_event()`. For `talk.messages` with an `agent_id` and `source IN ('agent', 'core')`, the trigger appends `('talk', 'message', agent_id)` under the events lock when `content` changes, `forgotten_at` changes from `NULL` to non-`NULL`, or the row is deleted. This lets a reader refresh [message references](talk.md#turn-lifecycle-steering-compaction-and-crash-recovery) even when the changed message lies outside the current page.
+[Migration 0360](../../crates/storage/postgres/migrations/0360_talk_queued_edits.sql) defines `talk.messages_emit_event()`. For `talk.messages` with an `agent_id` and `source IN ('agent', 'core')`, the trigger appends `('talk', 'message', agent_id)` under the events lock when `content` changes, `forgotten_at` changes from `NULL` to non-`NULL`, or the row is deleted. This lets a reader refresh [message references](talk.md#turn-lifecycle-steering-compaction-and-crash-recovery) even when the changed message lies outside the current page.
 
 ## Sync cursor and resync
 

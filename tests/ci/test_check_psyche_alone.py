@@ -11,7 +11,7 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/ci/check_psyche_alone.py"
 CROSSINGS = ".github/psyche-crossings.txt"
-CODE = "method-engine/a.mjs"
+CODE = "crates/method/a.mjs"
 OPENS = 'read("../../apps/client/words.json")\n'
 
 
@@ -62,10 +62,10 @@ def test_a_new_path_into_lina_fails_with_its_line(repo: Path, text: str, path: s
 
 
 def test_a_link_into_lina_fails(repo: Path):
-    (repo / "method-engine/words.json").symlink_to("../../lina/apps/client/words.json")
-    (repo / "method-engine/near.json").symlink_to("../apps/client/words.json")
+    (repo / "crates/method/words.json").symlink_to("../../../lina/apps/client/words.json")
+    (repo / "crates/method/near.json").symlink_to("../../apps/client/words.json")
     git(repo, "add", "--all")
-    assert "method-engine/near.json:1: a path into LINA's files: apps/client/words.json\n" in run(repo)[1]
+    assert "crates/method/near.json:1: a path into LINA's files: apps/client/words.json\n" in run(repo)[1]
 
 
 @pytest.mark.parametrize("text", [
@@ -101,15 +101,18 @@ def test_shrink_adds_nothing(repo: Path):
     assert (repo / CROSSINGS).read_text(encoding="utf-8") == "# Known.\n"
 
 
-def test_the_list_gains_nothing_but_moves_with_a_file(repo: Path):
-    write(repo, {CODE: OPENS, CROSSINGS: f"{CODE} apps/client/words.json\n"})
+@pytest.mark.parametrize("original", [CODE, "method-engine/a.mjs"])
+def test_the_list_gains_nothing_but_moves_with_a_file(repo: Path, original: str):
+    if original != CODE:
+        write(repo, {CODE: None})
+    write(repo, {original: OPENS, CROSSINGS: f"{original} apps/client/words.json\n"})
     git(repo, "commit", "-q", "-m", "known")
-    write(repo, {CODE: None, "method-engine/b.mjs": OPENS, CROSSINGS: "method-engine/b.mjs apps/client/words.json\n"})
+    write(repo, {original: None, "crates/method/b.mjs": OPENS, CROSSINGS: "crates/method/b.mjs apps/client/words.json\n"})
     assert run(repo, "--base", "HEAD")[0] == 0
-    write(repo, {CODE: OPENS, CROSSINGS: f"{CODE} apps/client/words.json\nmethod-engine/b.mjs apps/client/words.json\n"})
+    write(repo, {CODE: OPENS, CROSSINGS: f"{CODE} apps/client/words.json\ncrates/method/b.mjs apps/client/words.json\n"})
     code, out = run(repo, "--base", "HEAD")
     assert code == 1
-    assert "the list only shrinks, and this is not in it at HEAD: method-engine/b.mjs apps/client/words.json\n" in out
+    assert "the list only shrinks, and this is not in it at HEAD: crates/method/b.mjs apps/client/words.json\n" in out
 
 
 def test_moving_both_ends_of_a_prompt_crossing_keeps_its_count(repo: Path):

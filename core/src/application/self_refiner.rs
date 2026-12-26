@@ -4,7 +4,9 @@
 //! code decides what each may count as, and World's adoption gate decides the rest. It runs only for an agent the owner
 //! turned it on for (docs/core/world.md).
 
+#[path = "../../../crates/cognition/src/application/self_refiner/episodes.rs"]
 mod episodes;
+#[path = "../../../crates/cognition/src/application/self_refiner/persona.rs"]
 mod persona;
 
 pub(super) use persona::{Stated, Values, stated};

@@ -227,9 +227,9 @@ def test_the_test_names_of_node_tests_spec_report():
     log = ("2026-12-18T08:20:01.1Z \u2716 ledger keeps order (0.47ms)\n"
            "\u25b6 suite\n  \u2716 inner fails (0.03ms)\n\u2716 suite (0.11ms)\n"
            "\u2716 failing tests:\n\n"
-           "test at method-engine/skills/a/scripts/x.test.mjs:2:1\n\x1b[31m\u2716 ledger keeps order (0.47ms)\x1b[39m\n"
+           "test at crates/method/skills/a/scripts/x.test.mjs:2:1\n\x1b[31m\u2716 ledger keeps order (0.47ms)\x1b[39m\n"
            "  AssertionError [ERR_ASSERTION]: 1 == 2\n\n"
-           "2026-12-18T08:20:01.2Z test at method-engine/skills/a/scripts/x.test.mjs:4:38\n"
+           "2026-12-18T08:20:01.2Z test at crates/method/skills/a/scripts/x.test.mjs:4:38\n"
            "2026-12-18T08:20:01.2Z \u2716 inner fails (0.03ms)\n")
     assert failed_tests(log) == ["ledger keeps order", "inner fails"]
 

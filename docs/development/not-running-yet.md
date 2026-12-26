@@ -17,18 +17,22 @@ When something here runs again, take it off this page and out of the list in `ci
 
 ## Cradle
 
-`world-engine/` holds the World simulation. Its modules still use the core's store and model client.
+`crates/world/` holds the World simulation. Its modules still use the core's store and model client.
 The excluded `core` package points to these sources and to the `world_runner` and `world_runner_live`
 tests. CI builds neither the simulation nor those tests. The live test also needs `real-model`
 and model credentials. No standalone Cradle package exists yet.
 
 ## Mnemosyne
 
-`storage-engine/` holds the backup, restore, integrity and withdrawal code and its tests. The excluded core still owns the CLI and test harness. Its binary entry point is missing. The storage crate builds separately and does not include these files.
+`crates/storage/` holds the backup, restore, integrity and withdrawal code and its tests. The excluded core still owns the CLI and test harness. Its binary entry point is missing. The storage crate builds separately and does not include these files.
 
 ## Larnax
 
-`method-engine/` holds method selection, assembly and pinning. The excluded core still supplies the build script and test harness. The parent `goals` module list is missing, so the three skill and private kit modules have no entry point. The reviewed library and the selection code now share this folder.
+`crates/method/` holds method selection, assembly and pinning. The excluded core still supplies the build script and test harness. The parent `goals` module list is missing, so the three skill and private kit modules have no entry point. The reviewed library and the selection code now share this folder.
+
+## Moirai
+
+Database-backed interpretation and recall in `crates/cognition/src/memory/` and `crates/cognition/src/application/` still depend on the excluded core. The CI crate keeps its original module list. Until the core builds, `autotests = false` and `autobenches = false` keep `crates/cognition/tests/` and `crates/cognition/benches/` out of the cognition crate. The core manifest and harness own them. The history and person grounding tests still need the missing `confirmation.sql` fixture.
 
 ## Checks that are missing
 
@@ -60,5 +64,5 @@ The other tests of these files run.
 | `tests/ci/test_check_module_graph.py::test_real_repository_checkout_passes` | the folders `apps` and `services` |
 | `tests/ci/test_check_release_migrations.py::test_real_repository_checkout_passes` | a release tag. Psyche has no release |
 | `tests/ci/test_check_rust_fmt.py::CheckRustFmtTest::test_ci_format_command_rejects_unformatted_talk_files` | the format step of LINA's `ci.yml` |
-| `method-engine/skills/container-image/scripts/check.test.mjs`: "the base slot image recipe holds the base contract" | LINA's slot image recipe |
-| `method-engine/skills/report-document/scripts/check.test.mjs`: "the word list is the app's" | LINA's client word list |
+| `crates/method/skills/container-image/scripts/check.test.mjs`: "the base slot image recipe holds the base contract" | LINA's slot image recipe |
+| `crates/method/skills/report-document/scripts/check.test.mjs`: "the word list is the app's" | LINA's client word list |

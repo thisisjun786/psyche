@@ -14,7 +14,7 @@ Cross-module schemas, data formats, and versions owned by the `contracts` produc
 - [`openapi/`](openapi/) contains `memory.yaml`, `permissions.yaml` and `world.yaml`.
 - `module-graph.json`: machine-readable DAG of the ten product modules and their allowed dependencies (`python3 scripts/ci/check_module_graph.py`).
 - `models/efforts.json` defines the shared reasoning-effort vocabulary.
-- [`masking/`](masking/README.md) holds the `psyche-masking` crate and its test inputs.
+- [`crates/masking/`](../crates/masking/README.md) holds the `psyche-masking` crate and its test inputs.
 
 ## Verification
 

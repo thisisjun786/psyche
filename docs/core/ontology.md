@@ -1,6 +1,6 @@
 # Proposal for a personal and shared ontology
 
-> [Cognition engine (Moirai)](../../cognition-engine/README.md) · [Record ownership](../development/modules.md#record-ownership)
+> [Cognition engine (Moirai)](../../crates/cognition/README.md) · [Record ownership](../development/modules.md#record-ownership)
 
 > Design proposal for review. The types, calls, and checks below describe proposed behavior. This document changes no runtime behavior.
 
@@ -20,13 +20,13 @@ Keep one authority for each change. The proposal uses LINA's product roles as ex
 | Routines and delivery (host integration) | Scheduled checks and notifications | Reconcile affected occurrences against the latest authorized decision before delivery. |
 | [Permissions](permissions.md) | Authority, approval, and decision records | Check the actual action, recipient, and content at execution. A resolved fact grants no authority. |
 
-[Playbooks and skills](../../method-engine/README.md) describe how to judge or perform work. They can refer to the same milestone type. Storing a separate definition in each playbook would leave scheduled work and direct queries with different answers. Keep the definitions in Memory. Keep task procedures in the library and execution checks in the kit. The agent world continues to own subjective state.
+[Playbooks and skills](../../crates/method/README.md) describe how to judge or perform work. They can refer to the same milestone type. Storing a separate definition in each playbook would leave scheduled work and direct queries with different answers. Keep the definitions in Memory. Keep task procedures in the library and execution checks in the kit. The agent world continues to own subjective state.
 
 The target design uses PostgreSQL and [Neo4j](#trace-the-impact-of-a-correction-with-neo4j) together from the first integration. PostgreSQL alone owns facts, evidence, amounts, bindings, and approvals. Keep keyword and pgvector search in PostgreSQL for finding candidates. The resolver checks identity, scope, dates, and constraints. The separate [embedding migration](https://github.com/lina-system/lina/issues/1533) targets 2,048 dimensions. This design must work before and after it. Neo4j follows dependencies between identified records. Changing vector width never changes a relationship.
 
 ## What the existing checks cover
 
-The [reconciliation code](../../cognition-engine/src/ontology.rs) compares supplied reads. Its [tests](../../cognition-engine/src/ontology/tests.rs) cover the calculation in isolation. Reading the stores, [retaining prior uses and empty selections](https://github.com/lina-system/lina/issues/1543), and [updating a deadline and reminder](https://github.com/lina-system/lina/issues/1544) require separate integration checks.
+The [reconciliation code](../../crates/cognition/src/ontology.rs) compares supplied reads. Its [tests](../../crates/cognition/src/ontology/tests.rs) cover the calculation in isolation. Reading the stores, [retaining prior uses and empty selections](https://github.com/lina-system/lina/issues/1543), and [updating a deadline and reminder](https://github.com/lina-system/lina/issues/1544) require separate integration checks.
 
 In the proposed design, a host may prioritize two passages for comparison. Check the original revision, subject, scope, effective time, and time of recording. Count several summaries of the same passage once. A read receipt alone cannot establish which claim a decision used. If a source is withdrawn, check what independent support remains. Replaying a prior decision must preserve withdrawals and deletions.
 
@@ -235,4 +235,4 @@ A withdrawal ends the claim's applicability and invalidates its dependents. A co
 
 - **Invariant.** A definition, claim, or exception applies only within its stated scope and interval. It supplies evidence and grants no access or approval. Memory holds this boundary. Permissions decides each action.
 - **Forcing failure.** [The proposal issue](https://github.com/lina-system/lina/issues/1534) records the gap. A page and a free-text subject key cannot express which person, milestone, or period a term covers.
-- **Proof.** Existing test sources cover [contested facts](../../core/tests/store_rules/contested_facts.rs) and [trusted sides in search and briefings](../../core/tests/talk/contested.rs). The seven acceptance cases above are design examples. No test has run them. Each implementation issue must turn the cases it covers into tests. [The graph lookup issue](https://github.com/lina-system/lina/issues/1536) must report its integration evidence separately.
+- **Proof.** Existing test sources cover [contested facts](../../crates/cognition/tests/store_rules/contested_facts.rs) and [trusted sides in search and briefings](../../core/tests/talk/contested.rs). The seven acceptance cases above are design examples. No test has run them. Each implementation issue must turn the cases it covers into tests. [The graph lookup issue](https://github.com/lina-system/lina/issues/1536) must report its integration evidence separately.

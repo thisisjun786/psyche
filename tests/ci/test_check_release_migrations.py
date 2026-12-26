@@ -9,7 +9,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "ci" / "check_release_migrations.py"
-DIR = "storage-engine/postgres/migrations"
+DIR = "crates/storage/postgres/migrations"
 
 
 def _env() -> dict[str, str]:
@@ -218,7 +218,7 @@ def test_real_repository_checkout_passes():
     assert "unchanged" in proc.stdout
 
 
-@pytest.mark.parametrize("legacy_dir", ["services/store/migrations", "storage/postgres/migrations"])
+@pytest.mark.parametrize("legacy_dir", ["services/store/migrations", "storage/postgres/migrations", "storage-engine/postgres/migrations"])
 def test_moving_released_migrations_from_legacy_dir_preserves_immutability_checks(tmp_path: Path, legacy_dir: str):
     root = tmp_path / "legacy_repo"
     root.mkdir()
@@ -239,6 +239,7 @@ def test_moving_released_migrations_from_legacy_dir_preserves_immutability_check
     moved_ok = _run(root)
     assert moved_ok.returncode == 0, moved_ok.stdout + moved_ok.stderr
     assert "0 added" in moved_ok.stdout
+    assert "0 added migration(s) remove no data" in moved_ok.stdout
 
     _commit(root, {f"{DIR}/0001_init.sql": "SELECT 1;\n-- edited\n"}, "modify moved")
     modified = _run(root)

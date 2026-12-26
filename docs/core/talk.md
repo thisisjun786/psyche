@@ -22,7 +22,7 @@ The following distinctions matter when a product connects its turn queue to a se
 
 - **Message identity.** In the original integration a repeated message ID identified the same delivery. `retry_of` identified a new attempt at an earlier instruction. `talk.same_instruction` groups linked retries so they count only once when [learning a habit](pages.md#habits-from-repeated-corrections-memoryhabits).
 - **Steering.** A message that joins a running turn keeps that turn's [model and reasoning effort](model-uses.md#conversation-model-lifetime). Persist the message before acknowledging the steer so a crash cannot lose acknowledged input.
-- **Queued edits.** The [queued edit migration](../../storage-engine/postgres/migrations/0360_talk_queued_edits.sql) records holds in `talk.queued_edits`. The original dispatcher waited for a save or cancellation before starting a held turn. The [request parts migration](../../storage-engine/postgres/migrations/0361_talk_request_parts.sql) keeps outstanding parts and their revisions separately. A completion for an older revision cannot settle a changed request.
+- **Queued edits.** The [queued edit migration](../../crates/storage/postgres/migrations/0360_talk_queued_edits.sql) records holds in `talk.queued_edits`. The original dispatcher waited for a save or cancellation before starting a held turn. The [request parts migration](../../crates/storage/postgres/migrations/0361_talk_request_parts.sql) keeps outstanding parts and their revisions separately. A completion for an older revision cannot settle a changed request.
 - **Session lines.** [`kept.rs`](../../core/src/talk/kept.rs) persists `line` and `rewrite` events in order before passing on later reports. [`lines.rs`](../../core/src/talk/lines.rs) commits the `talk.session_lines` rows and the messages derived from them in the caller's transaction. A fresh session keeps only derived messages and scopes their IDs to the turn.
 - **Reply boundaries.** [`split.rs`](../../core/src/talk/split.rs) splits a streamed reply at `[next]` outside code and can split at blank lines between blocks in a turn the person opened. A possible bare marker such as `[read]` waits until the stream establishes whether a tool call follows.
 - **Stop.** After `Handle::stop_to_sent`, the session passes no more pieces and cuts each stored answer to the text already passed on. A line whose write stalls beyond `STOPPED_KEEP` (one second after the stop or the start of the write, whichever came later) is dropped with everything after it. See the [stop frame](engine.md#frames-the-core-sends).
@@ -47,7 +47,7 @@ Place only the contiguous prefix of live covered turns and its root summaries in
 
 ## Two-axis request routing and kind labels
 
-The original integration selected [Larnax workflows](../../method-engine/workflows/) by execution method (`how`) and an optional work target (`what`). When only the method was clear, the target stayed open. Guidance for editing cannot turn a request for review into permission to edit. [Permissions](permissions.md) govern approval independently of the method selected.
+The original integration selected [Larnax workflows](../../crates/method/workflows/) by execution method (`how`) and an optional work target (`what`). When only the method was clear, the target stayed open. Guidance for editing cannot turn a request for review into permission to edit. [Permissions](permissions.md) govern approval independently of the method selected.
 
 ## Message destinations
 

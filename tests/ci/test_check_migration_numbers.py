@@ -9,7 +9,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "ci" / "check_migration_numbers.py"
-DIR = "storage-engine/postgres/migrations"
+DIR = "crates/storage/postgres/migrations"
 
 
 def _env() -> dict[str, str]:
@@ -95,6 +95,17 @@ def test_a_number_below_the_base_names_the_file_and_the_number_to_go_above(repo:
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert f"{DIR}/0117_todo_note.sql" in proc.stdout
     assert "number it above 0118" in proc.stdout
+
+
+def test_moving_migrations_keeps_the_base_ceiling(repo: Path):
+    current = f"{DIR}/0118_work_secret_uses.sql"
+    legacy = "storage-engine/postgres/migrations/0118_work_secret_uses.sql"
+    base = _commit(repo, {current: None, legacy: "SELECT 1;\n"})
+    head = _commit(repo, {legacy: None, current: "SELECT 1;\n", f"{DIR}/0117_late.sql": "SELECT 2;\n"})
+    proc = _run(repo, base, head)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"{DIR}/0117_late.sql is numbered 0117, at or below 0118" in proc.stdout
+    assert current not in proc.stdout
 
 
 def test_a_number_equal_to_the_highest_fails(repo: Path):

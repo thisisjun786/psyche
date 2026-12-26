@@ -10,11 +10,11 @@ before changing a component.
 | --- | --- |
 | Sessions, model calls, tools and wire frames | `agent-runtime/` |
 | Instructions shared by products | `behavior-engine/prompts/base/` |
-| Recall and ranking | `cognition-engine/` |
-| Simulation | `world-engine/` |
-| Database, migrations, files and recovery | `storage-engine/` |
-| Skills, workflows, kits and scenarios | `method-engine/` |
-| Shared schemas and masking | `contracts/` |
+| Recall and ranking | `crates/cognition/` |
+| Simulation | `crates/world/` |
+| Database, migrations, files and recovery | `crates/storage/` |
+| Skills, workflows, kits and scenarios | `crates/method/` |
+| Shared schemas and masking | `contracts/` and `crates/masking/` |
 | Inherited permission, memory and identity code | `core/` |
 | Plans for model routing and the screen | `model-gateway/` and `terminal/` |
 

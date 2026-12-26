@@ -24,8 +24,8 @@ _COMPARE_CAP, _PULL_FILES_CAP = 300, 3000
 _WIDE_PATHS = (".github/workflows/ci.yml", ".github/actions/")
 _CI_SCRIPT_PATHS = (
     "tests/ci/", "scripts/ci/", ".github/", "deploy/server/install.sh", "core/tests/", "core/Cargo.toml",
-    "method-engine/skills/", "scripts/dev/skill_reach.py", "scripts/dev/skill_reach_cases.json",
-    "storage-engine/Cargo.toml", "cognition-engine/Cargo.toml", "services/node/Cargo.toml", "services/telegram/Cargo.toml",
+    "crates/method/skills/", "scripts/dev/skill_reach.py", "scripts/dev/skill_reach_cases.json",
+    "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml", "services/node/Cargo.toml", "services/telegram/Cargo.toml",
 )
 # Standalone gate/maintenance scripts that core and engine tests never run.
 _CI_ONLY_SCRIPTS = frozenset({
@@ -42,19 +42,19 @@ _MODULE_READMES = frozenset({
     "behavior-engine/README.md",
     "apps/README.md",
     "apps/native/README.md",
-    "cognition-engine/README.md",
+    "crates/cognition/README.md",
     "contracts/README.md",
     "core/README.md",
-    "method-engine/README.md",
+    "crates/method/README.md",
     "services/README.md",
     "services/helper/macos/README.md",
     "services/helper/macos/unlock/README.md",
-    "storage-engine/README.md",
-    "storage-engine/postgres/migrations/README.md",
+    "crates/storage/README.md",
+    "crates/storage/postgres/migrations/README.md",
 })
 # The talk routes of the core and what the real-core browser test starts them with (apps/web/tests/core-talk.spec.ts).
-_TALK_PATHS = ("core/src/talk", "core/src/adapters/serve/talk", "tests/mock-gateway/", "scripts/mock-core.sh")
-_ENGINE_PATHS = (_ENGINE, "tests/mock-gateway/", *_WIDE_PATHS)
+_TALK_PATHS = ("core/src/talk", "core/src/adapters/serve/talk", "crates/mock-gateway/", "scripts/mock-core.sh")
+_ENGINE_PATHS = (_ENGINE, "crates/mock-gateway/", *_WIDE_PATHS)
 _ENGINE_RS_FILENAMES = frozenset({
     "Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain", "rust-toolchain.toml",
     "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml",
@@ -64,13 +64,13 @@ _ENGINE_RS_PATHS = (
     f"{_ENGINE}scripts/run-rs-task.ts", f"{_ENGINE}package.json", *_WIDE_PATHS,
 )
 # The helper's Swift tests read the shared masking inputs.
-_HELPER_PATHS = ("services/helper/", "contracts/masking/")
-_LIBRARY_PATHS = ("method-engine/", _DESIGN_EVAL, "scripts/ci/check_library_tests.py", *_WIDE_PATHS)
+_HELPER_PATHS = ("services/helper/", "crates/masking/")
+_LIBRARY_PATHS = ("crates/method/", _DESIGN_EVAL, "scripts/ci/check_library_tests.py", *_WIDE_PATHS)
 _CORE_DOCS = frozenset({"docs/core/engine.md"})
 RED_FIX_LABELS = frozenset({"dev-red-fix", "main-red-fix"})
 _PLATFORM_PREFIXES = (
     *_WIDE_PATHS, "services/helper/", "rust-toolchain.toml", ".cargo/", "Cargo.toml", "Cargo.lock",
-    "core/Cargo.toml", "core/build.rs", "storage-engine/Cargo.toml", "cognition-engine/Cargo.toml",
+    "core/Cargo.toml", "core/build.rs", "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml",
     "services/node/Cargo.toml", "services/telegram/Cargo.toml", "scripts/release/pack_server.sh",
     # Native add-on inputs and the worker package are shared by the platform builds.
     "agent-runtime/Cargo.toml", "agent-runtime/Cargo.lock", "agent-runtime/rust-toolchain.toml", "agent-runtime/.cargo/",
@@ -106,11 +106,11 @@ _PLATFORM_CORE_PATHS = (
     "core/tests/engine_local/precheck.rs",
     # Keep the other inputs from skipped entries narrow, especially under tests/talk/ (#2071).
     "core/src/memory/pages/history.rs",
-    "core/src/memory/reembed.rs",
+    "crates/cognition/src/memory/reembed.rs",
     "core/src/platform/models/model/parts.rs",
     "core/src/adapters/serve/oauth.rs",
     "core/src/adapters/tools/skill_view.rs",
-    "core/tests/engine_local/reembed.rs",
+    "crates/cognition/tests/engine_local/reembed.rs",
     "core/tests/talk/secrets",
 )
 
@@ -194,7 +194,7 @@ def _platform_path(path: str) -> bool:
         return False
     name = path.lower()
     return any(t in name for t in _MACOS_NAME_TOKENS) or (
-        path.startswith(("core/", "storage-engine/", "cognition-engine/", "services/")) and any(t in name for t in _RUST_PLATFORM_TOKENS)
+        path.startswith(("core/", "crates/storage/", "crates/cognition/", "services/")) and any(t in name for t in _RUST_PLATFORM_TOKENS)
     )
 
 

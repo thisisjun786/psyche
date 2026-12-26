@@ -35,7 +35,7 @@ LINA = (
 PATH = re.compile(r"(?<![\w.-])(?:\.{1,2}/)*((?:" + "|".join(map(re.escape, LINA)) + r")(?:/[\w.\[\]-]+)*)(?![\w-])")
 # An applied migration never changes, a recorded session is data, and these licence files and this check name LINA's files on purpose.
 UNREAD = (
-    "storage-engine/postgres/migrations/", "agent-runtime/packages/coding-agent/test/fixtures/", "LICENSES/", "docs/licenses.md",
+    "crates/storage/postgres/migrations/", "agent-runtime/packages/coding-agent/test/fixtures/", "LICENSES/", "docs/licenses.md",
     CROSSINGS, "scripts/ci/check_psyche_alone.py", "tests/ci/test_check_psyche_alone.py",
 )
 # The same words in another project, or an invented tree in a test.
@@ -126,11 +126,23 @@ def check(root: Path, base: str | None, shrink: bool) -> int:
     if base and git(root, "ls-tree", base, "--", CROSSINGS):
         before: Counter[Key] = Counter()
         # Compare the same files and prompt targets across the engine directory moves.
-        engines = {"agents": "behavior-engine", "storage": "storage-engine", "toolbox": "method-engine"}
+        moves = {
+            "agents/": "behavior-engine/",
+            "storage/": "crates/storage/",
+            "toolbox/": "crates/method/",
+            "cognition-engine/": "crates/cognition/",
+            "storage-engine/": "crates/storage/",
+            "world-engine/": "crates/world/",
+            "method-engine/": "crates/method/",
+            "contracts/masking/": "crates/masking/",
+            "tests/mock-gateway/": "crates/mock-gateway/",
+        }
         for (file, path), count in read(git(root, "show", f"{base}:{CROSSINGS}")).items():
-            folder, _, rest = file.partition("/")
-            if folder in engines and not (root / file).exists():
-                file = f"{engines[folder]}/{rest}"
+            if not (root / file).exists():
+                for old, new in moves.items():
+                    if file.startswith(old):
+                        file = new + file.removeprefix(old)
+                        break
             if path.startswith("agents/prompts/"):
                 path = "behavior-engine/" + path.removeprefix("agents/")
             before[file, path] += count

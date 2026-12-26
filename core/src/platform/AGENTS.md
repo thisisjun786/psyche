@@ -6,7 +6,7 @@ Shared services that the domains and adapters use. A platform module reaches a d
 
 | Folder | Holds |
 | --- | --- |
-| `method-engine/src/platform/assets/` | Work kits, scenarios and workflow parts compiled into the binary, and agent skills read from disk |
+| `crates/method/src/platform/assets/` | Work kits, scenarios and workflow parts compiled into the binary, and agent skills read from disk |
 | `crypto/` | Domain strings, the envelope for data at rest, hybrid signatures |
 | `models/` | The model gateway client, prompt-cache accounting, the judge, account quotas |
 | `process/` | Ending a process group with its descendants |

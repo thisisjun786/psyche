@@ -11,7 +11,7 @@ from scripts.ci.revert_search import Unproved, search
 
 WORKFLOW = ".github/workflows/ci.yml"
 CI = "name: CI\n"
-MIGRATIONS = "storage-engine/postgres/migrations/"
+MIGRATIONS = "crates/storage/postgres/migrations/"
 
 
 def git(*args: str) -> str:

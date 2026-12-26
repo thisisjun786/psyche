@@ -716,7 +716,7 @@ async fn quiet_hour_timing_and_too_long_batch_recovery() {
 
 #[test]
 fn every_message_of_the_invented_batch_has_its_words_its_reply_and_its_lines() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/refine/person.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/cognition/tests/fixtures/refine/person.json");
     let batch: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
     let msgs = batch["messages"].as_array().unwrap();
     assert!(!msgs.is_empty());

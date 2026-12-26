@@ -8,16 +8,16 @@ A person asks an agent to look into a venue. The agent answers in its own voice 
 
 The engines that make an agent act, think and live form one system, the **Psyche System**. The core stands beside it.
 
-The original decision grouped six engines under `psyche/` in LINA. Psyche now has its own repository. The table shows the root folders after [0034](0034-psyche-proposes-core-commits.md) renamed storage and methods and [0036](0036-riya-connects-models.md) defined the seventh engine.
+The original decision grouped six engines under `psyche/` in LINA. Psyche now has its own repository. The table shows the engine folders after [0034](0034-psyche-proposes-core-commits.md) renamed storage and methods and [0036](0036-riya-connects-models.md) defined the seventh engine.
 
 | Folder | Alias | What it does |
 | --- | --- | --- |
 | `agent-runtime/` | Icarus | Runs sessions, model calls and tools |
 | `behavior-engine/` | Pieria | Shapes voice, character, roles and delegation |
-| `cognition-engine/` | Moirai | Remembers and understands |
-| `world-engine/` | Cradle | Moves the world the agents live in |
-| `storage-engine/` | Mnemosyne | Keeps and recovers what the core commits |
-| `method-engine/` | Larnax | Holds reviewed workflows, kits and skills |
+| `crates/cognition/` | Moirai | Remembers and understands |
+| `crates/world/` | Cradle | Moves the world the agents live in |
+| `crates/storage/` | Mnemosyne | Keeps and recovers what the core commits |
+| `crates/method/` | Larnax | Holds reviewed workflows, kits and skills |
 | `model-gateway/` | RIYA | Connects to the model and account the core chose |
 
 Pieria, Moirai and Cradle are the three **agent engines**. They run on Icarus and never import one another.

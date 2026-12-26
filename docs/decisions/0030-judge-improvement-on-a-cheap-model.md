@@ -1,6 +1,6 @@
 # 0030. An improvement counts when it shows on a cheap model in a paired comparison
 
-**Accepted** · [Decision index](README.md) · [Before accepting an entry](../../method-engine/LIBRARY-GUIDE.md#before-accepting-an-entry)
+**Accepted** · [Decision index](README.md) · [Before accepting an entry](../../crates/method/LIBRARY-GUIDE.md#before-accepting-an-entry)
 
 ## The choice
 

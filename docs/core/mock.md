@@ -1,9 +1,9 @@
 # Mock gateway (`psyche-mock-magpie`)
 
-[`psyche-mock-magpie`](../../tests/mock-gateway/) serves scripted OpenAI, Anthropic and Responses SSE streams over loopback. From the repository root, start it with the [example script](../../tests/mock-gateway/script.example.json).
+[`psyche-mock-magpie`](../../crates/mock-gateway/) serves scripted OpenAI, Anthropic and Responses SSE streams over loopback. From the repository root, start it with the [example script](../../crates/mock-gateway/script.example.json).
 
 ```sh
-cargo run --locked -p psyche-mock-magpie -- tests/mock-gateway/script.example.json
+cargo run --locked -p psyche-mock-magpie -- crates/mock-gateway/script.example.json
 ```
 
 Use the printed base URL as `MAGPIE_BASE_URL`. Each model request consumes one step from the JSON array. An exhausted script returns HTTP `400`. With `--play` in place of the file, each request body supplies its own step and closing stdin stops the server.

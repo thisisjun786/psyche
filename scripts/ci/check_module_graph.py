@@ -27,11 +27,12 @@ EXPECTED_MODULES = frozenset({
     "method-engine",
 })
 
+_MASKING_PATH = "crates/masking"
 _CARGO_MANIFESTS = (
-    ("contracts", "contracts/masking/Cargo.toml"),
+    ("contracts", f"{_MASKING_PATH}/Cargo.toml"),
     ("core", "core/Cargo.toml"),
-    ("storage-engine", "storage-engine/Cargo.toml"),
-    ("cognition-engine", "cognition-engine/Cargo.toml"),
+    ("storage-engine", "crates/storage/Cargo.toml"),
+    ("cognition-engine", "crates/cognition/Cargo.toml"),
     ("agent-runtime", "agent-runtime/Cargo.toml"),
     ("apps", "apps/native/Cargo.toml"),
     ("services", "services/node/Cargo.toml"),
@@ -77,11 +78,13 @@ def _find_cycle(graph: dict[str, list[str]]) -> list[str] | None:
 
 def _module_for_path(repo: Path, target: Path, path_map: dict[str, str]) -> str | None:
     try:
-        rel = target.resolve().relative_to(repo.resolve()).as_posix()
+        rel = target.resolve().relative_to(repo.resolve())
     except ValueError:
         return None
-    top = rel.split("/", 1)[0]
-    return path_map.get(top)
+    for candidate in (rel, *rel.parents):
+        if owner := path_map.get(candidate.as_posix()):
+            return owner
+    return None
 
 
 def _iter_cargo_path_deps(data: object) -> list[str]:
@@ -132,7 +135,8 @@ def check_repo(repo: Path) -> list[str]:
             errors.append(f"{GRAPH_PATH}: unexpected module(s): {', '.join(extra)}")
 
     allowed: dict[str, list[str]] = {}
-    path_map: dict[str, str] = {}
+    # Masking is part of contracts even though it lives outside contracts/.
+    path_map = {_MASKING_PATH: "contracts"}
     for name, entry in sorted(modules.items()):
         if not isinstance(entry, dict):
             errors.append(f"{GRAPH_PATH}: module '{name}' must be an object")

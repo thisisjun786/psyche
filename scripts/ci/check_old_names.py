@@ -3,7 +3,7 @@
 
     python3 scripts/ci/check_old_names.py [--root <checkout>]
 
-The old names are the store names of storage-engine/postgres/renames.tsv and the rules below: the work machine program, the
+The old names are the store names of crates/storage/postgres/renames.tsv and the rules below: the work machine program, the
 header, the routes and API fields, the settings key, the module paths, engines other than psyche-agent-runtime, and the
 engine program's names before psyche-agent-runtime. The engine's stored tool name stays lina-engine and is no old name.
 Migrations that already ran, the changelog, release notes, the frozen ARCHITECTURE and MANIFESTO and the map itself
@@ -26,8 +26,8 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-MAP = "storage-engine/postgres/renames.tsv"
-MIGRATIONS = "storage-engine/postgres/migrations/"
+MAP = "crates/storage/postgres/renames.tsv"
+MIGRATIONS = "crates/storage/postgres/migrations/"
 # The last migration written with the old names. A later one is checked.
 LAST_OLD_MIGRATION = 208
 STORE_KINDS = {"table", "view", "sequence", "function", "type"}
@@ -116,7 +116,7 @@ CHANNEL_HOMES = re.compile(r"(?i)channel|^core/src/memory/readers\b")
 CHANNEL_EXCEPTIONS = {
     "agent-runtime/": "a forked tree with terms of its own: stream, IPC, event-bus, colour and model-output channels",
     "apps/web/tests/chat-layout.spec.ts": "the channels of a CSS colour",
-    "method-engine/skills/recall/SKILL.md": "the chat and issue channels of whichever team the skill is used in",
+    "crates/method/skills/recall/SKILL.md": "the chat and issue channels of whichever team the skill is used in",
 }
 # The last migration written before this rule. An applied migration never changes; a later one is checked.
 LAST_MIGRATION_BEFORE_CHANNEL = 379
@@ -160,7 +160,7 @@ STORE_USE = "the store name is the one in the third column of " + MAP
 SKIPPED = re.compile(
     r"^(CHANGELOG\.md|.*/CHANGELOG\.md|changelog\.d/.*|docs/releases/.*|LICENSES/.*"
     r"|(?:docs/)?(?:ARCHITECTURE|MANIFESTO)(?:\.ko)?\.md"
-    r"|.*\.lock|.*lock\.json|.*\.generated\.ts|storage-engine/postgres/renames\.tsv"
+    r"|.*\.lock|.*lock\.json|.*\.generated\.ts|crates/storage/postgres/renames\.tsv"
     r"|scripts/ci/check_old_names\.py|tests/ci/test_check_old_names\.py)$"
 )
 
@@ -177,7 +177,7 @@ ALLOWED = {
     # Launchers also pass the runtime's variables under their names before the rename, and the runtime reads them.
     "core/src/adapters/wire/pump.rs": {"runtime variable"},
     "core/src/permissions/policy.rs": {"runtime variable"},
-    "method-engine/src/platform/assets/skills.rs": {"runtime variable"},
+    "crates/method/src/platform/assets/skills.rs": {"runtime variable"},
     "core/tests/engine_local/wire.rs": {"runtime variable"},
     "services/browser/src/agent.ts": {"runtime variable"},
     "services/browser/test/agent.test.ts": {"runtime variable"},
@@ -204,56 +204,56 @@ ALLOWED = {
     "deploy/server/install.sh": {"store"},
     "scripts/release/check_upgrade.sh": {"store"},
     "core/tests/memory_suite/migrate.rs": {"store", "settings key", "events source"},
-    "storage-engine/tests/memory_suite/data_report.rs": {"store", "events source"},
+    "crates/storage/tests/memory_suite/data_report.rs": {"store", "events source"},
     # The core moves each agent's folder once, and the notes say where it was.
     "core/src/world/folders.rs": {"agent folder"},
     "core/src/adapters/serve.rs": {"agent folder"},
     "docs/core/README.md": {"agent folder"},
     # The migration renames the events' source, and its test seeds the old one.
-    "storage-engine/postgres/migrations/0212_events_source_goals.sql": {"events source"},
+    f"{MIGRATIONS}0212_events_source_goals.sql": {"events source"},
     # An applied migration names the node table where it was, and 0220 moves the platform tables to public.
-    "storage-engine/postgres/migrations/0213_todo_default.sql": {"store"},
-    "storage-engine/postgres/migrations/0220_platform_tables.sql": {"store"},
+    f"{MIGRATIONS}0213_todo_default.sql": {"store"},
+    f"{MIGRATIONS}0220_platform_tables.sql": {"store"},
     # These migrations and the upgrade fixture use the summary tree before its move to memory.
-    "storage-engine/postgres/migrations/0248_search_forgotten_lines.sql": {"store"},
-    "storage-engine/postgres/migrations/0311_embeddings_2048.sql": {"store"},
-    "storage-engine/postgres/migrations/0312_search_width_cast.sql": {"store"},
-    "storage-engine/postgres/migrations/0321_forget_source.sql": {"store"},
-    "storage-engine/postgres/migrations/0336_summary_tree.sql": {"store"},
-    "core/tests/memory_suite/summaries.rs": {"store"},
+    f"{MIGRATIONS}0248_search_forgotten_lines.sql": {"store"},
+    f"{MIGRATIONS}0311_embeddings_2048.sql": {"store"},
+    f"{MIGRATIONS}0312_search_width_cast.sql": {"store"},
+    f"{MIGRATIONS}0321_forget_source.sql": {"store"},
+    f"{MIGRATIONS}0336_summary_tree.sql": {"store"},
+    "crates/cognition/tests/memory_suite/summaries.rs": {"store"},
     # These applied migrations name the channel tables and functions in memory, and 0384 moves them to channels.
-    "storage-engine/postgres/migrations/0254_channel_confirmation.sql": {"store"},
-    "storage-engine/postgres/migrations/0281_withdrawn_decisions.sql": {"store"},
-    "storage-engine/postgres/migrations/0282_todo_evidence.sql": {"store"},
-    "storage-engine/postgres/migrations/0283_intake.sql": {"store"},
-    "storage-engine/postgres/migrations/0285_channel_search.sql": {"store"},
-    "storage-engine/postgres/migrations/0292_contested_facts.sql": {"store"},
-    "storage-engine/postgres/migrations/0305_routine_outputs.sql": {"store"},
-    "storage-engine/postgres/migrations/0308_owner_report.sql": {"store"},
-    "storage-engine/postgres/migrations/0347_memory_holder_isolation.sql": {"store"},
-    "storage-engine/postgres/migrations/0351_forget_quoted_results.sql": {"store"},
-    "storage-engine/postgres/migrations/0380_channel_messages_long.sql": {"store"},
-    "storage-engine/postgres/migrations/0384_channel_records.sql": {"store"},
+    f"{MIGRATIONS}0254_channel_confirmation.sql": {"store"},
+    f"{MIGRATIONS}0281_withdrawn_decisions.sql": {"store"},
+    f"{MIGRATIONS}0282_todo_evidence.sql": {"store"},
+    f"{MIGRATIONS}0283_intake.sql": {"store"},
+    f"{MIGRATIONS}0285_channel_search.sql": {"store"},
+    f"{MIGRATIONS}0292_contested_facts.sql": {"store"},
+    f"{MIGRATIONS}0305_routine_outputs.sql": {"store"},
+    f"{MIGRATIONS}0308_owner_report.sql": {"store"},
+    f"{MIGRATIONS}0347_memory_holder_isolation.sql": {"store"},
+    f"{MIGRATIONS}0351_forget_quoted_results.sql": {"store"},
+    f"{MIGRATIONS}0380_channel_messages_long.sql": {"store"},
+    f"{MIGRATIONS}0384_channel_records.sql": {"store"},
     # These applied migrations name affection, friendships and tastes in world, and 0461 moves them to memory.
-    "storage-engine/postgres/migrations/0345_world_friendships.sql": {"store"},
-    "storage-engine/postgres/migrations/0346_world_tastes.sql": {"store"},
-    "storage-engine/postgres/migrations/0358_world_bonds.sql": {"store"},
-    "storage-engine/postgres/migrations/0359_style_lines.sql": {"store"},
-    "storage-engine/postgres/migrations/0370_memory_inner_notes.sql": {"store"},
-    "storage-engine/postgres/migrations/0376_memory_inner_deriver.sql": {"store"},
-    "storage-engine/postgres/migrations/0418_world_held_moods.sql": {"store"},
-    "storage-engine/postgres/migrations/0419_world_unanswered_first_message.sql": {"store"},
-    "storage-engine/postgres/migrations/0420_world_bonds_outlive_their_source.sql": {"store"},
-    "storage-engine/postgres/migrations/0423_visit_reasons.sql": {"store"},
-    "storage-engine/postgres/migrations/0424_keep_settled_tastes.sql": {"store"},
-    "storage-engine/postgres/migrations/0425_taste_turns.sql": {"store"},
-    "storage-engine/postgres/migrations/0427_world_switch.sql": {"store"},
-    "storage-engine/postgres/migrations/0449_memory_inner_notes_outlive_their_source.sql": {"store"},
-    "storage-engine/postgres/migrations/0451_world_misreading_and_counted_silence.sql": {"store"},
-    "storage-engine/postgres/migrations/0453_memory_exclusions.sql": {"store"},
-    "storage-engine/postgres/migrations/0461_cognition_owns_affection.sql": {"store"},
-    "core/tests/fixtures/affection_before_0461.sql": {"store"},
-    "core/tests/memory_suite/affection_moves.rs": {"store"},
+    f"{MIGRATIONS}0345_world_friendships.sql": {"store"},
+    f"{MIGRATIONS}0346_world_tastes.sql": {"store"},
+    f"{MIGRATIONS}0358_world_bonds.sql": {"store"},
+    f"{MIGRATIONS}0359_style_lines.sql": {"store"},
+    f"{MIGRATIONS}0370_memory_inner_notes.sql": {"store"},
+    f"{MIGRATIONS}0376_memory_inner_deriver.sql": {"store"},
+    f"{MIGRATIONS}0418_world_held_moods.sql": {"store"},
+    f"{MIGRATIONS}0419_world_unanswered_first_message.sql": {"store"},
+    f"{MIGRATIONS}0420_world_bonds_outlive_their_source.sql": {"store"},
+    f"{MIGRATIONS}0423_visit_reasons.sql": {"store"},
+    f"{MIGRATIONS}0424_keep_settled_tastes.sql": {"store"},
+    f"{MIGRATIONS}0425_taste_turns.sql": {"store"},
+    f"{MIGRATIONS}0427_world_switch.sql": {"store"},
+    f"{MIGRATIONS}0449_memory_inner_notes_outlive_their_source.sql": {"store"},
+    f"{MIGRATIONS}0451_world_misreading_and_counted_silence.sql": {"store"},
+    f"{MIGRATIONS}0453_memory_exclusions.sql": {"store"},
+    f"{MIGRATIONS}0461_cognition_owns_affection.sql": {"store"},
+    "crates/cognition/tests/fixtures/affection_before_0461.sql": {"store"},
+    "crates/cognition/tests/memory_suite/affection_moves.rs": {"store"},
     # Dated research records say where these tables were when they were read.
     "docs/research/2166-long-term-behaviour.md": {"store"},
     "docs/research/2166-seed-and-rubric.md": {"store"},

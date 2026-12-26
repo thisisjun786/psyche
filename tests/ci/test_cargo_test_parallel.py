@@ -72,13 +72,13 @@ def test_every_test_binary_cargo_built_runs_once_from_its_package_folder():
         _artifact("lina-core", test=False, executable="/repo/target/debug/lina-core"),
         _artifact("lina_core", test=True, executable="/repo/target/debug/deps/lina_core-1"),
         _artifact("store", test=True, executable="/repo/target/debug/deps/store-2"),
-        _artifact("entry", test=True, executable="/repo/target/debug/deps/entry-3", package="psyche-mock-magpie", manifest_dir="tests/mock-gateway"),
+        _artifact("entry", test=True, executable="/repo/target/debug/deps/entry-3", package="psyche-mock-magpie", manifest_dir="crates/mock-gateway"),
         json.dumps({"reason": "build-finished", "success": True}),
     ]
     assert binaries(messages) == [
         ("lina-core lina_core", "/repo/target/debug/deps/lina_core-1", "/repo/core"),
         ("lina-core store", "/repo/target/debug/deps/store-2", "/repo/core"),
-        ("mock-gateway entry", "/repo/target/debug/deps/entry-3", "/repo/tests/mock-gateway"),
+        ("mock-gateway entry", "/repo/target/debug/deps/entry-3", "/repo/crates/mock-gateway"),
     ]
 
 
@@ -145,7 +145,7 @@ def test_exact_batch_counts_a_sibling_finishing_during_a_child_run() -> None:
 
 
 def test_a_build_without_the_forge_binary_runs_nothing_after_the_batch():
-    entry = ("mock-gateway entry", "/repo/target/debug/deps/entry-3", "/repo/tests/mock-gateway")
+    entry = ("mock-gateway entry", "/repo/target/debug/deps/entry-3", "/repo/crates/mock-gateway")
     parallel, after = schedule([entry])
     assert parallel == [(*entry, [])]
     assert after == []

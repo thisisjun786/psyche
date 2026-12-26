@@ -2,7 +2,7 @@
 //! The core supplies the current turn's ordering message and checks action, target, scope, and person authority
 //! before any deletion occurs.
 
-#[path = "../../../storage-engine/src/memory/forget/withdrawn.rs"]
+#[path = "../../../crates/storage/src/memory/forget/withdrawn.rs"]
 pub mod withdrawn;
 
 use std::collections::BTreeSet;

@@ -30,8 +30,24 @@ path = "tests/fixtures/engine_stand_in.rs"
 required-features = ["test-tools"]
 
 [[test]]
+name = "cognition_drift_research"
+path = "../crates/cognition/tests/cognition_drift_research.rs"
+
+[[test]]
+name = "correction_replay"
+path = "../crates/cognition/tests/correction_replay.rs"
+
+[[test]]
+name = "figures_in_summaries"
+path = "../crates/cognition/tests/figures_in_summaries.rs"
+
+[[test]]
+name = "interpretation_history_research"
+path = "../crates/cognition/tests/interpretation_history_research.rs"
+
+[[test]]
 name = "kits"
-path = "../method-engine/tests/kits.rs"
+path = "../crates/method/tests/kits.rs"
 
 [[test]]
 name = "engine_contract"
@@ -75,7 +91,7 @@ required-features = ["real-model"]
 
 [[test]]
 name = "contested_live"
-path = "tests/contested_live.rs"
+path = "../crates/cognition/tests/contested_live.rs"
 required-features = ["real-model"]
 
 [[test]]
@@ -85,11 +101,11 @@ required-features = ["real-model"]
 
 [[test]]
 name = "world_runner"
-path = "../world-engine/tests/world_runner.rs"
+path = "../crates/world/tests/world_runner.rs"
 
 [[test]]
 name = "world_runner_live"
-path = "../world-engine/tests/world_runner_live.rs"
+path = "../crates/world/tests/world_runner_live.rs"
 required-features = ["real-model"]
 
 # The fixed turn-path benchmark (docs/core/bench.md): `cargo bench --features engine --bench turn_path`. No test run
@@ -112,7 +128,7 @@ required-features = ["engine"]
 # `cargo bench --locked -p lina-core --bench hybrid_recall`. No test run builds it, so its timings never gate a check.
 [[bench]]
 name = "hybrid_recall"
-path = "benches/hybrid_recall.rs"
+path = "../crates/cognition/benches/hybrid_recall.rs"
 harness = false
 
 [dependencies]
@@ -134,9 +150,9 @@ hkdf = "0.13.0"
 hmac = "0.13.0"
 httparse = "1.10.1"
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
-lina-cognition = { path = "../cognition-engine" }
-lina-storage = { path = "../storage-engine" }
-psyche-masking = { path = "../contracts/masking" }
+lina-cognition = { path = "../crates/cognition" }
+lina-storage = { path = "../crates/storage" }
+psyche-masking = { path = "../crates/masking" }
 num-bigint = "0.5.1"
 p256 = { version = "0.14.0", default-features = false, features = ["arithmetic", "ecdh", "ecdsa", "getrandom"] }
 percent-encoding = "2.3.2"
@@ -177,6 +193,6 @@ rustix = { version = "1.1.3", features = ["fs", "process", "time"] }
 [dev-dependencies]
 lina-core = { path = ".", features = ["test-tools"] }
 jsonschema = { version = "0.66.1", default-features = false }
-lina-mock-magpie = { path = "../tests/mock-gateway" }
+lina-mock-magpie = { path = "../crates/mock-gateway" }
 tokio = { version = "1.49.0", features = ["test-util"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }

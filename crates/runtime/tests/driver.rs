@@ -134,7 +134,7 @@ impl Worker for Scene {
                 seen: Some(0),
             };
             if now.0 >= 604_800_000 {
-                return Ok(Some(Todo::Ready(step, proposal("gap"))));
+                return Ok(Some(Todo::Ready(step, vec![proposal("gap")])));
             }
             let run = |text: &str| Private {
                 owner: owner.clone(),
@@ -168,7 +168,7 @@ impl Worker for Scene {
             )))
         })
     }
-    fn read(&self, _: &Step, asked: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
+    fn read(&self, _: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
         if self.on_read {
             self.cancel.cancel();
         }
@@ -179,7 +179,7 @@ impl Worker for Scene {
         if first.answer.0 != "true" {
             return Err(WorkerError("bad".into()));
         }
-        Ok(proposal(&first.run.input))
+        Ok(vec![proposal(&first.run.input)])
     }
     fn shorter(&self, _: &Step, run: &Private) -> Option<Private> {
         Some(Private {
@@ -187,8 +187,8 @@ impl Worker for Scene {
             ..run.clone()
         })
     }
-    fn give_up(&self, _: &Step) -> Proposal {
-        proposal("gave-up")
+    fn give_up(&self, _: &Step) -> Vec<Proposal> {
+        vec![proposal("gave-up")]
     }
 }
 
@@ -250,7 +250,7 @@ async fn no_partial_commit_and_no_penalty_for_interruption() {
     assert_eq!(s.run(1499, vec![]).await, Outcome::Held(At(1500)));
     assert_eq!(
         s.run(1500, vec![]).await,
-        Outcome::Committed(Committed::Written(1))
+        Outcome::Committed(Committed::Written(vec![1]))
     );
     assert_eq!(
         s.seat().read("worker", &s.owner, 0, 10).await.unwrap()[0]
@@ -274,7 +274,7 @@ async fn unchanged_shortening_gives_up_and_one_gap_after_a_week() {
     let s = Scene::new().await;
     assert_eq!(
         s.run(604_800_000, vec![]).await,
-        Outcome::Committed(Committed::Written(1))
+        Outcome::Committed(Committed::Written(vec![1]))
     );
     assert_eq!(s.run(604_800_000, vec![]).await, Outcome::Quiet);
 }

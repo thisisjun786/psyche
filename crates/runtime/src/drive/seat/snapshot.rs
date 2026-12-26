@@ -39,7 +39,10 @@ impl Snapshot {
     }
 
     fn load(&self) -> Result<State, Unsure> {
-        serde_json::from_slice(&fs::read(&self.0).map_err(unsure)?).map_err(unsure)
+        let mut state: State =
+            serde_json::from_slice(&fs::read(&self.0).map_err(unsure)?).map_err(unsure)?;
+        state.upgrade();
+        Ok(state)
     }
 
     pub(super) fn read(&self) -> Result<State, Unsure> {
@@ -51,10 +54,20 @@ impl Snapshot {
         &self,
         change: impl FnOnce(&mut State) -> Result<T, Unsure>,
     ) -> Result<T, Unsure> {
+        self.update_if(|_| true, change)
+    }
+
+    pub(super) fn update_if<T>(
+        &self,
+        publish: impl FnOnce(&T) -> bool,
+        change: impl FnOnce(&mut State) -> Result<T, Unsure>,
+    ) -> Result<T, Unsure> {
         let _lock = self.lock()?;
         let mut state = self.load()?;
         let result = change(&mut state)?;
-        self.publish(&state)?;
+        if publish(&result) {
+            self.publish(&state)?;
+        }
         Ok(result)
     }
 

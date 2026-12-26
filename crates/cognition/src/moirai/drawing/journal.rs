@@ -428,7 +428,7 @@ fn publication(
         body: Json(json!({"facts":facts}).to_string()),
         made_from,
     };
-    Ok(Some(Todo::Ready(step, memory)))
+    Ok(Some(Todo::Ready(step, vec![memory])))
 }
 
 pub(super) fn settle_corrections(
@@ -465,7 +465,7 @@ pub(super) fn settle_corrections(
                 seen: None,
             };
             let p = proposal(&step, r.proposal.at, "replace", json!({"old":old}));
-            return Ok(Some(Todo::Ready(step, p)));
+            return Ok(Some(Todo::Ready(step, vec![p])));
         }
     }
     Ok(None)

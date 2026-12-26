@@ -276,7 +276,10 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
             }
         }
         let answer = &Json(reply.to_string());
-        let proposal = worker.read(&step, &[Asked { run, answer }]).unwrap();
+        let proposals = worker.read(&step, &[Asked { run, answer }]).unwrap();
+        let [proposal] = proposals.as_slice() else {
+            panic!("expected one proposal")
+        };
         assert_eq!(proposal.kind, kind);
         assert_eq!(proposal.made_from, std::slice::from_ref(&person.source));
         let body: Value = serde_json::from_str(&proposal.body.0).unwrap();
@@ -285,7 +288,7 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
         expected["end"] = json!(both.len());
         assert_eq!(body["facts"], json!([expected]));
         assert!(matches!(
-            block(seat.commit(held, proposal)).unwrap(),
+            block(seat.commit(held, proposals)).unwrap(),
             Committed::Written(_)
         ));
     }
@@ -310,8 +313,8 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
             }],
         )
         .unwrap();
-    assert_eq!(p.kind, "memory");
-    assert_eq!(p.body.0, r#"{"facts":[]}"#);
+    assert_eq!(p[0].kind, "memory");
+    assert_eq!(p[0].body.0, r#"{"facts":[]}"#);
     assert_eq!(heard(&Recall::new(seat), &owner, "new", "train").len(), 1);
 }
 
@@ -357,6 +360,7 @@ fn a_new_stretch_revision_restores_only_the_surviving_line_after_verification() 
             block(seat.commit(claim, proposal.clone())).unwrap(),
             Committed::Written(_)
         ));
+        let [proposal]: [_; 1] = proposal.try_into().unwrap();
         (step, runs.first, proposal)
     };
     let (old, _, draft) = settle(&original, both.clone());
@@ -467,7 +471,7 @@ fn verify_correction(withdraw_before_replacement: bool) {
             panic!("lost replacement after withdrawal")
         };
         assert_eq!(step.key.0, "replace/first/0-24/update");
-        assert!(!p.body.0.contains("Tuesday"));
+        assert!(!p[0].body.0.contains("Tuesday"));
         let Claimed::Yours(claim) = block(reopened.claim(step, END, 100, 3)).unwrap() else {
             panic!("not claimable")
         };
@@ -487,8 +491,8 @@ fn verify_correction(withdraw_before_replacement: bool) {
         panic!("missing publication")
     };
     assert_eq!(publish.key.0, "publish/1/trip/1");
-    assert_eq!(memory.kind, "memory");
-    assert_eq!(memory.made_from, std::slice::from_ref(&change.source));
+    assert_eq!(memory[0].kind, "memory");
+    assert_eq!(memory[0].made_from, std::slice::from_ref(&change.source));
     let Claimed::Yours(claim) = block(seat.claim(publish, END, 100, 3)).unwrap() else {
         panic!("missing publication claim")
     };
@@ -499,9 +503,9 @@ fn verify_correction(withdraw_before_replacement: bool) {
     let Some(Todo::Ready(step, p)) = block(worker.next(&owner, END)).unwrap() else {
         panic!("missing replacement")
     };
-    assert_eq!(p.kind, "replace");
-    assert!(p.made_from.is_empty());
-    assert!(!p.body.0.contains("Tuesday"));
+    assert_eq!(p[0].kind, "replace");
+    assert!(p[0].made_from.is_empty());
+    assert!(!p[0].body.0.contains("Tuesday"));
     assert_eq!(step.key.0, "replace/first/0-24/update");
     let Claimed::Yours(claim) = block(seat.claim(step, END, 100, 3)).unwrap() else {
         panic!("missing claim")
@@ -573,7 +577,7 @@ fn settle_with(seat: &Arc<Seat>, w: &Moirai, owner: &Owner, answer: Value, short
             }],
         )
         .unwrap();
-    let body = serde_json::from_str(&p.body.0).unwrap();
+    let body = serde_json::from_str(&p[0].body.0).unwrap();
     assert!(matches!(
         block(seat.commit(claim, p)).unwrap(),
         Committed::Written(_)
@@ -610,13 +614,13 @@ fn fallen_in_damaged_fork_never_returns_from_original() {
         panic!("a withdrawn stretch must advance without a request")
     };
     assert_eq!(step.basis, [source("original")]);
-    assert_eq!(proposal.body.0, r#"{"facts":[]}"#);
+    assert_eq!(proposal[0].body.0, r#"{"facts":[]}"#);
     let Claimed::Yours(c) = block(seat.claim(step, END, 100, 3)).unwrap() else {
         panic!()
     };
     assert_eq!(
         block(seat.commit(c, proposal)).unwrap(),
-        Committed::Written(1)
+        Committed::Written(vec![1])
     );
     let (_, run) = next_ask(&w, &owner);
     assert!(run.input.contains("Still here."));
@@ -758,7 +762,10 @@ fn fallen_after_draw_blocks_shortened_dispatch_and_leaves_the_continuation() {
             }],
         )
         .unwrap();
-    assert_eq!(block(seat.commit(c, p)).unwrap(), Committed::Written(1));
+    assert_eq!(
+        block(seat.commit(c, p)).unwrap(),
+        Committed::Written(vec![1])
+    );
     seat.withdraw("a");
     let (_, rest) = next_ask(&w, &owner);
     let data: Value = serde_json::from_str(&rest.input).unwrap();
@@ -836,7 +843,7 @@ fn long_stretch_progress_is_independent_of_first_poll_readiness() {
                 )
                 .unwrap()
             };
-            outcomes.push(proposal.kind.clone());
+            outcomes.push(proposal[0].kind.clone());
             assert!(matches!(
                 block(seat.commit(c, proposal)).unwrap(),
                 Committed::Written(_)
@@ -1248,7 +1255,7 @@ fn review_repeated_line_id_does_not_starve_next_stretch() {
     let Some(Todo::Ready(step, p)) = block(w.next(&owner, END)).unwrap() else {
         panic!("missing refusal")
     };
-    assert_eq!(p.kind, "give_up");
+    assert_eq!(p[0].kind, "give_up");
     let Claimed::Yours(claim) = block(seat.claim(step, END, 100, 3)).unwrap() else {
         panic!("claim")
     };

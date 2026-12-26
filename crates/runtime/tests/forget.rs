@@ -249,15 +249,18 @@ async fn forget_survives_kill_before_append() {
     let seat = FileSeat::open(root.join("seat")).unwrap();
     seat.start("proof").await.unwrap();
     let original = claim(&seat, step("original", &[])).await;
-    let Committed::Written(seq) = seat.commit(original, proposal(&[])).await.unwrap() else {
+    let Committed::Written(seqs) = seat.commit(original, vec![proposal(&[])]).await.unwrap() else {
         panic!("source record missing");
+    };
+    let [seq] = seqs.as_slice() else {
+        panic!("expected one source record")
     };
     let id = format!("record:{seq}");
     let source = SourceRef { id, revision: 1 };
     let basis = std::slice::from_ref(&source);
     let derived = claim(&seat, step("derived", basis)).await;
-    let written = seat.commit(derived, proposal(basis)).await.unwrap();
-    assert_eq!(written, Committed::Written(2));
+    let written = seat.commit(derived, vec![proposal(basis)]).await.unwrap();
+    assert_eq!(written, Committed::Written(vec![2]));
     let owner = &key().owner;
     assert_eq!(seat.read("proof", owner, 0, 3).await.unwrap().len(), 2);
     let pending = claim(&seat, step("pending", basis)).await;
@@ -283,7 +286,7 @@ async fn forget_survives_kill_before_append() {
     assert!(matches!(&shown[0].event, Entry::Words(w) if w.text == "first"));
     assert!(matches!(shown[1].event, Entry::Answer { .. }));
     assert!(seat.read("proof", owner, 0, 3).await.unwrap().is_empty());
-    let late = seat.commit(pending, proposal(&[])).await.unwrap();
+    let late = seat.commit(pending, vec![proposal(&[])]).await.unwrap();
     assert_eq!(late, Committed::Refused(Refusal::Withdrawn));
     let fresh = step("fresh", basis);
     assert_eq!(

@@ -500,13 +500,20 @@ impl Commit for Checks {
         })
     }
 
+    fn fallen_since(
+        &self,
+        _: u64,
+        _: usize,
+    ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        unreachable!()
+    }
     fn claim(&self, _: Step, _: At, _: u64, _: u8) -> BoxFuture<'_, Result<Claimed, Unsure>> {
         unreachable!()
     }
     fn release(&self, _: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
         unreachable!()
     }
-    fn commit(&self, _: Claim, _: Proposal) -> BoxFuture<'_, Result<Committed, Unsure>> {
+    fn commit(&self, _: Claim, _: Vec<Proposal>) -> BoxFuture<'_, Result<Committed, Unsure>> {
         unreachable!()
     }
     fn read<'a>(

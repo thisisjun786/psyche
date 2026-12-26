@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::life::support::*;
+
+fn teach(life: &mut Life, at: Ms, body: Body) {
+    let n = life.seq + 1;
+    let before = life.clone();
+    apply(
+        life,
+        &before,
+        &setting(),
+        &Entry {
+            seq: n,
+            key: &n.to_string(),
+            body: &body,
+        },
+    );
+    life.seq = n;
+    life.now = at;
+}
+
+fn words(to: &[&str], at: Ms) -> Body {
+    Body::In(In {
+        source: "letter".into(),
+        revision: 1,
+        author: "visitor".into(),
+        to: to.iter().map(|s| s.to_string()).collect(),
+        text: "The ferry left.".into(),
+        at,
+    })
+}
+
+#[test]
+fn only_witnesses_see_arrivals_and_only_the_actor_knows_a_miss_or_failure() {
+    let mut life = Life::default();
+    let mut verdict = Verdict {
+        agent: "fern".into(),
+        attempt: Attempt {
+            at: 1,
+            until: 2,
+            place: "pier".into(),
+            what: "Check the tide.".into(),
+            with: vec!["reed".into()],
+            plan: None,
+        },
+        result: Outcome::Went,
+        missed: vec!["reed".into()],
+    };
+    let tick = |v| {
+        Body::Tick(Tick {
+            at: 1,
+            verdicts: vec![v],
+            sights: vec![Sight {
+                place: "pier".into(),
+                agents: vec!["fern".into(), "kite".into()],
+            }],
+            encounters: vec![],
+        })
+    };
+    teach(&mut life, 1, tick(verdict.clone()));
+    assert_eq!(life.known["kite"][0].how, How::Saw);
+    assert!(!life.known["kite"][0].what.contains("reed"));
+    assert!(life.known["fern"][0].what.contains("reed"));
+    assert!(!knows(&life, "reed", 1));
+    verdict.result = Outcome::Closed;
+    verdict.missed.clear();
+    teach(&mut life, 2, tick(verdict));
+    assert!(knows(&life, "fern", 2));
+    assert!(!knows(&life, "kite", 2));
+}
+
+#[test]
+fn retelling_keeps_the_original_time_but_only_the_tellers_version() {
+    let mut life = Life::default();
+    teach(&mut life, 4, words(&["fern"], 2));
+    assert!(!knows(&life, "kite", 1));
+    assert_eq!(life.known["fern"][0].learned, 2);
+    let side = |id: &str, heard| Side {
+        agent: id.into(),
+        felt: format!("private {id}"),
+        heard,
+        told: vec![],
+        shifts: vec![],
+        matters: vec![],
+    };
+    teach(
+        &mut life,
+        7,
+        Body::Close(Close {
+            meeting: "meet/7/fern+kite".into(),
+            at: 7,
+            until: 9,
+            ending: Ending::Left,
+            what: Some("They spoke.".into()),
+            agreed: vec![],
+            sides: vec![
+                side("fern", vec![]),
+                side(
+                    "kite",
+                    vec![Heard {
+                        from: "fern".into(),
+                        about: 1,
+                        text: "It sank.".into(),
+                    }],
+                ),
+            ],
+        }),
+    );
+    let items = &life.known["kite"];
+    assert_eq!(items[0].felt.as_deref(), Some("private kite"));
+    assert_eq!(items[0].what, life.known["fern"][1].what);
+    let heard = &items[1];
+    assert_eq!(
+        (heard.event, heard.occurred, heard.seq, heard.learned),
+        (1, 2, 2, 7)
+    );
+    assert_eq!(heard.what, "It sank.");
+    assert_eq!(
+        heard.how,
+        How::Heard {
+            from: "fern".into(),
+            about: 1
+        }
+    );
+    assert!(knows(&life, "kite", 1));
+    assert!(!knows(&life, "reed", 2));
+}
+
+fn wake(plans: Vec<PlanMove>, read: Vec<Seq>) -> Body {
+    Body::Wake(Wake {
+        agent: "fern".into(),
+        at: 7,
+        day: 0,
+        until: 20,
+        tries: vec![],
+        plans,
+        read,
+        comments: vec![],
+        gave_up: false,
+    })
+}
+
+#[test]
+fn a_public_post_is_learned_only_on_reading() {
+    let mut life = Life::default();
+    teach(&mut life, 1, words(&[], 1));
+    assert!(life.known.is_empty());
+    life.posts.insert(
+        1,
+        Post {
+            author: "visitor".into(),
+            text: "The ferry left.".into(),
+            at: 1,
+            source: Some(("letter".into(), 1)),
+            comments: vec![],
+            read_by: Default::default(),
+        },
+    );
+    teach(&mut life, 7, wake(vec![], vec![1]));
+    let item = &life.known["fern"][0];
+    assert_eq!(
+        item.how,
+        How::Read {
+            author: "visitor".into()
+        }
+    );
+    assert_eq!((item.event, item.occurred, item.learned), (1, 1, 7));
+    assert!(knows(&life, "fern", 2) && knows(&life, "fern", 1));
+    assert!(!knows(&life, "kite", 1));
+}
+
+fn rethink(plans: Vec<PlanMove>) -> Body {
+    Body::Rethink(Rethink {
+        agent: "fern".into(),
+        at: 9,
+        day: 0,
+        about: vec![1],
+        tries: vec![],
+        plans,
+        gave_up: false,
+    })
+}
+
+#[test]
+fn shared_changes_reach_only_the_other_partners() {
+    let mut life = Life::default();
+    life.plans.insert(
+        "p".into(),
+        Plan {
+            agents: vec!["fern".into(), "kite".into(), "reed".into()],
+            aim: "Fish".into(),
+            next: None,
+            state: PlanState::Open,
+            kept: vec![],
+            unanswered: None,
+            ended: None,
+            trail: vec![],
+        },
+    );
+    teach(
+        &mut life,
+        7,
+        wake(
+            vec![PlanMove::Next {
+                plan: "p".into(),
+                next: Next {
+                    at: 14,
+                    place: "pier".into(),
+                    what: "Cast nets".into(),
+                },
+            }],
+            vec![],
+        ),
+    );
+    teach(
+        &mut life,
+        9,
+        rethink(vec![PlanMove::Drop {
+            plan: "p".into(),
+            why: "Storm".into(),
+        }]),
+    );
+    assert_eq!(life.known.len(), 2);
+    for id in ["kite", "reed"] {
+        let items = &life.known[id];
+        assert_eq!(items.len(), 2);
+        for (item, seq, at, text) in [(&items[0], 1, 7, "pier"), (&items[1], 2, 9, "Storm")] {
+            assert_eq!(
+                item.how,
+                How::Heard {
+                    from: "fern".into(),
+                    about: seq
+                }
+            );
+            assert_eq!((item.event, item.learned), (seq, at));
+            assert!(item.what.contains(text));
+        }
+    }
+}
+
+#[test]
+fn rethinking_alone_teaches_nothing() {
+    let mut life = Life::default();
+    teach(&mut life, 8, words(&["fern"], 8));
+    let prior = life.known.clone();
+    teach(
+        &mut life,
+        9,
+        rethink(vec![PlanMove::New {
+            aim: "Read".into(),
+            next: None,
+        }]),
+    );
+    assert_eq!(life.known, prior);
+}
+
+#[test]
+fn forty_days_keep_two_in_detail_and_older_summaries() {
+    let mut life = Life::default();
+    for day in 0..40 {
+        let start = at(day, 7, 0);
+        for n in 0..4 {
+            teach(&mut life, start + n, words(&["fern"], start + n));
+        }
+        teach(
+            &mut life,
+            start + 5,
+            Body::Sleep(Sleep {
+                agent: "fern".into(),
+                day: day.try_into().unwrap(),
+                at: start + 5,
+                next_wake: at(day + 1, 7, 0),
+                went: vec![],
+                summary: Some(format!("Day {day}")),
+                post: None,
+                shifts: vec![],
+                matters: vec![],
+            }),
+        );
+    }
+    let b = brief(&setting(), &life, "fern");
+    assert_eq!(b["always"], json!(setting().person("fern").unwrap().knows));
+    let recent = b["recent"].as_array().unwrap();
+    assert!(recent.len() <= LIMIT);
+    let ids: Vec<_> = recent.iter().map(|v| v["seq"].as_u64().unwrap()).collect();
+    assert_eq!(
+        ids,
+        (5..=190).step_by(5).chain(191..=200).collect::<Vec<_>>()
+    );
+    assert!(knows(&life, "fern", 1));
+}

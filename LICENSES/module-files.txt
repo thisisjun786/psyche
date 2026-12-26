@@ -16,6 +16,16 @@ folder crates/world/
 excluded crates/world/README.md: documentation
 
 covered crates/cognition/src/lib.rs
+covered crates/cognition/src/moirai/crash.rs
+covered crates/cognition/src/moirai/drawing/journal.rs
+covered crates/cognition/src/moirai/drawing/mod.rs
+covered crates/cognition/src/moirai/drawing/rules.rs
+covered crates/cognition/src/moirai/mod.rs
+covered crates/cognition/src/moirai/notes.rs
+covered crates/cognition/src/moirai/past_tests.rs
+covered crates/cognition/src/moirai/seat.rs
+covered crates/cognition/src/moirai/tests.rs
+covered crates/cognition/src/moirai/told.rs
 covered crates/cognition/src/ontology.rs
 covered crates/cognition/src/ontology/tests.rs
 covered crates/cognition/src/recall.rs

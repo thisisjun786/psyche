@@ -3,6 +3,58 @@ use super::*;
 use std::fs;
 
 #[tokio::test]
+async fn settled_unknown_action_cannot_begin_again() {
+    use psyche_permission::Decision;
+    use psyche_record::{FileStore, Refused};
+    let dir = std::env::temp_dir().join(format!("completed-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("s");
+    let mut seed = session().await;
+    seed.record(calls(&["read", "send"])).await.unwrap();
+    let store = FileStore::open(&path).unwrap();
+    let mut writer = store.open(key("s")).await.unwrap().writer;
+    store.append(&mut writer, 0, seed.read()).await.unwrap();
+    drop(store);
+    let gate = Gate::new(Box::new(Yes));
+    let open = || Session::open(key("s"), RunId(1), &gate, FileStore::open(&path).unwrap());
+    let token = |id, kind| {
+        let call = Call {
+            act: Act { id, rev: 0, kind },
+            tool: "t".into(),
+            args: "{}".into(),
+        };
+        let Decision::Allowed(a) = gate.decide(&key("s"), RunId(1), call, None) else {
+            panic!()
+        };
+        a
+    };
+    let mut s = open().await.unwrap();
+    s.begin(vec![token(1, Kind::Outward)]).await.unwrap();
+    drop(s);
+    let mut bytes = fs::read(&path).unwrap();
+    let pos = bytes.len() - 60;
+    bytes[pos] ^= 1;
+    fs::write(&path, bytes).unwrap();
+    let mut s = open().await.unwrap();
+    s.settle_doubtful_tail(vec![ActResult::Unknown.into_entry("send".into())])
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(s.doubtful_tail(), None);
+        assert!(matches!(
+            s.begin(vec![token(1, Kind::Outward)]).await,
+            Err(Refused::Duplicate)
+        ));
+        drop(s);
+        s = open().await.unwrap();
+    }
+    s.begin(vec![token(0, Kind::Read)]).await.unwrap();
+    s.record(result("read", "done")).await.unwrap();
+    drop(s);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn settling_a_doubtful_tail_is_one_batch() {
     let dir = std::env::temp_dir().join(format!("settle-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

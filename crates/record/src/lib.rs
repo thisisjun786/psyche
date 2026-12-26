@@ -334,10 +334,12 @@ impl<S: Store> Session<S> {
             if !batch.insert(key) {
                 return Err(Refused::Duplicate);
             }
-            if let Some(previous) = self.begun.get(&key)
-                && (act.kind != Kind::Read
-                    || *previous != Some(fingerprint(allowed.run(), allowed.call()))
-                    || self.checked.completed(allowed.run(), act.id))
+            // A damaged tail can lose the start but keep the later result.
+            if self.checked.completed(allowed.run(), act.id)
+                || self.begun.get(&key).is_some_and(|previous| {
+                    act.kind != Kind::Read
+                        || *previous != Some(fingerprint(allowed.run(), allowed.call()))
+                })
             {
                 return Err(Refused::Duplicate);
             }

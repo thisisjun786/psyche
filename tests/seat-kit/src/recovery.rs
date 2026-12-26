@@ -18,7 +18,7 @@ fn check_one(b: &impl Bench, proposal: Proposal) -> u64 {
     assert_eq!(row.owner, owner());
     assert_eq!(row.key, work().key);
     assert!(row.proposal == proposal, "incomplete proposal");
-    assert_eq!(done(b), [work().key]);
+    assert_eq!(done(b), [work().key], "missing or duplicate completion");
     row.seq
 }
 
@@ -33,10 +33,10 @@ pub fn commit<B: Bench>(open: impl Fn(&Path) -> B) {
     process::sweep(
         "commit",
         |dir| start(&open(dir)),
-        |dir, outcome| {
+        |dir, outcome, ()| {
             let b = open(dir);
             let present = !rows(&b, 0).is_empty();
-            if outcome.phase == "reported" {
+            if matches!(outcome.phase.as_str(), "reported" | "returned") {
                 assert!(present, "lost acknowledged step");
             }
             if outcome.phase == "before" {
@@ -64,7 +64,8 @@ pub fn commit<B: Bench>(open: impl Fn(&Path) -> B) {
 /// Replay the exact generation and fence issued to a dead holder.
 pub fn fence<B: Bench>(open: impl Fn(&Path) -> B) {
     if let Some(dir) = process::child_dir() {
-        let c = acquire(&open(&dir), work(), 0);
+        let b = open(&dir);
+        let c = acquire(&b, work(), 0);
         process::pause(&format!("{} {}", c.generation(), c.fence()));
     }
     let dir = tempfile::tempdir().unwrap();

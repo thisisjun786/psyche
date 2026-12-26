@@ -45,26 +45,20 @@ pub fn withdrawal<B: Bench>(open: impl Fn(&Path) -> B) {
             "withdrawn".into()
         });
     }
-    let before = std::cell::RefCell::new(vec![]);
     process::sweep(
         "withdraw",
         |dir| {
             let b = open(dir);
             fill(&b);
-            before.replace(rows(&b, 0));
+            rows(&b, 0)
         },
-        |dir, outcome| {
-            let original = before.borrow();
+        |dir, outcome, original| {
             let mut chain = vec![source(ROOT)];
             chain.extend(original[..3].iter().map(|r| record(r.seq)));
             let b = open(dir);
-            if outcome.receipt.is_none() {
-                if rows(&b, 0) == *original {
-                    assert!(b.block(b.seat().fallen(&chain)).unwrap().is_empty());
-                    b.withdraw(ROOT);
-                } else {
-                    check_hidden(&b, &chain, &original[3..]);
-                }
+            if matches!(outcome.phase.as_str(), "before" | "during") && rows(&b, 0) == original {
+                assert!(b.block(b.seat().fallen(&chain)).unwrap().is_empty());
+                b.withdraw(ROOT);
             }
             check_hidden(&b, &chain, &original[3..]);
             assert_eq!(
@@ -111,10 +105,15 @@ pub fn index<B: Bench, I: Index>(open: impl Fn(&Path) -> B, project: impl Fn(&Pa
     process::sweep(
         "follow",
         |dir| fill(&open(dir)),
-        |dir, outcome| {
+        |dir, outcome, ()| {
             let b = open(dir);
             let all = rows(&b, 0);
             let mut resumed = project(&dir.join("index"));
+            eprintln!(
+                "follow {} recovered cursor={}",
+                outcome.phase,
+                resumed.cursor()
+            );
             if let Some(cursor) = outcome.receipt {
                 assert_eq!(cursor, resumed.cursor().to_string());
             }

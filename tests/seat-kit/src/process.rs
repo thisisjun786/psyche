@@ -123,7 +123,7 @@ pub struct Outcome {
     pub receipt: Option<String>,
 }
 
-pub fn sweep(name: &str, setup: impl Fn(&Path), verify: impl Fn(&Path, Outcome)) {
+pub fn sweep<T>(name: &str, setup: impl Fn(&Path) -> T, verify: impl Fn(&Path, Outcome, T)) {
     let mut seed = env::var("SEAT_KIT_SEED").map_or(137_u64, |s| s.parse().unwrap());
     let samples = if env::var_os("SEAT_KIT_LONG").is_some() {
         80
@@ -136,7 +136,7 @@ pub fn sweep(name: &str, setup: impl Fn(&Path), verify: impl Fn(&Path, Outcome))
     let mut elapsed = 0;
     for i in 0..samples + 3 {
         let dir = tempfile::tempdir().unwrap();
-        setup(dir.path());
+        let initial = setup(dir.path());
         let cut = phases[i.min(3)];
         let child = Worker::spawn(dir.path(), cut);
         let mut event = child.event();
@@ -172,6 +172,7 @@ pub fn sweep(name: &str, setup: impl Fn(&Path), verify: impl Fn(&Path, Outcome))
                 phase: phase.into(),
                 receipt: parts.next().map(String::from),
             },
+            initial,
         );
         dir.close().unwrap();
     }

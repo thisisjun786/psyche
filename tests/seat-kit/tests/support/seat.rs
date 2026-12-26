@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 pub enum Fault {
     Clean,
     Lost,
+    Duplicate,
     Fence,
     Race,
     Withdrawal,
+    Stale,
     Index,
 }
 
@@ -109,13 +111,24 @@ impl Commit for Fixture {
         after: u64,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
-        self.seat.done(engine, owner, after, limit)
+        Box::pin(async move {
+            let mut keys = self.seat.done(engine, owner, after, limit).await?;
+            if self.fault == Fault::Duplicate
+                && let Some(key) = keys.first()
+            {
+                keys.push(key.clone());
+            }
+            Ok(keys)
+        })
     }
 
     fn fallen<'a>(
         &'a self,
         sources: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        if self.fault == Fault::Stale {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
         self.seat.fallen(sources)
     }
 

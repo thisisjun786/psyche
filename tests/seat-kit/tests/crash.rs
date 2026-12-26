@@ -46,6 +46,18 @@ fn lost_receipt() {
 }
 
 #[test]
+#[should_panic(expected = "missing or duplicate completion")]
+fn duplicate_completion() {
+    seat_kit::commit(open(Fault::Duplicate));
+}
+
+#[test]
+#[should_panic(expected = "stale search hit")]
+fn missed_tombstone() {
+    seat_kit::index(open(Fault::Stale), |path| Example::open(path, false));
+}
+
+#[test]
 #[should_panic(expected = "accepted stale fence")]
 fn stale_fence() {
     seat_kit::fence(open(Fault::Fence));

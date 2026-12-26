@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: MIT
+//! Which step comes next, and what a gap closes.
+use super::{Entry, ledger::*};
+
+#[cfg(test)]
+mod tests;
+
+const HOUR: Ms = 3_600_000;
+
+pub(super) fn first_wake(setting: &Setting, person: &Character) -> Ms {
+    if setting.begin.is_multiple_of(60_000) && setting.minute(setting.begin) == person.wakes {
+        setting.begin
+    } else {
+        setting.upcoming(setting.begin, person.wakes)
+    }
+}
+
+fn resume(setting: &Setting, person: &Character, old: Option<&DayState>, to: Ms) -> DayState {
+    let (day, earliest) = match old {
+        Some(d) if d.awake => (d.day.saturating_add(1), to),
+        Some(d) => (d.day, d.until),
+        None => (0, first_wake(setting, person)),
+    };
+    let minute = setting.minute(to);
+    let waking_hours = if person.wakes < person.sleeps {
+        (person.wakes..person.sleeps).contains(&minute)
+    } else {
+        minute >= person.wakes || minute < person.sleeps
+    };
+    let until = if earliest > to {
+        earliest
+    } else if waking_hours {
+        to
+    } else {
+        setting.upcoming(to, person.wakes)
+    };
+    DayState {
+        day,
+        awake: false,
+        until,
+        tries: vec![],
+    }
+}
+
+pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+    match entry.body {
+        Body::Wake(w) => {
+            if setting.person(&w.agent).is_none()
+                || life
+                    .days
+                    .get(&w.agent)
+                    .is_some_and(|d| d.awake || d.day != w.day)
+            {
+                return;
+            }
+            life.days.insert(
+                w.agent.clone(),
+                DayState {
+                    day: w.day,
+                    awake: true,
+                    until: w.until,
+                    tries: w.tries.clone(),
+                },
+            );
+            move_shared(life, before, &w.agent, w.at, &w.plans);
+        }
+        Body::Rethink(r) => {
+            if let Some(d) = life.days.get_mut(&r.agent)
+                && d.awake
+                && d.day == r.day
+            {
+                d.tries.clone_from(&r.tries);
+                life.unweighed.remove(&r.agent);
+                move_shared(life, before, &r.agent, r.at, &r.plans);
+            }
+        }
+        Body::Tick(t) => {
+            for d in life.days.values_mut() {
+                d.tries.retain(|a| a.at != t.at);
+            }
+        }
+        Body::Sleep(s) => {
+            if let Some(d) = life.days.get_mut(&s.agent)
+                && d.awake
+                && d.day == s.day
+            {
+                d.awake = false;
+                d.day = s.day.saturating_add(1);
+                d.until = s
+                    .next_wake
+                    .max(s.at.saturating_add(setting.rules.min_sleep_ms));
+                d.tries.clear();
+                life.unweighed.remove(&s.agent);
+            }
+        }
+        Body::Gap(g) => {
+            life.unweighed.clear();
+            for person in &setting.cast {
+                let day = resume(setting, person, before.days.get(&person.id), g.to);
+                life.days.insert(person.id.clone(), day);
+            }
+        }
+        Body::In(words) => {
+            if life.outside.insert(entry.key.into()) {
+                for (agent, d) in &before.days {
+                    if d.awake && words.to.contains(agent) {
+                        life.unweighed
+                            .entry(agent.clone())
+                            .or_default()
+                            .push(entry.seq);
+                    }
+                }
+            }
+        }
+        Body::Talked(_) => {
+            life.outside.insert(entry.key.into());
+        }
+        Body::Close(c) => {
+            if let Some(m) = &before.meeting
+                && m.open.meeting == c.meeting
+            {
+                let agents = &m.open.encounter.agents;
+                for (n, offer) in c.agreed.iter().enumerate() {
+                    if offer.plan.is_some() && (offer.over || offer.next.is_some()) {
+                        for agent in agents {
+                            if let Some(d) = life.days.get_mut(agent) {
+                                d.tries.retain(|a| a.plan != offer.plan);
+                            }
+                        }
+                    }
+                    if let Some(step) = &offer.next
+                        && step.at > c.until
+                    {
+                        let new = || format!("{}#{n}", entry.key);
+                        let id = offer.plan.clone().unwrap_or_else(new);
+                        for agent in agents {
+                            schedule(life, agents, agent, &id, step);
+                        }
+                    }
+                }
+                // What was said may have settled what they still meant to do.
+                for side in &c.sides {
+                    if life
+                        .days
+                        .get(&side.agent)
+                        .is_some_and(|d| d.awake && !d.tries.is_empty())
+                    {
+                        let news = life.unweighed.entry(side.agent.clone()).or_default();
+                        news.push(entry.seq);
+                    }
+                }
+            }
+        }
+        Body::Open(_) | Body::Turn(_) | Body::Chat(_) => {}
+    }
+}
+
+fn move_shared(life: &mut Life, before: &Life, mover: &str, at: Ms, moves: &[PlanMove]) {
+    for change in moves {
+        let (id, step) = match change {
+            PlanMove::New { .. } => continue,
+            PlanMove::Next { plan, next } if next.at > at => (plan, Some(next)),
+            PlanMove::Next { .. } => continue,
+            PlanMove::Done { plan } | PlanMove::Drop { plan, .. } => (plan, None),
+        };
+        let Some(plan) = before.plans.get(id) else {
+            continue;
+        };
+        if !matches!(plan.state, PlanState::Open | PlanState::Held)
+            || !plan.agents.iter().any(|a| a == mover)
+            || (matches!(change, PlanMove::Done { .. }) && plan.kept.is_empty())
+        {
+            continue;
+        }
+        for agent in plan.agents.iter().filter(|a| *a != mover) {
+            if let Some(d) = life.days.get_mut(agent) {
+                d.tries.retain(|a| a.plan.as_ref() != Some(id));
+                if let Some(next) = step {
+                    schedule(life, &plan.agents, agent, id, next);
+                }
+            }
+        }
+    }
+}
+
+fn schedule(life: &mut Life, agents: &[AgentId], agent: &str, id: &str, step: &Next) {
+    let Some(d) = life.days.get_mut(agent) else {
+        return;
+    };
+    if !d.awake || step.at >= d.until {
+        return;
+    }
+    let until = step.at.saturating_add(HOUR);
+    d.tries.retain(|a| a.until <= step.at || a.at >= until);
+    d.tries.push(Attempt {
+        at: step.at,
+        until,
+        place: step.place.clone(),
+        what: step.what.clone(),
+        with: agents.iter().filter(|a| *a != agent).cloned().collect(),
+        plan: Some(id.into()),
+    });
+    d.tries.sort_by_key(|a| a.at);
+}
+
+fn outside_at(item: &Outside) -> Ms {
+    match item {
+        Outside::Words { at, .. } => *at,
+        Outside::Talked { until, .. } => *until,
+    }
+}
+
+// Declaration order breaks ties. A meeting already waiting bypasses this order.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Order {
+    Outside,
+    Wake,
+    Rethink,
+    Tick,
+    Sleep,
+}
+
+fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Option<Due> {
+    let mut first = None;
+    let mut consider = |at, order, due| {
+        if first
+            .as_ref()
+            .is_none_or(|(time, priority, _)| (at, &order) < (*time, priority))
+        {
+            first = Some((at, order, due));
+        }
+    };
+    let stale = |end| now.saturating_sub(end) > setting.rules.grace_ms;
+    for person in &setting.cast {
+        let agent = &person.id;
+        let state = life.days.get(agent);
+        let until = state.map_or_else(|| first_wake(setting, person), |d| d.until);
+        if stale(until) || state.is_some_and(|d| d.tries.iter().any(|a| stale(a.until))) {
+            return Some(Due::Gap {
+                from: life.now,
+                to: now,
+            });
+        }
+        if let Some(d) = state
+            && d.awake
+        {
+            consider(
+                until,
+                Order::Sleep,
+                Due::Sleep {
+                    agent: agent.clone(),
+                    day: d.day,
+                    at: until,
+                },
+            );
+            if let Some(about) = life.unweighed.get(agent).filter(|v| !v.is_empty()) {
+                consider(
+                    life.now,
+                    Order::Rethink,
+                    Due::Rethink {
+                        agent: agent.clone(),
+                        day: d.day,
+                        at: life.now,
+                        about: about.clone(),
+                    },
+                );
+            }
+            for a in &d.tries {
+                consider(a.at, Order::Tick, Due::Tick { at: a.at });
+            }
+        } else {
+            consider(
+                until,
+                Order::Wake,
+                Due::Wake {
+                    agent: agent.clone(),
+                    day: state.map_or(0, |d| d.day),
+                    at: until,
+                },
+            );
+        }
+    }
+    for item in outside {
+        let due = Due::Outside(item.clone());
+        if !life.outside.contains(&due.key()) {
+            consider(outside_at(item), Order::Outside, due);
+        }
+    }
+    first.map(|(_, _, due)| due)
+}
+
+pub(super) fn next(
+    setting: &Setting,
+    life: &Life,
+    meeting: Option<Due>,
+    outside: &[Outside],
+    now: Ms,
+) -> Option<Due> {
+    let now = now.max(life.now);
+    meeting.or_else(|| pending(setting, life, outside, now).filter(|due| instant(life, due) <= now))
+}
+
+pub(super) fn wake_at(
+    setting: &Setting,
+    life: &Life,
+    meeting: Option<&Due>,
+    outside: &[Outside],
+    now: Ms,
+) -> Option<Ms> {
+    let now = now.max(life.now);
+    let later = now.checked_add(1)?;
+    if meeting.is_some() {
+        return Some(later);
+    }
+    let due = pending(setting, life, outside, now)?;
+    Some(instant(life, &due).max(later))
+}
+
+pub(super) fn instant(life: &Life, due: &Due) -> Ms {
+    let time = match due {
+        Due::Wake { at, .. }
+        | Due::Rethink { at, .. }
+        | Due::Tick { at }
+        | Due::Chat { at, .. }
+        | Due::Open { at, .. }
+        | Due::Sleep { at, .. } => *at,
+        Due::Turn { .. } | Due::Close { .. } => {
+            life.meeting.as_ref().map_or(life.now, |m| m.open.at)
+        }
+        Due::Outside(item) => outside_at(item),
+        Due::Gap { to, .. } => *to,
+    };
+    time.max(life.now)
+}

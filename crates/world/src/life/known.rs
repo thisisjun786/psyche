@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: MIT
+//! What each character knows, how, and since when.
+use super::{Entry, ledger::*};
+use serde_json::{Value, json};
+
+impl Known {
+    fn direct(seq: Seq, at: Ms, what: &str) -> Self {
+        Self {
+            seq,
+            event: seq,
+            how: How::TookPart,
+            occurred: at,
+            learned: at,
+            place: None,
+            with: vec![],
+            what: what.into(),
+            felt: None,
+        }
+    }
+}
+
+fn history<'a>(life: &'a Life, agent: &str) -> &'a [Known] {
+    life.known.get(agent).map_or(&[], Vec::as_slice)
+}
+
+fn original(life: &Life, agent: &str, seq: Seq) -> Option<(Seq, Ms)> {
+    let items = history(life, agent);
+    items
+        .iter()
+        .find(|k| k.event == seq)
+        .or_else(|| items.iter().find(|k| k.seq == seq))
+        .map(|k| (k.event, k.occurred))
+}
+
+pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+    let seq = entry.seq;
+    let mut add = |agent: &str, item: Known| {
+        if setting.person(agent).is_some() {
+            life.known.entry(agent.into()).or_default().push(item);
+        }
+    };
+    match entry.body {
+        Body::Tick(tick) => {
+            for v in &tick.verdicts {
+                let mut item = Known::direct(seq, tick.at, &v.attempt.what);
+                item.place = Some(v.attempt.place.clone());
+                if v.result == Outcome::Went {
+                    for sight in &tick.sights {
+                        if sight.place == v.attempt.place && sight.agents.contains(&v.agent) {
+                            for other in sight.agents.iter().filter(|a| *a != &v.agent) {
+                                item.with.push(other.clone());
+                                add(
+                                    other,
+                                    Known {
+                                        how: How::Saw,
+                                        with: vec![v.agent.clone()],
+                                        ..item.clone()
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    if !v.missed.is_empty() {
+                        item.what
+                            .push_str(&format!(" Missed: {}.", v.missed.join(", ")));
+                        item.with.extend_from_slice(&v.missed);
+                    }
+                } else {
+                    item.what = format!("{:?}: {}", v.result, item.what);
+                }
+                add(&v.agent, item);
+            }
+        }
+        Body::Chat(chat) => {
+            let mut item = Known::direct(seq, chat.at, chat.what.as_deref().unwrap_or_default());
+            item.place = Some(chat.encounter.place.clone());
+            for agent in &chat.encounter.agents {
+                item.with = chat
+                    .encounter
+                    .agents
+                    .iter()
+                    .filter(|a| *a != agent)
+                    .cloned()
+                    .collect();
+                add(agent, item.clone());
+            }
+        }
+        Body::Close(close) => {
+            let open = before
+                .meeting
+                .as_ref()
+                .map(|m| &m.open)
+                .filter(|o| o.meeting == close.meeting);
+            let agents: Vec<_> = match open {
+                Some(o) => o.encounter.agents.to_vec(),
+                None => close.sides.iter().map(|s| s.agent.clone()).collect(),
+            };
+            for agent in &agents {
+                let side = close.sides.iter().find(|s| s.agent == *agent);
+                let mut item =
+                    Known::direct(seq, close.at, close.what.as_deref().unwrap_or_default());
+                item.place = open.map(|o| o.encounter.place.clone());
+                item.with = agents.iter().filter(|a| *a != agent).cloned().collect();
+                item.felt = side.map(|s| s.felt.clone());
+                add(agent, item);
+                for heard in side.into_iter().flat_map(|s| &s.heard) {
+                    if let Some((event, occurred)) = original(before, &heard.from, heard.about) {
+                        add(
+                            agent,
+                            Known {
+                                event,
+                                occurred,
+                                how: How::Heard {
+                                    from: heard.from.clone(),
+                                    about: heard.about,
+                                },
+                                with: vec![heard.from.clone()],
+                                ..Known::direct(seq, close.at, &heard.text)
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        Body::Sleep(sleep) => {
+            for went in &sleep.went {
+                if let Some((event, occurred)) = original(before, &sleep.agent, went.tick) {
+                    add(
+                        &sleep.agent,
+                        Known {
+                            event,
+                            occurred,
+                            ..Known::direct(seq, sleep.at, &went.text)
+                        },
+                    );
+                }
+            }
+            add(
+                &sleep.agent,
+                Known::direct(seq, sleep.at, sleep.summary.as_deref().unwrap_or_default()),
+            );
+        }
+        Body::In(words) => {
+            for agent in &words.to {
+                add(
+                    agent,
+                    Known {
+                        how: How::Told {
+                            by: words.author.clone(),
+                        },
+                        ..Known::direct(seq, words.at, &words.text)
+                    },
+                );
+            }
+        }
+        Body::Talked(t) => add(
+            &t.agent,
+            Known {
+                with: vec!["person".into()],
+                ..Known::direct(seq, t.until, "Talked with the person.")
+            },
+        ),
+        Body::Wake(wake) => {
+            for id in &wake.read {
+                if let Some(post) = before.posts.get(id) {
+                    add(
+                        &wake.agent,
+                        Known {
+                            event: *id,
+                            occurred: post.at,
+                            how: How::Read {
+                                author: post.author.clone(),
+                            },
+                            ..Known::direct(seq, wake.at, &post.text)
+                        },
+                    );
+                }
+            }
+            changes(
+                setting,
+                before,
+                seq,
+                (&wake.agent, wake.at, &wake.plans),
+                add,
+            );
+        }
+        Body::Rethink(r) => changes(setting, before, seq, (&r.agent, r.at, &r.plans), add),
+        Body::Turn(_) | Body::Open(_) | Body::Gap(_) => {}
+    }
+    day_so_far(life, entry);
+}
+
+fn day_so_far(life: &mut Life, entry: &Entry<'_>) {
+    match entry.body {
+        Body::Wake(wake) => {
+            life.today.insert(wake.agent.clone(), Today::default());
+        }
+        Body::Gap(_) => life.today.clear(),
+        Body::Tick(tick) => {
+            for v in &tick.verdicts {
+                let day = life.today.entry(v.agent.clone()).or_default();
+                day.ticks.push((entry.seq, v.clone()));
+            }
+        }
+        Body::Chat(_) | Body::Close(_) => {
+            for (agent, items) in &life.known {
+                let shared = items
+                    .iter()
+                    .rev()
+                    .take_while(|k| k.seq == entry.seq)
+                    .find(|k| k.how == How::TookPart);
+                if let Some(shared) = shared {
+                    let day = life.today.entry(agent.clone()).or_default();
+                    day.meetings.push(shared.clone());
+                }
+            }
+            if let Body::Close(close) = entry.body {
+                for side in &close.sides {
+                    let day = life.today.entry(side.agent.clone()).or_default();
+                    day.told.extend_from_slice(&side.told);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn changes(
+    setting: &Setting,
+    before: &Life,
+    seq: Seq,
+    (agent, at, moves): (&AgentId, Ms, &[PlanMove]),
+    mut add: impl FnMut(&str, Known),
+) {
+    for change in moves {
+        let (id, what) = match change {
+            PlanMove::Next { plan, next } => (
+                plan,
+                format!(
+                    "Moved to {} at {}: {}",
+                    next.place,
+                    setting.stamp(next.at),
+                    next.what
+                ),
+            ),
+            PlanMove::Drop { plan, why } => (plan, format!("Dropped: {why}")),
+            PlanMove::New { .. } | PlanMove::Done { .. } => continue,
+        };
+        if let Some(plan) = before.plans.get(id).filter(|p| p.agents.contains(agent)) {
+            for other in plan.agents.iter().filter(|a| *a != agent) {
+                add(
+                    other,
+                    Known {
+                        how: How::Heard {
+                            from: agent.clone(),
+                            about: seq,
+                        },
+                        with: vec![agent.clone()],
+                        ..Known::direct(seq, at, &format!("{}: {what}", plan.aim))
+                    },
+                );
+            }
+        }
+    }
+}
+
+// At most 128 recent items, keeping newest details ahead of older summaries.
+const LIMIT: usize = 128;
+
+pub(super) fn brief(setting: &Setting, life: &Life, agent: &str) -> Value {
+    let always = setting.person(agent).map_or(&[][..], |c| &c.knows);
+    let mut recent = Vec::new();
+    let mut days = usize::from(life.days.get(agent).is_some_and(|d| d.awake));
+    for item in history(life, agent).iter().rev() {
+        // Only a day's summary is a solitary, placeless event of its own.
+        if item.how == How::TookPart
+            && item.seq == item.event
+            && item.place.is_none()
+            && item.with.is_empty()
+        {
+            days += 1;
+        } else if days > 2 {
+            continue;
+        }
+        recent.push(item);
+        if recent.len() == LIMIT {
+            break;
+        }
+    }
+    recent.reverse();
+    json!({"always": always, "recent": recent})
+}
+
+pub(super) fn knows(life: &Life, agent: &str, seq: Seq) -> bool {
+    history(life, agent)
+        .iter()
+        .any(|k| k.seq == seq || k.event == seq)
+}
+
+#[cfg(test)]
+mod tests;

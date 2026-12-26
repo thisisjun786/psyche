@@ -83,7 +83,7 @@ pub struct Schedule {
     pub(crate) slots: Vec<Slot>,
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.trim().is_empty()
         && id.trim() == id
         && !id.contains(['/', '+'])

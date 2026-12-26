@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: MIT
+use crate::{
+    draw::draft::parse,
+    life::{ask, bond, known, ledger::*},
+};
+use contracts::run::{Asked, WorkerError};
+use serde_json::Value;
+
+fn text(v: &Value) -> Option<String> {
+    let s = v.as_str()?;
+    (s.len() <= 2048 && !s.trim().is_empty() && !s.contains(['\r', '\n', '\u{2028}', '\u{2029}']))
+        .then(|| s.to_owned())
+}
+
+fn required(v: &Value) -> Result<String, WorkerError> {
+    text(v).ok_or_else(|| WorkerError("missing or invalid meeting text".into()))
+}
+
+fn items(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().into_iter().flatten()
+}
+
+pub(super) fn what(one: &Asked<'_>) -> Result<String, WorkerError> {
+    let value: Value = parse(&one.answer.0)?;
+    required(&value["what"])
+}
+
+fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer> {
+    let at = r.open.at;
+    let shared = v["plan"].as_str().and_then(|id| {
+        let plan = life.plans.get(id)?;
+        let pair = &r.open.encounter.agents;
+        let theirs = plan.agents.len() == 2 && pair.iter().all(|a| plan.agents.contains(a));
+        let open = matches!(plan.state, PlanState::Open | PlanState::Held);
+        (theirs && open).then(|| (id.to_owned(), plan.aim.clone()))
+    });
+    let over = v["over"] == true;
+    if over && shared.is_none() {
+        return None;
+    }
+    let next = &v["next"];
+    let step = || {
+        let place = setting.place(next["place"].as_str()?)?;
+        Some(Next {
+            at: ask::when(setting, at, next)?,
+            place: place.id.clone(),
+            what: text(&next["what"])?,
+        })
+    };
+    let (plan, aim) = match shared {
+        Some((id, aim)) => (Some(id), aim),
+        None => (None, text(&v["aim"])?),
+    };
+    Some(Offer {
+        plan,
+        aim,
+        next: if over { None } else { step() },
+        over,
+    })
+}
+
+fn outstanding<'a>(turns: &'a [Turn], agent: &str, n: u32) -> Option<&'a Offer> {
+    let index = turns.iter().position(|t| t.n == n)?;
+    let (turn, later) = turns.get(index..)?.split_first()?;
+    if turn.agent == agent
+        || later.iter().any(|t| {
+            t.words
+                .as_ref()
+                .and_then(|w| w.answer.as_ref())
+                .is_some_and(|a| a.offer == n)
+        })
+    {
+        return None;
+    }
+    turn.words.as_ref()?.offer.as_ref()
+}
+
+pub(super) fn agreements(turns: &[Turn]) -> Vec<Offer> {
+    turns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            let answer = t.words.as_ref()?.answer.as_ref()?;
+            if !answer.yes {
+                return None;
+            }
+            outstanding(&turns[..i], &t.agent, answer.offer).cloned()
+        })
+        .collect()
+}
+
+pub(super) fn words(
+    setting: &Setting,
+    life: &Life,
+    r: &Running,
+    agent: &str,
+    one: &Asked<'_>,
+) -> Result<Words, WorkerError> {
+    let v: Value = parse(&one.answer.0)?;
+    let answer = serde_json::from_value::<Answer>(v["answer"].clone())
+        .ok()
+        .filter(|a| outstanding(&r.turns, agent, a.offer).is_some());
+    let mentions = items(&v["mentions"])
+        .filter_map(Value::as_u64)
+        .filter(|&seq| known::knows(life, agent, seq))
+        .collect();
+    let does = text(&v["does"]);
+    // A gesture alone is an answer too.
+    let say = match (text(&v["say"]), &does) {
+        (None, Some(_)) if v["say"].as_str().is_some_and(|s| s.trim().is_empty()) => String::new(),
+        _ => required(&v["say"])?,
+    };
+    Ok(Words {
+        say,
+        does,
+        offer: offer(setting, life, r, &v["offer"]),
+        answer,
+        mentions,
+        leaves: v["leaves"] == true,
+    })
+}
+
+fn shift(v: &Value) -> Option<Shift> {
+    let because = items(&v["because"])
+        .filter_map(|c| {
+            if c == "this" {
+                Some(Cause::This)
+            } else {
+                c.as_u64().map(Cause::Record)
+            }
+        })
+        .collect();
+    Some(Shift {
+        toward: text(&v["toward"])?,
+        way: serde_json::from_value(v["way"].clone()).ok()?,
+        because,
+        note: text(&v["note"])?,
+    })
+}
+
+fn movement(v: &Value) -> Option<MatterMove> {
+    match v["move"].as_str()? {
+        "open" => Some(MatterMove::Open {
+            toward: text(&v["toward"])?,
+            text: text(&v["text"])?,
+        }),
+        "settle" => Some(MatterMove::Settle {
+            matter: text(&v["matter"])?,
+        }),
+        _ => None,
+    }
+}
+
+pub(super) fn side(
+    life: &Life,
+    r: &Running,
+    index: usize,
+    one: &Asked<'_>,
+) -> Result<Side, WorkerError> {
+    let v: Value = parse(&one.answer.0)?;
+    let pair = &r.open.encounter.agents;
+    let agent = &pair[index];
+    let other = &pair[1 - index];
+    let heard = items(&v["heard"])
+        .filter_map(|h| {
+            let about = h["about"].as_u64()?;
+            if !r.turns.iter().any(|t| {
+                t.agent == *other
+                    && t.words
+                        .as_ref()
+                        .is_some_and(|w| w.mentions.contains(&about))
+            }) {
+                return None;
+            }
+            Some(Heard {
+                from: other.clone(),
+                about,
+                text: text(&h["text"])?,
+            })
+        })
+        .collect();
+    let (shifts, matters) = bond::admit(
+        life,
+        agent,
+        std::slice::from_ref(other),
+        items(&v["shifts"]).filter_map(shift).collect(),
+        items(&v["matters"]).filter_map(movement).collect(),
+    );
+    Ok(Side {
+        agent: agent.clone(),
+        felt: required(&v["felt"])?,
+        told: items(&v["told"]).filter_map(text).collect(),
+        heard,
+        shifts,
+        matters,
+    })
+}

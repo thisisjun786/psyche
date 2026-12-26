@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::life::support::*;
+use contracts::Json;
+
+fn bedtime() -> Due {
+    Due::Sleep {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 23, 30),
+    }
+}
+
+fn side(id: &str, felt: &str, told: &[&str]) -> Side {
+    Side {
+        agent: id.into(),
+        felt: felt.into(),
+        told: told.iter().map(|s| s.to_string()).collect(),
+        heard: vec![],
+        shifts: vec![],
+        matters: vec![],
+    }
+}
+
+fn close(hour: u64, told: &[&str]) -> Body {
+    Body::Close(Close {
+        meeting: format!("meet/{}/kite+reed", at(0, hour, 0)),
+        at: at(0, hour, 0),
+        until: at(0, hour, 20),
+        ending: Ending::Left,
+        what: Some("Compared notes.".into()),
+        agreed: vec![],
+        sides: vec![
+            side("kite", "Private worry.", &["Hidden story."]),
+            side("reed", "Hopeful.", told),
+        ],
+    })
+}
+
+fn tick(hour: u64, result: Outcome) -> Body {
+    let at = at(0, hour, 0);
+    let went = result == Outcome::Went;
+    let attempt = Attempt {
+        at,
+        until: at + HOUR,
+        place: "pier".into(),
+        what: "Wait by the rail.".into(),
+        with: vec!["kite".into()],
+        plan: None,
+    };
+    let sights = if went {
+        vec![Sight {
+            place: "pier".into(),
+            agents: vec!["reed".into(), "fern".into()],
+        }]
+    } else {
+        vec![]
+    };
+    Body::Tick(Tick {
+        at,
+        verdicts: vec![Verdict {
+            agent: "reed".into(),
+            attempt,
+            result,
+            missed: if went { vec!["kite".into()] } else { vec![] },
+        }],
+        sights,
+        encounters: vec![],
+    })
+}
+
+fn events(s: &Setting) -> Life {
+    let due = Due::Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+    };
+    let chat = Body::Chat(Chat {
+        meeting: "meet/1/fern+reed".into(),
+        at: at(0, 11, 0),
+        until: at(0, 11, 5),
+        encounter: Encounter {
+            place: "pier".into(),
+            agents: ["fern".into(), "reed".into()],
+            why: Meaning::Everyday,
+            sought_by: None,
+        },
+        what: Some("Discussed the fog.".into()),
+    });
+    fold(
+        s,
+        &[
+            ("old/close".into(), MIDNIGHT, close(0, &["Yesterday."])),
+            (due.key(), at(0, 7, 30), give_up(s, &Life::start(s), &due)),
+            ("tick/3".into(), at(0, 9, 0), tick(9, Outcome::Closed)),
+            ("tick/4".into(), at(0, 10, 0), tick(10, Outcome::Went)),
+            ("meet/1/fern+reed/chat".into(), at(0, 11, 0), chat),
+            (
+                "first/close".into(),
+                at(0, 13, 0),
+                close(13, &["I failed.", "I left early."]),
+            ),
+            (
+                "last/close".into(),
+                at(0, 17, 0),
+                close(17, &["I came back."]),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn bedtime_preserves_every_self_report_and_only_own_feelings() {
+    let s = setting();
+    let run = ask(&s, &events(&s), &bedtime(), &[]).unwrap().first;
+    let input: Value = parse(&run.input).unwrap();
+    assert_eq!(
+        input["told"],
+        json!(["I failed.", "I left early.", "I came back."])
+    );
+    assert_eq!(input["meetings"][0]["what"], "Discussed the fog.");
+    assert_eq!(input["meetings"][1]["what"], "Compared notes.");
+    assert_eq!(input["meetings"][1]["felt"], "Hopeful.");
+    assert!(!run.input.contains("Private worry.") && !run.input.contains("Hidden story."));
+}
+
+#[test]
+fn bedtime_distinguishes_failed_visits_present_and_missed_people() {
+    let s = setting();
+    let run = ask(&s, &events(&s), &bedtime(), &[]).unwrap().first;
+    let input: Value = parse(&run.input).unwrap();
+    assert_eq!(input["ticks"][0]["result"], "closed");
+    assert_eq!(
+        input["ticks"][1],
+        json!({"tick":4,"at":"2026-03-02 Monday 10:00","place":"pier","what":"Wait by the rail.",
+        "result":"went","present":["fern"],"missed":["kite"]})
+    );
+}
+
+fn reflect(v: Value) -> Sleep {
+    let s = setting();
+    let l = events(&s);
+    let run = ask(&s, &l, &bedtime(), &[]).unwrap().first;
+    let Body::Sleep(sleep) = read(
+        &s,
+        &l,
+        &bedtime(),
+        &[Asked {
+            run: &run,
+            answer: &Json(v.to_string()),
+        }],
+    )
+    .unwrap() else {
+        panic!()
+    };
+    sleep
+}
+
+#[test]
+fn only_one_result_per_successful_tick_survives() {
+    let sleep = reflect(json!({
+        "went":[{"tick":3,"text":"Impossible."},{"tick":4,"text":" "},{"tick":4,"text":"Cold hands."},
+            {"tick":4,"text":"Duplicate."},{"tick":5,"text":"Chat."},{"tick":99,"text":"Invented."}],
+        "summary":"Still waiting.","post":"Fog again.","shifts":[],"matters":[]
+    }));
+    assert_eq!(
+        sleep.went,
+        [Went {
+            tick: 4,
+            text: "Cold hands.".into()
+        }]
+    );
+    assert_eq!(sleep.summary.as_deref(), Some("Still waiting."));
+    assert_eq!(sleep.post.as_deref(), Some("Fog again."));
+    assert_eq!(sleep.next_wake, at(1, 7, 30));
+}
+
+#[test]
+fn being_stood_up_can_change_a_bond_but_an_unknown_cause_cannot() {
+    let sleep = reflect(json!({"went":[],"summary":"Long day.","post":null,
+        "shifts":[{"toward":"kite","way":"cooler","because":[4],"note":"No sign of Kite."},
+            {"toward":"kite","way":"closer","because":[999],"note":"Rumor."}],
+        "matters":[{"move":"open","toward":"kite","text":"Why the silence?"},
+            {"move":"settle","matter":"unknown"}]
+    }));
+    assert_eq!(
+        sleep.shifts,
+        [Shift {
+            toward: "kite".into(),
+            way: Way::Cooler,
+            because: vec![Cause::Record(4)],
+            note: "No sign of Kite.".into()
+        }]
+    );
+    assert_eq!(
+        sleep.matters,
+        [MatterMove::Open {
+            toward: "kite".into(),
+            text: "Why the silence?".into()
+        }]
+    );
+    assert!(sleep.post.is_none());
+}
+
+#[test]
+fn next_waking_sees_recent_activity() {
+    let s = setting();
+    let mut l = events(&s);
+    let sleep = reflect(
+        json!({"went":[{"tick":4,"text":"My hands got cold."}],"summary":"Windy.","post":null,"shifts":[],"matters":[]}),
+    );
+    l.apply(
+        &s,
+        &record(8, &bedtime().key(), sleep.at, &Body::Sleep(sleep)),
+    )
+    .unwrap();
+    let due = Due::Wake {
+        agent: "reed".into(),
+        day: 1,
+        at: at(1, 7, 30),
+    };
+    let input: Value = parse(&ask(&s, &l, &due, &[]).unwrap().first.input).unwrap();
+    assert!(
+        items(&input["known"], "recent")
+            .iter()
+            .any(|v| v["what"] == "My hands got cold.")
+    );
+    assert!(input["aim"].is_null());
+}

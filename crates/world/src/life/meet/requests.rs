@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+use super::{due, ending, schema, spoken};
+use crate::life::{ask, bond, known, ledger::*};
+use contracts::run::{Runs, WorkerError};
+use serde_json::{Value, json};
+
+const CHAT: &str = "Tell a passing exchange for both people in one or two short sentences. Let their voices show in an ordinary remark or gesture tied to what they are doing. Stay with what both could see or hear. No private thoughts, backstory, promises or changes of heart.";
+const TURN: &str = "Take one short turn in your own voice. React to the last line, or start with what brought you here. Say just what you would say aloud. If you only do something without a word, leave say empty. You can disagree, dodge, get bored or leave. No summary speech. In does put only your own visible act, if any. Never narrate the other person. If reason is first, you two have never met: you do not know their name until they say it, and you share no past. Both of you stay in this place while you talk. Going elsewhere, or looking for, finding or repairing something, happens after the talk and its result is not yours to state. To do it together, offer it. Nobody has to fill the time: set leaves to true when you have said what you wanted, and always when turns_left is 1. If they leave, this is your last reply. Offer a shared aim only if you mean it. Both of you will know the aim if agreed. An optional future step uses a listed place, days counted from today with zero for today, and a local HH:MM still ahead. In next.what say plainly what the two of you would do together, naming no one and in nobody's voice, never a motive, secret or feeling. To move a plan you two already share, offer its id in plan with the new next, or over true to let it go together. For anything new plan is null and over false. Answer only their open offer by its turn number and your own yes or no. Use null for absent fields. In mentions list only record numbers you actually speak about. Never quote private memory.";
+const WITNESS: &str = "In one or two short sentences report only what both people could see or hear in these turns. Attribute claims to the speaker. A claim about the other person is no evidence of their response. Only agreed lists agreements. Leave out motives, feelings and invented history.";
+const SIDE: &str = "In your own voice give your private reaction in felt. In told keep what you said about your own life for tonight. In heard give the other speaker's version of records they mentioned, using their numbers in about. Keep claims distinct from facts. Only record real changes in your stance, with a note and causes (this for this meeting or a known record number). A matter is only something unresolved between two people, like a hurt, a debt or a question left unanswered. Something to do is a plan, never a matter. First go through your open matters and settle each one that is over. Then open one only if something new still stands between you, never what is finished or already open. Settle only your own by id. Empty lists are fine. Never speak for the other person or quote private memory.";
+
+fn scene(setting: &Setting, life: &Life, at: Ms, e: &Encounter) -> Value {
+    let people = e.agents.each_ref().map(|id| {
+        let doing = life
+            .stays
+            .get(id)
+            .filter(|s| s.place == e.place && s.busy_until > at)
+            .and_then(|s| s.what.as_deref());
+        json!({"id":id,"name":setting.person(id).map(|p|&p.name),"doing":doing})
+    });
+    json!({"at":at,"place":e.place,"people":people})
+}
+
+pub(super) fn runs(
+    setting: &Setting,
+    life: &Life,
+    step: &Due,
+    remembered: &[(AgentId, String)],
+) -> Result<Runs, WorkerError> {
+    if due(setting, life).as_ref() != Some(step) {
+        return Err(WorkerError("stale meeting step".into()));
+    }
+    let person = |id: &str| {
+        setting
+            .person(id)
+            .ok_or_else(|| WorkerError("unknown participant".into()))
+    };
+    if let Due::Chat { at, encounter } = step {
+        let mut input = scene(setting, life, *at, encounter);
+        let mut sheets = vec![];
+        for id in &encounter.agents {
+            let p = person(id)?;
+            sheets.push(json!({"id":id,"character":p.character,"voice":p.voice}));
+        }
+        input["sheets"] = Value::Array(sheets);
+        return Ok(Runs::one(ask::run(
+            setting,
+            "world_chat",
+            None,
+            ask::as_witness(CHAT),
+            &input,
+            &schema::what(),
+        )));
+    }
+    let ready = || WorkerError("meeting step needs no model".into());
+    let r = life.meeting.as_ref().ok_or_else(ready)?;
+    let e = &r.open.encounter;
+    let mut common = scene(setting, life, r.open.at, e);
+    let turns = r.turns.iter();
+    common["turns"] = turns
+        .map(|t| json!({"n":t.n,"agent":t.agent,"words":t.words}))
+        .collect();
+    common["agreed"] = json!(super::answers::agreements(&r.turns));
+    common["ending"] = json!(ending(setting, r));
+    let private = |id: &AgentId| {
+        let other = &e.agents[usize::from(id == &e.agents[0])];
+        // Only the holder of an unsettled matter knows it is why they meet.
+        let reason = (e.why != Meaning::Unsettled
+            || life
+                .matters
+                .values()
+                .any(|m| m.settled.is_none() && m.of == *id && m.toward == *other))
+        .then_some(e.why);
+        let plans: Vec<_> = life.plans.iter()
+            .filter(|(_,p)| p.agents.contains(id) && matches!(p.state,PlanState::Open|PlanState::Held))
+            .map(|(key,p)| {
+                json!({"id":key,"aim":p.aim,"next":p.next,"agents":p.agents,"state":p.state})
+            }).collect();
+        let notes: Vec<_> = remembered
+            .iter()
+            .filter(|(a, _)| a == id)
+            .map(|(_, text)| text)
+            .collect();
+        let mut scene = common.clone();
+        if e.why == Meaning::First {
+            scene["people"][usize::from(id == &e.agents[0])]["name"] = Value::Null;
+        }
+        json!({"you":id,"other":other,"scene":scene,"reason":reason,
+            "brief":known::brief(setting,life,id),"toward":bond::toward(setting,life,id,other),
+            "plans":plans,"remembered":notes})
+    };
+    match step {
+        Due::Turn { agent, n, .. } => {
+            let mut input = private(agent);
+            input["turn"] = json!(n);
+            input["turns_left"] = json!((setting.rules.turns + 1).saturating_sub(*n));
+            input["places"] = json!(setting.places.iter().map(|p| &p.id).collect::<Vec<_>>());
+            Ok(Runs::one(ask::run(
+                setting,
+                "world_turn",
+                Some(agent),
+                ask::as_character(person(agent)?, TURN),
+                &input,
+                &schema::turn(),
+            )))
+        }
+        Due::Close { .. } if spoken(r) => {
+            let mut runs = Runs::one(ask::run(
+                setting,
+                "world_witness",
+                None,
+                ask::as_witness(WITNESS),
+                &common,
+                &schema::what(),
+            ));
+            for id in &e.agents {
+                runs.others.push(ask::run(
+                    setting,
+                    "world_side",
+                    Some(id),
+                    ask::as_character(person(id)?, SIDE),
+                    &private(id),
+                    &schema::side(),
+                ));
+            }
+            Ok(runs)
+        }
+        _ => Err(ready()),
+    }
+}

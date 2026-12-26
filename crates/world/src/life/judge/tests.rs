@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: MIT
+use super::tick;
+use crate::life::{ledger::*, support::*};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn visit(place: &str, start: Ms, with: &[&str]) -> Attempt {
+    Attempt {
+        at: start,
+        until: start + HOUR,
+        place: place.into(),
+        what: "Look around".into(),
+        with: with.iter().map(|s| (*s).into()).collect(),
+        plan: None,
+    }
+}
+
+fn awake(s: &Setting, start: Ms) -> Life {
+    let mut life = Life::default();
+    for person in &s.cast {
+        let wake = Wake {
+            agent: person.id.clone(),
+            day: 0,
+            at: start,
+            until: start + 18 * HOUR,
+            tries: vec![],
+            plans: vec![],
+            read: vec![],
+            comments: vec![],
+            gave_up: false,
+        };
+        life.apply(s, &record(life.seq + 1, "wake", start, &Body::Wake(wake)))
+            .unwrap();
+        life.days.insert(
+            person.id.clone(),
+            DayState {
+                day: 0,
+                awake: true,
+                until: start + 18 * HOUR,
+                tries: vec![],
+            },
+        );
+    }
+    life
+}
+
+fn plan(life: &mut Life, agent: &str, attempt: Attempt) {
+    life.days.get_mut(agent).unwrap().tries.push(attempt);
+}
+
+#[test]
+fn crossing_visitors_both_miss() {
+    let s = setting();
+    let mut life = awake(&s, at(0, 8, 0));
+    let t = at(0, 14, 0);
+    plan(&mut life, "fern", visit("kite-home", t, &["kite"]));
+    plan(&mut life, "kite", visit("fern-home", t, &["fern"]));
+    let result = tick(&s, &life, t);
+    assert_eq!(result.verdicts.len(), 2);
+    for v in result.verdicts {
+        assert_eq!(v.result, Outcome::Went);
+        assert_eq!(v.missed, v.attempt.with);
+    }
+    assert!(result.sights.is_empty() && result.encounters.is_empty());
+}
+
+#[test]
+fn every_cast_order_gives_the_same_two_pairs() {
+    let mut s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    for id in ["kite", "reed", "fern", "moss"] {
+        plan(&mut life, id, visit("pier", t, &[]));
+    }
+    let expected = tick(&s, &life, t);
+    assert_eq!(expected.encounters.len(), 2);
+    fn permute(s: &mut Setting, life: &Life, expected: &Tick, i: usize) {
+        if i == s.cast.len() {
+            assert_eq!(&tick(s, life, expected.at), expected);
+        }
+        for j in i..s.cast.len() {
+            s.cast.swap(i, j);
+            permute(s, life, expected, i + 1);
+            s.cast.swap(i, j);
+        }
+    }
+    permute(&mut s, &life, &expected, 0);
+}
+
+#[test]
+fn only_a_valid_free_attempt_moves() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - 15 * MINUTE);
+    plan(&mut life, "fern", visit("nowhere", t, &[]));
+    plan(&mut life, "fern", visit("pier", t, &["kite", "unknown"]));
+    plan(&mut life, "fern", visit("cafe", t, &[]));
+    plan(&mut life, "kite", visit("pier", t, &[]));
+    plan(&mut life, "moss", visit("pier", t + 1, &[]));
+    plan(&mut life, "reed", visit("pier", t, &[]));
+    life.days.get_mut("reed").unwrap().awake = false;
+    let result = tick(&s, &life, t);
+    use Outcome::*;
+    assert_eq!(
+        result
+            .verdicts
+            .iter()
+            .map(|v| &v.result)
+            .collect::<Vec<_>>(),
+        [&UnknownPlace, &Went, &NotFree, &Went, &NotFree]
+    );
+    assert_eq!(result.verdicts[1].missed, ["unknown"]);
+    assert_eq!(result.encounters[0].why, Meaning::First);
+    assert_eq!(tick(&s, &life, t - MINUTE).verdicts, vec![]);
+}
+
+#[test]
+fn travel_starts_when_free_and_needs_twenty_minutes() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    plan(&mut life, "fern", visit("pier", t, &[]));
+    let first = tick(&s, &life, t);
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(first)))
+        .unwrap();
+    for (mins, result) in [
+        (59, Outcome::NotFree),
+        (79, Outcome::TooFar),
+        (80, Outcome::Went),
+    ] {
+        let start = t + mins * MINUTE;
+        plan(&mut life, "fern", visit("cafe", start, &[]));
+        assert_eq!(tick(&s, &life, start).verdicts[0].result, result);
+    }
+}
+
+#[test]
+fn a_promise_or_second_thoughts_end_an_own_activity_but_never_a_talk() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    plan(&mut life, "fern", visit("pier", t, &[]));
+    let first = tick(&s, &life, t);
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(first)))
+        .unwrap();
+    let start = t + 30 * MINUTE;
+    let result = |life: &Life, place: &str, promised: bool| {
+        let mut life = life.clone();
+        let mut attempt = visit(place, start, &[]);
+        attempt.plan = promised.then(|| "promise#0".into());
+        plan(&mut life, "fern", attempt);
+        tick(&s, &life, start).verdicts[0].result.clone()
+    };
+    assert_eq!(result(&life, "pier", false), Outcome::NotFree);
+    assert_eq!(result(&life, "pier", true), Outcome::Went);
+    assert_eq!(result(&life, "cafe", true), Outcome::Went);
+    let mut talking = life.clone();
+    talking.stays.get_mut("fern").unwrap().talk_until = start + 1;
+    assert_eq!(result(&talking, "pier", true), Outcome::NotFree);
+    let again = Body::Rethink(Rethink {
+        agent: "fern".into(),
+        day: 0,
+        at: t + 5 * MINUTE,
+        about: vec![5],
+        tries: vec![],
+        plans: vec![],
+        gave_up: false,
+    });
+    for (life, expected) in [(life, Outcome::Went), (talking, Outcome::NotFree)] {
+        let mut life = life;
+        life.apply(&s, &record(6, "again", t + 5 * MINUTE, &again))
+            .unwrap();
+        assert_eq!(result(&life, "pier", false), expected);
+    }
+}
+
+#[test]
+fn local_hours_cover_the_whole_visit_even_overnight() {
+    let mut s = setting();
+    s.places.iter_mut().find(|p| p.id == "cafe").unwrap().open = vec![(1320, 60), (90, 180)];
+    let mut life = awake(&s, at(0, 20, 0));
+    for (start, end, expected) in [
+        (at(0, 21, 59), at(0, 22, 30), Outcome::Closed),
+        (at(0, 22, 0), at(1, 1, 0), Outcome::Went),
+        (at(1, 0, 0), at(1, 1, 0) + 1, Outcome::Closed),
+        (at(1, 0, 30), at(1, 2, 0), Outcome::Closed),
+    ] {
+        plan(
+            &mut life,
+            "fern",
+            Attempt {
+                until: end,
+                ..visit("cafe", start, &[])
+            },
+        );
+        assert_eq!(tick(&s, &life, start).verdicts[0].result, expected);
+    }
+}
+
+#[test]
+fn three_share_a_sight_but_only_one_pair_meets() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    for id in ["fern", "kite"] {
+        plan(&mut life, id, visit("moss-home", t, &[]));
+    }
+    let result = tick(&s, &life, t);
+    assert_eq!(result.sights.len(), 1);
+    assert_eq!(result.sights[0].agents, ["fern", "kite", "moss"]);
+    assert_eq!(result.encounters.len(), 1);
+    assert_eq!(result.encounters[0].agents, ["fern", "kite"]);
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(result)))
+        .unwrap();
+    assert_eq!(life.met.len(), 3);
+    plan(&mut life, "reed", visit("pier", t + HOUR, &[]));
+    assert!(tick(&s, &life, t + HOUR).sights.is_empty());
+}
+
+#[test]
+fn open_matter_beats_a_visit_and_everyday_in_either_direction() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    plan(&mut life, "fern", visit("pier", t, &["kite"]));
+    plan(&mut life, "kite", visit("pier", t, &[]));
+    plan(&mut life, "reed", visit("pier", t, &[]));
+    life.met.extend([
+        ("fern".into(), "kite".into()),
+        ("fern".into(), "reed".into()),
+    ]);
+    for (of, toward) in [("reed", "kite"), ("kite", "reed")] {
+        life.matters.insert(
+            "book".into(),
+            Matter {
+                of: of.into(),
+                toward: toward.into(),
+                opened: 1,
+                settled: None,
+                text: "Lost book".into(),
+            },
+        );
+        let result = tick(&s, &life, t);
+        assert_eq!(result.encounters[0].agents, ["kite", "reed"]);
+        assert_eq!(result.encounters[0].why, Meaning::Unsettled);
+    }
+    let mut strangers = life.clone();
+    strangers.met.remove(&("fern".into(), "reed".into()));
+    assert_eq!(tick(&s, &strangers, t).encounters[0].why, Meaning::First);
+    life.matters.get_mut("book").unwrap().settled = Some(3);
+    assert_eq!(tick(&s, &life, t).encounters[0].why, Meaning::Sought);
+}
+
+#[test]
+fn everyday_resets_at_local_midnight() {
+    let s = setting();
+    let t = at(0, 23, 0);
+    let mut life = awake(&s, t - HOUR);
+    let encounter = Encounter {
+        sought_by: None,
+        agents: ["fern".into(), "moss".into()],
+        place: "pier".into(),
+        why: Meaning::Everyday,
+    };
+    let chat = Body::Chat(Chat {
+        meeting: meeting_id(t, &encounter),
+        at: t,
+        until: t + MINUTE,
+        encounter,
+        what: Some("Hello".into()),
+    });
+    life.apply(&s, &record(5, "chat", t, &chat)).unwrap();
+    for id in ["fern", "moss"] {
+        assert_eq!(life.stays[id].busy_until, t + MINUTE);
+    }
+    for start in [t + HOUR - 1, t + HOUR] {
+        plan(&mut life, "fern", visit("pier", start, &[]));
+    }
+    assert!(tick(&s, &life, t + HOUR - 1).encounters.is_empty());
+    assert_eq!(
+        tick(&s, &life, t + HOUR).encounters[0].why,
+        Meaning::Everyday
+    );
+}
+
+#[test]
+fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    life.matters.insert(
+        "tie/fern+moss".into(),
+        Matter {
+            of: "fern".into(),
+            toward: "moss".into(),
+            text: "A page is missing.".into(),
+            opened: 0,
+            settled: None,
+        },
+    );
+    let encounter = Encounter {
+        sought_by: None,
+        agents: ["fern".into(), "moss".into()],
+        place: "pier".into(),
+        why: Meaning::Unsettled,
+    };
+    let meeting = meeting_id(t, &encounter);
+    let open = Body::Open(Open {
+        meeting: meeting.clone(),
+        at: t,
+        encounter,
+        held: true,
+    });
+    let close = Body::Close(Close {
+        meeting,
+        at: t,
+        until: t + MINUTE,
+        ending: Ending::Left,
+        what: None,
+        agreed: vec![],
+        sides: vec![],
+    });
+    for (key, body) in [("open", open), ("close", close)] {
+        life.apply(&s, &record(life.seq + 1, key, t, &body))
+            .unwrap();
+    }
+    let later = t + HOUR;
+    let why = |life: &Life, with: &[&str], start| {
+        let mut life = life.clone();
+        plan(&mut life, "fern", visit("pier", start, with));
+        let met = tick(&s, &life, start).encounters;
+        met.first().map(|e| e.why)
+    };
+    assert_eq!(why(&life, &[], later), None);
+    assert_eq!(why(&life, &["moss"], later), None, "still side by side");
+    let mut away = life.clone();
+    away.stays.get_mut("fern").unwrap().place = "fern-home".into();
+    assert_eq!(why(&away, &["moss"], later), Some(Meaning::Sought));
+    for day in life.days.values_mut() {
+        day.until = at(1, 18, 0);
+    }
+    assert_eq!(why(&life, &[], at(1, 10, 0)), Some(Meaning::Unsettled));
+}
+
+#[test]
+fn first_meeting_names_the_visitor_even_when_both_seek() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    for (with, expected) in [(vec![], "moss"), (vec!["moss"], "fern")] {
+        let mut life = awake(&s, t - HOUR);
+        plan(&mut life, "fern", visit("pier", t, &with));
+        plan(&mut life, "moss", visit("pier", t, &["fern"]));
+        let result = tick(&s, &life, t);
+        assert_eq!(result.encounters[0].why, Meaning::First);
+        assert_eq!(result.encounters[0].sought_by.as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn activity_survives_failure_and_clears_on_sleep() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    plan(&mut life, "fern", visit("pier", t, &[]));
+    plan(&mut life, "fern", visit("cafe", t + HOUR, &[]));
+    for start in [t, t + HOUR] {
+        let result = tick(&s, &life, start);
+        life.apply(
+            &s,
+            &record(life.seq + 1, "tick", start, &Body::Tick(result)),
+        )
+        .unwrap();
+        assert_eq!(life.stays["fern"].what.as_deref(), Some("Look around"));
+        assert_eq!(life.stays["fern"].place, "pier");
+    }
+    let sleep = Body::Sleep(Sleep {
+        agent: "fern".into(),
+        day: 0,
+        at: t + HOUR,
+        next_wake: t + 8 * HOUR,
+        went: vec![],
+        summary: None,
+        post: None,
+        shifts: vec![],
+        matters: vec![],
+    });
+    life.apply(&s, &record(7, "sleep", t + HOUR, &sleep))
+        .unwrap();
+    assert_eq!(life.stays["fern"].what, None);
+}
+
+#[test]
+fn generated_days_respect_distance_sleep_and_unique_presence() {
+    let s = setting();
+    for mut seed in 1..=32_u64 {
+        let start = at(seed, 8, 0);
+        let mut life = awake(&s, start);
+        let mut last = BTreeMap::new();
+        for person in &s.cast {
+            last.insert(person.id.clone(), (person.home.clone(), start));
+        }
+        let mut draw = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            seed >> 32
+        };
+        let sleeping = &s.cast[usize::try_from(draw() % 4).unwrap()].id;
+        life.days.get_mut(sleeping).unwrap().awake = false;
+        for step in 1..=72 {
+            let t = start + step * 10 * MINUTE;
+            for day in life.days.values_mut() {
+                day.tries.clear();
+                for _ in 0..draw() % 3 {
+                    let place = &s.places[usize::try_from(draw() % 6).unwrap()];
+                    let mut attempt = visit(&place.id, t, &[]);
+                    attempt.until = t + (draw() % 30 + 1) * MINUTE;
+                    day.tries.push(attempt);
+                }
+            }
+            let result = tick(&s, &life, t);
+            let mut moved = BTreeSet::new();
+            for v in &result.verdicts {
+                if v.result == Outcome::Went {
+                    assert_ne!(&v.agent, sleeping);
+                    assert!(moved.insert(&v.agent));
+                    let (place, free) = &last[&v.agent];
+                    assert!(t >= free + s.travel(place, &v.attempt.place));
+                    last.insert(v.agent.clone(), (v.attempt.place.clone(), v.attempt.until));
+                }
+            }
+            let mut seen = BTreeSet::new();
+            for sight in &result.sights {
+                for id in &sight.agents {
+                    assert_ne!(id, sleeping);
+                    assert!(seen.insert(id));
+                    assert_eq!(last[id].0, sight.place);
+                }
+            }
+            life.apply(&s, &record(life.seq + 1, "tick", t, &Body::Tick(result)))
+                .unwrap();
+            for (id, (place, _)) in &last {
+                assert_eq!(&life.stays[id].place, place);
+            }
+        }
+    }
+}
+
+#[test]
+fn meeting_holds_both_until_close_without_shortening_a_stay() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    plan(&mut life, "kite", visit("fern-home", t, &[]));
+    let result = tick(&s, &life, t);
+    let encounter = result.encounters[0].clone();
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(result)))
+        .unwrap();
+    let meeting = meeting_id(t, &encounter);
+    let open = Open {
+        meeting: meeting.clone(),
+        at: t,
+        encounter,
+        held: true,
+    };
+    life.apply(&s, &record(6, "open", t, &Body::Open(open.clone())))
+        .unwrap();
+    life.meeting = Some(Running {
+        open,
+        turns: vec![],
+    });
+    for id in ["fern", "kite"] {
+        plan(&mut life, id, visit("pier", t + 20 * MINUTE, &[]));
+    }
+    let check = |life: &Life| {
+        let result = tick(&s, life, t + 20 * MINUTE);
+        assert_eq!(result.verdicts.len(), 2);
+        for v in result.verdicts {
+            assert_eq!(v.result, Outcome::NotFree);
+        }
+    };
+    check(&life);
+    let close = Body::Close(Close {
+        meeting,
+        at: t,
+        until: t + 30 * MINUTE,
+        ending: Ending::Left,
+        what: None,
+        agreed: vec![],
+        sides: vec![],
+    });
+    life.apply(&s, &record(7, "close", t, &close)).unwrap();
+    life.meeting = None;
+    check(&life);
+    assert_eq!(life.stays["kite"].busy_until, t + HOUR);
+    assert_eq!(life.stays["fern"].busy_until, t + 30 * MINUTE);
+}
+
+#[test]
+fn sleep_and_gap_return_people_home() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    for id in ["fern", "moss"] {
+        assert_eq!(life.stays[id].from, t - HOUR);
+        plan(&mut life, id, visit("pier", t, &[]));
+    }
+    let first = tick(&s, &life, t);
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(first)))
+        .unwrap();
+    let sleep = Body::Sleep(Sleep {
+        agent: "fern".into(),
+        day: 0,
+        at: t + HOUR,
+        next_wake: t + 8 * HOUR,
+        went: vec![],
+        summary: None,
+        post: None,
+        shifts: vec![],
+        matters: vec![],
+    });
+    life.apply(&s, &record(6, "sleep", t + HOUR, &sleep))
+        .unwrap();
+    assert_eq!(life.stays["fern"].place, "fern-home");
+    life.days.get_mut("fern").unwrap().awake = false;
+    plan(
+        &mut life,
+        "kite",
+        visit("fern-home", t + 2 * HOUR, &["fern"]),
+    );
+    let result = tick(&s, &life, t + 2 * HOUR);
+    assert!(result.sights.is_empty());
+    assert_eq!(result.verdicts[0].missed, ["fern"]);
+    let gap = Body::Gap(Gap {
+        from: t + 2 * HOUR,
+        to: t + 24 * HOUR,
+    });
+    life.apply(&s, &record(7, "gap", t + 24 * HOUR, &gap))
+        .unwrap();
+    for person in s.cast {
+        assert_eq!(life.stays[&person.id].place, person.home);
+        assert_eq!(life.stays[&person.id].from, t + 24 * HOUR);
+    }
+}

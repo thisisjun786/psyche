@@ -6,6 +6,7 @@ members = [
     "crates/masking",
     "crates/mock-gateway",
     "crates/types",
+    "crates/contract",
     "crates/loop",
     "crates/outlets",
     "crates/permission",

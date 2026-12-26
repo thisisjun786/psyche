@@ -116,6 +116,20 @@ async fn one_failed_model_call_does_not_end_the_world_until_a_restart() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_planned_moment_wakes_the_world_without_a_conversation() {
+    let journal = Journal::new(|_| Ok(entry()));
+    let bg = journal.start(0, false).await;
+    assert_eq!((journal.done().await, journal.calls()), (0, 0));
+    // The day closes two and a half hours later. Nobody says a word until then.
+    journal.wall.store(START + 9_000_000, Ordering::SeqCst);
+    tokio::time::advance(Duration::from_millis(9_000_000)).await;
+    settle().await;
+    let done = journal.done().await;
+    bg.finish(false).await;
+    assert_eq!((done, journal.calls()), (1, 1), "nobody woke the world");
+}
+
+#[tokio::test(start_paused = true)]
 async fn wakes_cannot_shorten_backoff_and_a_commit_resets_it() {
     let journal = Journal::new(|call| if call == 9 { Ok(entry()) } else { away(call) });
     let bg = journal.start(2, false).await;

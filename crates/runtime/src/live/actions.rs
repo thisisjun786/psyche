@@ -2,13 +2,59 @@
 use super::{driver::Driver, *};
 use psyche_loop::{Do, Event as Input, Mark, State};
 use psyche_outlets::outlets::Settled;
-use psyche_types::{ActResult, Block, Call, Entry, How as Outcome, QuestionWhy, Stop};
+use psyche_types::{ActResult, Block, Call, Entry, How as Outcome, Item, QuestionWhy, Stop};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[path = "dispatch.rs"]
 mod dispatch;
 
 const HIDDEN_CALL: &str = "A hidden value was in the arguments, so the tool was not run.";
+
+// A provider ID identifies only the currently unanswered proposal. A late
+// result can finish an older answer after a newer one has been recorded.
+fn completed_answers(items: &[Item], run: RunId) -> Vec<Vec<Settled>> {
+    let mut open = HashMap::new();
+    let mut batches = Vec::new();
+    let mut ready = 0;
+    for item in items.iter().filter(|i| i.run == run) {
+        match &item.event {
+            Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
+                let mut slots = Vec::new();
+                for block in &answer.blocks {
+                    if let Block::Call { id, tool, .. } = block {
+                        open.insert(id, (batches.len(), slots.len()));
+                        slots.push((tool, None));
+                    }
+                }
+                batches.push((0, slots));
+            }
+            Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
+                if let Some((batch, slot)) = open.remove(id) {
+                    let (last, slots) = &mut batches[batch];
+                    slots[slot].1 = Some(*how);
+                    *last = item.seq;
+                }
+            }
+            Entry::Loop(Input::Ready { .. }) => ready = item.seq,
+            _ => {}
+        }
+    }
+    batches
+        .into_iter()
+        .filter(|(last, _)| *last > ready)
+        .filter_map(|(_, slots)| {
+            slots
+                .into_iter()
+                .map(|(tool, how)| {
+                    Some(Settled {
+                        tool: tool.clone(),
+                        how: how?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .collect()
+}
 
 impl Driver {
     fn calls(&self) -> Result<Vec<(String, Call)>, Error> {
@@ -80,28 +126,7 @@ impl Driver {
             // A plug may append notes only after those slots are filled.
             self.settled().await?;
             let items = self.session.items()?;
-            let batch = items
-                .iter()
-                .rev()
-                .take_while(|i| !matches!(i.event, Entry::Answer { .. }))
-                .filter_map(|i| match &i.event {
-                    Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
-                        Some((id, *how))
-                    }
-                    _ => None,
-                })
-                .collect::<HashMap<_, _>>();
-            let settled: Vec<_> = self
-                .calls()?
-                .into_iter()
-                .filter_map(|(id, c)| {
-                    batch.get(&id).map(|how| Settled {
-                        tool: c.tool,
-                        how: *how,
-                    })
-                })
-                .collect();
-            if !settled.is_empty() {
+            for settled in completed_answers(&items, self.session.run()) {
                 self.outlets().after(settled).await?;
             }
         }

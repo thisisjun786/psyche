@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+#[path = "live_tools/after_reuse.rs"]
+mod after_reuse;
 mod common;
 #[path = "live_tools/cuts.rs"]
 mod cuts;

@@ -28,12 +28,16 @@ pub(super) struct State {
     unknown: Vec<(u64, String)>,
 }
 impl State {
-    pub(super) fn premature_end(&self, item: &Item) -> bool {
-        matches!(item.event, Entry::Ended { .. })
-            && self
-                .children
-                .as_ref()
-                .is_some_and(|children| children.has_open(item.run))
+    pub(super) fn invalid_child_transition(&self, item: &Item) -> bool {
+        match &item.event {
+            // The live index is replaced on reuse and cleared on settlement.
+            Entry::ChildStarted(start) => !self
+                .calls
+                .get(&start.call_id)
+                .is_some_and(|&(run, act)| run == item.run && !self.completed(run, act)),
+            Entry::Ended { .. } => self.children.as_ref().is_some_and(|c| c.has_open(item.run)),
+            _ => false,
+        }
     }
 
     pub(super) fn settled(&self) -> bool {
@@ -59,6 +63,9 @@ impl State {
         staged: &[Item],
     ) -> bool {
         self.visits += 1;
+        if self.invalid_child_transition(item) {
+            return false;
+        }
         let Some(children) = &mut self.children else {
             let Entry::Opened(o) = &item.event else {
                 return false;
@@ -215,8 +222,7 @@ impl State {
             Entry::PlugFailed { plug, outlet, why } => [plug, outlet, why]
                 .iter()
                 .all(|s| !s.trim().is_empty() && !s.contains(['\n', '\r'])),
-            Entry::Ended { .. } => !children.has_open(item.run),
-            Entry::Loop(_) | Entry::Used(_) | Entry::Retrying { .. } => true,
+            Entry::Loop(_) | Entry::Ended { .. } | Entry::Used(_) | Entry::Retrying { .. } => true,
         }
     }
 }

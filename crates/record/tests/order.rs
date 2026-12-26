@@ -144,6 +144,114 @@ fn ended() -> Entry {
 }
 
 #[tokio::test]
+async fn child_start_requires_an_outstanding_call_and_allows_reuse() {
+    let mut s = session().await;
+    assert_eq!(
+        s.record(started("a")).await,
+        Err(StoreError::Damaged { seq: 2 })
+    );
+    s.record_batch(vec![calls(&["a"]), result("a", "done")])
+        .await
+        .unwrap();
+    assert_eq!(
+        s.record(started("a")).await,
+        Err(StoreError::Damaged { seq: 4 })
+    );
+    s.record_batch(vec![calls(&["a"]), started("a"), settled("a")])
+        .await
+        .unwrap();
+    let Entry::ChildStarted(mut next) = started("a") else {
+        unreachable!()
+    };
+    next.child = key("second");
+    assert_eq!(
+        s.record(Entry::ChildStarted(next.clone())).await,
+        Err(StoreError::Damaged { seq: 7 })
+    );
+    s.record_batch(vec![
+        calls(&["a"]),
+        Entry::ChildStarted(next),
+        settled("a"),
+        ended(),
+    ])
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn child_start_cannot_take_another_runs_call() {
+    let path = std::env::temp_dir().join(format!("foreign-child-{}.jsonl", std::process::id()));
+    let mut s = session().await;
+    s.record(calls(&["a"])).await.unwrap();
+    let store = psyche_record::FileStore::open(&path).unwrap();
+    let mut writer = store.open(key("s")).await.unwrap().writer;
+    store.append(&mut writer, 0, s.read()).await.unwrap();
+    drop(store);
+    let mut other = reopen(&path, 2).await;
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(
+        other.record(started("a")).await,
+        Err(StoreError::Damaged { seq: 3 })
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    drop(other);
+    reopen(&path, 1)
+        .await
+        .record_batch(vec![started("a"), settled("a"), ended()])
+        .await
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn legacy_orphan_child_start_keeps_its_sequence_without_blocking_end() {
+    for completed in [false, true] {
+        let path = std::env::temp_dir().join(format!("orphan-{}.jsonl", std::process::id()));
+        let mut s = session().await;
+        let mut donor = session().await;
+        if completed {
+            s.record_batch(vec![calls(&["a"]), result("a", "done")])
+                .await
+                .unwrap();
+            donor.record(words(1)).await.unwrap();
+        } else {
+            s.record(words(1)).await.unwrap();
+        }
+        // Copy a correctly encoded start at the same physical position, but
+        // without the corresponding live call, as accepted by an old writer.
+        donor
+            .record_batch(vec![calls(&["a"]), started("a")])
+            .await
+            .unwrap();
+        let mut lines = s.read().to_vec();
+        lines.push(donor.read().last().unwrap().clone());
+        let store = psyche_record::FileStore::open(&path).unwrap();
+        let mut writer = store.open(key("s")).await.unwrap().writer;
+        store.append(&mut writer, 0, &lines).await.unwrap();
+        drop(store);
+        let mut recovered = reopen(&path, 1).await;
+        assert_eq!(recovered.read(), lines);
+        assert_eq!(recovered.items().unwrap(), s.items().unwrap());
+        assert_eq!(
+            recovered.record(ended()).await.unwrap().seq,
+            lines.len() as u64 + 1
+        );
+        drop(recovered);
+        assert_eq!(
+            reopen(&path, 2)
+                .await
+                .items()
+                .unwrap()
+                .last()
+                .unwrap()
+                .event,
+            ended()
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn child_blocks_end_until_the_last_settlement() {
     let mut s = session().await;
     let Entry::ChildStarted(mut second) = started("b") else {

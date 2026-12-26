@@ -10,6 +10,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub trait Rules: Send + Sync {
     fn may(&self, who: &SessionKey, call: &Call, said_yes: bool) -> Option<bool>;
 
+    /// Like `may`, with the run identifier for hosts whose policy is scoped to one run.
+    fn may_in(&self, who: &SessionKey, _run: RunId, call: &Call, said_yes: bool) -> Option<bool> {
+        self.may(who, call, said_yes)
+    }
+
     /// Does this invocation independently grant a previously approved,
     /// unstarted action? Interactive hosts ask again by default.
     fn may_resume(&self, _who: &SessionKey, _call: &Call) -> bool {
@@ -122,7 +127,7 @@ impl Gate {
                 && a.rev == call.act.rev
                 && a.print == fingerprint(run, &call)
         });
-        match self.rules.may(who, &call, said_yes) {
+        match self.rules.may_in(who, run, &call, said_yes) {
             Some(true) => Decision::Allowed(Allowed {
                 gate: self.id,
                 session: who.clone(),

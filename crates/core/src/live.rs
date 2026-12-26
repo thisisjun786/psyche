@@ -270,13 +270,17 @@ impl Backend for App {
             Err(e) => return Err(Failure(Exit::Session, e.to_string())),
         };
         let store = Locked(Arc::new(store));
-        let gate = hands::live_gate(key.clone(), std::mem::take(&mut folder.child_allow));
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()?;
         let journal = rt
-            .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
+            .block_on(Session::open(
+                key.clone(),
+                RunId(1),
+                &hands::gate(),
+                store.clone(),
+            ))
             .map_err(storage)?;
         let journal = journal.with_hidden(hidden.clone());
         let items = journal.items().map_err(storage)?;
@@ -289,6 +293,23 @@ impl Backend for App {
             crate::guides::on_resume(&items, &folder.guides, |s| journal.stored_text(s))
         };
         drop(journal);
+        let started_run = matches!(start, Start::Run(_)).then(|| {
+            items.last().map_or(RunId(1), |last| {
+                if items
+                    .iter()
+                    .any(|i| i.run == last.run && matches!(i.event, Entry::Ended { .. }))
+                {
+                    RunId(last.run.0.saturating_add(1))
+                } else {
+                    last.run
+                }
+            })
+        });
+        let gate = hands::live_gate(
+            key.clone(),
+            std::mem::take(&mut folder.child_allow),
+            started_run,
+        );
         let resumed = !items.is_empty();
         let mut opening = settings(&key, &options, &folder, &items)?;
         let moirai = engines.iter().any(|name| name == "moirai");

@@ -4,7 +4,7 @@ use crate::{cli::Exit, program::Failure};
 use psyche_permission::{Gate, Rules};
 use psyche_record::tools::Tools;
 use psyche_tools::{Hands, catalog};
-use psyche_types::{Call, Kind, SessionKey};
+use psyche_types::{Call, Kind, RunId, SessionKey};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -30,6 +30,7 @@ pub fn classify(name: &str) -> Kind {
 struct Policy {
     parent: Option<SessionKey>,
     allow: Vec<String>,
+    started_run: Option<RunId>,
 }
 
 impl Rules for Policy {
@@ -62,6 +63,21 @@ impl Rules for Policy {
             Kind::Outward | Kind::Child => said_yes.then_some(true),
         }
     }
+
+    fn may_in(&self, key: &SessionKey, run: RunId, call: &Call, said_yes: bool) -> Option<bool> {
+        if call.act.kind != classify(&call.tool) {
+            return Some(false);
+        }
+        if let Some(parent) = &self.parent
+            && key == parent
+            && call.act.kind == Kind::Outward
+            && self.started_run == Some(run)
+            && self.allow.iter().any(|s| s == "all" || s == &call.tool)
+        {
+            return Some(true);
+        }
+        self.may(key, call, said_yes)
+    }
 }
 
 /// Require an answer verified by the gate for each outward action.
@@ -70,13 +86,19 @@ pub fn gate() -> Gate {
     Gate::new(Box::new(Policy {
         parent: None,
         allow: Vec::new(),
+        started_run: None,
     }))
 }
 
-pub(crate) fn live_gate(parent: SessionKey, allow: Vec<String>) -> Gate {
+pub(crate) fn live_gate(
+    parent: SessionKey,
+    allow: Vec<String>,
+    started_run: Option<RunId>,
+) -> Gate {
     Gate::new(Box::new(Policy {
         parent: Some(parent),
         allow,
+        started_run,
     }))
 }
 

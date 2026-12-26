@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Where the record of a session is kept: lines that are only ever added.
 use crate::{BoxFuture, Json};
 

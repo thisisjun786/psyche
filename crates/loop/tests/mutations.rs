@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Build real variants away from the checkout. A compile error cannot kill a mutant.
 use std::{
     env, fs,

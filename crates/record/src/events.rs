@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Stable tags for reducer inputs within a versioned journal item.
 use crate::codec::{BAD, get};
 use psyche_outlets::store::StoreError;

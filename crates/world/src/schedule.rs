@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! World slots are supplied by the product. Nothing here reads the wall clock.
 use contracts::commit::{Commit, Record, Step, StepKey};
 use contracts::{At, Owner, outlets::SourceRef, run::WorkerError};

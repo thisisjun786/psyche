@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! A single transport attempt. The runtime owns the retry budget and journal.
 mod anthropic;
 mod failure;

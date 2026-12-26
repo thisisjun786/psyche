@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Modified World runner instructions. Only input changes between private runs of the same kind.
 use super::draft::parse;
 use super::history::{self, source};

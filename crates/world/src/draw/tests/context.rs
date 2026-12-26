@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 use super::*;
 use contracts::BoxFuture;
 use serde_json::{Value, json};

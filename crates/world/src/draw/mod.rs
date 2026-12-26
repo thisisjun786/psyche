@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Restartable World progression. Only the host can claim and accept the proposals.
 mod draft;
 mod history;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use crate::identity;
 use psyche_outlets::{
     BoxFuture, Store,

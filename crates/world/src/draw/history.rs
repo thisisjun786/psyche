@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 use super::{draft::parse, request::WINDOW};
 use contracts::{At, commit::Record, outlets::SourceRef, run::WorkerError};
 use serde_json::{Value, json};

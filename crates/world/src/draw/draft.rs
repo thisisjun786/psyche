@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Modified from world/runner.rs and world/encounters.rs. Only fictional outcomes cross this boundary.
 
 use contracts::run::WorkerError;

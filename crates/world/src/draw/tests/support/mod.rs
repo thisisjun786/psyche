@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 pub mod seat;
 use crate::*;
 use contracts::{At, Json, Owner, commit::*, run::*, seat_test::block};

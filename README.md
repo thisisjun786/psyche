@@ -9,7 +9,9 @@
   <a href="docs/decisions/README.md">Decisions</a>
 </p>
 
-Psyche is a base for building products with agents of any kind. It holds what each of them would need to run an agent on one computer: a runtime, memory, a world, storage, methods and a core to start from. You bring who the agent is and what it is for.
+Psyche is a collection of agent systems. The aim is for each part to work on its own so you can take only the ones you need. Today you can already use the agent instruction compiler and the memory ranking library separately. Other parts still depend on the original core.
+
+The built-in example, **Psyche Core**, will show how to connect the parts into one working agent. We are still building it and its terminal app.
 
 > [!WARNING]
 > **Under construction.** The code has moved here from [LINA](https://github.com/lina-system/lina), the product it grew up in. Psyche does not run by itself yet, and there is nothing to install. [What exists today](#what-exists-today) says how far each part is.
@@ -32,7 +34,7 @@ Psyche is a base for building products with agents of any kind. It holds what ea
 
 RIYA stands for *Routing Intelligence, Yielding Access*. It never picks a model or an account by itself. That is for the core to decide.
 
-The core is a part you will be able to swap. Psyche will come with a small one, the Psyche Core. You will be able to start from it, or build your own from the same parts.
+Each product has one core. It decides who the agent is, which engines to use, what to allow, what to keep as fact and what to show on screen. The **core slot** is the contract for connecting those parts. You will be able to replace Psyche Core with your own core without changing the engines.
 
 ## Outlets and plugs
 
@@ -60,7 +62,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | Part | Today |
 | --- | --- |
 | **Icarus** | [`agent-runtime/`](agent-runtime/README.md) holds the runtime that LINA uses for sessions, model calls and tools. It builds here. Its checks do not run in this repository's CI yet |
-| **Pieria** | [`crates/behavior/`](crates/behavior/) holds the [three base prompts](crates/behavior/base/) used by LINA |
+| **Pieria** | [`crates/behavior/`](crates/behavior/) compiles agent instructions from product definitions and holds the [three base prompts](crates/behavior/base/) used by LINA |
 | **Moirai** | [`crates/cognition/`](crates/cognition/README.md) holds the trust ranking, the ontology rules and the packing of memories. Database-backed interpretation lives beside the crate and still uses core |
 | **Cradle** | [`crates/world/`](crates/world/README.md) holds the simulation and its runner tests. Agent identity stays in `core/src/world` |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
@@ -80,4 +82,8 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 ## Licence
 
-Psyche is source-available. Most of it is under the [Sustainable Use License 1.0](LICENSE). Moirai and Cradle have terms of their own, and some parts come from other projects. [Licences](docs/licenses.md) says which terms apply to which files.
+The [MIT licence](LICENSE) covers all of LINA's work except `core/` and the planned crates/core/ directory for **Psyche Core**. Both directories fall under the [Sustainable Use License 1.0](core/LICENSE), except for ten MIT-marked engine files in `core/`. Third-party material keeps its own terms.
+
+Icarus, Moirai, Cradle, the published SQL migrations and the slot where you plug in your own core are MIT licensed. Companies may use Psyche Core, the built-in example and terminal app, internally. Nobody may sell it or offer it as a paid service.
+
+The Gemma and Kimi vocabularies and data of unconfirmed origin are outside the MIT grant. See [licences and notices](docs/licenses.md).

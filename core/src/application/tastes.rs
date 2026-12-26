@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Joins what an agent likes (`memory::tastes`) with where it spends its time (`world::whereabouts`): one block in a
 //! prompt, one reading of an episode, one number space of ids.
 

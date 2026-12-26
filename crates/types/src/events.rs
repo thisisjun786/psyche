@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Durable inputs to the run reducer, distinct from provider responses.
 use crate::{Delivery, Entry, Item, Kind, MessageId, RunId};
 use alloc::vec::Vec;

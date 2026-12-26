@@ -5,6 +5,8 @@ from its caller, a schedule and a view of the commit seat. It opens no conversat
 performs no external action and grants no permission. Run its offline tests with
 `cargo test --locked -p psyche-world`.
 
+Cradle is [MIT licensed](../../LICENSE). The [licence policy](../../docs/licenses.md#licence-policy) lists the engine files that remain in the core.
+
 ## Driving a world
 
 1. Give `Schedule::new` the product and person with agent `world`. Supply the same

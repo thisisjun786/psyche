@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Draw from a closed conversation, then verify the draft under a separate claim.
 //! The host alone owns the conversation, schedules private calls and writes receipts.
 

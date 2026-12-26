@@ -56,4 +56,4 @@ Development conventions live in [AGENTS.md](AGENTS.md). Protocol frames and envi
 
 ## Attribution and licence
 
-Forked from [oh-my-pi](https://github.com/can1357/oh-my-pi) at commit `e8c09171198f8efaff4aefd54c8ce892a529b742` (`19.4.6`), MIT-licensed ([LICENSE](LICENSE)); LINA's changes are under the Sustainable Use License 1.0 (see [docs/licenses.md](../docs/licenses.md) for licence and third-party notices).
+Forked from [oh-my-pi](https://github.com/can1357/oh-my-pi) at commit `e8c09171198f8efaff4aefd54c8ce892a529b742` (`19.4.6`), MIT-licensed ([LICENSE](LICENSE)). LINA's changes use the [MIT licence](../LICENSE). The Gemma and Kimi vocabularies and data of unconfirmed origin are outside this grant. Keep the [third-party notices and data terms](../docs/licenses.md#data-in-the-engine).

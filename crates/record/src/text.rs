@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Final text policy shared by the typed and untyped writers.
 use crate::StoreError;
 use psyche_types::*;

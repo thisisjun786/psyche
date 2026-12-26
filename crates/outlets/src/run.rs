@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! What a caller asks of Icarus. One loop, told apart only by these settings.
 use crate::{
     At, BoxFuture, Cancel, Json, Owner,

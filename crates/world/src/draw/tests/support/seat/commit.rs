@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 use super::*;
 impl Commit for Seat {
     fn start<'a>(&'a self, e: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {

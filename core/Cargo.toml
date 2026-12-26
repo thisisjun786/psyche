@@ -1,5 +1,6 @@
 [package]
 name = "lina-core"
+license-file = "LICENSE"
 version.workspace = true
 edition = "2024"
 publish = false

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Modified from the World runner for the Icarus private worker contract.
 #![forbid(unsafe_code)]
 

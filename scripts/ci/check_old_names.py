@@ -177,7 +177,7 @@ ALLOWED = {
     # Launchers also pass the runtime's variables under their names before the rename, and the runtime reads them.
     "core/src/adapters/wire/pump.rs": {"runtime variable"},
     "core/src/permissions/policy.rs": {"runtime variable"},
-    "core/src/platform/assets/skills.rs": {"runtime variable"},
+    "method-engine/src/platform/assets/skills.rs": {"runtime variable"},
     "core/tests/engine_local/wire.rs": {"runtime variable"},
     "services/browser/src/agent.ts": {"runtime variable"},
     "services/browser/test/agent.test.ts": {"runtime variable"},

@@ -1,3 +1,4 @@
+#[path = "../../method-engine/src/platform/assets.rs"]
 pub mod assets;
 pub mod crypto;
 pub mod day;

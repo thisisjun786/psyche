@@ -30,6 +30,10 @@ path = "tests/fixtures/engine_stand_in.rs"
 required-features = ["test-tools"]
 
 [[test]]
+name = "kits"
+path = "../method-engine/tests/kits.rs"
+
+[[test]]
 name = "engine_contract"
 path = "tests/engine_contract.rs"
 required-features = ["engine"]

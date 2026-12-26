@@ -26,6 +26,10 @@ and model credentials. No standalone Cradle package exists yet.
 
 `storage-engine/` holds the backup, restore, integrity and withdrawal code and its tests. The excluded core still owns the CLI and test harness. Its binary entry point is missing. The storage crate builds separately and does not include these files.
 
+## Larnax
+
+`method-engine/` holds method selection, assembly and pinning. The excluded core still supplies the build script and test harness. The parent `goals` module list is missing, so the three skill and private kit modules have no entry point. The reviewed library and the selection code now share this folder.
+
 ## Checks that are missing
 
 | Check | Why |

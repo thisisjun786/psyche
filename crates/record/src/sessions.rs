@@ -97,9 +97,12 @@ impl Sessions {
         keys.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(keys)
     }
-    pub(super) fn items(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
+    pub(super) fn journal(&self, key: &SessionKey) -> Result<crate::Validated, StoreError> {
         let lines = snapshot(&self.path(key), key)?;
-        Ok(validate(key, &lines)?.items)
+        validate(key, &lines)
+    }
+    fn items(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
+        Ok(self.journal(key)?.items)
     }
     pub fn list(&self, owner: &Owner) -> Result<Vec<SessionInfo>, StoreError> {
         let mut result = Vec::new();
@@ -164,7 +167,14 @@ impl Sessions {
     }
     pub fn history(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
         let items = self.items(key)?;
-        let fallen = crate::past::withdrawals(&items);
+        let mut fallen = crate::past::withdrawals(&items);
+        for other in self.keys(&key.owner)? {
+            if other != *key
+                && let Ok(other_items) = self.items(&other)
+            {
+                fallen.extend(crate::past::withdrawals(&other_items));
+            }
+        }
         Ok(items
             .into_iter()
             .filter_map(|mut item| {
@@ -175,7 +185,7 @@ impl Sessions {
                     | Entry::ChildSettled(_) => {}
                     Entry::Note(_, n)
                         if n.seen == Seen::Everyone
-                            && !n.from.iter().any(|s| fallen.contains_key(s)) => {}
+                            && !n.from.iter().any(|s| fallen.contains(s)) => {}
                     Entry::Answer { answer, .. } => {
                         crate::past::visible(answer);
                         if answer.blocks.is_empty() {
@@ -197,7 +207,8 @@ impl Sessions {
         new_name: &str,
     ) -> Result<SessionKey, StoreError> {
         let lines = snapshot(&self.path(from), from)?;
-        let all = validate(from, &lines)?.items;
+        let journal = validate(from, &lines)?;
+        let all = journal.items;
         let bad = StoreError::Damaged { seq };
         if !all.iter().any(|i| i.seq == seq) {
             return Err(bad);
@@ -231,6 +242,20 @@ impl Sessions {
                 ));
             }
         }
+        // Keep the copied ranges in the same synced batch as the prefix.
+        // A nested cut can fall inside any ancestor's segment.
+        let mut origins = journal.origins;
+        let inherited = origins.partition_point(|(end, _)| *end < seq);
+        if inherited < origins.len() {
+            origins.truncate(inherited + 1);
+            origins[inherited].0 = seq;
+        } else {
+            origins.push((seq, from.name.clone()));
+        }
+        let mut opening: serde_json::Value =
+            serde_json::from_str(&prefix[0].0).map_err(|_| bad.clone())?;
+        opening["origins"] = serde_json::json!(origins);
+        prefix[0] = Json(opening.to_string());
         if !validate(&key, &prefix)?.checked.settled() {
             return Err(bad);
         }

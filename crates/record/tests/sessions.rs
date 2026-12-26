@@ -365,3 +365,216 @@ async fn ended_runs_are_ordered_by_end_time_and_isolated_by_owner() {
     assert!(matches!(&db.history(&key()).unwrap().last().unwrap().event,
         Entry::Answer{answer,..} if answer.blocks==[Block::Text("visible response".into())]));
 }
+
+fn said(lines: &[psyche_outlets::past::Line]) -> Vec<String> {
+    lines
+        .iter()
+        .filter_map(|l| match &l.what {
+            What::Said { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+/// One file is broken on the disk. The other conversations of this person can still be learned from.
+#[tokio::test]
+async fn a_damaged_session_does_not_hide_the_others() {
+    let folder = Folder::new("one-bad");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let owner = &key().owner;
+    let bad = SessionKey {
+        owner: owner.clone(),
+        name: "bad".into(),
+    };
+    drop(db.create(&bad).unwrap());
+    let path = fs::read_dir(folder.journal().parent().unwrap())
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| p.file_stem().unwrap() == "s626164")
+        .unwrap();
+    fs::write(&path, b"bad\nmore\n").unwrap();
+    assert_eq!(
+        db.list(owner).unwrap().iter().filter(|s| s.damaged).count(),
+        1
+    );
+    let ended = db.ended(owner).await;
+    assert_eq!(
+        ended.as_ref().map(Vec::len).ok(),
+        Some(1),
+        "{:?}",
+        ended.err()
+    );
+}
+/// A copy of a conversation is not a second conversation.
+#[tokio::test]
+async fn a_fork_is_not_heard_twice() {
+    let folder = Folder::new("twice");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let owner = &key().owner;
+    db.fork(&key(), 11, "branch").await.unwrap();
+    let mut lines = vec![];
+    for (s, _) in db.ended(owner).await.unwrap() {
+        lines.extend(db.stretch(owner, &s).await.unwrap().unwrap().lines);
+    }
+    let ids: std::collections::BTreeSet<_> = lines
+        .iter()
+        .filter(|l| matches!(&l.what, What::Said { text, .. } if text == "original"))
+        .map(|l| l.source.id.clone())
+        .collect();
+    assert_eq!(
+        ids.len(),
+        1,
+        "the same words under {} names: {ids:?}",
+        ids.len()
+    );
+}
+/// The person forgets a line. It was copied into a fork before.
+#[tokio::test]
+async fn a_forgotten_line_is_forgotten_in_the_fork_too() {
+    let folder = Folder::new("forget-fork");
+    let db = Sessions::at(&folder.0);
+    let mut s = start(&db).await;
+    let owner = &key().owner;
+    db.fork(&key(), 11, "branch").await.unwrap();
+    for (st, _) in db.ended(owner).await.unwrap() {
+        let st = db.stretch(owner, &st).await.unwrap().unwrap();
+        if st.session == key().name {
+            let line = st.lines[0].source.clone();
+            s.record(Entry::Withdrawn { source: line }).await.unwrap();
+        }
+    }
+    let mut left = vec![];
+    for (st, _) in db.ended(owner).await.unwrap() {
+        left.extend(said(&db.stretch(owner, &st).await.unwrap().unwrap().lines));
+    }
+    assert!(
+        !left.contains(&"original".to_string()),
+        "still there: {left:?}"
+    );
+}
+
+async fn resume(db: &Sessions, key: &SessionKey) -> Session<FileStore> {
+    let gate = Gate::new(Box::new(Deny));
+    Session::open(key.clone(), RunId(3), &gate, db.resume(key).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn say(s: &mut Session<FileStore>, id: u64, text: &str) -> u64 {
+    let items = s
+        .record_batch(vec![
+            Entry::Words(Message {
+                id: MessageId(id),
+                delivery: Delivery::Immediate,
+                text: text.into(),
+            }),
+            Entry::Placed(MessageId(id)),
+        ])
+        .await
+        .unwrap();
+    items[1].seq
+}
+
+async fn finish(s: &mut Session<FileStore>) {
+    s.record(Entry::Ended {
+        why: "done".into(),
+        answer: None,
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn nested_forks_keep_each_segments_origin_and_share_withdrawals() {
+    for in_root in [true, false] {
+        for before in [true, false] {
+            let folder = Folder::new("nested");
+            let db = Sessions::at(&folder.0);
+            let mut root = start(&db).await;
+            let owner = &key().owner;
+            let initial = db.ended(owner).await.unwrap()[0].0.clone();
+            let original = db.stretch(owner, &initial).await.unwrap().unwrap().lines[0]
+                .source
+                .clone();
+            let withdraw = || Entry::Withdrawn {
+                source: original.clone(),
+            };
+            if in_root && before {
+                root.record(withdraw()).await.unwrap();
+            }
+            let branch = db.fork(&key(), 8, "branch").await.unwrap();
+            let mut child = resume(&db, &branch).await;
+            let cut = say(&mut child, 2, "branch words").await;
+            if !in_root && before {
+                child.record(withdraw()).await.unwrap();
+            }
+            let leaf = db.fork(&branch, cut, "leaf").await.unwrap();
+            let mut grandchild = resume(&db, &leaf).await;
+            say(&mut grandchild, 3, "leaf words").await;
+            finish(&mut grandchild).await;
+            finish(&mut child).await;
+            let db = Sessions::at(&folder.0);
+            let ended = db.ended(owner).await.unwrap();
+            assert_eq!(ended.len(), 3);
+            let mut branch_lines = vec![];
+            for (source, _) in &ended {
+                let stretch = db.stretch(owner, source).await.unwrap().unwrap();
+                let lines = &stretch.lines;
+                assert_eq!(lines.iter().any(|l| l.source == original), !before);
+                assert_eq!(said(lines).iter().any(|s| s == "original"), !before);
+                for line in lines {
+                    if let What::Said { text, .. } = &line.what {
+                        if text == "branch words" {
+                            branch_lines.push(line.source.clone());
+                        }
+                        if text == "leaf words" {
+                            assert_eq!(stretch.session, "leaf");
+                        }
+                    }
+                }
+            }
+            assert_eq!(branch_lines.len(), 2);
+            assert_eq!(branch_lines[0], branch_lines[1]);
+            assert!(branch_lines[0].id.contains(r#""name":"branch""#));
+            if !before {
+                let writer = if in_root { &mut root } else { &mut child };
+                writer.record(withdraw()).await.unwrap();
+                for (old, _) in ended {
+                    assert!(db.stretch(owner, &old).await.unwrap().is_none());
+                }
+            }
+            assert!(db.stretch(owner, &initial).await.unwrap().is_none());
+            let updated = db.ended(owner).await.unwrap();
+            assert_eq!(updated.len(), 3);
+            for (id, _) in updated {
+                let lines = db.stretch(owner, &id).await.unwrap().unwrap().lines;
+                assert!(!said(&lines).iter().any(|s| s == "original"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn completed_prefix_is_offered_once_through_two_forks() {
+    let folder = Folder::new("ended-prefix");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let original = db.ended(&key().owner).await.unwrap();
+    let branch = db.fork(&key(), 11, "branch").await.unwrap();
+    db.fork(&branch, 11, "leaf").await.unwrap();
+    assert_eq!(db.ended(&key().owner).await.unwrap(), original);
+    let mut writer = resume(&db, &branch).await;
+    writer
+        .record(Entry::Withdrawn { source: source(2) })
+        .await
+        .unwrap();
+    for row in db.list(&key().owner).unwrap() {
+        assert!(
+            !db.history(&row.key)
+                .unwrap()
+                .iter()
+                .any(|item| item.seq == 5)
+        );
+    }
+}

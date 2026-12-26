@@ -7,13 +7,13 @@ use psyche_outlets::{
     past::{By, Line, Past, Stretch, What},
 };
 use psyche_types::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-pub(super) fn withdrawals(items: &[Item]) -> HashMap<SourceRef, u64> {
-    let mut fallen = HashMap::new();
+pub(super) fn withdrawals(items: &[Item]) -> HashSet<SourceRef> {
+    let mut fallen = HashSet::new();
     for item in items {
         if let Entry::Withdrawn { source } = &item.event {
-            fallen.entry(source.clone()).or_insert(item.seq);
+            fallen.insert(source.clone());
         }
     }
     fallen
@@ -46,13 +46,34 @@ pub(super) fn visible(answer: &mut Answer) {
     answer.blocks = blocks;
 }
 
-fn stretches(key: &SessionKey, items: Vec<Item>) -> Result<Vec<(Stretch, At)>, Unsure> {
-    let fallen = withdrawals(&items);
+fn stretches(
+    key: &SessionKey,
+    journal: crate::Validated,
+    fallen: &HashSet<SourceRef>,
+) -> Result<Vec<(Stretch, At)>, Unsure> {
     let mut runs = HashMap::new();
     let mut calls = HashMap::new();
     let mut ends = HashMap::new();
     let session = crate::identity(key).to_string();
-    for item in items {
+    let mut origins = journal
+        .origins
+        .into_iter()
+        .map(|(end, name)| {
+            (
+                end,
+                crate::identity(&SessionKey {
+                    owner: key.owner.clone(),
+                    name,
+                })
+                .to_string(),
+            )
+        })
+        .peekable();
+    for item in journal.items {
+        while origins.peek().is_some_and(|(end, _)| *end < item.seq) {
+            origins.next();
+        }
+        let origin = origins.peek().map(|(_, id)| id);
         let run = item.run;
         let stretch = runs.entry(run).or_insert_with(|| Stretch {
             source: SourceRef {
@@ -64,20 +85,20 @@ fn stretches(key: &SessionKey, items: Vec<Item>) -> Result<Vec<(Stretch, At)>, U
         });
         let mut add = |part: usize, what: What| {
             let source = SourceRef {
-                id: format!("line/{session}/{}/{part}", item.seq),
+                id: format!("line/{}/{}/{part}", origin.unwrap_or(&session), item.seq),
                 revision: item.revision,
             };
             let dependencies = match &what {
                 What::Noted { from, .. } => from.as_slice(),
                 _ => &[],
             };
-            if let Some(seq) = dependencies
+            if dependencies
                 .iter()
                 .chain([&source])
-                .filter_map(|s| fallen.get(s))
-                .min()
+                .any(|s| fallen.contains(s))
             {
-                stretch.source.revision = stretch.source.revision.max(seq.saturating_add(1));
+                // Different journals have unrelated counters. Count each lost line once.
+                stretch.source.revision += 1;
             } else {
                 stretch.lines.push(Line {
                     source,
@@ -148,7 +169,7 @@ fn stretches(key: &SessionKey, items: Vec<Item>) -> Result<Vec<(Stretch, At)>, U
                 };
                 result(child.call_id, how, child.result)?;
             }
-            Entry::Ended { .. } => {
+            Entry::Ended { .. } if origin.is_none() => {
                 ends.insert(run, item.at);
             }
             _ => {}
@@ -164,8 +185,18 @@ impl Sessions {
     fn read_past(&self, owner: &Owner) -> Result<Vec<(Stretch, At)>, Unsure> {
         let mut history = Vec::new();
         let error = |e| Unsure(format!("cannot read session: {e:?}"));
+        let mut journals = Vec::new();
+        let mut fallen = HashSet::new();
         for key in self.keys(owner).map_err(error)? {
-            history.extend(stretches(&key, self.items(&key).map_err(error)?)?);
+            if let Ok(journal) = self.journal(&key) {
+                fallen.extend(withdrawals(&journal.items));
+                journals.push((key, journal));
+            }
+        }
+        for (key, journal) in journals {
+            if let Ok(runs) = stretches(&key, journal, &fallen) {
+                history.extend(runs);
+            }
         }
         history.sort_by(|(a, t), (b, u)| t.cmp(u).then_with(|| a.source.cmp(&b.source)));
         Ok(history)

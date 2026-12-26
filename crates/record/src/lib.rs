@@ -110,6 +110,7 @@ impl<S: Store> Session<S> {
             begun,
             checked,
             items,
+            ..
         } = validate(&key, &lines)?;
         Ok(Self {
             writer,
@@ -131,16 +132,32 @@ struct Validated {
     begun: HashMap<Start, Option<[u8; 32]>>,
     checked: entries::State,
     items: Vec<psyche_types::Item>,
+    // Inclusive ends of copied segments, with the original session name.
+    origins: Vec<(u64, String)>,
 }
 fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
     let mut begun = HashMap::new();
     let mut checked = entries::State::default();
     let mut items = Vec::new();
+    let mut origins = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let damaged = || StoreError::Damaged {
             seq: index as u64 + 1,
         };
         let entry: Value = serde_json::from_str(&line.0).map_err(|_| damaged())?;
+        if index == 0
+            && let Some(raw) = entry.get("origins")
+        {
+            origins =
+                serde_json::from_value::<Vec<(u64, String)>>(raw.clone()).map_err(|_| damaged())?;
+            let mut previous = 0;
+            for (end, _) in &origins {
+                if *end <= previous || *end > lines.len() as u64 {
+                    return Err(damaged());
+                }
+                previous = *end;
+            }
+        }
         if let Some(raw) = entry.get("item") {
             let item = codec::decode(raw).map_err(|error| match error {
                 StoreError::Damaged { .. } => damaged(),
@@ -200,6 +217,7 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
         begun,
         checked,
         items,
+        origins,
     })
 }
 

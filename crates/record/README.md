@@ -25,6 +25,10 @@ unterminated batch untouched. A damaged complete line fails the read.
 `fork(&key, seq, name).await` publishes a complete prefix under a new key.
 Choose a settled point. The fork retains the original affinity and sequence
 positions, omits private recovery state and carries later withdrawals forward.
+The opening stores the inclusive end and original session name of each
+copied segment. A nested fork clips this list at its own cut. Copied lines
+keep their source IDs, and only the session that recorded the end offers
+the completed run to `Past`.
 The host checks for newly fallen sources before sending. Independent words,
 assistant replies and tool output are unaffected by note withdrawals.
 
@@ -33,6 +37,10 @@ This trusted view includes the original notes given to the model. It pairs
 actual results with recorded calls. A withdrawal changes the stretch revision
 without changing the source of surviving words. Ask again for `ended` when
 `stretch` returns `None`.
+
+`Past` and `history` collect withdrawals from the owner's readable journals.
+`Past` skips damaged files individually. Check `list` for those files.
+A withdrawal stored only in an unreadable file is unavailable until recovery.
 
 Each physical line is a v1 JSON object with `v`, `session`, the first
 logical sequence number `seq` (starting at 1), and `lines`, an array of

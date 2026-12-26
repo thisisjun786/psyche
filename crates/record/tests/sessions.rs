@@ -83,10 +83,72 @@ fn receipt() -> Receipt {
         miss_reason: Some("unknown".into()),
     }
 }
+#[path = "support/entries.rs"]
+mod entries;
 #[path = "support/free_text.rs"]
 mod free_text;
 #[path = "support/review.rs"]
 mod review;
+
+#[cfg(unix)]
+#[test]
+fn private_directories_are_set_only_at_creation() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new("permissions");
+    let root = folder.0.join("sessions");
+    let db = Sessions::at(&root);
+    db.create(&key()).unwrap();
+    let owner = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let mode = |path: &PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    for dir in [&root, &owner] {
+        assert_eq!(mode(dir), 0o700);
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o750)).unwrap();
+    }
+    db.create(&SessionKey {
+        name: "next".into(),
+        ..key()
+    })
+    .unwrap();
+    assert_eq!(mode(&root), 0o750);
+    assert_eq!(mode(&owner), 0o750);
+}
+
+#[tokio::test]
+async fn new_names_leave_room_for_recovery_but_whole_legacy_files_still_open() {
+    let folder = Folder::new("name-limit");
+    let db = Sessions::at(&folder.0);
+    let _writer = start(&db).await;
+    let parent = folder.journal().parent().unwrap().to_owned();
+    let mut target = key();
+    target.name = "日".repeat(37);
+    db.create(&target).unwrap();
+    db.fork(&key(), 11, &"x".repeat(111)).await.unwrap();
+    target.name.push('x');
+    assert!(db.create(&target).is_err());
+    assert!(db.fork(&key(), 11, &target.name).await.is_err());
+    target.name = "n".repeat(124);
+    let path = parent.join(format!("s{}.jsonl", "6e".repeat(124)));
+    let gate = Gate::new(Box::new(Deny));
+    let mut old = Session::open(
+        target.clone(),
+        RunId(1),
+        &gate,
+        FileStore::open(path).unwrap(),
+    )
+    .await
+    .unwrap();
+    old.note("old file").await.unwrap();
+    drop(old);
+    let file = db.resume(&target).unwrap();
+    assert_eq!(
+        Session::open(target, RunId(1), &gate, file)
+            .await
+            .unwrap()
+            .read()
+            .len(),
+        1
+    );
+}
 
 async fn start(db: &Sessions) -> Session<FileStore> {
     start_format(db, Format::Messages).await
@@ -453,6 +515,16 @@ async fn unlocked_reader_observes_only_complete_batches() {
         assert_eq!(rows[0].ended.as_deref(), Some("done"));
         assert_eq!(rows[0].started, Some(At(10)));
         assert_eq!(db.receipts(&key()).unwrap(), [receipt()]);
+        let all = db.entries(&key()).unwrap();
+        assert_eq!(all.items.len(), 11);
+        assert!(
+            all.items
+                .iter()
+                .enumerate()
+                .all(|(i, item)| item.seq == i as u64 + 1
+                    && item.run == RunId(3)
+                    && item.at == At(10))
+        );
         let history = db.history(&key()).unwrap();
         assert_eq!(
             history.iter().map(|i| i.seq).collect::<Vec<_>>(),
@@ -488,6 +560,7 @@ async fn unlocked_reader_observes_only_complete_batches() {
     fs::write(&path, b"bad\nmore\n").unwrap();
     assert!(db.list(&key().owner).unwrap()[0].damaged);
     assert!(db.history(&key()).is_err());
+    assert!(db.entries(&key()).is_err());
     assert!(
         db.list(&Owner::new("desk", "other", "agent").unwrap())
             .unwrap()

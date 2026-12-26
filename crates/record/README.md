@@ -12,9 +12,13 @@ Only trusted host code should select the store, policy and session identity.
 `Sessions::at(folder)` works for a chat client or a batch review service.
 Use `create(&key)` for a new file or `resume(&key)` for an existing one,
 then pass that `FileStore` to `Session::open` with the run and gate.
-The host checks required opening hooks first. Use a private directory.
+The host checks required opening hooks first. On Unix, new session roots
+and owner directories are created with mode 0700 subject to the umask.
+Existing directories retain their permissions. Choose a private root.
 Each owner has a separate directory. Session names are hex-encoded UTF-8
-and must fit in a filename with the extension and recovery suffix.
+and limited to 111 UTF-8 bytes for creation and forks. This reserves
+room for `.jsonl.torn.` and a 20-digit number within 255 filename bytes.
+Longer existing names still open when their journals are intact.
 
 `set_title(&key, title)` replaces a title separately from the conversation.
 Use `Sessions::with_hidden` for titles, session keys and fork publication.
@@ -26,6 +30,13 @@ reasoning, private notes, checkpoints and withdrawn notes. `receipts(&key)`
 returns attempts unchanged, including missing counts and times.
 Readers take no lock, read up to the initial file length and leave an
 unterminated batch untouched. A damaged complete line fails the read.
+
+`entries(&key)` is for trusted application code. It returns typed items in
+journal order, inclusive fork boundaries with original session keys, and
+launch receipts with sequence and time (absent on older launches). Merge
+by sequence. Withdrawn text is cleared in place and `withdrawn` lists the
+affected sequences. This view includes private items. Use `history` for
+display and the writer's original journal for recovery.
 
 `fork(&key, seq, name).await` publishes a complete prefix under a new key.
 Choose a settled point. The fork retains the original affinity and sequence
@@ -45,6 +56,8 @@ without changing the source of surviving words. Ask again for `ended` when
 An ended run is offered even while a tool result is pending. Later evidence
 raises the same stretch's revision. Its end time and earlier line IDs stay
 unchanged. Both history and `Past` include visible Responses refusals.
+`Past` assigns results to the run that proposed the call, even when
+another run records them. `history` keeps the flat journal order.
 
 `Past` and `history` collect withdrawals from the owner's readable journals.
 `Past` skips damaged files individually. Check `list` for those files.
@@ -63,6 +76,20 @@ The final `sha256` member checks the original object before the member was
 added. Opening syncs a damaged or unterminated final batch to a new
 `.torn.N` file before truncating and reporting `torn`. Damage before the
 last batch stops recovery. A newer version is left untouched.
+Keep the numbered copies with the journal. A damaged line ending in a
+newline, or a batch whose checksum matches with zero or one trailing
+byte removed, may have been confirmed. `Session::doubtful_tail()` keeps
+reporting its number across opens. `torn()` describes only this opening.
+A short, incomplete write alone creates no doubt. Store wrappers forward
+the underlying number with `Writer::with_doubtful_tail`.
+
+While doubt remains, `begin` refuses outward actions. Pass the last
+answer's outstanding outward results as `How::Unknown` in proposal order
+to `settle_doubtful_tail(events).await`, skipping open permission questions.
+Pass an empty vector if none qualify. The marker, outcomes and any earlier
+pending slots are synced together. Reads may resume. Ask about an unknown
+action only if it is proposed again.
+
 `append` checks the current writer and sequence, then syncs before success.
 This file adapter does synchronous file I/O when polled. After `Unsure`,
 reopen and read the journal before reconciling any uncertain action.

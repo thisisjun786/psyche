@@ -11,7 +11,7 @@ mod past;
 mod pieces;
 mod sessions;
 mod text;
-pub use sessions::{SessionInfo, Sessions};
+pub use sessions::{Entries, Launch, SessionInfo, Sessions};
 pub use text::{MASKED_ARGUMENTS, mask_answer};
 pub mod tools;
 pub use file::FileStore;
@@ -60,6 +60,7 @@ pub struct Session<S> {
     checked: entries::State,
     items: Vec<psyche_types::Item>,
     torn: bool,
+    doubtful_tail: Option<u64>,
     failed: Option<StoreError>,
     gate: u64,
     store: S,
@@ -111,9 +112,11 @@ impl<S: Store> Session<S> {
             begun,
             checked,
             items,
+            settled_tail,
             ..
         } = validate(&key, &lines)?;
         Ok(Self {
+            doubtful_tail: writer.doubtful_tail().filter(|n| Some(*n) != settled_tail),
             writer,
             run,
             begun,
@@ -130,6 +133,8 @@ impl<S: Store> Session<S> {
 }
 
 struct Validated {
+    launches: Vec<Launch>,
+    settled_tail: Option<u64>,
     begun: HashMap<Start, Option<[u8; 32]>>,
     checked: entries::State,
     items: Vec<psyche_types::Item>,
@@ -141,6 +146,8 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
     let mut checked = entries::State::default();
     let mut items = Vec::new();
     let mut origins = Vec::new();
+    let mut settled_tail = None;
+    let mut launches = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let damaged = || StoreError::Damaged {
             seq: index as u64 + 1,
@@ -168,17 +175,29 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
                 return Err(damaged());
             }
             checked.restore_owner(&mut item);
-            if checked.check(key, &item, &items, &[]) {
+            if checked.check(key, &item, &items, &[], entry["recovery_pending"] == true) {
                 items.push(item);
             } else if items.is_empty() || !checked.invalid_child_transition(&item) {
                 return Err(damaged());
             }
             // Legacy orphan starts and premature ends keep their raw sequence
             // but cannot create a phantom child or prevent run recovery.
-        } else if !["allowed", "launched", "note"]
-            .iter()
-            .any(|k| entry.get(k).is_some())
-        {
+        } else if let Some(raw) = entry.get("settled_tail") {
+            let number = raw.as_u64().ok_or_else(damaged)?;
+            if entry != json!({"settled_tail":number}) {
+                return Err(damaged());
+            }
+            settled_tail = Some(number);
+        } else if let Some(raw) = entry.get("launched") {
+            launches.push(Launch {
+                seq: index as u64 + 1,
+                at: entry
+                    .get("at")
+                    .map(|v| v.as_u64().map(psyche_types::At).ok_or_else(damaged))
+                    .transpose()?,
+                receipt: serde_json::from_value(raw.clone()).map_err(|_| damaged())?,
+            });
+        } else if !["allowed", "note"].iter().any(|k| entry.get(k).is_some()) {
             return Err(damaged());
         }
         let Some(batch) = entry.get("allowed") else {
@@ -222,6 +241,8 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
         }
     }
     Ok(Validated {
+        launches,
+        settled_tail,
         begun,
         checked,
         items,
@@ -242,6 +263,10 @@ impl<S: Store> Session<S> {
     }
     pub fn torn(&self) -> bool {
         self.torn
+    }
+    /// Number of the latest potentially confirmed batch still awaiting recovery.
+    pub fn doubtful_tail(&self) -> Option<u64> {
+        self.doubtful_tail
     }
     pub fn read(&self) -> &[Json] {
         &self.lines
@@ -300,14 +325,21 @@ impl<S: Store> Session<S> {
         let mut batch = HashSet::with_capacity(all.len());
         for allowed in &all {
             let act = allowed.call().act;
+            if act.kind == Kind::Outward && self.doubtful_tail.is_some() {
+                return Err(Refused::Store(StoreError::Unsure(
+                    "unsettled journal tail".into(),
+                )));
+            }
             let key = (allowed.run(), act.id, act.rev);
             if !batch.insert(key) {
                 return Err(Refused::Duplicate);
             }
-            if let Some(previous) = self.begun.get(&key)
-                && (act.kind != Kind::Read
-                    || *previous != Some(fingerprint(allowed.run(), allowed.call()))
-                    || self.checked.completed(allowed.run(), act.id))
+            // A damaged tail can lose the start but keep the later result.
+            if self.checked.completed(allowed.run(), act.id)
+                || self.begun.get(&key).is_some_and(|previous| {
+                    act.kind != Kind::Read
+                        || *previous != Some(fingerprint(allowed.run(), allowed.call()))
+                })
             {
                 return Err(Refused::Duplicate);
             }

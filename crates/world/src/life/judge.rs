@@ -19,6 +19,7 @@ fn home(life: &mut Life, person: &Character, from: Ms) {
             from,
             busy_until: from,
             talk_until: from,
+            plan: None,
         },
     );
 }
@@ -33,10 +34,12 @@ fn together(life: &mut Life, encounter: &Encounter, at: Ms, until: Ms) {
             from: at,
             busy_until: until,
             talk_until: until,
+            plan: None,
         });
         if stay.place != encounter.place {
             stay.place.clone_from(&encounter.place);
             stay.what = None;
+            stay.plan = None;
             stay.from = at;
         }
         stay.busy_until = stay.busy_until.max(until);
@@ -72,6 +75,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             from: tick.at,
                             busy_until: v.attempt.until,
                             talk_until: tick.at,
+                            plan: v.attempt.plan.clone(),
                         },
                     );
                 }

@@ -134,7 +134,13 @@ pub fn act(input: &Value) -> Value {
     let mut answer =
         json!({"tries": [walk(start, "15:00"), walk("17:00", "18:00")], "plans": plans});
     if step.ends_with("/wake") {
-        answer["comments"] = json!([]);
+        let posts = input["posts"].as_array().unwrap();
+        let comments: Vec<_> = posts
+            .iter()
+            .filter(|post| post["author"] == "visitor")
+            .map(|post| json!({"post": post["seq"], "text": format!("{agent} was there.")}))
+            .collect();
+        answer["comments"] = json!(comments);
     }
     answer
 }
@@ -602,5 +608,69 @@ async fn a_letter_changes_the_day_and_leaves_with_its_source() {
     assert!(sent.len() > asked);
     for wire in &sent[asked..] {
         assert!(!String::from_utf8_lossy(&wire.bytes).contains("the ferry is late"));
+    }
+}
+
+#[tokio::test]
+async fn the_person_posts_and_everyone_answers_once_until_it_is_taken_back() {
+    let home = tempfile::tempdir().unwrap();
+    let model = Arc::new(Players::default());
+    let post = Outside::Words {
+        source: SourceRef {
+            id: "post".into(),
+            revision: 1,
+        },
+        author: "visitor".into(),
+        to: vec![],
+        text: "The lighthouse is lit again.".into(),
+        at: START + 10 * HOUR,
+    };
+    let town = Town::open(home.path(), model.clone(), vec![post]).await;
+    town.live(START, START + 9 * HOUR).await;
+    town.settle(START + 10 * HOUR).await;
+    let posted = |life: &Life| {
+        life.posts
+            .values()
+            .find(|p| p.author == "visitor")
+            .map(|p| (p.text.clone(), p.comments.clone()))
+    };
+    let (text, comments) = posted(&town.life().await).unwrap();
+    assert_eq!(text, "The lighthouse is lit again.");
+    assert!(comments.is_empty(), "nobody has woken to read it yet");
+
+    town.live(START + 10 * HOUR, START + 3 * DAY).await;
+    let (_, comments) = posted(&town.life().await).unwrap();
+    let mut readers: Vec<_> = comments.iter().map(|(who, ..)| who.as_str()).collect();
+    readers.sort_unstable();
+    let mut everyone = VILLAGERS;
+    everyone.sort_unstable();
+    assert_eq!(readers, everyone);
+    for (who, at, said) in &comments {
+        assert_eq!(said, &format!("{who} was there."));
+        assert!((START + DAY..START + 2 * DAY).contains(at));
+    }
+    let shown = model.sent.lock().unwrap().iter().map(input).fold(
+        BTreeMap::<String, usize>::new(),
+        |mut shown, input| {
+            let posts = input["posts"].as_array().into_iter().flatten();
+            for _ in posts.filter(|p| p["author"] == "visitor") {
+                *shown.entry(input["agent"].to_string()).or_default() += 1;
+            }
+            shown
+        },
+    );
+    assert_eq!(shown.len(), VILLAGERS.len());
+    assert!(shown.values().all(|n| *n == 1), "shown again: {shown:?}");
+    sound(&town.records().await, &town.life().await);
+
+    town.seat().withdraw("post").unwrap();
+    assert_eq!(posted(&town.life().await), None);
+    let asked = model.sent.lock().unwrap().len();
+    town.live(START + 3 * DAY, START + 4 * DAY).await;
+    sound(&town.records().await, &town.life().await);
+    let sent = model.sent.lock().unwrap();
+    assert!(sent.len() > asked);
+    for wire in &sent[asked..] {
+        assert!(!String::from_utf8_lossy(&wire.bytes).contains("The lighthouse is lit again."));
     }
 }

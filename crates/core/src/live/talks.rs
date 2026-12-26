@@ -82,6 +82,37 @@ async fn open(db: &Sessions, key: SessionKey, run: u64) -> (Session<Locked>, Jou
 }
 
 #[tokio::test]
+async fn notes_from_a_legacy_child_journal_were_not_told_to_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let parent = index::key("garden");
+    let (_, talks) = open(&db, parent.clone(), 1).await;
+    let key = index::key("task");
+    let Entry::Opened(mut settings) = opening(&key) else {
+        unreachable!()
+    };
+    settings.parent = Some(ChildFirst {
+        parent,
+        call_id: "review".into(),
+        grant: settings.grant.clone(),
+    });
+    let file = db.create(&key).unwrap();
+    let mut child = Session::open(key, RunId(1), &hands::gate(), file)
+        .await
+        .unwrap();
+    child
+        .record_batch(vec![
+            Entry::Opened(settings),
+            words(1),
+            Entry::Note("cradle.heard".into(), note("record:1")),
+            end("done"),
+        ])
+        .await
+        .unwrap();
+    assert!(talks.told().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn original_exchanges_and_notes_survive_forks_and_damaged_neighbors() {
     let dir = tempfile::tempdir().unwrap();
     let db = Sessions::at(dir.path());

@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 #![cfg(target_os = "linux")]
 
+#[path = "support/process.rs"]
+mod process;
 mod support;
 
+use process::parent;
 use psyche_types::Format;
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use support::Gateway;
 
@@ -65,17 +68,15 @@ impl Drop for App {
     }
 }
 
-fn parent(pid: u32) -> Option<u32> {
-    let stat = match fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => stat,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => panic!("cannot inspect {pid}: {e}"),
-    };
-    let mut fields = stat.rsplit_once(") ").unwrap().1.split_whitespace();
-    match fields.next().unwrap() {
-        "Z" | "X" => None,
-        _ => Some(fields.next().unwrap().parse().unwrap()),
-    }
+#[test]
+fn child_reaped_between_stat_open_and_read_has_no_parent() {
+    let mut child = App(Command::new("cat").stdin(Stdio::piped()).spawn().unwrap());
+    let pid = child.0.id();
+    let stat = fs::File::open(format!("/proc/{pid}/stat")).unwrap();
+    child.0.kill().unwrap();
+    child.0.wait().unwrap();
+    let result = std::io::read_to_string(stat);
+    assert_eq!(process::parent_from_stat(pid, result), None);
 }
 
 fn crash(mut app: App, work: &Path) -> (u32, String) {

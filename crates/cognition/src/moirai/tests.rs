@@ -232,6 +232,90 @@ fn read_one(worker: &Moirai, step: &Step, run: &Private, answer: &Json) -> Propo
 }
 
 #[test]
+fn journal_sources_stand_before_registration_but_missing_records_do_not() {
+    let db = Scratch::new();
+    let outside = line_ref("external", 1);
+    let record = line_ref("record:9", 1);
+    assert_eq!(
+        block(db.seat.fallen(&[outside, record.clone()])).unwrap(),
+        [record]
+    );
+}
+
+fn external_step(key: &str, id: &str, revision: u64) -> Step {
+    Step {
+        engine: "moirai".into(),
+        owner: Owner::new("app", "person", "agent").unwrap(),
+        key: StepKey(key.into()),
+        basis: vec![line_ref(id, revision)],
+        seen: None,
+    }
+}
+
+#[test]
+fn claiming_a_higher_external_revision_fences_earlier_work() {
+    let mut db = Scratch::new();
+    block(db.seat.start("moirai")).unwrap();
+    let earlier = external_step("earlier", "stretch", 2);
+    let lease = hold(&db.seat, &earlier);
+    db.reopen();
+    assert_eq!(
+        claim(&db.seat, &external_step("stale", "stretch", 1)),
+        Claimed::No(Refusal::Changed)
+    );
+    let _new = hold(&db.seat, &external_step("next", "stretch", 3));
+    let p = Proposal {
+        kind: "memory".into(),
+        at: END,
+        body: Json("{}".into()),
+        made_from: vec![],
+    };
+    assert_eq!(
+        block(db.seat.commit(lease, p)).unwrap(),
+        Committed::Refused(Refusal::Changed)
+    );
+}
+
+#[test]
+fn commit_registers_unseen_lines_and_raises_their_revision() {
+    let mut db = Scratch::new();
+    block(db.seat.start("moirai")).unwrap();
+    for revision in [2, 3] {
+        let step = external_step(&format!("write-{revision}"), "stretch", 1);
+        let p = Proposal {
+            kind: "memory".into(),
+            at: END,
+            body: Json("{}".into()),
+            made_from: vec![line_ref("line", revision)],
+        };
+        write(&db.seat, hold(&db.seat, &step), p);
+        db.reopen();
+        assert_eq!(
+            claim(&db.seat, &external_step("stale", "line", revision - 1)),
+            Claimed::No(Refusal::Changed)
+        );
+    }
+}
+
+#[test]
+fn withdrawal_before_first_claim_is_permanent() {
+    let mut db = Scratch::new();
+    block(db.seat.start("moirai")).unwrap();
+    db.withdraw("missing");
+    db.reopen();
+    for rev in [1, 8] {
+        assert_eq!(
+            claim(&db.seat, &external_step("claim", "missing", rev)),
+            Claimed::No(Refusal::Withdrawn)
+        );
+    }
+    assert_eq!(
+        claim(&db.seat, &external_step("record", "record:99", 1)),
+        Claimed::No(Refusal::Withdrawn)
+    );
+}
+
+#[test]
 fn a_host_can_supply_closed_messages_without_a_conversation_store() {
     struct Host(Owner, SourceRef);
     impl Past for Host {
@@ -263,9 +347,7 @@ fn a_host_can_supply_closed_messages_without_a_conversation_store() {
     let db = Scratch::new();
     let owner = Owner::new("other-product", "person", "agent").unwrap();
     let source = second_source();
-    db.put(&source);
     let cited = [line_ref("a", source.revision)];
-    db.put(&cited[0]);
     block(db.seat.start("moirai")).unwrap();
     let worker = Moirai::new(db.seat.clone(), "model".into(), "low".into())
         .with_past(Arc::new(Host(owner.clone(), source.clone())));

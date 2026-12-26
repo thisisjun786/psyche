@@ -60,7 +60,10 @@ fn record<'a>(d: &'a State, number: &str) -> Option<&'a Row> {
 
 fn standing(d: &State, id: &str) -> bool {
     // A newer revision still stands. Flattened dependencies include intermediate records.
-    let live = |id: &str| d.1.get(id).copied().flatten().is_some();
+    let live = |id: &str| match d.1.get(id) {
+        Some(revision) => revision.is_some(),
+        None => !id.starts_with("record:"),
+    };
     live(id)
         && id.strip_prefix("record:").is_none_or(|n| {
             record(d, n).is_some_and(|row| row.5.iter().all(|(source, _)| live(source)))
@@ -80,9 +83,15 @@ fn check(d: &State, refs: &Sources) -> Result<(), Refusal> {
 
 // A prior record can itself be cited as record:<seq>, revision 1. Flatten its
 // dependencies on write so withdrawal reaches descendants at any depth.
-fn dependencies(d: &State, k: &Key, mut refs: Sources) -> Result<Sources, Refusal> {
+fn dependencies(d: &mut State, k: &Key, mut refs: Sources) -> Result<Sources, Refusal> {
     for i in 0..refs.len() {
         let Some(id) = refs[i].0.strip_prefix("record:") else {
+            // Only direct observations can advance an external revision.
+            // A tombstone is permanent, even before the first observation.
+            let (id, revision) = &refs[i];
+            if let Some(known) = d.1.entry(id.clone()).or_insert(Some(*revision)) {
+                *known = (*known).max(*revision);
+            }
             continue;
         };
         let parent = record(d, id).ok_or(Refusal::Withdrawn)?;
@@ -299,6 +308,11 @@ impl Commit for Seat {
                     Ok(deps) => deps,
                     Err(r) => return Committed::Refused(r),
                 };
+                // A proposal may also name a source from the claim at a
+                // higher revision. Never commit against the old basis.
+                if let Err(reason) = check(d, &sources(&s.basis)) {
+                    return Committed::Refused(reason);
+                }
                 d.2.remove(&id);
                 d.4.push((k, p.kind, p.at.0, p.body.0, from, deps));
                 let seq = d.4.len() as u64;

@@ -2,6 +2,8 @@
 mod common;
 #[path = "live_tools/cuts.rs"]
 mod cuts;
+#[path = "live_tools/deaths.rs"]
+mod deaths;
 #[path = "live_tools/interruptions.rs"]
 mod interruptions;
 #[path = "live_tools/masking.rs"]

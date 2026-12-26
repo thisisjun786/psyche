@@ -342,6 +342,41 @@ fn a_time_at_which_one_of_them_sleeps_is_no_time() {
 }
 
 #[test]
+fn a_talk_that_puts_off_sleep_can_cost_the_next_morning() {
+    let mut s = setting();
+    // Both go to bed a minute after noon. Not one minute less of sleep will do until 4:30.
+    let bed = AT + MINUTE;
+    for person in &mut s.cast {
+        (person.wakes, person.sleeps) = (270, 721);
+    }
+    s.rules.min_sleep_ms = at(1, 4, 30) - bed;
+    for (turns, dated) in [(2, true), (4, false)] {
+        s.rules.turns = turns;
+        let mut l = start(&s);
+        let day = DayState {
+            day: 0,
+            awake: true,
+            until: bed,
+            tries: vec![],
+        };
+        l.days.insert("kite".into(), day.clone());
+        l.days.insert("reed".into(), day);
+        speak(&s, &mut l, offer(at(1, 10, 0), "pier"));
+        speak(&s, &mut l, answer(1, true));
+        for _ in 2..turns {
+            speak(&s, &mut l, say("One more thing."));
+        }
+        let c = finish(&s, &l);
+        assert_eq!(
+            c.agreed[0].next.is_some(),
+            dated,
+            "ends {}",
+            s.stamp(c.until)
+        );
+    }
+}
+
+#[test]
 fn about_one_plan_the_last_word_counts() {
     let mut s = setting();
     s.rules.turns = 4;

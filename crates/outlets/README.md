@@ -59,7 +59,7 @@ On resume, use the recorded instructions and notes.
 Pass a factory for a fresh `seat_test::Bench` to `seat_test::broken`.
 `reopen` must preserve the same data across a simulated restart. Override
 `block` if the seat requires an async runtime. A passing seat returns an
-empty list. [The seat test](tests/seat.rs) pairs each of the 30 checks
+empty list. [The seat test](tests/seat.rs) pairs each of the 31 checks
 with a distinct fault in the [in-memory seat](tests/common/mod.rs).
 One fault can trigger more than one diagnostic.
 

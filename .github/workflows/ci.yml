@@ -178,7 +178,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - name: Check PostgreSQL migrations and seat contracts
-        run: cargo test --locked -p psyche-seat-pg --test migrations --test conformance --test inputs --test settings --test transactions -- --ignored --test-threads=1
+        run: cargo test --locked -p psyche-seat-pg --test migrations --test erase --test conformance --test inputs --test settings --test transactions -- --ignored --test-threads=1
       - name: Kill and recover PostgreSQL clients
         run: cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --features postgres --test postgres -- --nocapture --test-threads=1
       - name: Check sparse pages, withdrawal plans and competing writers

@@ -24,10 +24,22 @@ impl Data {
                 && standing(self, &record, off).is_none()
                 && !self.falls.iter().any(|(_, s)| s.id == record)
             {
-                fallen.push(SourceRef {
+                let source = SourceRef {
                     id: record,
                     revision: 1,
-                });
+                };
+                if off == "double-fall" {
+                    for _ in r
+                        .proposal
+                        .made_from
+                        .iter()
+                        .filter(|parent| standing(self, &parent.id, off).is_none())
+                        .skip(1)
+                    {
+                        fallen.push(source.clone());
+                    }
+                }
+                fallen.push(source);
             }
         }
         for source in fallen {

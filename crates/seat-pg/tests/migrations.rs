@@ -71,7 +71,7 @@ async fn concurrent_first_open_and_future_version() {
         )
         .await
         .unwrap();
-    assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2]);
+    assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2, 3]);
     db.execute("INSERT INTO psyche_seat.migrations VALUES (999)", &[])
         .await
         .unwrap();

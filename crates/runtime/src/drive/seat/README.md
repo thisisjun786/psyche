@@ -4,7 +4,15 @@ For tests and engine proofs only. This is no database. Each operation blocks
 its thread and reads a complete JSON snapshot. Use a trusted local directory
 with file locks and atomic rename. Reserve the `.lock` and `.pending` siblings
 for this seat. On Unix the writer also syncs the directory after the rename.
-Withdrawal hides records from reads but leaves their bytes on disk.
+Withdrawal clears the bodies of fallen records in the same snapshot that
+hides them. Opening removes abandoned stages and republishes legacy
+snapshots containing fallen text. The first new publication stores the
+unchanged fence as `fence_v2`. Older writers fail with a missing `fence`
+field even if their handle was open before that publication.
+
+This is logical erasure. Filesystems may keep old blocks, snapshots and
+backups. Conversation journals and forks retain their text. Standing
+records, keys, source IDs and kinds are unchanged.
 
 Open a file in an existing directory and call `start` on the engine. Outside
 sources stand on first sight. Successful claims and commits register their

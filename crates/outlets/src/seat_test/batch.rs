@@ -53,6 +53,73 @@ pub(super) fn withdraw(b: &mut impl Bench) -> Option<bool> {
     )
 }
 
+pub(super) fn diamond(b: &mut impl Bench) -> Option<bool> {
+    let record = |n| src(&format!("record:{n}"), 1);
+    let parent = says("parent", &[src("t", 7)]);
+    let sibling = says("sibling", &[record(1), src("u", 3)]);
+    let branches = vec![
+        says("left", &[src("s", 1), record(1)]),
+        sibling.clone(),
+        says("right", &[src("s", 1)]),
+    ];
+    let join = says("join", &[record(2), record(4), record(1)]);
+    let c = yours(b, step("parent", &[]), 0)?;
+    if commit(b, c, parent.clone()) != Committed::Written(vec![1]) {
+        return None;
+    }
+    let c = yours(b, step("branches", &[]), 1)?;
+    let branches_again = replay(&c);
+    if b.block(b.seat().commit(c, branches.clone())).ok()? != Committed::Written(vec![2, 3, 4]) {
+        return None;
+    }
+    let c = yours(b, step("join", &[]), 2)?;
+    let join_again = replay(&c);
+    let keys = [
+        (1, StepKey("parent".into())),
+        (4, StepKey("branches".into())),
+        (5, StepKey("join".into())),
+    ];
+    if commit(b, c, join.clone()) != Committed::Written(vec![5])
+        || all(b, &who("p")).len() != 5
+        || done(b) != keys
+    {
+        return None;
+    }
+
+    b.withdraw("s");
+    let page = b.block(b.seat().fallen_since(0, 99)).ok()?;
+    // The two branches need not fall in any particular order.
+    let mut fallen: Vec<_> = page.iter().map(|(_, source)| source.clone()).collect();
+    fallen.sort();
+    if !page.iter().map(|(n, _)| *n).eq(1..=4)
+        || fallen != [record(2), record(4), record(5), src("s", 1)]
+    {
+        return None;
+    }
+    b.reopen();
+    b.withdraw("s");
+    let rows = all(b, &who("p"));
+    let [first, third] = rows.as_slice() else {
+        return None;
+    };
+    let standing = [src("t", 7), src("u", 3), record(1), record(3)];
+    Some(
+        first.seq == 1
+            && first.proposal == parent
+            && third.seq == 3
+            && third.proposal == sibling
+            && b.block(b.seat().fallen(&standing)).ok()?.is_empty()
+            && b.block(b.seat().fallen(&fallen)).ok()? == fallen
+            && b.block(b.seat().fallen_since(0, 99)).ok()? == page
+            && b.block(b.seat().fallen_since(2, 99)).ok()? == page[2..]
+            && b.block(b.seat().commit(branches_again, branches)).ok()?
+                == Committed::Already(vec![2, 3, 4])
+            && commit(b, join_again, join) == Committed::Already(vec![5])
+            && done(b) == keys
+            && b.block(b.seat().done("e", &who("p"), 4, 1)).ok()? == keys[2..],
+    )
+}
+
 pub(super) fn refuse(b: &mut impl Bench) -> Option<bool> {
     let c = yours(b, step("pair", &[]), 0)?;
     b.withdraw("t");

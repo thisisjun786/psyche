@@ -7,7 +7,7 @@ Psyche has seven engines. `crates/` holds only code that compiles on its own or 
 | Folder | Role | What is here today |
 | --- | --- | --- |
 | [`agent-runtime/`](../../agent-runtime/) | Runtime (Icarus) | Sessions, model calls and tools. The runtime builds here. Its [checks run by hand](not-running-yet.md). |
-| [`behavior-engine/`](../../behavior-engine/) | Behavior engine (Pieria) | Shared instructions in `behavior-engine/prompts/base/`. A product supplies its own agents and worker roles. |
+| [`crates/behavior/`](../../crates/behavior/) | Behavior engine (Pieria) | A product supplies its own agents and worker roles. [LINA's base texts](../../crates/behavior/base/) retain their original order. |
 | [`crates/cognition/`](../../crates/cognition/) | Cognition engine (Moirai) | Ontology, trust ranking and recall. Database-backed interpretation lives in `crates/cognition/src/memory/` outside the crate module list. |
 | [`crates/world/`](../../crates/world/) | World engine (Cradle) | `crates/world/src/world` holds the simulation. `core/src/world` keeps identity access when simulation is off. |
 | [`crates/storage/`](../../crates/storage/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../crates/storage/postgres/server/README.md) under `crates/storage/postgres/`, the store and large files under `crates/storage/src/`. The backup and restore code in `crates/storage/src/cli/` still depends on core. |
@@ -52,6 +52,6 @@ A shared event belongs to the world engine (Cradle). The cognition engine interp
 ## Compatibility and history
 
 The [folder rename](https://github.com/thisisjun786/psyche/issues/19) changed
-the names agents, storage and toolbox to `behavior-engine/`, `crates/storage/`
+the names agents, storage and toolbox to `crates/behavior/`, `crates/storage/`
 and `crates/method/`. Earlier decisions and migrations retain historical names.
 See the [runtime guide](../../agent-runtime/AGENTS.md) for compatibility rules.

@@ -370,10 +370,12 @@ impl<S: Store> Session<S> {
                     How::Unknown => "\n[tool outcome unknown]",
                     How::Done | How::Blocked | How::Failed => "",
                 };
-                if !status.is_empty() {
-                    mask_tail(text, &self.hidden);
+                if status.is_empty() {
+                    mask(text);
+                } else {
+                    let masked = psyche_masking::interrupted(&self.hidden, text);
+                    *text = psyche_masking::file_content(&masked, false);
                 }
-                mask(text);
                 text.push_str(status);
                 view.start = text.ceil_char_boundary(view.start);
                 view.end = text.floor_char_boundary(view.end);
@@ -451,22 +453,5 @@ impl<S: Store> Session<S> {
             lines.push(Json(json!({"item":data}).to_string()));
         }
         Ok(())
-    }
-}
-
-fn mask_tail(text: &mut String, hidden: &[String]) {
-    let limit = hidden.iter().map(String::len).max().unwrap_or(0);
-    let start = text.ceil_char_boundary(text.len().saturating_sub(limit));
-    for (offset, _) in text[start..].char_indices() {
-        let index = start + offset;
-        let suffix = &text[index..];
-        if suffix.chars().nth(3).is_none() {
-            break;
-        }
-        if hidden.iter().any(|value| value.starts_with(suffix)) {
-            text.truncate(index);
-            text.push_str(psyche_masking::SECRET);
-            break;
-        }
     }
 }

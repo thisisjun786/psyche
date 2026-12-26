@@ -664,6 +664,110 @@ fn protected_result_view_survives_restart_on_both_wires() {
 }
 
 #[test]
+fn overlapping_output_is_masked_on_disk_and_both_wires() {
+    let cases: &[(&str, &[&str])] = &[
+        ("abcdefghijKLMN", &["abcdefghij", "hijKLMNOP"]),
+        ("abcdefghij", &["abcdefghij", "fghijXYZ"]),
+        ("abcdefghij", &["abcdefgh", "efghij", "ghijXYZ"]),
+        ("abcdefghijklmnop", &["abcdefgh", "efghijkl", "ijklmnopqr"]),
+        ("가나다라마바🔑ζηθ", &["가나다라마바🔑", "바🔑ζηθ끝"]),
+        ("abcdefghij", &["abcd", "abcdefghij"]),
+        ("abcdefghij", &["abcdef", "ghijklmn"]),
+    ];
+    let mut failures = vec![];
+    for (index, (text, hidden)) in cases.iter().enumerate() {
+        let mut values: Vec<_> = hidden.iter().map(|s| s.to_string()).collect();
+        for _ in 0..2 {
+            for format in [Format::Messages, Format::Responses] {
+                for how in [How::Cut, How::Unknown] {
+                    if !masked_run(text, &values, format, how) {
+                        failures.push((index, format, how));
+                    }
+                }
+            }
+            values.reverse();
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn seeded_overlaps_leave_no_four_character_fragment() {
+    let mut seed = 0x05ee_d166_u64;
+    let mut draw = |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 32) as usize % n
+    };
+    // Build a connected chain of covered positions, then interrupt the last value.
+    for i in 0..64 {
+        let text: String = (0..32).map(|_| char::from(b'A' + draw(26) as u8)).collect();
+        let end = 20 + draw(9);
+        let mut covered = 6 + draw(6);
+        let mut values = vec![text[..covered].to_owned()];
+        while end - covered > 8 {
+            let start = draw(covered + 1);
+            covered += 1 + draw(5);
+            values.push(text[start..covered].to_owned());
+        }
+        let start = draw(covered.min(end - 4) + 1);
+        values.push(text[start..].to_owned());
+        for format in [Format::Messages, Format::Responses] {
+            assert!(
+                masked_run(&text[..end], &values, format, How::Cut),
+                "case {i} {format:?}"
+            );
+        }
+    }
+}
+
+fn masked_run(text: &str, hidden: &[String], format: Format, how: How) -> bool {
+    let file = Journal::new(&format!("overlap-{:?}", std::thread::current().id()));
+    let mut session = start(&file, format).with_hidden(hidden.to_vec());
+    block(session.record_batch(vec![
+        Entry::Answer {
+            request: 1,
+            attempt: 1,
+            answer: Answer {
+                blocks: vec![Block::Call {
+                    id: "call".into(),
+                    item_id: None,
+                    tool: "read".into(),
+                    args: Json("{}".into()),
+                }],
+                end: Some(Stop::Calls),
+                native_stop: None,
+            },
+        },
+        Entry::ToolResult {
+            id: "call".into(),
+            text: format!("safe |{text}"),
+            how,
+            view: 0..usize::MAX,
+        },
+    ]))
+    .unwrap();
+    drop(session);
+    let session = file.open();
+    let items = session.items().unwrap();
+    let (_, request, _) = replay(session.key(), &items).unwrap();
+    let wire = String::from_utf8(render(format, &request).bytes).unwrap();
+    let disk = fs::read_to_string(&file.0).unwrap();
+    let expected = "safe |«redacted-secret»";
+    let chars: Vec<_> = text.chars().collect();
+    // Check the output field itself. A checksum can coincidentally contain "abcd".
+    [disk, wire].iter().all(|s| {
+        let Some((_, tail)) = s.split_once("safe |") else {
+            return false;
+        };
+        let shown = tail.split('\\').next().unwrap();
+        chars
+            .windows(4)
+            .all(|w| !shown.contains(&w.iter().collect::<String>()))
+            && shown == "«redacted-secret»"
+    }) && matches!(&items[4].event,Entry::ToolResult{text,..} if text.split_once('\n').unwrap().0==expected)
+}
+
+#[test]
 fn interrupted_output_is_safe_at_every_character_boundary() {
     let hidden = "ab日πfixture";
     for format in [Format::Responses, Format::Messages] {

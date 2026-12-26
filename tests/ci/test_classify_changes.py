@@ -56,7 +56,7 @@ CASES = {
     ], _only()),
     "embedded kits readme → library + core + contract": (["crates/method/kits/README.md"], _lanes("library")),
     "engine wire doc → core + contract": (["docs/core/engine.md"], _lanes()),
-    "embedded base prompt → core + contract": (["behavior-engine/prompts/base/how-lina-works.md"], _lanes()),
+    "embedded base prompt → core + contract": (["crates/behavior/base/how-lina-works.md"], _lanes()),
     "embedded core doc → core + contract": (["core/src/goals/session.md"], _lanes()),
     "rust core → core + contract": (["core/src/lib.rs"], _lanes()),
     "core tests → check engine coverage": (["core/src/lib.rs", "core/tests/engine_wire.rs"], _lanes("ci_scripts")),

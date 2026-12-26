@@ -139,11 +139,11 @@ impl Day<'_> {
             .filter_map(|v| self.change(v, &mut changed))
             .collect();
         let mut tries = vec![];
-        // Words can arrive at the very instant a promised step is due, before its tick.
+        // Waking and new words come before the tick of a step due at the same instant.
         for mut a in self.today() {
             if let Some(id) = &a.plan
                 && !changed.contains(id)
-                && (a.at > self.at || (a.at == self.at && matches!(self.due, Due::Rethink { .. })))
+                && a.at >= self.at
             {
                 a.until = a.until.min(self.until());
                 insert(&mut tries, a);

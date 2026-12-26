@@ -18,7 +18,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             .extend(tick.encounters.iter().cloned().map(|e| (tick.at, e))),
         Body::Open(o)
             if before.meeting.is_none()
-                && o.encounter.why != Meaning::Everyday
+                && (!o.held || o.encounter.why != Meaning::Everyday)
                 && pending(before, o.at, &o.encounter, &o.meeting) =>
         {
             life.waiting.remove(0);

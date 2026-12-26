@@ -204,10 +204,12 @@ impl Living {
         let mut made_from = vec![];
         let ready = match &due {
             Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, &life, *at))),
-            Due::Open { at, encounter } => {
+            Due::Open { at, encounter } | Due::Chat { at, encounter } => {
                 let talking = self.news.as_ref().map(|n| n.talking()).unwrap_or_default();
                 let open = meet::open(&self.setting, &life, *at, encounter, &talking);
-                Some(Body::Open(open))
+                // A light exchange that can happen is one question, with nothing to open.
+                let light = matches!(due, Due::Chat { .. }) && open.held;
+                (!light).then_some(Body::Open(open))
             }
             Due::Outside(Outside::Words {
                 source,

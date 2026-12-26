@@ -70,7 +70,7 @@ impl Day<'_> {
                 Some(d) => (!d.awake).then_some(d.until),
                 None => {
                     let person = self.setting.person(a)?;
-                    Some(self.setting.upcoming(self.at, person.wakes))
+                    Some(crate::life::clock::first_wake(self.setting, person))
                 }
             })
             .fold(self.at, Ms::max)

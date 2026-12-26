@@ -3,7 +3,6 @@ use super::wrap;
 use psyche_outlets::commit::Commit;
 use psyche_permission::{Answer as Approval, Decision};
 use psyche_record::{Refused, Session, Sessions, tools::Effect};
-use psyche_runtime::drive::seat::FileSeat;
 use psyche_types::*;
 use std::{
     env,
@@ -108,7 +107,7 @@ async fn recover_committed_memory() {
     };
     let key = crate::index::key("restart");
     let sessions = Sessions::at(dir);
-    let seat = Arc::new(FileSeat::open(dir.join("seat")).unwrap());
+    let seat = Arc::new(crate::seat::alternate::open(dir.join("seat")));
     let store = if child.is_some() {
         seat.start("moirai").await.unwrap();
         sessions.create(&key).unwrap()

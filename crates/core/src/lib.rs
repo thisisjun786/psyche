@@ -23,5 +23,6 @@ mod memory_tools;
 mod pieria;
 pub mod program;
 pub mod protocol;
+mod seat;
 pub mod session;
 mod signals;

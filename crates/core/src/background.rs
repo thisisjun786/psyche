@@ -2,9 +2,13 @@
 //! Wake independent workers at startup and after each durable run end.
 use crate::live::Wall;
 use psyche_model::Clock;
-use psyche_outlets::{commit::Commit, run::Worker};
+#[cfg(test)]
+use psyche_outlets::commit::Commit;
+use psyche_outlets::run::Worker;
+#[cfg(test)]
+use psyche_runtime::drive::seat::FileSeat;
 use psyche_runtime::{
-    drive::{Driver, Outcome, Runner, seat::FileSeat},
+    drive::{Driver, DriverSeat, Outcome, Runner},
     host::private::PrivateHost,
 };
 use psyche_types::{At, Cancel, Committed, Owner};
@@ -18,6 +22,8 @@ use tokio::{
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod world;
 
 // The driver's cancellation flag alone cannot wake a sleeping job.
 #[derive(Clone, Default)]
@@ -61,7 +67,7 @@ impl Background {
         &mut self,
         rt: &Runtime,
         host: Arc<PrivateHost>,
-        seat: Arc<FileSeat>,
+        seat: Arc<dyn DriverSeat>,
         owner: Owner,
         worker: impl Worker + 'static,
     ) {
@@ -72,7 +78,7 @@ impl Background {
         &mut self,
         rt: &tokio::runtime::Handle,
         host: Arc<PrivateHost>,
-        seat: Arc<FileSeat>,
+        seat: Arc<dyn DriverSeat>,
         owner: Owner,
         worker: impl Worker + 'static,
         clock: impl Clock + 'static,

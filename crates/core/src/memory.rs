@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Person-directed memory. A correction records the original location so that
 //! checking its outcome never depends on the old fact remaining visible.
+use crate::seat::MemorySeat;
 use psyche_cognition::moirai::{FactPlace, Remember};
-use psyche_outlets::past::Line;
+use psyche_outlets::{commit::Commit, past::Line};
 use psyche_record::tools::Effect;
-use psyche_runtime::drive::seat::FileSeat;
 use psyche_types::{At, Call, Json, Owner, Tool};
 use serde::Deserialize;
 use serde_json::json;
@@ -78,15 +78,15 @@ fn parse(call: &Call) -> Result<(String, Option<FactPlace>), &'static str> {
 }
 
 pub(crate) async fn save(
-    seat: &Arc<FileSeat>,
+    seat: Arc<dyn MemorySeat>,
     owner: &Owner,
     call: &Call,
     line: &Line,
 ) -> Result<(), String> {
     let (quote, old) = parse(call)?;
-    seat.put(&line.source)
+    seat.register_source(&line.source)
         .map_err(|_| "memory source unavailable")?;
-    let memory = Remember::new(seat.clone());
+    let memory = Remember::new(seat);
     let now = At(std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "clock unavailable")?
@@ -100,7 +100,7 @@ pub(crate) async fn save(
 }
 
 pub(crate) async fn effect(
-    seat: &Arc<FileSeat>,
+    seat: Arc<dyn Commit>,
     owner: &Owner,
     call: &Call,
     line: &Line,
@@ -113,7 +113,7 @@ pub(crate) async fn effect(
         None => Remember::keep_key(line, &quote),
     };
     let Ok(key) = key else { return Effect::Unknown };
-    match Remember::new(seat.clone()).done(owner, &key).await {
+    match Remember::new(seat).done(owner, &key).await {
         Ok(true) => Effect::Happened,
         Ok(false) => Effect::DidNotHappen,
         Err(_) => Effect::Unknown,
@@ -123,10 +123,8 @@ pub(crate) async fn effect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::{
-        commit::Commit,
-        past::{By, What},
-    };
+    use psyche_outlets::past::{By, What};
+    use psyche_runtime::SessionSeat;
     use psyche_types::{Act, Kind, SourceRef};
 
     fn scene(correct: bool) -> (Call, Line) {
@@ -164,6 +162,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stale_replay_cannot_acknowledge_an_older_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let seat = Arc::new(crate::seat::alternate::open(dir.path().join("seat")));
+        seat.start("moirai").await.unwrap();
+        let owner = crate::index::owner();
+        let (call, line) = scene(false);
+        save(seat.clone(), &owner, &call, &line).await.unwrap();
+
+        // A different span advances the same source without reusing the first key.
+        let (mut next, mut revised) = scene(false);
+        revised.source.revision = 2;
+        revised.what = What::Said {
+            by: By::Person,
+            text: "Now Tuesday".into(),
+        };
+        next.args = json!({"quote":"Tuesday"}).to_string();
+        save(seat.clone(), &owner, &next, &revised).await.unwrap();
+
+        assert_eq!(
+            save(seat, &owner, &call, &line).await,
+            Err("memory source unavailable".into())
+        );
+    }
+
+    #[tokio::test]
     async fn recovery_checks_the_original_location_even_after_withdrawal() {
         let dir = std::env::temp_dir().join(format!(
             "psyche-memory-{}-{}",
@@ -174,31 +197,25 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir(&dir).unwrap();
-        let open = || Arc::new(FileSeat::open(dir.join("seat")).unwrap());
+        let open = || Arc::new(crate::seat::open(dir.join("seat")).unwrap());
         let seat = open();
         seat.start("moirai").await.unwrap();
         let owner = crate::index::owner();
         for correct in [false, true] {
             let (call, line) = scene(correct);
             assert_eq!(
-                effect(&seat, &owner, &call, &line).await,
+                effect(seat.clone(), &owner, &call, &line).await,
                 Effect::DidNotHappen
             );
-            save(&seat, &owner, &call, &line).await.unwrap();
-            assert_eq!(
-                effect(&open(), &owner, &call, &line).await,
-                Effect::Happened
-            );
+            save(seat.clone(), &owner, &call, &line).await.unwrap();
+            assert_eq!(effect(open(), &owner, &call, &line).await, Effect::Happened);
         }
         assert_eq!(seat.read("moirai", &owner, 0, 10).await.unwrap().len(), 2);
-        seat.withdraw("one").unwrap();
+        seat.withdraw_source("one").await.unwrap();
         let (call, line) = scene(true);
-        assert_eq!(
-            effect(&open(), &owner, &call, &line).await,
-            Effect::Happened
-        );
+        assert_eq!(effect(open(), &owner, &call, &line).await, Effect::Happened);
         std::fs::write(dir.join("seat"), b"{").unwrap();
-        assert_eq!(effect(&seat, &owner, &call, &line).await, Effect::Unknown);
+        assert_eq!(effect(seat, &owner, &call, &line).await, Effect::Unknown);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

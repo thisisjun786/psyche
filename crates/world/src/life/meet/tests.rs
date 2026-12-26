@@ -126,6 +126,25 @@ fn a_finished_activity_is_no_longer_what_someone_is_doing() {
 }
 
 #[test]
+fn a_talk_ends_on_a_whole_minute() {
+    let mut s = setting();
+    s.rules.turns = 3;
+    let mut l = start(&s);
+    for line in ["One.", "Two.", "Three."] {
+        speak(&s, &mut l, say(line));
+    }
+    assert_eq!(finish(&s, &l).until, AT + 2 * MINUTE);
+    let chat = Due::Chat {
+        at: AT,
+        encounter: encounter(Meaning::Everyday),
+    };
+    let Body::Chat(chat) = give_up(&s, &l, &chat) else {
+        panic!()
+    };
+    assert_eq!(chat.until, AT + MINUTE);
+}
+
+#[test]
 fn running_meeting_excludes_another_until_close() {
     let mut s = setting();
     s.rules.turns = 1;

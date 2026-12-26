@@ -357,6 +357,34 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
 }
 
 #[test]
+fn someone_due_elsewhere_has_left_and_cannot_be_met() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    plan(&mut life, "fern", visit("pier", t, &[]));
+    let first = tick(&s, &life, t);
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(first)))
+        .unwrap();
+    // Fern is free from eleven and needs twenty minutes to the cafe.
+    for (now, leaves_in, met) in [
+        (t + HOUR, 20, false),
+        (t + HOUR, 21, true),
+        (t + HOUR - MINUTE, 20, true),
+    ] {
+        let mut life = life.clone();
+        plan(
+            &mut life,
+            "fern",
+            visit("cafe", now + leaves_in * MINUTE, &[]),
+        );
+        plan(&mut life, "moss", visit("pier", now, &["fern"]));
+        let result = tick(&s, &life, now);
+        assert_eq!(!result.encounters.is_empty(), met);
+        assert_eq!(result.verdicts[0].missed.is_empty(), met);
+    }
+}
+
+#[test]
 fn first_meeting_names_the_visitor_even_when_both_seek() {
     let s = setting();
     let t = at(0, 10, 0);

@@ -202,7 +202,16 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
                 missed: vec![],
             });
         }
-        if day.awake {
+        // Whoever has to be elsewhere by now is on the way, not here to be met.
+        let next = day.tries.iter().filter(|t| t.at >= at).min_by_key(|t| t.at);
+        let gone = running.is_none()
+            && available <= at
+            && next.is_some_and(|t| {
+                t.at > at
+                    && t.place != *place
+                    && t.at.saturating_sub(setting.travel(place, &t.place)) <= at
+            });
+        if day.awake && !gone {
             present.insert(agent, place);
         }
     }

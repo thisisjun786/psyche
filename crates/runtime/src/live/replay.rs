@@ -3,19 +3,21 @@ use psyche_loop::{Event, Limits, Mark, Run, State};
 use psyche_types::{Block, Entry, How, Item, Kind, MessageId, RunId, Stop};
 use std::collections::{HashMap, HashSet};
 
-// Worker outcomes normally have a paired reducer event. A doubtful-tail
-// settlement has no worker reply. Only reconcile marks still unresolved
-// after playing those events, before PowerOn can select another effect.
-fn reconcile(run: &mut Run, unknown: &mut Vec<usize>) {
-    for index in unknown.drain(..) {
-        if let Some((act, mark)) = run.acts.get_mut(index)
-            && act.kind == Kind::Outward
-            && matches!(
-                mark,
-                Mark::Proposed | Mark::Waiting | Mark::Answered | Mark::Ready(_) | Mark::Started(_)
-            )
-        {
-            *mark = Mark::Unknown;
+// Result and Gone need the original marks. Only fill unresolved outcomes
+// from recovery after replaying those events, before PowerOn can retry.
+fn reconcile(run: &mut Run, pending: &mut Vec<(usize, How)>) {
+    for (index, how) in pending.drain(..) {
+        let Some((act, mark)) = run.acts.get_mut(index) else {
+            continue;
+        };
+        match (how, act.kind, *mark) {
+            (How::Cut, Kind::Read, Mark::Started(_)) => *mark = Mark::Cut,
+            (
+                How::Unknown,
+                Kind::Outward,
+                Mark::Proposed | Mark::Waiting | Mark::Answered | Mark::Ready(_) | Mark::Started(_),
+            ) => *mark = Mark::Unknown,
+            _ => {}
         }
     }
 }
@@ -48,7 +50,7 @@ pub(super) fn restore<'a>(
     let mut run = Run::new(bounds);
     let mut placed = vec![];
     let mut calls = HashMap::new();
-    let mut unknown = vec![];
+    let mut pending = vec![];
     for item in items.iter().filter(|i| i.run == run_id) {
         let event = match &item.event {
             Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
@@ -62,18 +64,10 @@ pub(super) fn restore<'a>(
                 continue;
             }
             Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
-                if let Some(index) = calls.remove(id.as_str()) {
-                    if *how == How::Unknown {
-                        unknown.push(index);
-                    } else if *how == How::Cut
-                        && let Some((act, mark)) = run.acts.get_mut(index)
-                        && act.kind == Kind::Read
-                        && matches!(mark, Mark::Started(_))
-                    {
-                        // An unconfirmed read may have been settled on open
-                        // without a worker Result. Never release it again.
-                        *mark = Mark::Cut;
-                    }
+                if let Some(index) = calls.remove(id.as_str())
+                    && matches!(how, How::Unknown | How::Cut)
+                {
+                    pending.push((index, *how));
                 }
                 continue;
             }
@@ -97,7 +91,7 @@ pub(super) fn restore<'a>(
         }
         acknowledge(&mut run, &event, placed.iter().copied());
         if event == Event::PowerOn {
-            reconcile(&mut run, &mut unknown);
+            reconcile(&mut run, &mut pending);
         }
         if parked.contains(&item.seq) && event == Event::PowerOn {
             let deaths = (run.deaths, run.all_deaths);
@@ -112,7 +106,7 @@ pub(super) fn restore<'a>(
             run.on(event);
         }
     }
-    reconcile(&mut run, &mut unknown);
+    reconcile(&mut run, &mut pending);
     (run, calls)
 }
 

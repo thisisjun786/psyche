@@ -412,6 +412,35 @@ async fn words_can_be_read_while_a_person_is_asked() {
     );
 }
 #[tokio::test]
+async fn interrupted_child_masks_only_a_terminal_prefix() {
+    for how in [ChildHow::Cut, ChildHow::Unknown, ChildHow::Done] {
+        let mut s = session()
+            .await
+            .with_hidden(vec!["correct horse battery".into()]);
+        s.record(calls(&["c1"])).await.unwrap();
+        s.record(started("c1")).await.unwrap();
+        let item = s
+            .record(Entry::ChildSettled(ChildSettled {
+                call_id: "c1".into(),
+                how,
+                result: "correct! correct\\nhorse ba".into(),
+            }))
+            .await
+            .unwrap();
+        let Entry::ChildSettled(child) = item.event else {
+            panic!("missing child")
+        };
+        assert_eq!(child.how, how);
+        let expected = if how == ChildHow::Done {
+            "correct! correct\\nhorse ba"
+        } else {
+            "correct! «redacted-secret»"
+        };
+        assert_eq!(child.result, expected);
+    }
+}
+
+#[tokio::test]
 async fn late_output_masks_only_matching_escape_spans() {
     let mut s = session().await.with_hidden(vec![
         "a🦀/Ω".into(),

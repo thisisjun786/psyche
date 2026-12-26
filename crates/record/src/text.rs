@@ -218,7 +218,10 @@ pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) -> Optio
             view.end = text.floor_char_boundary(view.end);
             view.start = view.start.min(view.end);
         }
-        Entry::ChildSettled(c) => c.result = output(&c.result, hidden, None),
+        Entry::ChildSettled(c) => {
+            let cut = matches!(c.how, ChildHow::Cut | ChildHow::Unknown).then_some(c.result.len());
+            c.result = output(&c.result, hidden, cut);
+        }
         Entry::Shortened(s) => {
             mask(&mut s.summary);
             mask(&mut s.reason);

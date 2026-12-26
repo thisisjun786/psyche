@@ -9,7 +9,7 @@ const READS: [(&str, &str); 3] = [
 
 struct Conversation(Format);
 
-struct AfterCut(Format);
+struct AfterCut(Format, &'static str);
 
 impl Model for AfterCut {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
@@ -23,13 +23,12 @@ impl Model for AfterCut {
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         Box::pin(async move {
             let body = std::str::from_utf8(&wire.bytes).unwrap();
-            let next = [
-                ("limited", "read_limited"),
-                ("second", "read"),
-                ("third", "read"),
-            ]
-            .into_iter()
-            .find(|(id, _)| !body.contains(&format!("\"{id}\"")));
+            if self.1 == "read_slow" && body.contains("\"limited\"") {
+                assert_eq!(body.matches("change course").count(), 1);
+            }
+            let next = [("limited", self.1), ("second", "read"), ("third", "read")]
+                .into_iter()
+                .find(|(id, _)| !body.contains(&format!("\"{id}\"")));
             let pieces = if let Some((id, name)) = next {
                 [
                     Piece::Block(Block::Call {
@@ -53,9 +52,9 @@ impl Model for AfterCut {
     }
 }
 
-async fn after_cut(path: &Path, format: Format, how: How) {
-    let (parts, _, counts) = fixture(path, AfterCut(format), false);
-    let mut settings = opening("read_limited");
+async fn after_cut(path: &Path, format: Format, how: How, first: &'static str) {
+    let (parts, _, counts) = fixture(path, AfterCut(format, first), false);
+    let mut settings = opening(first);
     settings.format = format;
     settings.tools.extend(opening("read").tools);
     settings.grant.tools.push("read".into());
@@ -75,6 +74,12 @@ async fn after_cut(path: &Path, format: Format, how: How) {
         .await
         .unwrap_or_else(|error| panic!("{format:?} {path:?}: {error:?}"));
     let mut events = live.events();
+    if how == How::Create && first == "read_slow" {
+        counts.first_started.notified().await;
+        live.say("change course", Delivery::Immediate)
+            .await
+            .unwrap();
+    }
     loop {
         match next_action(&mut events).await {
             EventKind::ToolStarted { .. } | EventKind::ToolEnded { .. } => {}
@@ -110,17 +115,23 @@ async fn after_cut(path: &Path, format: Format, how: How) {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|name| name == "read_limited")
+                .any(|name| name == first)
         );
     }
 }
 
-async fn replay_cut(format: Format) {
+async fn replay_cut(format: Format, first_tool: &'static str) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
-    after_cut(&path, format, How::Create).await;
+    after_cut(&path, format, How::Create, first_tool).await;
     let journal = fs::read_to_string(&path).unwrap();
-    let first = journal.find(r#"\"how\":\"cut\""#).unwrap();
+    let first = journal
+        .find(if first_tool == "read_slow" {
+            "change course"
+        } else {
+            r#"\"how\":\"cut\""#
+        })
+        .unwrap();
     let mut failures = vec![];
     for (end, _) in journal.match_indices('\n').filter(|(end, _)| *end > first) {
         let copy = dir.path().join(format!("prefix-{end}"));
@@ -128,7 +139,7 @@ async fn replay_cut(format: Format) {
         let task = tokio::spawn(async move {
             timeout(
                 Duration::from_secs(5),
-                after_cut(&copy, format, How::Resume),
+                after_cut(&copy, format, How::Resume, first_tool),
             )
             .await
             .unwrap();
@@ -141,17 +152,26 @@ async fn replay_cut(format: Format) {
         failures.is_empty(),
         "{format:?} failed prefixes {failures:?}"
     );
-    after_cut(&path, format, How::Resume).await;
+    after_cut(&path, format, How::Resume, first_tool).await;
 }
 
 #[tokio::test]
 async fn limited_read_replays_after_two_more_calls() {
     let (messages, responses) = tokio::join!(
-        tokio::spawn(replay_cut(Format::Messages)),
-        tokio::spawn(replay_cut(Format::Responses))
+        tokio::spawn(replay_cut(Format::Messages, "read_limited")),
+        tokio::spawn(replay_cut(Format::Responses, "read_limited"))
     );
     messages.unwrap();
     responses.unwrap();
+}
+
+#[tokio::test]
+async fn immediate_read_cut_replays_after_two_more_calls() {
+    for format in [Format::Messages, Format::Responses] {
+        timeout(Duration::from_secs(10), replay_cut(format, "read_slow"))
+            .await
+            .unwrap();
+    }
 }
 
 impl Model for Conversation {

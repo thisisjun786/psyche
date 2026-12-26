@@ -32,6 +32,88 @@ fn reply(format: Format, text: &str) -> String {
     events.iter().map(|e| format!("data: {e}\n\n")).collect()
 }
 
+struct Fixture {
+    root: tempfile::TempDir,
+    gateway: Gateway,
+}
+
+impl Fixture {
+    fn new(replies: usize) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("work")).unwrap();
+        Self {
+            root,
+            gateway: Gateway::new(vec![reply(Format::Responses, "DONE"); replies]),
+        }
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = binary();
+        cmd.current_dir(self.root.path().join("work"))
+            .env("PSYCHE_HOME", self.root.path());
+        cmd
+    }
+
+    fn run(&self, session: &str) {
+        let output = self
+            .command()
+            .env("ICARUS_BASE_URL", self.gateway.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .env("PSYCHE_FORMAT", Format::Responses.name())
+            .args(["run", "--model", "fixture", "--session", session])
+            .args(["--engines", "none", "Hello"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    fn fork(&self, target: &str, code: i32) {
+        let output = self
+            .command()
+            .args(["fork", "source", target])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+    }
+}
+
+#[test]
+fn fork_missing_source_is_a_session_error() {
+    Fixture::new(0).fork("copy", 4);
+}
+
+#[test]
+fn fork_unreadable_directory_is_a_session_error() {
+    let fixture = Fixture::new(0);
+    std::fs::write(fixture.root.path().join("sessions"), "not a directory").unwrap();
+    fixture.fork("copy", 4);
+}
+
+#[tokio::test]
+async fn fork_busy_source_is_a_session_error() {
+    use psyche_outlets::Store;
+    let fixture = Fixture::new(1);
+    fixture.run("source");
+    let db = psyche_record::Sessions::at(fixture.root.path().join("sessions"));
+    let key = psyche_types::SessionKey {
+        owner: psyche_types::Owner::new("psyche", "local", "core").unwrap(),
+        name: "source".into(),
+    };
+    let lock = db.resume(&key).unwrap();
+    lock.open(key).await.unwrap();
+    fixture.fork("copy", 4);
+    drop(lock);
+    fixture.fork("copy", 0);
+}
+
+#[test]
+fn fork_target_over_111_bytes_is_bad_input() {
+    let fixture = Fixture::new(1);
+    fixture.run("source");
+    fixture.fork(&"a".repeat(111), 0);
+    fixture.fork(&"a".repeat(112), 2);
+}
+
 fn reopen(format: Format, defaults: bool, kill: bool) {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");

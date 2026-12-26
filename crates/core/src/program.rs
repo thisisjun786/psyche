@@ -183,8 +183,13 @@ pub fn execute(
             session,
             new_id,
         } => {
+            if new_id.len() > 111 {
+                return Err(Failure::new(Exit::Usage, "session name exceeds 111 bytes"));
+            }
             let dir = folder(sessions)?;
-            let rows = backend.list(&dir)?;
+            let rows = backend
+                .list(&dir)
+                .map_err(|Failure(_, cause)| Failure(Exit::Session, cause))?;
             let from = listing::resolve(&rows, Some(&session))
                 .map_err(|e| Failure::new(Exit::Session, e))?;
             backend.fork(&dir, from, &new_id)?;

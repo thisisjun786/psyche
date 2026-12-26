@@ -50,6 +50,10 @@ def _inverse(tip: str, culprit: str) -> tuple[str, list[dict]]:
 
 
 def publish(api: Api, repo: str, branch: str, tip: str, culprit: str, issue: int) -> int:
+    return create(api, repo, branch, tip, culprit, issue)[0]
+
+
+def create(api: Api, repo: str, branch: str, tip: str, culprit: str, issue: int) -> tuple[int, str]:
     """Require a full local history, but never check out or run the candidate."""
     root = f"repos/{repo}"
 
@@ -75,10 +79,9 @@ def publish(api: Api, repo: str, branch: str, tip: str, culprit: str, issue: int
     })
     check_tip()
     api(f"{root}/git/refs", method="POST", body={"ref": f"refs/heads/{head}", "sha": commit["sha"]})
-    body = (f"Revert #{pull} (`{culprit}`) on `{tip}`. Closes #{issue}.\n\n"
-            "Manual review required. Check later merges for dependencies before marking ready.\n"
-            "GITHUB_TOKEN may leave checks pending. Approve or start the PR checks manually, "
-            "rerun the original failing test, and verify all checks pass before merging.")
+    body = (f"Revert #{pull} (`{culprit}`) on `{tip}`. Tracks #{issue}.\n\n"
+            "The device runs full PR checks on this exact head, including the failing test. "
+            "Manual review is required if the device stops. Check the issue before intervening.")
     pr = api(f"{root}/pulls", method="POST", body={
         "base": branch, "head": head, "title": subject, "body": body, "draft": True,
     })
@@ -89,4 +92,4 @@ def publish(api: Api, repo: str, branch: str, tip: str, culprit: str, issue: int
     except Unproved:
         api(f"{root}/pulls/{pr['number']}", method="PATCH", body={"state": "closed"})
         raise
-    return pr["number"]
+    return pr["number"], commit["sha"]

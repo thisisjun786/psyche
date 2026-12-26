@@ -10,7 +10,7 @@ Everything that makes one agent able. **Psyche is the base for any agent service
 
 | Psyche | A product, such as LINA |
 | --- | --- |
-| The six engines, with a small default world | Who the agents are, their domains and the setting of their World |
+| The seven engines, with a small default world | Who the agents are, their domains and the setting of their World |
 | A session: its record, and picking it up again | What a session is for. In LINA: conversations, goals and workers |
 | The place where permission is asked, and default rules | What is allowed, and by whom |
 | Keeping one person's data apart from another's | Accounts and sign-in |

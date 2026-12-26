@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/psyche/psyche-system.svg" alt="Psyche System and its six engines: Icarus, Pieria, Moirai, Cradle, Mnemosyne and Larnax" width="100%"></p>
+<p align="center"><img src="docs/assets/psyche/psyche-system.svg" alt="Psyche System and its seven engines: Icarus, Pieria, Moirai, Cradle, Mnemosyne, Larnax and RIYA" width="100%"></p>
 
 <p align="center"><b>Everything an agent needs to run. How it works is up to you.</b></p>
 
@@ -16,7 +16,7 @@ Psyche is a base for building products with agents of any kind. It holds what ea
 
 ## How it fits together
 
-<p align="center"><img src="docs/assets/psyche/structure.svg" alt="A dashed box beside the Psyche System is the slot for a core. The Psyche Core is there by default, and you can swap in your own. Inside the system, the agent engines Pieria, Moirai and Cradle run on Icarus. Below them are the foundation engines Mnemosyne and Larnax." width="100%"></p>
+<p align="center"><img src="docs/assets/psyche/structure.svg" alt="A dashed box beside the Psyche System is the slot for a core. The Psyche Core is there by default, and you can swap in your own. Inside the system, the agent engines Pieria, Moirai and Cradle run on Icarus. Below them are the foundation engines Mnemosyne, Larnax and RIYA." width="100%"></p>
 
 **Psyche proposes. Core commits.** The engines think and act. The core decides what they may use, checks what comes back and makes it a record. When an engine stops, identity, permissions and records are still there.
 
@@ -28,6 +28,9 @@ Psyche is a base for building products with agents of any kind. It holds what ea
 | **Cradle** | Moves the world the agents live in |
 | **Mnemosyne** | Keeps and recovers what the core commits |
 | **Larnax** | Finds, assembles and pins the right method for a job |
+| **RIYA** | Carries each call to the model and account the core chose, and brings back the answer and what was used |
+
+RIYA stands for *Routing Intelligence, Yielding Access*. It never picks a model or an account by itself. That is for the core to decide.
 
 The core is a part you will be able to swap. Psyche will come with a small one, the Psyche Core. You will be able to start from it, or build your own from the same parts.
 
@@ -52,7 +55,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 ## What exists today
 
-The folders still have the names they had in LINA. They change [soon after the move](https://github.com/lina-system/lina/issues/3052). [What does not run yet](docs/development/not-running-yet.md) has the details.
+The folders still have the names they had in LINA. They change [soon after the move](https://github.com/thisisjun786/psyche/issues/19). [What does not run yet](docs/development/not-running-yet.md) has the details.
 
 | Part | Today |
 | --- | --- |
@@ -62,6 +65,7 @@ The folders still have the names they had in LINA. They change [soon after the m
 | **Cradle** | `core/src/world` holds the records of the world. The engine is not written yet |
 | **Mnemosyne** | [`storage/`](storage/README.md) holds the database schema, the migrations and the large file store |
 | **Larnax** | [`toolbox/`](toolbox/README.md) holds the reviewed workflows, kits and skills. The code that selects them is not in this folder yet |
+| **RIYA** | Not built yet. Until it is, Psyche connects to Magpie, a gateway that runs outside it, with an address and a key |
 | **Psyche Core** | Not written yet. `core/` holds what it can be built from: memory, World, permission, records, policy, model connections and backup. These parts came from LINA's core. They do not build yet, and some files still mix in what is LINA's |
 | **Terminal** | Not built yet. Psyche will also run by itself in a terminal, with an agent that has a life and feelings of its own. You will be able to turn either off |
 
@@ -70,6 +74,7 @@ The folders still have the names they had in LINA. They change [soon after the m
 - [The engines and their names](docs/decisions/0033-psyche-system.md)
 - [What the core commits](docs/decisions/0034-psyche-proposes-core-commits.md)
 - [Where a product begins](docs/decisions/0035-lina-is-built-on-psyche.md)
+- [How models are connected](docs/decisions/0036-riya-connects-models.md)
 
 *Psyche* is the Greek word for soul. It is also the word for butterfly.
 

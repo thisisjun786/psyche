@@ -4,9 +4,11 @@ use crate::cli::{Exit, Options};
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
 use psyche_model::{Clock, Gateway};
+use psyche_outlets::commit::Commit;
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
+use psyche_runtime::drive::seat::FileSeat;
 use psyche_runtime::{How, Icarus, Parts, host::dispatch::Dispatcher};
 use psyche_types::{
     At, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Opening, RunId, SessionKey,
@@ -247,7 +249,14 @@ impl Backend for App {
         let items = journal.items().map_err(storage)?;
         drop(journal);
         let resumed = !items.is_empty();
-        let opening = settings(&key, &options, &folder, &items)?;
+        let mut opening = settings(&key, &options, &folder, &items)?;
+        let moirai = engines.iter().any(|name| name == "moirai");
+        if moirai && !resumed {
+            for tool in crate::memory::tools() {
+                opening.grant.tools.push(tool.name.clone());
+                opening.tools.push(tool);
+            }
+        }
         let affinity = Sha256::new()
             .chain_update(dir.canonicalize()?.as_os_str().as_encoded_bytes())
             .chain_update([0])
@@ -262,9 +271,40 @@ impl Backend for App {
         .map_err(|_| Failure::new(Exit::Config, "invalid gateway configuration"))?;
         let mut parts = Parts::new(Arc::new(gateway), gate, move |_| Ok(store.clone()));
         parts.hidden = hidden.clone();
-        parts.hands = Some(hands::hands(key.clone(), &opening.grant.folder, dir)?);
+        let worker = hands::hands(key.clone(), &opening.grant.folder, dir)?;
         parts.classify = hands::classify;
         let mut plugs = psyche_outlets::outlets::Plugs::default();
+        let seat = Arc::new(
+            FileSeat::open(dir.join("engines.json"))
+                .map_err(|_| Failure::new(Exit::Session, "cannot open engine storage"))?,
+        );
+        parts.seat = Some(seat.clone());
+        parts.hands = Some(crate::memory_tools::wrap(
+            worker,
+            db.clone(),
+            key.clone(),
+            seat.clone(),
+            moirai,
+        ));
+        if moirai {
+            rt.block_on(seat.start("moirai"))
+                .map_err(|_| Failure::new(Exit::Session, "cannot start memory storage"))?;
+            let recall = psyche_cognition::moirai::Recall::new(seat.clone());
+            if resumed {
+                let notes = db
+                    .entries(&key)
+                    .map_err(storage)?
+                    .items
+                    .into_iter()
+                    .filter_map(|item| match item.event {
+                        Entry::Note(name, note) if name == "moirai.heard" => Some(note),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                recall.restore(&key.owner, &key.name, &notes);
+            }
+            plugs.heard.push(Box::new(recall));
+        }
         if !resumed && engines.iter().any(|name| name == "pieria") {
             crate::pieria::register(
                 &mut plugs,

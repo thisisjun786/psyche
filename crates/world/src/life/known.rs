@@ -60,10 +60,13 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             }
                         }
                     }
+                    // The attempt was written as if they would be there.
                     if !v.missed.is_empty() {
-                        item.what
-                            .push_str(&format!(" Missed: {}.", v.missed.join(", ")));
-                        item.with.extend_from_slice(&v.missed);
+                        item.what = format!(
+                            "Did not find {} there. Had set out to: {}",
+                            v.missed.join(", "),
+                            item.what
+                        );
                     }
                 } else {
                     item.what = format!("{:?}: {}", v.result, item.what);
@@ -289,6 +292,15 @@ pub(super) fn brief(setting: &Setting, life: &Life, agent: &str) -> Value {
     }
     recent.reverse();
     json!({"always": always, "recent": recent})
+}
+
+/// Where and when `agent` last was with `other` or saw them.
+pub(super) fn seen(life: &Life, agent: &str, other: &str) -> Option<(Ms, PlaceId)> {
+    history(life, agent)
+        .iter()
+        .rev()
+        .filter(|k| matches!(k.how, How::TookPart | How::Saw) && k.with.iter().any(|a| a == other))
+        .find_map(|k| Some((k.occurred, k.place.clone()?)))
 }
 
 pub(super) fn knows(life: &Life, agent: &str, seq: Seq) -> bool {

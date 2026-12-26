@@ -331,7 +331,11 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
         met.first().map(|e| e.why)
     };
     assert_eq!(why(&life, &[], later), None);
-    assert_eq!(why(&life, &["moss"], later), None, "still side by side");
+    assert_eq!(
+        why(&life, &["moss"], later),
+        Some(Meaning::Everyday),
+        "still side by side"
+    );
     let promise = |start, both: bool| {
         let mut life = life.clone();
         for (id, other) in [("fern", "moss"), ("moss", "fern")] {
@@ -345,14 +349,19 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
         met.first().map(|e| e.why)
     };
     assert_eq!(promise(later, true), Some(Meaning::Sought));
-    assert_eq!(promise(later, false), None, "only one of them came for it");
+    let alone = promise(later, false);
+    assert_eq!(
+        alone,
+        Some(Meaning::Everyday),
+        "only one of them came for it"
+    );
     let at_once = t + 2 * MINUTE;
     assert_eq!(
         promise(at_once, true),
         Some(Meaning::Everyday),
         "no second talk"
     );
-    assert_eq!(promise(at_once, false), None);
+    assert_eq!(promise(at_once, false), Some(Meaning::Everyday));
     let mut away = life.clone();
     away.stays.get_mut("fern").unwrap().place = "fern-home".into();
     assert_eq!(why(&away, &["moss"], later), Some(Meaning::Sought));

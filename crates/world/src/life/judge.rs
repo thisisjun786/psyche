@@ -273,8 +273,7 @@ fn encounters(
     sought: &BTreeMap<(&AgentId, &AgentId), &AgentId>,
     promised: &BTreeSet<(&AgentId, &AgentId)>,
 ) -> Vec<Encounter> {
-    // A step fixed on the spot carries on the talk that has just ended: a light
-    // exchange shows it done.
+    // A step fixed on the spot carries on the talk that has just ended.
     const APART: Ms = 30 * 60_000;
     let mut candidates = Vec::new();
     for sight in sights {
@@ -290,7 +289,8 @@ fn encounters(
                 (&tie.from == a && &tie.toward == b) || (&tie.from == b && &tie.toward == a)
             });
             // Within one local day only a deliberate visit starts another talk, and nobody
-            // visits a person they are already beside. A promise made earlier still counts.
+            // visits a person they are already beside. A promise made earlier still counts,
+            // and whatever else one brings to the other gets a light exchange.
             let last = life.chatted.get(&format!("{a}+{b}")).copied();
             let talked = last.is_some_and(|last| setting.day(last) == setting.day(at));
             let kept = promised.contains(&(a, b))
@@ -311,7 +311,7 @@ fn encounters(
                 (1, Meaning::Unsettled)
             } else if sought.contains_key(&(a, b)) && (kept || !(talked && beside)) {
                 (2, Meaning::Sought)
-            } else if talked && !promised.contains(&(a, b)) {
+            } else if talked && !sought.contains_key(&(a, b)) {
                 continue;
             } else {
                 (3, Meaning::Everyday)

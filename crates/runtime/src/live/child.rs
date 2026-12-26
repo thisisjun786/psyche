@@ -12,6 +12,7 @@ pub(super) struct Job {
     pub start: ChildStarted,
     pub opening: Opening,
     pub task: String,
+    pub sources: Vec<psyche_types::SourceRef>,
     pub expires: u64,
     pub book: Children,
 }
@@ -111,6 +112,7 @@ impl Job {
         let key = &self.start.child;
         let grant = &self.start.grant;
         app.child = true;
+        app.task_sources = std::mem::take(&mut self.sources);
         app.hands = if grant.tools.is_empty() {
             None
         } else {

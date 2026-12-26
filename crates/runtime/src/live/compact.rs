@@ -129,6 +129,9 @@ impl Driver {
     }
 
     pub(super) async fn request(&mut self) -> Result<(Format, Request, Option<Reset>), Error> {
+        if !self.app.task_sources.is_empty() {
+            self.sync_withdrawals(None).await?;
+        }
         let parts = &self.app.parts;
         history::prepare(
             &mut self.session,
@@ -171,7 +174,8 @@ impl Driver {
 
     pub(super) async fn recover_length(&mut self, attempt: u64) -> Result<(), Error> {
         let (format, _, reset) = self.request().await?;
-        let items = self.session.items()?;
+        let mut items = self.session.items()?;
+        history::Withdrawals::project(&self.session, &mut items);
         // The receipt and cut share a batch. A crash can leave the reducer
         // waiting for Compacted even though the writer already synced both.
         if synced_recovery(&items, self.session.run()) {
@@ -275,7 +279,8 @@ impl Driver {
                 .collect();
             return self.transition(failed, entries).await;
         }
-        let items = self.session.items()?;
+        let mut items = self.session.items()?;
+        history::Withdrawals::project(&self.session, &mut items);
         let through = match &summary {
             Summary::Automatic(r) => r.through,
             Summary::Overflow(r, _) => r.through,

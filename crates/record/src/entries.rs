@@ -481,6 +481,12 @@ impl<S: Store> Session<S> {
                 return Err(StoreError::Damaged { seq: item.seq });
             }
             let mut line = json!({"item":data});
+            if let Entry::Used(r) = &item.event
+                && r.reset == Some(psyche_types::Reset::Withdrawn)
+                && let Some(through) = self.request_through
+            {
+                line["request_through"] = json!(through);
+            }
             if recovery_pending {
                 line["recovery_pending"] = json!(true);
             }

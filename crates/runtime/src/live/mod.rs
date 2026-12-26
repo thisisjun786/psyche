@@ -186,6 +186,7 @@ pub struct Icarus {
     parts: Arc<Parts>,
     private: Arc<PrivateHost>,
     child: bool,
+    task_sources: Vec<psyche_types::SourceRef>,
     hands: Option<Arc<dyn Tools>>,
 }
 impl Icarus {
@@ -193,6 +194,7 @@ impl Icarus {
         let private = Arc::new(PrivateHost::new(parts.model.clone(), 4096));
         Self {
             child: false,
+            task_sources: Vec::new(),
             hands: parts.hands.clone(),
             parts: Arc::new(parts),
             private,

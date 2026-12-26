@@ -75,8 +75,11 @@ The compactor owns chunk boundaries and progress. A failed rebuild leaves
 the original record intact. A changed source set invalidates the result.
 Two failed source checks stop the request. An absent seat is
 valid when there are no sources to check. `visible` omits hidden and withdrawn
-notes. Withdrawal leaves original model, tool and user text intact, including
-anything repeated there. Start a new session to avoid that context.
+notes. For subsequent requests `prepare` replaces a withdrawn user message
+in place with `[withdrawn by the user]` and rebuilds affected summaries.
+The first receipt for the changed conversation records `Reset::Withdrawn`.
+The append-only journal still contains the original text. Assistant replies
+and tool results can still quote it. Start a new session to leave those behind.
 
 ## Private work
 

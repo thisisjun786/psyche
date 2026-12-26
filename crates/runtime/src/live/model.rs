@@ -8,6 +8,9 @@ use psyche_loop::{Event as Input, ModelError as Failure};
 use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
 impl Driver {
     pub(super) async fn prepare(&mut self, attempt: u64) -> Result<(), Error> {
+        if !self.app.task_sources.is_empty() {
+            self.sync_withdrawals(None).await?;
+        }
         self.pending_slots().await?;
         if let Some(id) = self.run.reading {
             let items = self.session.items()?;
@@ -60,6 +63,7 @@ impl Driver {
         reset: Option<psyche_types::Reset>,
         items: &[psyche_types::Item],
     ) {
+        self.session.mark_request();
         let number=items.iter().filter(|i| matches!(&i.event,Entry::Answer{answer,..} if matches!(answer.end,Some(Stop::Done|Stop::Calls)))).count() as u64+1;
         let try_no = items
             .iter()

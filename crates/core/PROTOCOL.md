@@ -83,6 +83,9 @@ means the answer arrived late. Resume reissues unanswered questions.
 `Status` and `History` return snapshots. `Shorten` and `Close` require idle.
 `Forget` takes the sequence of a user message from `History`. The runtime
 withdraws its source from the commit seat before recording the withdrawal.
+Later requests replace the message with `[withdrawn by the user]` and
+rebuild affected summaries. The first receipt for the changed input reports
+`withdrawn`. The original remains in the append-only journal.
 An unavailable message cannot be selected.
 `Replay` returns journal events with `seq` greater than `after` and then
 `replayed`. `ChangeModel` records a reset, adopts the new model's format

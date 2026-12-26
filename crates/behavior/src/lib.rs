@@ -26,6 +26,8 @@ pub struct Definition<'a> {
     pub duties: &'a str,
     /// How it carries out those duties.
     pub method: &'a str,
+    /// Required session tools. These names are never inserted into the instructions.
+    pub needs: &'a [&'a str],
 }
 
 /// A definition was rejected as a whole.
@@ -38,9 +40,7 @@ pub enum Invalid {
     Name(&'static str),
     /// The combined definition exceeds the input budget.
     Oversize,
-    /// A tool reference has no matching closing delimiter.
-    Unclosed(&'static str),
-    /// The session lacks a tool referenced in the definition.
+    /// The session lacks a tool the product requires.
     Unavailable(String),
     /// The product requested multiple copies of the common rules.
     RepeatedSlot,
@@ -58,8 +58,7 @@ impl fmt::Display for Invalid {
                 f,
                 "shorten the definition to {MAX_BYTES} UTF-8 bytes or fewer"
             ),
-            Self::Unclosed(field) => write!(f, "close the backtick in {field}"),
-            Self::Unavailable(tool) => write!(f, "register tool `{tool}` or remove its rule"),
+            Self::Unavailable(tool) => write!(f, "register tool `{tool}` or remove it from needs"),
             Self::RepeatedSlot => write!(f, "use {SLOT} only once in product rules"),
         }
     }
@@ -80,24 +79,6 @@ fn identifier(field: &'static str, value: &str) -> Result<(), Invalid> {
     Ok(())
 }
 
-fn check_tools(field: &'static str, mut text: &str, tools: &[&str]) -> Result<(), Invalid> {
-    while let Some((before, rest)) = text.split_once('`') {
-        let (code, tail) = rest.split_once('`').ok_or(Invalid::Unclosed(field))?;
-        // A Markdown link labels a resource, not a session tool.
-        if !(before.ends_with('[') && tail.starts_with("]("))
-            && !code.is_empty()
-            && code
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            && !tools.contains(&code)
-        {
-            return Err(Invalid::Unavailable(code.into()));
-        }
-        text = tail;
-    }
-    Ok(())
-}
-
 impl Definition<'_> {
     /// Assemble the fixed instructions using the tools offered at session creation.
     /// A single `{{shared}}` in product rules preserves an existing embedded layout.
@@ -112,6 +93,7 @@ impl Definition<'_> {
             voice,
             duties,
             method,
+            needs,
         } = *self;
         let mut remaining = MAX_BYTES;
         for (field, value) in [
@@ -131,13 +113,14 @@ impl Definition<'_> {
         }
         identifier("product", product)?;
         identifier("name", name)?;
-        for (field, value) in [
-            ("rules", rules),
-            ("voice", voice),
-            ("duties", duties),
-            ("method", method),
-        ] {
-            check_tools(field, value, tools)?;
+        for &tool in needs {
+            remaining = remaining.checked_sub(tool.len()).ok_or(Invalid::Oversize)?;
+            if tool.trim().is_empty() {
+                return Err(Invalid::Missing("tool name in needs"));
+            }
+            if !tools.contains(&tool) {
+                return Err(Invalid::Unavailable(tool.into()));
+            }
         }
         let shared = SHARED.trim();
         let base = match rules.trim().split_once(SLOT) {

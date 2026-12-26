@@ -11,6 +11,7 @@ let definition = Definition {
     voice: "Address the reader as Skipper.",
     duties: "Check departures.",
     method: "Consult `tides` before suggesting a route.",
+    needs: &["tides"],
     rules: "Report local times.",
 };
 let instructions = definition.compile(&["tides"])?;
@@ -19,7 +20,9 @@ assert!(definition.compile(&[]).is_err());
 # Ok::<(), psyche_behavior::Invalid>(())
 ```
 
-Supply trusted configuration at session creation. `product` and `name` are identifiers of 1–64 Unicode letters or digits with internal hyphens and underscores allowed. The other fields except `rules` require nonblank text. Together they may occupy 128 KiB of UTF-8. A backticked identifier in a rule or agent field names a required tool. Pass the exact session inventory. Linked labels and command examples containing spaces are prose. Plain language cannot be checked for undeclared tools.
+Supply trusted configuration at session creation. `product` and `name` are identifiers of 1–64 Unicode letters or digits with internal hyphens and underscores allowed. Voice, duties and method require nonblank text. The combined limit is 128 KiB of UTF-8, including rules and required tool names.
+
+List required tools in `needs` or use `&[]` when none are required. Pass the actual session inventory to `compile` or `Behavior::new`. A missing tool prevents opening the session. Backticks are ordinary text. A branch name like `main` has no effect on tool selection. For a method mentioning `send_mail(to, text)`, declare `needs: &["send_mail"]` if the tool is required. The list adds no instruction bytes.
 
 The [common rules](shared.md) precede product rules and the agent definition. A product with an existing layout can place the common rules once with `{{shared}}`. The [original base texts](base/) are LINA's product input. The compatibility test restores their historical order, including the common block inside the first section. Other products inherit none of the named tools or screens.
 

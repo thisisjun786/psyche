@@ -12,6 +12,7 @@ const AGENT: Definition<'static> = Definition {
     voice: "Call the reader Grower.",
     duties: "Inspect fruit.",
     method: "Check firmness before color.",
+    needs: &[],
 };
 
 fn owner() -> Owner {

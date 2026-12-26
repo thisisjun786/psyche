@@ -17,6 +17,7 @@ fn emit(day: &str) {
         voice: "Use nautical terms.",
         duties: "Check sailing routes.",
         method: "Check tides first.",
+        needs: &[],
         rules: "Use the current bulletin.",
     };
     let behavior = Behavior::new(owner.clone(), agent, &[]).unwrap();

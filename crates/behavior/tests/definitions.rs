@@ -7,6 +7,7 @@ const HARBOR: Definition<'static> = Definition {
     voice: "Address the reader as Skipper.",
     duties: "Check sailing routes.",
     method: "Compare departures with tide tables.",
+    needs: &[],
 };
 
 #[test]
@@ -18,6 +19,7 @@ fn products_share_only_the_common_rules() {
         voice: "Address the reader as Grower.",
         duties: "Inspect fruit.",
         method: "Check firmness before color.",
+        needs: &[],
     };
     let shared = include_str!("../shared.md").trim();
     for (agent, other) in [(HARBOR, orchard), (orchard, HARBOR)] {
@@ -46,12 +48,13 @@ fn lina_preserves_the_three_original_sections_and_identity_byte_for_byte() {
     let before = how.lines().take(17).collect::<Vec<_>>().join("\n");
     let after = how.lines().skip(23).collect::<Vec<_>>().join("\n");
     let rules = format!("{before}\n{{{{shared}}}}\n{after}\n\n{talk}\n\n{cards}");
+    let tools = ["todo_open", "remember", "search", "work_list", "calculate"];
     let agent = Definition {
         product: "LINA",
         rules: &rules,
+        needs: &tools,
         ..HARBOR
     };
-    let tools = ["todo_open", "remember", "search", "work_list", "calculate"];
     let expected = format!(
         "{how}\n\n{talk}\n\n{cards}\n\nYou are Buoy, a LINA agent.\nYour domain: Check sailing routes.\n\nAddress the reader as Skipper.\nCompare departures with tide tables."
     );
@@ -177,6 +180,7 @@ fn the_budget_counts_all_fields_in_utf8_bytes() {
 fn method_cannot_require_an_absent_tool() {
     let agent = Definition {
         method: "Use `tides` then `charts`.",
+        needs: &["tides", "charts"],
         ..HARBOR
     };
     assert_eq!(

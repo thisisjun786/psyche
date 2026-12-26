@@ -22,8 +22,9 @@ ALLOWED = {
     "psyche-children": {"psyche-types", "psyche-outlets"},
     "psyche-behavior": {"psyche-types", "psyche-outlets"},
     "psyche-record": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-masking"},
+    "psyche-tools": {"psyche-types", "psyche-outlets", "psyche-record"},
 }
-OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-runtime", "psyche-cognition"}
+OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-runtime", "psyche-cognition", "psyche-tools"}
 
 
 def packages(root: Path) -> list[dict]:

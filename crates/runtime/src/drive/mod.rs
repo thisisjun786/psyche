@@ -116,16 +116,28 @@ pub enum Outcome {
 pub struct Work {
     pub outcome: Outcome,
     pub usage: Vec<Usage>,
+    /// Unwritten receipts or unexpected measurements during this wake.
+    pub lost_receipts: usize,
+}
+
+#[derive(Default)]
+struct Tally {
+    usage: Vec<Usage>,
+    log: Option<receipts::ClaimLog>,
 }
 
 impl Driver<'_> {
     pub async fn work(&self, worker: &dyn Worker, now: At, cancel: &Cancel) -> Work {
-        let mut usage = Vec::new();
+        let mut tally = Tally::default();
         let outcome = self
-            .step(worker, now, cancel, &mut usage)
+            .step(worker, now, cancel, &mut tally)
             .await
             .unwrap_or_else(Outcome::Unsure);
-        Work { outcome, usage }
+        Work {
+            outcome,
+            usage: tally.usage,
+            lost_receipts: tally.log.map_or(0, |log| log.lost()),
+        }
     }
 
     async fn step(
@@ -133,7 +145,7 @@ impl Driver<'_> {
         worker: &dyn Worker,
         now: At,
         cancel: &Cancel,
-        usage: &mut Vec<Usage>,
+        tally: &mut Tally,
     ) -> Result<Outcome, Unsure> {
         // The seat's expiry is relative to the caller's wake time, even if
         // selecting work or persisting the claim takes time.
@@ -184,7 +196,7 @@ impl Driver<'_> {
         let proposal = match todo {
             Todo::Ready(_, p) => (p, Disposition::Ready),
             Todo::Ask(_, run) => {
-                match self.draw(worker, &claim, run, cancel, usage, budget).await {
+                match self.draw(worker, &claim, run, cancel, tally, budget).await {
                     Ok(p) => p,
                     // Leave the counted attempt in place until the lease expires.
                     Err(reason @ (Outcome::Unreadable | Outcome::ModelRefused(_)))
@@ -229,18 +241,17 @@ impl Driver<'_> {
         claim: &Claim,
         runs: Runs,
         cancel: &Cancel,
-        usage: &mut Vec<Usage>,
+        tally: &mut Tally,
         budget: Budget,
     ) -> Result<(Proposal, Disposition), Outcome> {
         let step = claim.step();
         let mut remaining = MAX_SHORTENINGS;
         let mut answers = Vec::new();
         let mut guarded;
-        let mut log = None;
         let host = match self.host {
             Runner::Private(host) => {
                 guarded = host.guarded(self.seat.clone(), step.basis.clone());
-                log = guarded.bind_receipts(claim);
+                tally.log = guarded.bind_receipts(claim);
                 Runner::Private(&guarded)
             }
             Runner::Other(host) => Runner::Other(host),
@@ -281,10 +292,7 @@ impl Driver<'_> {
                     Runner::Private(host) => host.private_at(request, looks, cancel, at).await,
                     Runner::Other(host) => host.private(request, looks, cancel).await,
                 };
-                usage.extend(result.usage);
-                if let Some(log) = &log {
-                    log.check().map_err(Outcome::Unsure)?;
-                }
+                tally.usage.extend(result.usage);
                 if cancel.is_cancelled() {
                     return Err(Outcome::Cancelled);
                 }
@@ -320,7 +328,7 @@ impl Driver<'_> {
                             return Err(Outcome::Refused(Refusal::Stopped));
                         }
                         smaller.limits.ms = smaller.limits.ms.min(asked.limits.ms);
-                        if let Some(log) = &log {
+                        if let Some(log) = &tally.log {
                             log.shortened();
                         }
                         remaining -= 1;

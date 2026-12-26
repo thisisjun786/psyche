@@ -6,6 +6,8 @@ use psyche_outlets::{
     model::{Format, Receipt, Reset},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
@@ -21,6 +23,16 @@ pub struct Report {
 /// Use the same root as `Sessions::at`. No session key, writer or live
 /// transport is needed to read an owner's measurements.
 pub struct FileReceipts(PathBuf);
+
+#[cfg(unix)]
+fn restrict(file: &File, allowed: u32) -> io::Result<()> {
+    // A creation mode has no effect on an existing file. Only remove access.
+    let mode = file.metadata()?.permissions().mode() & 0o7777;
+    if mode & !allowed != 0 {
+        file.set_permissions(fs::Permissions::from_mode(mode & allowed))?;
+    }
+    Ok(())
+}
 
 impl FileReceipts {
     pub fn at(root: impl Into<PathBuf>) -> Self {
@@ -42,9 +54,40 @@ impl FileReceipts {
         path.with_extension("jsonl")
     }
 
+    fn open(&self, owner: &Owner, append: bool) -> io::Result<File> {
+        let path = self.path(owner);
+        let parent = path.parent().expect("owner directory");
+        let mut options = File::options();
+        options.read(true).create(append).append(append);
+        let mut dirs = fs::DirBuilder::new();
+        dirs.recursive(true);
+        #[cfg(unix)]
+        {
+            options.mode(0o600);
+            dirs.mode(0o700);
+        }
+        if append {
+            dirs.create(parent)?;
+        }
+        #[cfg(unix)]
+        {
+            // Restrict only our tree, never the caller's sessions directory.
+            let mut folder = self.0.clone();
+            restrict(&File::open(&folder)?, 0o700)?;
+            for part in parent.strip_prefix(&self.0).expect("receipt subtree") {
+                folder.push(part);
+                restrict(&File::open(&folder)?, 0o700)?;
+            }
+        }
+        let file = options.open(path)?;
+        #[cfg(unix)]
+        restrict(&file, 0o600)?;
+        Ok(file)
+    }
+
     pub fn read(&self, owner: &Owner) -> io::Result<Report> {
         let mut report = Report::default();
-        let file = match File::open(self.path(owner)) {
+        let file = match self.open(owner, false) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(report),
             Err(e) => return Err(e),
@@ -61,13 +104,7 @@ impl FileReceipts {
     fn write(&self, owner: &Owner, attempt: &Attempt) -> io::Result<()> {
         let mut line = serde_json::to_vec(attempt)?;
         line.push(b'\n');
-        let path = self.path(owner);
-        fs::create_dir_all(path.parent().expect("owner directory"))?;
-        let mut file = File::options()
-            .create(true)
-            .read(true)
-            .append(true)
-            .open(path)?;
+        let mut file = self.open(owner, true)?;
         file.lock()?;
         // Isolate a torn tail so it cannot swallow the next complete line.
         if file.metadata()?.len() != 0 {

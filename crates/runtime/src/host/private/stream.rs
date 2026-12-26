@@ -30,10 +30,7 @@ pub(super) async fn answer(
     if control.stopped().is_some() {
         return Err(ModelError::Cancelled);
     }
-    if let Some(log) = log {
-        log.begin(wire, new_request)
-            .map_err(|_| ModelError::Fatal("engine receipt unavailable".into()))?;
-    }
+    let _measurement = log.map(|log| log.begin(wire, new_request));
     let index = usage.len();
     usage.push(Usage::default());
     let mut stream = model.send(wire, &control.admission.cancel).await?;

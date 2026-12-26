@@ -22,7 +22,7 @@ pub struct Attempt {
 }
 
 pub trait Outlet: Send + Sync {
-    /// Finish writing before returning. Failure stops further sends on this claim.
+    /// Finish writing before returning. Failures count toward `Work::lost_receipts`.
     fn append(&self, owner: &Owner, attempt: &Attempt) -> Result<(), Unsure>;
 }
 
@@ -46,21 +46,11 @@ struct State {
     current: Option<Arc<Wire>>,
     previous: Option<(Arc<Wire>, Receipt)>,
     reset: Option<Reset>,
-    error: Option<Unsure>,
+    lost: usize,
     pending: bool,
 }
 
 impl State {
-    fn check(&self) -> Result<(), Unsure> {
-        if let Some(error) = &self.error {
-            return Err(Unsure(error.0.clone()));
-        }
-        if self.pending {
-            return Err(Unsure("missing engine measurement".into()));
-        }
-        Ok(())
-    }
-
     fn finish(&mut self, measurement: Measurement) -> Result<(u64, Receipt), Unsure> {
         if !std::mem::take(&mut self.pending) {
             return Err(Unsure("unexpected engine measurement".into()));
@@ -69,8 +59,6 @@ impl State {
             .current
             .as_ref()
             .ok_or_else(|| Unsure("missing request".into()))?;
-        self.attempt += 1;
-        self.within_request += 1;
         let receipt = measurement.receipt(
             (self.request, self.within_request),
             wire,
@@ -117,30 +105,47 @@ impl ClaimLog {
                     },
                 )
             });
-            if let Err(error) = result {
-                state.error = Some(error);
+            if result.is_err() {
+                state.lost += 1;
             }
         }));
         (model, log)
     }
 
-    pub(crate) fn begin(&self, wire: &Wire, new_request: bool) -> Result<(), Unsure> {
+    pub(crate) fn begin(&self, wire: &Wire, new_request: bool) -> SendGuard<'_> {
         let mut state = self.0.lock().unwrap();
-        state.check()?;
         if new_request {
             state.request += 1;
             state.within_request = 0;
             state.current = Some(Arc::new(wire.clone()));
         }
+        // A missing measurement must leave a gap, not renumber the next send.
+        state.attempt += 1;
+        state.within_request += 1;
         state.pending = true;
-        Ok(())
+        SendGuard(&self.0)
     }
 
-    pub(crate) fn check(&self) -> Result<(), Unsure> {
-        self.0.lock().unwrap().check()
+    pub(crate) fn lost(&self) -> usize {
+        self.0.lock().unwrap().lost
     }
 
     pub(crate) fn shortened(&self) {
         self.0.lock().unwrap().reset = Some(Reset::Shortened);
+    }
+}
+
+// Dropped after the stream (including on cancellation), so its final
+// measurement has already had a chance to arrive.
+pub(crate) struct SendGuard<'a>(&'a Mutex<State>);
+
+impl Drop for SendGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock().unwrap();
+        if std::mem::take(&mut state.pending) {
+            state.lost += 1;
+            state.previous = None;
+            state.reset = None;
+        }
     }
 }

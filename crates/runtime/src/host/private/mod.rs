@@ -152,9 +152,6 @@ impl PrivateHost {
                         self.log.as_ref(),
                     )
                     .await;
-                    if self.log.as_ref().is_some_and(|log| log.check().is_err()) {
-                        return PrivateEnd::ModelFailed("engine receipt unavailable".into());
-                    }
                     match result {
                         Ok(stream::Reply::Unreadable) => return PrivateEnd::Unreadable,
                         Ok(stream::Reply::Calls(blocks)) => {

@@ -104,8 +104,16 @@ failures, cancellations and retries. The line holds the engine, step key,
 claim fence, attempt number within the claim and the full model receipt.
 The receipt numbers attempts within a request. Unknown counts stay null.
 Request and response bodies stay out of the file. Writes are serialized
-across processes without syncing each line. A write error returns `Unsure`
-and releases the claim. A power loss can lose recent lines.
+across processes without syncing each line. On Unix the receipt directories
+use mode `0700` and files use `0600`. Opening an existing receipt path
+removes broader permissions without granting new access.
+
+Check `Work::lost_receipts` on every wake. It counts failed writes and
+missing or unexpected measurements. The driver continues the step and
+returns its usual outcome and usage. Totals can be short when this count
+is nonzero, when the reader skips damaged lines or when power loss drops
+recent writes. Killing the process during a call leaves no receipt for
+that unfinished attempt. The loss count is local to the wake.
 
 Offline, `FileReceipts::at(folder).read(&owner)` returns `attempts` in
 append order and the number of `damaged` lines skipped. The reader does

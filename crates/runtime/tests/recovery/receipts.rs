@@ -15,6 +15,8 @@ use std::{fs, sync::Mutex};
 
 enum Reply {
     Retry,
+    Missing,
+    Duplicate,
     Long,
     Answer,
     Cancel(Cancel),
@@ -99,6 +101,11 @@ impl Model for Provider {
             let emit = self.emit.clone().unwrap();
             let reply = self.script.lock().unwrap().next().expect("unexpected send");
             let error = match reply {
+                Reply::Missing => return Err(ModelError::Later { after_ms: Some(1) }),
+                Reply::Duplicate => {
+                    emit(measurement(Usage::default()));
+                    ModelError::Later { after_ms: Some(1) }
+                }
                 Reply::Retry => ModelError::Later { after_ms: Some(1) },
                 Reply::Long => ModelError::TooLong,
                 Reply::Failed => ModelError::Fatal("offline".into()),
@@ -167,23 +174,97 @@ impl Outlet for Full {
 }
 
 #[tokio::test(start_paused = true)]
-async fn lost_receipt_stops_retries_and_releases_the_step() {
+async fn lost_receipts_do_not_stop_retries_or_change_the_commit() {
     let dir = fresh();
     let cancel = Cancel::default();
-    for reply in [Reply::Retry, Reply::Answer] {
-        let result = run_with(dir.path(), 0, vec![reply], &cancel, Arc::new(Full)).await;
-        assert_eq!(
-            result.outcome,
-            Outcome::Unsure(psyche_types::Unsure("disk full".into()))
-        );
-        assert_eq!(result.usage.len(), 1);
+    let failed = run_with(dir.path(), 0, vec![Reply::Failed], &cancel, Arc::new(Full)).await;
+    assert_eq!(failed.outcome, Outcome::ModelFailed("offline".into()));
+    assert_eq!(failed.lost_receipts, 1);
+    let stop = Cancel::default();
+    let cancelled = run_with(
+        dir.path(),
+        0,
+        vec![Reply::Cancel(stop.clone())],
+        &stop,
+        Arc::new(Full),
+    )
+    .await;
+    assert_eq!(cancelled.outcome, Outcome::Cancelled);
+    assert_eq!(cancelled.lost_receipts, 1);
+    let result = run_with(
+        dir.path(),
+        0,
+        vec![Reply::Retry, Reply::Long, Reply::Answer],
+        &cancel,
+        Arc::new(Full),
+    )
+    .await;
+    assert_eq!(result.outcome, WRITTEN);
+    assert_eq!(result.usage.len(), 3);
+    assert_eq!(result.lost_receipts, 3);
+    assert_finished(dir.path(), proposal("answer", Json("75231".into())));
+    let next = run_with(dir.path(), 1, vec![], &cancel, Arc::new(Full)).await;
+    assert_eq!(next.outcome, Outcome::Quiet);
+    assert_eq!(next.lost_receipts, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_or_extra_measurements_leave_the_next_attempt_intact() {
+    for (reply, expected) in [(Reply::Missing, 1), (Reply::Duplicate, 2)] {
+        let dir = fresh();
+        let result = run(
+            dir.path(),
+            0,
+            vec![reply, Reply::Answer],
+            &Cancel::default(),
+        )
+        .await;
+        assert_eq!(result.outcome, WRITTEN);
+        assert_eq!(result.usage.len(), 2);
+        assert_eq!(result.lost_receipts, 1);
+        let rows = FileReceipts::at(dir.path())
+            .read(&owner())
+            .unwrap()
+            .attempts;
+        assert_eq!(rows.len(), expected);
+        let last = rows.last().unwrap();
+        assert_eq!((last.attempt, last.receipt.attempt), (2, 2));
+        assert_eq!(last.receipt.output, Some(2));
     }
+}
+
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn receipt_paths_are_private_on_creation_and_reopen() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = fresh();
+    let files = FileReceipts::at(dir.path());
+    let path = files.path(&owner());
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o750)).unwrap();
+    let cancel = Cancel::default();
+    let work = run(dir.path(), 0, vec![Reply::Failed], &cancel).await;
+    assert_eq!(work.outcome, Outcome::ModelFailed("offline".into()));
+    assert_eq!(mode(&path), 0o600);
+    for folder in path.ancestors().skip(1).take_while(|p| *p != dir.path()) {
+        assert_eq!(mode(folder), 0o700);
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(
-        run(dir.path(), 0, vec![Reply::Answer], &cancel)
+        run(dir.path(), 1, vec![Reply::Answer], &cancel)
             .await
             .outcome,
         WRITTEN
     );
+    assert_eq!(mode(&path), 0o600);
+    for folder in path.ancestors().skip(1).take_while(|p| *p != dir.path()) {
+        assert_eq!(mode(folder), 0o700);
+    }
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    assert_eq!(files.read(&owner()).unwrap().attempts.len(), 2);
+    assert_eq!(mode(&path), 0o400);
+    assert_eq!(mode(dir.path()), 0o750);
 }
 
 #[tokio::test(start_paused = true)]
@@ -353,6 +434,7 @@ async fn missing_counts_and_each_shortening_keep_the_transport_measurement() {
     assert_eq!(result.outcome, WRITTEN);
     let files = FileReceipts::at(path);
     let report = files.read(&owner()).unwrap();
+    assert_eq!(result.lost_receipts, 0);
     assert_eq!(report.damaged, 0);
     let rows = report.attempts;
     assert_eq!(rows.len(), 4);

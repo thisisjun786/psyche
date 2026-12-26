@@ -319,6 +319,8 @@ fn offset_keeps_recorded_times() {
 #[test]
 fn nobody_falls_asleep_in_the_middle_of_a_talk() {
     let mut sim = Sim::new(1);
+    // Such a night is no absence either, however little is let pass.
+    sim.setting.rules.grace_ms = MINUTE;
     sim.step(at(0, 7, 0)).unwrap();
     let day = sim.life.days.get_mut("fern").unwrap();
     day.tries.clear();

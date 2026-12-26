@@ -236,7 +236,9 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
     for person in &setting.cast {
         let agent = &person.id;
         let state = life.days.get(agent);
-        let until = state.map_or_else(|| first_wake(setting, person), |d| d.until);
+        // Nobody falls asleep in the middle of a talk.
+        let talk = life.stays.get(agent).map_or(0, |s| s.talk_until);
+        let until = state.map_or_else(|| first_wake(setting, person), |d| d.until.max(talk));
         if stale(until) || state.is_some_and(|d| d.tries.iter().any(|a| stale(a.until))) {
             return Some(Due::Gap {
                 from: life.now,
@@ -246,11 +248,6 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
         if let Some(d) = state
             && d.awake
         {
-            // Nobody falls asleep in the middle of a talk.
-            let until = life
-                .stays
-                .get(agent)
-                .map_or(until, |s| until.max(s.talk_until));
             consider(
                 until,
                 Order::Sleep,

@@ -71,7 +71,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         v.agent.clone(),
                         Stay {
                             place: v.attempt.place.clone(),
-                            what: Some(v.attempt.what.clone()),
+                            what: v.missed.is_empty().then(|| v.attempt.what.clone()),
                             from: tick.at,
                             busy_until: v.attempt.until,
                             talk_until: tick.at,

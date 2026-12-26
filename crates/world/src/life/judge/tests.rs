@@ -56,11 +56,18 @@ fn crossing_visitors_both_miss() {
     plan(&mut life, "kite", visit("fern-home", t, &["fern"]));
     let result = tick(&s, &life, t);
     assert_eq!(result.verdicts.len(), 2);
-    for v in result.verdicts {
+    for v in &result.verdicts {
         assert_eq!(v.result, Outcome::Went);
         assert_eq!(v.missed, v.attempt.with);
     }
     assert!(result.sights.is_empty() && result.encounters.is_empty());
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(result)))
+        .unwrap();
+    assert_eq!(life.stays["fern"].place, "kite-home");
+    assert_eq!(
+        life.stays["fern"].what, None,
+        "there was nobody to do it with"
+    );
 }
 
 #[test]

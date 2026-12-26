@@ -59,7 +59,7 @@ fn only_witnesses_see_arrivals_and_only_the_actor_knows_a_miss_or_failure() {
     };
     teach(&mut life, 1, tick(verdict.clone()));
     assert_eq!(life.known["kite"][0].how, How::Saw);
-    assert!(!life.known["kite"][0].what.contains("reed"));
+    assert_eq!(life.known["kite"][0].what, "", "it was meant for reed");
     let miss = &life.known["fern"][0];
     assert!(miss.what.starts_with("Did not find reed there."));
     assert_eq!(

@@ -137,6 +137,34 @@ fn bedtime_distinguishes_failed_visits_present_and_missed_people() {
     );
 }
 
+#[test]
+fn bedtime_shows_the_last_three_posts_of_ones_own() {
+    let s = setting();
+    let mut life = events(&s);
+    for (seq, author) in [
+        (1, "reed"),
+        (2, "reed"),
+        (3, "kite"),
+        (4, "reed"),
+        (5, "reed"),
+    ] {
+        let post = Post {
+            author: author.into(),
+            text: format!("Fog {seq}."),
+            at: at(0, 1, seq),
+            source: None,
+            comments: vec![],
+            read_by: BTreeSet::new(),
+        };
+        life.posts.insert(seq, post);
+    }
+    let run = ask(&s, &life, &bedtime(), &[]).unwrap().first;
+    let input: Value = parse(&run.input).unwrap();
+    let post =
+        |n: u64| json!({"at":format!("2026-03-02 Monday 01:0{n}"),"text":format!("Fog {n}.")});
+    assert_eq!(input["posted"], json!([post(2), post(4), post(5)]));
+}
+
 fn reflect(v: Value) -> Sleep {
     let s = setting();
     let l = events(&s);

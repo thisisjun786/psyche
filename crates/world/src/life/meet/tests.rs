@@ -116,6 +116,7 @@ fn a_finished_activity_is_no_longer_what_someone_is_doing() {
             from: AT - HOUR,
             busy_until,
             talk_until: AT - HOUR,
+            plan: None,
         };
         l.stays.insert(id.into(), stay);
     }
@@ -123,6 +124,39 @@ fn a_finished_activity_is_no_longer_what_someone_is_doing() {
     let input: Value = serde_json::from_str(&runs.iter().next().unwrap().input).unwrap();
     assert_eq!(input["people"][0]["doing"], Value::Null);
     assert_eq!(input["people"][1]["doing"], "Look for the book.");
+}
+
+#[test]
+fn only_a_shared_plan_makes_two_people_do_something_together() {
+    let s = setting();
+    let together = |plans: [Option<&str>; 2]| {
+        let went = |(agent, plan): (&str, Option<&str>)| Verdict {
+            agent: agent.into(),
+            attempt: Attempt {
+                at: AT,
+                until: AT + HOUR,
+                place: "pier".into(),
+                what: "Reads the gauge.".into(),
+                with: vec![],
+                plan: plan.map(Into::into),
+            },
+            result: Outcome::Went,
+            missed: vec![],
+        };
+        let mut both = tick(vec![encounter(Meaning::Everyday)]);
+        if let Body::Tick(t) = &mut both {
+            t.verdicts = ["kite", "reed"].into_iter().zip(plans).map(went).collect();
+        }
+        let l = fold(&s, &[("tick".into(), AT, both)]);
+        let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+        let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+        assert_eq!(input["people"][0]["doing"], input["people"][1]["doing"]);
+        input["together"].clone()
+    };
+    assert_eq!(together([Some("promise#0"), Some("promise#0")]), true);
+    assert_eq!(together([Some("promise#0"), Some("promise#1")]), false);
+    assert_eq!(together([Some("promise#0"), None]), false);
+    assert_eq!(together([None, None]), false);
 }
 
 #[test]

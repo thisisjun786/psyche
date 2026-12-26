@@ -51,7 +51,7 @@ if [[ ${1:-} == restart ]]; then
     echo 'server SIGKILL confirmed exit=137 restarted'
     exit 0
 fi
-[[ $# == 0 ]] || exit 2
+[[ $# == 0 || ( $# == 1 && $1 == plans ) ]] || exit 2
 cd "$(dirname "$0")/../../.."
 work=$(mktemp -d /tmp/pg-seat.XXXXXXXX)
 db=
@@ -118,6 +118,10 @@ run() {
     echo "$label exit=$rc seconds=$((SECONDS-start))"
     return "$rc"
 }
+if [[ ${1:-} == plans ]]; then
+    run diagnostic cargo test --locked -p psyche-seat-pg --test measure -- --ignored --nocapture --test-threads=1
+    exit 0
+fi
 run migrations cargo test --locked -p psyche-seat-pg --test migrations -- --ignored --nocapture
 run contracts cargo test --locked -p psyche-seat-pg --test conformance -- --ignored --nocapture --test-threads=1
 run inputs cargo test --locked -p psyche-seat-pg --test inputs -- --ignored --nocapture --test-threads=1

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 mod common;
+#[path = "measure/withdrawal.rs"]
+mod withdrawal;
 use common::{client, config, name};
 use psyche_outlets::commit::*;
 use psyche_seat_pg::PostgresSeat;
@@ -140,7 +142,7 @@ async fn sparse_owner_pages() {
 #[tokio::test]
 #[ignore = "requires a disposable database and 200000 records"]
 async fn indexed_withdrawal_at_scale() {
-    let db = client().await;
+    let mut db = client().await;
     let fixture = name("measure");
     let seat = PostgresSeat::open(config(), &fixture).await.unwrap();
     seat.start("measure").await.unwrap();
@@ -209,6 +211,9 @@ async fn indexed_withdrawal_at_scale() {
         let receipt = seat.commit(c, batch).await.unwrap();
         commits.push(start.elapsed());
         assert_eq!(receipt, Committed::Written(vec![200000 + n]));
+        if n == 1 {
+            withdrawal::plan(&mut db, id, &parent.id, 3).await;
+        }
         let start = Instant::now();
         seat.withdraw(&parent.id).await.unwrap();
         withdrawals.push(start.elapsed());

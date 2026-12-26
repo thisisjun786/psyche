@@ -1,0 +1,40 @@
+<!-- SPDX-License-Identifier: MIT -->
+
+# A product's contract
+
+`psyche-contract` reads a folder of product defaults. Copy the
+[Harbor example](example/) or start with just `product.yaml`.
+
+A contract grants no tool and no permission. `features` lists what the
+product can use. A person's later change wins over the contract, even
+when the product reads the folder again. The host applies those changes.
+
+| File | Contents |
+| --- | --- |
+| `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`) |
+| `agents/<id>.yaml` | One `AgentEntry` with a `name` and optional `specialty`, `voice`, `model`, `effort`, `timezone`, `color` and `domains` |
+| `world.yaml` | A `Setting` with `setting` and optional `places` |
+| [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
+| [texts/app-words.md](example/texts/app-words.md) | One line of names the product uses on screen |
+| [methods](example/methods/) | Optional `skills`, `kits` and `scenarios` folders. The reader returns their paths and leaves their contents alone. |
+
+`Contract::read` takes the folder and the running version. It returns a
+whole `Contract` or an `Unreadable` error with a `Fault` for each problem
+it finds. The reader follows symbolic links and ignores a top-level
+`README.md`.
+It skips the example's leading MIT notice in each Markdown text file.
+
+- Unknown files, fields and features are errors. A field or feature that
+  names a core duty is also an error. A contract cannot switch off a duty.
+- Give each field a value or omit it if optional. Quote colors such as
+  `"#1a6b8c"` because `#` starts a YAML comment.
+- Use lowercase ASCII letters, digits, `-` and `_` in agent IDs.
+- Each domain has an `area` and a `label`, with optional `keywords` and
+  `default`. Several agents can share an area, but only one can be its
+  default. The reader checks these entries without assigning work.
+
+## Version compatibility
+
+The running version must be at least `made_for` and have the same major
+and minor versions. Build metadata
+after `+` does not affect the comparison.

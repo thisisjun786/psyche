@@ -156,11 +156,25 @@ fn a_light_exchange_goes_on_from_what_both_went_through() {
     ];
     l.known.insert(
         "kite".into(),
-        [&shared[..], &[known(14, 5, "Kite sulked.")]].concat(),
+        [
+            &shared[..],
+            &[
+                known(14, 5, "Kite sulked."),
+                known(16, 4, "Kite came to pry."),
+            ],
+        ]
+        .concat(),
     );
     l.known.insert(
         "reed".into(),
-        [&shared[..], &[known(15, 5, "Reed sighed.")]].concat(),
+        [
+            &shared[..],
+            &[
+                known(15, 5, "Reed sighed."),
+                known(16, 4, "Reed came to hide."),
+            ],
+        ]
+        .concat(),
     );
     let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
     let input: Value = serde_json::from_str(&runs.first.input).unwrap();
@@ -171,7 +185,13 @@ fn a_light_exchange_goes_on_from_what_both_went_through() {
         .map(|e| &e["what"])
         .collect();
     assert_eq!(told, ["Kite apologized.", "They shook hands."]);
-    for private in ["Private worry.", "Kite sulked.", "Reed sighed."] {
+    for private in [
+        "Private worry.",
+        "Kite sulked.",
+        "Reed sighed.",
+        "Kite came to pry.",
+        "Reed came to hide.",
+    ] {
         assert!(!runs.first.input.contains(private));
     }
 }

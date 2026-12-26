@@ -1,5 +1,9 @@
 # utok vocabulary data
 
+This checkout includes the data and tokenizers. The [generation tools](https://github.com/can1357/oh-my-pi/tree/e8c09171198f8efaff4aefd54c8ce892a529b742/crates/natives/tools)
+belong to oh-my-pi. Run the regeneration examples from the matching data directory
+in that upstream checkout unless a different directory is specified.
+
 `ctok_v3.bin.zst` and `ctok_v4_7.bin.zst` are **generated** — do not
 hand-edit. They are compacted from the measured vocabulary files of
 [sanderland/ctok](https://github.com/sanderland/ctok) v1.0.0 (revision
@@ -14,7 +18,7 @@ drops that metadata, parses the public `⟨bow⟩the⟨eow⟩` key notation into
 compact C0 marker alphabet (single bytes `0x01`–`0x05`; safe because `nfc`
 strips C0 controls from input), adds the glued contraction spellings, and
 front-codes the sorted piece list into the version-2 binary format produced
-by `../tools/gen-ctok-vocab.ts` (~4.7 MB of upstream JSON →
+by [the upstream ctok generator](https://github.com/can1357/oh-my-pi/blob/e8c09171198f8efaff4aefd54c8ce892a529b742/crates/natives/tools/gen-ctok-vocab.ts) (~4.7 MB of upstream JSON →
 ~254 KB front-coded → ~106 KB after zstd -19).
 
 Regenerate the front-coded binaries, then compress them here:
@@ -45,14 +49,14 @@ models billed identically on 40 discriminating probes. Measured layers:
   back to bytes, and 3,265 byte-fallback characters are single tokens;
 - every Gemma 3 piece: 54,977 of 255,469 are unreachable and removed;
 - new pieces, discovered from miscounted texts and each verified by its billed
-  count (`../tools/hydrogen/`);
+  count using the [upstream Hydrogen tools](https://github.com/can1357/oh-my-pi/tree/e8c09171198f8efaff4aefd54c8ce892a529b742/crates/natives/tools/hydrogen);
 - the text rules in `../src/utok/gemini4.rs`, witnessed in
   `../fixtures/gemini4-hydrogen-boundaries.json`.
 
-`../tools/gemini4/argon_oracle.py` paces and caches billed probes.
-`../tools/gemini4/model_m.py` applies the layers to Gemma 3's model, and its
+[The upstream oracle](https://github.com/can1357/oh-my-pi/blob/e8c09171198f8efaff4aefd54c8ce892a529b742/crates/natives/tools/gemini4/argon_oracle.py) paces and caches billed probes.
+[The model generator](https://github.com/can1357/oh-my-pi/blob/e8c09171198f8efaff4aefd54c8ce892a529b742/crates/natives/tools/gemini4/model_m.py) applies the layers to Gemma 3's model, and its
 `export()` writes this file with NORMAL pieces in descending score order. The
-probe cache and layers live under `../tools/cache/`, which is not committed.
+probe cache and layers live in an uncommitted cache directory under the upstream tools.
 
 The holdout has 655 Wikipedia paragraphs in 32 languages plus code, totaling
 91,905 billed tokens. On it, absolute error is 1.13%, with 280 paragraphs
@@ -61,12 +65,12 @@ Gemma 3 had 4.28%. Three more paragraphs are excluded: their billing included
 the provider's injected instructions (+108 for election topics, +698 for some
 film and identity terms), which no text tokenizer can predict. Use provider
 usage for billing.
-`bun crates/natives/tools/gemini4/openrouter.ts measure FILE` sends a file to
+From the upstream repository root, `bun crates/natives/tools/gemini4/openrouter.ts measure FILE` sends a file to
 OpenRouter and prints its billed prompt count, including framing (one paid
 request). Hydrogen bills `e` + U+0301 one token more than `é`, so don't
 NFC-normalize probe text.
 
-Replay the [Hydrogen readings](../fixtures/gemini4-hydrogen.json) from the repo root:
+Replay the [Hydrogen readings](../fixtures/gemini4-hydrogen.json) from the upstream repository root:
 
 ```sh
 bun crates/natives/tools/gemini4/openrouter.ts compare crates/natives/fixtures/gemini4-hydrogen.json
@@ -78,12 +82,12 @@ loader](https://github.com/googleapis/python-genai/blob/main/google/genai/_local
 does not assign Hydrogen a public vocabulary.
 
 The remaining `*.bin.zst` files here are the UTOK1 BPE rank tables packed by
-the per-family scripts in `../tools/` (container format and per-family
+the upstream per-family scripts (container format and per-family
 split specs: `families.json` in this directory).
 
 `qwen2.bin.zst`, `minimax.bin.zst` and `llama4.bin.zst` are packed by
-`../tools/pack-hf.ts` from Apache-2.0 tokenizer releases pinned there
-(notices: `packages/natives/THIRD-PARTY-NOTICES.txt`). Qwen2.5-7B-Instruct
+[the upstream Hugging Face packer](https://github.com/can1357/oh-my-pi/blob/e8c09171198f8efaff4aefd54c8ce892a529b742/crates/natives/tools/pack-hf.ts) from Apache-2.0 tokenizer releases pinned there
+(see `agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt`). Qwen2.5-7B-Instruct
 covers Qwen 2 through 3.0 and every Xiaomi MiMo release, which publish the
 same vocabulary, merges, NFC normalizer and pre-tokenizer; it splits with the
 cl100k_base pattern at single-codepoint `\p{N}`. MiniMax-M1-80k covers every
@@ -125,7 +129,7 @@ padding (e.g. `cost("世" + x + "世") - 2`), byte fragments were fitted
 against per-character probes, and pieces padding cannot isolate (space
 runs, newline-final punctuation, rare fragments) were settled with probes
 built to flip on each one. The result reproduces all 638,573 recorded
-counts. Before generating `fixtures/jev-cases.json`, we checked our
+counts. Before generating `../fixtures/jev-cases.json`, we checked our
 tokenizer once against all 400 previously recorded service counts. All
 matched. The new texts have regression counts from our tokenizer, not
 the live service. Regenerate the blobs from the measured sets with:

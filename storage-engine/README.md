@@ -1,13 +1,13 @@
 # Storage (Mnemosyne)
 
-> Architecture: [Storage (Mnemosyne)](../docs/ARCHITECTURE.md#storage-mnemosyne)
+> [Psyche modules](../docs/development/modules.md)
 
 The storage engine owns the PostgreSQL schema, migrations, bootstrap scripts, object-rename metadata and the `psyche-storage` crate.
 
 ## Contents
 
 - `src/store.rs`: PostgreSQL connection pool, RLS scoping (`scope`/`within`), `OwnerStore`, `CoreLock`, and generic `Store<E>` (zero dependency on `core`).
-- `src/http_client.rs`: the one constructor of HTTP clients for the core, nodes and the Telegram bridge; it installs the TLS provider (aws-lc-rs).
+- `src/http_client.rs` constructs HTTP clients and installs the TLS provider (aws-lc-rs).
 - `src/large_files.rs`: S3-compatible and built-in large-file blob store (`LargeFiles`, signed transfers, GC pinning).
 - `postgres/migrations/`: forward-only, immutable SQL migrations (`NNNN_<snake_case>.sql`). Never edit or delete an applied migration.
 - `postgres/compose.yaml`: pinned `pgvector/pgvector` image and container configuration for PostgreSQL.

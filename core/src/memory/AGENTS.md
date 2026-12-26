@@ -24,7 +24,7 @@ The database side of what agents remember: lines, pages, summaries, sources, cor
 | Fixed rules and cards in the stored prompt | `briefing.rs` |
 | Stop keeping a detail from now on | `exclusion.rs`; erasing what is already kept is `forget.rs` |
 | Which memory a turn or run received | `reads.rs` |
-| Affection and mood, friendships, tastes | `bonds.rs`, `friendships.rs`, `tastes.rs`; joined with World in `core/src/application` (`affection.rs`, `friendships.rs`, `tastes.rs`) |
+| Affection and mood, friendships, tastes | `bonds.rs`, `friendships.rs`, `tastes.rs` join with World through `core/src/application/affection.rs`, `core/src/application/friendships.rs`, `core/src/application/tastes.rs` |
 | Rebuild the vector index | `reembed.rs` |
 | Model calls of the inner layer, self refiner | `core/src/application/inner_deriver.rs`, `core/src/application/self_refiner.rs` |
 | What a restore must forget again | `storage-engine/src/memory/forget/withdrawn.rs`, called by `storage-engine/src/application/upkeep/withdrawals.rs` |
@@ -51,12 +51,10 @@ The database side of what agents remember: lines, pages, summaries, sources, cor
 
 ## COMMANDS
 
-Run from the repository root. The licence check reads tracked files only, so stage a new file first.
+Run the licence check from the repository root. It reads tracked files only, so stage a new file first.
 
 ```sh
-cargo test --locked -p lina-core --lib memory::
-cargo test --locked -p lina-core --test memory_suite <module>::
 python3 scripts/ci/check_ported_notices.py
 ```
 
-Rules held by the store itself (row security, stored functions) are tested in `core/tests/store_rules/`. Search ranking and the index switch are in `core/tests/engine_local/`.
+The [core tests](../../tests/AGENTS.md) do not build yet. See `core/tests/memory_suite/` for memory cases, `core/tests/store_rules/` for row security and stored functions, and `core/tests/engine_local/` for search ranking and the index switch.

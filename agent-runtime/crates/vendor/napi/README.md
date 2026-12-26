@@ -41,7 +41,7 @@ dependency here through `[patch.crates-io]`. MIT licensed; see `LICENSE`.
   `Buffer`/typed-array GC finalizers run after freeing the Rust allocation.
   The exact diff is `patches/0002-external-release-hook.patch`. `psyche-agent-runtime-natives`
   uses it to trim freed heap pages after the JS GC releases a native result
-  (`crates/natives/src/memory.rs`); without a registered hook the
+  (`../../natives/src/memory.rs`); without a registered hook the
   finalizers behave as upstream.
 - `src/bindgen_runtime/js_values/task.rs`: pass `ptr::null_mut()` as the
   `result` argument to `napi_wrap` when wrapping an `AbortSignal`. The exact

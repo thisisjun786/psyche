@@ -1,10 +1,12 @@
 # MCP servers
 
-> Architecture: [Library](../ARCHITECTURE.md#library)
+> [Core and terminal](../development/modules.md#core-and-terminal) · [Permissions API](../../contracts/openapi/permissions.yaml)
 
-MCP servers are optional external tool extensions ([ARCHITECTURE.md](../ARCHITECTURE.md#library)). Today, `core/src/adapters/wire/servers.rs` loads server definitions from `LINA_HOME/mcp.json` (`mcpServers` object) and passes only the servers listed on the agent (`lina-core agent set --mcp-servers <name,name>`) in the engine `open` frame. The agent's conversation and its [goal sessions](goals.md#goal-sessions-and-the-driver-loop) get them. A goal session may only read through them, like its other tools. A worker's run gets none. Malformed or missing entries are logged and omitted without aborting the turn.
+MCP servers are optional external tool extensions. This document describes the [runtime](../../agent-runtime/lina/mcp.ts) and retained core contracts. The default Psyche Core is still planned. A host must supply the owner interface and serve the API.
 
-## Configuration fields (`LINA_HOME/mcp.json`)
+The [server loader](../../core/src/adapters/wire/servers.rs) reads the `mcpServers` object in `mcp.json` under the host's home directory (`LINA_HOME` in the original installation). It passes only servers listed on the agent in the engine `open` frame. Malformed or missing entries are logged and omitted without aborting the turn.
+
+## Configuration fields (`mcp.json`)
 
 - **Transport (exactly one required):**
   - Stdio: `command`, optional `args` (`string[]`), optional `env` (`map<string, string>`).
@@ -39,9 +41,9 @@ At each session open, the engine skips tool names containing a known credential.
 
 ## Connect in chat
 
-On an owner device, send the exact public HTTPS server URL as a separate word in a text message. For example, ask “Connect https://example.com/mcp as calendar for work.” The core reads public OAuth metadata without credentials. The server must name one issuer and support dynamic client registration.
+When a host exposes the [`mcp_connection` tool](../../core/src/adapters/tools/mcp.rs), send the exact public HTTPS server URL as a separate word in an owner message. For example, ask “Connect https://example.com/mcp as calendar for work.” The core reads public OAuth metadata without credentials. The server must name one issuer and support dynamic client registration.
 
-Check the server, agent and account label on the card. LINA sends no explicit scope list at sign-in. The provider's default scopes are unknown. The supported scopes on the card describe what the server offers. Check what the provider asks you to grant before you sign in. The card names no tools, because the server lists them only after the sign-in. Treat server claims, including any declared tool costs, as untrusted. Missing costs are unknown. Approval saves a registration in `permissions.mcp_registrations` and adds its name to that agent's list in the same transaction. If the core stops after the approval and before that transaction, the next start saves the registration or reports that it was not saved. A later approval or removal of the same connection takes the place of one that is still open. If you remove the connection before it is saved, it is not saved, and the chat gets no message about the approval. Chat leaves `mcp.json` unchanged. A manual entry with the same name cannot replace a chat registration. Complete [remote sign-in](#remote-sign-in) for the account. You can then look up tools in the same conversation. Each call still follows the [approval rules](#discovery-and-calls).
+Check the server, agent and account label on the card. The core sends no explicit scope list at sign-in. The provider's default scopes are unknown. The supported scopes on the card describe what the server offers. Check what the provider asks you to grant before you sign in. The card names no tools, because the server lists them only after the sign-in. Treat server claims, including any declared tool costs, as untrusted. Missing costs are unknown. Approval saves a registration in `permissions.mcp_registrations` and adds its name to that agent's list in the same transaction. If the core stops after the approval and before that transaction, the next start saves the registration or reports that it was not saved. A later approval or removal of the same connection takes the place of one that is still open. If you remove the connection before it is saved, it is not saved, and the chat gets no message about the approval. Chat leaves `mcp.json` unchanged. A manual entry with the same name cannot replace a chat registration. Complete [remote sign-in](#remote-sign-in) for the account. You can then look up tools in the same conversation. Each call still follows the [approval rules](#discovery-and-calls).
 
 To remove that connection and revoke local access, send “Remove calendar at https://example.com/mcp for work” on an owner device in the agent's chat. For the default account, “Remove calendar” also works. Use the exact registered name. Chat removal only applies to a connection created in chat and used by one agent. Removal revokes the registration and removes its name from the list together. A new registration with the same name needs a new sign-in. To take any server from one agent, or to end one account for every agent, see [End access](#end-access). The core clears any leftover credentials for revoked registrations before it serves requests after a restart.
 
@@ -74,21 +76,21 @@ Sign-in and refresh of one account run one at a time. Each reads the stored gran
 ## Remote sign-in
 
 1. [Configure the server](#configure-a-connection) on the core. For an entry with its own `client_id`, register `http://127.0.0.1:43123/callback` with the provider.
-2. On an [owner device](README.md#owner-client-gate), open Settings and select External service sign-in. Select the agent and enter the exact server name and account label.
-3. Open the sign-in link in the browser and approve access. If the core offers its [callback page](#callback-page), return to the app when the browser says you are signed in. If the browser cannot open the callback, copy the full address from the address bar into the callback field. Complete sign-in on the same device. The web app checks the address, clears the field and sends only its query.
-4. If the provider refuses the callback page when the sign-in starts, sign in again: the web app then uses the loopback address. If the provider requires a different registered address, choose the alternate login action. This cancels the previous flow and starts a new one with the next address. After the callback page comes `http://127.0.0.1:43123/callback`, then `http://localhost:43123/callback`, then `lina://oauth/callback`. A deep link requires a registered client on that device. The macOS and iOS entry points in this release do not register a handler. Use a loopback address and paste the callback in the web app.
+2. On an owner device, start a [flow](#flow-api) for the agent, exact server name and account label.
+3. Open the sign-in link in the browser and approve access. Complete sign-in on the same device. If the host does not serve a [callback page](#callback-page), the client must validate the callback address and send only its query to the relay.
+4. If the provider requires a different registered address, cancel the previous flow and start a new one. After the callback page comes `http://127.0.0.1:43123/callback`, then `http://localhost:43123/callback`, then `lina://oauth/callback`. A deep link requires a registered client on that device.
 
 ### Callback page
 
-Start the core with `--public-url <https origin>` to finish a sign-in without a paste. Use the origin where your owner devices open the core, such as `https://core.example.org`. The core then lists `<origin>/oauth/callback` first in `redirect_candidates`. The loopback, `localhost` and deep-link addresses follow in that order. The core serves `GET /oauth/callback` with or without the flag, and the page applies the same checks to a flow of any mode. Without the flag, the core never offers that address to a provider.
+When the host supplies a public HTTPS origin such as `https://core.example.org`, the [OAuth relay](../../core/src/permissions/mcp_oauth/relay.rs) lists `<origin>/oauth/callback` first in `redirect_candidates`. The loopback, `localhost` and deep-link addresses follow in that order. A host offering the callback page must serve `GET /oauth/callback` and apply the same checks to a flow of any mode.
 
-A start request without `redirect_mode` uses the callback page when the core registers the client itself. An entry with its own `client_id` keeps `http://127.0.0.1:43123/callback`. To use the page there, register its address with the provider and send `redirect_mode: server`. The web app sends no `redirect_mode` on its first attempt, so it uses the page whenever the core picks it.
+A start request without `redirect_mode` uses the available callback page when the core registers the client itself. An entry with its own `client_id` keeps `http://127.0.0.1:43123/callback`. To use the page there, register its address with the provider and send `redirect_mode: server`.
 
 Open the sign-in link on the device that started the flow. The page refuses any other device, an unknown state, and an expired, cancelled or used flow. It passes only the query to the flow and then redirects to `/oauth/done`. Closing or reloading the page does not stop an exchange that has started. A reloaded page answers `409`, and the flow still ends as completed or failed.
 
 ### Sign-in link in chat
 
-With `--public-url` set, the core hands the agent a link after you approve a [connection request](#connect-in-chat), and the agent gives it to you in its reply. If the reply has no link, ask the agent for it. A connection approved without the flag gets no link, so sign in from Settings. The address is `<origin>/oauth/sign-in/<registration>`. Open it on any owner device, such as a phone. The core starts a sign-in for that device and sends its browser to the provider, which returns to the [callback page](#callback-page). The link holds no credential. It refuses other devices, a removed connection and a server that is no longer on the agent's list. If you refuse the sign-in or it expires, open the link again.
+With a public origin configured, a host can offer `<origin>/oauth/sign-in/<registration>` after approval of a [connection request](#connect-in-chat). Open it on any owner device, such as a phone. The core starts a sign-in for that device and sends its browser to the provider, which returns to the [callback page](#callback-page). The link holds no credential. It refuses other devices, a removed connection and a server that is no longer on the agent's list. If you refuse the sign-in or it expires, open the link again.
 
 A connection made in chat belongs to one agent. To use one account from several agents, [configure the server](#configure-a-connection) in `mcp.json`. Each agent then signs in separately.
 
@@ -113,10 +115,10 @@ There are separate acts, so that ending one thing never hides that another is st
 | Remove one agent: `POST /mcp/connections/remove` | this agent's sign-ins to the server and its place on the agent's list; for a connection made in chat also its registration, or its approval if it was not saved yet | other agents, `mcp.json` |
 | Disconnect an account: `POST /mcp/connections/disconnect` | the sign-in of every agent to one account of the server, also one that has not finished | the agents' lists, the other accounts, `mcp.json`; a new sign-in connects again |
 | Revoke at the provider: `POST /mcp/ended/{id}/revoke`, after one of the first two | the old access at the provider, if it offers a revocation | the consent, if the provider keeps it apart; everything the first two acts leave |
-| End the consent on the provider's own page | what the provider still allows | what LINA stores |
+| End the consent on the provider's own page | what the provider still allows | what the core stores |
 | Ask the agent to forget what it received, in chat | the items you name | everything else |
 
-`GET /mcp/connections/impact?route=<server>` shows first what would stop: the agents, their tools, the goal steps that wait for the connection, and other sign-ins made as the same client of the same provider. It changes nothing. LINA does not know which routines use a connection.
+`GET /mcp/connections/impact?route=<server>` reports the affected agents, their tools, and other sign-ins made as the same client of the same provider. The [permissions contract](../../contracts/openapi/permissions.yaml) also defines `waiting_steps` for hosts that track goal steps waiting for a connection. The lookup changes nothing.
 
 The first two acts take effect at once. The next request through the connection is refused, and an answer that is still on its way is dropped. Some things do not stop at once:
 
@@ -144,32 +146,10 @@ If you end a sign-in while the provider is still answering it, the core uses non
 
 You can repeat both acts. A repeated disconnection also ends a sign-in that was begun since. The answer includes sign-ins that an earlier act ended, each with its own `at`. If the core cannot clear the file of a sign-in, it answers `grant_not_cleared` and names the agents. Their access is closed, but the old tokens may still be on disk and could work after a restart, so try again. The files of the other agents are cleared all the same.
 
-`ended` in `GET /mcp/connections` names each ended sign-in, until that agent is signed in to that account again or 30 days have passed. `remaining` says what is left to do. `only_provider` lists what only the provider can show or end, because LINA did not look at it: the consent, access of other agents, cores and apps, sessions that were opened before, and data that was already copied or sent.
+`ended` in `GET /mcp/connections` names each ended sign-in, until that agent is signed in to that account again or 30 days have passed. `remaining` says what is left to do. `only_provider` lists what only the provider can show or end, including consent, access of other agents, cores and apps, sessions that were opened before, and data that was already copied or sent.
 
-### Goal steps that wait for a connection
-
-A goal step can wait until a connection works (lina#856). The agent names the server, and optionally its account label, in `waits_for_connection` of a task in `plan`. The plan refuses a server that is not on the agent's list, one that is not usable and a wrong account label. If the agent's last read through the connection since its current sign-in worked, the step does not wait for it. A plan judges this by the connection as it found it: if the account is signed out or the connection changes while the plan is being saved, a read that ends in that moment can still count.
-
-The core opens one to-do for each goal and connection and keeps the step from starting while it is open. To end the wait:
-
-1. Sign in if `GET /mcp/connections` says `needed`.
-2. Ask the agent to read something through the connection, in its conversation or in the goal. Nothing starts this read by itself.
-
-A read that works ends the to-do and starts the step. Nothing else does:
-
-- A sign-in, a list of tools and a read that fails leave the step waiting. The next read that works starts it without another sign-in.
-- The read must come from the agent that has the goal. Each agent signs in for itself, so another agent's read does not count, even with the same account. Neither does a read through another account on the same server, or a read by a subagent the agent started.
-- An answer is refused with `409 waits_for_read`, and the agent's `todo_close` is refused too.
-- A read that ends after the goal stopped, after a newer sign-in, or after the server was removed or its entry changed starts nothing. The step goes on waiting for a new read. After a stop or a removal the core still saves a read that worked, so a step planned later for the same connection can start before this one.
-
-The core checks these facts in the transaction that ends the to-do, so a step starts once. The read gives no right to send: a tool that is not marked read-only still needs approval in a conversation and is refused in a goal session. If every step that waits for the connection is dropped, or the goal ends without the step because its condition skipped it, the core ends the to-do and starts nothing. If you undo the end of the goal, the to-do is open again.
-
-A read counts only for the same server name and account label. If the connection is gone, or its name or label changed, no read can end the wait: ask the agent to drop the step. The same holds after the goal changes hands, if its new agent has no connection with that name and label. While a goal is stopped, its to-do stays on your list. To clear it, resume the goal and have the step dropped. Dropping a part that was handed to an agent stops that agent's goal, so a wait in it stays on your list in the same way.
-
-The task shows the connection in `task.waits_for_connection` and the to-do in `todo.connection` ([goals API](../../contracts/openapi/goals.yaml)).
+The original goal integration (lina#856) required a successful read by the same agent through the current server and account before resuming work. Sign-in and tool discovery alone were insufficient. Goal scheduling belongs to the [host product](../development/modules.md#core-and-terminal).
 
 ### Flow API
 
-The [owner API](../../contracts/openapi/permissions.yaml) starts a flow at `POST /oauth/flows`. Read its status with `GET /oauth/flows/{flow_id}`. Post to its `/complete` or `/cancel` path within ten minutes. Completion consumes the flow before exchange. A failed exchange requires a fresh sign-in. `error_code` in the status says why a sign-in failed: `declined`, `connection_changed`, `account_changed`, `exchange_failed` or `not_saved`. An expired one has the status `expired` and no code. A goal step that waits for the connection goes on waiting in each case. The core selects the destination and keeps the PKCE verifier. Restarting the core ends pending flows.
-
-The web app checks the active flow when its window regains focus. A completed flow shows the signed-in state. Cancelling in the app or pasting a matching provider denial ends the flow and restores the login controls. This flow applies to MCP servers. For a [runner sign-in](nodes.md#runner-sign-in), the node reports the result of the tool's own login command.
+The [owner API](../../contracts/openapi/permissions.yaml) starts a flow at `POST /oauth/flows`. Read its status with `GET /oauth/flows/{flow_id}`. Post to its `/complete` or `/cancel` path within ten minutes. Completion consumes the flow before exchange. A failed exchange requires a fresh sign-in. `error_code` in the status says why a sign-in failed: `declined`, `connection_changed`, `account_changed`, `exchange_failed` or `not_saved`. An expired one has the status `expired` and no code. The core selects the destination and keeps the PKCE verifier. Restarting the core ends pending flows.

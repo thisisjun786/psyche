@@ -8,7 +8,7 @@ There are three ownership strata:
 - `classes/*.kdl` defines model-lineage truths: behavior inherent to a model line, optionally scoped to the providers or request adapters where the census established it.
 - `providers/<id>.kdl` is a provider's entry: its catalog identity (default model, env keys, discovery wiring, optional authored seed rows — see [Provider catalog grammar](#provider-catalog-grammar)) plus its deployment contract: behavior imposed by the host and documented per-model residue that taxonomy cannot express exactly.
 - `runtime/behavior.kdl` defines heuristics used before or outside exact model lookup: responses routing, API routes, quota tiers, plan requirements, model limits, roster exclusions, hosted defaults, pricing peers.
-- `auth/<provider>.kdl` defines the provider's auth contract: display name, env-var fallback, credential storage/format, and the declarative login / refresh flow that `@psyche-agent-runtime/ai`'s registry engines interpret (see [Auth grammar](#auth-grammar)).
+- `auth/<provider>.kdl` defines the provider's auth contract, including display name, env-var fallback, credential storage/format and upstream login and refresh flows (see [Auth grammar](#auth-grammar)). This runtime keeps only the environment hooks.
 
 Do not move a statistically common provider behavior into a class file, or a lineage truth into a provider file. Absence is not evidence that a capability is stripped. Preserve comments that record census provenance, reviewed exceptions, and why a `models` residue remains.
 
@@ -17,13 +17,13 @@ Both grammars are KDL v2. Unknown nodes/directives and malformed value shapes ar
 ## Regeneration and validation
 
 ```sh
-cd packages/catalog
+cd agent-runtime/packages/catalog
 bun run gen:compat        # compiles rules/ → src/compat/rules.json (committed)
-bun test test/compat-compile.test.ts test/compat-conformance.test.ts \
+bun test test/compat-conformance.test.ts \
          test/compat-taxonomy.test.ts test/compat-cascade.test.ts test/compat-parity.test.ts
 ```
 
-`compat-compile.test.ts` fails when `rules.json` drifts from the KDL sources; `compat-parity.test.ts` proves the engine reproduces every baked `models.json` compat/thinking value. Commit `rules.json` together with the KDL change.
+The upstream guide mentions `compat-compile.test.ts`, which is absent here. From the catalog package, review `git diff -- src/compat/rules.json` after regeneration. The [parity test](../../../test/compat-parity.test.ts) checks the engine's compatibility and thinking values against `../../models.json`. Commit `../rules.json` together with the KDL change.
 
 ## Taxonomy grammar
 
@@ -144,7 +144,7 @@ discovery {
 
 `recover-canonical-params` names providers whose runtime discovery recovers intrinsic base-model parameters from the bundled canonical reference index. `borrow-responses-route` declares sibling-gateway groups whose bundled catalogs hint the responses route; a provider may belong to at most one group. `responses-route-models` pins exact ids onto a provider's responses route. `billing-variant-suffix` declares suffixes (`-free`, `-contributor`) that share a transport with their base id; nothing else — pricing in particular — is derived from the base SKU.
 `trailing-marker` declares routing/quantization markers (`[-:]<marker>$`) a reseller appends without changing model identity; `reference-only-trailing-marker` markers are stripped only when recovering bundled metadata for a proxied id, never during canonical coalescing. `pro-reasoning-alias` names the reviewed base ids the generator projects `-pro` reasoning aliases from, per provider; `pro-reasoning-sweep` names providers swept for stale generated aliases during regeneration.
-`canonical-family-token` lists the vendor-lineage tokens that anchor generator-side canonical-family extraction and attached-version separator insertion (`gpt5` → `gpt-5`) — deliberately broader than the class taxonomy so open-weight lineages without a compat class still coalesce. `wrapper-prefix` and `synthetic-prefix` declare reseller wrapper (`duo-chat-`) and synthetic namespace (`hf:`) prefixes stripped during canonical candidate expansion; the candidate-generation and scoring algorithms stay in `scripts/equivalence.ts`, but every authored token they consume lives here.
+`canonical-family-token` lists the vendor-lineage tokens that anchor generator-side canonical-family extraction and attached-version separator insertion (`gpt5` → `gpt-5`) — deliberately broader than the class taxonomy so open-weight lineages without a compat class still coalesce. `wrapper-prefix` and `synthetic-prefix` declare reseller wrapper (`duo-chat-`) and synthetic namespace (`hf:`) prefixes stripped during canonical candidate expansion; the candidate-generation and scoring algorithms stay in `../../../scripts/equivalence.ts`, but every authored token they consume lives here.
 
 ## Cascade grammar
 
@@ -202,7 +202,7 @@ A row whose own id classifies as `unknown` but whose `requestModelId` does not r
 
 ### Axis vocabulary and value shapes
 
-The directive vocabulary is closed and lives in **`src/compat/axes.ts`** — one table mapping each kebab-case directive to its resolved camelCase field, namespace (`wire` / `thinking` / `catalog`), value shape, applicable compat records, and (for enums) accepted values. The compiler rejects unknown directives and out-of-vocabulary values against that table; consult it rather than a duplicated table here.
+The directive vocabulary is closed and lives in **`../axes.ts`** — one table mapping each kebab-case directive to its resolved camelCase field, namespace (`wire` / `thinking` / `catalog`), value shape, applicable compat records, and (for enums) accepted values. The compiler rejects unknown directives and out-of-vocabulary values against that table; consult it rather than a duplicated table here.
 
 The three value shapes are:
 
@@ -264,7 +264,7 @@ Opted in: Muse Code `muse-spark-1.3`, `muse-spark-1.3-contributor`, and the four
 
 `snapcompact-text-archive #true` gives a reader its snapcompact archive's kept text in place of the frames, the view a reader without image input gets, and its own snapcompact compaction sizes the archive by that text. DeepSeek V4.1 Flash bills images by area and cannot read 8px glyphs, so no frame layout matched its text recall at fewer tokens; it opts in on every host, as does the V4.1 Flash DeepSeek's API serves under its V4.0 ids ([`classes/deepseek.kdl`](classes/deepseek.kdl)). Other images it is sent stay images. Unassigned: frames.
 
-The routed-subscription registry axes (`upstream-rotation`, `region-upstreams-global|us|eu`, `region-limits-eu`, `credit-rates`, `list-price-from`, `routing-family`, `policy-aliases`, `entitlement`, `default-reasoning-off`) describe a gateway whose proxy fans one model out to several upstreams. They are read through `src/compat/factory-droid.ts` by Factory Droid discovery and its request provider, not materialized by `buildModel`. A provider-wide `region-upstreams-*` rule is the upstream serving table and a model rule replaces it for that region. `list-price-from "<provider>" ["<id>"]` shows a bundled row's list price beside the subscription's own billing; unlike seed values it is resolved at runtime and degrades to the seed's zero cost when the row is gone. See [`providers/factory-droid.kdl`](providers/factory-droid.kdl), whose wire and billing pool per model are `api-routes` and `quota-tiers` rules in `runtime/behavior.kdl`.
+The routed-subscription registry axes (`upstream-rotation`, `region-upstreams-global|us|eu`, `region-limits-eu`, `credit-rates`, `list-price-from`, `routing-family`, `policy-aliases`, `entitlement`, `default-reasoning-off`) describe a gateway whose proxy fans one model out to several upstreams. They are read through `../factory-droid.ts` by Factory Droid discovery and its request provider, not materialized by `buildModel`. A provider-wide `region-upstreams-*` rule is the upstream serving table and a model rule replaces it for that region. `list-price-from "<provider>" ["<id>"]` shows a bundled row's list price beside the subscription's own billing; unlike seed values it is resolved at runtime and degrades to the seed's zero cost when the row is gone. See [`providers/factory-droid.kdl`](providers/factory-droid.kdl), whose wire and billing pool per model are `api-routes` and `quota-tiers` rules in `runtime/behavior.kdl`.
 
 `credit-rates` accepts the same optional `effective-rates` block of named dated cards as `cost-patch`, parsed by the same code: each card has a distinct ISO UTC `effective-from` and any of `input`/`output`/`cache-read`, and the latest card at or before the moment the model browser renders overwrites the legs it names. A vendor credit promotion is two cards, the discounted rate from its start and the base rate again from its end, so a card left behind after the end changes nothing. See [`providers/factory-droid.kdl`](providers/factory-droid.kdl).
 
@@ -364,7 +364,7 @@ behavior {
 
 `retry-reset-timezone` matches the provider ID first; `base-url` also applies its offset to custom IDs using the same upstream endpoint. An explicit timezone in the response overrides either assumption.
 
-`exclude-discovery-modes` takes one or more exact, case-sensitive upstream mode strings plus `provider=`; discovery mappers preserve missing, malformed, and unknown modes unless the provider policy explicitly lists them. Matcher properties on `route` / `exclude-models` / `tier` nodes are `exact=` / `prefix=` / `substring=` / `glob=`, repeatable. `strip-prefix=#true` on a prefix route strips the matched prefix off the wire id. Values are copied verbatim from the TS constants they replaced; runtime accessors live in `src/compat/behavior.ts`.
+`exclude-discovery-modes` takes one or more exact, case-sensitive upstream mode strings plus `provider=`; discovery mappers preserve missing, malformed, and unknown modes unless the provider policy explicitly lists them. Matcher properties on `route` / `exclude-models` / `tier` nodes are `exact=` / `prefix=` / `substring=` / `glob=`, repeatable. `strip-prefix=#true` on a prefix route strips the matched prefix off the wire id. Values are copied verbatim from the TS constants they replaced; runtime accessors live in `../behavior.ts`.
 
 `model-tokenizer "<family>" "<id>" …` assigns a raw-text tokenizer to exact wire IDs, compared case-insensitively after the last `/`. A nested gateway prefix does not change the tokenizer, but an unlisted variant or rolling alias does not inherit it. `ModelSpec.tokenizer` takes precedence, followed by `requestModelId` when it differs from the catalog ID.
 
@@ -374,7 +374,7 @@ behavior {
 
 ## Auth grammar
 
-Every provider has exactly one `auth "<id>" { … }` node under `auth/`; `auth/_order.kdl` holds a single `login-order "id" …` node pinning the `/login` roster order (every provider with a `login` and `show-in-login-list` unset/true must appear; providers without a login sort alphabetically after it) and the `login-group` menus described below. Runtime accessors live in `src/compat/auth.ts`. Every catalog provider (a `providers/<id>.kdl` with `default-model`) needs an auth node; `gen:compat` rejects one without.
+Every provider has exactly one `auth "<id>" { … }` node under `auth/`; `auth/_order.kdl` holds a single `login-order "id" …` node pinning the `/login` roster order (every provider with a `login` and `show-in-login-list` unset/true must appear; providers without a login sort alphabetically after it) and the `login-group` menus described below. Runtime accessors live in `../auth.ts`. Every catalog provider (a `providers/<id>.kdl` with `default-model`) needs an auth node; `gen:compat` rejects one without.
 
 ```kdl
 auth "anthropic" {
@@ -461,13 +461,13 @@ Login kinds:
 - `login "api-key" { auth-url "…"; instructions "…"; prompt "…" placeholder="…"; empty-fallback "…"; normalize "strip-bearer"; validate … }` — `validate "chat-completions" base-url= model= tolerate-model-denied= max-tokens-field= max-tokens=`, `validate "anthropic-messages" base-url= model=`, or `validate "models-endpoint" url= base-url-env= base-url-path= base-url-append= headers-hook=` (`base-url-path`, default `/models`, is appended to the `base-url-env` value and needs it; `base-url-append` ensures a path segment on that value first, e.g. `/v1` for bases that may be bare origins); all accept `label=` (error-message label, defaults to `name`), `optional=#true` (only auth failures reject), and `trust-forbidden=#true` (requires `optional=#true`; a 403 no longer rejects, so only a 401 does).
 - `login "oauth-code" { … }` as above; `token`/`refresh` `params` string values may use `{code}`, `{state}`, `{redirect_uri}`, `{code_verifier}`, `{client_id}`, `{client_secret}`, `{refresh_token}`, `{scope}`, and a numeric value (`expires_in 31536000`) is sent as a JSON number; the standard grant parameters are sent unless `standard=#false`.
 - `login "device-code" { client-id …; base-url "…"; scopes …; headers-hook "…"; device url="{base}/…" body="form" { params {…} headers {…} }; token url="…" url-hook="…"; response user-code= device-code= verification-uri= verification-uri-complete= interval= expires-in=; instructions "Enter code: {user_code}"; credential {…}; userinfo …; after-exchange hook=… }`.
-- `login "custom" hook="name"` — the whole flow is a named `@psyche-agent-runtime/ai` hook (`src/registry/hooks/custom.ts`).
+- `login "custom" hook="name"` delegates the flow to a named [upstream login hook](https://github.com/can1357/oh-my-pi/blob/e8c09171198f8efaff4aefd54c8ce892a529b742/packages/ai/src/registry/hooks/custom.ts). The [local registry](../../../../ai/src/registry/hooks/index.ts) leaves the login table empty.
 
-Hook names are validated against the hook tables in `@psyche-agent-runtime/ai/src/registry/hooks` by that package's `auth-hooks-registry` test. Values marked `encoding="base64"` are public OAuth client ids stored obfuscated to keep secret scanners quiet; they are decoded at runtime.
+The upstream `auth-hooks-registry` test checks hook names against the AI package's hook tables. This checkout omits that test. Values marked `encoding="base64"` are public OAuth client ids stored obfuscated to keep secret scanners quiet; they are decoded at runtime.
 
 ## Provider catalog grammar
 
-The root `provider "<id>"` node of `providers/<id>.kdl` carries the catalog entry next to the cascade rules. A file that declares `default-model` is a catalog provider; a file without it is wire-compat only (custom provider ids such as `llama.cpp`) and may not carry any other entry node. The compiled entries live in `rules.json` under `providers`, keyed by id; runtime accessors are in `src/compat/providers.ts`, and `provider-models/descriptors.ts` pairs each entry with its model-manager factory — the only provider fact that stays in code.
+The root `provider "<id>"` node of `providers/<id>.kdl` carries the catalog entry next to the cascade rules. A file that declares `default-model` is a catalog provider; a file without it is wire-compat only (custom provider ids such as `llama.cpp`) and may not carry any other entry node. The compiled entries live in `../rules.json` under `providers`, keyed by id; runtime accessors are in `../providers.ts`, and `../../provider-models/descriptors.ts` pairs each entry with its model-manager factory — the only provider fact that stays in code.
 
 ```kdl
 provider "sakana" {
@@ -509,7 +509,7 @@ provider "muse-code" {
 
 `endpoint-type "engine"` or `endpoint-type "gateway"` at a provider root makes the id a models.yml endpoint `type`: a custom provider naming it gets `providerType: "<id>"`, so this file's rules apply under the custom provider's name. Wire-compat-only files may declare it (`providers/sglang.kdl`); it compiles into `endpointTypes` in `rules.json`, read through `endpointTypes()`. Adding an engine is one file: the marker plus its `on-api "openai-completions"` dialect. An `alias "<name>" …` child under the marker names other engines that serve the same wire (e.g. `aphrodite` under `vllm`); a models.yml `type` naming one resolves to the marked id. Aliases compile into `endpointTypeAliases` (`endpointTypeAliases()`); an alias may not repeat or name another endpoint type.
 
-`detect` children under the marker fingerprint the type for custom providers that declare no `type`. Detection makes only GETs, never inference: `{base}/models` plus every path a `detect` names, under the server root (the base URL minus a trailing `/v1`; `endpointProbePlan` / `endpointRootUrl` in `src/compat/endpoint-detection.ts`). One `detect` is one sufficient signal; its properties must all hold, and a type matches when any of its `detect` nodes does:
+`detect` children under the marker fingerprint the type for custom providers that declare no `type`. Detection makes only GETs, never inference: `{base}/models` plus every path a `detect` names, under the server root (the base URL minus a trailing `/v1`; `endpointProbePlan` / `endpointRootUrl` in `../endpoint-detection.ts`). One `detect` is one sufficient signal; its properties must all hold, and a type matches when any of its `detect` nodes does:
 
 ```kdl
 endpoint-type "engine" {
@@ -528,7 +528,7 @@ Only `discovery` enrolls a provider in `generate-models.ts`; providers without i
 
 `automatic-default #false` keeps a provider available for explicit selection but excludes it from startup fallback and automatic model presets. The default is `#true`; `apple` opts out because its on-device context cannot accommodate the standard coding-agent prompt in many projects.
 
-`kind-apis { <kind> "<api>" }` maps each non-chat kind (`image`, `tts`, `stt`, `embedding`, `rerank`, `video`) to the API discovery assigns rows of that kind. A runner API must sit under the kind it serves (`RUNNER_API_KINDS` in `src/types.ts`); chat APIs, which serve hosted image generation, and multi-kind `local-inference` may back any kind.
+`kind-apis { <kind> "<api>" }` maps each non-chat kind (`image`, `tts`, `stt`, `embedding`, `rerank`, `video`) to the API discovery assigns rows of that kind. A runner API must sit under the kind it serves (`RUNNER_API_KINDS` in `../../types.ts`); chat APIs, which serve hosted image generation, and multi-kind `local-inference` may back any kind.
 
 ### Seed rows
 

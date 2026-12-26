@@ -1,17 +1,17 @@
 # Learning
 
-> Architecture: [Cognition engine (Moirai)](../ARCHITECTURE.md#cognition-engine-moirai)
+> [Cognition engine (Moirai)](../../cognition-engine/README.md) · [Core and terminal](../development/modules.md#core-and-terminal)
 
 ## Learning review gate
 
-The learning review gate prevents LINA from generalizing from a single case. What a learning review finds stays in Memory as data with its sources; nothing in the built-in library and nothing a model reads as instructions is created or edited at run time.
+The learning review gate prevents an agent from generalizing from a single case. What a learning review finds stays in Memory as data with its sources. A review cannot change the built-in library or model instructions.
 
 ### Evidence intake and queueing
 
 Candidate evidence is recorded in `learning.evidence` (scoped per agent via `lina_agent_rows`) from two triggers:
 
 - **Goal end (`goal_end`):** when an open goal in `goals.goals` transitions to `done` or `stopped`, the `learning.on_goal_end` trigger collects the canonical sources cited in that goal's session (`memory.sources` and `memory.reads`) and its normalized subjects (referenced page slugs, goal area, or goal title). Opening a page references it and the passages its shown lines cite; when one of those lines goes, also by an edit of the Brain file, the goal leaves no evidence: none is recorded if it is still open, and what was recorded is removed if it has ended.
-- **Extraction page change (`page_change`):** when background extraction (`core/src/memory/refine/extract.rs` and `reads.rs`) writes lines to a Brain page, it records the source session, canonical source key, changed page slug, and extracted fact summary.
+- **Extraction page change (`page_change`):** when background extraction ([`extract.rs`](../../core/src/memory/refine/extract.rs) and [`reads.rs`](../../core/src/memory/refine/reads.rs)) writes lines to a Brain page, it records the source session, canonical source key, changed page slug, and extracted fact summary.
 
 A review is queued in `learning.review_queue` (at most one unsettled review per agent) **only** when unshown evidence (`shown_in_review_id IS NULL`), aggregated across all unshown rows belonging to each session, contains two sessions that satisfy all three independence conditions:
 
@@ -60,8 +60,8 @@ Every review leaves an append-only row in `learning.reviews` (even when nothing 
   - *Addresses, numbers, dates:* in a run, a whole web address, a whole file path and a date without its time each count as one very common word. So a sentence with a date or a site is compared like any other, and a shared folder or day alone is no quote, nor a shared site without a link. Quotation marks and brackets, also curly and Korean ones, end an address. Neighbouring groups of digits with 9 to 15 digits together count, so a year beside a phone number hides nothing. A code with hyphens is the same as without them (`VK-60318`, `VK60318`). A date counts by itself only with a link; a compact date (`20261224`) never does.
   - A forgotten passage and the ones that overlap it are compared once, as one text.
   - The marks and the list of very common words are in `memory.quote_marks`. They are provisional.
-- **Library proposals (`learning.proposals`):** at most one proposal per finding; a second review appends its evidence to the existing row. `branch_pr` proposals need no approval card; only a `public_issue` on a public repository asks under the `post_publish` approval floor (`goals::open_proposal_cards`).
-- **Owner custom-skill offers (`learning.custom_skill_offers`):** data-only offers for the person to register; reviews never create or edit skills, `library/`, or the frozen prompt prefix.
+- **Library proposals (`learning.proposals`):** at most one proposal per finding. A second review appends its evidence to the existing row.
+- **Owner custom-skill offers (`learning.custom_skill_offers`):** data-only offers for the person to register. Reviews never create or edit skills, the [built-in library](../../method-engine/README.md), or the frozen prompt prefix.
 - **Brain knowledge (`memory.apply_learned_knowledge`):** applies corroborated non-instruction facts directly to shared database-only Brain pages (`Refinements/<page_id>.md`, revertible in Forge history) with no draft or accept step, refusing owner files, marked person files, agent pages, and `owner`-grade lines.
 
 ### Delivering findings as data and retiring them
@@ -81,7 +81,7 @@ The person can ask the agent to drop or reopen an entry in conversation. After a
 
 ### Read an entry
 
-`GET /agents/{agent}/notebook` lists entries in reverse order of opening. `GET /agents/{agent}/notebook/{id}` returns an entry and its tries in time order. The [talk API](../../contracts/openapi/talk.yaml) defines both responses.
+In the [notebook implementation](../../core/src/memory/notebook.rs), `list` returns entries in reverse order of opening. `detail` returns an entry and its tries in time order.
 
 `memory.notebook_evidence` checks ownership, the turn and both source and span digests on each read. The measured line comes from that span. A missing or invalid span removes the try from the response. Forgetting a source also clears the method and retry reason. An entry with no remaining match loses its kept verdict.
 

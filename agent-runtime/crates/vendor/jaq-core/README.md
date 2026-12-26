@@ -4,7 +4,7 @@ Vendored copy of [jaq-core 3.1.2](https://crates.io/crates/jaq-core/3.1.2), lice
 
 ## Why
 
-pi's `jq` builtin (`crates/pi-builtins/src/jq.rs`) must behave like jq 1.8.2, not like jaq: the same grammar, evaluation order, error messages and exit statuses. The interpreter changes below follow jq's sources (`src/lexer.l`, `src/parser.y`, `src/compile.c`, `src/linker.c`, `src/execute.c`, `src/builtin.jq`), and each names the function it mirrors.
+The `jq` builtin (`../../builtins/src/jq.rs`) must match jq 1.8.2's grammar, evaluation order, error messages and exit statuses. The changes below follow upstream jq's lexer, parser, compiler, linker, execution engine and builtins. Each names the function it mirrors.
 
 ## Local changes
 

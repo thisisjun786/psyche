@@ -32,7 +32,20 @@ For a future review gate, require the same repository, PR author `github-actions
 
 ## The crates
 
-`Cargo.toml` names the crates that build alone. `core/` is here with its history and stands under `exclude`. `agent-runtime/` is a workspace of its own. LINA's `services/` are not here.
+`Cargo.toml` names the crates that build alone. `core/` is here with its history and stands under `exclude`. `agent-runtime/` is a workspace of its own.
+
+## Guide paths
+
+Run `python3 scripts/ci/check_doc_paths.py` before and after moving a folder.
+Checks reads AGENTS.md and README.md anywhere and Markdown under `docs/core/`
+and `docs/development/`. It checks local link targets and single paths in
+code spans. Include a slash in a code path, including a trailing slash for
+a directory. Use `./` or `../` for a path relative to the guide. An
+unprefixed path can also start at the repository root.
+
+Use prose for historical names and mark planned parts explicitly.
+The optional `--audit` also reports paths in the decision records,
+manifesto and architecture documents.
 
 ## Nothing of LINA comes back
 

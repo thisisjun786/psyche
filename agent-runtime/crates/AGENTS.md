@@ -34,7 +34,7 @@ Read the [runtime guide](../AGENTS.md) first. `shell/`, `builtins/` and `natives
 
 ## CONVENTIONS
 
-- LINA's own crates are named `psyche-agent-runtime-<role>`. Vendored crates and the add-on keep their old names
+- Runtime crates are named `psyche-agent-runtime-<role>`. Vendored crates and the add-on keep their old names
   ([names that stay](../../docs/development/modules.md#compatibility-and-history)).
 - List a new crate in `members` of `agent-runtime/Cargo.toml` by hand. The manifest avoids a glob because a leftover
   folder without a manifest would break the whole workspace.
@@ -51,8 +51,7 @@ Read the [runtime guide](../AGENTS.md) first. `shell/`, `builtins/` and `natives
 - **Do not edit `ast/src/language/wasm_grammars.rs`.** It is a generated table of grammar files and digests.
   Its generator, `agent-runtime/scripts/gen-grammars.ts`, still writes to a folder that no longer exists; fix that path first.
 - **Do not change a vendored crate silently.** Record it under "Local changes" in that crate's `README.md`.
-- **Do not trust green CI as a test result.** CI runs `check:rs` (format and Clippy) and builds the add-on. Only
-  TypeScript tests exercise it there. No CI job runs the Rust tests of these crates, so run them yourself.
+- **Run the Rust tests locally.** The [repository status](../../README.md#what-exists-today) lists the runtime checks still outside CI.
 
 ## COMMANDS
 

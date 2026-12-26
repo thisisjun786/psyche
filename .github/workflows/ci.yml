@@ -55,6 +55,8 @@ jobs:
         run: python3 -m scripts.ci.main_gate
       - name: Psyche points to nothing of LINA beyond the known crossings
         run: python3 scripts/ci/check_psyche_alone.py --base HEAD^1
+      - name: Paths in contributor guides exist
+        run: python3 scripts/ci/check_doc_paths.py
       - name: No secret and no personal data
         env:
           PERSONAL_DATA_NAMES: ${{ !inputs.target && secrets.PERSONAL_DATA_NAMES || '' }}

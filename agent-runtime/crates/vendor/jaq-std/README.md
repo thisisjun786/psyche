@@ -4,7 +4,7 @@ Vendored copy of [jaq-std 3.0.4](https://crates.io/crates/jaq-std/3.0.4), licens
 
 ## Why
 
-pi's `jq` builtin (`crates/pi-builtins/src/jq.rs`) must behave like jq 1.8.2, not like jaq. jaq-std holds the standard library, so the builtins' results and error messages are brought in line with jq's `src/builtin.jq` and `src/builtin.c` here.
+The `jq` builtin (`../../builtins/src/jq.rs`) must match jq 1.8.2. jaq-std holds the standard library, so the builtins' results and error messages follow upstream jq's `builtin.jq` and `builtin.c`.
 
 ## Local changes
 

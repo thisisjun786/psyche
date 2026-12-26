@@ -7,10 +7,10 @@ Psyche has seven engines. Each folder at the repository root names its role. The
 | Folder | Role | What is here today |
 | --- | --- | --- |
 | [`agent-runtime/`](../../agent-runtime/) | Runtime (Icarus) | Sessions, model calls and tools. The runtime builds here. Its [checks run by hand](not-running-yet.md). |
-| [`behavior-engine/`](../../behavior-engine/) | Behavior engine (Pieria) | Shared instructions in `prompts/base/`. A product supplies its own agents and worker roles. |
+| [`behavior-engine/`](../../behavior-engine/) | Behavior engine (Pieria) | Shared instructions in `behavior-engine/prompts/base/`. A product supplies its own agents and worker roles. |
 | [`cognition-engine/`](../../cognition-engine/) | Cognition engine (Moirai) | Ontology, trust ranking and recall. Database access, relationships and tastes still live in `core/src/memory/`. |
 | [`world-engine/`](../../world-engine/) | World engine (Cradle) | `world-engine/src/world` holds the simulation. `core/src/world` keeps identity access when simulation is off. |
-| [`storage-engine/`](../../storage-engine/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../storage-engine/postgres/server/README.md) under `postgres/`, the store and large files under `src/`. The backup and restore code in `src/cli/` still depends on core. |
+| [`storage-engine/`](../../storage-engine/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../storage-engine/postgres/server/README.md) under `storage-engine/postgres/`, the store and large files under `storage-engine/src/`. The backup and restore code in `storage-engine/src/cli/` still depends on core. |
 | [`method-engine/`](../../method-engine/) | Method engine (Larnax) | Reviewed workflows, kits, skills and scenarios. Method selection has yet to move here. |
 | [`model-gateway/`](../../model-gateway/) | Model gateway (RIYA) | README only. The current gateway is external (Magpie). |
 
@@ -30,18 +30,7 @@ A shared event belongs to the world engine (Cradle). The cognition engine interp
 
 ## Compatibility and history
 
-The [folder rename](https://github.com/thisisjun786/psyche/issues/19) changed `agents/` to `behavior-engine/`, `storage/` to `storage-engine/` and `toolbox/` to `method-engine/`. Earlier decisions and migrations retain historical names. Package names such as `lina-storage` and `lina-cognition`, tool identifiers, environment variables and stored data are unchanged by the move.
-
-The following notes record the earlier rename in LINA.
-
-- **The tool `lina-engine`.** Runs, settings (`worker.runners`), node reports and kit manifests store the tool identifier `lina-engine`. Its program is `lina-agent-runtime`. A node whose `PATH` has no `lina-agent-runtime` runs
-  `lina-engine`, the program's name before the rename ([nodes.md](../core/nodes.md#worker-engine-protocol)).
-- **State and variables from before the rename.** The runtime moves `state/lina-engine` to `state/lina-agent-runtime`,
-  and reads `LINA_ENGINE_HOME` and `LINA_ENGINE_NATIVES_DIR` when the current names are unset. The core and nodes pass
-  both names ([engine.md](../core/engine.md#engine-state)).
-- **`lina-core`** names the server crate and binary only. The native apps' platform-free crate is `lina-native-client`.
-- **Names of vendors, the add-on and history.** LINA's own Rust crates under `agent-runtime/crates` are named
-  `lina-agent-runtime-<role>`. The vendored crates under `agent-runtime/crates/vendor` keep their upstream names, and the
-  native add-on keeps its ABI names. The `~/.omp` data and cache roots and the `OMP_*` and `PI_*` variables stay
-  ([agent-runtime/AGENTS.md](../../agent-runtime/AGENTS.md)). `CHANGELOG.md`, `docs/releases/`, applied migrations and
-  `scripts/rename-engine.mjs` keep the names they recorded.
+The [folder rename](https://github.com/thisisjun786/psyche/issues/19) changed
+the names agents, storage and toolbox to `behavior-engine/`, `storage-engine/`
+and `method-engine/`. Earlier decisions and migrations retain historical names.
+See the [runtime guide](../../agent-runtime/AGENTS.md) for compatibility rules.

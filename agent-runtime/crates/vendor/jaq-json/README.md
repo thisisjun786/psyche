@@ -4,7 +4,7 @@ Vendored copy of [jaq-json 2.0.3](https://crates.io/crates/jaq-json/2.0.3), lice
 
 ## Why
 
-pi's `jq` builtin (`crates/pi-builtins/src/jq.rs`) must behave like jq 1.8.2, not like jaq: the same output bytes, error messages and exit statuses. jaq-json defines the value type, number semantics, JSON reading and writing, so most of that parity lives here. Each change names the jq 1.8.2 function it mirrors. pi's `jq` also runs inside the host process, where a stack overflow kills it, so recursion over nested values is bounded as jq bounds it.
+The `jq` builtin (`../../builtins/src/jq.rs`) must match jq 1.8.2's output bytes, error messages and exit statuses. jaq-json defines the value type, number semantics, JSON reading and writing, so most of that parity lives here. Each change names the jq 1.8.2 function it mirrors. The builtin runs inside the host process, where a stack overflow kills it, so recursion over nested values is bounded as jq bounds it.
 
 ## Local changes
 

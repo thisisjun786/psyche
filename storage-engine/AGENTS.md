@@ -44,7 +44,7 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 
 ## Commands
 
-The checks are under [Verification](README.md#verification). `cargo test --locked -p psyche-storage` covers the HTTP client and the large files only. The tests of the database are in `core/tests/`, so run these from the repository root too:
+The checks are under [Verification](README.md#verification). `cargo test --locked -p psyche-storage` covers the HTTP client and the large files only. The database tests in `core/tests/` depend on the [excluded core](../docs/development/not-running-yet.md#mnemosyne). These commands will apply once the core builds in the workspace:
 
 ```sh
 cargo test --locked -p lina-core --test memory_suite migrate

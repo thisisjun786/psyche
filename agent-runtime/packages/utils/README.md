@@ -33,4 +33,4 @@ Ships TypeScript source directly (no build step); requires Bun ≥ 1.4.4.
 ## References
 
 - [Monorepo README](https://github.com/can1357/oh-my-pi#readme)
-- [CHANGELOG](./CHANGELOG.md)
+- [Upstream changelog](https://github.com/can1357/oh-my-pi/blob/e8c09171198f8efaff4aefd54c8ce892a529b742/packages/utils/CHANGELOG.md)

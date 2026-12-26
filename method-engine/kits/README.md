@@ -1,6 +1,6 @@
 # Work kits
 
-> Architecture: [Library](../../docs/ARCHITECTURE.md#library)
+> [Method engine](../README.md)
 
 A work kit is what a LINA Worker run is given for its task's kind of work. Each kit is one folder, `method-engine/kits/<kind>/`, with four parts.
 
@@ -15,7 +15,7 @@ A kit changes only through a pull request. Nothing creates or edits one at runti
 
 ## The manifest
 
-`kits::parse` (`core/src/kits.rs`) reads a manifest from the text the build holds and opens no file. Every key is required except `writes` and `unavailable`, and an unknown key is refused, so a kit states what it does not use with an empty value.
+`kits::parse` in [`core/src/platform/assets/kits.rs`](../../core/src/platform/assets/kits.rs) reads a manifest from the text the build holds and opens no file. Every key is required except `writes` and `unavailable`, and an unknown key is refused, so a kit states what it does not use with an empty value.
 
 ```yaml
 kind: sample
@@ -75,7 +75,7 @@ Rules the parser holds:
 A manifest declares. It approves nothing and runs nothing.
 
 - **Spending.** `spend_limit` is a reference to the person's budgets and sets no amount. The parser reads `paid_tools` by the spend gate's rules into the gate's own form, so an entry the gate would refuse fails the kit. A declared tool is only priced: whether a call runs is the spend gate's decision.
-- **Sending.** `outbound` names candidates. The node matches `writes` against the [actual request](../../docs/core/nodes.md#worker-outbound-gate). Listing an operation cannot remove its approval requirement.
+- **Sending.** `outbound` names candidates. Listing an operation in `writes` cannot remove its approval requirement.
 - **Browser profiles.** No key names one, in a manifest or a config. A task names an account in `plan`, the core finds its profile and keeps it in `needs.browser`, and only the node that holds the profile knows its folder.
 - **Outward steps.** `ask_first` names the steps. Whether a run may take one is for its task to say.
 
@@ -101,13 +101,15 @@ The kit tests check relative Markdown links starting with `./` or `../` in skill
 
 ## What a change reaches
 
+The command examples below require `lina-core`, which is [excluded from the workspace](../../docs/development/not-running-yet.md#jobs-that-are-missing).
+
 A skill such as `principle-prove-it-works` is shared, so a change made for one kit changes the others. From the checkout, list what a change reaches:
 
 ```sh
 cargo run -p lina-core --bin lina-core -- library impact method-engine/skills/principle-prove-it-works/SKILL.md
 ```
 
-The answer comes from the manifests and the pages, so there is no list to keep. `skills` holds the changed skills and every skill that leads to one of them, `kits` the kinds of work whose runs are given a changed skill (`other` is a run no kit claims), `pages` the pages outside `skills/` that changed or name one, and `checks` the scripts to run again. A page that builds a path from a placeholder such as `../<name>/SKILL.md` counts as leading to every skill. When the readers of a changed file cannot be told, `everything` says why and the answer holds every skill and kit.
+The answer comes from the manifests and the pages, so there is no list to keep. `skills` holds the changed skills and every skill that leads to one of them, `kits` the kinds of work whose runs are given a changed skill (`other` is a run no kit claims), `pages` the pages outside `../skills/` that changed or name one, and `checks` the scripts to run again. A page that builds a path from a placeholder such as `../<name>/SKILL.md` counts as leading to every skill. When the readers of a changed file cannot be told, `everything` says why and the answer holds every skill and kit.
 
 ## What a step can open
 

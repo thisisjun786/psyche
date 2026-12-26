@@ -1,6 +1,6 @@
 # coding-agent
 
-The agent session and everything around it: built-in tools, subagents, MCP, settings, prompts. LINA runs it through `agent-runtime/lina/host.ts`, never as a command of its own. [README.md](README.md) and [DEVELOPMENT.md](DEVELOPMENT.md) still describe the fork's terminal app, much of which was removed: trust the code over them. Shared rules are in [agent-runtime/AGENTS.md](../../AGENTS.md).
+The agent session and everything around it: built-in tools, subagents, MCP, settings, prompts. The runtime runs it through `agent-runtime/lina/host.ts`, never as a command of its own. [README.md](README.md) and [DEVELOPMENT.md](DEVELOPMENT.md) still describe the fork's terminal app, much of which was removed: trust the code over them. Shared rules are in [agent-runtime/AGENTS.md](../../AGENTS.md).
 
 ## Structure
 

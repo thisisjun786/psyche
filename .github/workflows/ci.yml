@@ -142,6 +142,12 @@ jobs:
         run: cargo clippy --manifest-path tests/icarus-kit/Cargo.toml --locked --workspace --all-targets -- -D warnings
       - name: Test Icarus kit
         run: cargo test --manifest-path tests/icarus-kit/Cargo.toml --locked --workspace
+      - name: Check seat kit formatting
+        run: cargo fmt --manifest-path tests/seat-kit/Cargo.toml --all -- --check
+      - name: Lint seat kit
+        run: cargo clippy --manifest-path tests/seat-kit/Cargo.toml --locked --workspace --all-targets -- -D warnings
+      - name: Test seat kit
+        run: cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --workspace
 
   toolbox:
     name: Toolbox

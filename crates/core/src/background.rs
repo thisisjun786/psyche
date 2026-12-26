@@ -2,12 +2,13 @@
 //! Wake independent workers at startup, at planned times and after durable run ends.
 use crate::live::Wall;
 use psyche_model::Clock;
-use psyche_outlets::{
-    commit::Commit,
-    run::{Worker, WorkerError},
-};
+#[cfg(test)]
+use psyche_outlets::commit::Commit;
+use psyche_outlets::run::{Worker, WorkerError};
+#[cfg(test)]
+use psyche_runtime::drive::seat::FileSeat;
 use psyche_runtime::{
-    drive::{Driver, Outcome, Runner, seat::FileSeat},
+    drive::{Driver, DriverSeat, Outcome, Runner},
     host::private::PrivateHost,
 };
 use psyche_types::{At, Cancel, Committed, Owner, Refusal};
@@ -23,6 +24,8 @@ use tokio::{
 mod schedule;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod world;
 
 // Independent of the seat's try limit: an unavailable model refunds its try.
 const DRAIN_FAILURES: u32 = 3;
@@ -106,7 +109,7 @@ impl Background {
         &mut self,
         rt: &Runtime,
         host: Arc<PrivateHost>,
-        seat: Arc<FileSeat>,
+        seat: Arc<dyn DriverSeat>,
         owner: Owner,
         worker: impl Worker + 'static,
     ) {
@@ -117,7 +120,7 @@ impl Background {
         &mut self,
         rt: &tokio::runtime::Handle,
         host: Arc<PrivateHost>,
-        seat: Arc<FileSeat>,
+        seat: Arc<dyn DriverSeat>,
         owner: Owner,
         worker: impl Worker + 'static,
         clock: impl Clock + 'static,

@@ -139,7 +139,7 @@ pub fn act(input: &Value) -> Value {
         let (hour, minute) = now.split_once(':').unwrap();
         let soon = format!("{hour}:{:02}", minute.parse::<u32>().unwrap() + 3);
         let next = json!({"days": 0, "at": soon, "place": format!("{agent}-home"), "what": "Fetches a pencil."});
-        plans.push(json!({"move": "new", "aim": "Draw.", "next": next}));
+        plans.push(json!({"move": "new", "purpose": "Draw.", "next": next}));
     }
     let walk = |at: &str, until: &str| json!({"at": at, "until": until, "place": "pier", "what": "Reads the gauge.", "with": []});
     // One of them comes while the others are already talking.
@@ -184,6 +184,17 @@ pub fn act(input: &Value) -> Value {
     answer
 }
 
+/// A model held to the schema can only make the moves it names.
+fn allowed(moves: &Value, change: &Value) -> bool {
+    moves.as_array().unwrap().iter().any(|kind| {
+        let names = |field: &str| match kind["properties"][field]["enum"].as_array() {
+            Some(names) => names.contains(&change[field]),
+            None => change[field].is_null(),
+        };
+        names("move") && names("plan")
+    })
+}
+
 /// Plays `act`, keeps every request and can be told to talk nonsense.
 #[derive(Default)]
 pub struct Players {
@@ -208,7 +219,14 @@ impl Model for Players {
         let answer = if self.nonsense {
             json!({"weather": "fine"})
         } else {
-            act(&input(wire))
+            let mut answer = act(&input(wire));
+            if let Some(plans) = answer.get_mut("plans").and_then(Value::as_array_mut) {
+                let body: Value = serde_json::from_slice(&wire.bytes).unwrap();
+                let schema = &body["output_config"]["format"]["schema"];
+                let moves = &schema["properties"]["plans"]["items"]["anyOf"];
+                plans.retain(|change| allowed(moves, change));
+            }
+            answer
         };
         Box::pin(async move { Ok(Box::new(Reply::new(&answer)) as Box<dyn Answering>) })
     }

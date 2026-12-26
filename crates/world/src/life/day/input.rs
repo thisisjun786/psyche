@@ -48,6 +48,27 @@ impl Day<'_> {
             && plan.agents.contains(&self.who.id)
     }
 
+    /// What two agreed on stands until both change it. Alone, one can only call it off.
+    pub(super) fn agreed(&self, plan: &Plan) -> bool {
+        plan.agents.len() > 1 && plan.next.as_ref().is_some_and(|n| n.at >= self.at)
+    }
+
+    /// The plans that `next`, `done` and `drop` may name now.
+    pub(super) fn choices(&self) -> [Vec<&PlanId>; 3] {
+        let pick = |fits: &dyn Fn(&Plan) -> bool| {
+            let plans = self.life.plans.iter();
+            plans
+                .filter(|(_, p)| self.open(p) && fits(p))
+                .map(|(id, _)| id)
+                .collect()
+        };
+        [
+            pick(&|p| !self.agreed(p)),
+            pick(&|p| !self.agreed(p) && !p.kept.is_empty()),
+            pick(&|_| true),
+        ]
+    }
+
     /// Where this character is, and from when they can leave.
     pub(super) fn here(&self) -> (&PlaceId, Ms) {
         match self.life.stays.get(&self.who.id) {

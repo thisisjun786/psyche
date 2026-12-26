@@ -319,8 +319,6 @@ fn offset_keeps_recorded_times() {
 #[test]
 fn nobody_falls_asleep_in_the_middle_of_a_talk() {
     let mut sim = Sim::new(1);
-    // Such a night is no absence either, however little is let pass.
-    sim.setting.rules.grace_ms = MINUTE;
     sim.step(at(0, 7, 0)).unwrap();
     let day = sim.life.days.get_mut("fern").unwrap();
     day.tries.clear();
@@ -333,6 +331,10 @@ fn nobody_falls_asleep_in_the_middle_of_a_talk() {
         panic!("expected sleep");
     };
     assert_eq!(at, over);
+    // Nor does a short grace send them home before it is over.
+    sim.setting.rules.grace_ms = 10_000;
+    assert_eq!(sim.due(bed + MINUTE), None);
+    assert!(matches!(sim.due(over + 10_001), Some(Due::Gap { .. })));
 }
 
 #[test]

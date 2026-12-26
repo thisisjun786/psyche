@@ -283,6 +283,62 @@ fn everyday_resets_at_local_midnight() {
 }
 
 #[test]
+fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    life.matters.insert(
+        "tie/fern+moss".into(),
+        Matter {
+            of: "fern".into(),
+            toward: "moss".into(),
+            text: "A page is missing.".into(),
+            opened: 0,
+            settled: None,
+        },
+    );
+    let encounter = Encounter {
+        sought_by: None,
+        agents: ["fern".into(), "moss".into()],
+        place: "pier".into(),
+        why: Meaning::Unsettled,
+    };
+    let meeting = meeting_id(t, &encounter);
+    let open = Body::Open(Open {
+        meeting: meeting.clone(),
+        at: t,
+        encounter,
+        held: true,
+    });
+    let close = Body::Close(Close {
+        meeting,
+        at: t,
+        until: t + MINUTE,
+        ending: Ending::Left,
+        what: None,
+        agreed: vec![],
+        sides: vec![],
+    });
+    for (key, body) in [("open", open), ("close", close)] {
+        life.apply(&s, &record(life.seq + 1, key, t, &body))
+            .unwrap();
+    }
+    let later = t + HOUR;
+    let why = |life: &Life, with: &[&str], start| {
+        let mut life = life.clone();
+        plan(&mut life, "fern", visit("pier", start, with));
+        let met = tick(&s, &life, start).encounters;
+        met.first().map(|e| e.why)
+    };
+    assert_eq!(why(&life, &[], later), None);
+    assert_eq!(why(&life, &["moss"], later), Some(Meaning::Sought));
+    for day in life.days.values_mut() {
+        day.until = at(1, 18, 0);
+    }
+    assert_eq!(why(&life, &[], at(1, 10, 0)), Some(Meaning::Unsettled));
+}
+
+#[test]
 fn first_meeting_names_the_visitor_even_when_both_seek() {
     let s = setting();
     let t = at(0, 10, 0);

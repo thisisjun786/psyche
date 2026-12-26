@@ -16,8 +16,8 @@ fn invalid(reason: &'static str) -> io::Error {
 }
 
 fn file_error(path: &Path, cause: io::Error) -> io::Error {
-    // Debug formatting quotes the supplied path and escapes terminal controls.
-    io::Error::new(cause.kind(), format!("--file {path:?}: {cause}"))
+    let path = crate::guides::quoted_path(path);
+    io::Error::new(cause.kind(), format!("--file {path}: {cause}"))
 }
 
 fn open_input(cwd: &Path, path: &Path) -> io::Result<File> {
@@ -103,7 +103,7 @@ pub fn instructions(options: &Options, default: &str, folder: &str) -> Instructi
     Instructions {
         fixed: text,
         session: if folder.contains(char::is_control) {
-            format!("Working directory: {folder:?}")
+            format!("Working directory: \"{}\"", folder.escape_debug())
         } else {
             format!("Working directory: {folder}")
         },

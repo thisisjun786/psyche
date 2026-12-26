@@ -281,6 +281,28 @@ const LATE_PREFIX_GROUPS: &[(&str, &str)] = &[
     ("GITHUB_PAT_", "[A-Za-z0-9_]{36,}"),
 ];
 
+/// Length of a complete replacement at the start of already masked text.
+/// A caller must not treat arbitrary text between guillemets as a mask.
+pub fn marker_len(text: &str) -> usize {
+    for marker in [SECRET, KEY_MASK] {
+        if text.starts_with(marker) {
+            return marker.len();
+        }
+    }
+    let Some(rest) = text.strip_prefix("«redacted:") else {
+        return 0;
+    };
+    for &(prefix, _, _) in &PREFIX.rules {
+        if rest
+            .strip_prefix(prefix)
+            .is_some_and(|tail| tail.starts_with("…»"))
+        {
+            return "«redacted:…»".len() + prefix.len();
+        }
+    }
+    0
+}
+
 fn token_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
 }

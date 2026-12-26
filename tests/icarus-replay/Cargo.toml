@@ -8,6 +8,16 @@ edition = "2024"
 publish = false
 license = "MIT"
 
+# Build the production worker alongside the cross-crate Hands tests.
+[[bin]]
+name = "replay-worker"
+path = "../../crates/tools/src/main.rs"
+test = false
+
+[dependencies]
+libc = "0.2.192"
+psyche-tools = { path = "../../crates/tools" }
+
 [dev-dependencies]
 psyche-loop = { path = "../../crates/loop" }
 psyche-record = { path = "../../crates/record" }

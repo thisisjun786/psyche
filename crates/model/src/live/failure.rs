@@ -11,18 +11,20 @@ pub(crate) fn malformed() -> ModelError {
     ModelError::Fatal("Invalid model stream".into())
 }
 
+// A gateway hint must not park the caller longer than one silence window.
+const MAX_RETRY_SECONDS: u64 = 300;
+
 fn retry_delay(value: &str) -> Option<u64> {
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(seconds.saturating_mul(1000));
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        let seconds = value.parse::<u64>().unwrap_or(MAX_RETRY_SECONDS);
+        return Some(seconds.min(MAX_RETRY_SECONDS) * 1000);
     }
     let until = httpdate::parse_http_date(value).ok()?;
-    u64::try_from(
-        until
-            .duration_since(SystemTime::now())
-            .unwrap_or_default()
-            .as_millis(),
+    let wait = until.duration_since(SystemTime::now()).unwrap_or_default();
+    Some(
+        wait.min(std::time::Duration::from_secs(MAX_RETRY_SECONDS))
+            .as_millis() as u64,
     )
-    .ok()
 }
 
 /// Never interpolate provider messages, credentials or request URLs into diagnostics.

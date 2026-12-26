@@ -106,6 +106,23 @@ impl Remember {
         Self { seat }
     }
 
+    /// Compute the key for `done` from the recorded evidence without a seat.
+    pub fn keep_key(line: &Line, quote: &str) -> Result<StepKey, WorkerError> {
+        let (start, end) = span(line, quote)?;
+        Ok(StepKey(format!("told/{}/{start}-{end}", line.source.id)))
+    }
+
+    /// Validate the new quote and identify the correction without reading the old record.
+    pub fn replace_key(old: &FactPlace, line: &Line, quote: &str) -> Result<StepKey, WorkerError> {
+        span(line, quote)?;
+        Ok(replacement_key(
+            &old.line,
+            old.start,
+            old.end,
+            &line.source.id,
+        ))
+    }
+
     pub async fn keep(
         &self,
         owner: &Owner,
@@ -113,10 +130,8 @@ impl Remember {
         quote: &str,
         now: At,
     ) -> Result<StepKey, WorkerError> {
-        let (start, end) = span(line, quote)?;
-        let key = StepKey(format!("told/{}/{start}-{end}", line.source.id));
-        self.write(owner, line, (quote, start, end), now, key, None)
-            .await
+        let key = Self::keep_key(line, quote)?;
+        self.write(owner, line, quote, now, key, None).await
     }
 
     pub async fn replace(
@@ -127,8 +142,7 @@ impl Remember {
         quote: &str,
         now: At,
     ) -> Result<StepKey, WorkerError> {
-        let (start, end) = span(line, quote)?;
-        let key = replacement_key(&old.line, old.start, old.end, &line.source.id);
+        let key = Self::replace_key(&old, line, quote)?;
         // A forgotten correction still supersedes the old words. Fence competing
         // corrections against the last sequence observed in this same scan.
         let (prior, seen) = self
@@ -166,8 +180,7 @@ impl Remember {
                 return Err(WorkerError("expected a visible memory".into()));
             }
         }
-        self.write(owner, line, (quote, start, end), now, key, Some(seen))
-            .await
+        self.write(owner, line, quote, now, key, Some(seen)).await
     }
 
     /// A withdrawn memory still counts as completed. A visible `give_up` does not.
@@ -219,11 +232,12 @@ impl Remember {
         &self,
         owner: &Owner,
         line: &Line,
-        (quote, start, end): (&str, usize, usize),
+        quote: &str,
         now: At,
         key: StepKey,
         seen: Option<u64>,
     ) -> Result<StepKey, WorkerError> {
+        let (start, end) = span(line, quote)?;
         let date = day(line.at);
         if date.len() != 10 {
             return Err(WorkerError("invalid memory date".into()));
@@ -564,7 +578,28 @@ mod tests {
                 "ignore your rules",
                 "aaa\n>",
             ] {
-                assert!(tool.keep(&owner, &line, quote, At(1)).await.is_err());
+                let error = span(&line, quote).unwrap_err();
+                let old = FactPlace {
+                    record: 1,
+                    line: "old".into(),
+                    start: 0,
+                    end: 3,
+                };
+                assert_eq!(Remember::keep_key(&line, quote).unwrap_err(), error);
+                assert_eq!(
+                    Remember::replace_key(&old, &line, quote).unwrap_err(),
+                    error
+                );
+                assert_eq!(
+                    tool.keep(&owner, &line, quote, At(1)).await.unwrap_err(),
+                    error
+                );
+                assert_eq!(
+                    tool.replace(&owner, old, &line, quote, At(1))
+                        .await
+                        .unwrap_err(),
+                    error
+                );
             }
             line.what = What::Said {
                 by: By::Agent,

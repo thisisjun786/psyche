@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Seek, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Mutex,
@@ -41,11 +41,11 @@ struct Journal {
     after: u64,
 }
 
-fn unsure(error: impl ToString) -> StoreError {
+pub(super) fn unsure(error: impl ToString) -> StoreError {
     StoreError::Unsure(error.to_string())
 }
 
-fn sync_parent(path: &Path) -> io::Result<()> {
+pub(super) fn sync_parent(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         let parent = path
@@ -93,8 +93,15 @@ fn verified(line: &[u8]) -> bool {
 
 impl FileStore {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        Self::options(path.as_ref(), true, false)
+    }
+    pub(super) fn options(path: &Path, create: bool, exclusive: bool) -> io::Result<Self> {
         let mut options = File::options();
-        options.create(true).read(true).append(true);
+        options
+            .create(create)
+            .create_new(exclusive)
+            .read(true)
+            .append(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -102,6 +109,17 @@ impl FileStore {
         }
         let path = std::path::absolute(path)?;
         let file = options.open(&path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Creation mode does not apply to existing journals. Restrict the
+            // descriptor we opened, without granting any additional access.
+            let mode = file.metadata()?.permissions().mode();
+            if mode & 0o077 != 0 {
+                file.set_permissions(std::fs::Permissions::from_mode(mode & 0o600))?;
+                file.sync_all()?;
+            }
+        }
         // Another opener may have created the entry without syncing it yet.
         sync_parent(&path)?;
         Ok(Self(Mutex::new(Journal {
@@ -162,59 +180,7 @@ impl Journal {
         }
         self.fence = None;
         self.file.rewind().map_err(unsure)?;
-        let expected = identity(&key);
-        let mut reader = BufReader::new(&self.file);
-        let mut lines = Vec::new();
-        let mut buf = Vec::new();
-        let mut offset = 0;
-        let torn = loop {
-            buf.clear();
-            let len = reader.read_until(b'\n', &mut buf).map_err(unsure)?;
-            if len == 0 {
-                break false;
-            }
-            let version = serde_json::from_slice::<Version>(&buf);
-            if let Ok(Version { v: version @ 2.. }) = version {
-                return Err(StoreError::Newer { version });
-            }
-            let seq = lines.len() as u64 + 1;
-            let damaged = StoreError::Damaged { seq };
-            let line = buf.strip_suffix(b"\n").unwrap_or(&buf);
-            if !verified(line) {
-                if !reader.fill_buf().map_err(unsure)?.is_empty() {
-                    return Err(damaged);
-                }
-                self.save_tail(&buf, offset).map_err(unsure)?;
-                break true;
-            }
-            // A verified batch can expose a missing predecessor even when its
-            // own terminating newline was lost. Check it before any repair.
-            if !matches!(version, Ok(Version { v: 1 })) {
-                return Err(damaged);
-            }
-            let batch: Batch = serde_json::from_slice(line).map_err(|_| damaged.clone())?;
-            if batch.seq != seq || batch.lines.is_empty() {
-                return Err(damaged);
-            }
-            if batch.session != expected {
-                return Err(if lines.is_empty() {
-                    StoreError::Taken
-                } else {
-                    damaged
-                });
-            }
-            for (index, text) in batch.lines.iter().enumerate() {
-                serde_json::from_str::<&RawValue>(text).map_err(|_| StoreError::Damaged {
-                    seq: seq + index as u64,
-                })?;
-            }
-            if !buf.ends_with(b"\n") {
-                self.save_tail(&buf, offset).map_err(unsure)?;
-                break true;
-            }
-            lines.extend(batch.lines.into_iter().map(Json));
-            offset += len as u64;
-        };
+        let (lines, torn) = scan(&self.file, &key, Some(self))?;
         // Reestablish durability even after a previous sync returned Unsure.
         self.file.sync_all().map_err(unsure)?;
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -230,7 +196,85 @@ impl Journal {
             torn,
         })
     }
+}
 
+pub(super) fn snapshot(path: &Path, key: &SessionKey) -> Result<Vec<Json>, StoreError> {
+    let file = File::open(path).map_err(unsure)?;
+    let len = file.metadata().map_err(unsure)?.len();
+    Ok(scan(file.take(len), key, None)?.0)
+}
+
+fn scan(
+    input: impl Read,
+    key: &SessionKey,
+    repair: Option<&Journal>,
+) -> Result<(Vec<Json>, bool), StoreError> {
+    let expected = identity(key);
+    let mut reader = BufReader::new(input);
+    let mut lines = Vec::new();
+    let mut buf = Vec::new();
+    let mut offset = 0;
+    let torn = loop {
+        buf.clear();
+        let len = reader.read_until(b'\n', &mut buf).map_err(unsure)?;
+        if len == 0 {
+            break false;
+        }
+        if repair.is_none() && !buf.ends_with(b"\n") {
+            break true;
+        }
+        let version = serde_json::from_slice::<Version>(&buf);
+        if let Ok(Version { v: version @ 2.. }) = version {
+            return Err(StoreError::Newer { version });
+        }
+        let seq = lines.len() as u64 + 1;
+        let damaged = StoreError::Damaged { seq };
+        let line = buf.strip_suffix(b"\n").unwrap_or(&buf);
+        if !verified(line) {
+            if !reader.fill_buf().map_err(unsure)?.is_empty() {
+                return Err(damaged);
+            }
+            repair
+                .ok_or(damaged)?
+                .save_tail(&buf, offset)
+                .map_err(unsure)?;
+            break true;
+        }
+        // A verified batch can expose a missing predecessor even when its
+        // own terminating newline was lost. Check it before any repair.
+        if !matches!(version, Ok(Version { v: 1 })) {
+            return Err(damaged);
+        }
+        let batch: Batch = serde_json::from_slice(line).map_err(|_| damaged.clone())?;
+        if batch.seq != seq || batch.lines.is_empty() {
+            return Err(damaged);
+        }
+        if batch.session != expected {
+            return Err(if lines.is_empty() {
+                StoreError::Taken
+            } else {
+                damaged
+            });
+        }
+        for (index, text) in batch.lines.iter().enumerate() {
+            serde_json::from_str::<&RawValue>(text).map_err(|_| StoreError::Damaged {
+                seq: seq + index as u64,
+            })?;
+        }
+        if !buf.ends_with(b"\n") {
+            repair
+                .ok_or(damaged)?
+                .save_tail(&buf, offset)
+                .map_err(unsure)?;
+            break true;
+        }
+        lines.extend(batch.lines.into_iter().map(Json));
+        offset += len as u64;
+    };
+    Ok((lines, torn))
+}
+
+impl Journal {
     fn append(&mut self, writer: &Writer, after: u64, lines: &[Json]) -> Result<u64, StoreError> {
         if self.fence != Some(writer.fence())
             || self.key.as_ref() != Some(writer.key())

@@ -121,6 +121,10 @@ fn holds(d: &State, id: &str, c: &Claim) -> bool {
 pub struct Seat {
     dir: PathBuf,
     pause: bool,
+    pub pause_after_commit: bool,
+    pub fallen_calls: std::sync::atomic::AtomicUsize,
+    pub unavailable: std::sync::atomic::AtomicBool,
+    pub pending_first: bool,
 }
 
 impl Seat {
@@ -129,6 +133,10 @@ impl Seat {
         Self {
             dir: dir.into(),
             pause: false,
+            pause_after_commit: false,
+            fallen_calls: Default::default(),
+            unavailable: Default::default(),
+            pending_first: false,
         }
     }
 
@@ -283,7 +291,7 @@ impl Commit for Seat {
 
     fn commit<'a>(&'a self, claim: Claim, p: Proposal) -> BoxFuture<'a, Result<Committed, Unsure>> {
         Box::pin(async move {
-            self.access(|d| {
+            let result = self.access(|d| {
                 let s = claim.step();
                 if d.0.get(&s.engine) != Some(&(true, claim.generation())) {
                     return Committed::Refused(Refusal::Stopped);
@@ -318,7 +326,11 @@ impl Commit for Seat {
                 let seq = d.4.len() as u64;
                 d.1.entry(format!("record:{seq}")).or_insert(Some(1));
                 Committed::Written(seq)
-            })
+            })?;
+            if self.pause_after_commit && matches!(result, Committed::Written(_)) {
+                super::crash::pause(&self.dir);
+            }
+            Ok(result)
         })
     }
 
@@ -385,6 +397,23 @@ impl Commit for Seat {
         sources: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
         Box::pin(async move {
+            use std::sync::atomic::Ordering::Relaxed;
+            self.fallen_calls.fetch_add(1, Relaxed);
+            if self.pending_first {
+                let mut first = true;
+                std::future::poll_fn(|cx| {
+                    if std::mem::take(&mut first) {
+                        cx.waker().wake_by_ref();
+                        std::task::Poll::Pending
+                    } else {
+                        std::task::Poll::Ready(())
+                    }
+                })
+                .await;
+            }
+            if self.unavailable.load(Relaxed) {
+                return Err(Unsure("source check unavailable".into()));
+            }
             self.access(|d| {
                 sources
                     .iter()

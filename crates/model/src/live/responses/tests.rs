@@ -120,6 +120,56 @@ fn encrypted_reasoning_messages_and_call_replay_once_in_order() {
     assert_eq!(parsed["input"], expected);
 }
 
+fn over_limit(tail: Option<Value>) -> Result<Vec<Piece>, ModelError> {
+    use serde_json::json;
+    let mut output: Vec<_> = (0..257)
+        .map(|i| json!({"type":"function_call", "call_id":i.to_string(), "name":"open", "arguments":"{}"}))
+        .collect();
+    output.extend(tail);
+    let event = json!({
+        "type": "response.completed",
+        "response": {"output": output, "usage": {"output_tokens": 9}}
+    });
+    Responses::new("configured".into()).event(&event.to_string())
+}
+
+#[test]
+fn over_limit_refusal_keeps_usage_and_withholds_calls() {
+    let refusal = serde_json::json!({"type":"message", "role":"assistant",
+        "content":[{"type":"refusal", "refusal":"no"}]});
+    assert_eq!(
+        over_limit(Some(refusal.clone())),
+        Ok(vec![
+            replay(&refusal.to_string()),
+            Piece::Usage(Usage {
+                output: Some(9),
+                ..Usage::default()
+            }),
+            Piece::End(Stop::Refused),
+        ])
+    );
+}
+
+#[test]
+fn over_limit_incomplete_item_keeps_usage_only() {
+    let partial = serde_json::json!({"type":"message", "status":"incomplete"});
+    assert_eq!(
+        over_limit(Some(partial)),
+        Ok(vec![
+            Piece::Usage(Usage {
+                output: Some(9),
+                ..Usage::default()
+            }),
+            Piece::End(Stop::CutOff),
+        ])
+    );
+}
+
+#[test]
+fn over_limit_plain_calls_are_retryable() {
+    assert_eq!(over_limit(None), Err(ModelError::Later { after_ms: None }));
+}
+
 #[test]
 fn refusal_withholds_earlier_call_and_its_replay() {
     let refusal =

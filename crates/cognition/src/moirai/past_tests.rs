@@ -251,7 +251,15 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
         let Some(Todo::Ask(step, runs)) = block(worker.next(&owner, END)).unwrap() else {
             panic!("expected a request for {kind}");
         };
-        assert_eq!(step.basis, std::slice::from_ref(&stretch.source));
+        let mut expected = vec![
+            stretch.source.clone(),
+            person.source.clone(),
+            agent.source.clone(),
+            noted.source.clone(),
+            source("earlier"),
+        ];
+        expected.extend(stretch.lines[3..].iter().map(|l| l.source.clone()));
+        assert_eq!(step.basis, expected);
         let Claimed::Yours(held) = block(seat.claim(step.clone(), END, 100, 3)).unwrap() else {
             panic!("expected claim for {kind}");
         };
@@ -471,6 +479,10 @@ fn verify_correction(withdraw_before_replacement: bool) {
         assert!(block(resumed.next(&owner, END)).unwrap().is_none());
         return;
     }
+    use std::sync::atomic::Ordering::Relaxed;
+    seat.unavailable.store(true, Relaxed);
+    assert!(block(worker.next(&owner, END)).is_err());
+    seat.unavailable.store(false, Relaxed);
     let Some(Todo::Ready(publish, memory)) = block(worker.next(&owner, END)).unwrap() else {
         panic!("missing publication")
     };
@@ -572,6 +584,335 @@ fn put_all(seat: &Arc<Seat>, s: &Stretch) {
     seat.put(&s.source);
     for l in &s.lines {
         seat.put(&l.source);
+    }
+}
+
+#[test]
+fn fallen_in_damaged_fork_never_returns_from_original() {
+    let dir = Scratch::new();
+    let owner = Owner::new("app", "person", "agent").unwrap();
+    dir.open().withdraw("shared");
+    let seat = dir.open();
+    let original = stretch_of(
+        "original",
+        vec![said("shared", By::Person, "Forgotten words.")],
+    );
+    let later = stretch_of("later", vec![said("unknown", By::Person, "Still here.")]);
+    let w = worker_on(
+        &seat,
+        vec![
+            (source("damaged-fork"), None),
+            (original.source.clone(), Some(original)),
+            (later.source.clone(), Some(later)),
+        ],
+    );
+    let Some(Todo::Ready(step, proposal)) = block(w.next(&owner, END)).unwrap() else {
+        panic!("a withdrawn stretch must advance without a request")
+    };
+    assert_eq!(step.basis, [source("original")]);
+    assert_eq!(proposal.body.0, r#"{"facts":[]}"#);
+    let Claimed::Yours(c) = block(seat.claim(step, END, 100, 3)).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        block(seat.commit(c, proposal)).unwrap(),
+        Committed::Written(1)
+    );
+    let (_, run) = next_ask(&w, &owner);
+    assert!(run.input.contains("Still here."));
+    assert!(!run.input.contains("Forgotten words."));
+}
+
+#[test]
+fn fallen_batch_filters_lines_and_notes_on_draw_retry_and_verify() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "person", "agent").unwrap();
+    let keep = said("keep", By::Person, "I sail.");
+    let original = stretch_of(
+        "original",
+        vec![
+            said("forgotten", By::Person, "Private sentence."),
+            Line {
+                source: source("echo"),
+                at: SPOKEN,
+                what: What::Noted {
+                    plug: "opening".into(),
+                    text: "Private copy.".into(),
+                    from: vec![source("forgotten")],
+                },
+            },
+            said("context", By::Agent, "Context."),
+            keep.clone(),
+        ],
+    );
+    let w = worker_on(&seat, vec![(original.source.clone(), Some(original))]);
+    seat.withdraw("forgotten");
+    for calls in 1..=2 {
+        let (_, run) = next_ask(&w, &owner);
+        assert!(!run.input.contains("Private"));
+        assert!(run.input.contains("Context."));
+        assert!(run.input.contains("I sail."));
+        assert_eq!(seat.fallen_calls.load(Relaxed), calls);
+    }
+    settle_with(
+        &seat,
+        &w,
+        &owner,
+        json!({"facts":[fact(&keep,"I sail.")]}),
+        false,
+    );
+    seat.withdraw("context");
+    let (_, verify) = next_ask(&w, &owner);
+    assert!(!verify.input.contains("Private"));
+    assert!(!verify.input.contains("Context."));
+    assert!(verify.input.contains("I sail."));
+    settle_with(&seat, &w, &owner, json!({"keep":[0]}), false);
+    assert!(block(w.next(&owner, END)).unwrap().is_none());
+}
+
+#[test]
+fn fallen_uncertain_retries_and_commit_refuses_a_late_withdrawal() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "person", "agent").unwrap();
+    let line = said("kept", By::Person, "I sail.");
+    let s = stretch_of(
+        "original",
+        vec![line.clone(), said("late", By::Agent, "Context.")],
+    );
+    let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
+    seat.unavailable.store(true, Relaxed);
+    assert!(block(w.next(&owner, END)).is_err());
+    assert!(
+        block(seat.done("moirai", &owner, 0, 10))
+            .unwrap()
+            .is_empty()
+    );
+    seat.unavailable.store(false, Relaxed);
+    let (step, run) = next_ask(&w, &owner);
+    let Claimed::Yours(c) = block(seat.claim(step.clone(), END, 100, 3)).unwrap() else {
+        panic!()
+    };
+    seat.withdraw("late");
+    let answer = Json(json!({"facts":[fact(&line,"I sail.")]}).to_string());
+    let p = w
+        .read(
+            &step,
+            &[Asked {
+                run: &run,
+                answer: &answer,
+            }],
+        )
+        .unwrap();
+    assert_eq!(
+        block(seat.commit(c, p)).unwrap(),
+        Committed::Refused(psyche_outlets::commit::Refusal::Withdrawn)
+    );
+}
+
+#[test]
+fn fallen_after_draw_blocks_shortened_dispatch_and_leaves_the_continuation() {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "person", "agent").unwrap();
+    let s = stretch_of(
+        "original",
+        vec![
+            said("a", By::Person, "One."),
+            said("b", By::Person, "Two."),
+            said("c", By::Person, "Three."),
+            said("d", By::Person, "Four."),
+            said("e", By::Person, "Forgotten."),
+        ],
+    );
+    let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
+    let (step, run) = next_ask(&w, &owner);
+    let Claimed::Yours(c) = block(seat.claim(step.clone(), END, 100, 3)).unwrap() else {
+        panic!()
+    };
+    seat.withdraw("e");
+    let short = w.shorter(&step, &run).unwrap();
+    assert!(short.input.contains("Forgotten."));
+    // The host checks the original basis before sending the shortened run.
+    assert_eq!(block(seat.fallen(&step.basis)).unwrap(), [source("e")]);
+    assert_eq!(
+        block(seat.commit(c, w.give_up(&step))).unwrap(),
+        Committed::Refused(psyche_outlets::commit::Refusal::Withdrawn)
+    );
+    let (step, run) = next_ask(&w, &owner);
+    let short = w.shorter(&step, &run).unwrap();
+    assert!(!short.input.contains("Forgotten."));
+    let Claimed::Yours(c) = block(seat.claim(step.clone(), At(END.0 + 101), 100, 3)).unwrap()
+    else {
+        panic!()
+    };
+    let p = w
+        .read(
+            &step,
+            &[Asked {
+                run: &short,
+                answer: &Json(json!({"facts":[]}).to_string()),
+            }],
+        )
+        .unwrap();
+    assert_eq!(block(seat.commit(c, p)).unwrap(), Committed::Written(1));
+    seat.withdraw("a");
+    let (_, rest) = next_ask(&w, &owner);
+    let data: Value = serde_json::from_str(&rest.input).unwrap();
+    assert_eq!(data["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(data["lines"][0]["id"], "b");
+}
+
+#[test]
+fn long_stretch_progress_is_independent_of_first_poll_readiness() {
+    for pending in [true, false] {
+        let dir = Scratch::new();
+        let mut seat = Seat::open(&dir.0);
+        seat.pending_first = pending;
+        let seat = Arc::new(seat);
+        block(seat.start("moirai")).unwrap();
+        let owner = Owner::new("app", "person", "agent").unwrap();
+        let s = stretch_of(
+            "long",
+            (0..24)
+                .map(|i| {
+                    said(
+                        &format!("line-{i}"),
+                        if i % 3 == 2 { By::Agent } else { By::Person },
+                        "I sail.",
+                    )
+                })
+                .collect(),
+        );
+        let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
+        let mut outcomes = Vec::new();
+        let mut consecutive = 0;
+        while let Some(todo) = block(w.next(&owner, END)).unwrap() {
+            let Todo::Ask(step, runs) = todo else {
+                panic!("expected a request")
+            };
+            let Claimed::Yours(c) = block(seat.claim(step.clone(), END, 100, 3)).unwrap() else {
+                panic!()
+            };
+            let mut run = *runs.first;
+            let mut data: Value = serde_json::from_str(&run.input).unwrap();
+            // The driver allows a single shortening per claim.
+            if data["lines"].as_array().unwrap().len() > 8
+                && let Some(short) = w.shorter(&step, &run)
+            {
+                run = short;
+                data = serde_json::from_str(&run.input).unwrap();
+            }
+            let lines = data["lines"].as_array().unwrap();
+            let proposal = if lines.len() > 8 {
+                consecutive += 1;
+                w.give_up(&step)
+            } else {
+                consecutive = 0;
+                let answer = if let Some(draft) = data.get("draft") {
+                    json!({"keep":(0..draft["facts"].as_array().unwrap().len()).collect::<Vec<_>>()})
+                } else {
+                    let facts: Vec<_> = lines
+                        .iter()
+                        .filter(|l| l["by"] == "person")
+                        .map(|l| {
+                            fact(
+                                &said(l["id"].as_str().unwrap(), By::Person, "I sail."),
+                                "I sail.",
+                            )
+                        })
+                        .collect();
+                    json!({"facts": facts})
+                };
+                w.read(
+                    &step,
+                    &[Asked {
+                        run: &run,
+                        answer: &Json(answer.to_string()),
+                    }],
+                )
+                .unwrap()
+            };
+            outcomes.push(proposal.kind.clone());
+            assert!(matches!(
+                block(seat.commit(c, proposal)).unwrap(),
+                Committed::Written(_)
+            ));
+            assert!(
+                consecutive < 3,
+                "halted with pending={pending}: {outcomes:?}"
+            );
+            assert!(outcomes.len() <= 5);
+        }
+        assert_eq!(outcomes, ["give_up", "draft", "memory", "draft", "memory"]);
+        assert_eq!(
+            seat.fallen_calls.load(std::sync::atomic::Ordering::Relaxed),
+            5
+        );
+    }
+}
+
+#[test]
+fn unavailable_dispatch_guard_leaves_the_same_step_across_reopen() {
+    use std::sync::atomic::Ordering::Relaxed;
+    for verify in [false, true] {
+        let dir = Scratch::new();
+        let seat = dir.open();
+        let owner = Owner::new("app", "person", "agent").unwrap();
+        let line = said("a", By::Person, "I sail.");
+        let s = stretch_of(
+            "original",
+            vec![said("b", By::Agent, "Context."), line.clone()],
+        );
+        let w = worker_on(&seat, vec![(s.source.clone(), Some(s.clone()))]);
+        if verify {
+            settle_with(
+                &seat,
+                &w,
+                &owner,
+                json!({"facts":[fact(&line,"I sail.")]}),
+                false,
+            );
+        }
+        let (step, run) = next_ask(&w, &owner);
+        let Claimed::Yours(c) = block(seat.claim(step.clone(), END, 100, 3)).unwrap() else {
+            panic!()
+        };
+        seat.unavailable.store(true, Relaxed);
+        let short = w.shorter(&step, &run).unwrap();
+        assert!(block(seat.fallen(&step.basis)).is_err());
+        block(seat.release(c)).unwrap();
+        let reopened = dir.open();
+        let resumed = worker_on(&reopened, vec![(s.source.clone(), Some(s))]);
+        let (again, request) = next_ask(&resumed, &owner);
+        assert_eq!(step, again);
+        assert_eq!(run.input, request.input);
+        let request = resumed.shorter(&again, &request).unwrap();
+        assert_eq!(short.input, request.input);
+        assert!(block(reopened.fallen(&again.basis)).unwrap().is_empty());
+        assert!(request.input.contains("I sail."));
+        assert!(!request.input.contains("Context."));
+        settle_with(
+            &reopened,
+            &resumed,
+            &owner,
+            if verify {
+                json!({"keep":[0]})
+            } else {
+                json!({"facts":[]})
+            },
+            true,
+        );
+        if !verify {
+            let (_, rest) = next_ask(&resumed, &owner);
+            assert!(rest.input.contains("Context."));
+            assert!(!rest.input.contains("I sail."));
+            settle_with(&reopened, &resumed, &owner, json!({"facts":[]}), false);
+        }
+        assert!(block(resumed.next(&owner, END)).unwrap().is_none());
     }
 }
 
@@ -915,7 +1256,10 @@ fn review_repeated_line_id_does_not_starve_next_stretch() {
         block(seat.commit(claim, p)).unwrap(),
         Committed::Written(_)
     ));
-    assert_eq!(next_ask(&w, &owner).0.basis, [source("good")]);
+    assert_eq!(
+        next_ask(&w, &owner).0.basis,
+        [source("good"), source("next")]
+    );
 }
 
 /// Two things from one conversation. The person corrects one of them.

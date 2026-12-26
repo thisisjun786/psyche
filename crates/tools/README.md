@@ -1,0 +1,98 @@
+# Session tools
+
+`psyche-tools` defines the fixed catalog for a session. `read`, `find`, `grep`
+and `ls` can run together. `write`, `edit` and `shell` take an exclusive lock
+on the session directory. A host can use the same catalog for a code editor
+or a document assistant.
+
+Build `psyche-worker` with `cargo build --locked -p psyche-tools`. Use
+`tools()` at session creation and `Hands::new` with the authenticated session
+key and absolute paths to the session folder and trusted executable. Pass
+the adapter and a single `Begun` to `Session::launch`. Only record can
+issue the matching release after it syncs the launch. A cancelled `finish`
+leaves the handle available for `stop`. On restart use `Session::recover`.
+An arbitrary shell effect without a receipt stays unknown after termination.
+
+The host must supply a trusted worker executable and a private session folder.
+Keep the journal and executable outside it. Exclude external hard links,
+nested mounts and concurrent moves out of the folder. The file tools open
+one component at a time without following links. Writes publish by rename.
+Interrupted writes may leave a staging file. Edits match the original UTF-8
+text exactly, including line endings. Search includes ignored files.
+`find` matches regular file names without opening the files, so a name
+can appear even when `grep` cannot read the contents. Both tools report
+permission-denied paths they had to skip in one line. A skipped directory
+counts once. `read` and `grep` allow appends to the same single-link
+regular file while opening it.
+
+## File tool limits
+
+`write` and `edit` require write access to an existing destination. Before
+renaming the staged file, both tools check the original device, inode,
+link count, size, modification time and change time, including nanoseconds.
+They refuse replacement if those values changed. A save between the last
+check and the rename can still be overwritten. Filesystems with coarse
+timestamps can also miss a same-size save within one clock tick.
+
+Replacement preserves the ordinary permission bits. An edit or overwrite
+loses the original ACLs and extended attributes and can change ownership.
+File tools have no time limit.
+
+## Shell execution
+
+Shell calls run with the caller's environment and working folder by default.
+They can access the same files and programs as the caller, so authorize only
+commands you trust. Every worker removes `ICARUS_API_KEY` and `ICARUS_BASE_URL`.
+File workers and explicitly confined shells start with an empty environment
+apart from the launch marker. The parent retains the request until the journal has synced the
+launch identity. Closing the gate before the last byte leaves the request
+inert. The worker protocol is private to the host. It provides no protection
+against a user who can already run arbitrary programs as the host account.
+
+Use `Hands::with_confinement(true)` to require shell confinement. It needs
+native x86-64 Linux, Landlock ABI 6 and seccomp. Unsupported hosts refuse
+the call. A confined shell has a limited set of
+system utilities, runtime libraries and read access to the null device.
+File contents and directory listings outside the session are restricted.
+Some metadata queries can still succeed.
+
+The foreground command determines success. When it exits, the worker ends
+remaining background jobs and reports that cleanup. Linux uses pidfds and
+a subreaper to track children even when they start a new session.
+
+macOS checks the session, ancestry and inherited launch marker. Unreadable
+unrelated processes do not restart the scan. The worker cross-checks child
+lists and rechecks previously identified processes. Each signal targets
+one PID after a fresh start time check. Darwin cannot pin the PID across
+the last check and signal.
+
+macOS can hide a system program's environment even when it inherited the
+marker. The shell also inherits a private pipe writer separate from its
+standard streams. After foreground exit the worker requires EOF on the
+reader before confirming cleanup. If a writer remains, the worker looks
+for matching pipe endpoints and checks each holder's identity. An open
+pipe with no identifiable holder leaves cleanup unconfirmed.
+
+On macOS, an application opened through a system service can inherit the
+launch marker without belonging to the worker's process tree. If the marker
+is the only link, the worker reports the program's PID and name alongside
+the foreground exit status and leaves it running. It releases the folder
+lock, and that program alone does not keep the act alive during recovery.
+
+A daemon that closes all inherited descriptors and detaches before the
+worker identifies it can escape cleanup. With only a visible marker it is
+reported and left running, just like an opened application. Without a
+visible marker it may go undetected. The pipe belongs to the live worker.
+Recovery assumes the worker survives a host crash. If identity or
+termination is uncertain, keep the act unresolved.
+
+The default shell limit is two minutes. The caller can choose up to thirty
+minutes. Tool data is bounded by `output::MAX_BYTES` per retained buffer.
+This is not a limit on total resident memory of a command. When output
+exceeds the limit, end the tree and report the partial result. Keep raw
+progress private. Pass `Stopped::into_result()` or the result from `finish`
+through `into_entry` to record. A confirmed stop is `Cut`, an unconfirmed
+one is `Unknown`. Only the record masks results. Apply `output::page` and
+`output::preview` to the full masked text.
+
+Run `cargo test --locked -p psyche-tools` from the workspace root.

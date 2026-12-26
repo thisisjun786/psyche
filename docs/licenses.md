@@ -88,6 +88,15 @@ Origin or licence not fully confirmed:
 | `docs/licenses.md` | This page. |
 | `scripts/ci/check_ported_notices.py`, `tests/ci/test_release_notices.py` | The check and its tests, which spell the words they look for. |
 
+## Original tests under MIT
+
+These model gateway tests are distributed only in the repository.
+
+| Path | Licence |
+| --- | --- |
+| `crates/model/src/live/transport/tests/limits.rs` | MIT |
+| `crates/model/src/live/transport/tests/routing.rs` | MIT |
+
 ## What a release archive carries
 
 [`LICENSES/release-notices.txt`](../LICENSES/release-notices.txt) is the one list a release job reads. Each line is

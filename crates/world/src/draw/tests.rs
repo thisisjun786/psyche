@@ -25,6 +25,144 @@ fn public_commit_kit() {
     assert_eq!(broken(Place::new), Vec::<&str>::new());
 }
 
+fn claim_source(p: &Place, key: &str, id: &str, revision: u64) -> Claimed {
+    let step = Step {
+        engine: "world".into(),
+        owner: owner(),
+        key: StepKey(key.into()),
+        basis: vec![SourceRef {
+            id: id.into(),
+            revision,
+        }],
+        seen: None,
+    };
+    block(p.1.claim(step, At(0), 10, 3)).unwrap()
+}
+
+#[test]
+fn first_claim_remembers_an_unregistered_source_across_restart() {
+    let mut p = start();
+    let line = SourceRef {
+        id: "line/1".into(),
+        revision: 5,
+    };
+    assert!(block(p.1.fallen(&[line])).unwrap().is_empty());
+    assert!(matches!(
+        claim_source(&p, "a", "line/1", 2),
+        Claimed::Yours(_)
+    ));
+    p.reopen();
+    assert_eq!(
+        claim_source(&p, "b", "line/1", 1),
+        Claimed::No(Refusal::Changed)
+    );
+}
+
+#[test]
+fn a_higher_claim_invalidates_a_pending_older_revision() {
+    let p = start();
+    let Claimed::Yours(old) = claim_source(&p, "old", "line/2", 1) else {
+        panic!()
+    };
+    assert!(matches!(
+        claim_source(&p, "new", "line/2", 2),
+        Claimed::Yours(_)
+    ));
+    let proposal = world(&p.1).give_up(old.step());
+    assert_eq!(
+        block(p.1.commit(old, proposal)).unwrap(),
+        Committed::Refused(Refusal::Changed)
+    );
+}
+
+#[test]
+fn proposal_alone_registers_an_outside_revision() {
+    let mut p = start();
+    let todo = next(&p.1);
+    let c = claim(&p.1, &todo, 0);
+    let mut proposal = propose(&p.1, todo);
+    proposal.made_from.push(SourceRef {
+        id: "line/3".into(),
+        revision: 2,
+    });
+    assert_eq!(
+        block(p.1.commit(c, proposal)).unwrap(),
+        Committed::Written(1)
+    );
+    p.reopen();
+    assert_eq!(
+        claim_source(&p, "old", "line/3", 1),
+        Claimed::No(Refusal::Changed)
+    );
+    assert!(matches!(
+        claim_source(&p, "new", "line/3", 3),
+        Claimed::Yours(_)
+    ));
+    assert!(
+        block(p.1.read("world", &owner(), 0, 10))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_newer_proposal_revision_retires_the_previous_record() {
+    let mut p = start();
+    for rev in 1..=2 {
+        // Independent steps: the second must not depend on the row it retires.
+        let Claimed::Yours(c) = claim_source(&p, &format!("step/{rev}"), "plan", 1) else {
+            panic!()
+        };
+        let mut proposal = world(&p.1).give_up(c.step());
+        proposal.made_from = vec![SourceRef {
+            id: "line/5".into(),
+            revision: rev,
+        }];
+        assert_eq!(
+            block(p.1.commit(c, proposal)).unwrap(),
+            Committed::Written(rev)
+        );
+    }
+    p.reopen();
+    let records = block(p.1.read("world", &owner(), 0, 10)).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].seq, 2);
+    p.withdraw("record:2");
+    p.reopen();
+    assert!(
+        block(p.1.read("world", &owner(), 0, 10))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        claim_source(&p, "gone", "record:2", 1),
+        Claimed::No(Refusal::Withdrawn)
+    );
+}
+
+#[test]
+fn withdrawal_before_first_use_is_permanent_and_unknown_records_never_stand() {
+    let mut p = start();
+    p.withdraw("line/4");
+    p.reopen();
+    assert_eq!(
+        claim_source(&p, "missing", "record:99", 1),
+        Claimed::No(Refusal::Withdrawn)
+    );
+    assert_eq!(
+        claim_source(&p, "first", "line/4", 1),
+        Claimed::No(Refusal::Withdrawn)
+    );
+    p.put(&SourceRef {
+        id: "line/4".into(),
+        revision: 2,
+    });
+    assert_eq!(
+        claim_source(&p, "later", "line/4", 2),
+        Claimed::No(Refusal::Withdrawn)
+    );
+}
+
 #[test]
 fn yield_replays_identical_request_and_stop_fences_the_answer() {
     let p = start();

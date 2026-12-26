@@ -26,6 +26,9 @@ impl Commit for Seat {
                 return Claimed::Already;
             }
             for src in &s.basis {
+                d.observe(&src.id, src.revision);
+            }
+            for src in &s.basis {
                 if let Err(r) = d.check(&src.id, src.revision) {
                     return Claimed::No(r);
                 }
@@ -85,6 +88,7 @@ impl Commit for Seat {
                 .filter(|r| {
                     r.seq > after
                         && r.scope == scope
+                        && !matches!(d.sources.get(&format!("record:{}", r.seq)), Some(None))
                         && r.sources.iter().all(|(k, v)| d.check(k, *v).is_ok())
                 })
                 .take(limit)

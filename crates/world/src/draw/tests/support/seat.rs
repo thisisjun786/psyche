@@ -40,7 +40,8 @@ struct State {
     engines: BTreeMap<String, (bool, u64)>,
     tries: BTreeMap<String, u8>,
     held: BTreeMap<String, Lease>,
-    sources: BTreeMap<String, u64>,
+    // Missing means unseen. A stored None is a permanent withdrawal.
+    sources: BTreeMap<String, Option<u64>>,
     rows: Vec<Row>,
     fence: u64,
 }
@@ -51,27 +52,36 @@ fn id(s: &Step) -> String {
     format!("{}/{}", scope(&s.engine, &s.owner), s.key.0)
 }
 impl State {
+    fn record(&self, number: &str) -> Option<&Row> {
+        let index = number.parse::<usize>().ok()?.checked_sub(1)?;
+        let row = self.rows.get(index)?;
+        (row.seq.to_string() == number).then_some(row)
+    }
+
+    fn observe(&mut self, source: &str, revision: u64) {
+        if !source.starts_with("record:")
+            && let Some(known) = self.sources.entry(source.into()).or_insert(Some(revision))
+        {
+            *known = (*known).max(revision);
+        }
+    }
+
     fn check(&self, source: &str, revision: u64) -> Result<(), Refusal> {
+        match self.sources.get(source) {
+            Some(None) => return Err(Refusal::Withdrawn),
+            Some(Some(known)) if revision < *known => return Err(Refusal::Changed),
+            _ => {}
+        }
         if let Some(n) = source.strip_prefix("record:") {
-            let seq = n.parse::<u64>().map_err(|_| Refusal::Invalid)?;
-            let row = self
-                .rows
-                .iter()
-                .find(|r| r.seq == seq)
-                .ok_or(Refusal::Withdrawn)?;
+            let row = self.record(n).ok_or(Refusal::Withdrawn)?;
             if revision != 1 {
                 return Err(Refusal::Changed);
             }
             for (key, rev) in &row.sources {
                 self.check(key, *rev)?;
             }
-            return Ok(());
         }
-        match self.sources.get(source) {
-            None => Err(Refusal::Withdrawn),
-            Some(&v) if v != revision => Err(Refusal::Changed),
-            Some(_) => Ok(()),
-        }
+        Ok(())
     }
     fn live(&self, c: &Claim) -> bool {
         self.held.get(&id(c.step())).is_some_and(|h| {
@@ -118,15 +128,17 @@ impl State {
         let mut sources = refs(&p.made_from);
         sources.sort();
         sources.dedup();
+        for (key, rev) in &sources {
+            self.observe(key, *rev);
+        }
         for (key, rev) in sources.iter().chain(refs(&s.basis).iter()) {
             if let Err(r) = self.check(key, *rev) {
                 return Committed::Refused(r);
             }
-            if let Some(n) = key.strip_prefix("record:") {
-                let row = self.rows.iter().find(|r| r.seq.to_string() == n).unwrap();
-                if row.scope != scope {
-                    return Committed::Refused(Refusal::NotAllowed);
-                }
+            if let Some(n) = key.strip_prefix("record:")
+                && self.record(n).is_none_or(|row| row.scope != scope)
+            {
+                return Committed::Refused(Refusal::NotAllowed);
             }
         }
         let seq = u64::try_from(self.rows.len()).unwrap() + 1;
@@ -199,16 +211,12 @@ impl Bench for Place {
         self.1 = Seat(self.0.path().into());
     }
     fn put(&self, s: &SourceRef) {
-        self.1
-            .locked(|d| {
-                d.sources.insert(s.id.clone(), s.revision);
-            })
-            .unwrap();
+        self.1.locked(|d| d.observe(&s.id, s.revision)).unwrap();
     }
     fn withdraw(&self, id: &str) {
         self.1
             .locked(|d| {
-                d.sources.remove(id);
+                d.sources.insert(id.into(), None);
             })
             .unwrap();
     }

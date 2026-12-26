@@ -24,7 +24,9 @@ impl Book {
     }
 
     pub(super) async fn read(&mut self, seat: &dyn Commit) -> Result<(Life, Seq), WorkerError> {
-        loop {
+        // The second pass starts clean. A source that has still fallen then was
+        // left in a standing record, and reading again would never end.
+        for _ in 0..2 {
             self.advance(seat).await?;
             // Check after paging so a withdrawal during the read also counts.
             if self.sources.is_empty()
@@ -38,6 +40,9 @@ impl Book {
             }
             *self = Self::new(self.setting.clone());
         }
+        Err(WorkerError(
+            "a standing record rests on a withdrawn source".into(),
+        ))
     }
 
     async fn advance(&mut self, seat: &dyn Commit) -> Result<(), WorkerError> {

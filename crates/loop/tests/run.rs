@@ -13,6 +13,98 @@ fn thinking() -> Run {
     Run::restore(LIMITS, [Event::Go, Event::Ready { attempt: 1 }]).0
 }
 
+const OVERFLOW: Event = Event::Failed {
+    attempt: 1,
+    error: ModelError::TooLong,
+};
+const LATER: Event = Event::Failed {
+    attempt: 1,
+    error: ModelError::Later,
+};
+const DONE: Event = Event::Compacted {
+    attempt: 1,
+    success: true,
+};
+
+#[test]
+fn compacting_wait_survives_power_on_and_immediate_until_the_matching_wake() {
+    let (mut run, effects) = Run::restore(
+        LIMITS,
+        [Event::Go, Event::Ready { attempt: 1 }, OVERFLOW, LATER],
+    );
+    assert_eq!(effects, [Do::Write, Do::WakeLater { attempt: 1 }]);
+    assert_eq!(run.state, State::Compacting);
+    assert_eq!(run.fails, 1);
+    assert!(run.on(DONE).is_empty());
+    assert!(run.on(LATER).is_empty());
+    assert_eq!(run.on(said(42, Delivery::Immediate)), [Do::Write]);
+    assert_eq!(run.on(Event::PowerOn), [Do::WakeLater { attempt: 1 }]);
+    assert_eq!(run.all_deaths, 0);
+    assert!(run.on(Event::Wake { attempt: 2 }).is_empty());
+    assert_eq!(
+        run.on(Event::Wake { attempt: 1 }),
+        [Do::Write, Do::Compact { attempt: 1 }]
+    );
+    assert!(run.on(Event::Wake { attempt: 1 }).is_empty());
+    assert_eq!(run.on(DONE), [Do::Write, Do::Prepare { attempt: 2 }]);
+    assert_eq!(run.reading, Some(MessageId(42)));
+    run.on(Event::Ready { attempt: 2 });
+    run.on(Event::Failed {
+        attempt: 2,
+        error: ModelError::Later,
+    });
+    assert_eq!(run.why, Why::ModelFailed);
+}
+
+#[test]
+fn stop_during_compacting_wait_invalidates_wake_before_confirmation() {
+    let mut run = thinking();
+    run.on(OVERFLOW);
+    run.on(LATER);
+    assert!(run.retry);
+    assert_eq!(run.on(Event::Stop), [Do::Cut(1), Do::Write]);
+    assert!(!run.retry);
+    assert!(run.on(Event::Wake { attempt: 1 }).is_empty());
+    assert!(run.on(DONE).is_empty());
+    assert!(
+        run.on(Event::Gone { cut: 1, sure: true })
+            .contains(&Do::TellStopped)
+    );
+    assert_eq!(run.why, Why::Stopped);
+}
+
+#[test]
+fn existing_length_journal_reissues_only_unfinished_compaction() {
+    let events = [
+        Event::Go,
+        Event::Ready { attempt: 1 },
+        OVERFLOW,
+        Event::PowerOn,
+        DONE,
+        Event::Ready { attempt: 2 },
+        Event::Failed {
+            attempt: 2,
+            error: ModelError::Later,
+        },
+        Event::PowerOn,
+    ];
+    let (run, effects) = Run::restore(LIMITS, events[..4].iter().cloned());
+    assert_eq!(effects, [Do::Write, Do::Compact { attempt: 1 }]);
+    assert_eq!(run.all_deaths, 1);
+    let (mut run, effects) = Run::restore(LIMITS, events);
+    assert_eq!(effects, [Do::WakeLater { attempt: 2 }]);
+    assert_eq!(
+        run.on(Event::Wake { attempt: 2 }),
+        [Do::Write, Do::Prepare { attempt: 3 }]
+    );
+    run.on(Event::Ready { attempt: 3 });
+    run.on(Event::Failed {
+        attempt: 3,
+        error: ModelError::TooLong,
+    });
+    assert_eq!(run.why, Why::ModelFailed);
+}
+
 fn said(id: u64, delivery: Delivery) -> Event {
     Event::Said {
         id: MessageId(id),

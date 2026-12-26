@@ -3,10 +3,14 @@ use super::*;
 use psyche_runtime::Live;
 use std::{collections::VecDeque, sync::Mutex};
 
+#[path = "summary_retry.rs"]
+mod summary_retry;
+
 enum Step {
     Batch(&'static str),
     Text(&'static str),
     Long,
+    Later(Option<u64>),
     Hold,
     Die,
 }
@@ -59,6 +63,7 @@ impl Model for Scenario {
             });
             let text = match step {
                 Step::Long => return Err(ModelError::TooLong),
+                Step::Later(after_ms) => return Err(ModelError::Later { after_ms }),
                 Step::Batch(id) => {
                     let batch = [
                         usage,
@@ -335,14 +340,22 @@ async fn a_tool_answer_to_a_summary_never_reaches_the_hands_or_becomes_an_extrac
             steps.push(Long);
         }
         steps.push(Batch("forbidden"));
+        if window.is_some() {
+            steps.push(Text("finished"));
+        }
         let (live, _, counts) =
             start(&dir.path().join("chat"), Format::Messages, window, steps).await;
         let mut events = live.events();
         timeout(Duration::from_secs(3), async {
             loop {
                 match events.recv().await.unwrap().kind {
-                    EventKind::Ended { why, .. } => {
-                        assert_eq!(why, "ModelFailed");
+                    EventKind::Ended { why, answer } => {
+                        if window.is_some() {
+                            assert_eq!(why, "Answer");
+                            assert_eq!(answer.as_deref(), Some("finished"));
+                        } else {
+                            assert_eq!(why, "ModelFailed");
+                        }
                         break;
                     }
                     EventKind::Shortened { .. } => panic!("invalid summary accepted"),

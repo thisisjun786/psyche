@@ -5,7 +5,7 @@ use self::cost::Costs;
 use super::{Commit, Error, driver::Driver, stream::Report};
 use crate::host::history;
 use psyche_compact::{Accepted, Budget, Recovery, Reduction, Trigger, plan, recover};
-use psyche_loop::{Do, Event as Input, ModelError as Failure};
+use psyche_loop::{Do, Event as Input};
 use psyche_model::replay::replay;
 use psyche_types::{
     Anchors, Answer, Block, ChildHow, ConversationItem, Entry, Format, How, Item, ModelError,
@@ -262,6 +262,19 @@ impl Driver {
         let attempt = self.run.attempt;
         let overflow = matches!(summary, Summary::Overflow(..));
         self.sync_withdrawals(None).await?;
+        // A change in history invalidates summary text, never a provider wait.
+        if let Some(error) = report.error.take_if(|e| !matches!(e, ModelError::TooLong)) {
+            if !overflow && matches!(error, ModelError::Later { .. }) && !self.run.can_retry() {
+                return self.send_unshortened(report).await;
+            }
+            let failed = self.model_failure(error);
+            let entries = report
+                .receipt
+                .into_iter()
+                .map(|r| Entry::Used(Box::new(r)))
+                .collect();
+            return self.transition(failed, entries).await;
+        }
         let items = self.session.items()?;
         let through = match &summary {
             Summary::Automatic(r) => r.through,
@@ -287,19 +300,11 @@ impl Driver {
             None if report.answer.end == Some(Stop::Done) && !report.text.trim().is_empty() => {
                 Some(self.session.stored_text(&report.text))
             }
-            _ => {
+            _ if overflow => {
                 self.receipt(&mut report).await?;
-                if overflow {
-                    return self.no_room(attempt).await;
-                }
-                self.failure("The model did not return a complete text summary.".into());
-                return self
-                    .input(Input::Failed {
-                        attempt,
-                        error: Failure::Fatal,
-                    })
-                    .await;
+                return self.no_room(attempt).await;
             }
+            _ => return self.send_unshortened(report).await,
         };
         let local = text.is_none();
         let mut shortened = match summary {
@@ -356,6 +361,14 @@ impl Driver {
         } else {
             self.queue.push_back(Do::CallModel { attempt });
         }
+        Ok(())
+    }
+
+    async fn send_unshortened(&mut self, mut report: Report) -> Result<(), Error> {
+        self.receipt(&mut report).await?;
+        // Bypass planning once. An actual length refusal can still trigger Compact.
+        let (format, request, reset) = self.request().await?;
+        self.launch_model(format, request, reset, &self.session.items()?);
         Ok(())
     }
 }

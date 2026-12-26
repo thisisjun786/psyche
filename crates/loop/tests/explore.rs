@@ -447,6 +447,11 @@ impl World {
             Pending::Prepare(attempt) => send(Event::Ready { attempt }),
             Pending::Wake(attempt) => send(Event::Wake { attempt }),
             Pending::Compact(attempt) => {
+                if case.fail {
+                    for error in [ModelError::Later, ModelError::Fatal] {
+                        send(Event::Failed { attempt, error });
+                    }
+                }
                 for success in [true, false] {
                     send(Event::Compacted { attempt, success });
                 }
@@ -699,6 +704,9 @@ impl World {
                 return Some("answered without seeing a pending outcome");
             }
         }
+        if run.retry && !self.pending.contains(&Pending::Wake(run.attempt)) {
+            return Some("missing wake");
+        }
         if run.state == State::Parked {
             if !self.tools.is_empty() {
                 return Some("parked with running tools");
@@ -719,9 +727,6 @@ impl World {
                 .any(|(a, m)| *m == Mark::Handed && !self.children.contains(&a.id))
             {
                 return Some("missing child");
-            }
-            if run.retry && !self.pending.contains(&Pending::Wake(run.attempt)) {
-                return Some("missing wake");
             }
             if !run.retry
                 && !run

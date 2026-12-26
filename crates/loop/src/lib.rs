@@ -383,6 +383,7 @@ impl Run {
         let mut effects = match self.state {
             State::Ended => return vec![],
             State::Parked => vec![],
+            State::Compacting if self.retry => vec![],
             State::Stopping
             | State::Received
             | State::Preparing
@@ -460,6 +461,11 @@ impl Run {
             return vec![];
         }
         self.unread.push((id, delivery));
+        if self.state == State::Compacting && self.retry {
+            // The rejected request still needs shortening. Keep the provider
+            // wait armed and place even immediate words after the cut.
+            return vec![Do::Write];
+        }
         if self.state == State::Parked {
             if delivery == Delivery::FollowUp
                 && self.reading.is_none()
@@ -535,6 +541,11 @@ impl Run {
         if valid { self.on(event) } else { vec![] }
     }
 
+    /// Optional model work can fall back to the original request on exhaustion.
+    pub fn can_retry(&self) -> bool {
+        self.fails < self.limits.retries
+    }
+
     /// Apply one event. Stale replies and events after termination have no effects.
     pub fn on(&mut self, event: Event) -> Vec<Do> {
         // Check here too: replay and live dispatch must accept the same input.
@@ -578,6 +589,9 @@ impl Run {
             }
             Event::Wake { attempt } if live && self.retry && attempt == self.attempt => {
                 self.retry = false;
+                if self.state == State::Compacting {
+                    return vec![Do::Write, Do::Compact { attempt }];
+                }
                 return self.arrived();
             }
             _ => {}
@@ -638,26 +652,32 @@ impl Run {
                     self.end(Why::Answer)
                 }
             }
-            (State::Thinking, Event::Failed { attempt, error }) if attempt == self.attempt => {
+            (State::Thinking | State::Compacting, Event::Failed { attempt, error })
+                if attempt == self.attempt && !self.retry =>
+            {
                 match error {
                     ModelError::TooLong if !self.compacted => {
                         self.state = State::Compacting;
                         self.compacted = true;
                         return vec![Do::Write, Do::Compact { attempt }];
                     }
-                    ModelError::Later if self.fails < self.limits.retries => {}
+                    ModelError::Later if self.can_retry() => {}
                     ModelError::Fatal | ModelError::TooLong | ModelError::Later => {
                         return self.model_failed();
                     }
                 }
                 self.fails += 1;
                 self.retry = true;
-                let mut effects = self.settle();
+                let mut effects = if self.state == State::Compacting {
+                    vec![Do::Write]
+                } else {
+                    self.settle()
+                };
                 effects.push(Do::WakeLater { attempt });
                 effects
             }
             (State::Compacting, Event::Compacted { attempt, success })
-                if attempt == self.attempt =>
+                if attempt == self.attempt && !self.retry =>
             {
                 if success {
                     self.prepare()

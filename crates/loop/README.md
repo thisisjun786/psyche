@@ -29,7 +29,10 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
   If either arrives while the model is answering, a plain answer counts as a
   turn but cannot finish the run. Once pending work settles, the loop prepares
   another request or ends with `Limit` if the turn budget is exhausted.
-* `Later` spends a retry and schedules a wake. `Fatal` ends the run unless
+* `Later` spends a retry and schedules a wake. An overflow summary shares
+  that budget and waits in `Compacting`. Restart rearms the wait. Immediate
+  words stay queued for the request after the cut. Only the matching wake
+  reissues `Compact` while waiting. `Fatal` ends the run unless
   pending work needs to survive. In that case `ReportFailure` tells the
   host about the failed attempt. `CutOff` discards every truncated call and
   ends the run. `TooLong`

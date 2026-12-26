@@ -54,10 +54,11 @@ def merge(api, repo, branch, tip, culprit, number, sha, run_id):
     ready = result["data"]["markPullRequestReadyForReview"]["pullRequest"]
     if ready != {"id": draft["node_id"], "isDraft": False}:
         raise Unproved("Cannot mark the verified draft ready.")
-    # No bypass. The ruleset checks the statuses, base and review threads.
+    # No bypass. The ruleset checks the statuses, base and review threads, and GitHub calls the PR "blocked" when one is
+    # missing. "unstable" only means that a check no rule asks for is unfinished or red.
     for _ in range(24):
         pr = current()
-        if not pr["draft"] and pr["mergeable"] is True and pr["mergeable_state"] == "clean":
+        if not pr["draft"] and pr["mergeable"] is True and pr["mergeable_state"] in ("clean", "unstable"):
             break
         time.sleep(5)
     else:

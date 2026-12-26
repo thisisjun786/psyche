@@ -7,8 +7,10 @@ import json
 import re
 import subprocess
 import time
+from http.client import HTTPException
 from urllib.parse import quote
 
+from scripts.ci.flaky_checks import _job_log
 from scripts.ci.revert_search import Unproved
 
 JOBS = {"checks": "Checks", "rust": "Rust", "toolbox": "Toolbox", "runtime": "Runtime"}
@@ -25,7 +27,7 @@ def _gh(path: str, body: dict | None = None) -> str:
             check=True, capture_output=True, encoding="utf-8", timeout=60,
         ).stdout
     except (OSError, subprocess.SubprocessError, UnicodeError):
-        raise Unproved("Could not read CI evidence from GitHub.") from None
+        raise Unproved(f"Could not read {path} from GitHub.") from None
 
 
 def _api(path: str, body: dict | None = None) -> dict:
@@ -67,7 +69,10 @@ def _job(repo: str, run_id: int, attempt: int, job: str) -> dict:
 
 
 def _log(repo: str, row: dict) -> str:
-    raw = _gh(f"repos/{repo}/actions/jobs/{row['id']}/logs")
+    try:
+        raw = _job_log(repo)(row["id"])
+    except (OSError, RuntimeError, HTTPException, ValueError):
+        raise Unproved(f"Could not read the log of job {row['id']} from GitHub.") from None
     clean = re.sub(r"\x1b\[[0-9;]*m", "", raw)
     return re.sub(r"(?m)^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ", "", clean)
 

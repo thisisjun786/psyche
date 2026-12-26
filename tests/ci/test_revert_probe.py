@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+from http.client import IncompleteRead
 
 import pytest
 
@@ -41,6 +42,9 @@ def actions(monkeypatch):
         assert args[:2] == ["gh", "api"] and args[2].startswith("repos/o/r")
         assert check and capture_output and encoding == "utf-8" and 0 < timeout <= 60
         route = args[2].removeprefix("repos/o/r")
+        if route.endswith("/logs"):
+            # `gh api` refuses a log with terminal escapes, and every log of a runner has them.
+            raise subprocess.CalledProcessError(1, args)
         if route.endswith("/dispatches"):
             assert args[3:] == ["--method", "POST", "--input", "-"]
             assert json.loads(input) == {
@@ -53,7 +57,12 @@ def actions(monkeypatch):
             data = data()
         return subprocess.CompletedProcess(args, 0, stdout=data if isinstance(data, str) else json.dumps(data))
 
+    def job_log(repo):
+        assert repo == "o/r"
+        return lambda job_id: responses[f"/actions/jobs/{job_id}/logs"]
+
     monkeypatch.setattr(ci.subprocess, "run", gh)
+    monkeypatch.setattr(ci, "_job_log", job_log, raising=False)
     return responses
 
 
@@ -81,6 +90,19 @@ def test_exact_opaque_signature(actions, key, step, log):
     assert ci.signature("o/r", 17, 1, key) == original
     actions[LOG] = log.replace("goal", "other")
     assert ci.signature("o/r", 17, 1, key) != original
+
+
+@pytest.mark.parametrize("error", [
+    OSError("signed address"), RuntimeError("signed address"), IncompleteRead(b"signed address"), ValueError("signed address"),
+])
+def test_unreadable_log_names_the_request_only(actions, monkeypatch, error):
+    def fail(job_id):
+        raise error
+
+    monkeypatch.setattr(ci, "_job_log", lambda repo: fail)
+    with pytest.raises(Unproved, match="log of job 31") as caught:
+        ci.signature("o/r", 17, 1, "rust")
+    assert "signed address" not in str(caught.value)
 
 
 def test_success_needs_no_failure_log(actions):

@@ -47,6 +47,8 @@ def test_skill_failure_has_signature(tmp_path, monkeypatch, case):
         "repos/o/r/actions/jobs/31/logs": result.stdout,
     }
     monkeypatch.setattr(revert_probe, "_gh", lambda path, body=None: responses[path])
+    monkeypatch.setattr(revert_probe, "_job_log",
+                        lambda repo: lambda job_id: responses[f"repos/{repo}/actions/jobs/{job_id}/logs"], raising=False)
     if case == "two failures":
         assert "other failure" in result.stdout
         with pytest.raises(revert_probe.Unproved):

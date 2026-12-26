@@ -103,7 +103,10 @@ pub(super) fn runs(
     common["turns"] = turns
         .map(|t| json!({"n":t.n,"agent":t.agent,"words":t.words}))
         .collect();
-    common["agreed"] = json!(super::answers::agreements(&r.turns));
+    common["agreed"] = json!(match step {
+        Due::Close { .. } => super::agreed(setting, life, r),
+        _ => super::answers::agreements(&r.turns),
+    });
     common["ending"] = json!(ending(setting, r));
     let private = |id: &AgentId| {
         let other = &e.agents[usize::from(id == &e.agents[0])];

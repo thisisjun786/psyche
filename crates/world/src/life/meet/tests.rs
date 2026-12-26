@@ -263,6 +263,68 @@ fn a_step_set_for_the_middle_of_a_talk_starts_when_it_is_over() {
 }
 
 #[test]
+fn everyone_is_told_the_time_that_is_kept() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    let mut l = start(&s);
+    speak(&s, &mut l, offer(AT + MINUTE, "cafe"));
+    speak(&s, &mut l, answer(1, true));
+    speak(&s, &mut l, say("Ready."));
+    speak(&s, &mut l, say("Coming."));
+    let kept = finish(&s, &l).agreed[0].next.clone().unwrap();
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    assert_eq!(runs.iter().count(), 3);
+    for run in runs.iter() {
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        let scene = if input["scene"].is_null() {
+            &input
+        } else {
+            &input["scene"]
+        };
+        assert_eq!(scene["agreed"][0]["next"]["at"], s.stamp(kept.at));
+    }
+}
+
+#[test]
+fn a_time_at_which_one_of_them_sleeps_is_no_time() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let mut l = start(&s);
+    // Reed goes to bed at 23:30 and Kite later.
+    for (time, dated) in [
+        (at(0, 23, 29), true),
+        (at(0, 23, 30), false),
+        (at(1, 7, 59), false),
+        (at(1, 8, 0), true),
+    ] {
+        let mut l = l.clone();
+        speak(&s, &mut l, offer(time, "pier"));
+        speak(&s, &mut l, answer(1, true));
+        let c = finish(&s, &l);
+        assert_eq!(c.agreed.len(), 1);
+        assert_eq!(c.agreed[0].next.is_some(), dated, "{}", s.stamp(time));
+    }
+    // A plan that had a date keeps it.
+    let old = Next {
+        at: at(0, 15, 0),
+        place: "pier".into(),
+        what: "Reads the gauge.".into(),
+    };
+    l.plans.insert("old".into(), l.plans["seed#0"].clone());
+    let plan = l.plans.get_mut("old").unwrap();
+    plan.agents = vec!["kite".into(), "reed".into()];
+    plan.next = Some(old.clone());
+    let mut late = offer(at(0, 23, 45), "pier");
+    late["offer"]["plan"] = json!("old");
+    speak(&s, &mut l, late);
+    speak(&s, &mut l, answer(1, true));
+    let c = finish(&s, &l);
+    assert!(c.agreed.is_empty());
+    push(&s, &mut l, &Body::Close(c));
+    assert_eq!(l.plans["old"].next, Some(old));
+}
+
+#[test]
 fn about_one_plan_the_last_word_counts() {
     let mut s = setting();
     s.rules.turns = 4;

@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: MIT
 use super::*;
+use std::cmp::Reverse;
 
 const MINUTE: Ms = 60_000;
+
+/// What the answer being read has changed so far.
+#[derive(Default)]
+struct Changes {
+    plans: BTreeSet<PlanId>,
+    /// When its new steps start.
+    times: Vec<Ms>,
+}
 
 fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
     let i = tries.partition_point(|a| a.until <= attempt.at);
@@ -46,8 +55,14 @@ impl Day<'_> {
     /// The dated steps this day holds already.
     pub(super) fn promised(&self, changed: &BTreeSet<PlanId>) -> Vec<Attempt> {
         let mut tries = vec![];
+        let mut today = self.today();
+        // Where two dates collide, what was agreed with someone comes first, the latest word before older ones.
+        today.sort_by_key(|a| {
+            let plan = a.plan.as_ref().and_then(|id| self.life.plans.get(id));
+            (a.with.is_empty(), Reverse(plan.map_or(0, |p| p.set)))
+        });
         // Waking and new words come before the tick of a step due at the same instant.
-        for mut a in self.today() {
+        for mut a in today {
             if let Some(id) = &a.plan
                 && !changed.contains(id)
                 && a.at >= self.at
@@ -59,30 +74,48 @@ impl Day<'_> {
         tries
     }
 
-    fn change(&self, v: &Value, changed: &mut BTreeSet<PlanId>) -> Option<PlanMove> {
+    /// Whether everyone in it is up then, and no other dated step of theirs is in the way.
+    fn free(&self, next: &Next, id: &str, agents: &[AgentId], done: &Changes) -> bool {
+        let near = |at: Ms| at.abs_diff(next.at) < 60 * MINUTE;
+        let mut others = self.life.plans.iter().filter(|(other, p)| {
+            other.as_str() != id
+                && !done.plans.contains(*other)
+                && p.state == PlanState::Open
+                && p.agents.iter().any(|a| agents.contains(a))
+        });
+        agents
+            .iter()
+            .all(|a| clock::up_at(self.setting, self.life, a, next.at))
+            && !done.times.iter().any(|at| near(*at))
+            && !others.any(|(_, p)| {
+                p.next
+                    .as_ref()
+                    .is_some_and(|n| n.at >= self.at && near(n.at))
+            })
+    }
+
+    fn change(&self, v: &Value, done: &mut Changes) -> Option<PlanMove> {
         if v["move"] == "new" {
-            let next = if v["next"].is_null() {
-                None
-            } else {
-                Some(self.next(&v["next"])?)
-            };
-            return Some(PlanMove::New {
-                aim: text(&v["aim"])?,
-                next: next.filter(|n| self.reaches(n)),
-            });
+            let aim = text(&v["purpose"])?;
+            let own = std::slice::from_ref(&self.who.id);
+            // A first step that cannot be leaves the plan without a date.
+            let next = self
+                .next(&v["next"])
+                .filter(|n| self.reaches(n) && self.free(n, "", own, done));
+            done.times.extend(next.as_ref().map(|n| n.at));
+            return Some(PlanMove::New { aim, next });
         }
         let id = v["plan"].as_str()?;
         let p = self.life.plans.get(id).filter(|p| self.open(p))?;
         let plan = id.to_owned();
-        // What two agreed on stands until both change it. Alone, one can only call it off.
-        let agreed = p.agents.len() > 1 && p.next.as_ref().is_some_and(|n| n.at >= self.at);
         let change = match v["move"].as_str()? {
-            "next" | "done" if agreed => return None,
+            "next" | "done" if self.agreed(p) => return None,
             "next" => PlanMove::Next {
                 plan,
                 next: self
                     .next(&v["next"])
-                    .filter(|n| n.at >= self.all_awake(p) && self.reaches(n))?,
+                    .filter(|n| n.at >= self.all_awake(p) && self.reaches(n))
+                    .filter(|n| self.free(n, id, &p.agents, done))?,
             },
             "drop" => PlanMove::Drop {
                 plan,
@@ -91,7 +124,13 @@ impl Day<'_> {
             "done" if !p.kept.is_empty() => PlanMove::Done { plan },
             _ => return None,
         };
-        changed.insert(id.to_owned()).then_some(change)
+        if !done.plans.insert(id.to_owned()) {
+            return None;
+        }
+        if let PlanMove::Next { next, .. } = &change {
+            done.times.push(next.at);
+        }
+        Some(change)
     }
 
     fn dated(&self, plans: &[PlanMove]) -> Vec<Attempt> {
@@ -158,12 +197,19 @@ impl Day<'_> {
     }
 
     pub(super) fn schedule(&self, input: &Value, answer: &Value) -> Result<Body, WorkerError> {
-        let mut changed = BTreeSet::new();
-        let plans: Vec<_> = items(answer, "plans")
-            .iter()
-            .filter_map(|v| self.change(v, &mut changed))
+        let mut done = Changes::default();
+        // Letting go of one plan makes room for another, in whatever order they were written.
+        // About one and the same plan the first word counts.
+        let written = items(answer, "plans");
+        let (drops, rest): (Vec<_>, Vec<_>) = written.iter().enumerate().partition(|(i, v)| {
+            v["move"] == "drop" && written[..*i].iter().all(|w| w["plan"] != v["plan"])
+        });
+        let plans: Vec<_> = drops
+            .into_iter()
+            .chain(rest)
+            .filter_map(|(_, v)| self.change(v, &mut done))
             .collect();
-        let mut tries = self.promised(&changed);
+        let mut tries = self.promised(&done.plans);
         for a in self.dated(&plans) {
             insert(&mut tries, a);
         }

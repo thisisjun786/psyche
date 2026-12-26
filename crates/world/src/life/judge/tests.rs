@@ -317,6 +317,67 @@ fn open_matter_beats_a_visit_and_everyday_in_either_direction() {
 }
 
 #[test]
+fn only_words_make_strangers_known_to_each_other() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let encounter = Encounter {
+        sought_by: None,
+        agents: ["fern".into(), "moss".into()],
+        place: "pier".into(),
+        why: Meaning::First,
+    };
+    let meeting = meeting_id(t, &encounter);
+    let words = Words {
+        say: "Morning.".into(),
+        does: None,
+        offer: None,
+        answer: None,
+        mentions: vec![],
+        leaves: false,
+    };
+    let nod = Words {
+        say: " ".into(),
+        does: Some("Nods.".into()),
+        ..words.clone()
+    };
+    for (words, met) in [(None, false), (Some(nod), false), (Some(words), true)] {
+        let mut life = awake(&s, t - HOUR);
+        life.meeting = Some(Running {
+            open: Open {
+                meeting: meeting.clone(),
+                at: t,
+                encounter: encounter.clone(),
+                held: true,
+            },
+            turns: vec![Turn {
+                meeting: meeting.clone(),
+                n: 1,
+                agent: "fern".into(),
+                words,
+            }],
+        });
+        life.chatted.insert("fern+moss".into(), t);
+        let close = Body::Close(Close {
+            meeting: meeting.clone(),
+            at: t,
+            until: t + MINUTE,
+            ending: Ending::Silent,
+            what: None,
+            agreed: vec![],
+            sides: vec![],
+        });
+        life.apply(&s, &record(life.seq + 1, "close", t, &close))
+            .unwrap();
+        assert_eq!(life.met.len(), usize::from(met));
+        // They do not stand there wordless again and again on one day.
+        for id in ["fern", "moss"] {
+            plan(&mut life, id, visit("pier", t + HOUR, &[]));
+        }
+        assert!(tick(&s, &life, t + HOUR).encounters.is_empty());
+    }
+}
+
+#[test]
 fn everyday_resets_at_local_midnight() {
     let s = setting();
     let t = at(0, 23, 0);
@@ -353,6 +414,7 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
     let s = setting();
     let t = at(0, 10, 0);
     let mut life = awake(&s, t - HOUR);
+    life.met.insert(("fern".into(), "moss".into()));
     life.matters.insert(
         "tie/fern+moss".into(),
         Matter {

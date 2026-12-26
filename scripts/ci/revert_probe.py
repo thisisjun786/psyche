@@ -1,0 +1,177 @@
+"""Read attempt-specific CI evidence without executing code from the candidate."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+import time
+from urllib.parse import quote
+
+from scripts.ci.revert_search import Unproved
+
+JOBS = {"checks": "Checks", "rust": "Rust", "toolbox": "Toolbox", "runtime": "Runtime"}
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _gh(path: str, body: dict | None = None) -> str:
+    args = ["gh", "api", path]
+    if body is not None:
+        args.extend(["--method", "POST", "--input", "-"])
+    try:
+        return subprocess.run(
+            args, input=json.dumps(body) if body is not None else None,
+            check=True, capture_output=True, encoding="utf-8", timeout=60,
+        ).stdout
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise Unproved("Could not read CI evidence from GitHub.") from None
+
+
+def _api(path: str, body: dict | None = None) -> dict:
+    try:
+        result = json.loads(_gh(path, body))
+    except ValueError:
+        raise Unproved("Invalid GitHub response.") from None
+    if not isinstance(result, dict):
+        raise Unproved("Missing GitHub response.")
+    return result
+
+
+def _positive(value: object) -> bool:
+    return type(value) is int and value > 0
+
+
+def _validate(repo: str, job: str) -> None:
+    if job not in JOBS or not re.fullmatch(r"[\w-]+/[\w-][\w.-]*", repo):
+        raise Unproved("Unknown repository or CI job.")
+
+
+def _job(repo: str, run_id: int, attempt: int, job: str) -> dict:
+    _validate(repo, job)
+    if not _positive(run_id) or not _positive(attempt):
+        raise Unproved("Invalid run or attempt.")
+    page = _api(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+    jobs = page.get("jobs")
+    if (not isinstance(jobs, list) or page.get("total_count") != len(jobs)
+            or not all(isinstance(row, dict) for row in jobs)):
+        raise Unproved("Incomplete job list.")
+    matches = [row for row in jobs if row.get("name") == JOBS[job]]
+    if len(matches) != 1:
+        raise Unproved("Missing or ambiguous CI job.")
+    row = matches[0]
+    if (not _positive(row.get("id")) or row.get("run_id") != run_id or row.get("run_attempt") != attempt
+            or row.get("status") != "completed" or row.get("conclusion") not in ("success", "failure")):
+        raise Unproved("No definitive job result for this attempt.")
+    return row
+
+
+def _log(repo: str, row: dict) -> str:
+    raw = _gh(f"repos/{repo}/actions/jobs/{row['id']}/logs")
+    clean = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+    return re.sub(r"(?m)^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ", "", clean)
+
+
+def _fingerprint(job: str, row: dict, log: str) -> str:
+    steps = row.get("steps")
+    if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+        raise Unproved("Missing CI steps.")
+    failed = [s.get("name") for s in steps if s.get("conclusion") == "failure"]
+    if len(failed) != 1 or not isinstance(failed[0], str):
+        raise Unproved("Expected one failed step.")
+    step = failed[0]
+    if re.search(r"(?i)no space left on device|out of memory|signal: 9|connection reset|"
+                 r"operation was canceled|runner lost communication|process completed with exit code 137", log):
+        raise Unproved("Possible runner failure.")
+
+    # Keep source coordinates and test identities. Ignore runner clocks, TAP ordinals,
+    # build hashes and nextest durations. A repeated nextest summary counts once.
+    evidence = []
+    if job in ("rust", "runtime") and step.startswith(("Run cargo clippy ", "Run cargo test ", "Run cargo nextest ")):
+        errors = re.findall(r"(?m)^error\[(E\d{4})\]: (.+)\n +--> (\S+\.rs:\d+:\d+)$", log)
+        if len(errors) != len(re.findall(r"(?m)^error\[", log)):
+            raise Unproved("Incomplete compiler diagnostic.")
+        evidence.extend(errors)
+        if step.startswith("Run cargo nextest "):
+            results = re.findall(r"(?m)^ *FAIL +\[[ \d.]+s\] +(\S+ +\S+)$", log)
+            if len(results) != len(re.findall(r"(?m)^ *FAIL +\[", log)):
+                raise Unproved("Incomplete nextest result.")
+            evidence.extend(set(results))
+        if step.startswith("Run cargo test "):
+            binary = None
+            for line in log.splitlines():
+                if line.lstrip().startswith("Running "):
+                    binary = re.search(r"/deps/([\w-]+)-[a-f0-9]+\)$", line)
+                if line.startswith("test ") and line.endswith(" ... FAILED"):
+                    test = re.fullmatch(r"test ([\w:]+) \.\.\. FAILED", line)
+                    if not binary or not test:
+                        raise Unproved("Missing Rust test identity.")
+                    evidence.append((binary[1], test[1]))
+    elif job == "checks" and step == "Tests of the scripts":
+        evidence.extend(re.findall(r"(?m)^FAILED (tests/ci/\S+\.py::[^\n]+)$", log))
+        if len(evidence) != len(re.findall(r"(?m)^(?:FAILED|ERROR) ", log)):
+            raise Unproved("Incomplete pytest result.")
+    elif job == "toolbox" and step == "Tests of the skills":
+        evidence.extend(re.findall(
+            r"(?m)^not ok \d+ - (.+)\n  ---\n(?:  [^\n]*\n)*?  location: '([^'\n]+\.mjs:\d+:\d+)'$", log
+        ))
+        if len(evidence) != len(re.findall(r"(?m)^ *not ok ", log)):
+            raise Unproved("Incomplete TAP result.")
+    elif job == "toolbox" and step == "Run bun test watch-pr":
+        evidence.extend(re.findall(r"(?m)^\(fail\) (.+?)(?: \[[\d.]+ms\])?$", log))
+    if len(evidence) != 1:
+        raise Unproved("Expected one concrete compiler or test failure.")
+    identity = json.dumps([job, step, evidence.pop()])
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+
+def signature(repo: str, run_id: int, attempt: int, job: str) -> str:
+    """Return an opaque failure identity or the empty string for a successful job."""
+    row = _job(repo, run_id, attempt, job)
+    return "" if row["conclusion"] == "success" else _fingerprint(job, row, _log(repo, row))
+
+
+def probe(repo: str, branch: str, sha: str, job: str) -> str:
+    """Dispatch the default branch's workflow and check its checkout before scoring."""
+    _validate(repo, job)
+    root = f"repos/{repo}"
+    if not SHA.fullmatch(sha) or not branch or _api(root).get("default_branch") != branch:
+        raise Unproved("Expected a full target SHA and the default branch.")
+    ref = _api(f"{root}/git/ref/heads/{quote(branch, safe='/')}").get("object")
+    if (not isinstance(ref, dict) or ref.get("type") != "commit"
+            or not isinstance(ref.get("sha"), str) or not SHA.fullmatch(ref["sha"])):
+        raise Unproved("Missing default branch commit.")
+    head = ref["sha"]
+    response = _api(f"{root}/actions/workflows/ci.yml/dispatches", {
+        "ref": branch, "inputs": {"only": job, "target": sha}, "return_run_details": True,
+    })
+    run_id = response.get("workflow_run_id")
+    if not _positive(run_id):
+        raise Unproved("Dispatch did not identify a run.")
+
+    deadline = time.monotonic() + 30 * 60
+    while time.monotonic() < deadline:
+        run = _api(f"{root}/actions/runs/{run_id}")
+        if (run.get("id") != run_id or run.get("run_attempt") != 1
+                or run.get("event") != "workflow_dispatch" or run.get("path") != ".github/workflows/ci.yml"
+                or run.get("head_branch") != branch or run.get("head_sha") != head):
+            raise Unproved("Dispatch changed workflow, commit or attempt.")
+        if run.get("status") == "completed":
+            if run.get("conclusion") not in ("success", "failure"):
+                raise Unproved("Dispatch did not finish normally.")
+            row = _job(repo, run_id, 1, job)
+            if row.get("head_sha") != head or row["conclusion"] != run["conclusion"]:
+                raise Unproved("Job does not match the dispatched run.")
+            # head_sha identifies the workflow. actions/checkout prints the actual
+            # target before any command from the checked-out tree runs.
+            log = _log(repo, row)
+            commits = re.findall(
+                r"(?m)^(?:##)?\[command\](?:\S+/)?git log -1 --format=%H\n([a-f0-9]{40})$", log
+            )
+            if commits != [sha]:
+                raise Unproved("Cannot verify the checkout of the requested target.")
+            return "" if row["conclusion"] == "success" else _fingerprint(job, row, log)
+        if run.get("status") not in ("queued", "in_progress", "waiting", "pending", "requested"):
+            raise Unproved("Unknown dispatch status.")
+        time.sleep(15)
+    raise Unproved("CI probe exceeded 30 minutes.")

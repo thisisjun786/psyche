@@ -1,0 +1,164 @@
+"""Exercise Actions evidence with recorded shapes and no network access."""
+
+import json
+import re
+import subprocess
+
+import pytest
+
+from scripts.ci import revert_probe as ci
+from scripts.ci.revert_search import Unproved
+
+HEAD = "a" * 40
+TARGET = "b" * 40
+RUST = "Run cargo test --locked --workspace"
+ERROR = "error[E0063]: missing field `goal`\n  --> src/lib.rs:8:2"
+CHECKOUT = f"[command]/usr/bin/git log -1 --format=%H\n{TARGET}\n"
+
+
+def job(name="Rust", step=RUST, result="failure"):
+    return {
+        "id": 31, "run_id": 17, "run_attempt": 1, "name": name, "head_sha": HEAD,
+        "status": "completed", "conclusion": result, "steps": [{"name": step, "conclusion": result}],
+    }
+
+
+@pytest.fixture
+def actions(monkeypatch):
+    responses = {
+        "": {"default_branch": "main"},
+        "/git/ref/heads/main": {"object": {"type": "commit", "sha": HEAD}},
+        "/actions/workflows/ci.yml/dispatches": {"workflow_run_id": 17},
+        "/actions/runs/17": {
+            "id": 17, "run_attempt": 1, "event": "workflow_dispatch", "path": ".github/workflows/ci.yml",
+            "head_branch": "main", "head_sha": HEAD, "status": "completed", "conclusion": "failure",
+        },
+        "/actions/runs/17/attempts/1/jobs?per_page=100": {"jobs": [job()], "total_count": 1},
+        "/actions/jobs/31/logs": CHECKOUT + ERROR,
+    }
+
+    def gh(args, *, input, check, capture_output, encoding, timeout):
+        assert args[:2] == ["gh", "api"] and args[2].startswith("repos/o/r")
+        assert check and capture_output and encoding == "utf-8" and 0 < timeout <= 60
+        route = args[2].removeprefix("repos/o/r")
+        if route.endswith("/dispatches"):
+            assert args[3:] == ["--method", "POST", "--input", "-"]
+            assert json.loads(input) == {
+                "ref": "main", "inputs": {"only": "rust", "target": TARGET}, "return_run_details": True,
+            }
+        else:
+            assert input is None and len(args) == 3
+        data = responses[route]
+        if callable(data):
+            data = data()
+        return subprocess.CompletedProcess(args, 0, stdout=data if isinstance(data, str) else json.dumps(data))
+
+    monkeypatch.setattr(ci.subprocess, "run", gh)
+    return responses
+
+
+JOBS = "/actions/runs/17/attempts/1/jobs?per_page=100"
+LOG = "/actions/jobs/31/logs"
+RUN = "/actions/runs/17"
+
+
+@pytest.mark.parametrize("key,step,log", [
+    ("rust", RUST, ERROR),
+    ("rust", RUST, "     Running unittests src/lib.rs (target/debug/deps/app-abc123)\ntest tests::goal ... FAILED"),
+    ("checks", "Tests of the scripts", "FAILED tests/ci/test_example.py::test_goal - AssertionError"),
+    ("runtime", "Run cargo nextest run --locked", "        FAIL [   0.042s] runtime::unit tests::goal"),
+    ("toolbox", "Tests of the skills", "not ok 9 - goal\n  ---\n  duration_ms: 42\n  location: 'test.mjs:9:1'"),
+    ("toolbox", "Run bun test watch-pr", "(fail) goal [2.00ms]"),
+])
+def test_exact_opaque_signature(actions, key, step, log):
+    actions[JOBS]["jobs"] = [job(key.title(), step)]
+    actions[LOG] = log
+    original = ci.signature("o/r", 17, 1, key)
+    assert re.fullmatch("[a-f0-9]{64}", original)
+    actions[LOG] = "\n".join("2026-12-25T12:00:01.000Z " + line for line in
+                            log.replace("0.042", "0.200").replace("2.00ms", "4.50ms").splitlines())
+    assert ci.signature("o/r", 17, 1, key) == original
+    actions[LOG] = log.replace("goal", "other")
+    assert ci.signature("o/r", 17, 1, key) != original
+
+
+def test_success_needs_no_failure_log(actions):
+    actions[JOBS]["jobs"] = [job(result="success")]
+    del actions[LOG]
+    assert ci.signature("o/r", 17, 1, "rust") == ""
+
+
+@pytest.mark.parametrize("rows", [
+    [], [job(), job()], [job(result="cancelled")], [job(result="timed_out")],
+    [job(result="skipped")], [dict(job(), run_id=18)], [dict(job(), run_attempt=2)],
+    [job(step="Set up job")], [dict(job(), steps=job()["steps"] * 2)],
+])
+def test_missing_or_ambiguous_job(actions, rows):
+    actions[JOBS] = {"jobs": rows, "total_count": len(rows)}
+    with pytest.raises(Unproved):
+        ci.signature("o/r", 17, 1, "rust")
+
+
+@pytest.mark.parametrize("log", [
+    "", "error: could not compile `app`", "Process completed with exit code 1.",
+    ERROR + "\nNo space left on device", ERROR + "\n" + ERROR.replace(":8:", ":10:"),
+    "test tests::goal ... FAILED", "error[E0063]: missing field `goal`",
+])
+def test_uncertain_evidence_is_private(actions, log):
+    actions[LOG] = "sensitive text\n" + log
+    with pytest.raises(Unproved) as error:
+        ci.signature("o/r", 17, 1, "rust")
+    assert "sensitive" not in str(error.value)
+
+
+@pytest.mark.parametrize("result", ["success", "failure"])
+def test_dispatch_polls_exact_run_and_verifies_checkout(actions, monkeypatch, result):
+    actions[JOBS]["jobs"] = [job(result=result)]
+    actions[RUN]["conclusion"] = result
+    runs = iter([dict(actions[RUN], status="queued", conclusion=None), actions[RUN]])
+    actions[RUN] = lambda: next(runs)
+    pauses = []
+    monkeypatch.setattr(ci.time, "sleep", pauses.append)
+    assert ci.probe("o/r", "main", TARGET, "rust") == ci.signature("o/r", 17, 1, "rust")
+    assert pauses == [15]
+
+
+@pytest.mark.parametrize("change", [
+    {"id": 19}, {"run_attempt": 2}, {"event": "push"}, {"path": "other.yml"},
+    {"head_branch": "topic"}, {"head_sha": TARGET}, {"conclusion": "cancelled"}, {"conclusion": "success"},
+])
+def test_dispatch_rejects_unrelated_results(actions, change):
+    actions[RUN].update(change)
+    with pytest.raises(Unproved):
+        ci.probe("o/r", "main", TARGET, "rust")
+
+
+@pytest.mark.parametrize("checkout", ["", CHECKOUT.replace(TARGET, HEAD), CHECKOUT * 2])
+def test_success_still_requires_target(actions, checkout):
+    actions[RUN]["conclusion"] = "success"
+    actions[JOBS]["jobs"] = [job(result="success")]
+    actions[LOG] = checkout
+    with pytest.raises(Unproved):
+        ci.probe("o/r", "main", TARGET, "rust")
+
+
+def test_never_dispatch_unknown_inputs(actions):
+    del actions["/actions/workflows/ci.yml/dispatches"]
+    for branch, sha, key in [("topic", TARGET, "rust"), ("main", "HEAD", "rust"), ("main", TARGET, "other")]:
+        with pytest.raises(Unproved):
+            ci.probe("o/r", branch, sha, key)
+
+
+def test_no_run_discovery_fallback(actions):
+    actions["/actions/workflows/ci.yml/dispatches"] = {}
+    with pytest.raises(Unproved):
+        ci.probe("o/r", "main", TARGET, "rust")
+
+
+def test_wait_is_bounded(actions, monkeypatch):
+    actions[RUN].update(status="in_progress", conclusion=None)
+    clock = iter([0, 1, 1801])
+    monkeypatch.setattr(ci.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(ci.time, "sleep", lambda seconds: None)
+    with pytest.raises(Unproved, match="30 minutes"):
+        ci.probe("o/r", "main", TARGET, "rust")

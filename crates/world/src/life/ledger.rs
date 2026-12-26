@@ -40,7 +40,8 @@ pub struct Setting {
     pub rules: Rules,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Character {
     pub id: AgentId,
     pub name: String,
@@ -48,23 +49,27 @@ pub struct Character {
     pub voice: String,
     pub home: PlaceId,
     /// What they know before the first day. Nobody else is assumed to know it.
+    #[serde(default)]
     pub knows: Vec<String>,
     /// Usual local minutes of the day. A bedtime below the waking time is after midnight.
     pub wakes: u32,
     pub sleeps: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Place {
     pub id: PlaceId,
     pub name: String,
     /// Local minutes of the day. An end before the start is after midnight.
     /// Empty means always open.
+    #[serde(default)]
     pub open: Vec<(u32, u32)>,
 }
 
 /// How things stood before the first record. It has no cause to trace.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Tie {
     pub from: AgentId,
     pub toward: AgentId,
@@ -73,7 +78,8 @@ pub struct Tie {
 }
 
 /// Something a character already wants on their given day, counted from 0.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Seed {
     pub agent: AgentId,
     pub day: u32,
@@ -81,7 +87,8 @@ pub struct Seed {
 }
 
 /// An agreement that already stood when the first day began.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Promise {
     pub agents: Vec<AgentId>,
     pub aim: String,

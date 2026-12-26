@@ -83,6 +83,10 @@ impl Inspect<'_> {
         self.clear(text) && self.strings(text, LAYERS - 1)
     }
 
+    pub(super) fn readable_output(&self, text: &str) -> bool {
+        self.field(text, LAYERS)
+    }
+
     pub(super) fn copied_entry(&self, text: &str) -> bool {
         self.strings(text, LAYERS)
     }

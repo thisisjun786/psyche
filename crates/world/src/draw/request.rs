@@ -24,10 +24,11 @@ fn route(phase: Phase) -> Result<(&'static str, String, Shape), WorkerError> {
         ),
         Phase::Views => (
             "world_views",
-            "Close the encounter using only the supplied events. Give each agent's independent view in participant_views keyed by exact agent_id. Give both directional peer_updates, one each way. The optional agreement is fictional. Use null if absent.",
+            "Close the encounter using only the supplied events. Give one participant_views item per agent with the exact agent_id and an independent view. Give both directional peer_updates, one each way. The optional agreement is fictional. Use null if absent.",
             json!({
                 "summary":string,"agreement":nullable,"mood_shift":nullable,"tags":{"type":"array","items":string},
-                "participant_views":{"type":"object","additionalProperties":string},
+                "participant_views":{"type":"array","items":{"type":"object","additionalProperties":false,
+                    "required":["agent_id","view"],"properties":{"agent_id":string,"view":string}}},
                 "peer_updates":{"type":"array","items":{"type":"object","additionalProperties":false,
                     "required":["agent_id","peer_agent_id","effect","note"],
                     "properties":{"agent_id":string,"peer_agent_id":string,"effect":{"type":"string","enum":["closer","neutral","cooler"]},"note":string}}}

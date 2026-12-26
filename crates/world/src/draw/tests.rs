@@ -205,7 +205,15 @@ fn private_outputs_cannot_grant_authority_or_add_participants() {
     let c = claim(seat, &todo, 4);
     let Todo::Ask(s, q) = &todo else { panic!() };
     let good = answer(s).0;
+    let schema: serde_json::Value = serde_json::from_str(&q.first.shape.schema.0).unwrap();
+    let views = &schema["properties"]["participant_views"];
+    assert_eq!(views["type"], "array");
+    assert_eq!(views["items"]["additionalProperties"], false);
     for bad in [
+        good.replace(
+            "\"participant_views\":[",
+            r#""participant_views":[{"agent_id":"reed","view":"Duplicate."},"#,
+        ),
         good.replace("kite", "outsider"),
         good.replace("closer", "approved"),
         good.replace("\"note\":", "\"score\":1,\"note\":"),

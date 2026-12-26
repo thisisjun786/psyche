@@ -31,8 +31,36 @@ pub(crate) struct Exchange {
     mood_shift: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(deserialize_with = "views")]
     pub participant_views: BTreeMap<String, String>,
     peer_updates: Vec<PeerUpdate>,
+}
+
+fn views<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeMap<String, String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct View {
+        agent_id: String,
+        view: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Views {
+        List(Vec<View>),
+        Recorded(BTreeMap<String, String>),
+    }
+    match Views::deserialize(input)? {
+        Views::Recorded(map) => Ok(map),
+        Views::List(items) => {
+            let mut map = BTreeMap::new();
+            for item in items {
+                if map.insert(item.agent_id, item.view).is_some() {
+                    return Err(serde::de::Error::custom("duplicate participant view"));
+                }
+            }
+            Ok(map)
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]

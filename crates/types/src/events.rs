@@ -94,7 +94,18 @@ pub enum Event {
 
 /// Select one run's inputs from validated session items in journal order.
 pub fn for_run(run: RunId, items: &[Item]) -> impl Iterator<Item = Event> + '_ {
+    // The arrival itself is sufficient even if the host died before it could
+    // dispatch Said. An explicit copy of the same input must not replay twice.
+    let mut arrivals = alloc::collections::BTreeSet::new();
     items.iter().filter_map(move |item| match &item.event {
+        Entry::Words(m) if item.run == run => {
+            arrivals.insert(m.id);
+            Some(Event::Said {
+                id: m.id,
+                delivery: m.delivery,
+            })
+        }
+        Entry::Loop(Event::Said { id, .. }) if arrivals.contains(id) => None,
         Entry::Loop(event) if item.run == run => Some(event.clone()),
         _ => None,
     })

@@ -7,6 +7,9 @@ use psyche_permission::{Allowed, Answer, Decision, Gate, Rules, fingerprint};
 use psyche_record::{Begun, FileStore, Refused, Session, Store};
 use psyche_types::Json;
 use psyche_types::{Act, Call, Kind, Owner, RunId, SessionKey};
+use psyche_types::{
+    Block, ChildGrant, Entry, Format, How, Lane, Limits, Opening, QuestionId, Stop, events::Event,
+};
 use serde_json::json;
 
 const RUN: RunId = RunId(1);
@@ -268,6 +271,188 @@ async fn fresh_approval_cannot_begin_same_act_twice_even_after_restart() {
     s.begin(vec![approve(NEXT, call())]).await.unwrap();
     assert_eq!(s.read().len(), 3);
     drop(s);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn only_an_exact_unfinished_read_can_repeat_once_per_opening() {
+    let gate = Gate::new(Box::new(Anything));
+    let k = key("p", "s");
+    let path = std::env::temp_dir().join(format!("psyche-read-{}.jsonl", std::process::id()));
+    std::fs::File::create_new(&path).unwrap();
+    let open = || Session::open(k.clone(), RUN, &gate, FileStore::open(&path).unwrap());
+    let allow = |c| take(gate.decide(&k, RUN, c, None));
+    let mut read = call();
+    read.act.kind = Kind::Read;
+    let mut child = call();
+    child.act.id = 1;
+    child.act.kind = Kind::Child;
+    let mut s = open().await.unwrap();
+    s.begin(vec![allow(read.clone()), allow(child.clone())])
+        .await
+        .unwrap();
+    assert!(matches!(
+        s.begin(vec![allow(read.clone())]).await,
+        Err(Refused::Duplicate)
+    ));
+    drop(s);
+
+    for before in 1..=2 {
+        let mut s = open().await.unwrap();
+        for other in [
+            child.clone(),
+            call(),
+            Call {
+                args: "changed".into(),
+                ..read.clone()
+            },
+            Call {
+                tool: "changed".into(),
+                ..read.clone()
+            },
+        ] {
+            assert!(matches!(
+                s.begin(vec![allow(other)]).await,
+                Err(Refused::Duplicate)
+            ));
+        }
+        assert!(matches!(
+            s.begin(vec![allow(read.clone()), allow(read.clone())])
+                .await,
+            Err(Refused::Duplicate)
+        ));
+        assert_eq!(s.read().len(), before);
+        let tokens = s.begin(vec![allow(read.clone())]).await.unwrap();
+        assert_eq!(tokens[0].call(), &read);
+        assert!(matches!(
+            s.begin(vec![allow(read.clone())]).await,
+            Err(Refused::Duplicate)
+        ));
+        assert_eq!(s.read().len(), before + 1);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn results_prevent_restarting_reads_in_their_run() {
+    let gate = Gate::new(Box::new(Anything));
+    let k = key("p", "s");
+    let path = std::env::temp_dir().join(format!("psyche-results-{}.jsonl", std::process::id()));
+    std::fs::File::create_new(&path).unwrap();
+    let open = |run| Session::open(k.clone(), run, &gate, FileStore::open(&path).unwrap());
+    let read = |id| Call {
+        act: Act {
+            id,
+            rev: 0,
+            kind: Kind::Read,
+        },
+        tool: "read".into(),
+        args: "{}".into(),
+    };
+    let allow = |run, id| take(gate.decide(&k, run, read(id), None));
+    let mut s = open(RUN).await.unwrap();
+    s.record(Entry::Opened(Box::new(Opening {
+        affinity: k.clone(),
+        format: Format::Messages,
+        model: "m".into(),
+        effort: "e".into(),
+        thinking: None,
+        max_output: 9,
+        lane: Lane("l".into()),
+        fixed: "f".into(),
+        tail: String::new(),
+        tools: vec![],
+        shape: None,
+        grant: ChildGrant {
+            tools: vec![],
+            folder: "/work".into(),
+            limits: Limits {
+                turns: 9,
+                retries: 1,
+                deaths: 2,
+                all_deaths: 3,
+                ms: 1000,
+            },
+        },
+        parent: None,
+    })))
+    .await
+    .unwrap();
+    s.record(Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: psyche_types::Answer {
+            blocks: ["late", "normal", "loop"]
+                .map(|id| Block::Call {
+                    item_id: None,
+                    id: id.into(),
+                    tool: "read".into(),
+                    args: Json("{}".into()),
+                })
+                .into(),
+            end: Some(Stop::Calls),
+            native_stop: None,
+        },
+    })
+    .await
+    .unwrap();
+    s.record(Entry::Question {
+        id: QuestionId(1),
+        call_id: "late".into(),
+        call: read(0),
+    })
+    .await
+    .unwrap();
+    s.begin((0..3).map(|id| allow(RUN, id)).collect())
+        .await
+        .unwrap();
+    drop(s);
+    let mut s = open(RUN).await.unwrap();
+    let result = |id: &str| Entry::ToolResult {
+        id: id.into(),
+        text: String::new(),
+        how: How::Done,
+        view: 0..0,
+    };
+    s.record(result("normal")).await.unwrap();
+    assert!(matches!(
+        s.begin(vec![allow(RUN, 1)]).await,
+        Err(Refused::Duplicate)
+    ));
+    s.record(Entry::QuestionClosed {
+        id: QuestionId(1),
+        yes: true,
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        s.record(result("late")).await.unwrap().event,
+        Entry::LateTool { .. }
+    ));
+    s.record(Entry::Loop(Event::Result { id: 2 }))
+        .await
+        .unwrap();
+    for id in [0, 2] {
+        assert!(matches!(
+            s.begin(vec![allow(RUN, id)]).await,
+            Err(Refused::Duplicate)
+        ));
+    }
+    drop(s);
+    let mut s = open(RUN).await.unwrap();
+    for id in 0..3 {
+        assert!(matches!(
+            s.begin(vec![allow(RUN, id)]).await,
+            Err(Refused::Duplicate)
+        ));
+    }
+    drop(s);
+    for _ in 0..2 {
+        let mut s = open(NEXT).await.unwrap();
+        s.begin((0..3).map(|id| allow(NEXT, id)).collect())
+            .await
+            .unwrap();
+    }
     std::fs::remove_file(path).unwrap();
 }
 

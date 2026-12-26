@@ -47,8 +47,11 @@ kind, tool, exact arguments and SHA-256 digest. Restrict access to the file
 because these arguments can contain sensitive data.
 
 Choose a fresh `RunId` for each new run and reuse it on resume. A launch
-receipt belongs to that same run. The journal rejects repeated starts for a
-given run, act number and revision, including after a restart. Old approval
+receipt belongs to that same run. Within one opening, the journal rejects
+repeated starts for a given run, act number and revision. Across openings,
+only an identical unfinished read may begin again, once per opening. A read
+has no outward effect. The host confirms the old worker is gone first.
+Outward and child starts remain single-use across restarts. Old approval
 records missing the run ID cannot safely be resumed.
 
 The host passes each `Begun` by value to the tool runner.

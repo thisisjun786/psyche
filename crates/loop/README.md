@@ -40,8 +40,10 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
   It saves the death count or terminal state before cutting and still cuts
   if saving fails. Exceeding the ordinary crash budget enters `Stopping`.
   Only a confirmed exit ends that path with `KeepsDying`. Otherwise report
-  `StillRunning` and list `Run::survivors`. A restarted read needs a new
-  revision and permission after the previous worker is confirmed gone.
+  `StillRunning` and list `Run::survivors`. After the previous worker is
+  confirmed gone, rejudge an unfinished read at its original revision.
+  A recorded yes stays bound to the same read. A new veto still applies.
+  While waiting to retry, deliver queued boundary input before follow-ups.
 * For worker callbacks capture `all_deaths` and the issued effect at
   dispatch. Use `worker_reply` to reject stale generations and revisions.
   For a run already ended, use `terminal_notifications` to recover unread

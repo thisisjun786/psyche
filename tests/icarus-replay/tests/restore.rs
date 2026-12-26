@@ -86,6 +86,12 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
         text: "Send the review.".into(),
     };
     block(session.record(Entry::Words(message.clone()))).unwrap();
+    drop(session);
+    let mut session = open(run);
+    let arrived = session.items().unwrap();
+    assert_eq!(arrived.last().unwrap().event, Entry::Words(message.clone()));
+    let (queued, _) = Run::restore(limits, psyche_types::events::for_run(run, &arrived));
+    assert_eq!(queued.unread, [(message.id, message.delivery)]);
     let mut live = Run::new(limits);
     let mut last = vec![];
     for event in [

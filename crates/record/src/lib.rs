@@ -13,9 +13,9 @@ pub use file::FileStore;
 pub use psyche_outlets::Store;
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_permission::{Allowed, Gate, fingerprint};
-use psyche_types::{Call, Json, Kind, RunId, SessionKey};
+use psyche_types::{Act, Call, Json, Kind, RunId, SessionKey};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug)]
 pub struct Begun {
@@ -43,10 +43,13 @@ pub enum Refused {
     Store(StoreError),
 }
 
+type Start = (RunId, u64, u64);
+
 pub struct Session<S> {
     writer: Writer,
     run: RunId,
-    begun: HashSet<(RunId, u64, u64)>,
+    // Only reads from earlier openings retain a retry fingerprint.
+    begun: HashMap<Start, Option<[u8; 32]>>,
     pub(crate) hidden: Vec<String>,
     lines: Vec<Json>,
     checked: entries::State,
@@ -99,7 +102,7 @@ impl<S: Store> Session<S> {
         if writer.key() != &key {
             return Err(StoreError::Taken);
         }
-        let mut begun = HashSet::new();
+        let mut begun = HashMap::new();
         let mut checked = entries::State::default();
         let mut items = Vec::new();
         for (index, line) in lines.iter().enumerate() {
@@ -128,11 +131,36 @@ impl<S: Store> Session<S> {
             if entry["session"] != identity(&key) {
                 return Err(damaged());
             }
+            let mut seen = HashSet::new();
             for act in batch.as_array().ok_or_else(damaged)? {
                 let run = RunId(act["run"].as_u64().ok_or_else(damaged)?);
                 let id = act["id"].as_u64().ok_or_else(damaged)?;
                 let rev = act["rev"].as_u64().ok_or_else(damaged)?;
-                if !begun.insert((run, id, rev)) {
+                let start = (run, id, rev);
+                if !seen.insert(start) {
+                    return Err(damaged());
+                }
+                let print = if act["kind"] == "read" {
+                    let call = Call {
+                        act: Act {
+                            id,
+                            rev,
+                            kind: Kind::Read,
+                        },
+                        tool: act["tool"].as_str().ok_or_else(damaged)?.into(),
+                        args: act["args"].as_str().ok_or_else(damaged)?.into(),
+                    };
+                    let print = fingerprint(run, &call);
+                    if act["print"] != json!(print) {
+                        return Err(damaged());
+                    }
+                    Some(print)
+                } else {
+                    None
+                };
+                if let Some(previous) = begun.insert(start, print)
+                    && (print.is_none() || previous != print || checked.completed(run, id))
+                {
                     return Err(damaged());
                 }
             }
@@ -218,7 +246,14 @@ impl<S: Store> Session<S> {
         for allowed in &all {
             let act = allowed.call().act;
             let key = (allowed.run(), act.id, act.rev);
-            if self.begun.contains(&key) || !batch.insert(key) {
+            if !batch.insert(key) {
+                return Err(Refused::Duplicate);
+            }
+            if let Some(previous) = self.begun.get(&key)
+                && (act.kind != Kind::Read
+                    || *previous != Some(fingerprint(allowed.run(), allowed.call()))
+                    || self.checked.completed(allowed.run(), act.id))
+            {
                 return Err(Refused::Duplicate);
             }
         }
@@ -230,7 +265,7 @@ impl<S: Store> Session<S> {
             "allowed": all.iter().map(recorded_call).collect::<Vec<_>>(),
         });
         self.append(entry).await.map_err(Refused::Store)?;
-        self.begun.extend(batch);
+        self.begun.extend(batch.into_iter().map(|key| (key, None)));
         Ok(all.into_iter().map(|allowed| Begun { allowed }).collect())
     }
 }

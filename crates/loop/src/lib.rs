@@ -428,7 +428,10 @@ impl Run {
         }
         self.unread.push((id, delivery));
         if self.state == State::Parked {
-            if delivery == Delivery::FollowUp && self.reading.is_none() {
+            if delivery == Delivery::FollowUp
+                && self.reading.is_none()
+                && self.pending(Delivery::Boundary).is_none()
+            {
                 self.reading = self.pending(Delivery::FollowUp);
             }
             return self.prepare();
@@ -680,17 +683,15 @@ impl Run {
                     let interrupted = self.pending(Delivery::Immediate).is_some()
                         && !self.retry
                         && !self.failure_reported;
-                    for (act, mark) in &mut self.acts {
-                        if matches!(mark, Mark::Started(_)) {
-                            if interrupted {
-                                *mark = Mark::Cut;
-                                continue;
-                            }
-                            let Some(next) = act.rev.checked_add(1) else {
-                                return self.end(Why::Limit);
+                    for (_, mark) in &mut self.acts {
+                        if let Mark::Started(approved) = *mark {
+                            *mark = if approved {
+                                Mark::Answered
+                            } else if interrupted {
+                                Mark::Cut
+                            } else {
+                                Mark::Proposed
                             };
-                            act.rev = next;
-                            *mark = Mark::Proposed;
                         }
                     }
                     self.settle()

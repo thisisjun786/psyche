@@ -104,15 +104,62 @@ fn deferred_words_keep_the_model_running() {
 }
 
 #[test]
-fn restarted_read_cannot_reuse_a_durable_begin() {
-    let mut r = to_judge(vec![Kind::Read]);
-    r.on(Event::Allowed { id: 0, rev: 0 });
-    assert_eq!(r.acts[0].1, Mark::Started(false));
-    assert_eq!(r.on(Event::PowerOn), [Do::Write, Do::Cut]);
-    assert_eq!(r.on(Event::PowerOn), [Do::Write, Do::Cut]);
-    r.on(Event::Gone { sure: true });
-    assert_eq!(r.acts[0].0.rev, 1);
-    assert!(r.on(Event::Allowed { id: 0, rev: 0 }).is_empty());
+fn interrupted_read_keeps_the_revision_and_rechecks_the_original_decision() {
+    for approved in [false, true] {
+        let mut r = to_judge(vec![Kind::Read]);
+        if approved {
+            r.on(Event::Ask { id: 0, rev: 0 });
+            r.on(Event::Yes { id: 0, rev: 0 });
+        }
+        r.on(Event::Allowed { id: 0, rev: 0 });
+        let act = r.acts[0].0;
+        assert_eq!(r.acts[0].1, Mark::Started(approved));
+        for _ in 0..2 {
+            assert_eq!(r.on(Event::PowerOn), [Do::Write, Do::Cut]);
+        }
+        assert_eq!(
+            r.on(Event::Gone { sure: true }),
+            [Do::Write, Do::Judge(act)]
+        );
+        assert_eq!(
+            r.acts[0],
+            (
+                act,
+                if approved {
+                    Mark::Answered
+                } else {
+                    Mark::Proposed
+                }
+            )
+        );
+        assert_eq!(
+            r.on(Event::Allowed { id: 0, rev: 0 }),
+            [Do::Write, Do::Run(act)]
+        );
+    }
+}
+
+#[test]
+fn follow_up_during_retry_waits_for_an_earlier_boundary() {
+    let mut r = run();
+    r.on(Event::Go);
+    r.on(Event::Ready { attempt: 1 });
+    r.on(Event::Said {
+        id: MessageId(1),
+        delivery: Delivery::Boundary,
+    });
+    r.on(Event::Failed {
+        attempt: 1,
+        error: ModelError::Later,
+    });
+    r.on(Event::Said {
+        id: MessageId(2),
+        delivery: Delivery::FollowUp,
+    });
+    assert_eq!(r.reading, Some(MessageId(1)));
+    r.on(Event::Ready { attempt: 2 });
+    r.on(Event::Answered { attempt: 2 });
+    assert_eq!(r.reading, Some(MessageId(2)));
 }
 
 #[test]
@@ -257,7 +304,7 @@ fn exhaustion_requires_confirmation_or_lists_the_worker() {
 }
 
 #[test]
-fn interrupted_recovered_read_was_started_and_then_cut() {
+fn pending_words_preserve_the_approved_read() {
     let mut r = to_judge(vec![Kind::Read]);
     for e in [
         Event::Ask { id: 0, rev: 0 },
@@ -279,7 +326,13 @@ fn interrupted_recovered_read_was_started_and_then_cut() {
     assert_eq!(r.acts[0].1, Mark::Started(true));
     r.on(Event::PowerOn);
     r.on(Event::Gone { sure: true });
-    assert_eq!(r.acts[0].1, Mark::Cut);
+    assert_eq!(r.acts[0].1, Mark::Answered);
+    assert_eq!(r.reading, Some(MessageId(0)));
+    r.on(Event::Ready { attempt: 3 });
+    assert_eq!(
+        r.on(Event::Answered { attempt: 3 }),
+        [Do::Write, Do::Judge(r.acts[0].0)]
+    );
 }
 #[test]
 fn recovery_rejects_old_worker_replies_and_reconstructs_notifications() {
@@ -288,8 +341,8 @@ fn recovery_rejects_old_worker_replies_and_reconstructs_notifications() {
     let old = Do::Run(r.acts[0].0);
     r.on(Event::PowerOn);
     r.on(Event::Gone { sure: true });
-    r.on(Event::Allowed { id: 0, rev: 1 });
-    assert!(r.worker_reply(1, old, Event::Result { id: 0 }).is_empty());
+    r.on(Event::Allowed { id: 0, rev: 0 });
+    assert!(r.worker_reply(0, old, Event::Result { id: 0 }).is_empty());
     assert_eq!(r.acts[0].1, Mark::Started(false));
     r.on(Event::Said {
         id: MessageId(7),

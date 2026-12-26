@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Typed entries share the session sequence with starts and launch receipts.
 use crate::{Session, Store, StoreError, codec};
+use psyche_types::events::Event;
 use psyche_types::*;
 use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -14,12 +15,19 @@ pub(super) struct State {
     closed: HashSet<(RunId, QuestionId)>,
     asking: HashSet<String>,
     pending: VecDeque<String>,
+    next_act: HashMap<RunId, u64>,
+    calls: HashMap<String, (RunId, u64)>,
+    results: HashSet<(RunId, u64)>,
     deferred: HashSet<String>,
     arrived: HashSet<MessageId>,
     placed: HashSet<MessageId>,
     unknown: Vec<(u64, String)>,
 }
 impl State {
+    pub(super) fn completed(&self, run: RunId, id: u64) -> bool {
+        self.results.contains(&(run, id))
+    }
+
     fn can_defer(&self, id: &str) -> bool {
         self.running.contains(id) || self.asking.contains(id)
     }
@@ -74,6 +82,7 @@ impl State {
                     return false;
                 }
                 self.running.remove(id);
+                self.calls.remove(id);
                 if !self.deferred.remove(id) {
                     self.pending.pop_front();
                 }
@@ -116,6 +125,9 @@ impl State {
                 if *how == How::Unknown {
                     self.unknown.push((item.seq, id.clone()));
                 }
+                if let Some(act) = self.calls.remove(id) {
+                    self.results.insert(act);
+                }
                 true
             }
             Entry::Words(m) => self.arrived.insert(m.id),
@@ -138,6 +150,12 @@ impl State {
                             calls.push_back(id.clone())
                         }
                     }
+                    // The loop numbers calls across answers, starting at zero per run.
+                    let next = self.next_act.entry(item.run).or_default();
+                    for id in &calls {
+                        self.calls.insert(id.clone(), (item.run, *next));
+                        *next += 1;
+                    }
                     self.pending = calls;
                     return !self.pending.is_empty();
                 }
@@ -153,6 +171,10 @@ impl State {
                         .all(|(_, id)| s.anchors.unknown_outcomes.contains(id))
             }
             Entry::ModelChanged { reason, .. } => !reason.is_empty(),
+            Entry::Loop(Event::Result { id }) => {
+                self.results.insert((item.run, *id));
+                true
+            }
             Entry::Loop(_)
             | Entry::Withdrawn { .. }
             | Entry::Ended { .. }

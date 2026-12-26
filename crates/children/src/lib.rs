@@ -2,11 +2,13 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod calls;
 mod grant;
+use calls::Calls;
 use psyche_outlets::outlets::{ChildEnded, ChildIn, Outlet};
 use psyche_types::events::Event;
 use psyche_types::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io;
 
 fn invalid(reason: &'static str) -> io::Error {
@@ -37,10 +39,9 @@ pub struct Children {
     grant: ChildGrant,
     roots: grant::Roots,
     history: ChildHistory,
-    // Positions of still-open calls from complete recorded answers.
-    slots: HashMap<String, (RunId, u64, usize)>,
+    calls: Calls,
     cancelled: HashSet<String>,
-    stopped: bool,
+    stopped: HashSet<RunId>,
     unsure: bool,
 }
 
@@ -66,9 +67,9 @@ impl Children {
             grant: open.grant.clone(),
             roots: grant::Roots::default(),
             history: ChildHistory::new(parent.clone(), open.grant.clone()),
-            slots: HashMap::new(),
+            calls: Calls::default(),
             cancelled: HashSet::new(),
-            stopped: false,
+            stopped: HashSet::new(),
             unsure: false,
         };
         let mut previous = 1;
@@ -79,40 +80,33 @@ impl Children {
             previous = item.seq;
             match &item.event {
                 Entry::Opened(_) => return Err(invalid("duplicate opening")),
-                Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
-                    if !book.slots.is_empty() {
-                        return Err(invalid("missing provider result"));
-                    }
-                    for (position, block) in answer.blocks.iter().enumerate() {
-                        let Block::Call { id, tool, .. } = block else {
-                            continue;
-                        };
-                        if id.trim().is_empty()
-                            || tool.trim().is_empty()
-                            || book
-                                .slots
-                                .insert(id.clone(), (item.run, item.seq, position))
-                                .is_some()
-                        {
-                            return Err(invalid("missing tool name or invalid call id"));
-                        }
-                    }
+                Entry::Answer { answer, .. } => {
+                    book.calls.answer(item.run, item.seq, answer)?;
                 }
                 Entry::ChildStarted(start) => book.register(item.run, start)?,
-                Entry::Pending { id } | Entry::ToolResult { id, .. } => {
-                    book.consume_slot(id)?;
+                Entry::Pending { id } => book.calls.defer(item.run, id)?,
+                Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } => {
+                    if book.history.pending().any(|s| s.call_id == *id) {
+                        return Err(invalid("tool result for running child"));
+                    }
+                    book.calls.finish(
+                        item.run,
+                        id,
+                        matches!(item.event, Entry::LateTool { .. }),
+                    )?;
                 }
                 Entry::ChildSettled(end) => {
-                    if item.run == run
-                        && book.stopped
+                    if book.stopped.contains(&item.run)
                         && (!end.result.is_empty()
                             || !matches!(end.how, ChildHow::Cut | ChildHow::Unknown))
                     {
                         return Err(invalid("late result after stop"));
                     }
-                    if book.slots.contains_key(&end.call_id) {
-                        book.consume_slot(&end.call_id)?;
-                    }
+                    book.calls.finish(
+                        item.run,
+                        &end.call_id,
+                        !book.calls.has_slot(&end.call_id),
+                    )?;
                     book.history
                         .settle_in(item.run, end.clone())
                         .map_err(history_error)?;
@@ -120,22 +114,13 @@ impl Children {
                 Entry::Ended { .. } if book.history.has_open(item.run) => {
                     return Err(invalid("run ended with unsettled children"));
                 }
-                Entry::Loop(Event::Stop) if item.run == run => book.stopped = true,
+                Entry::Loop(Event::Stop) => {
+                    book.stopped.insert(item.run);
+                }
                 _ => {}
             }
         }
         Ok(book)
-    }
-
-    fn consume_slot(&mut self, id: &str) -> io::Result<()> {
-        let slot = self
-            .slots
-            .remove(id)
-            .ok_or_else(|| invalid("duplicate or missing call"))?;
-        if self.slots.values().any(|other| *other < slot) {
-            return Err(invalid("out of order result"));
-        }
-        Ok(())
     }
 
     pub fn pending(&self) -> impl Iterator<Item = &ChildStarted> {
@@ -143,7 +128,7 @@ impl Children {
     }
 
     pub fn stopped(&self) -> bool {
-        self.stopped
+        self.stopped.contains(&self.run)
     }
 
     fn ready(&self) -> io::Result<()> {
@@ -162,20 +147,10 @@ impl Children {
     }
 
     fn register(&mut self, run: RunId, start: &ChildStarted) -> io::Result<()> {
-        let slot = self
-            .slots
-            .get(&start.call_id)
-            .ok_or_else(|| invalid("missing recorded call"))?;
-        if slot.0 != run
-            || (self.stopped && run == self.run)
-            || self
-                .history
-                .pending()
-                .filter_map(|s| self.slots.get(&s.call_id))
-                .any(|other| other.0 == run && other > slot)
-        {
-            return Err(invalid("wrong run, stopped run or calls out of order"));
+        if self.stopped.contains(&run) {
+            return Err(invalid("start after stop"));
         }
+        self.calls.check_start(run, &start.call_id, &self.history)?;
         grant::validate(&start.grant)?;
         self.history
             .start_in(run, start.clone())
@@ -224,11 +199,12 @@ impl Children {
         append: impl FnOnce(Entry) -> io::Result<Item>,
         signal: impl FnMut(&ChildStarted),
     ) -> io::Result<()> {
-        let status = if self.stopped {
+        let status = if self.stopped() {
             self.ready()
         } else {
-            self.write(Entry::Loop(Event::Stop), append)
-                .map(|_| self.stopped = true)
+            self.write(Entry::Loop(Event::Stop), append).map(|_| {
+                self.stopped.insert(self.run);
+            })
         };
         self.pending().for_each(signal);
         status
@@ -276,12 +252,12 @@ impl Children {
         self.ready()?;
         let ids: Vec<_> = self
             .pending()
-            .filter(|s| self.slots.contains_key(&s.call_id))
+            .filter(|s| self.calls.has_slot(&s.call_id))
             .map(|s| s.call_id.clone())
             .collect();
         for id in ids {
             self.write(Entry::Pending { id: id.clone() }, &mut append)?;
-            self.slots.remove(&id);
+            self.calls.defer(self.run, &id)?;
         }
         Ok(())
     }
@@ -298,7 +274,7 @@ impl Children {
     ) -> io::Result<Action> {
         let start = self.active(id)?.clone();
         let (journal, stopped) = child_journal(items)?;
-        let cancelled = self.stopped || stopped || self.cancelled.contains(id);
+        let cancelled = self.stopped() || stopped || self.cancelled.contains(id);
         match self
             .history
             .revive(id, key, journal)
@@ -337,9 +313,7 @@ impl Children {
                 };
                 // Session::record atomically inserted Pending for all preceding
                 // open calls. A late result has no slot in the current answer.
-                if let Some(position) = self.slots.remove(id) {
-                    self.slots.retain(|_, slot| *slot > position);
-                }
+                self.calls.recorded_settlement(self.run, id)?;
                 self.history
                     .settle_in(self.run, saved.clone())
                     .map_err(history_error)?;

@@ -55,6 +55,14 @@ fn setting() -> Setting {
     }
 }
 
+fn held(matters: &Value, over: bool) -> Vec<Value> {
+    let matters = matters.as_array().expect("the matters still held");
+    matters
+        .iter()
+        .map(|m| json!({"matter": m["id"], "over": over}))
+        .collect()
+}
+
 /// Everybody walks to the pier twice a day. Whoever meets agrees to meet again
 /// a day later. Anything private is marked with its owner's name.
 pub fn act(input: &Value) -> Value {
@@ -65,7 +73,15 @@ pub fn act(input: &Value) -> Value {
         let at = input["scene"]["at"].as_str().unwrap();
         let Some(turn) = input["turn"].as_u64() else {
             let private = |what: &str| format!("secret-{you}-{what}-{at}");
-            return json!({"felt": private("felt"), "told": [], "heard": [], "matters": [],
+            // What stands between them at one meeting is over at the next.
+            let held = held(&input["toward"]["matters"], true);
+            let new: Vec<_> = held
+                .is_empty()
+                .then(|| json!({"toward": input["other"], "text": private("matter")}))
+                .into_iter()
+                .collect();
+            return json!({"felt": private("felt"), "told": [], "heard": [],
+                "matters": {"held": held, "new": new},
                 "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private("note")}]});
         };
         let (_, time) = at.rsplit_once(' ').unwrap();
@@ -90,7 +106,8 @@ pub fn act(input: &Value) -> Value {
             .map(|t| json!({"tick": t["tick"], "text": "The water was high."}))
             .collect();
         return json!({"went": went, "summary": format!("secret-{agent}-{step}"),
-            "post": format!("{agent} posted {step}."), "shifts": [], "matters": []});
+            "post": format!("{agent} posted {step}."), "shifts": [],
+            "matters": {"held": held(&input["matters"], false), "new": []}});
     }
     let unanswered = input["unanswered"].as_array().unwrap();
     let plans: Vec<_> = input["plans"]
@@ -367,6 +384,13 @@ async fn days_follow_each_other_in_one_sound_world() {
     for plan in done {
         assert_eq!(plan.agents.len(), 2);
         assert!(!plan.kept.is_empty() && plan.trail.len() >= 3);
+    }
+    // What came between two of them at one meeting ended at a later one, and
+    // never at night, when they answered that it was not over.
+    let ended: Vec<_> = life.matters.values().filter_map(|m| m.settled).collect();
+    assert!(!ended.is_empty());
+    for record in records.iter().filter(|r| ended.contains(&r.seq)) {
+        assert_eq!(record.proposal.kind, "life_close");
     }
     let bond = &life.bonds[0];
     let why = town

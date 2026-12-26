@@ -80,7 +80,11 @@ Resume the parent to collect an interrupted child's answer. Child journals
 are excluded from `sessions`, `resume`, `run` by ID and `fork`. New
 immediate words leave the child running. Stopping the parent stops its
 children. After a forced end, recovery stops a verified surviving child
-worker and reports uncertain effects without repeating the command.
+worker and reports uncertain effects without repeating the command. If the
+end of a child's command cannot be confirmed, stopping answers that it is
+still running. After reopening, its outcome is unknown and it may still be
+running. Psyche then no longer watches it and accepts new outward actions
+from the parent.
 
 `resume` alone chooses the most recent session. An ID, title or list number
 must resolve unambiguously. `--session` opens or creates an ID. `--name`

@@ -6,6 +6,8 @@ use psyche_types::{Act, Call, Kind, Owner, RunId, SessionKey};
 use std::{env, fs, io, path::PathBuf, process};
 
 struct Yes;
+#[path = "support/tail.rs"]
+mod tail;
 
 impl Rules for Yes {
     fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {

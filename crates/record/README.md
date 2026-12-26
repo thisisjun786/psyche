@@ -65,6 +65,20 @@ The final `sha256` member checks the original object before the member was
 added. Opening syncs a damaged or unterminated final batch to a new
 `.torn.N` file before truncating and reporting `torn`. Damage before the
 last batch stops recovery. A newer version is left untouched.
+Keep the numbered copies with the journal. A damaged line ending in a
+newline, or a batch whose checksum matches with zero or one trailing
+byte removed, may have been confirmed. `Session::doubtful_tail()` keeps
+reporting its number across opens. `torn()` describes only this opening.
+A short, incomplete write alone creates no doubt. Store wrappers forward
+the underlying number with `Writer::with_doubtful_tail`.
+
+While doubt remains, `begin` refuses outward actions. Pass the last
+answer's outstanding outward results as `How::Unknown` in proposal order
+to `settle_doubtful_tail(events).await`, skipping open permission questions.
+Pass an empty vector if none qualify. The marker, outcomes and any earlier
+pending slots are synced together. Reads may resume. Ask about an unknown
+action only if it is proposed again.
+
 `append` checks the current writer and sequence, then syncs before success.
 This file adapter does synchronous file I/O when polled. After `Unsure`,
 reopen and read the journal before reconciling any uncertain action.

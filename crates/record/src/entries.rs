@@ -71,6 +71,7 @@ impl State {
         item: &Item,
         prior: &[Item],
         staged: &[Item],
+        recovery_pending: bool,
     ) -> bool {
         self.visits += 1;
         if self.invalid_child_transition(item) {
@@ -138,7 +139,7 @@ impl State {
                 true
             }
             Entry::Pending { id } => {
-                if self.pending.front() != Some(id) || !self.can_defer(id) {
+                if self.pending.front() != Some(id) || (!recovery_pending && !self.can_defer(id)) {
                     return false;
                 }
                 self.pending.pop_front();
@@ -278,10 +279,31 @@ impl<S: Store> Session<S> {
         at: At,
         events: Vec<Entry>,
     ) -> Result<Vec<Item>, StoreError> {
+        self.write_batch(at, events, None).await
+    }
+
+    /// Supply unknown outcomes for outstanding outward calls, excluding open
+    /// permission questions. An empty list acknowledges a read-only tail.
+    pub async fn settle_doubtful_tail(
+        &mut self,
+        events: Vec<Entry>,
+    ) -> Result<Vec<Item>, StoreError> {
+        let number = self.doubtful_tail.ok_or(codec::BAD)?;
+        let batch = self.write_batch(now()?, events, Some(number)).await?;
+        self.doubtful_tail = None;
+        Ok(batch)
+    }
+
+    async fn write_batch(
+        &mut self,
+        at: At,
+        events: Vec<Entry>,
+        tail: Option<u64>,
+    ) -> Result<Vec<Item>, StoreError> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
-        if events.is_empty() {
+        if events.is_empty() && tail.is_none() {
             return Ok(Vec::new());
         }
         // Placements and withdrawals with notes need only a small undo log.
@@ -311,7 +333,7 @@ impl<S: Store> Session<S> {
             {
                 added.push(source.clone());
             }
-            if let Err(error) = self.prepare(at, event, &mut batch, &mut lines) {
+            if let Err(error) = self.prepare(at, event, &mut batch, &mut lines, tail.is_some()) {
                 if let Some(state) = saved {
                     self.checked = state;
                 } else if simple {
@@ -332,6 +354,9 @@ impl<S: Store> Session<S> {
                 }
                 return Err(error);
             }
+        }
+        if let Some(number) = tail {
+            lines.push(Json(json!({"settled_tail":number}).to_string()));
         }
         self.append_batch(lines).await?;
         self.items.extend_from_slice(&batch);
@@ -356,6 +381,7 @@ impl<S: Store> Session<S> {
         mut event: Entry,
         batch: &mut Vec<Item>,
         lines: &mut Vec<Json>,
+        recovering: bool,
     ) -> Result<(), StoreError> {
         event = match event {
             Entry::ToolResult {
@@ -401,7 +427,7 @@ impl<S: Store> Session<S> {
                 if id == target {
                     break;
                 }
-                if !self.checked.can_defer(id) {
+                if !recovering && !self.checked.can_defer(id) {
                     return Err(StoreError::Damaged { seq: first });
                 }
                 push(Entry::Pending { id: id.clone() });
@@ -410,11 +436,18 @@ impl<S: Store> Session<S> {
         push(event);
         for (index, item) in batch.iter().enumerate().skip(start) {
             let data = codec::encode(item);
+            // A read preceding an unknown outcome need not have had a
+            // question or a child start. Preserve that exception on replay.
+            let recovery_pending = recovering && index + 1 < batch.len();
             if crate::text::check(&data["data"], &self.hidden, item.seq).is_err()
                 || codec::decode(&data).as_ref() != Ok(item)
-                || !self
-                    .checked
-                    .check(self.writer.key(), item, &self.items, &batch[..index])
+                || !self.checked.check(
+                    self.writer.key(),
+                    item,
+                    &self.items,
+                    &batch[..index],
+                    recovery_pending,
+                )
             {
                 // Only generated placeholders can precede a rejected item.
                 for previous in batch[start..index].iter().rev() {
@@ -425,7 +458,11 @@ impl<S: Store> Session<S> {
                 }
                 return Err(StoreError::Damaged { seq: item.seq });
             }
-            lines.push(Json(json!({"item":data}).to_string()));
+            let mut line = json!({"item":data});
+            if recovery_pending {
+                line["recovery_pending"] = json!(true);
+            }
+            lines.push(Json(line.to_string()));
         }
         Ok(())
     }

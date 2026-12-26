@@ -9,6 +9,8 @@ use psyche_types::*;
 struct Yes;
 #[path = "support/batch.rs"]
 mod batch;
+#[path = "support/settlement.rs"]
+mod settlement;
 impl Rules for Yes {
     fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
         Some(true)

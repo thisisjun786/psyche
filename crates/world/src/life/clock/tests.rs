@@ -1,0 +1,647 @@
+// SPDX-License-Identifier: MIT
+use super::{instant, next, wake_at};
+use crate::life::{ledger::*, support::*};
+use contracts::outlets::SourceRef;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn attempt(at: Ms) -> Attempt {
+    Attempt {
+        at,
+        until: at + HOUR,
+        place: "pier".into(),
+        what: "Count boats.".into(),
+        with: vec![],
+        plan: None,
+    }
+}
+
+fn words(id: &str, at: Ms) -> Outside {
+    Outside::Words {
+        source: SourceRef {
+            id: id.into(),
+            revision: 1,
+        },
+        author: "wren".into(),
+        to: vec!["fern".into()],
+        text: "The ferry is cancelled.".into(),
+        at,
+    }
+}
+
+struct Sim {
+    setting: Setting,
+    life: Life,
+    outside: Vec<Outside>,
+    keys: BTreeSet<String>,
+}
+
+impl Sim {
+    fn new(count: usize) -> Self {
+        let mut setting = setting();
+        setting.cast.truncate(count);
+        Self {
+            life: Life::start(&setting),
+            setting,
+            outside: vec![],
+            keys: BTreeSet::new(),
+        }
+    }
+
+    fn due(&self, now: Ms) -> Option<Due> {
+        next(&self.setting, &self.life, None, &self.outside, now)
+    }
+
+    fn timer(&self, now: Ms) -> Ms {
+        let t = wake_at(&self.setting, &self.life, None, &self.outside, now).unwrap();
+        assert!(t > now);
+        t
+    }
+
+    fn commit(&mut self, due: &Due, body: Body) {
+        let t = instant(&self.life, due);
+        assert!(t >= self.life.now, "{due:?}");
+        assert!(self.keys.insert(due.key()), "duplicate {due:?}");
+        let row = record(self.life.seq + 1, &due.key(), t, &body);
+        self.life.apply(&self.setting, &row).unwrap();
+    }
+
+    fn wake(&mut self, due: &Due, until: Ms, tries: Vec<Attempt>) {
+        let Due::Wake { agent, day, at } = due else {
+            panic!("{due:?}")
+        };
+        self.commit(
+            due,
+            Body::Wake(Wake {
+                agent: agent.clone(),
+                day: *day,
+                at: *at,
+                until,
+                tries,
+                plans: vec![],
+                read: vec![],
+                comments: vec![],
+                gave_up: false,
+            }),
+        );
+    }
+
+    fn step(&mut self, now: Ms) -> Option<Due> {
+        let due = self.due(now)?;
+        match &due {
+            Due::Wake { agent, at, .. } => {
+                let person = self.setting.person(agent).unwrap();
+                let until = self.setting.upcoming(*at, person.sleeps);
+                let noon = self.setting.upcoming(*at, 720);
+                let tries = [noon, *at + MINUTE]
+                    .into_iter()
+                    .filter(|t| t + HOUR <= until)
+                    .map(attempt)
+                    .collect();
+                self.wake(&due, until, tries);
+            }
+            Due::Sleep { agent, day, at } => {
+                let person = self.setting.person(agent).unwrap();
+                self.sleep(
+                    &due,
+                    agent,
+                    *day,
+                    *at,
+                    self.setting.upcoming(*at, person.wakes),
+                );
+            }
+            Due::Tick { at } => self.commit(
+                &due,
+                Body::Tick(Tick {
+                    at: *at,
+                    verdicts: vec![],
+                    sights: vec![],
+                    encounters: vec![],
+                }),
+            ),
+            Due::Outside(Outside::Words {
+                source,
+                author,
+                to,
+                text,
+                at,
+            }) => self.commit(
+                &due,
+                Body::In(In {
+                    source: source.id.clone(),
+                    revision: source.revision,
+                    author: author.clone(),
+                    to: to.clone(),
+                    text: text.clone(),
+                    at: *at,
+                }),
+            ),
+            Due::Outside(Outside::Talked { agent, until, .. }) => self.commit(
+                &due,
+                Body::Talked(Talked {
+                    agent: agent.clone(),
+                    until: *until,
+                }),
+            ),
+            Due::Gap { from, to } => self.commit(
+                &due,
+                Body::Gap(Gap {
+                    from: *from,
+                    to: *to,
+                }),
+            ),
+            Due::Rethink {
+                agent,
+                day,
+                at,
+                about,
+            } => self.commit(
+                &due,
+                Body::Rethink(Rethink {
+                    agent: agent.clone(),
+                    day: *day,
+                    at: *at,
+                    about: about.clone(),
+                    tries: vec![],
+                    plans: vec![],
+                    gave_up: false,
+                }),
+            ),
+            _ => panic!("{due:?}"),
+        }
+        Some(due)
+    }
+
+    fn sleep(&mut self, due: &Due, agent: &str, day: u32, at: Ms, next_wake: Ms) {
+        self.commit(
+            due,
+            Body::Sleep(Sleep {
+                agent: agent.into(),
+                day,
+                at,
+                next_wake,
+                went: vec![],
+                summary: None,
+                post: None,
+                shifts: vec![],
+                matters: vec![],
+            }),
+        );
+    }
+
+    fn run(&mut self, end: Ms, by_timer: bool) -> Vec<Due> {
+        let mut now = self.setting.begin;
+        let mut steps = vec![];
+        while now <= end {
+            while let Some(due) = self.step(now) {
+                steps.push(due);
+            }
+            if by_timer {
+                now = self.timer(now);
+                assert!(self.due(now).is_some());
+                assert!(self.due(now - 1).is_none());
+            } else {
+                now += MINUTE;
+            }
+        }
+        steps
+    }
+}
+
+#[test]
+fn three_days_share_one_noon_tick() {
+    let mut sim = Sim::new(4);
+    sim.setting.begin = at(0, 5, 0);
+    let steps = sim.run(at(3, 1, 0), true);
+    for day in 0..3_u32 {
+        let n = u64::from(day);
+        for (id, wake, sleep) in [
+            ("fern", at(n, 7, 0), at(n, 23, 0)),
+            ("kite", at(n, 8, 0), at(n + 1, 0, 30)),
+            ("moss", at(n, 5, 0), at(n, 21, 0)),
+            ("reed", at(n, 7, 30), at(n, 23, 30)),
+        ] {
+            assert!(steps.contains(&Due::Wake {
+                agent: id.into(),
+                day,
+                at: wake
+            }));
+            assert!(steps.contains(&Due::Sleep {
+                agent: id.into(),
+                day,
+                at: sleep
+            }));
+            assert!(steps.contains(&Due::Tick { at: wake + MINUTE }));
+        }
+        assert!(steps.contains(&Due::Tick { at: at(n, 12, 0) }));
+    }
+    assert_eq!(steps.len(), 39);
+}
+
+#[test]
+fn all_nighter_ends_at_0930() {
+    let mut sim = Sim::new(1);
+    let wake = sim.due(at(0, 7, 0)).unwrap();
+    let end = at(1, 9, 30);
+    sim.wake(&wake, end, vec![attempt(at(1, 8, 0))]);
+    assert_eq!(sim.step(end), Some(Due::Tick { at: at(1, 8, 0) }));
+    let sleep = sim.due(end).unwrap();
+    assert_eq!(
+        sleep,
+        Due::Sleep {
+            agent: "fern".into(),
+            day: 0,
+            at: end
+        }
+    );
+    sim.sleep(&sleep, "fern", 0, end, end + HOUR);
+    assert_eq!(sim.timer(end), at(1, 14, 30));
+}
+
+#[test]
+fn a_week_off_closes_once() {
+    for (hour, minute, count) in [(12, 0, 4), (0, 15, 1), (0, 30, 0)] {
+        let mut sim = Sim::new(4);
+        sim.run(at(0, 9, 0), true);
+        let from = sim.life.now;
+        let to = at(7, hour, minute);
+        assert_eq!(sim.step(to), Some(Due::Gap { from, to }));
+        assert!(
+            sim.life
+                .days
+                .values()
+                .all(|d| !d.awake && d.tries.is_empty())
+        );
+        for _ in 0..count {
+            assert!(matches!(sim.step(to), Some(Due::Wake { day: 1, at, .. }) if at == to));
+        }
+        assert_eq!(sim.step(to), None);
+        if hour == 0 {
+            assert_eq!(sim.life.days["moss"].until, at(7, 5, 0));
+        }
+    }
+}
+
+#[test]
+fn grace_runs_from_the_end() {
+    let mut sim = Sim::new(1);
+    let start = at(0, 7, 0);
+    assert!(matches!(sim.step(start + HOUR), Some(Due::Wake { .. })));
+    let limit = start + MINUTE + HOUR + sim.setting.rules.grace_ms;
+    assert!(matches!(sim.due(limit + 1), Some(Due::Gap { .. })));
+    assert_eq!(sim.step(limit), Some(Due::Tick { at: start + MINUTE }));
+    assert_eq!(sim.step(at(0, 13, 0)), Some(Due::Tick { at: at(0, 12, 0) }));
+}
+
+#[test]
+fn rollback_keeps_the_last_instant() {
+    let mut sim = Sim::new(1);
+    let start = at(0, 7, 0);
+    sim.step(start).unwrap();
+    sim.outside.push(words("late", start - MINUTE));
+    assert!(matches!(sim.step(MIDNIGHT), Some(Due::Outside(_))));
+    assert!(matches!(sim.step(MIDNIGHT), Some(Due::Rethink { at, .. }) if at == start));
+    assert_eq!(sim.life.now, start);
+    assert_eq!(sim.timer(MIDNIGHT), at(0, 23, 0));
+}
+
+#[test]
+fn offset_keeps_recorded_times() {
+    let mut sim = Sim::new(1);
+    sim.run(at(0, 12, 0), true);
+    sim.setting.utc_offset_min = -60;
+    assert_eq!(sim.timer(sim.life.now), at(0, 23, 0));
+    let sleep = sim.due(at(0, 23, 0)).unwrap();
+    sim.sleep(&sleep, "fern", 0, at(0, 23, 0), at(1, 9, 12));
+    sim.setting.utc_offset_min = 180;
+    assert_eq!(sim.timer(sim.life.now), at(1, 9, 12));
+}
+
+#[test]
+fn outside_waits_and_counts_once() {
+    let mut sim = Sim::new(1);
+    let later = words("ferry", at(0, 7, 0));
+    let first = Outside::Talked {
+        agent: "fern".into(),
+        source: SourceRef {
+            id: "visit".into(),
+            revision: 2,
+        },
+        until: at(0, 6, 30),
+    };
+    sim.outside = vec![later.clone(), first.clone(), later.clone()];
+    assert_eq!(sim.timer(MIDNIGHT), at(0, 6, 30));
+    assert_eq!(sim.step(at(0, 6, 29)), None);
+    let t = at(0, 7, 0);
+    assert_eq!(sim.step(t), Some(Due::Outside(first)));
+    assert_eq!(sim.step(t), Some(Due::Outside(later)));
+    assert!(matches!(sim.step(t), Some(Due::Wake { .. })));
+    assert_eq!(sim.step(t), None);
+}
+
+#[test]
+fn timer_matches_minute_polling() {
+    let run = |timer| {
+        let mut sim = Sim::new(4);
+        sim.outside.push(words("wind", at(1, 11, 27)));
+        sim.run(at(4, 0, 30), timer)
+    };
+    assert_eq!(run(true), run(false));
+}
+
+fn meeting() -> (Sim, Open) {
+    let mut sim = Sim::new(2);
+    let t = at(0, 9, 0);
+    sim.run(t, true);
+    let encounter = Encounter {
+        place: "pier".into(),
+        agents: ["fern".into(), "kite".into()],
+        why: Meaning::First,
+        sought_by: None,
+    };
+    let open = Open {
+        meeting: meeting_id(t, &encounter),
+        at: t,
+        encounter,
+        held: true,
+    };
+    let due = Due::Open {
+        at: t,
+        encounter: open.encounter.clone(),
+    };
+    sim.commit(&due, Body::Open(open.clone()));
+    sim.life.meeting = Some(Running {
+        open: open.clone(),
+        turns: vec![],
+    });
+    (sim, open)
+}
+
+fn close(sim: &mut Sim, open: &Open, now: Ms, agreed: Vec<Offer>) -> String {
+    let due = Due::Close {
+        meeting: open.meeting.clone(),
+    };
+    assert_eq!(
+        next(&sim.setting, &sim.life, Some(due.clone()), &[], now),
+        Some(due.clone())
+    );
+    assert_eq!(instant(&sim.life, &due), open.at);
+    sim.commit(
+        &due,
+        Body::Close(Close {
+            meeting: open.meeting.clone(),
+            at: open.at,
+            until: open.at + HOUR,
+            ending: Ending::Left,
+            what: None,
+            agreed,
+            sides: vec![],
+        }),
+    );
+    sim.life.meeting = None;
+    due.key()
+}
+
+#[test]
+fn meeting_and_waiting_encounter_precede_one_gap() {
+    let (mut sim, open) = meeting();
+    let later = at(7, 3, 0);
+    let turn = Due::Turn {
+        meeting: open.meeting.clone(),
+        n: 0,
+        agent: "fern".into(),
+    };
+    assert_eq!(
+        next(&sim.setting, &sim.life, Some(turn.clone()), &[], later),
+        Some(turn.clone())
+    );
+    sim.commit(
+        &turn,
+        Body::Turn(Turn {
+            meeting: open.meeting.clone(),
+            n: 0,
+            agent: "fern".into(),
+            words: None,
+        }),
+    );
+    close(&mut sim, &open, later, vec![]);
+    let mut encounter = open.encounter;
+    encounter.why = Meaning::Everyday;
+    encounter.agents = ["moss".into(), "reed".into()];
+    let chat = Due::Chat {
+        at: open.at,
+        encounter: encounter.clone(),
+    };
+    assert_eq!(
+        next(&sim.setting, &sim.life, Some(chat.clone()), &[], later),
+        Some(chat.clone())
+    );
+    sim.commit(
+        &chat,
+        Body::Chat(Chat {
+            meeting: meeting_id(open.at, &encounter),
+            at: open.at,
+            until: open.at + MINUTE,
+            encounter,
+            what: None,
+        }),
+    );
+    assert_eq!(
+        sim.step(later),
+        Some(Due::Gap {
+            from: open.at,
+            to: later
+        })
+    );
+    assert_eq!(sim.step(later), None);
+}
+
+#[test]
+fn cancellation_at_1500_precedes_the_1900_attempt() {
+    let mut sim = Sim::new(1);
+    let wake = sim.due(at(0, 7, 0)).unwrap();
+    let trip = at(0, 19, 0);
+    sim.wake(&wake, at(0, 23, 0), vec![attempt(trip)]);
+    let heard = at(0, 15, 0);
+    sim.outside.push(words("cancel", heard));
+    assert!(matches!(sim.step(trip), Some(Due::Outside(_))));
+    assert_eq!(
+        sim.step(trip),
+        Some(Due::Rethink {
+            agent: "fern".into(),
+            day: 0,
+            at: heard,
+            about: vec![2],
+        })
+    );
+    assert_eq!(sim.step(trip), None);
+}
+
+#[test]
+fn no_addressed_words_no_rethink() {
+    let mut sim = Sim::new(2);
+    sim.outside.push(words("early", at(0, 6, 0)));
+    let mut post = words("post", at(0, 9, 0));
+    if let Outside::Words { to, .. } = &mut post {
+        to.clear();
+    }
+    sim.outside.push(post);
+    let steps = sim.run(at(0, 12, 0), true);
+    assert!(!steps.iter().any(|d| matches!(d, Due::Rethink { .. })));
+    assert_eq!(steps.last(), Some(&Due::Tick { at: at(0, 12, 0) }));
+}
+
+#[test]
+fn two_words_one_rethink_before_tick() {
+    let mut sim = Sim::new(2);
+    let t = at(0, 12, 0);
+    sim.run(t - MINUTE, true);
+    let n = sim.life.seq;
+    sim.outside = vec![words("one", t), words("two", t)];
+    for _ in 0..2 {
+        assert!(matches!(sim.step(t), Some(Due::Outside(_))));
+    }
+    assert_eq!(
+        sim.step(t),
+        Some(Due::Rethink {
+            agent: "fern".into(),
+            day: 0,
+            at: t,
+            about: vec![n + 1, n + 2],
+        })
+    );
+    assert_eq!(sim.step(t), Some(Due::Tick { at: t }));
+    assert_eq!(sim.step(t), None);
+}
+
+fn date(at: Ms) -> Next {
+    Next {
+        at,
+        place: "cafe".into(),
+        what: "Compare charts.".into(),
+    }
+}
+
+fn agreement() -> (Sim, String) {
+    let (mut sim, open) = meeting();
+    let offers = [at(0, 10, 0), at(0, 12, 30), at(1, 10, 0)].map(|t| Offer {
+        aim: "Draw a map.".into(),
+        next: Some(date(t)),
+    });
+    let key = close(&mut sim, &open, open.at, offers.into());
+    (sim, format!("{key}#1"))
+}
+
+#[test]
+fn agreement_replaces_collisions_for_both() {
+    let (mut sim, id) = agreement();
+    let t = at(0, 12, 30);
+    for (agent, other) in [("fern", "kite"), ("kite", "fern")] {
+        assert_eq!(
+            sim.life.days[agent].tries,
+            [Attempt {
+                at: t,
+                until: t + HOUR,
+                place: "cafe".into(),
+                what: "Compare charts.".into(),
+                with: vec![other.into()],
+                plan: Some(id.clone()),
+            }]
+        );
+    }
+    assert_eq!(sim.step(t), Some(Due::Tick { at: t }));
+    assert!(sim.life.days.values().all(|d| d.tries.is_empty()));
+}
+
+#[test]
+fn moving_then_dropping_changes_the_other_schedule() {
+    let (mut sim, id) = agreement();
+    sim.life.plans.insert(
+        id.clone(),
+        Plan {
+            agents: vec!["fern".into(), "kite".into()],
+            aim: "Draw a map.".into(),
+            next: Some(date(at(0, 12, 30))),
+            state: PlanState::Open,
+            kept: vec![],
+            unanswered: None,
+            ended: None,
+            trail: vec![sim.life.seq],
+        },
+    );
+    let moved = at(0, 17, 0);
+    for (t, change) in [
+        (
+            at(0, 10, 0),
+            PlanMove::Next {
+                plan: id.clone(),
+                next: date(moved),
+            },
+        ),
+        (
+            at(0, 11, 0),
+            PlanMove::Drop {
+                plan: id.clone(),
+                why: "Rain.".into(),
+            },
+        ),
+    ] {
+        sim.outside.push(words(&t.to_string(), t));
+        sim.step(t).unwrap();
+        let due = sim.due(t).unwrap();
+        assert!(matches!(due, Due::Rethink { .. }));
+        sim.commit(
+            &due,
+            Body::Rethink(Rethink {
+                agent: "fern".into(),
+                day: 0,
+                at: t,
+                about: vec![sim.life.seq],
+                tries: vec![],
+                plans: vec![change],
+                gave_up: false,
+            }),
+        );
+        if t == at(0, 10, 0) {
+            let tries = &sim.life.days["kite"].tries;
+            assert_eq!(tries.len(), 1);
+            assert_eq!(tries[0].at, moved);
+            assert_eq!(tries[0].with, ["fern"]);
+        }
+    }
+    assert!(sim.life.days["kite"].tries.is_empty());
+}
+
+#[test]
+fn generated_days_never_rewind_repeat_or_stay_open() {
+    for seed in 1..=64_u32 {
+        let mut state = seed;
+        let mut draw = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            state >> 8
+        };
+        let mut sim = Sim::new(4);
+        for person in &mut sim.setting.cast {
+            person.wakes = 300 + draw() % 300;
+            person.sleeps = 1080 + draw() % 360;
+        }
+        let mut awake = BTreeMap::new();
+        let mut now = MIDNIGHT;
+        let end = at(5, 0, 0);
+        while now <= end {
+            while let Some(step) = sim.step(now) {
+                match step {
+                    Due::Wake { agent, day, .. } => assert_eq!(awake.insert(agent, day), None),
+                    Due::Sleep { agent, day, .. } => assert_eq!(awake.remove(&agent), Some(day)),
+                    Due::Gap { .. } => awake.clear(),
+                    _ => {}
+                }
+            }
+            if now == end {
+                break;
+            }
+            let pause = if draw() % 7 == 0 { 8 * HOUR } else { 0 };
+            now = (sim.timer(now) + pause).min(end);
+        }
+        assert!(awake.is_empty(), "seed {seed}: {awake:?}");
+    }
+}

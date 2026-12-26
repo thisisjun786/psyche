@@ -5,6 +5,9 @@ use psyche_outlets::{
 use psyche_runtime::drive::{Driver, Outcome, Runner, seat::FileSeat};
 use std::sync::{Arc, Mutex};
 
+#[path = "driver/shortening.rs"]
+mod shortening;
+
 struct Script<'a> {
     replies: Mutex<std::vec::IntoIter<PrivateEnd>>,
     during: &'a (dyn Fn() + Send + Sync),
@@ -26,6 +29,8 @@ impl Host for Script<'_> {
                 .next()
                 .expect("unexpected model call");
             let usage = vec![Usage {
+                input: Some(run.input.len() as u64),
+                output: Some(1),
                 model: Some(run.input),
                 ..Usage::default()
             }];
@@ -39,6 +44,8 @@ struct Scene {
     owner: Owner,
     cancel: Cancel,
     on_read: bool,
+    input: String,
+    reduce: fn(&str) -> String,
 }
 
 impl Scene {
@@ -48,6 +55,8 @@ impl Scene {
             owner: Owner::new("app", "reader", "agent").unwrap(),
             cancel: Cancel::default(),
             on_read: false,
+            input: "first input".into(),
+            reduce: |_| "short".into(),
         };
         scene.seat().start("worker").await.unwrap();
         scene.seat().put(&source()).unwrap();
@@ -153,7 +162,7 @@ impl Worker for Scene {
             Ok(Some(Todo::Ask(
                 step,
                 Runs {
-                    first: Box::new(run("first")),
+                    first: Box::new(run(&self.input)),
                     others: vec![run("second")],
                 },
             )))
@@ -174,7 +183,7 @@ impl Worker for Scene {
     }
     fn shorter(&self, _: &Step, run: &Private) -> Option<Private> {
         Some(Private {
-            input: "short".into(),
+            input: (self.reduce)(&run.input),
             ..run.clone()
         })
     }
@@ -200,7 +209,7 @@ async fn shortened_input_and_all_answers_go_to_one_commit() {
             .into_iter()
             .map(|u| u.model.unwrap())
             .collect::<Vec<_>>(),
-        ["first", "short", "second"]
+        ["first input", "short", "second"]
     );
     assert_eq!(
         scene
@@ -238,9 +247,9 @@ async fn no_partial_commit_and_no_penalty_for_interruption() {
                 .is_empty()
         );
     }
-    assert_eq!(s.run(1500, vec![]).await, Outcome::Held(At(1501)));
+    assert_eq!(s.run(7000, vec![]).await, Outcome::Held(At(7001)));
     assert_eq!(
-        s.run(1501, vec![]).await,
+        s.run(7001, vec![]).await,
         Outcome::Committed(Committed::Written(1))
     );
     assert_eq!(
@@ -252,7 +261,7 @@ async fn no_partial_commit_and_no_penalty_for_interruption() {
 }
 
 #[tokio::test]
-async fn one_shortening_per_claim_and_one_gap_after_a_week() {
+async fn unchanged_shortening_gives_up_and_one_gap_after_a_week() {
     let s = Scene::new().await;
     s.run(0, vec![PrivateEnd::TooLong, PrivateEnd::TooLong])
         .await;

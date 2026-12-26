@@ -2,6 +2,18 @@
 use super::*;
 
 impl DriverSeat for FileSeat {
+    fn retry_allowed<'a>(&'a self, claim: &'a Claim) -> BoxFuture<'a, Result<bool, Unsure>> {
+        Box::pin(async move {
+            let state = self.file.read()?;
+            let step = claim.step();
+            Ok(state.engines.get(&step.engine).is_some_and(|engine| {
+                engine.running
+                    && engine.generation == claim.generation()
+                    && engine.halted(&step.owner).is_none()
+            }) && state.pending.iter().any(|attempt| attempt.holds(claim)))
+        })
+    }
+
     fn halted<'a>(
         &'a self,
         engine: &'a str,

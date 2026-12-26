@@ -20,6 +20,8 @@ const ENGINE: &str = "recovery";
 const CHILD_PATH: &str = "RECOVERY_DRIVER_PATH";
 const PAUSE: &str = "RECOVERY_DRIVER_PAUSE";
 const WRITTEN: Outcome = Outcome::Committed(Committed::Written(1));
+// One initial call, twelve shortened calls and the exclusive expiry boundary.
+const EXPIRES: u64 = 13 * 100 + 1;
 
 fn owner() -> Owner {
     Owner::new("app", "reader", "agent").unwrap()
@@ -251,9 +253,9 @@ fn death_at_each_boundary() {
                 proposal("answer", Json("1".into()))
             }
             _ => {
-                assert_eq!(recovery.outcome, Outcome::Held(At(201)), "{point}");
+                assert_eq!(recovery.outcome, Outcome::Held(At(EXPIRES)), "{point}");
                 assert!(recovery.usage.is_empty());
-                let expired = drive(path, 201, "2");
+                let expired = drive(path, EXPIRES, "2");
                 assert_eq!(expired.outcome, WRITTEN, "{point}");
                 assert!(expired.usage.is_empty());
                 proposal("gave-up", Json("null".into()))
@@ -268,7 +270,7 @@ fn concurrent_driver_does_not_run_the_model_for_a_held_step() {
     let dir = fresh();
     let child = paused(dir.path(), "private");
     let contender = drive(dir.path(), 0, "2");
-    assert_eq!(contender.outcome, Outcome::Held(At(201)));
+    assert_eq!(contender.outcome, Outcome::Held(At(EXPIRES)));
     assert!(contender.usage.is_empty());
     resume(child);
     assert_finished(dir.path(), proposal("answer", Json("1".into())));
@@ -295,7 +297,7 @@ fn worker_read_error_keeps_usage_and_spends_the_try() {
     let invalid = drive(dir.path(), 0, "0");
     assert_eq!(invalid.outcome, Outcome::Unreadable);
     assert_eq!(invalid.usage.len(), 1);
-    let expired = drive(dir.path(), 201, "2");
+    let expired = drive(dir.path(), EXPIRES, "2");
     assert_eq!(expired.outcome, WRITTEN);
     assert!(expired.usage.is_empty());
     assert_finished(dir.path(), proposal("gave-up", Json("null".into())));

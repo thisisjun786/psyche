@@ -5,7 +5,7 @@ pub mod seat_test;
 use crate::host::private::PrivateHost;
 use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,
-    commit::{Claim, Claimed, Commit, Committed, Proposal, Refusal, Step, StepKey, Unsure},
+    commit::{Claim, Claimed, Commit, Committed, Proposal, Refusal, StepKey, Unsure},
     model::Usage,
     run::{Asked, Host, PrivateEnd, Runs, Todo, Worker, WorkerError},
 };
@@ -30,6 +30,15 @@ pub enum Disposition {
 /// Commit and update the consecutive give-up count under the same fence.
 /// Only newly written steps count. The third give-up still commits.
 pub trait DriverSeat: Commit {
+    /// Recheck a claim before sending a shortened request. Seats that can
+    /// inspect the live fence should also reject a stop followed by a start.
+    fn retry_allowed<'a>(&'a self, claim: &'a Claim) -> BoxFuture<'a, Result<bool, Unsure>> {
+        Box::pin(async move {
+            let step = claim.step();
+            Ok(self.halted(&step.engine, &step.owner).await?.is_none())
+        })
+    }
+
     fn halted<'a>(
         &'a self,
         engine: &'a str,
@@ -45,19 +54,24 @@ pub trait DriverSeat: Commit {
     ) -> BoxFuture<'_, Result<Committed, Unsure>>;
 }
 
+// Twelve halvings fit a 4096-line batch down to one line. Share this
+// budget across the claim so a worker trimming one byte cannot monopolize it.
+const MAX_SHORTENINGS: u64 = 12;
+
 fn lease(todo: &Todo, minimum: u64) -> u64 {
     let Todo::Ask(_, runs) = todo else {
         return minimum.max(1);
     };
     // A run's wall limit includes its transport retries, waits and shape repairs.
-    // Only one run can be shortened. Reserve the longest run a second time.
+    // Any run could spend the entire budget. Each retry inherits its ceiling.
     let mut total = 0u64;
     let mut longest = 0u64;
     for run in runs.iter() {
         longest = longest.max(run.limits.ms);
         total = total.saturating_add(run.limits.ms);
     }
-    minimum.max(total.saturating_add(longest).saturating_add(1))
+    let retries = longest.saturating_mul(MAX_SHORTENINGS);
+    minimum.max(total.saturating_add(retries).saturating_add(1))
 }
 
 pub enum Runner<'a> {
@@ -153,7 +167,7 @@ impl Driver<'_> {
         let proposal = match todo {
             Todo::Ready(_, p) => (p, Disposition::Ready),
             Todo::Ask(_, run) => {
-                match self.draw(worker, claim.step(), run, cancel, usage).await {
+                match self.draw(worker, &claim, run, cancel, usage).await {
                     Ok(p) => p,
                     // Leave the counted attempt in place until the lease expires.
                     Err(reason @ (Outcome::Unreadable | Outcome::ModelRefused(_)))
@@ -195,12 +209,13 @@ impl Driver<'_> {
     async fn draw(
         &self,
         worker: &dyn Worker,
-        step: &Step,
+        claim: &Claim,
         runs: Runs,
         cancel: &Cancel,
         usage: &mut Vec<Usage>,
     ) -> Result<(Proposal, Disposition), Outcome> {
-        let mut shortened = false;
+        let step = claim.step();
+        let mut remaining = MAX_SHORTENINGS;
         let mut answers = Vec::new();
         let guarded;
         let host: &dyn Host = match self.host {
@@ -249,14 +264,28 @@ impl Driver<'_> {
                     PrivateEnd::Yielded => return Err(Outcome::Yielded),
                     PrivateEnd::ModelFailed(reason) => return Err(Outcome::ModelFailed(reason)),
                     PrivateEnd::TooLong => {
-                        if shortened {
+                        if remaining == 0 {
                             return Ok((worker.give_up(step), Disposition::GiveUp));
                         }
                         let Some(mut smaller) = worker.shorter(step, &asked) else {
                             return Ok((worker.give_up(step), Disposition::GiveUp));
                         };
+                        if cancel.is_cancelled() {
+                            return Err(Outcome::Cancelled);
+                        }
+                        if smaller.input.len() >= asked.input.len() {
+                            return Ok((worker.give_up(step), Disposition::GiveUp));
+                        }
+                        if !self
+                            .seat
+                            .retry_allowed(claim)
+                            .await
+                            .map_err(Outcome::Unsure)?
+                        {
+                            return Err(Outcome::Refused(Refusal::Stopped));
+                        }
                         smaller.limits.ms = smaller.limits.ms.min(asked.limits.ms);
-                        shortened = true;
+                        remaining -= 1;
                         asked = smaller;
                     }
                 }

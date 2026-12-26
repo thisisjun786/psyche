@@ -76,7 +76,8 @@ requires a `Looks` handler. Use `Runs::one` with empty looks for normal work.
 
 Give a `drive::Driver` an `Arc<dyn DriverSeat>`, `Runner::Private`, owner,
 minimum hold in milliseconds and maximum attempts. Call `work` once per
-wake. The hold covers all run limits and a shortened retry. A failed model
+wake. A claim permits up to twelve strictly smaller retries across all runs.
+The hold covers all run limits plus twelve times the longest limit. A failed model
 connection, cancellation or yield releases the claim. Unusable answers and
 permanent refusals consume attempts. Wait until `Held` expires and recheck
 `Unsure` by key. Use `done` to find the next step even after withdrawal.

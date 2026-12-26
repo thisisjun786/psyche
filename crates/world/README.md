@@ -1,16 +1,47 @@
 # World engine (Cradle)
 
-`src/world/` holds character, encounters,
-events, model choices, the runner, the World switch and whereabouts.
-Agent identity and work assignments stay in [`core/src/world/`](../../core/src/world/).
+`psyche-world` proposes fictional encounters and daily entries. It needs a clock
+from its caller, a schedule and a view of the commit seat. It opens no conversation,
+performs no external action and grants no permission. Run its offline tests with
+`cargo test --locked -p psyche-world`.
 
-The module list in `core/src/world.rs` still exposes these files as `crate::world`.
-The runner tests in `tests/` use the core's shared harness. Cradle has no separate
-Cargo package yet. The core is outside the workspace, so these files do not run
-in CI. See [what does not run yet](../../docs/development/not-running-yet.md#cradle).
+## Driving a world
 
-The world engine will advance the simulated world and propose shared events. If two agents meet in a cafe, the world engine describes the meeting. The cognition engine decides what it means to each agent.
+1. Give `Schedule::new` the product and person with agent `world`. Supply the same
+   slots on restart and append future slots in order. Times are epoch milliseconds.
+   A day key uses the UTC day number and milliseconds within that day. The caller
+   supplies the participants' character, place, availability and prior stance.
+2. Start the seat once. Pass `World::new(schedule, seat, model)` to the runtime
+   driver on each wake. The driver claims one step, runs it at idle priority and
+   commits the proposal. When interrupted it releases the claim. `done` includes
+   withdrawn keys and `seen` rejects competing writes to the same place.
+3. A meeting opens without a model, records two developments and closes with
+   both views and directional impressions. Absence ends it at opening. The
+   caller chooses the day slots and close. A long absence leaves one gap and
+   no invented events. An open meeting finishes before new work.
 
-The core checks and commits the event. An event in World grants no real-world permission. Turning World off leaves identity, permissions and work available.
+Each optional timeline post belongs to its event and shares its commit. It has
+an author, text and posting time at or after occurrence. The product decides
+whether to show it. A day draws on at most eight recent observations, including
+unposted events. Only the character's own view enters that character's record.
+
+`Memories` supplies an optional prepared snapshot per participant. Empty, failed
+or pending snapshots leave the step usable. Memory references are checked at
+claim and commit. They do not become permanent dependencies of the event.
+`changed_hint` offers a short model-only atmosphere note for the caller to
+append when it changes. Supply the last recorded note after a restart.
+
+## What remains open
+
+The extraction method is intentionally open. `src/draw` owns the request,
+answer shape, shortening and validation. Its `draw` function turns a step
+and its material into a checked proposal. Today it uses one tool-free private
+run with a stable lane and fixed instructions. Only input varies. A test
+substitutes two scripted calls under the same recovery scenarios.
+
+The inherited `src/world/` and `tests/world_runner*.rs` still belong to the
+excluded core's database build. Agent identity and assignments stay in
+[`core/src/world/`](../../core/src/world/). The [source table](SOURCES.md)
+describes which decisions were modified for this worker.
 
 [How the engines share responsibility](../../docs/decisions/0034-psyche-proposes-core-commits.md)

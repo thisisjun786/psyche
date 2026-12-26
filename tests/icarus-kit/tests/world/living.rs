@@ -20,6 +20,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// Minutes between any two places, in milliseconds.
+const WAY: u64 = 15 * 60_000;
+
 /// Nobody has met. Everyone wakes at eight and sleeps at ten in the evening.
 fn setting() -> Setting {
     let place = |id: &str, open: &[(u32, u32)]| Place {
@@ -139,6 +142,20 @@ pub fn act(input: &Value) -> Value {
     // The one sought is never at this door.
     if agent == VILLAGERS[2] {
         tries.insert(0, call);
+        // A minute after waking is not enough to get there.
+        tries.insert(0, walk("08:01", "08:30"));
+    }
+    // One goes home early, and the other calls there a minute before bedtime.
+    let host = format!("{}-home", VILLAGERS[1]);
+    if agent == VILLAGERS[1] {
+        let mut rest = walk("21:00", "21:30");
+        rest["place"] = json!(host);
+        tries.push(rest);
+    } else if agent == VILLAGERS[0] {
+        let mut late = walk("21:59", "22:00");
+        late["place"] = json!(host);
+        late["with"] = json!([VILLAGERS[1]]);
+        tries.push(late);
     }
     let mut answer = json!({"tries": tries, "plans": plans});
     if step.ends_with("/wake") {
@@ -275,6 +292,25 @@ impl Town {
         }
     }
 
+    /// Like `live`, but in one process that never restarts.
+    async fn stay(&self, living: &Living, from: u64, until: u64) {
+        let (mut now, cancel) = (from, Cancel::default());
+        loop {
+            match self.work(living, self.seat(), now, &cancel).await {
+                Outcome::Committed(Committed::Written(_)) => continue,
+                Outcome::Quiet => {}
+                other => panic!("at {now}: {other:?}"),
+            }
+            match living.wake_at(&owner(), At(now)).await.unwrap() {
+                Some(At(next)) if next <= until => {
+                    assert!(next > now, "asked to wake at {next}, not after {now}");
+                    now = next;
+                }
+                _ => return,
+            }
+        }
+    }
+
     pub async fn records(&self) -> Vec<Record> {
         self.seat()
             .read("world", &owner(), 0, usize::MAX)
@@ -315,6 +351,22 @@ fn sound(records: &[Record], life: &Life) {
             let home = (at, at, format!("{who}-home"));
             visits.entry(who.into()).or_default().push(home);
         }
+        if record.proposal.kind == "life_rethink" {
+            // On second thought they may leave what they were doing.
+            let past = visits.get_mut(body["agent"].as_str().unwrap()).unwrap();
+            let last = past.last_mut().unwrap();
+            last.1 = last.1.min(body["at"].as_u64().unwrap()).max(last.0);
+        }
+        if record.proposal.kind == "life_sleep" {
+            let (who, at) = (
+                body["agent"].as_str().unwrap(),
+                body["at"].as_u64().unwrap(),
+            );
+            assert!(
+                talking.get(who).is_none_or(|until| *until <= at),
+                "{who} fell asleep while talking: {body}"
+            );
+        }
         for v in body["verdicts"].as_array().into_iter().flatten() {
             if v["result"] != "went" {
                 continue;
@@ -329,6 +381,19 @@ fn sound(records: &[Record], life: &Life) {
                 .entry(v["agent"].as_str().unwrap().into())
                 .or_default();
             if let Some(last) = past.last() {
+                // Only a promise ends an activity early, and nothing ends a talk early.
+                let who = v["agent"].as_str().unwrap();
+                let done = if v["attempt"]["plan"].is_null() {
+                    last.1
+                } else {
+                    last.0
+                };
+                let free = done.max(talking.get(who).copied().unwrap_or(0));
+                let way = if last.2 == visit.2 { 0 } else { WAY };
+                assert!(
+                    free + way <= visit.0,
+                    "{who} got there too fast: {last:?}, free at {free}, {visit:?}"
+                );
                 assert!(
                     last.1 <= visit.0,
                     "{} is in two places: {last:?}, {visit:?}",
@@ -463,6 +528,16 @@ async fn days_follow_each_other_in_one_sound_world() {
     }
     let missed = |b: &Value| b["verdicts"].to_string().contains(r#""missed":[""#);
     assert!(bodies(&records).iter().any(missed), "nobody was missed");
+    let hurried = |b: &Value| {
+        let mut went = b["verdicts"].as_array().into_iter().flatten();
+        went.any(|v| v["attempt"]["at"].as_u64().unwrap() % DAY == 8 * HOUR + WAY)
+    };
+    assert!(bodies(&records).iter().any(hurried), "nobody hurried");
+    let bedtime = |b: &Value| {
+        let until = b["until"].as_u64().filter(|_| b["meeting"].is_string());
+        until.is_some_and(|until| (until - START) % DAY == 22 * HOUR + 60_000)
+    };
+    assert!(bodies(&records).iter().any(bedtime), "nobody talked late");
     let bond = &life.bonds[0];
     let why = town
         .worker(town.seat())
@@ -702,10 +777,14 @@ async fn the_person_posts_and_everyone_answers_once_until_it_is_taken_back() {
     assert!(shown.values().all(|n| *n == 1), "shown again: {shown:?}");
     sound(&town.records().await, &town.life().await);
 
+    let running = town.worker(town.seat());
+    town.stay(&running, START + 3 * DAY, START + 3 * DAY).await;
     town.seat().withdraw("post").unwrap();
     assert_eq!(posted(&town.life().await), None);
     let asked = model.sent.lock().unwrap().len();
-    town.live(START + 3 * DAY, START + 4 * DAY).await;
+    // The worker that read the post before it was taken back goes on.
+    town.stay(&running, START + 3 * DAY, START + 4 * DAY).await;
+    town.live(START + 4 * DAY, START + 5 * DAY).await;
     sound(&town.records().await, &town.life().await);
     let sent = model.sent.lock().unwrap();
     assert!(sent.len() > asked);

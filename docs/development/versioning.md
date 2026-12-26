@@ -6,37 +6,40 @@ Psyche has no release yet, and nothing below is automated. `Cargo.toml` still ca
 
 ## Version numbers
 
-A release is `<contract>.<count>`. Where a tool wants three parts, the third is always `0`: `1.128` is `1.128.0` in Rust and npm packages, and its tag is `v1.128.0`.
+A release has three parts, and its tag is `v1.4.27`. What happened to the contract since the last release decides which part rises.
 
-| Number | Meaning |
-| --- | --- |
-| `0.<count>` | No contract is published. Any release may break a product |
-| `1.<count>` | Keeps contract 1 |
-| `2.<count>` | Keeps contract 2. For a time it also speaks contract 1 |
+| The contract | Rises | After `1.4.27` comes |
+| --- | --- | --- |
+| Is the same | The third part | `1.4.28` |
+| Got something new | The second part | `1.5.0` |
+| Lost something, or something changed its meaning | The first part | `2.0.0` |
 
-- The count starts at 1 for each contract and rises by one with every release. There is no other way to number a release: no alpha, no candidate, no patch.
+- `0.x` means that no contract is published. The second part rises with every change to the contract, and such a change may break a product.
+- `2.x` also speaks contract 1 for a time.
+- There is no other way to number a release: no alpha and no candidate.
 - The date of a release stands on its release page.
 - A tag is never moved or deleted. A release that turns out wrong is followed by the next one.
 
 ## Does it keep the contract?
 
-| Change | Contract |
+| Change | Rises |
 | --- | --- |
-| A repair, or faster work with the same result | Kept |
-| A new outlet, or a new optional field | Kept |
-| A change to an outlet that is marked as on trial | Kept |
-| An outlet or a field is removed or renamed | Broken |
-| A field becomes required, or a default changes what a product gets | Broken |
-| The same call now means something else | Broken |
+| A repair, or faster work with the same result | Third |
+| A change to an outlet that is marked as on trial | Third |
+| A new outlet, or a new optional field | Second |
+| An outlet on trial becomes part of the contract | Second |
+| An outlet or a field is removed or renamed | First |
+| A field becomes required, or a default changes what a product gets | First |
+| The same call now means something else | First |
 
-When you are not sure, treat it as broken.
+When you are not sure, raise the first part.
 
 ## Making a release
 
 1. The commit is on `main` and its CI is green. There is no release branch.
-2. The number is the last one plus one. Nobody commits a number: the release takes it from the tags.
-3. The release page says what changed. When the contract rises, it also says what a product has to change.
+2. The number follows from the last tag and from the comparison of the contract files. Nobody commits a number.
+3. The release page says what changed. When the first part rises, it also says what a product has to change.
 
 ## The upgrade promise
 
-A product fixes one exact release and moves to another in a pull request of its own. Within one contract it needs no change to its code. It makes a backup first, because an earlier release may not open data that a later one has written.
+A product fixes one exact release and moves to another in a pull request of its own. While the first part stays the same it needs no change to its code. It makes a backup first, because an earlier release may not open data that a later one has written.

@@ -76,7 +76,9 @@ impl Day<'_> {
         let change = match v["move"].as_str()? {
             "next" => PlanMove::Next {
                 plan,
-                next: self.next(&v["next"])?,
+                next: self
+                    .next(&v["next"])
+                    .filter(|n| n.at >= self.all_awake(p))?,
             },
             "drop" => PlanMove::Drop {
                 plan,

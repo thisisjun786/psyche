@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-use super::{Living, check};
+use super::{Living, News, check};
 use crate::life::{body, book::tests::Pages, ledger::*, support::*};
 use contracts::{
-    At,
+    At, BoxFuture,
     commit::Record,
-    run::{Todo, Worker},
+    outlets::SourceRef,
+    run::{Todo, Worker, WorkerError},
     seat_test::block,
 };
 use std::sync::Arc;
@@ -73,6 +74,42 @@ fn refused(why: &str, change: impl FnOnce(&mut Setting)) {
     check(&setting).unwrap();
     change(&mut setting);
     assert!(check(&setting).is_err(), "accepted {why}");
+}
+
+struct Post(Outside);
+
+impl News for Post {
+    fn items<'a>(&'a self, _: At) -> BoxFuture<'a, Result<Vec<Outside>, WorkerError>> {
+        Box::pin(async { Ok(vec![self.0.clone()]) })
+    }
+}
+
+#[test]
+fn a_withdrawn_letter_the_product_still_offers_is_not_chosen_again() {
+    let setting = setting();
+    let source = SourceRef {
+        id: "letter".into(),
+        revision: 1,
+    };
+    let letter = Outside::Words {
+        source: source.clone(),
+        author: "visitor".into(),
+        to: vec!["reed".into()],
+        text: "The ferry is late.".into(),
+        at: at(0, 0, 30),
+    };
+    let next = |withdrawn| {
+        let seat = Pages {
+            withdrawn,
+            ..Pages::default()
+        };
+        let living = Living::new(setting.clone(), Arc::new(seat))
+            .unwrap()
+            .with_news(Arc::new(Post(letter.clone())));
+        block(living.next(&setting.owner, At(at(0, 1, 0)))).unwrap()
+    };
+    assert!(matches!(next(None), Some(Todo::Ready(..))));
+    assert!(next(Some(source)).is_none());
 }
 
 #[test]

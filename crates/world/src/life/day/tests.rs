@@ -273,6 +273,42 @@ fn moving_a_promise_frees_its_old_hour() {
 }
 
 #[test]
+fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
+    let s = promise();
+    let mut asleep = Life::start(&s);
+    asleep.days.insert(
+        "kite".into(),
+        DayState {
+            day: 0,
+            awake: false,
+            until: at(0, 8, 0),
+            tries: vec![],
+        },
+    );
+    // Before the first waking there is no state, only the usual hour.
+    for life in [Life::start(&s), asleep] {
+        let input: Value = parse(&request(&s, &life, &wake()).input).unwrap();
+        assert_eq!(input["plans"]["promise#0"]["not_before"]["time"], "08:00");
+        assert!(input["plans"]["seed#0"]["not_before"].is_null());
+        for (time, moved) in [("07:45", false), ("08:00", true)] {
+            let Body::Wake(w) = answer(
+                &s,
+                &life,
+                &wake(),
+                json!({"tries":[],"comments":[],"plans":[{"move":"next","plan":"promise#0",
+                    "next":{"days":0,"at":time,"what":"Walk.","place":"pier"}}]}),
+            )
+            .unwrap() else {
+                panic!()
+            };
+            assert_eq!(w.plans.len(), usize::from(moved));
+            let kept = if moved { at(0, 8, 0) } else { at(0, 12, 0) };
+            assert_eq!(w.tries[0].at, kept);
+        }
+    }
+}
+
+#[test]
 fn new_steps_use_visible_actions_and_count_only_new_plans() {
     let s = setting();
     let Body::Wake(w) = answer(&s,&Life::start(&s),&wake(),json!({"tries":[],"comments":[],"plans":[

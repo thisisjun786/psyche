@@ -73,6 +73,20 @@ impl Day<'_> {
             && plan.agents.contains(&self.who.id)
     }
 
+    /// When everyone else in the plan is awake to hear of a new step.
+    pub(super) fn all_awake(&self, plan: &Plan) -> Ms {
+        let others = plan.agents.iter().filter(|a| **a != self.who.id);
+        others
+            .filter_map(|a| match self.life.days.get(a) {
+                Some(d) => (!d.awake).then_some(d.until),
+                None => {
+                    let person = self.setting.person(a)?;
+                    Some(self.setting.upcoming(self.at, person.wakes))
+                }
+            })
+            .fold(self.at, Ms::max)
+    }
+
     pub(super) fn people(&self) -> BTreeSet<&str> {
         let id = &self.who.id;
         let mut ids = BTreeSet::new();
@@ -132,6 +146,14 @@ impl Day<'_> {
             .plans
             .iter()
             .filter(|(_, p)| self.open(p))
+            .map(|(id, p)| {
+                let mut item = json!(p);
+                let awake = self.all_awake(p);
+                if awake > self.at {
+                    item["not_before"] = local(self.setting, awake);
+                }
+                (id, item)
+            })
             .collect();
         let today: Vec<_> = agenda
             .today

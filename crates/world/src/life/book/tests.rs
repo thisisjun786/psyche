@@ -184,6 +184,22 @@ fn withdrawal_matches_a_clean_read() {
 }
 
 #[test]
+fn a_record_left_standing_on_a_withdrawn_source_is_an_error_not_a_loop() {
+    let mut pages = history();
+    pages.withdrawn = Some(SourceRef {
+        id: "letter".into(),
+        revision: 3,
+    });
+    let mut running = book();
+    assert!(block(running.read(&pages)).is_err());
+    pages.rows.remove(1);
+    assert_eq!(
+        block(running.read(&pages)).unwrap(),
+        block(book().read(&pages)).unwrap()
+    );
+}
+
+#[test]
 fn unknown_version_stops_even_on_retry() {
     let mut pages = history();
     pages.rows[2].proposal.body.0 =

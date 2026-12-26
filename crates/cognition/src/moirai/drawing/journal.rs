@@ -264,7 +264,7 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
         // The approved ranges are final at verification. Keep only indices
         // and source IDs here. The draft is the only copy of the words until
         // publication under the original dependencies.
-        let draft = step.key.0.replacen("verify", "draw", 1);
+        let draft = input["draw"].as_str().ok_or_else(invalid)?;
         p.kind = "selection".into();
         p.body =
             Json(json!({"draft":draft,"approved":approved,"corrections":corrections}).to_string());
@@ -379,8 +379,7 @@ fn publication(
 ) -> Result<Option<Todo>, WorkerError> {
     // Preserve the stretch revision and any shortened range. A correction
     // receipt can already exist for a different selection or an immediate tool.
-    let suffix = decision.key.0.strip_prefix("verify").ok_or_else(invalid)?;
-    let key = StepKey(format!("publish{suffix}"));
+    let key = StepKey(decision.key.0.replacen("verify", "publish", 1));
     if done.contains(&key) || records.iter().any(|r| r.key == key) {
         return Ok(None);
     }

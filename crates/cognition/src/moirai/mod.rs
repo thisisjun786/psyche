@@ -8,10 +8,10 @@ use std::{
 };
 
 use psyche_outlets::{
-    At, Json, Owner,
+    At, Owner,
     commit::{Commit, Record, Step, StepKey},
     outlets::SourceRef,
-    past::{Past, Stretch},
+    past::{Line, Past, Stretch, What},
     run::{Urgency, WorkerError},
 };
 
@@ -124,7 +124,7 @@ fn day(at: At) -> String {
 struct Material {
     step: Step,
     at: At,
-    draft: Option<Json>,
+    draft: Option<Record>,
     stretch: Stretch,
     memories: Vec<Record>,
     range: Vec<String>,
@@ -139,7 +139,20 @@ pub struct Moirai {
     urgency: Urgency,
     // The driver calls shorter and give_up on the same worker. Only the
     // committed proposal owns progress across processes.
-    shortened: Mutex<HashMap<Owner, (StepKey, Vec<String>)>>,
+    shortened: Mutex<HashMap<Owner, (StepKey, Shortening)>>,
+}
+
+enum Shortening {
+    Unread(Vec<String>),
+    Deferred,
+}
+
+fn sources(line: &Line) -> impl Iterator<Item = &SourceRef> {
+    let from = match &line.what {
+        What::Noted { from, .. } => from.as_slice(),
+        _ => &[],
+    };
+    std::iter::once(&line.source).chain(from)
 }
 
 fn key(stage: &str, source: &SourceRef) -> StepKey {
@@ -162,7 +175,19 @@ fn part_key(stage: &str, source: &SourceRef, lines: &[String]) -> StepKey {
 struct Pending {
     key: StepKey,
     range: Vec<String>,
-    draft: Option<Json>,
+    draft: Option<Record>,
+}
+
+// The synchronous shorter callback cannot await a seat. A word-free
+// deferral receipt leaves the same stage pending under a fresh claim.
+fn attempt(base: StepKey, records: &[Record]) -> StepKey {
+    let mut key = base.clone();
+    for row in records {
+        if row.key == key && row.proposal.kind == "defer" {
+            key = StepKey(format!("retry/{}/{}", row.seq, base.0));
+        }
+    }
+    key
 }
 
 // The draw owns the continuation even if its check rejects every candidate.
@@ -173,7 +198,7 @@ fn pending(
 ) -> Result<Option<Pending>, WorkerError> {
     let mut range = Vec::new();
     loop {
-        let draw = part_key("draw", source, &range);
+        let draw = attempt(part_key("draw", source, &range), records);
         if !done.contains(&draw) {
             return Ok(Some(Pending {
                 key: draw,
@@ -184,12 +209,12 @@ fn pending(
         let Some(row) = records.iter().find(|r| r.key == draw) else {
             return Ok(None);
         };
-        let verify = part_key("verify", source, &range);
+        let verify = attempt(part_key("verify", source, &range), records);
         if row.proposal.kind == "draft" && !done.contains(&verify) {
             return Ok(Some(Pending {
                 key: verify,
                 range,
-                draft: Some(row.proposal.body.clone()),
+                draft: Some(row.clone()),
             }));
         }
         let body: serde_json::Value = serde_json::from_str(&row.proposal.body.0)
@@ -199,8 +224,10 @@ fn pending(
         };
         let next: Vec<String> = serde_json::from_value(unread.clone())
             .map_err(|_| WorkerError("invalid unread lines".into()))?;
+        let mut prior = range.iter();
         if next.is_empty()
-            || (!range.is_empty() && (next.len() >= range.len() || !range.starts_with(&next)))
+            || (!range.is_empty()
+                && (next.len() >= range.len() || !next.iter().all(|id| prior.any(|old| old == id))))
         {
             return Err(WorkerError("invalid draw continuation".into()));
         }
@@ -259,18 +286,51 @@ impl Moirai {
             if stretch.source != source {
                 continue;
             }
+            // A damaged fork may have lost the only journal copy of a
+            // withdrawal. Check the seat before copying even a note or draft.
+            let mut batch = vec![source.clone()];
+            batch.extend(stretch.lines.iter().flat_map(sources).cloned());
+            if let Some(row) = &draft {
+                batch.extend_from_slice(&row.proposal.made_from);
+            }
+            let fallen = self
+                .seat
+                .fallen(&batch)
+                .await
+                .map_err(|_| WorkerError("source check unavailable".into()))?;
+            let gone: HashSet<_> = fallen.iter().map(|s| s.id.as_str()).collect();
+            if gone.contains(source.id.as_str()) {
+                continue;
+            }
+            if draft.as_ref().is_some_and(|row| {
+                row.proposal
+                    .made_from
+                    .iter()
+                    .any(|s| gone.contains(s.id.as_str()))
+            }) {
+                return Err(WorkerError("draft withdrawn during read".into()));
+            }
+            let mut removed = HashSet::new();
+            stretch.lines.retain(|line| {
+                if sources(line).any(|s| gone.contains(s.id.as_str())) {
+                    removed.insert(line.source.id.clone());
+                    return false;
+                }
+                true
+            });
             if !range.is_empty() {
+                let remaining: Vec<_> = range.iter().filter(|id| !removed.contains(*id)).collect();
                 if !stretch
                     .lines
                     .iter()
-                    .take(range.len())
+                    .take(remaining.len())
                     .map(|l| &l.source.id)
-                    .eq(&range)
+                    .eq(remaining.iter().copied())
                 {
                     unavailable.get_or_insert(WorkerError("changed continuation".into()));
                     continue;
                 }
-                stretch.lines.truncate(range.len());
+                stretch.lines.truncate(remaining.len());
             }
             self.shortened
                 .lock()

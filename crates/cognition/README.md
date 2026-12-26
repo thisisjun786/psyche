@@ -18,7 +18,18 @@ Use `with_past` to read the host journal. `Past::ended` lists stretches by end
 time. `Past::stretch` supplies original lines with message IDs and revisions,
 including actions, actual settlements and the notes that were supplied.
 Agent words and recalled notes can give context but cannot support a fact.
-Each proposal names the lines it quotes. The claim names the stretch.
+Each proposal names the lines it quotes. Before building a request, the
+worker checks the stretch, lines and note sources together with `Commit::fallen`.
+This also covers an original journal that still contains words forgotten in
+a damaged fork. Unknown external sources stand. An unavailable seat defers
+the request. If no lines survive, an empty result advances the stretch.
+The claim guards the stretch and all exposed sources until commit. Only
+quoted lines remain dependencies of the settled facts.
+
+Shortening rechecks the batch. A withdrawal invalidates the claim. If the
+seat cannot immediately answer the synchronous callback, the driver records
+a word-free `defer` receipt. The next worker awaits the check and prepares
+the shorter request under a fresh key, including after a restart.
 
 The host can also offer `Remember` as an outward tool during a session.
 Pass the original person line to `keep` or `replace`. For `replace`, select

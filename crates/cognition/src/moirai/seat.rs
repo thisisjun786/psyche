@@ -121,6 +121,8 @@ fn holds(d: &State, id: &str, c: &Claim) -> bool {
 pub struct Seat {
     dir: PathBuf,
     pause: bool,
+    pub fallen_calls: std::sync::atomic::AtomicUsize,
+    pub unavailable: std::sync::atomic::AtomicBool,
 }
 
 impl Seat {
@@ -129,6 +131,8 @@ impl Seat {
         Self {
             dir: dir.into(),
             pause: false,
+            fallen_calls: Default::default(),
+            unavailable: Default::default(),
         }
     }
 
@@ -385,6 +389,11 @@ impl Commit for Seat {
         sources: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
         Box::pin(async move {
+            use std::sync::atomic::Ordering::Relaxed;
+            self.fallen_calls.fetch_add(1, Relaxed);
+            if self.unavailable.load(Relaxed) {
+                return Err(Unsure("source check unavailable".into()));
+            }
             self.access(|d| {
                 sources
                     .iter()

@@ -1,4 +1,4 @@
-import { parseJsonWithRepair } from "@lina-agent-runtime/utils";
+import { parseJsonWithRepair } from "@psyche-agent-runtime/utils";
 import type { Message, ToolCall } from "../types";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";
 import { asRecord, mintToolCallId, parseCompleteToolName, scanToOpener } from "./coercion";

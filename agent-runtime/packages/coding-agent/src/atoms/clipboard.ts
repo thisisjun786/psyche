@@ -1,7 +1,7 @@
-import type { ImageContent } from "@lina-agent-runtime/ai";
-import { escapeXmlAttribute, escapeXmlText } from "@lina-agent-runtime/utils";
-import { parseHtmlFragment, type TurndownNode } from "@lina-agent-runtime/utils/turndown";
-import { flattenRichText, type RichText, type RichTextNode, type RichTextPart } from "@lina-agent-runtime/wire";
+import type { ImageContent } from "@psyche-agent-runtime/ai";
+import { escapeXmlAttribute, escapeXmlText } from "@psyche-agent-runtime/utils";
+import { parseHtmlFragment, type TurndownNode } from "@psyche-agent-runtime/utils/turndown";
+import { flattenRichText, type RichText, type RichTextNode, type RichTextPart } from "@psyche-agent-runtime/wire";
 import { richTextToPlainCopy } from "./format";
 import { stripAtomRefs } from "./transform";
 

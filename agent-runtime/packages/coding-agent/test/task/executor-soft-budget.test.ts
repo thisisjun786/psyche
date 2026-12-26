@@ -1,35 +1,35 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { ASYNC_JOB_MANAGER_SHUTDOWN_REASON, AsyncJobManager } from "@lina-agent-runtime/coding-agent/async";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { IrcBus } from "@lina-agent-runtime/coding-agent/irc/bus";
-import type { IrcMessage } from "@lina-agent-runtime/coding-agent/irc/irc-types";
+import { ASYNC_JOB_MANAGER_SHUTDOWN_REASON, AsyncJobManager } from "@psyche-agent-runtime/coding-agent/async";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { IrcBus } from "@psyche-agent-runtime/coding-agent/irc/bus";
+import type { IrcMessage } from "@psyche-agent-runtime/coding-agent/irc/irc-types";
 import type {
 	AgentDefinition,
 	SubagentLifecyclePayload,
 	SubagentProgressPayload,
-} from "@lina-agent-runtime/coding-agent/task/types";
+} from "@psyche-agent-runtime/coding-agent/task/types";
 import {
 	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
-} from "@lina-agent-runtime/coding-agent/task/types";
-import { AgentLifecycleManager } from "@lina-agent-runtime/coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import { registerPersistedSubagents } from "@lina-agent-runtime/coding-agent/registry/persisted-agents";
-import type { CreateAgentSessionOptions } from "@lina-agent-runtime/coding-agent/sdk";
-import { INTERRUPTED_TURN_ERROR } from "@lina-agent-runtime/coding-agent/session/exit-diagnostics";
-import type { CustomMessage } from "@lina-agent-runtime/coding-agent/session/messages";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+} from "@psyche-agent-runtime/coding-agent/task/types";
+import { AgentLifecycleManager } from "@psyche-agent-runtime/coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import { registerPersistedSubagents } from "@psyche-agent-runtime/coding-agent/registry/persisted-agents";
+import type { CreateAgentSessionOptions } from "@psyche-agent-runtime/coding-agent/sdk";
+import { INTERRUPTED_TURN_ERROR } from "@psyche-agent-runtime/coding-agent/session/exit-diagnostics";
+import type { CustomMessage } from "@psyche-agent-runtime/coding-agent/session/messages";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import {
 	attachIrcWakeTurnMonitor,
 	buildBudgetNotice,
 	type ExecutorOptions,
 	resolveSoftRequestBudget,
 	runSubprocess,
-} from "@lina-agent-runtime/coding-agent/task/executor";
-import { cfgTaskAgentSoftRequestBudget } from "@lina-agent-runtime/coding-agent/task/settings";
-import { EventBus } from "@lina-agent-runtime/coding-agent/utils/event-bus";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/task/executor";
+import { cfgTaskAgentSoftRequestBudget } from "@psyche-agent-runtime/coding-agent/task/settings";
+import { EventBus } from "@psyche-agent-runtime/coding-agent/utils/event-bus";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import {
 	assistantText,
 	executorOptions,

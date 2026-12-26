@@ -1,7 +1,7 @@
 /**
  * Per-task prewalk-suitability classifier for `prewalk.auto`.
  */
-import type { AgentMessage } from "@lina-agent-runtime/agent-core";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core";
 import type { NativeJudgmentDeps } from "../auto-parallel/planner";
 
 export type PrewalkRoute = "prewalk" | "primary" | "direct";

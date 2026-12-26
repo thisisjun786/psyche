@@ -17,7 +17,7 @@ use std::{
 
 use async_trait::async_trait;
 use bstr::BString;
-use lina_agent_runtime_vfs::{
+use psyche_agent_runtime_vfs::{
 	FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir,
 };
 use parking_lot::Mutex;
@@ -521,7 +521,7 @@ impl Kit {
 #[async_trait]
 impl FileSystem for Kit {
 	fn is_native_local(&self, path: &Path) -> bool {
-		!lina_agent_runtime_vfs::is_virtual_path(path)
+		!psyche_agent_runtime_vfs::is_virtual_path(path)
 	}
 
 	async fn backing_path(&self, path: &Path) -> io::Result<Option<PathBuf>> {
@@ -532,21 +532,21 @@ impl FileSystem for Kit {
 		&self,
 		path: &Path,
 		options: &OpenOptions,
-	) -> io::Result<lina_agent_runtime_vfs::File> {
+	) -> io::Result<psyche_agent_runtime_vfs::File> {
 		if let Some(file) = self.backing(path) {
-			return lina_agent_runtime_vfs::Fs::native()
+			return psyche_agent_runtime_vfs::Fs::native()
 				.open_with(file, options)
 				.await;
 		}
 		if path != Path::new("mem://rendered.sh") {
 			return Err(io::ErrorKind::NotFound.into());
 		}
-		Ok(lina_agent_runtime_vfs::File::from_handle(Rendered { pos: Mutex::new(0) }))
+		Ok(psyche_agent_runtime_vfs::File::from_handle(Rendered { pos: Mutex::new(0) }))
 	}
 
 	async fn metadata(&self, path: &Path) -> io::Result<Metadata> {
 		if let Some(file) = self.backing(path) {
-			return lina_agent_runtime_vfs::Fs::native().metadata(file).await;
+			return psyche_agent_runtime_vfs::Fs::native().metadata(file).await;
 		}
 		if path != Path::new("mem://rendered.sh") {
 			return Err(io::ErrorKind::NotFound.into());
@@ -561,7 +561,7 @@ impl FileSystem for Kit {
 
 fn rendered_meta() -> Metadata {
 	Metadata::new(
-		FileType::from_kind(lina_agent_runtime_vfs::FileKind::File),
+		FileType::from_kind(psyche_agent_runtime_vfs::FileKind::File),
 		RENDERED.len() as u64,
 		Permissions::from_mode(0o644),
 	)
@@ -617,7 +617,7 @@ async fn scripts_named_by_url_run_in_the_child_shell() {
 	.unwrap();
 	std::fs::write(kit.join("lib.sh"), "greet() { echo \"hello $*\"; }\n").unwrap();
 	let vfs = VfsFs::new(
-		lina_agent_runtime_vfs::Fs::new(Arc::new(Kit { root: kit.clone() })),
+		psyche_agent_runtime_vfs::Fs::new(Arc::new(Kit { root: kit.clone() })),
 		tokio::runtime::Handle::current(),
 	);
 	let home = dir.path().to_str().unwrap();

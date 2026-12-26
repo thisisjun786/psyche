@@ -10,7 +10,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isRecord, logger, Snowflake } from "@lina-agent-runtime/utils";
+import { isRecord, logger, Snowflake } from "@psyche-agent-runtime/utils";
 import { StreamMask } from "../../exec/stream-mask";
 import type { ChildExit, ChildSpawn, ManagedChild, ManagedChildState } from "../spawn-child";
 import { createMCPJsonRpcError, type MCPTransportKind, MCPTransportError, normalizeMCPTransportError } from "../errors";

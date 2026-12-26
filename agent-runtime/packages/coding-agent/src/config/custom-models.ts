@@ -1,13 +1,13 @@
-import type { Api, Model, ModelSpec, RemoteCompactionConfig } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { getVariantAliasSources, resolveVariantSelector } from "@lina-agent-runtime/catalog/compat/collapse";
+import type { Api, Model, ModelSpec, RemoteCompactionConfig } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { getVariantAliasSources, resolveVariantSelector } from "@psyche-agent-runtime/catalog/compat/collapse";
 import {
 	getBundledModelReferenceIndex,
 	inheritReferenceThinking,
 	resolveModelReference,
-} from "@lina-agent-runtime/catalog/identity";
-import { runnerApiKind } from "@lina-agent-runtime/catalog/types";
-import { logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/identity";
+import { runnerApiKind } from "@psyche-agent-runtime/catalog/types";
+import { logger } from "@psyche-agent-runtime/utils";
 import { type ConfigHeaderResolver, type ConfigHeaderSource, createConfigHeaderResolver } from "./resolve-config-value";
 import { type ModelPatch, mergeCompat, mergeRemoteCompactionConfig } from "./model-patch";
 import { parseModelString } from "./model-selector";

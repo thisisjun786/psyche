@@ -1,9 +1,9 @@
-export * from "@lina-agent-runtime/catalog/effort";
-export * from "@lina-agent-runtime/catalog/types";
+export * from "@psyche-agent-runtime/catalog/effort";
+export * from "@psyche-agent-runtime/catalog/types";
 
-import type { Type } from "@lina-agent-runtime/schema";
+import type { Type } from "@psyche-agent-runtime/schema";
 import type { AnthropicSlowModeHooks } from "./providers/anthropic-slow-mode";
-import type { Effort } from "@lina-agent-runtime/catalog/effort";
+import type { Effort } from "@psyche-agent-runtime/catalog/effort";
 import type {
 	Api,
 	FetchImpl,
@@ -12,8 +12,8 @@ import type {
 	Provider,
 	ThinkingBudgets,
 	Usage,
-} from "@lina-agent-runtime/catalog/types";
-import type { RichTextPart } from "@lina-agent-runtime/wire";
+} from "@psyche-agent-runtime/catalog/types";
+import type { RichTextPart } from "@psyche-agent-runtime/wire";
 import type { ApiKey } from "./auth-retry";
 import type { OAuthRequestIdentity } from "./auth/types";
 import type { AnthropicOptions } from "./providers/anthropic";

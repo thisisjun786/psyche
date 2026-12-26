@@ -4,9 +4,9 @@ import {
 	type ChildSpawn,
 	type ManagedChild,
 	spawnManagedChild,
-} from "@lina-agent-runtime/coding-agent/mcp/spawn-child";
-import type { McpRemoteSpec, McpStdioSpec } from "@lina-agent-runtime/coding-agent/mcp/host/contract";
-import type { McpPeerDeps, McpRoot } from "@lina-agent-runtime/coding-agent/mcp/host/peer";
+} from "@psyche-agent-runtime/coding-agent/mcp/spawn-child";
+import type { McpRemoteSpec, McpStdioSpec } from "@psyche-agent-runtime/coding-agent/mcp/host/contract";
+import type { McpPeerDeps, McpRoot } from "@psyche-agent-runtime/coding-agent/mcp/host/peer";
 
 export const FIXTURES = path.resolve(import.meta.dir, "../fixtures");
 export const ROOTS: McpRoot[] = [{ uri: "file:///work/project", name: "project" }];

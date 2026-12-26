@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import * as vcs from "@lina-agent-runtime/natives/vcs";
-import { TempDir } from "@lina-agent-runtime/utils";
+import * as vcs from "@psyche-agent-runtime/natives/vcs";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { git } from "../helpers/ucodingagen14";
 
 describe("git show byte stream", () => {

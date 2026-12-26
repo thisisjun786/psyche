@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { fallbackCreditTargets } from "@lina-agent-runtime/catalog/compat/fallback-credit";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { fallbackCreditTargets } from "@psyche-agent-runtime/catalog/compat/fallback-credit";
 import { fixtureModel } from "./helpers/ucatalog1";
 
 const fableTargets = ["claude-opus-4-8", "claude-opus-5"];

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { convertMessages } from "@lina-agent-runtime/ai/providers/openai-completions";
-import { isSurvivingAssistant } from "@lina-agent-runtime/ai/providers/transform-messages";
-import type { AssistantMessage, Tool } from "@lina-agent-runtime/ai/types";
+import { convertMessages } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { isSurvivingAssistant } from "@psyche-agent-runtime/ai/providers/transform-messages";
+import type { AssistantMessage, Tool } from "@psyche-agent-runtime/ai/types";
 import { type TSchema, Type } from "@sinclair/typebox";
 import { assistantMessage, capturePayload, completionsModel, toolResult } from "./helpers/tai8";
 

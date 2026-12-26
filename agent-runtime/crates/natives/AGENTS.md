@@ -23,7 +23,7 @@ work and convert results; the logic belongs in the crate they wrap. General crat
 
 ## CONVENTIONS
 
-- The package is `lina-agent-runtime-natives`, but the library stays `pi_natives`. The shipped add-on's file name depends
+- The package is `psyche-agent-runtime-natives`, but the library stays `pi_natives`. The shipped add-on's file name depends
   on it (`Cargo.toml`).
 - Pick the scheduler in `src/task.rs` by the kind of work:
   - `blocking`: CPU work or blocking calls, on libuv's pool.
@@ -58,7 +58,7 @@ Run from `agent-runtime/`:
 
 ```sh
 bun run build:native                                  # build the add-on, index.d.ts and index.js
-cargo nextest run -p lina-agent-runtime-natives       # Rust unit tests
+cargo nextest run -p psyche-agent-runtime-natives       # Rust unit tests
 bun --cwd=packages/natives run test                   # the add-on as JavaScript sees it; build first
 ```
 

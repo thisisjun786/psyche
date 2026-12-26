@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { convertAnthropicMessages } from "@lina-agent-runtime/ai/providers/anthropic";
-import type { ToolResultMessage } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import { convertAnthropicMessages } from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { ToolResultMessage } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 
 import { assistant } from "./helpers/uai5";
 

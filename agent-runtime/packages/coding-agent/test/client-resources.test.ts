@@ -5,12 +5,12 @@ import {
 	readResource,
 	serverSupportsResourceSubscriptions,
 	serverSupportsResources,
-} from "@lina-agent-runtime/coding-agent/mcp/client";
+} from "@psyche-agent-runtime/coding-agent/mcp/client";
 import type {
 	MCPResourceReadResult,
 	MCPResourcesListResult,
 	MCPResourceTemplatesListResult,
-} from "@lina-agent-runtime/coding-agent/mcp/types";
+} from "@psyche-agent-runtime/coding-agent/mcp/types";
 import { createMockConnection, createMockTransport } from "./mcp-test-utils";
 
 it("does not list resources or templates when resources are unsupported", async () => {

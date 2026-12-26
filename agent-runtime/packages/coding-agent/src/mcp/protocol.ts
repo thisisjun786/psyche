@@ -8,8 +8,8 @@
  * and server-to-client asks arrive as `input_required` results instead of
  * JSON-RPC requests.
  */
-import { type } from "@lina-agent-runtime/schema";
-import { isRecord } from "@lina-agent-runtime/utils";
+import { type } from "@psyche-agent-runtime/schema";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import type { MCPClientCapabilities, MCPImplementation, MCPServerCapabilities } from "./types";
 
 /** Protocol revision sent on every request. */

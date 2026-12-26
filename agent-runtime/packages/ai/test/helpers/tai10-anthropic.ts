@@ -1,9 +1,9 @@
 import type {
 	AnthropicMessagesClientLike,
 	AnthropicRequestOptions,
-} from "@lina-agent-runtime/ai/providers/anthropic-client";
-import type { AssistantMessage, Context, Model } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/providers/anthropic-client";
+import type { AssistantMessage, Context, Model } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { waitForDelayOrAbort } from "./index";
 
 /** One Anthropic SSE event as the SDK yields it. */

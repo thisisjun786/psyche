@@ -1,4 +1,4 @@
-import { LinearRegExp } from "@lina-agent-runtime/utils/regex";
+import { LinearRegExp } from "@psyche-agent-runtime/utils/regex";
 
 /** Add global flag while preserving user-provided flags. */
 function enforceGlobalFlag(flags: string): string {

@@ -3,25 +3,25 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test, vi } from
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Api, FetchImpl, Model } from "@lina-agent-runtime/ai";
-import type { OAuthCredentials } from "@lina-agent-runtime/ai/oauth/types";
-import { streamOpenAICompletions } from "@lina-agent-runtime/ai/providers/openai-completions";
-import { resolveOpenAIRequestSetup } from "@lina-agent-runtime/ai/providers/openai-shared";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort, THINKING_EFFORTS } from "@lina-agent-runtime/catalog/effort";
-import * as bundledReferences from "@lina-agent-runtime/catalog/identity/bundled";
-import { buildModelReferenceIndex } from "@lina-agent-runtime/catalog/identity/reference";
-import { writeModelCache } from "@lina-agent-runtime/catalog/model-cache";
-import { fingerprintStaticModels } from "@lina-agent-runtime/catalog/model-manager";
-import { getBundledModel, getBundledModels } from "@lina-agent-runtime/catalog/models";
+import type { Api, FetchImpl, Model } from "@psyche-agent-runtime/ai";
+import type { OAuthCredentials } from "@psyche-agent-runtime/ai/oauth/types";
+import { streamOpenAICompletions } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { resolveOpenAIRequestSetup } from "@psyche-agent-runtime/ai/providers/openai-shared";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort, THINKING_EFFORTS } from "@psyche-agent-runtime/catalog/effort";
+import * as bundledReferences from "@psyche-agent-runtime/catalog/identity/bundled";
+import { buildModelReferenceIndex } from "@psyche-agent-runtime/catalog/identity/reference";
+import { writeModelCache } from "@psyche-agent-runtime/catalog/model-cache";
+import { fingerprintStaticModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { getBundledModel, getBundledModels } from "@psyche-agent-runtime/catalog/models";
 import {
 	resolveModelCacheProviderId,
 	resolveOllamaModelCacheProviderId,
-} from "@lina-agent-runtime/catalog/provider-models";
-import type { ModelKind, ModelSpec, OpenAICompat } from "@lina-agent-runtime/catalog/types";
-import { CODEX_CLIENT_VERSION } from "@lina-agent-runtime/catalog/wire/codex";
-import { encodeKiroCredential } from "@lina-agent-runtime/catalog/wire/kiro";
+} from "@psyche-agent-runtime/catalog/provider-models";
+import type { ModelKind, ModelSpec, OpenAICompat } from "@psyche-agent-runtime/catalog/types";
+import { CODEX_CLIENT_VERSION } from "@psyche-agent-runtime/catalog/wire/codex";
+import { encodeKiroCredential } from "@psyche-agent-runtime/catalog/wire/kiro";
 import {
 	DISCOVERY_DEFAULT_CONTEXT_WINDOW,
 	type DiscoveryProviderConfig,
@@ -31,14 +31,14 @@ import {
 	discoverOpenAIModelsList,
 	discoverProxyModels,
 	discoveryProbeTimeoutMs,
-} from "@lina-agent-runtime/coding-agent/config/model-discovery";
-import { kNoAuth, ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { resolveCliModel } from "@lina-agent-runtime/coding-agent/config/model-resolver";
-import { ProviderDiscoverySchema } from "@lina-agent-runtime/coding-agent/config/models-config-schema";
-import { resetSettingsForTest } from "@lina-agent-runtime/coding-agent/config/settings";
-import { resolveDialect } from "@lina-agent-runtime/coding-agent/sdk";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { logger, removeSyncWithRetries, Snowflake } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/config/model-discovery";
+import { kNoAuth, ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { resolveCliModel } from "@psyche-agent-runtime/coding-agent/config/model-resolver";
+import { ProviderDiscoverySchema } from "@psyche-agent-runtime/coding-agent/config/models-config-schema";
+import { resetSettingsForTest } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { resolveDialect } from "@psyche-agent-runtime/coding-agent/sdk";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { logger, removeSyncWithRetries, Snowflake } from "@psyche-agent-runtime/utils";
 
 type Json = Record<string, unknown>;
 interface FetchCall {

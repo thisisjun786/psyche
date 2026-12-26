@@ -28,8 +28,8 @@ import type {
 	AnthropicSlowModeRetry,
 	AnthropicSlowModeSignal,
 	Model,
-} from "@lina-agent-runtime/ai";
-import { logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import { logger } from "@psyche-agent-runtime/utils";
 import type { AuthStorage } from "./auth-storage";
 import type { UsageLimitState } from "./usage-limit";
 

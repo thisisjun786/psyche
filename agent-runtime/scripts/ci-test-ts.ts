@@ -3,7 +3,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isEnoent } from "@lina-agent-runtime/utils/fs-error";
+import { isEnoent } from "@psyche-agent-runtime/utils/fs-error";
 
 type Mode =
 	| "all"
@@ -134,7 +134,7 @@ const codingAgentRuntimePathPatterns = [
 ];
 
 const codingAgentNativeContentMarkers = [
-	"@lina-agent-runtime/natives",
+	"@psyche-agent-runtime/natives",
 	"pi-natives",
 	"native",
 	"readImageMetadata",

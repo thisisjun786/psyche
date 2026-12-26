@@ -2,12 +2,12 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import {
 	additionalWorkspaceDirectories,
 	normalizeSessionWorkspace,
-} from "@lina-agent-runtime/coding-agent/session/session-workspace";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/session-workspace";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { makeAssistantMessage } from "./helpers";
 
 async function makeDurable(session: SessionManager): Promise<string> {

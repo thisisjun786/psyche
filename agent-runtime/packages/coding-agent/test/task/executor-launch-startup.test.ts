@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import { AuthStorage } from "@lina-agent-runtime/ai";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { ExtensionRuntime } from "@lina-agent-runtime/coding-agent/extensibility/extensions/loader";
-import * as sdkModule from "@lina-agent-runtime/coding-agent/sdk";
-import type { AgentSession, AgentSessionEvent } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { runSubprocess } from "@lina-agent-runtime/coding-agent/task/executor";
-import { EventBus } from "@lina-agent-runtime/coding-agent/utils/event-bus";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { AuthStorage } from "@psyche-agent-runtime/ai";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { ExtensionRuntime } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/loader";
+import * as sdkModule from "@psyche-agent-runtime/coding-agent/sdk";
+import type { AgentSession, AgentSessionEvent } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { runSubprocess } from "@psyche-agent-runtime/coding-agent/task/executor";
+import { EventBus } from "@psyche-agent-runtime/coding-agent/utils/event-bus";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { createSessionDefaults } from "../helpers/session-defaults";
 
 afterEach(() => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import type { MCPManagerApi, MCPToolScope } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import { createMCPProxyTools, followMCPTools } from "@lina-agent-runtime/coding-agent/task/executor";
-import { ToolAbortError } from "@lina-agent-runtime/coding-agent/tools/tool-errors";
+import type { MCPManagerApi, MCPToolScope } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import { createMCPProxyTools, followMCPTools } from "@psyche-agent-runtime/coding-agent/task/executor";
+import { ToolAbortError } from "@psyche-agent-runtime/coding-agent/tools/tool-errors";
 
 describe("MCP proxy & follower contracts", () => {
 	it("closes the opened MCP tool scope on session dispose even without onClose", () => {

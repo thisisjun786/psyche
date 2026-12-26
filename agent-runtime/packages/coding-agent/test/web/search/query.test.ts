@@ -8,8 +8,8 @@ import {
 	matchesSite,
 	parseDateValue,
 	parseSearchQuery,
-} from "@lina-agent-runtime/coding-agent/web/search/query";
-import type { SearchSource } from "@lina-agent-runtime/coding-agent/web/search/types";
+} from "@psyche-agent-runtime/coding-agent/web/search/query";
+import type { SearchSource } from "@psyche-agent-runtime/coding-agent/web/search/types";
 
 const termTexts = (query: string) => parseSearchQuery(query).terms.map(t => t.text);
 

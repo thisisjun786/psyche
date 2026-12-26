@@ -66,8 +66,8 @@ import type {
 	UsageLimit,
 	UsageReport,
 	UsageResetCreditDetail,
-} from "@lina-agent-runtime/ai";
-import { matchesUsageAccount } from "@lina-agent-runtime/ai/auth/usage-report";
+} from "@psyche-agent-runtime/ai";
+import { matchesUsageAccount } from "@psyche-agent-runtime/ai/auth/usage-report";
 import type { ResetAutoRedeemMode, ResetWindow, ResetWindowModes } from "./settings";
 
 function reportMatchesActiveAccount(

@@ -1,12 +1,12 @@
 import { expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { getFileChangePrivacy } from "@lina-agent-runtime/coding-agent/exec/file-change-privacy";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { type FileChangePrivacy, TouchSession } from "@lina-agent-runtime/natives";
-import { __saveDirsForTests, setAgentDir, setProfile } from "@lina-agent-runtime/utils/dirs";
-import { TempDir } from "@lina-agent-runtime/utils/temp";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { getFileChangePrivacy } from "@psyche-agent-runtime/coding-agent/exec/file-change-privacy";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { type FileChangePrivacy, TouchSession } from "@psyche-agent-runtime/natives";
+import { __saveDirsForTests, setAgentDir, setProfile } from "@psyche-agent-runtime/utils/dirs";
+import { TempDir } from "@psyche-agent-runtime/utils/temp";
 import { withEnv } from "./helpers/Ucodingagen4";
 import { initRepo } from "./helpers/tcodingagen38";
 import { trackedFilesPrefix } from "./helpers/tracked-files";

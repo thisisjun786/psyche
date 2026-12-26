@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "bun:test";
-import type { AgentToolContext } from "@lina-agent-runtime/agent-core";
-import { validateToolArguments } from "@lina-agent-runtime/ai/utils/validation";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { BashInterceptorRule } from "@lina-agent-runtime/coding-agent/exec/settings";
-import { DEFAULT_BASH_INTERCEPTOR_RULES } from "@lina-agent-runtime/coding-agent/exec/settings";
-import type { ExtensionRunner } from "@lina-agent-runtime/coding-agent/extensibility/extensions/runner";
-import { ExtensionToolWrapper } from "@lina-agent-runtime/coding-agent/extensibility/extensions/wrapper";
-import type { Tool, ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { BashTool, type BashToolInput } from "@lina-agent-runtime/coding-agent/tools/bash";
-import { checkBashInterception } from "@lina-agent-runtime/coding-agent/tools/bash-interceptor";
+import type { AgentToolContext } from "@psyche-agent-runtime/agent-core";
+import { validateToolArguments } from "@psyche-agent-runtime/ai/utils/validation";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { BashInterceptorRule } from "@psyche-agent-runtime/coding-agent/exec/settings";
+import { DEFAULT_BASH_INTERCEPTOR_RULES } from "@psyche-agent-runtime/coding-agent/exec/settings";
+import type { ExtensionRunner } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/runner";
+import { ExtensionToolWrapper } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/wrapper";
+import type { Tool, ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { BashTool, type BashToolInput } from "@psyche-agent-runtime/coding-agent/tools/bash";
+import { checkBashInterception } from "@psyche-agent-runtime/coding-agent/tools/bash-interceptor";
 
 function createBashTool(rules: BashInterceptorRule[]): BashTool {
 	const session = {

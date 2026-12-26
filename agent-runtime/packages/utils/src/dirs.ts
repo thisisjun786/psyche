@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { version } from "../package.json" with { type: "json" };
-import type * as NativePathMod from "@lina-agent-runtime/natives/path";
+import type * as NativePathMod from "@psyche-agent-runtime/natives/path";
 import type * as FsErrorMod from "./fs-error";
 import type * as TestRuntimeMod from "./test-runtime";
 
@@ -16,8 +16,8 @@ const isBunTest = (): boolean =>
 
 let nativePath: typeof NativePathMod | undefined;
 function expandWindowsLongPath(inputPath: string): string {
-	// Lazy-load so non-Windows startup never loads @lina-agent-runtime/natives/path.
-	nativePath ??= require("@lina-agent-runtime/natives/path") as typeof NativePathMod;
+	// Lazy-load so non-Windows startup never loads @psyche-agent-runtime/natives/path.
+	nativePath ??= require("@psyche-agent-runtime/natives/path") as typeof NativePathMod;
 	return nativePath.expandWindowsLongPath(inputPath);
 }
 

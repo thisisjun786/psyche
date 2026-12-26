@@ -44,7 +44,7 @@ pub mod svg;
 pub mod utok;
 pub mod vcs;
 pub mod web;
-pub use lina_agent_runtime_ast::language;
+pub use psyche_agent_runtime_ast::language;
 
 pub mod iso;
 pub mod ps;
@@ -199,12 +199,12 @@ fn configure_rayon_pool() {
 			.num_threads(threads)
 			.build_global(),
 		RayonPoolPlan::SkipGlobalPool => {
-			lina_agent_runtime_shell::set_rayon_global_pool_available(false);
+			psyche_agent_runtime_shell::set_rayon_global_pool_available(false);
 			return;
 		},
 	};
 	if result.is_ok() {
-		lina_agent_runtime_shell::set_rayon_global_pool_available(true);
+		psyche_agent_runtime_shell::set_rayon_global_pool_available(true);
 	}
 }
 

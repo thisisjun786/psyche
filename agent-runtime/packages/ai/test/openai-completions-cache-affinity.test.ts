@@ -2,11 +2,11 @@ import { describe, expect, it } from "bun:test";
 import {
 	type OpenAICompletionsOptions,
 	streamOpenAICompletions,
-} from "@lina-agent-runtime/ai/providers/openai-completions";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { AssistantMessage, Context, Model, SimpleStreamOptions } from "@lina-agent-runtime/ai/types";
-import { resolveModelPolicy } from "@lina-agent-runtime/catalog/compat/resolve";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+} from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import type { AssistantMessage, Context, Model, SimpleStreamOptions } from "@psyche-agent-runtime/ai/types";
+import { resolveModelPolicy } from "@psyche-agent-runtime/catalog/compat/resolve";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { assistantMessage, deltaStream, recordingFetch, toolResult, userContext } from "./helpers/tai8";
 
 const responsesModel = getBundledModel<"openai-responses">("openai", "gpt-5.6");

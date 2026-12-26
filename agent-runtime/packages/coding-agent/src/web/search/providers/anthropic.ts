@@ -17,13 +17,13 @@ import {
 	resolveAnthropicMetadataUserId,
 	stripClaudeToolPrefix,
 	withAuth,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import {
 	buildAnthropicSystemBlocks,
 	buildGitHubCopilotAnthropicHeaders,
 	wrapFetchForCch,
-} from "@lina-agent-runtime/ai/providers/anthropic";
-import { normalizeAnthropicBaseUrl } from "@lina-agent-runtime/ai/providers/anthropic-state";
+} from "@psyche-agent-runtime/ai/providers/anthropic";
+import { normalizeAnthropicBaseUrl } from "@psyche-agent-runtime/ai/providers/anthropic-state";
 import {
 	buildCopilotDynamicHeaders,
 	getCachedCopilotIntegrationId,
@@ -31,15 +31,15 @@ import {
 	resolveCopilotRequestIdentity,
 	resolveGitHubCopilotBaseUrl,
 	wrapFetchForCopilotFallback,
-} from "@lina-agent-runtime/ai/providers/github-copilot-headers";
+} from "@psyche-agent-runtime/ai/providers/github-copilot-headers";
 import {
 	anthropicApiVersionAcceptsSamplingParams,
 	isOfficialAnthropicApiUrl,
 	resolveAnthropicApiVersion,
-} from "@lina-agent-runtime/catalog/compat/anthropic";
-import { fallbackCreditTargets } from "@lina-agent-runtime/catalog/compat/fallback-credit";
-import { parseGitHubCopilotApiKey } from "@lina-agent-runtime/catalog/wire/github-copilot";
-import { $env } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/compat/anthropic";
+import { fallbackCreditTargets } from "@psyche-agent-runtime/catalog/compat/fallback-credit";
+import { parseGitHubCopilotApiKey } from "@psyche-agent-runtime/catalog/wire/github-copilot";
+import { $env } from "@psyche-agent-runtime/utils";
 // The model decides whether to search and answers from its weights when a query
 // reads as stable knowledge; a search backend must always search.
 import searchInstruction from "../../../prompts/system/web-search-anthropic.md" with { type: "text" };

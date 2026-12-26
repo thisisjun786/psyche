@@ -7,7 +7,7 @@ import {
 	logger,
 	parseFrontmatter,
 	prompt,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import { jtdToTypeScript } from "../tools/jtd-to-typescript";
 import { parseCommandArgs, substituteArgs } from "../utils/command-args";
 

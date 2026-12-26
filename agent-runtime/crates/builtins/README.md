@@ -1,4 +1,4 @@
-# lina-agent-runtime-builtins
+# psyche-agent-runtime-builtins
 
 pi's extras for the embedded shell, whose engine implements the bash builtins
 itself:
@@ -63,7 +63,7 @@ Every command is behind a cargo feature (`util.<name>`), so a single one can be
 built and tested in isolation:
 
 ```console
-$ cargo nextest run -p lina-agent-runtime-builtins --no-default-features --features util.sed
+$ cargo nextest run -p psyche-agent-runtime-builtins --no-default-features --features util.sed
 ```
 
 ## Licensing

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { encodeHostError, type McpRemoteSpec } from "@lina-agent-runtime/coding-agent/mcp/host/contract";
-import { HostLink, type HostLinkReattach } from "@lina-agent-runtime/coding-agent/mcp/link";
+import { encodeHostError, type McpRemoteSpec } from "@psyche-agent-runtime/coding-agent/mcp/host/contract";
+import { HostLink, type HostLinkReattach } from "@psyche-agent-runtime/coding-agent/mcp/link";
 import { rejectionOf } from "../helpers/rejection";
 import { FakeHost, REMOTE_SPEC, settled, unauthorized } from "./link-fake-host";
 

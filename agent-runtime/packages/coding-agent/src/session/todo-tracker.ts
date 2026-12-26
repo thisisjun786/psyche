@@ -1,6 +1,6 @@
-import type { Agent, AgentMessage, AgentTool } from "@lina-agent-runtime/agent-core";
-import type { AssistantMessage, Message, Model, TextContent, ToolChoice } from "@lina-agent-runtime/ai";
-import { isRecord, logger, prompt, stringProperty } from "@lina-agent-runtime/utils";
+import type { Agent, AgentMessage, AgentTool } from "@psyche-agent-runtime/agent-core";
+import type { AssistantMessage, Message, Model, TextContent, ToolChoice } from "@psyche-agent-runtime/ai";
+import { isRecord, logger, prompt, stringProperty } from "@psyche-agent-runtime/utils";
 import type { Settings } from "../config/settings";
 import eagerTaskPrompt from "../prompts/system/eager-task.md" with { type: "text" };
 import eagerTodoPrompt from "../prompts/system/eager-todo.md" with { type: "text" };

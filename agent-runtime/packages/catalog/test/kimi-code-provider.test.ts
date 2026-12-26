@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { calculateCost } from "@lina-agent-runtime/catalog/models";
-import { kimiCodeModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { FetchImpl } from "@lina-agent-runtime/catalog/types";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { calculateCost } from "@psyche-agent-runtime/catalog/models";
+import { kimiCodeModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { FetchImpl } from "@psyche-agent-runtime/catalog/types";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { applyGeneratedModelPolicies } from "../scripts/generated-policies";
 
 const LIVE_K3 = {

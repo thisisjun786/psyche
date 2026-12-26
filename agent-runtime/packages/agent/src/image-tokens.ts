@@ -1,11 +1,11 @@
-import type { ImageContent } from "@lina-agent-runtime/ai";
+import type { ImageContent } from "@psyche-agent-runtime/ai";
 import {
 	type ImageSize,
 	type ImageTokenization,
 	imageTokens,
 	resolveImageTokenization,
-} from "@lina-agent-runtime/catalog/compat/image-tokenization";
-import { parseImageMetadata } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/compat/image-tokenization";
+import { parseImageMetadata } from "@psyche-agent-runtime/utils";
 
 export type ImageDetail = ImageContent["detail"];
 export type { ImageSize };

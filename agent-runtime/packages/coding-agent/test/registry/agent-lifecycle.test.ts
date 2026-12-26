@@ -5,17 +5,17 @@ import {
 	type AgentLifecycleApi,
 	AgentLifecycleManager,
 	type PersistedSubagentReviverFactory,
-} from "@lina-agent-runtime/coding-agent/registry/agent-lifecycle";
+} from "@psyche-agent-runtime/coding-agent/registry/agent-lifecycle";
 import {
 	type AgentRef,
 	AgentRegistry,
 	type AgentRegistryApi,
 	MAIN_AGENT_ID,
 	type RegisterInput,
-} from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import { registerPersistedSubagents } from "@lina-agent-runtime/coding-agent/registry/persisted-agents";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import { registerPersistedSubagents } from "@psyche-agent-runtime/coding-agent/registry/persisted-agents";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 interface SessionStub {
 	session: AgentSession;

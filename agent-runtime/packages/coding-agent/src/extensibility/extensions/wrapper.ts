@@ -7,9 +7,9 @@ import {
 	type AgentToolResult,
 	type AgentToolUpdateCallback,
 	type ToolLoadMode,
-} from "@lina-agent-runtime/agent-core";
-import type { ComputerSafetyCheck, ImageContent, Static, TextContent, TSchema } from "@lina-agent-runtime/ai";
-import { prompt, sanitizeText, untilAborted, toError } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/agent-core";
+import type { ComputerSafetyCheck, ImageContent, Static, TextContent, TSchema } from "@psyche-agent-runtime/ai";
+import { prompt, sanitizeText, untilAborted, toError } from "@psyche-agent-runtime/utils";
 import { noOpExtensionTheme, type ExtensionTheme, type Theme } from "./render-types";
 import nativeDelegationTemplate from "../../prompts/tools/native-delegation.md" with { type: "text" };
 import {

@@ -1,5 +1,5 @@
-import { editInspect } from "@lina-agent-runtime/natives";
-import { isRecord, stringProperty } from "@lina-agent-runtime/utils";
+import { editInspect } from "@psyche-agent-runtime/natives";
+import { isRecord, stringProperty } from "@psyche-agent-runtime/utils";
 import { resolveToCwd } from "../tools/path-utils";
 import type { ClientBridgePermissionOption } from "./client-bridge";
 

@@ -10,7 +10,7 @@ import {
 	normalizePathForComparison,
 	parseFrontmatter,
 	tryParseJson,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import { YAML } from "bun";
 import { registerProvider } from "../capability";
 import { type ContextFile, contextFileCapability } from "../capability/context-file";

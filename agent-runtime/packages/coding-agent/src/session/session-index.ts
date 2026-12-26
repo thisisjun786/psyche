@@ -6,10 +6,10 @@ import {
 	readSalvageableRows,
 	sqliteFileIdentity,
 	type SqliteFileIdentity,
-} from "@lina-agent-runtime/utils";
-import { getHistoryDbPath } from "@lina-agent-runtime/utils/dirs";
-import { getDbBusyTimeoutMs, isBunTestRuntime } from "@lina-agent-runtime/utils/env";
-import * as logger from "@lina-agent-runtime/utils/logger";
+} from "@psyche-agent-runtime/utils";
+import { getHistoryDbPath } from "@psyche-agent-runtime/utils/dirs";
+import { getDbBusyTimeoutMs, isBunTestRuntime } from "@psyche-agent-runtime/utils/env";
+import * as logger from "@psyche-agent-runtime/utils/logger";
 
 const SESSION_INDEX_DDL = `
 CREATE TABLE IF NOT EXISTS session_titles (

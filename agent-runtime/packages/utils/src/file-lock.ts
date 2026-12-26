@@ -6,7 +6,7 @@
  */
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
-import { FileLock as NativeFileLock } from "@lina-agent-runtime/natives";
+import { FileLock as NativeFileLock } from "@psyche-agent-runtime/natives";
 
 /** Controls bounded waiting when an advisory file lock is contended. */
 export interface FileLockOptions {

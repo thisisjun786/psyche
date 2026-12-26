@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { MCPTransportError } from "@lina-agent-runtime/coding-agent/mcp/errors";
-import { mcpUpstreams } from "@lina-agent-runtime/coding-agent/mcp/host/peers";
-import { StdioUpstream } from "@lina-agent-runtime/coding-agent/mcp/host/stdio-upstream";
-import { MCP_LEGACY_TTL_MS } from "@lina-agent-runtime/coding-agent/mcp/host/store";
-import { MCP_PROTOCOL_VERSION, MCPMeta } from "@lina-agent-runtime/coding-agent/mcp/protocol";
+import { MCPTransportError } from "@psyche-agent-runtime/coding-agent/mcp/errors";
+import { mcpUpstreams } from "@psyche-agent-runtime/coding-agent/mcp/host/peers";
+import { StdioUpstream } from "@psyche-agent-runtime/coding-agent/mcp/host/stdio-upstream";
+import { MCP_LEGACY_TTL_MS } from "@psyche-agent-runtime/coding-agent/mcp/host/store";
+import { MCP_PROTOCOL_VERSION, MCPMeta } from "@psyche-agent-runtime/coding-agent/mcp/protocol";
 import { DUAL_ERA_INSTRUCTIONS } from "../fixtures/dual-era-mcp";
 import { SERVER_INSTRUCTIONS } from "../fixtures/instructions-mcp";
 import { INSTRUCTIONS, PROTOCOL_VERSION } from "../fixtures/modern-mcp";

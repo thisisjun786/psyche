@@ -3,14 +3,14 @@ import { afterEach, beforeEach, type Mock, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@lina-agent-runtime/ai";
-import { clearCache as clearFsCache } from "@lina-agent-runtime/coding-agent/capability/fs";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { reset as resetDiscoveryCache } from "@lina-agent-runtime/coding-agent/discovery";
-import * as mcpClient from "@lina-agent-runtime/coding-agent/mcp/client";
-import * as oauthFlow from "@lina-agent-runtime/coding-agent/mcp/oauth-flow";
-import type { MCPStoredOAuthCredential } from "@lina-agent-runtime/coding-agent/mcp/oauth-flow";
-import type { MCPConfigFile, MCPHttpServerConfig } from "@lina-agent-runtime/coding-agent/mcp/types";
+import { AuthStorage, SqliteAuthCredentialStore } from "@psyche-agent-runtime/ai";
+import { clearCache as clearFsCache } from "@psyche-agent-runtime/coding-agent/capability/fs";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { reset as resetDiscoveryCache } from "@psyche-agent-runtime/coding-agent/discovery";
+import * as mcpClient from "@psyche-agent-runtime/coding-agent/mcp/client";
+import * as oauthFlow from "@psyche-agent-runtime/coding-agent/mcp/oauth-flow";
+import type { MCPStoredOAuthCredential } from "@psyche-agent-runtime/coding-agent/mcp/oauth-flow";
+import type { MCPConfigFile, MCPHttpServerConfig } from "@psyche-agent-runtime/coding-agent/mcp/types";
 import {
 	getConfigRootDir,
 	getMCPConfigPath,
@@ -18,7 +18,7 @@ import {
 	removeWithRetries,
 	setAgentDir,
 	setProjectDir,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import { restoreEnvValue } from "./settings-test-state";
 
 export const RAW_SERVER_URL = `https://\${MCP_HOST}/mcp`;

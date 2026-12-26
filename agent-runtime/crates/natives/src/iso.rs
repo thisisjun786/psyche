@@ -1,6 +1,6 @@
-//! napi shim for the `lina-agent-runtime-iso` PAL.
+//! napi shim for the `psyche-agent-runtime-iso` PAL.
 //!
-//! Mirrors [`lina_agent_runtime_iso::IsolationBackend`] across the FFI
+//! Mirrors [`psyche_agent_runtime_iso::IsolationBackend`] across the FFI
 //! boundary:
 //!
 //! - `iso_backend()` — kind enum of the platform-native backend.
@@ -19,7 +19,7 @@
 //! prefix so TS callers can distinguish "this backend isn't installed"
 //! from a hard failure.
 
-use lina_agent_runtime_iso::{
+use psyche_agent_runtime_iso::{
 	BackendKind, ChangeKind, Diff, FileChange, IsoError, IsolationBackend,
 };
 use napi::bindgen_prelude::*;
@@ -106,7 +106,7 @@ pub const fn iso_backend() -> IsoBackendKind {
 #[napi]
 pub fn iso_probe(kind: Option<IsoBackendKind>) -> IsoProbeResult {
 	let resolved = kind.map_or_else(BackendKind::native, from_napi_kind);
-	let backend = lina_agent_runtime_iso::backend(resolved);
+	let backend = psyche_agent_runtime_iso::backend(resolved);
 	let probe = backend.probe();
 	IsoProbeResult {
 		available: probe.available,
@@ -117,13 +117,13 @@ pub fn iso_probe(kind: Option<IsoBackendKind>) -> IsoProbeResult {
 
 /// Pick the best backend available right now.
 ///
-/// `preferred` is treated as a hint — see [`lina_agent_runtime_iso::resolve`]
+/// `preferred` is treated as a hint — see [`psyche_agent_runtime_iso::resolve`]
 /// for the exact priority rules. Backend probes may spawn CLIs, so they run on
 /// the native blocking pool.
 #[napi]
 pub fn iso_resolve(preferred: Option<IsoBackendKind>) -> task::Promise<IsoResolveResult> {
 	task::blocking("iso.resolve", (), move |_| {
-		let resolution = lina_agent_runtime_iso::resolve(preferred.map(from_napi_kind));
+		let resolution = psyche_agent_runtime_iso::resolve(preferred.map(from_napi_kind));
 		Ok(IsoResolveResult {
 			kind:       to_napi_kind(resolution.kind),
 			candidates: resolution
@@ -145,7 +145,7 @@ pub async fn iso_start(kind: Option<IsoBackendKind>, lower: String, merged: Stri
 	let lower_path = std::path::PathBuf::from(lower);
 	let merged_path = std::path::PathBuf::from(merged);
 	tokio::task::spawn_blocking(move || {
-		lina_agent_runtime_iso::backend(resolved).start(&lower_path, &merged_path)
+		psyche_agent_runtime_iso::backend(resolved).start(&lower_path, &merged_path)
 	})
 	.await
 	.map_err(|err| Error::from_reason(format!("iso_start join: {err}")))?
@@ -157,7 +157,7 @@ pub async fn iso_start(kind: Option<IsoBackendKind>, lower: String, merged: Stri
 pub async fn iso_stop(kind: Option<IsoBackendKind>, merged: String) -> Result<()> {
 	let resolved = kind.map_or_else(BackendKind::native, from_napi_kind);
 	let merged_path = std::path::PathBuf::from(merged);
-	tokio::task::spawn_blocking(move || lina_agent_runtime_iso::backend(resolved).stop(&merged_path))
+	tokio::task::spawn_blocking(move || psyche_agent_runtime_iso::backend(resolved).stop(&merged_path))
 		.await
 		.map_err(|err| Error::from_reason(format!("iso_stop join: {err}")))?
 		.map_err(to_napi_error)
@@ -165,7 +165,7 @@ pub async fn iso_stop(kind: Option<IsoBackendKind>, merged: String) -> Result<()
 
 /// Capture the changes between `lower` and `merged`.
 ///
-/// Uses [`lina_agent_runtime_iso::IsolationBackend::diff`]'s default
+/// Uses [`psyche_agent_runtime_iso::IsolationBackend::diff`]'s default
 /// implementation — `git diff` when `merged/.git` exists, otherwise a
 /// mtime-skipped tree walk. The backend selection only affects the lifecycle
 /// methods; diff behaviour is uniform.
@@ -175,7 +175,7 @@ pub async fn iso_diff(lower: String, merged: String) -> Result<IsoDiff> {
 	let merged_path = std::path::PathBuf::from(merged);
 	// Every backend inherits the same default `diff()` body, so we pick
 	// Rcopy as the always-available host.
-	let backend = lina_agent_runtime_iso::backend(BackendKind::Rcopy);
+	let backend = psyche_agent_runtime_iso::backend(BackendKind::Rcopy);
 	let diff = backend
 		.diff(&lower_path, &merged_path)
 		.await
@@ -251,7 +251,7 @@ fn into_iso_diff(diff: Diff) -> IsoDiff {
 #[allow(dead_code, reason = "compile-time check that the trait stays dyn-compatible")]
 fn _assert_backend_object_safe() {
 	fn assert_object_safe(_: &dyn IsolationBackend) {}
-	let backend = lina_agent_runtime_iso::default_backend();
+	let backend = psyche_agent_runtime_iso::default_backend();
 	assert_object_safe(backend);
 	let _: FileChange;
 }

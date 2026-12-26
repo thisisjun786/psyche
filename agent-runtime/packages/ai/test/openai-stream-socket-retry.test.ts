@@ -1,11 +1,11 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import { streamOpenAICompletions } from "@lina-agent-runtime/ai/providers/openai-completions";
-import { streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
-import type { Context, FetchImpl, Model, ModelSpec } from "@lina-agent-runtime/ai/types";
+import { streamOpenAICompletions } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import type { Context, FetchImpl, Model, ModelSpec } from "@psyche-agent-runtime/ai/types";
 import { sseResponse, deltaChunk, chunk } from "./helpers/tai8";
 import { mockFetch } from "./helpers/fetch-mock";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 
 const SOCKET_CLOSE_MESSAGE =
 	"The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";

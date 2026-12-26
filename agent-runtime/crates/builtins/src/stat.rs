@@ -56,7 +56,7 @@ mod imp {
 		fmt::strtime::{BrokenDownTime, Config},
 		tz::TimeZone,
 	};
-	use lina_agent_runtime_vfs::{BlockingFs, FileType, Metadata, StatFs};
+	use psyche_agent_runtime_vfs::{BlockingFs, FileType, Metadata, StatFs};
 	use thiserror::Error;
 	use uucore::{
 		display::Quotable,

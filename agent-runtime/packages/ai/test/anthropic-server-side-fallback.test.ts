@@ -9,9 +9,9 @@ import {
 	type AnthropicOptions,
 	convertAnthropicMessages,
 	streamAnthropic,
-} from "@lina-agent-runtime/ai/providers/anthropic";
-import { AnthropicMessages } from "@lina-agent-runtime/ai/providers/anthropic-client";
-import type { MessageParam } from "@lina-agent-runtime/ai/providers/anthropic-wire";
+} from "@psyche-agent-runtime/ai/providers/anthropic";
+import { AnthropicMessages } from "@psyche-agent-runtime/ai/providers/anthropic-client";
+import type { MessageParam } from "@psyche-agent-runtime/ai/providers/anthropic-wire";
 import type {
 	AssistantMessage,
 	Context,
@@ -20,8 +20,8 @@ import type {
 	ModelSpec,
 	ProviderSessionState,
 	ToolResultMessage,
-} from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 
 const baseSpec: ModelSpec<"anthropic-messages"> = {
 	id: "claude-fable-5",

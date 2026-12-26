@@ -1,5 +1,5 @@
 [package]
-name = "lina-mock-magpie"
+name = "psyche-mock-magpie"
 version.workspace = true
 edition = "2024"
 publish = false

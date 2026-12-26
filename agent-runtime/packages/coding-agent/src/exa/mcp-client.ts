@@ -1,5 +1,5 @@
-import type { TSchema } from "@lina-agent-runtime/ai";
-import { $env, asRecord, isRecord, logger, tryParseJson } from "@lina-agent-runtime/utils";
+import type { TSchema } from "@psyche-agent-runtime/ai";
+import { $env, asRecord, isRecord, logger, tryParseJson } from "@psyche-agent-runtime/utils";
 import type { CustomTool, CustomToolResult } from "../extensibility/custom-tools/types";
 import { type CallMcpOptions, callMCP } from "../mcp/json-rpc";
 import type { ExaSearchResponse, MCPTool, MCPToolWrapperConfig } from "./types";

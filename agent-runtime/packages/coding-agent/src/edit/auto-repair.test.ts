@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseCodeStatus } from "@lina-agent-runtime/natives";
+import { parseCodeStatus } from "@psyche-agent-runtime/natives";
 import { computeRepairRegion, repairParseRegression } from "./auto-repair";
 
 const PATH = "/repo/src/sample.ts";

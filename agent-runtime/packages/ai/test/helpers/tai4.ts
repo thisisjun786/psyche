@@ -1,5 +1,5 @@
-import { buildParams, type OpenAIResponsesOptions } from "@lina-agent-runtime/ai/providers/openai-responses";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
+import { buildParams, type OpenAIResponsesOptions } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
 import type {
 	Api,
 	AssistantMessage,
@@ -12,8 +12,8 @@ import type {
 	SimpleStreamOptions,
 	TextContent,
 	ToolResultMessage,
-} from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { sse, textEvents } from "../fixtures/openai-responses-server";
 
 export type WireItem = Record<string, unknown>;

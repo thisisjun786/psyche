@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { runSubprocess } from "@lina-agent-runtime/coding-agent/task/executor";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { runSubprocess } from "@psyche-agent-runtime/coding-agent/task/executor";
 import {
 	childSessionDefaults,
 	executorOptions,

@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { clearCustomApis, registerCustomApi } from "@lina-agent-runtime/ai/api-registry";
-import { renderDemotedThinking } from "@lina-agent-runtime/ai/dialect";
+import { clearCustomApis, registerCustomApi } from "@psyche-agent-runtime/ai/api-registry";
+import { renderDemotedThinking } from "@psyche-agent-runtime/ai/dialect";
 import {
 	applyOpenRouterRoutingVariant,
 	convertMessages,
 	type OpenAICompletionsOptions,
 	parseChunkUsage,
 	streamOpenAICompletions,
-} from "@lina-agent-runtime/ai/providers/openai-completions";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
+} from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
 import type {
 	Api,
 	AssistantMessage,
@@ -17,14 +17,14 @@ import type {
 	ModelSpec,
 	OpenAICompat,
 	Tool,
-} from "@lina-agent-runtime/ai/types";
-import { parseReasoningDetailsSignature } from "@lina-agent-runtime/ai/utils/reasoning-source";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { clampThinkingLevelForModel, getSupportedEfforts } from "@lina-agent-runtime/catalog/model-thinking";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import type { ResolvedOpenAICompat } from "@lina-agent-runtime/catalog/types";
-import { serializeAlibabaTokenPlanCredential } from "@lina-agent-runtime/catalog/wire/alibaba-token-plan";
+} from "@psyche-agent-runtime/ai/types";
+import { parseReasoningDetailsSignature } from "@psyche-agent-runtime/ai/utils/reasoning-source";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { clampThinkingLevelForModel, getSupportedEfforts } from "@psyche-agent-runtime/catalog/model-thinking";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import type { ResolvedOpenAICompat } from "@psyche-agent-runtime/catalog/types";
+import { serializeAlibabaTokenPlanCredential } from "@psyche-agent-runtime/catalog/wire/alibaba-token-plan";
 import { minimaxTokenPlanOpenAIModel } from "./helpers";
 import {
 	assistantMessage,

@@ -1,6 +1,6 @@
-# Mock gateway (`lina-mock-magpie`)
+# Mock gateway (`psyche-mock-magpie`)
 
-LINA requires a Magpie model gateway to run. `lina-mock-magpie` (`tests/mock-gateway`) stands in for the Magpie gateway during local development and automated tests by serving scripted OpenAI, Anthropic, and Responses SSE streams at `MAGPIE_BASE_URL` (`--play` reads per-request scripts on loopback).
+LINA requires a Magpie model gateway to run. `psyche-mock-magpie` (`tests/mock-gateway`) stands in for the Magpie gateway during local development and automated tests by serving scripted OpenAI, Anthropic, and Responses SSE streams at `MAGPIE_BASE_URL` (`--play` reads per-request scripts on loopback).
 
 ## Script steps (`script.json`)
 
@@ -16,7 +16,7 @@ Embeddings (`/embeddings`) return `404` on CLI; engine tests set `LINA_MOCK_MAGP
 
 ## `scripts/mock-core.sh`
 
-Starts a throwaway PostgreSQL (`pgvector`) instance, runs migrations, and launches `lina-mock-magpie` plus `lina-core serve --engine <lina-agent-runtime>` (passing `LINA_CORE_URL`, `LINA_APP_TOKEN` and `LINA_STORE`, the store's socket folder, to an optional wrapped command and cleaning up on exit). The store uses the C locale, so the script starts under any `LANG`. CI runs it for `apps/web/tests/core-talk.spec.ts` ([CI](../development/ci.md)):
+Starts a throwaway PostgreSQL (`pgvector`) instance, runs migrations, and launches `psyche-mock-magpie` plus `lina-core serve --engine <psyche-agent-runtime>` (passing `LINA_CORE_URL`, `LINA_APP_TOKEN` and `LINA_STORE`, the store's socket folder, to an optional wrapped command and cleaning up on exit). The store uses the C locale, so the script starts under any `LANG`. CI runs it for `apps/web/tests/core-talk.spec.ts` ([CI](../development/ci.md)):
 
 ```sh
 scripts/mock-core.sh -- npm --prefix apps run dev
@@ -24,7 +24,7 @@ scripts/mock-core.sh -- npm --prefix apps run dev
 
 ### Browser specs that need a core
 
-The specs in `apps/web/tests/` listed below skip themselves unless given a live core. Build the web app first (`npm --prefix apps run build`), build `lina-agent-runtime` (or set `LINA_AGENT_RUNTIME`), and pass `--workers=1` because Playwright projects share the core. Specs that mutate rows or consume a mock script in order (`goal-limit`, `goal-plan`, `notice-reply-core`, `core-report`) should run against a fresh core per run or project; `todo-detail-core` consumes `todo-detail-core.mock.json` across `--project=wide --project=phone` in order on one core.
+The specs in `apps/web/tests/` listed below skip themselves unless given a live core. Build the web app first (`npm --prefix apps run build`), build `psyche-agent-runtime` (or set `LINA_AGENT_RUNTIME`), and pass `--workers=1` because Playwright projects share the core. Specs that mutate rows or consume a mock script in order (`goal-limit`, `goal-plan`, `notice-reply-core`, `core-report`) should run against a fresh core per run or project; `todo-detail-core` consumes `todo-detail-core.mock.json` across `--project=wide --project=phone` in order on one core.
 
 ```sh
 scripts/mock-core.sh apps/web/tests/todo-detail-core.mock.json -- \

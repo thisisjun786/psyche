@@ -1,12 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@lina-agent-runtime/ai";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import { removeManagedMcpOAuthCredential } from "@lina-agent-runtime/coding-agent/mcp/oauth-credentials";
-import * as oauthFlow from "@lina-agent-runtime/coding-agent/mcp/oauth-flow";
-import { mcpOAuthCredentialId } from "@lina-agent-runtime/coding-agent/mcp/oauth-flow";
-import type { MCPHttpServerConfig, MCPServerConfig } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { getActiveProfile, setProfile } from "@lina-agent-runtime/utils/dirs";
+import { AuthStorage, SqliteAuthCredentialStore } from "@psyche-agent-runtime/ai";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import { removeManagedMcpOAuthCredential } from "@psyche-agent-runtime/coding-agent/mcp/oauth-credentials";
+import * as oauthFlow from "@psyche-agent-runtime/coding-agent/mcp/oauth-flow";
+import { mcpOAuthCredentialId } from "@psyche-agent-runtime/coding-agent/mcp/oauth-flow";
+import type { MCPHttpServerConfig, MCPServerConfig } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { getActiveProfile, setProfile } from "@psyche-agent-runtime/utils/dirs";
 
 const SERVER_URL = "https://mcp.example.com/mcp";
 const URL_KEY_ID = mcpOAuthCredentialId(SERVER_URL);

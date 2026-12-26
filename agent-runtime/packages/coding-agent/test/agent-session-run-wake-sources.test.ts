@@ -1,10 +1,10 @@
 /** A run stays open while a child agent can still wake it and ends on its own once nothing can. */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { AsyncJobManager } from "@lina-agent-runtime/coding-agent/async/job-manager";
-import { IrcBus } from "@lina-agent-runtime/coding-agent/irc/bus";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import type { AgentSessionHandle } from "@lina-agent-runtime/coding-agent/session/agent-session-handle";
+import { AsyncJobManager } from "@psyche-agent-runtime/coding-agent/async/job-manager";
+import { IrcBus } from "@psyche-agent-runtime/coding-agent/irc/bus";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import type { AgentSessionHandle } from "@psyche-agent-runtime/coding-agent/session/agent-session-handle";
 import { useSessionHarness } from "./helpers/agent-session-8";
 
 describe("AgentSession run held open by a child agent", () => {

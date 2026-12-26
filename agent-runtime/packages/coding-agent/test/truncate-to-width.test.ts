@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { truncateToWidth } from "@lina-agent-runtime/coding-agent/utils/text-width";
-import { visibleWidth } from "@lina-agent-runtime/coding-agent/utils/text-width";
+import { truncateToWidth } from "@psyche-agent-runtime/coding-agent/utils/text-width";
+import { visibleWidth } from "@psyche-agent-runtime/coding-agent/utils/text-width";
 
 it.each([
 	["mixed-width text", "🎉 Celebration! 世界 🚀 Launch"],

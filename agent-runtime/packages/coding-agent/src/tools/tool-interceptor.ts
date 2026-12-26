@@ -2,8 +2,8 @@
  * Tool intent interceptor - redirects or blocks tool calls using regex patterns
  * and/or batched judge questions (`toolInterceptor.rules`).
  */
-import type { Judge, JudgmentState, NoulQuestion } from "@lina-agent-runtime/ai";
-import { isRecord, logger, untilAborted } from "@lina-agent-runtime/utils";
+import type { Judge, JudgmentState, NoulQuestion } from "@psyche-agent-runtime/ai";
+import { isRecord, logger, untilAborted } from "@psyche-agent-runtime/utils";
 import type { ApprovalPolicy } from "./approval";
 
 const JUDGED_RULE_THRESHOLD = 0.7;

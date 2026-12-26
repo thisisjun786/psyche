@@ -1,9 +1,9 @@
 import {
 	type OpenAICompletionsOptions,
 	streamOpenAICompletions,
-} from "@lina-agent-runtime/ai/providers/openai-completions";
-import type { Api, Context, FetchImpl, Model, ModelSpec, UserMessage } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/providers/openai-completions";
+import type { Api, Context, FetchImpl, Model, ModelSpec, UserMessage } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 
 export function testModel<TApi extends Api>(
 	spec: Pick<ModelSpec<TApi>, "id" | "api" | "provider"> & Partial<ModelSpec<TApi>>,

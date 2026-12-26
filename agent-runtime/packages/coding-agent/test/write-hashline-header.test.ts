@@ -1,12 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { EditTool } from "@lina-agent-runtime/coding-agent/edit";
-import { getEditStore } from "@lina-agent-runtime/coding-agent/edit/store";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { WriteTool } from "@lina-agent-runtime/coding-agent/tools/write";
-import { cfgEditMode } from "@lina-agent-runtime/coding-agent/edit/settings";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { EditTool } from "@psyche-agent-runtime/coding-agent/edit";
+import { getEditStore } from "@psyche-agent-runtime/coding-agent/edit/store";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { WriteTool } from "@psyche-agent-runtime/coding-agent/tools/write";
+import { cfgEditMode } from "@psyche-agent-runtime/coding-agent/edit/settings";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 function createSession(cwd: string): ToolSession {
 	return {

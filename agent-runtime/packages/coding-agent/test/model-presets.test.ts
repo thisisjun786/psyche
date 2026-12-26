@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Agent } from "@lina-agent-runtime/agent-core";
-import { Effort, type Model } from "@lina-agent-runtime/ai";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { Agent } from "@psyche-agent-runtime/agent-core";
+import { Effort, type Model } from "@psyche-agent-runtime/ai";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import {
 	acquireModelRoleMutation,
 	applyModelPreset,
@@ -16,21 +16,21 @@ import {
 	modelPresetSavedMessage,
 	modelPresetShadowOwner,
 	saveModelPreset,
-} from "@lina-agent-runtime/coding-agent/config/model-presets";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
+} from "@psyche-agent-runtime/coding-agent/config/model-presets";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
 import {
 	formatModelString,
 	formatModelStringWithRouting,
 	resolveModelScope,
-} from "@lina-agent-runtime/coding-agent/config/model-resolver";
-import { cfgModelPresets, type ModelPreset } from "@lina-agent-runtime/coding-agent/config/model-settings";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@lina-agent-runtime/coding-agent/session/agent-session-types";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { cfgDefaultThinkingLevel } from "@lina-agent-runtime/coding-agent/session/settings";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/config/model-resolver";
+import { cfgModelPresets, type ModelPreset } from "@psyche-agent-runtime/coding-agent/config/model-settings";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@psyche-agent-runtime/coding-agent/session/agent-session-types";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { cfgDefaultThinkingLevel } from "@psyche-agent-runtime/coding-agent/session/settings";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const SONNET = "anthropic/claude-sonnet-4-5";
 const SONNET_46 = "anthropic/claude-sonnet-4-6";

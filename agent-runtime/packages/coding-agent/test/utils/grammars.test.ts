@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { WasmGrammarInfo } from "@lina-agent-runtime/natives";
-import { installGrammar } from "@lina-agent-runtime/coding-agent/utils/grammars";
-import { TempDir } from "@lina-agent-runtime/utils";
+import type { WasmGrammarInfo } from "@psyche-agent-runtime/natives";
+import { installGrammar } from "@psyche-agent-runtime/coding-agent/utils/grammars";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const RELEASE = "grammars-test";
 // The wasm magic + version header, then random bytes.

@@ -1,5 +1,5 @@
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import type { ImageContent, TSchema } from "@lina-agent-runtime/ai";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import type { ImageContent, TSchema } from "@psyche-agent-runtime/ai";
 import type { CustomTool } from "../extensibility/custom-tools/types";
 import browserDescription from "../prompts/tools/browser-host.md" with { type: "text" };
 import { NOT_SHOWN } from "./streaming-output";

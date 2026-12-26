@@ -2,10 +2,10 @@ import {
 	type ProxyAssistantMessageEvent,
 	type ProxyStreamOptions,
 	streamProxy,
-} from "@lina-agent-runtime/agent-core/proxy";
-import type { AgentMessage } from "@lina-agent-runtime/agent-core/types";
-import type { AssistantMessage, AssistantMessageEvent, Message, Model, ToolCall } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/agent-core/proxy";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core/types";
+import type { AssistantMessage, AssistantMessageEvent, Message, Model, ToolCall } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { expect } from "bun:test";
 
 export const proxyModel: Model = buildModel({

@@ -4,7 +4,7 @@
  * Uses the embedded bash engine through native bindings for shell
  * execution.
  */
-import type { ImageContent } from "@lina-agent-runtime/ai";
+import type { ImageContent } from "@psyche-agent-runtime/ai";
 import {
 	hasSeccompTracking,
 	type HeldProcess,
@@ -17,13 +17,13 @@ import {
 	type ShellFilesystem,
 	type ShellRunResult,
 	type ShellSpeech,
-} from "@lina-agent-runtime/natives";
-import { isShellTrace, type ShellTrace } from "@lina-agent-runtime/wire";
-import { logger, sanitizeText } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/natives";
+import { isShellTrace, type ShellTrace } from "@psyche-agent-runtime/wire";
+import { logger, sanitizeText } from "@psyche-agent-runtime/utils";
 import { formatOutputIncompleteNotice, formatTimeoutNotice } from "../tools/details/bash";
 import { formatRawOutputNotice } from "../tools/output-meta-format";
-import { $env } from "@lina-agent-runtime/utils/env";
-import { isCmdShell, isExecutable, type ShellConfig } from "@lina-agent-runtime/utils/procmgr";
+import { $env } from "@psyche-agent-runtime/utils/env";
+import { isCmdShell, isExecutable, type ShellConfig } from "@psyche-agent-runtime/utils/procmgr";
 import { Settings } from "../config/settings";
 import type { MinimizedMeta } from "../tools/output-meta-format";
 import {
@@ -139,7 +139,7 @@ export interface BashExecutorOptions {
 	 */
 	streams?: PipeStreams;
 	/**
-	 * Receives the embedded shell's live trace of the command (lina-agent-runtime-shell's
+	 * Receives the embedded shell's live trace of the command (psyche-agent-runtime-shell's
 	 * `RunTrace` snapshot) every {@link TRACE_POLL_MS} while it changed, and
 	 * once more after the run settles. The PTY path never calls it.
 	 */
@@ -923,7 +923,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				timeoutTimer = setTimeout(onDeadline, nextMs);
 				return;
 			}
-			// Explicit timeouts are enforced inside lina-agent-runtime-natives via `timeoutMs`.
+			// Explicit timeouts are enforced inside psyche-agent-runtime-natives via `timeoutMs`.
 			// Give native cancellation time to flush pipeline output and drain the
 			// N-API bridge before this result-only watchdog gives up on the run.
 			if (!nativeOwnsTimeout) {

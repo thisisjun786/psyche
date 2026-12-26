@@ -6,9 +6,9 @@
  * asserts the budget. No network: a capturing fetch answers 400.
  */
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import type { MessageCreateParams, TextBlockParam } from "@lina-agent-runtime/ai/providers/anthropic-wire";
-import { claudeBillingHeaderPrefix } from "@lina-agent-runtime/ai/providers/claude-code-fingerprint";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { MessageCreateParams, TextBlockParam } from "@psyche-agent-runtime/ai/providers/anthropic-wire";
+import { claudeBillingHeaderPrefix } from "@psyche-agent-runtime/ai/providers/claude-code-fingerprint";
 import type {
 	AssistantMessage,
 	CacheRetention,
@@ -17,10 +17,10 @@ import type {
 	Model,
 	ModelSpec,
 	Tool,
-} from "@lina-agent-runtime/ai/types";
-import { markPerCallContextMessage } from "@lina-agent-runtime/ai/utils/block-symbols";
-import { requestBodyText } from "@lina-agent-runtime/ai/utils/request-body";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/types";
+import { markPerCallContextMessage } from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { requestBodyText } from "@psyche-agent-runtime/ai/utils/request-body";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { assistantMessage, toolResult } from "./helpers/tai8";
 
 const MODEL_SPEC: ModelSpec<"anthropic-messages"> = {

@@ -4,9 +4,9 @@ import {
 	createOAuthProvenance,
 	refreshReasonFor,
 	resolveAfterRotation,
-} from "@lina-agent-runtime/ai/auth-retry";
-import type { AuthApiKeyOptions, AuthStorage } from "@lina-agent-runtime/ai/auth-storage";
-import type { Api, Model } from "@lina-agent-runtime/ai/types";
+} from "@psyche-agent-runtime/ai/auth-retry";
+import type { AuthApiKeyOptions, AuthStorage } from "@psyche-agent-runtime/ai/auth-storage";
+import type { Api, Model } from "@psyche-agent-runtime/ai/types";
 
 /** Model slice accepted by the model-form `resolver(model, sessionId)` overload. */
 export type ApiKeyResolverModel = Pick<Model<Api>, "provider" | "baseUrl" | "id">;

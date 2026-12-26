@@ -1,10 +1,10 @@
-/** `lina-agent-runtime lina` frame loop entry point (docs/core/engine.md). */
+/** `psyche-agent-runtime lina` frame loop entry point (docs/core/engine.md). */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { logRejectedRequestMetadataOnly } from "@lina-agent-runtime/ai/utils/http-inspector";
-import { VERSION, setAgentDir, setLogsDir } from "@lina-agent-runtime/utils/dirs";
-import { isCompiledBinary, launchedHome } from "@lina-agent-runtime/utils/env";
-import { readLines } from "@lina-agent-runtime/utils/stream";
+import { logRejectedRequestMetadataOnly } from "@psyche-agent-runtime/ai/utils/http-inspector";
+import { VERSION, setAgentDir, setLogsDir } from "@psyche-agent-runtime/utils/dirs";
+import { isCompiledBinary, launchedHome } from "@psyche-agent-runtime/utils/env";
+import { readLines } from "@psyche-agent-runtime/utils/stream";
 import { disableDocumentCache } from "../packages/coding-agent/src/utils/markit";
 import { useOwnBlobsDir } from "./blobs";
 import { moveFramesOffStdout } from "./channel";

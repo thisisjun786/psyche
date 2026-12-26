@@ -1,5 +1,5 @@
-import { retryResetTimezoneOffsetFor } from "@lina-agent-runtime/catalog/compat/behavior";
-import { extractRetryHint } from "@lina-agent-runtime/utils";
+import { retryResetTimezoneOffsetFor } from "@psyche-agent-runtime/catalog/compat/behavior";
+import { extractRetryHint } from "@psyche-agent-runtime/utils";
 
 export type HeadersLike = Headers | Record<string, string | undefined> | undefined | null;
 

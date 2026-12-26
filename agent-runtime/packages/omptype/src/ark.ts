@@ -1,10 +1,10 @@
 /**
- * ArkType compatibility facade — `@lina-agent-runtime/schema/ark`.
+ * ArkType compatibility facade — `@psyche-agent-runtime/schema/ark`.
  *
  * Lets code written against arktype keep its imports and names while running
  * on the omptype lazy-JIT runtime: swap `from "arktype"` for
- * `from "@lina-agent-runtime/schema/ark"` and nothing else changes. New code should
- * import `@lina-agent-runtime/schema` directly.
+ * `from "@psyche-agent-runtime/schema/ark"` and nothing else changes. New code should
+ * import `@psyche-agent-runtime/schema` directly.
  *
  * Compatibility affordance: `ArkError` / `ArkErrors` alias `OmpError` /
  * `OmpErrors`. All schema builders, including recursive `scope()`, are

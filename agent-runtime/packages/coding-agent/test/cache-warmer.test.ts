@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import type { AssistantMessage, AssistantMessageEvent, SimpleStreamOptions, Usage } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import type { Api, Model, ModelSpec } from "@lina-agent-runtime/catalog/types";
+import type { AssistantMessage, AssistantMessageEvent, SimpleStreamOptions, Usage } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import type { Api, Model, ModelSpec } from "@psyche-agent-runtime/catalog/types";
 import { factoryModel } from "../../ai/test/helpers/factory-droid";
 import {
 	type CacheBridgeCompactor,

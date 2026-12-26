@@ -1,17 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import type { Api, completeSimple, Model } from "@lina-agent-runtime/ai";
-import type { ModelSpec } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { cfgOffline } from "@lina-agent-runtime/coding-agent/config/auxiliary-model-policy";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { CostCapError, CostGate } from "@lina-agent-runtime/coding-agent/session/cost-gate";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import type { Api, completeSimple, Model } from "@psyche-agent-runtime/ai";
+import type { ModelSpec } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { cfgOffline } from "@psyche-agent-runtime/coding-agent/config/auxiliary-model-policy";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { CostCapError, CostGate } from "@psyche-agent-runtime/coding-agent/session/cost-gate";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import {
 	askImageQuestion,
 	type ResolvedImageQuestionModel,
 	resolveImageQuestionModel,
-} from "@lina-agent-runtime/coding-agent/utils/image-question";
+} from "@psyche-agent-runtime/coding-agent/utils/image-question";
 import { rejectionOf } from "../helpers/rejection";
 import { assistantMessage } from "../helpers/ucodingagen14";
 

@@ -63,7 +63,7 @@ function assertByteIdenticalPrefix(bodies: ChatBody[]) {
 	}
 }
 
-describe("prompt contract in lina-agent-runtime", () => {
+describe("prompt contract in psyche-agent-runtime", () => {
 	test("subagent block and tool_search templates stay inside scalar-char budgets and free of old names", () => {
 		expect(scalarChars(subagentBlock)).toBeLessThanOrEqual(SUBAGENT_BLOCK_BUDGET_CHARS);
 		expect(scalarChars(toolSearchDescription)).toBeLessThanOrEqual(TOOL_SEARCH_BUDGET_CHARS);

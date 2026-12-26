@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import type { AgentTool } from "@lina-agent-runtime/agent-core";
-import type { Message } from "@lina-agent-runtime/ai";
-import type { MockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { convertToLlm } from "@lina-agent-runtime/coding-agent/session/messages";
-import { TodoTool } from "@lina-agent-runtime/coding-agent/tools";
+import { type } from "@psyche-agent-runtime/schema";
+import type { AgentTool } from "@psyche-agent-runtime/agent-core";
+import type { Message } from "@psyche-agent-runtime/ai";
+import type { MockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { convertToLlm } from "@psyche-agent-runtime/coding-agent/session/messages";
+import { TodoTool } from "@psyche-agent-runtime/coding-agent/tools";
 import { useSessionHarness } from "./helpers/agent-session-8";
 
 const PROMPT = "refactor the parser across modules";

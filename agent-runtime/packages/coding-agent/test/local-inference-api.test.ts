@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { type AssistantMessage, type AssistantMessageEvent, type Context, streamSimple } from "@lina-agent-runtime/ai";
-import { unregisterCustomApis } from "@lina-agent-runtime/ai/api-registry";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { type AssistantMessage, type AssistantMessageEvent, type Context, streamSimple } from "@psyche-agent-runtime/ai";
+import { unregisterCustomApis } from "@psyche-agent-runtime/ai/api-registry";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import {
 	buildLocalInferenceMessages,
 	registerLocalInferenceApi,
-} from "@lina-agent-runtime/coding-agent/tiny/local-inference-api";
-import { tinyModelClient } from "@lina-agent-runtime/coding-agent/tiny/title-client";
+} from "@psyche-agent-runtime/coding-agent/tiny/local-inference-api";
+import { tinyModelClient } from "@psyche-agent-runtime/coding-agent/tiny/title-client";
 
 const SOURCE_ID = "omp/local-inference";
 const model = getBundledModel("local", "lfm2.5-230m")!;

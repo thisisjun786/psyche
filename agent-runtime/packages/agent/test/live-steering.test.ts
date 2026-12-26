@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { Agent } from "@lina-agent-runtime/agent-core";
-import { agentLoop } from "@lina-agent-runtime/agent-core/agent-loop";
+import { type } from "@psyche-agent-runtime/schema";
+import { Agent } from "@psyche-agent-runtime/agent-core";
+import { agentLoop } from "@psyche-agent-runtime/agent-core/agent-loop";
 import type {
 	AgentContext,
 	AgentEvent,
@@ -10,10 +10,10 @@ import type {
 	AgentTool,
 	AgentToolContext,
 	StreamFn,
-} from "@lina-agent-runtime/agent-core/types";
-import type { LiveSteering, Message } from "@lina-agent-runtime/ai";
-import { createMockModel, type MockResponse } from "@lina-agent-runtime/ai/providers/mock";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
+} from "@psyche-agent-runtime/agent-core/types";
+import type { LiveSteering, Message } from "@psyche-agent-runtime/ai";
+import { createMockModel, type MockResponse } from "@psyche-agent-runtime/ai/providers/mock";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
 import { createUserMessage } from "./helpers";
 
 /** Marks user text so tests can see the provider received the converted view. */

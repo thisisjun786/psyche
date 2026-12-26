@@ -2,7 +2,7 @@
 //!
 //! JavaScript passes the names and one async handler; this module adapts the
 //! handler to [`SessionCommandHandler`], which the shell calls for every
-//! invocation of one of the names (see `lina_agent_runtime_shell::commands`).
+//! invocation of one of the names (see `psyche_agent_runtime_shell::commands`).
 //!
 //! # Bridge
 //! - Every invocation is one handler round trip, awaited without blocking a
@@ -17,7 +17,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use lina_agent_runtime_shell::{
+use psyche_agent_runtime_shell::{
 	SessionCommandFuture, SessionCommandHandler, SessionCommandRequest, SessionCommandResult,
 	SessionCommands,
 };

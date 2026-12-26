@@ -6,7 +6,7 @@
  * busy agents receive the message as a non-interrupting aside.
  */
 
-import { logger, Snowflake } from "@lina-agent-runtime/utils";
+import { logger, Snowflake } from "@psyche-agent-runtime/utils";
 import { type AgentLifecycleApi, AgentLifecycleManager } from "../registry/agent-lifecycle";
 import { AgentRegistry, type AgentRegistryApi, MAIN_AGENT_ID } from "../registry/agent-registry";
 import type { CustomMessage } from "../session/messages";

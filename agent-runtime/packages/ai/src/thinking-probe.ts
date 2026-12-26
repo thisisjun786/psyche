@@ -1,5 +1,5 @@
-import { Effort, THINKING_EFFORTS } from "@lina-agent-runtime/catalog/effort";
-import { clampThinkingLevelForModel } from "@lina-agent-runtime/catalog/model-thinking";
+import { Effort, THINKING_EFFORTS } from "@psyche-agent-runtime/catalog/effort";
+import { clampThinkingLevelForModel } from "@psyche-agent-runtime/catalog/model-thinking";
 import {
 	applyThinkingCapability,
 	readThinkingCapability,
@@ -10,8 +10,8 @@ import {
 	type ThinkingProbeAttempt,
 	type ThinkingProbeFormat,
 	writeThinkingCapability,
-} from "@lina-agent-runtime/catalog/thinking-capability";
-import { $env, logger, untilAborted } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/thinking-capability";
+import { $env, logger, untilAborted } from "@psyche-agent-runtime/utils";
 import * as AIError from "./error";
 import prompt from "./prompts/thinking-probe.md" with { type: "text" };
 import type { Api, Context, FetchImpl, Model, OpenAIReasoningDisableMode, SimpleStreamOptions } from "./types";

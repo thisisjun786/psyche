@@ -4,16 +4,16 @@
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { ShellCommandRequest } from "@lina-agent-runtime/natives";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { MCPManagerApi, MCPMountOptions, MCPServerSummary } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import { MCPOAuthClientIdRequiredError } from "@lina-agent-runtime/coding-agent/mcp/oauth-flow";
-import * as oauthReauth from "@lina-agent-runtime/coding-agent/mcp/oauth-reauth";
-import { ArtifactManager } from "@lina-agent-runtime/coding-agent/session/artifacts";
-import type { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import type { MCPServerConfig } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { runO2ctlCommand } from "@lina-agent-runtime/coding-agent/o2ctl/index";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
+import type { ShellCommandRequest } from "@psyche-agent-runtime/natives";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { MCPManagerApi, MCPMountOptions, MCPServerSummary } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import { MCPOAuthClientIdRequiredError } from "@psyche-agent-runtime/coding-agent/mcp/oauth-flow";
+import * as oauthReauth from "@psyche-agent-runtime/coding-agent/mcp/oauth-reauth";
+import { ArtifactManager } from "@psyche-agent-runtime/coding-agent/session/artifacts";
+import type { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import type { MCPServerConfig } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { runO2ctlCommand } from "@psyche-agent-runtime/coding-agent/o2ctl/index";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { each } from "./helpers/keep-text";
 

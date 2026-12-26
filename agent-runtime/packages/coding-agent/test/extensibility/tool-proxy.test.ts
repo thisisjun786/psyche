@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { isArkSchema } from "@lina-agent-runtime/ai/utils/schema";
+import { type } from "@psyche-agent-runtime/schema";
+import { isArkSchema } from "@psyche-agent-runtime/ai/utils/schema";
 import { applyToolProxy } from "../../src/extensibility/tool-proxy";
 
 class DemoTool {

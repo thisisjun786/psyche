@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
-import { installSqliteLockShim } from "@lina-agent-runtime/natives/sqlite-locks";
+import { installSqliteLockShim } from "@psyche-agent-runtime/natives/sqlite-locks";
 import { getDbBusyTimeoutMs } from "./env";
 import { type FileLockHandle, isFileLockHeld, tryAcquireFileLock, withFileLockSync } from "./file-lock";
 import { isEnoent } from "./fs-error";

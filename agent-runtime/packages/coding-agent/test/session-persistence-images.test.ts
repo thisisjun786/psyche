@@ -1,16 +1,16 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AgentMessage } from "@lina-agent-runtime/agent-core";
-import type { ImageContent, TextContent } from "@lina-agent-runtime/ai";
-import { BlobStore, isBlobRef, parseBlobRef } from "@lina-agent-runtime/coding-agent/session/blob-store";
-import type { SessionMessageEntry } from "@lina-agent-runtime/coding-agent/session/session-entries";
-import { resolveBlobRefsInEntries } from "@lina-agent-runtime/coding-agent/session/session-loader";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core";
+import type { ImageContent, TextContent } from "@psyche-agent-runtime/ai";
+import { BlobStore, isBlobRef, parseBlobRef } from "@psyche-agent-runtime/coding-agent/session/blob-store";
+import type { SessionMessageEntry } from "@psyche-agent-runtime/coding-agent/session/session-entries";
+import { resolveBlobRefsInEntries } from "@psyche-agent-runtime/coding-agent/session/session-loader";
 import {
 	forgetExternalizedBlobs,
 	prepareEntryForPersistence,
-} from "@lina-agent-runtime/coding-agent/session/session-persistence";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/session-persistence";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { assistantMsg } from "./utilities";
 
 type Block = TextContent | ImageContent;

@@ -1,5 +1,5 @@
-import type { Model } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import type { Model } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 
 export function createPrefixBindingModel(): Model<"anthropic-messages"> {
 	return buildModel({

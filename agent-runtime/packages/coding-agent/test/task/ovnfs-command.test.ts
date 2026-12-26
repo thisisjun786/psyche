@@ -2,9 +2,9 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { buildSystemPrompt } from "@lina-agent-runtime/coding-agent/system-prompt";
-import { ovnfsCommand } from "@lina-agent-runtime/coding-agent/task/settings";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { buildSystemPrompt } from "@psyche-agent-runtime/coding-agent/system-prompt";
+import { ovnfsCommand } from "@psyche-agent-runtime/coding-agent/task/settings";
 import { $ } from "bun";
 
 describe("ovnfsCommand", () => {

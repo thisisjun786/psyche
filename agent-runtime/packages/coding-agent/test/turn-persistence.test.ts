@@ -4,12 +4,12 @@
  * structural, and the planner reports the first out-of-order violation in one pass.
  */
 import { describe, expect, test } from "bun:test";
-import type { AgentMessage } from "@lina-agent-runtime/agent-core";
-import type { AssistantMessage, ToolResultMessage } from "@lina-agent-runtime/ai";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core";
+import type { AssistantMessage, ToolResultMessage } from "@psyche-agent-runtime/ai";
 import {
 	planTurnPersistence,
 	sessionMessagePersistenceKey,
-} from "@lina-agent-runtime/coding-agent/session/turn-persistence";
+} from "@psyche-agent-runtime/coding-agent/session/turn-persistence";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 const TS = 1_700_000_000_000;

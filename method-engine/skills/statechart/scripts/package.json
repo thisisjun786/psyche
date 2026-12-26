@@ -1,5 +1,5 @@
 {
-  "name": "@lina-skill/statechart",
+  "name": "@psyche-skill/statechart",
   "private": true,
   "type": "module",
   "scripts": {

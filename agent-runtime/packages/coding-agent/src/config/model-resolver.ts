@@ -24,29 +24,29 @@ import type { ModelSpeed } from "./service-tier";
  *   CLI flags, scope globs — onto that pipeline.
  */
 
-import { ThinkingLevel } from "@lina-agent-runtime/agent-core";
+import { ThinkingLevel } from "@psyche-agent-runtime/agent-core";
 import type { ModelRoleLookup } from "./model-roles";
-import type { Api, Model, ModelSpec } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { roleDefaultModels } from "@lina-agent-runtime/catalog/compat/behavior";
-import { resolveBareVariantSelector, resolveVariantSelector } from "@lina-agent-runtime/catalog/compat/collapse";
-import { cascadeRulesRevision, catalogAxisProviders } from "@lina-agent-runtime/catalog/compat/cascade";
-import { resolveCatalogPolicy } from "@lina-agent-runtime/catalog/compat/catalog-policy";
-import { providerEntry } from "@lina-agent-runtime/catalog/compat/providers";
-import { collapseVariantId, stripThinkingVariantSuffix } from "@lina-agent-runtime/catalog/compat/taxonomy";
-import { modelMatchesHost } from "@lina-agent-runtime/catalog/hosts";
-import { buildModelProviderPriorityRank } from "@lina-agent-runtime/catalog/identity";
+import type { Api, Model, ModelSpec } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { roleDefaultModels } from "@psyche-agent-runtime/catalog/compat/behavior";
+import { resolveBareVariantSelector, resolveVariantSelector } from "@psyche-agent-runtime/catalog/compat/collapse";
+import { cascadeRulesRevision, catalogAxisProviders } from "@psyche-agent-runtime/catalog/compat/cascade";
+import { resolveCatalogPolicy } from "@psyche-agent-runtime/catalog/compat/catalog-policy";
+import { providerEntry } from "@psyche-agent-runtime/catalog/compat/providers";
+import { collapseVariantId, stripThinkingVariantSuffix } from "@psyche-agent-runtime/catalog/compat/taxonomy";
+import { modelMatchesHost } from "@psyche-agent-runtime/catalog/hosts";
+import { buildModelProviderPriorityRank } from "@psyche-agent-runtime/catalog/identity";
 import {
 	type GeneratedProvider,
 	getBundledModels,
 	getUpstreamPin,
 	modelsAreEqual,
 	routedModelsAreEqual,
-} from "@lina-agent-runtime/catalog/models";
-import { modelKind } from "@lina-agent-runtime/catalog/types";
-import { DEFAULT_MODEL_PER_PROVIDER } from "@lina-agent-runtime/catalog/provider-models";
+} from "@psyche-agent-runtime/catalog/models";
+import { modelKind } from "@psyche-agent-runtime/catalog/types";
+import { DEFAULT_MODEL_PER_PROVIDER } from "@psyche-agent-runtime/catalog/provider-models";
 import { fuzzyMatch } from "../utils/fuzzy";
-import { logger } from "@lina-agent-runtime/utils";
+import { logger } from "@psyche-agent-runtime/utils";
 import {
 	AUTO_THINKING,
 	concreteThinkingLevel,

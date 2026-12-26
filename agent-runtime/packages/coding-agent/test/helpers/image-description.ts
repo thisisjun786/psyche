@@ -1,7 +1,7 @@
-import type { AssistantMessage, completeSimple } from "@lina-agent-runtime/ai";
-import type { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import type { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { ImageDescriptions } from "@lina-agent-runtime/coding-agent/utils/image-vision-fallback";
+import type { AssistantMessage, completeSimple } from "@psyche-agent-runtime/ai";
+import type { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import type { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { ImageDescriptions } from "@psyche-agent-runtime/coding-agent/utils/image-vision-fallback";
 
 /**
  * The image descriptions the SDK installs, for tests that build `Agent` and `AgentSession` directly: pass

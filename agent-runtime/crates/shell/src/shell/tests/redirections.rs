@@ -161,12 +161,12 @@ async fn a_closed_descriptor_stays_closed_in_a_script_the_kernel_refused() {
 	.await;
 }
 
-/// What a [`lina_agent_runtime_vfs::ChangeSink`] is told, as `name: before ->
+/// What a [`psyche_agent_runtime_vfs::ChangeSink`] is told, as `name: before ->
 /// after` (`-` for no file).
 #[derive(Default)]
 struct ChangeLog(parking_lot::Mutex<Vec<String>>);
 
-impl lina_agent_runtime_vfs::ChangeSink for ChangeLog {
+impl psyche_agent_runtime_vfs::ChangeSink for ChangeLog {
 	fn wants(&self, _path: &std::path::Path) -> bool {
 		true
 	}
@@ -208,7 +208,7 @@ async fn builtin_and_redirection_changes_reach_the_change_sink() {
 			ShellRunOptions {
 				command: script.to_owned(),
 				cwd: Some(dir.path().to_string_lossy().into_owned()),
-				filesystem: Some(lina_agent_runtime_vfs::Fs::native().with_change_sink(log.clone())),
+				filesystem: Some(psyche_agent_runtime_vfs::Fs::native().with_change_sink(log.clone())),
 				..Default::default()
 			},
 			None,

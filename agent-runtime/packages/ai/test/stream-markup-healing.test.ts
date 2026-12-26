@@ -5,23 +5,23 @@ import {
 	getDialectDefinition,
 	type InbandScanEvent,
 	ThinkingInbandScanner,
-} from "@lina-agent-runtime/ai/dialect";
+} from "@psyche-agent-runtime/ai/dialect";
 import {
 	type OpenAICompletionsOptions,
 	streamOpenAICompletions,
-} from "@lina-agent-runtime/ai/providers/openai-completions";
-import { stream } from "@lina-agent-runtime/ai/stream";
-import type { AssistantMessage, Context, FetchImpl, Model, Tool, ToolCall } from "@lina-agent-runtime/ai/types";
-import { stripDsmlToolMarkup } from "@lina-agent-runtime/ai/utils/dsml-leak";
+} from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { stream } from "@psyche-agent-runtime/ai/stream";
+import type { AssistantMessage, Context, FetchImpl, Model, Tool, ToolCall } from "@psyche-agent-runtime/ai/types";
+import { stripDsmlToolMarkup } from "@psyche-agent-runtime/ai/utils/dsml-leak";
 import {
 	getStreamMarkupHealingPattern,
 	StreamMarkupHealing,
 	type StreamMarkupHealingPattern,
-} from "@lina-agent-runtime/ai/utils/stream-markup-healing";
-import { validateToolArguments } from "@lina-agent-runtime/ai/utils/validation";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { INTENT_FIELD } from "@lina-agent-runtime/wire";
+} from "@psyche-agent-runtime/ai/utils/stream-markup-healing";
+import { validateToolArguments } from "@psyche-agent-runtime/ai/utils/validation";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { INTENT_FIELD } from "@psyche-agent-runtime/wire";
 import { minimaxTokenPlanOpenAIModel } from "./helpers";
 import { sseResponse } from "./helpers/tai12";
 

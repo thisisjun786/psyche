@@ -1,13 +1,13 @@
 import { describe, expect, test, vi } from "bun:test";
-import { type Api, Effort, type Model, type ModelSpec } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { setRuntimeProviderRule } from "@lina-agent-runtime/catalog/compat/cascade";
-import { collapseBuiltVariants } from "@lina-agent-runtime/catalog/compat/collapse";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { DEFAULT_MODEL_PER_PROVIDER } from "@lina-agent-runtime/catalog/provider-models";
-import type { ThinkingConfig } from "@lina-agent-runtime/catalog/types";
-import { logger } from "@lina-agent-runtime/utils";
-import { parseModelString } from "@lina-agent-runtime/coding-agent/config/model-selector";
+import { type Api, Effort, type Model, type ModelSpec } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { setRuntimeProviderRule } from "@psyche-agent-runtime/catalog/compat/cascade";
+import { collapseBuiltVariants } from "@psyche-agent-runtime/catalog/compat/collapse";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { DEFAULT_MODEL_PER_PROVIDER } from "@psyche-agent-runtime/catalog/provider-models";
+import type { ThinkingConfig } from "@psyche-agent-runtime/catalog/types";
+import { logger } from "@psyche-agent-runtime/utils";
+import { parseModelString } from "@psyche-agent-runtime/coding-agent/config/model-selector";
 import {
 	expandRoleAlias,
 	extractExplicitThinkingSelector,
@@ -36,15 +36,15 @@ import {
 	rolePriorityDefaults,
 	resolveProviderModelReference,
 	formatModelStringWithRouting,
-} from "@lina-agent-runtime/coding-agent/config/model-resolver";
+} from "@psyche-agent-runtime/coding-agent/config/model-resolver";
 import {
 	DEFAULT_MODEL_ROLE_ALIAS,
 	LEGACY_MODEL_ROLE_ALIAS_PREFIX,
-} from "@lina-agent-runtime/coding-agent/config/model-roles";
-import { kNoAuth, ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import type { ConfiguredThinkingLevel } from "@lina-agent-runtime/coding-agent/utils/render-utils";
+} from "@psyche-agent-runtime/coding-agent/config/model-roles";
+import { kNoAuth, ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import type { ConfiguredThinkingLevel } from "@psyche-agent-runtime/coding-agent/utils/render-utils";
 
 type Level = ConfiguredThinkingLevel | undefined;
 type Roles = Record<string, string | string[]>;

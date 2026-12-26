@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, vi } from "bun:test";
-import { resetSettingsForTest } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentStorage } from "@lina-agent-runtime/coding-agent/session/agent-storage";
-import { __saveDirsForTests, setAgentDir, TempDir } from "@lina-agent-runtime/utils";
+import { resetSettingsForTest } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentStorage } from "@psyche-agent-runtime/coding-agent/session/agent-storage";
+import { __saveDirsForTests, setAgentDir, TempDir } from "@psyche-agent-runtime/utils";
 import { restoreEnvValue } from "./settings-test-state";
 
 /**

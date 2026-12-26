@@ -1,4 +1,4 @@
-import type { Api, Model, ToolChoice } from "@lina-agent-runtime/ai";
+import type { Api, Model, ToolChoice } from "@psyche-agent-runtime/ai";
 
 /**
  * Build a provider-aware tool choice that targets one specific tool when supported.

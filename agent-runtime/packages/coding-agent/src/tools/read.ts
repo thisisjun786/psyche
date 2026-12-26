@@ -1,16 +1,16 @@
 import { isReadableUrlPath, type ReadToolDetails } from "./details/read";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { notebookToEditableText } from "@lina-agent-runtime/natives";
-import { type } from "@lina-agent-runtime/schema";
+import { notebookToEditableText } from "@psyche-agent-runtime/natives";
+import { type } from "@psyche-agent-runtime/schema";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolTier,
-} from "@lina-agent-runtime/agent-core";
-import { completeSimple, type ImageContent, type TextContent } from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/agent-core";
+import { completeSimple, type ImageContent, type TextContent } from "@psyche-agent-runtime/ai";
 import {
 	BINARY_SNIFF_BYTES,
 	type ImageMetadata,
@@ -25,8 +25,8 @@ import {
 	parseSpillUrl,
 	prompt,
 	readImageMetadata,
-} from "@lina-agent-runtime/utils";
-import { peekFile } from "@lina-agent-runtime/utils/peek-file";
+} from "@psyche-agent-runtime/utils";
+import { peekFile } from "@psyche-agent-runtime/utils/peek-file";
 import { normalizeToLF } from "../edit/normalize";
 import { isRemoteTextWritable, writeRemoteMirror } from "../edit/remote-mirror";
 import { writeResourceBackingFile } from "../internal-urls/filesystem-resource";
@@ -191,7 +191,7 @@ import {
 	trySummarize,
 } from "./read-summary";
 import { isSqliteFile, parseSqlitePathCandidates } from "./sqlite-reader";
-import { formatBytes } from "@lina-agent-runtime/utils";
+import { formatBytes } from "@psyche-agent-runtime/utils";
 import { shortenPath } from "../utils/render-utils";
 import { ToolAbortError, throwIfAborted } from "./tool-errors";
 import { getToolConversationState } from "./tool-state";

@@ -1,8 +1,8 @@
-import { instrumentedCompleteSimple, resolveTelemetry } from "@lina-agent-runtime/agent-core";
-import { resolvedApiKeyBearer, seedApiKeyResolver } from "@lina-agent-runtime/ai/auth-retry";
-import { sendsImageInputOnWire } from "@lina-agent-runtime/ai/providers/vision-guard";
-import { type Api, type AssistantMessage, completeSimple, type Model, type Usage } from "@lina-agent-runtime/ai";
-import { prompt } from "@lina-agent-runtime/utils";
+import { instrumentedCompleteSimple, resolveTelemetry } from "@psyche-agent-runtime/agent-core";
+import { resolvedApiKeyBearer, seedApiKeyResolver } from "@psyche-agent-runtime/ai/auth-retry";
+import { sendsImageInputOnWire } from "@psyche-agent-runtime/ai/providers/vision-guard";
+import { type Api, type AssistantMessage, completeSimple, type Model, type Usage } from "@psyche-agent-runtime/ai";
+import { prompt } from "@psyche-agent-runtime/utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 
 function extractTextContent(message: AssistantMessage): string {

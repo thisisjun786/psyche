@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as path from "node:path";
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ClientBridge } from "@lina-agent-runtime/coding-agent/session/client-bridge";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import type { ReadToolDetails } from "@lina-agent-runtime/coding-agent/tools/details/read";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { TempDir } from "@lina-agent-runtime/utils";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ClientBridge } from "@psyche-agent-runtime/coding-agent/session/client-bridge";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import type { ReadToolDetails } from "@psyche-agent-runtime/coding-agent/tools/details/read";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const BRIDGE_CONTENT = "// content from editor buffer\nexport function greet() { return 'bridge'; }\n";
 

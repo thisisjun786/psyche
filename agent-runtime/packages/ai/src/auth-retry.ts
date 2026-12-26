@@ -1,4 +1,4 @@
-import { extractHttpStatusFromError } from "@lina-agent-runtime/utils";
+import { extractHttpStatusFromError } from "@psyche-agent-runtime/utils";
 import type {
 	CredentialRotation,
 	LimitsApi,

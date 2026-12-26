@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { AuthStorage } from "@lina-agent-runtime/ai";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgProvidersWebKeyless, cfgRetryFallbackChains } from "@lina-agent-runtime/coding-agent/session/settings";
-import { type RunSearchQueryOptions, runSearchQuery } from "@lina-agent-runtime/coding-agent/web/search";
-import * as provider from "@lina-agent-runtime/coding-agent/web/search/provider";
-import type { SearchParams } from "@lina-agent-runtime/coding-agent/web/search/providers/base";
-import type { SearchResponse } from "@lina-agent-runtime/coding-agent/web/search/types";
+import type { AuthStorage } from "@psyche-agent-runtime/ai";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgProvidersWebKeyless, cfgRetryFallbackChains } from "@psyche-agent-runtime/coding-agent/session/settings";
+import { type RunSearchQueryOptions, runSearchQuery } from "@psyche-agent-runtime/coding-agent/web/search";
+import * as provider from "@psyche-agent-runtime/coding-agent/web/search/provider";
+import type { SearchParams } from "@psyche-agent-runtime/coding-agent/web/search/providers/base";
+import type { SearchResponse } from "@psyche-agent-runtime/coding-agent/web/search/types";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 
 /** The real engine loader, captured before any test replaces it. */

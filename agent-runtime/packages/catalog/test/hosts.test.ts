@@ -5,7 +5,7 @@ import {
 	isVertexRawPredictUrl,
 	modelMatchesHost,
 	resolveVertexEndpointHost,
-} from "@lina-agent-runtime/catalog/hosts";
+} from "@psyche-agent-runtime/catalog/hosts";
 
 type HostFamily = Parameters<typeof hostMatchesUrl>[1];
 

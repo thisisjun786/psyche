@@ -5,14 +5,14 @@ import { assistant as replayedAssistant } from "./helpers/tai7";
  * so output is never duplicated.
  */
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage, AssistantMessageEvent, Context, ToolCall } from "@lina-agent-runtime/ai/types";
+import type { AssistantMessage, AssistantMessageEvent, Context, ToolCall } from "@psyche-agent-runtime/ai/types";
 import {
 	MAX_EMPTY_COMPLETION_RETRIES,
 	type ReplaySafeStreamRetryPolicy,
 	type StreamRetryOptions,
 	withReplaySafeStreamRetry,
-} from "@lina-agent-runtime/ai/utils/empty-completion-retry";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
+} from "@psyche-agent-runtime/ai/utils/empty-completion-retry";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
 
 import { usage } from "./helpers/tai7";
 

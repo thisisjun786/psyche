@@ -1,4 +1,4 @@
-import { isRecord } from "@lina-agent-runtime/utils";
+import { isRecord } from "@psyche-agent-runtime/utils";
 
 /** A recorded model call: an assistant message or a `model_usage` entry, possibly as a raw transcript record. */
 export interface AiuCall {

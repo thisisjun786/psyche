@@ -1,9 +1,9 @@
 import type { BodyInit } from "bun";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { FetchImpl } from "@lina-agent-runtime/ai";
-import { fetchExaTools } from "@lina-agent-runtime/coding-agent/exa/mcp-client";
-import { callMCP } from "@lina-agent-runtime/coding-agent/mcp/json-rpc";
-import { logger } from "@lina-agent-runtime/utils";
+import type { FetchImpl } from "@psyche-agent-runtime/ai";
+import { fetchExaTools } from "@psyche-agent-runtime/coding-agent/exa/mcp-client";
+import { callMCP } from "@psyche-agent-runtime/coding-agent/mcp/json-rpc";
+import { logger } from "@psyche-agent-runtime/utils";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 
 interface PostedJsonRpcRequest {

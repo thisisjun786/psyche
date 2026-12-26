@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { ThinkingLevel } from "@lina-agent-runtime/agent-core";
-import type { FetchImpl, Message, Model, ProviderSessionState } from "@lina-agent-runtime/ai";
-import { streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { type } from "@psyche-agent-runtime/schema";
+import { ThinkingLevel } from "@psyche-agent-runtime/agent-core";
+import type { FetchImpl, Message, Model, ProviderSessionState } from "@psyche-agent-runtime/ai";
+import { streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { userMessage, useSessionHarness } from "./helpers/agent-session-8";
 
 /** A completed Responses stream that answers "Answer". */

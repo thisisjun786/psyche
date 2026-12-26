@@ -5,14 +5,14 @@
  * definition before reconnecting (`reconnectMcpManagerServer`).
  */
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import * as mcpClient from "@lina-agent-runtime/coding-agent/mcp/client";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
+import * as mcpClient from "@psyche-agent-runtime/coding-agent/mcp/client";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
 import {
 	clearMcpClientAuthSurface,
 	reconnectMcpManagerServer,
-} from "@lina-agent-runtime/coding-agent/mcp/oauth-reauth";
-import type { MCPAuthConfig, MCPServerConfig } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/mcp/oauth-reauth";
+import type { MCPAuthConfig, MCPServerConfig } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const staleAuth: MCPAuthConfig = {
 	type: "oauth",

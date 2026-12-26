@@ -10,9 +10,9 @@ import {
 	relativePathWithinNormalizedRoot,
 	resolveEquivalentPath,
 	stripWindowsExtendedLengthPrefix,
-} from "@lina-agent-runtime/utils/dirs";
-import { isEnoent } from "@lina-agent-runtime/utils/fs-error";
-import * as logger from "@lina-agent-runtime/utils/logger";
+} from "@psyche-agent-runtime/utils/dirs";
+import { isEnoent } from "@psyche-agent-runtime/utils/fs-error";
+import * as logger from "@psyche-agent-runtime/utils/logger";
 import type { Settings } from "../config/settings";
 import { getTerminalId } from "../utils/ttyid";
 import { worktreeFamily } from "../worktree/worktrees";

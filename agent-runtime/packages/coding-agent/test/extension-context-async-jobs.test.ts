@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { ExtensionRunner } from "@lina-agent-runtime/coding-agent/extensibility/extensions/runner";
+import { ExtensionRunner } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/runner";
 import type {
 	ExtensionAsyncJobAccess,
 	ExtensionRuntime,
-} from "@lina-agent-runtime/coding-agent/extensibility/extensions/types";
+} from "@psyche-agent-runtime/coding-agent/extensibility/extensions/types";
 
 function createRunner(asyncJobs?: ExtensionAsyncJobAccess): ExtensionRunner {
 	const runtime = { flagValues: new Map(), pendingProviderRegistrations: [] } as unknown as ExtensionRuntime;

@@ -19,9 +19,9 @@
  * notifier.poll();
  * ```
  */
-import { LineMatcher } from "@lina-agent-runtime/natives";
+import { LineMatcher } from "@psyche-agent-runtime/natives";
 import { ToolError } from "../tools/tool-errors";
-import { sanitizeText, truncate } from "@lina-agent-runtime/utils";
+import { sanitizeText, truncate } from "@psyche-agent-runtime/utils";
 
 /** Characters read of one line. */
 export const MAX_LINE_CHARS = 4096;

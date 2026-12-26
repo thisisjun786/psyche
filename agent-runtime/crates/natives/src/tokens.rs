@@ -29,7 +29,7 @@
 //! `MessageCounter` ([`messages`]) prices whole agent messages, reading each
 //! string straight off the message object.
 
-use lina_agent_runtime_shell::rayon_global_pool_available;
+use psyche_agent_runtime_shell::rayon_global_pool_available;
 use napi::{
 	JsString,
 	bindgen_prelude::{Array, Either},

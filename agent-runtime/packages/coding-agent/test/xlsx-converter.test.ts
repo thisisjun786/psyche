@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { encodeArchive } from "@lina-agent-runtime/utils/ar";
+import { encodeArchive } from "@psyche-agent-runtime/utils/ar";
 import { XlsxConverter } from "../src/markit/converters/xlsx";
 
 const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";

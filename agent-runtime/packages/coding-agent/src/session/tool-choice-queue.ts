@@ -1,4 +1,4 @@
-import type { ToolChoice } from "@lina-agent-runtime/ai";
+import type { ToolChoice } from "@psyche-agent-runtime/ai";
 
 // ── Callback types ──────────────────────────────────────────────────────────
 

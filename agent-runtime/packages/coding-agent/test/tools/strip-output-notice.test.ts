@@ -4,8 +4,8 @@ import {
 	type OutputMeta,
 	stripGeneratedOutputNotice,
 	stripOutputNotice,
-} from "@lina-agent-runtime/coding-agent/tools/output-meta-format";
-import { outputMeta } from "@lina-agent-runtime/coding-agent/tools/output-meta";
+} from "@psyche-agent-runtime/coding-agent/tools/output-meta-format";
+import { outputMeta } from "@psyche-agent-runtime/coding-agent/tools/output-meta";
 
 const truncation: OutputMeta = {
 	truncation: {

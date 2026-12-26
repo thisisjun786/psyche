@@ -2,26 +2,26 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Model } from "@lina-agent-runtime/ai";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import type { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import * as sdkModule from "@lina-agent-runtime/coding-agent/sdk";
-import type { AgentSession, AgentSessionEvent } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { getRetryFallbackRole } from "@lina-agent-runtime/coding-agent/session/retry-fallback-chains";
+import type { Model } from "@psyche-agent-runtime/ai";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import type { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import * as sdkModule from "@psyche-agent-runtime/coding-agent/sdk";
+import type { AgentSession, AgentSessionEvent } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { getRetryFallbackRole } from "@psyche-agent-runtime/coding-agent/session/retry-fallback-chains";
 import {
 	runSubagentFollowUpTurn,
 	runSubprocess,
 	subagentRetryFallbackRole,
-} from "@lina-agent-runtime/coding-agent/task/executor";
-import * as executorModule from "@lina-agent-runtime/coding-agent/task/executor";
-import { TaskTool } from "@lina-agent-runtime/coding-agent/task/index";
-import { Semaphore } from "@lina-agent-runtime/coding-agent/task/parallel";
-import type { AgentProgress } from "@lina-agent-runtime/coding-agent/task/task-details";
-import { applyNestedPatches } from "@lina-agent-runtime/coding-agent/task/worktree";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/task/executor";
+import * as executorModule from "@psyche-agent-runtime/coding-agent/task/executor";
+import { TaskTool } from "@psyche-agent-runtime/coding-agent/task/index";
+import { Semaphore } from "@psyche-agent-runtime/coding-agent/task/parallel";
+import type { AgentProgress } from "@psyche-agent-runtime/coding-agent/task/task-details";
+import { applyNestedPatches } from "@psyche-agent-runtime/coding-agent/task/worktree";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { logger } from "@psyche-agent-runtime/utils";
 import { createSessionDefaults } from "../helpers/session-defaults";
 import { fakeSession, sessionResult, taskAgent, yieldEnd } from "../helpers/ucodingagen9";
 

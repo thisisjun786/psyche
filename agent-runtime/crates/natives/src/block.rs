@@ -25,8 +25,8 @@ pub struct BlockRange {
 	pub end_line:   u32,
 }
 
-impl From<lina_agent_runtime_ast::block::BlockRange> for BlockRange {
-	fn from(value: lina_agent_runtime_ast::block::BlockRange) -> Self {
+impl From<psyche_agent_runtime_ast::block::BlockRange> for BlockRange {
+	fn from(value: psyche_agent_runtime_ast::block::BlockRange) -> Self {
 		Self { start_line: value.start_line, end_line: value.end_line }
 	}
 }
@@ -38,7 +38,7 @@ impl From<lina_agent_runtime_ast::block::BlockRange> for BlockRange {
 /// or the resolved subtree contains a syntax error.
 #[napi]
 pub fn block_range_at(options: BlockRangeOptions) -> Result<Option<BlockRange>> {
-	lina_agent_runtime_ast::block::block_range_at(lina_agent_runtime_ast::block::BlockRangeOptions {
+	psyche_agent_runtime_ast::block::block_range_at(psyche_agent_runtime_ast::block::BlockRangeOptions {
 		code: options.code,
 		lang: options.lang,
 		path: options.path,
@@ -58,8 +58,8 @@ pub struct NodeSpan {
 	pub kind:       String,
 }
 
-impl From<lina_agent_runtime_ast::block::NodeSpan> for NodeSpan {
-	fn from(value: lina_agent_runtime_ast::block::NodeSpan) -> Self {
+impl From<psyche_agent_runtime_ast::block::NodeSpan> for NodeSpan {
+	fn from(value: psyche_agent_runtime_ast::block::NodeSpan) -> Self {
 		Self { start_line: value.start_line, end_line: value.end_line, kind: value.kind }
 	}
 }
@@ -73,7 +73,7 @@ impl From<lina_agent_runtime_ast::block::NodeSpan> for NodeSpan {
 /// out of range / blank, or the source fails to parse entirely.
 #[napi]
 pub fn node_chain_at(options: BlockRangeOptions) -> Result<Option<Vec<NodeSpan>>> {
-	lina_agent_runtime_ast::block::node_chain_at(lina_agent_runtime_ast::block::BlockRangeOptions {
+	psyche_agent_runtime_ast::block::node_chain_at(psyche_agent_runtime_ast::block::BlockRangeOptions {
 		code: options.code,
 		lang: options.lang,
 		path: options.path,
@@ -104,7 +104,7 @@ pub struct BlockParseOptions {
 #[napi]
 pub fn warm_block_parse(options: BlockParseOptions) -> task::Promise<()> {
 	task::blocking("block.warm_parse", (), move |_| {
-		lina_agent_runtime_ast::block::warm_parse(
+		psyche_agent_runtime_ast::block::warm_parse(
 			&options.code,
 			options.lang.as_deref(),
 			options.path.as_deref(),
@@ -145,15 +145,15 @@ pub struct EnclosingBoundaryOptions {
 /// a sorted, unique list of 1-indexed boundary lines otherwise.
 #[napi]
 pub fn enclosing_block_boundaries(options: EnclosingBoundaryOptions) -> Result<Option<Vec<u32>>> {
-	lina_agent_runtime_ast::block::enclosing_block_boundaries(
-		lina_agent_runtime_ast::block::EnclosingBoundaryOptions {
+	psyche_agent_runtime_ast::block::enclosing_block_boundaries(
+		psyche_agent_runtime_ast::block::EnclosingBoundaryOptions {
 			code:   options.code,
 			lang:   options.lang,
 			path:   options.path,
 			ranges: options
 				.ranges
 				.into_iter()
-				.map(|range| lina_agent_runtime_ast::block::LineRange {
+				.map(|range| psyche_agent_runtime_ast::block::LineRange {
 					start_line: range.start_line,
 					end_line:   range.end_line,
 				})

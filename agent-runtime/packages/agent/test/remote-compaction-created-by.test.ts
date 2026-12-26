@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { type CompactionPreparation, compact } from "@lina-agent-runtime/agent-core/compaction";
-import { getCompactionV2PreserveData } from "@lina-agent-runtime/agent-core/compaction/openai";
-import type { AssistantMessage, FetchImpl, Model, ToolResultMessage } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import * as piUtils from "@lina-agent-runtime/utils";
+import { type CompactionPreparation, compact } from "@psyche-agent-runtime/agent-core/compaction";
+import { getCompactionV2PreserveData } from "@psyche-agent-runtime/agent-core/compaction/openai";
+import type { AssistantMessage, FetchImpl, Model, ToolResultMessage } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import * as piUtils from "@psyche-agent-runtime/utils";
 import { createAssistantMessage } from "./helpers";
 import { makePreparation } from "./helpers/tagent2";
 

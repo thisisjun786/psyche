@@ -1,6 +1,6 @@
-import type { Context, Model, Tool } from "@lina-agent-runtime/ai";
-import { stopsOutputAtContextWindow } from "@lina-agent-runtime/catalog/compat/output-limits";
-import { stringifyJson } from "@lina-agent-runtime/utils";
+import type { Context, Model, Tool } from "@psyche-agent-runtime/ai";
+import { stopsOutputAtContextWindow } from "@psyche-agent-runtime/catalog/compat/output-limits";
+import { stringifyJson } from "@psyche-agent-runtime/utils";
 import { findRequestUsageAnchor } from "./compaction/transcript-tokens";
 import type { Tokenizer } from "./tokenizer";
 

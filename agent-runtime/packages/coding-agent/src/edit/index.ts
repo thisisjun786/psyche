@@ -9,8 +9,8 @@ import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@lina-agent-runtime/agent-core";
-import type { Model, ToolExample } from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/agent-core";
+import type { Model, ToolExample } from "@psyche-agent-runtime/ai";
 import {
 	EditSession,
 	editDescription,
@@ -24,8 +24,8 @@ import {
 	type EditUrlResolution,
 	type EditWriteRequest,
 	type EditWriteResponse,
-} from "@lina-agent-runtime/natives";
-import { isEnoent, isRecord, logger, prompt } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/natives";
+import { isEnoent, isRecord, logger, prompt } from "@psyche-agent-runtime/utils";
 import {
 	extractUriScheme,
 	InternalUrlRouter,

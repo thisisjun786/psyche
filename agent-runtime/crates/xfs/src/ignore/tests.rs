@@ -255,7 +255,7 @@ async fn walk_with(fs: &Fs, root: &str, sources: Sources) -> Vec<String> {
 				}
 				if is_dir {
 					let sub = s.open_child(dir, name).await.unwrap();
-					let sub_abs = lina_agent_runtime_vfs::child_path(
+					let sub_abs = psyche_agent_runtime_vfs::child_path(
 						abs,
 						OsStr::new(str::from_utf8(name).unwrap()),
 					);

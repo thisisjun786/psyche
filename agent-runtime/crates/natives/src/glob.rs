@@ -2,10 +2,10 @@
 //! directory-listing reuse.
 //!
 //! # Overview
-//! Resolves a search root, runs `lina_agent_runtime_xfs::glob`, and optionally
+//! Resolves a search root, runs `psyche_agent_runtime_xfs::glob`, and optionally
 //! streams each returned match through a callback.
 //!
-//! `lina_agent_runtime_xfs::glob` yields `.git` only when a pattern segment
+//! `psyche_agent_runtime_xfs::glob` yields `.git` only when a pattern segment
 //! names it, and skips `node_modules` unless the pattern or options request it.
 //!
 //! # Example
@@ -47,17 +47,17 @@ pub struct GlobMatch {
 	pub size:      Option<f64>,
 }
 
-impl From<lina_agent_runtime_xfs::FileType> for FileType {
-	fn from(file_type: lina_agent_runtime_xfs::FileType) -> Self {
+impl From<psyche_agent_runtime_xfs::FileType> for FileType {
+	fn from(file_type: psyche_agent_runtime_xfs::FileType) -> Self {
 		match file_type {
-			lina_agent_runtime_xfs::FileType::File => Self::File,
-			lina_agent_runtime_xfs::FileType::Dir => Self::Dir,
-			lina_agent_runtime_xfs::FileType::Symlink => Self::Symlink,
+			psyche_agent_runtime_xfs::FileType::File => Self::File,
+			psyche_agent_runtime_xfs::FileType::Dir => Self::Dir,
+			psyche_agent_runtime_xfs::FileType::Symlink => Self::Symlink,
 		}
 	}
 }
 
-impl From<FileType> for lina_agent_runtime_xfs::FileType {
+impl From<FileType> for psyche_agent_runtime_xfs::FileType {
 	fn from(file_type: FileType) -> Self {
 		match file_type {
 			FileType::File => Self::File,
@@ -113,8 +113,8 @@ pub struct GlobResult {
 	pub total_matches: u32,
 }
 
-impl From<lina_agent_runtime_xfs::glob::GlobMatch> for GlobMatch {
-	fn from(entry: lina_agent_runtime_xfs::glob::GlobMatch) -> Self {
+impl From<psyche_agent_runtime_xfs::glob::GlobMatch> for GlobMatch {
+	fn from(entry: psyche_agent_runtime_xfs::glob::GlobMatch) -> Self {
 		Self {
 			path:      entry.path,
 			file_type: entry.file_type.into(),
@@ -165,14 +165,14 @@ pub fn glob<'env>(
 	} = options;
 
 	let filesystem = ShellFilesystem::resolve(filesystem);
-	let opts = lina_agent_runtime_xfs::glob::GlobOptions {
+	let opts = psyche_agent_runtime_xfs::glob::GlobOptions {
 		pattern,
 		recursive: recursive.unwrap_or(true),
 		file_type: file_type.map(Into::into),
 		max_results: max_results.map(|value| value as usize),
 		sort_by_mtime: sort_by_mtime.unwrap_or(false),
 		include_node_modules,
-		walk: lina_agent_runtime_xfs::walk::Options {
+		walk: psyche_agent_runtime_xfs::walk::Options {
 			hidden: hidden.unwrap_or(false),
 			gitignore: gitignore.unwrap_or(true),
 			follow_links: follow_links.unwrap_or(false),
@@ -183,15 +183,15 @@ pub fn glob<'env>(
 
 	let ct = task::CancelToken::new(timeout_ms, signal);
 	task::filesystem_future(env, "glob", ct, filesystem, move |filesystem| async move {
-		let root = lina_agent_runtime_xfs::fs::resolve_dir(&filesystem, std::path::Path::new(&path))
+		let root = psyche_agent_runtime_xfs::fs::resolve_dir(&filesystem, std::path::Path::new(&path))
 			.await
 			.map_err(task::walk_failure)?;
-		let fs = lina_agent_runtime_xfs::Fs::new(&filesystem, &root);
-		let matches: Vec<GlobMatch> = lina_agent_runtime_xfs::glob::glob(&fs, &root, &opts)
+		let fs = psyche_agent_runtime_xfs::Fs::new(&filesystem, &root);
+		let matches: Vec<GlobMatch> = psyche_agent_runtime_xfs::glob::glob(&fs, &root, &opts)
 			.await
 			.map_err(|err| match err {
-				lina_agent_runtime_xfs::glob::GlobError::Walk(err) => task::walk_failure(err),
-				err @ lina_agent_runtime_xfs::glob::GlobError::Pattern(_) => {
+				psyche_agent_runtime_xfs::glob::GlobError::Walk(err) => task::walk_failure(err),
+				err @ psyche_agent_runtime_xfs::glob::GlobError::Pattern(_) => {
 					Error::from_reason(err.to_string())
 				},
 			})?

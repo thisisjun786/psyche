@@ -14,9 +14,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { roleDefaultModels } from "@lina-agent-runtime/catalog/compat/behavior";
-import { type GeneratedProvider, getBundledModels } from "@lina-agent-runtime/catalog/models";
-import { type Api, type Model, modelKind } from "@lina-agent-runtime/catalog/types";
+import { roleDefaultModels } from "@psyche-agent-runtime/catalog/compat/behavior";
+import { type GeneratedProvider, getBundledModels } from "@psyche-agent-runtime/catalog/models";
+import { type Api, type Model, modelKind } from "@psyche-agent-runtime/catalog/types";
 import {
 	expandTilde,
 	getAgentDbPath,
@@ -30,9 +30,9 @@ import {
 	MAIN_CONFIG_FILENAMES,
 	pathIsWithinLexical,
 	procmgr,
-} from "@lina-agent-runtime/utils";
-import { pollFile } from "@lina-agent-runtime/natives/file-poll";
-import { withFileLock } from "@lina-agent-runtime/utils/file-lock";
+} from "@psyche-agent-runtime/utils";
+import { pollFile } from "@psyche-agent-runtime/natives/file-poll";
+import { withFileLock } from "@psyche-agent-runtime/utils/file-lock";
 import { JSONC, YAML } from "bun";
 import { configOverlayPaths, readConfigOverlay } from "./config-overlays";
 import { invalidate as invalidateCapabilityFsCache } from "../capability/fs";
@@ -43,7 +43,7 @@ import { AgentStorage, type AgentStorageApi } from "../session/agent-storage";
 import { type CompactionMethod, DEFAULT_COMPACTION_METHOD_ORDER } from "../session/compaction-methods";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { isRegisteredSearchEngine } from "../web/search/provider";
-import { stringifyYamlConfig } from "@lina-agent-runtime/utils/yaml-config";
+import { stringifyYamlConfig } from "@psyche-agent-runtime/utils/yaml-config";
 import { reconcileYamlConfig } from "./yaml-reconcile";
 import {
 	type AnySetting,

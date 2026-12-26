@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { FetchImpl } from "@lina-agent-runtime/ai";
-import { getSearchProvider } from "@lina-agent-runtime/coding-agent/web/search/provider";
-import { searchKeenable } from "@lina-agent-runtime/coding-agent/web/search/providers/keenable";
+import type { FetchImpl } from "@psyche-agent-runtime/ai";
+import { getSearchProvider } from "@psyche-agent-runtime/coding-agent/web/search/provider";
+import { searchKeenable } from "@psyche-agent-runtime/coding-agent/web/search/providers/keenable";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { captureJson, searchFixture, type SearchRequest } from "../helpers/ucodingagen7";
 

@@ -1,11 +1,11 @@
-import type { FetchImpl } from "@lina-agent-runtime/ai";
+import type { FetchImpl } from "@psyche-agent-runtime/ai";
 import {
 	Reader,
 	type ReaderHeader,
 	type ReaderOptions,
 	type ReaderOutput,
 	type ReaderResponse,
-} from "@lina-agent-runtime/natives";
+} from "@psyche-agent-runtime/natives";
 import { ToolAbortError } from "../tools/tool-errors";
 import { HttpSession, type SessionResponse } from "./http-session";
 

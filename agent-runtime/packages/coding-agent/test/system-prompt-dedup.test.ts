@@ -8,7 +8,7 @@ import {
 	loadProjectContextFiles,
 	loadSystemPromptFiles,
 	type SystemPromptToolMetadata,
-} from "@lina-agent-runtime/coding-agent/system-prompt";
+} from "@psyche-agent-runtime/coding-agent/system-prompt";
 import { cleanupTempHome } from "./helpers/temp-home-cleanup";
 
 const READ_TOOL = new Map<string, SystemPromptToolMetadata>([

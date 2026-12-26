@@ -5,8 +5,8 @@
  * result, under the rules the embedded shell applies to an external's arguments.
  */
 import * as fs from "node:fs/promises";
-import { ShellFsOp } from "@lina-agent-runtime/natives";
-import { isCmdShell } from "@lina-agent-runtime/utils/procmgr";
+import { ShellFsOp } from "@psyche-agent-runtime/natives";
+import { isCmdShell } from "@psyche-agent-runtime/utils/procmgr";
 import type { InternalUrlFilesystem } from "../internal-urls/url-filesystem";
 import { lexShellCommand } from "./shell-tokenize";
 

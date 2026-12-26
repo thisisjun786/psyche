@@ -1,17 +1,17 @@
-# LINA agent runtime (`lina-agent-runtime`)
+# LINA agent runtime (`psyche-agent-runtime`)
 
 > Architecture: [Agent runtime (Icarus)](../docs/ARCHITECTURE.md#agent-runtime-icarus)
 
-`agent-runtime/` builds `lina-agent-runtime`, the headless agent runtime. `lina-core` starts one process per conversation turn or goal wake. `lina-node` starts one per worker run (#111). A node can also run an external coding tool with its own protocol. [Session lifetimes](../docs/core/engine.md#who-runs-a-session) describe the current launchers. The agent runtime isolates inputs and cancellation. The core and runtime exchange UTF-8 JSON lines over `stdin` and `stdout`. See the [protocol](../docs/core/engine.md) and #163 for worker bundles.
+`agent-runtime/` builds `psyche-agent-runtime`, the headless agent runtime. `lina-core` starts one process per conversation turn or goal wake. `lina-node` starts one per worker run (#111). A node can also run an external coding tool with its own protocol. [Session lifetimes](../docs/core/engine.md#who-runs-a-session) describe the current launchers. The agent runtime isolates inputs and cancellation. The core and runtime exchange UTF-8 JSON lines over `stdin` and `stdout`. See the [protocol](../docs/core/engine.md) and #163 for worker bundles.
 
-The `lina-agent-runtime` workspace uses the `@lina-agent-runtime` package scope. On first start, the engine moves its previous state directory to `state/lina-agent-runtime` under `LINA_AGENT_RUNTIME_HOME`. [Upgrade and rollback](../docs/core/engine.md#engine-state) cover existing installations.
+The `psyche-agent-runtime` workspace uses the `@psyche-agent-runtime` package scope. On first start, the engine moves its previous state directory to `state/lina-agent-runtime` under `LINA_AGENT_RUNTIME_HOME`. [Upgrade and rollback](../docs/core/engine.md#engine-state) cover existing installations.
 
 ## How `lina-core` runs it
 
-`lina-agent-runtime` exposes two commands in [`lina/bin.ts`](lina/bin.ts):
+`psyche-agent-runtime` exposes two commands in [`lina/bin.ts`](lina/bin.ts):
 
-- `lina-agent-runtime --version`: prints the engine version and exits.
-- `lina-agent-runtime lina`: starts the headless JSON-line protocol session. It requires `LINA_AGENT_RUNTIME_HOME` (set by `lina-core` to `$LINA_HOME/engine`) and receives models, tools, MCP servers, and session history from `lina-core` over `stdin`.
+- `psyche-agent-runtime --version`: prints the engine version and exits.
+- `psyche-agent-runtime lina`: starts the headless JSON-line protocol session. It requires `LINA_AGENT_RUNTIME_HOME` (set by `lina-core` to `$LINA_HOME/engine`) and receives models, tools, MCP servers, and session history from `lina-core` over `stdin`.
 
 The engine has no interactive CLI, no provider sign-in path, and stores no provider token. It sends no outbound network request before the first model call.
 
@@ -30,7 +30,7 @@ The engine has no interactive CLI, no provider sign-in path, and stores no provi
 | [`packages/natives/`](packages/natives/) | TypeScript N-API bindings for the Rust native add-on |
 | [`packages/omptype/`](packages/omptype/) | Runtime schema validation |
 | [`packages/utils/`](packages/utils/) | Shared logging, stream, and filesystem utilities |
-| [`crates/natives/`](crates/natives/) | Rust N-API add-on (`cdylib`) embedded into `lina-agent-runtime` |
+| [`crates/natives/`](crates/natives/) | Rust N-API add-on (`cdylib`) embedded into `psyche-agent-runtime` |
 | [`crates/shell/`](crates/shell/), [`crates/builtins/`](crates/builtins/) | Embedded Rust shell and built-in commands |
 | [`crates/`](crates/) | Supporting Rust libraries (`ast`, `diff`, `edit`, `iso`, `vcs`, `vfs`, `web`, `xfs`, and `vendor`) |
 
@@ -40,7 +40,7 @@ Requires Bun `>= 1.4.4`, `rustup` (toolchain pinned in [`rust-toolchain.toml`](r
 
 ```sh
 bun install
-bun lina/build.ts            # development build -> packages/coding-agent/dist/lina-agent-runtime
+bun lina/build.ts            # development build -> packages/coding-agent/dist/psyche-agent-runtime
 bun lina/build.ts --release  # release build
 ```
 

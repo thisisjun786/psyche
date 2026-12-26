@@ -6,9 +6,9 @@ import {
 	type Model,
 	type SimpleStreamOptions,
 	type Usage,
-} from "@lina-agent-runtime/ai";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { registerCustomApi } from "@lina-agent-runtime/ai/api-registry";
+} from "@psyche-agent-runtime/ai";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { registerCustomApi } from "@psyche-agent-runtime/ai/api-registry";
 import { isTinyLocalModelKey } from "./models";
 import { tinyModelClient } from "./title-client";
 import type { TinyChatMessage } from "./title-protocol";

@@ -4,9 +4,9 @@
  * Automatically detects OAuth requirements from MCP server responses
  * and extracts authentication endpoints.
  */
-import * as AIError from "@lina-agent-runtime/ai/error";
-import type { FetchImpl } from "@lina-agent-runtime/ai/types";
-import { wrapFetchForExtraCa } from "@lina-agent-runtime/utils";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import type { FetchImpl } from "@psyche-agent-runtime/ai/types";
+import { wrapFetchForExtraCa } from "@psyche-agent-runtime/utils";
 import { withTimeoutSignal } from "../utils/fetch-timeout";
 import { MCPTransportError, sanitizeDiagnosticText, serverAnswer, serverWording } from "./errors";
 

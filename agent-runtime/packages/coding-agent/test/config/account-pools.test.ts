@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { validateAgentAccountPools } from "@lina-agent-runtime/coding-agent/config/account-pools";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgTaskAgentAccountPools } from "@lina-agent-runtime/coding-agent/task/settings";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { validateAgentAccountPools } from "@psyche-agent-runtime/coding-agent/config/account-pools";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgTaskAgentAccountPools } from "@psyche-agent-runtime/coding-agent/task/settings";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 describe("task.agentAccountPools", () => {
 	it("keeps an empty provider list as a deny-all pool and lets null clear an agent", () => {

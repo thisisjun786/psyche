@@ -6,9 +6,9 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { getConfigRootDir, setAgentDir } from "@lina-agent-runtime/utils";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { getConfigRootDir, setAgentDir } from "@psyche-agent-runtime/utils";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 /** Kit whose sessions discover rules from disk (`rules` left unset). */

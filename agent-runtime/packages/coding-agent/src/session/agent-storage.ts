@@ -6,7 +6,7 @@ import {
 	SqliteAuthCredentialStore,
 	type ServiceTier,
 	type StoredAuthCredential,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import {
 	AsyncDrain,
 	checkpointWal,
@@ -23,7 +23,7 @@ import {
 	registerSqliteQuarantineRelease,
 	type SqliteFileIdentity,
 	sqliteFileIdentity,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import type { RawSettings as Settings } from "../config/settings";
 
 type SettingsRow = { key: string; value: string };

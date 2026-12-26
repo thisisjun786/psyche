@@ -18,7 +18,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { isCollapsedVariantSpec } from "../src/compat/collapse";
-import { isRecord } from "@lina-agent-runtime/utils";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import { type ResolvedModelPolicy, resolveModelPolicy } from "../src/compat/resolve";
 import { getBundledModels, getBundledProviders } from "../src/models";
 import type { Api, Model, ModelSpec } from "../src/types";

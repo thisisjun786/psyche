@@ -5,12 +5,12 @@
  * by providing authorization URL, token URL, and client credentials.
  */
 
-import type { OAuthCallbackFlowOptions } from "@lina-agent-runtime/ai/oauth/callback-server";
-import { OAuthCallbackFlow } from "@lina-agent-runtime/ai/oauth/callback-server";
-import type { OAuthController, OAuthCredentials } from "@lina-agent-runtime/ai/oauth/types";
-import type { FetchImpl } from "@lina-agent-runtime/ai/types";
-import { getActiveProfile } from "@lina-agent-runtime/utils/dirs";
-import { sanitizeText, wrapFetchForExtraCa } from "@lina-agent-runtime/utils";
+import type { OAuthCallbackFlowOptions } from "@psyche-agent-runtime/ai/oauth/callback-server";
+import { OAuthCallbackFlow } from "@psyche-agent-runtime/ai/oauth/callback-server";
+import type { OAuthController, OAuthCredentials } from "@psyche-agent-runtime/ai/oauth/types";
+import type { FetchImpl } from "@psyche-agent-runtime/ai/types";
+import { getActiveProfile } from "@psyche-agent-runtime/utils/dirs";
+import { sanitizeText, wrapFetchForExtraCa } from "@psyche-agent-runtime/utils";
 import type { OAuthCredential } from "../session/auth-storage";
 import { marginStart, MASK_MARGIN_BYTES, type MaskParts, truncateHeadBytes } from "../tools/streaming-output";
 import { sanitizeDiagnosticText } from "./errors";

@@ -7,14 +7,14 @@
  * spawned subagent.
  */
 import { expect, it, vi } from "bun:test";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentLifecycleManager } from "@lina-agent-runtime/coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import { cfgContextPromotionEnabled } from "@lina-agent-runtime/coding-agent/session/context-settings";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { runSubprocess } from "@lina-agent-runtime/coding-agent/task/executor";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentLifecycleManager } from "@psyche-agent-runtime/coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import { cfgContextPromotionEnabled } from "@psyche-agent-runtime/coding-agent/session/context-settings";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { runSubprocess } from "@psyche-agent-runtime/coding-agent/task/executor";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { COLLECT_DEADLINE_MS, collected } from "../helpers/gc";
 import { localSession } from "../helpers/local-session";

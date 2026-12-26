@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { complete } from "@lina-agent-runtime/ai";
-import type { Api, Context, Model, ToolResultMessage } from "@lina-agent-runtime/ai";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { type } from "@psyche-agent-runtime/schema";
+import { complete } from "@psyche-agent-runtime/ai";
+import type { Api, Context, Model, ToolResultMessage } from "@psyche-agent-runtime/ai";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { e2eApiKey, resolveApiKey } from "./oauth";
 
 const [anthropic, copilot, codex] = await Promise.all([

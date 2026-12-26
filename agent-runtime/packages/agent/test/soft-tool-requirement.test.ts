@@ -1,15 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { Agent } from "@lina-agent-runtime/agent-core";
-import { agentLoop } from "@lina-agent-runtime/agent-core/agent-loop";
+import { type } from "@psyche-agent-runtime/schema";
+import { Agent } from "@psyche-agent-runtime/agent-core";
+import { agentLoop } from "@psyche-agent-runtime/agent-core/agent-loop";
 import type {
 	AgentLoopConfig,
 	AgentMessage,
 	AgentTool,
 	SoftToolRequirement,
-} from "@lina-agent-runtime/agent-core/types";
-import type { Message, Model, ToolChoice } from "@lina-agent-runtime/ai";
-import { createMockModel, type MockModelOptions, type MockResponse } from "@lina-agent-runtime/ai/providers/mock";
+} from "@psyche-agent-runtime/agent-core/types";
+import type { Message, Model, ToolChoice } from "@psyche-agent-runtime/ai";
+import { createMockModel, type MockModelOptions, type MockResponse } from "@psyche-agent-runtime/ai/providers/mock";
 import { createHarmonyMitigationModel, createUserMessage } from "./helpers";
 
 const convertToLlm = (messages: AgentMessage[]): Message[] =>

@@ -3,14 +3,14 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@lina-agent-runtime/coding-agent/tools/streaming-output";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import type { ReadToolDetails, ReadTruncationStats } from "@lina-agent-runtime/coding-agent/tools/details/read";
-import { formatTruncationMetaNotice } from "@lina-agent-runtime/coding-agent/tools/output-meta-format";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { writeArchive } from "@lina-agent-runtime/utils/ar";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@psyche-agent-runtime/coding-agent/tools/streaming-output";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import type { ReadToolDetails, ReadTruncationStats } from "@psyche-agent-runtime/coding-agent/tools/details/read";
+import { formatTruncationMetaNotice } from "@psyche-agent-runtime/coding-agent/tools/output-meta-format";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { writeArchive } from "@psyche-agent-runtime/utils/ar";
 
 function textOutput(result: AgentToolResult<ReadToolDetails>): string {
 	return result.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n");

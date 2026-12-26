@@ -2,15 +2,15 @@ import { type GlobToolDetails, globSearchPath } from "./details/glob";
 import { earlierCalls, OBSERVED_BY } from "./earlier-calls";
 import { assertSearchedJudged, assertTargetsJudged, assertTreesJudged, judgedCall } from "./judged-targets";
 import * as fs from "node:fs";
-import { type } from "@lina-agent-runtime/schema";
+import { type } from "@psyche-agent-runtime/schema";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
-} from "@lina-agent-runtime/agent-core";
-import * as natives from "@lina-agent-runtime/natives";
-import { formatGroupedPaths, hasFsCode, isEnoent, prompt, untilAborted } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/agent-core";
+import * as natives from "@psyche-agent-runtime/natives";
+import { formatGroupedPaths, hasFsCode, isEnoent, prompt, untilAborted } from "@psyche-agent-runtime/utils";
 import { InternalUrlRouter, sessionResolveContext } from "../internal-urls";
 import { InternalUrlFilesystem, type UrlFileStat } from "../internal-urls/url-filesystem";
 import globDescription from "../prompts/tools/glob.md" with { type: "text" };

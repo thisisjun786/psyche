@@ -7,13 +7,13 @@
  * Envelopes that are not a recognised throttle fall through untouched.
  */
 import { describe, expect, it } from "bun:test";
-import { createInBandProviderError, createInBandProviderErrorFromText } from "@lina-agent-runtime/ai/error/body-error";
-import { isAuthRetryableError } from "@lina-agent-runtime/ai/error/auth-classify";
-import { ProviderHttpError } from "@lina-agent-runtime/ai/error/classes";
-import { classify, Flag, is, retriable } from "@lina-agent-runtime/ai/error/flags";
-import { isUsageLimitOutcome } from "@lina-agent-runtime/ai/error/rate-limit";
-import { streamOpenAICompletions } from "@lina-agent-runtime/ai/providers/openai-completions";
-import { processResponsesStream } from "@lina-agent-runtime/ai/providers/openai-shared";
+import { createInBandProviderError, createInBandProviderErrorFromText } from "@psyche-agent-runtime/ai/error/body-error";
+import { isAuthRetryableError } from "@psyche-agent-runtime/ai/error/auth-classify";
+import { ProviderHttpError } from "@psyche-agent-runtime/ai/error/classes";
+import { classify, Flag, is, retriable } from "@psyche-agent-runtime/ai/error/flags";
+import { isUsageLimitOutcome } from "@psyche-agent-runtime/ai/error/rate-limit";
+import { streamOpenAICompletions } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { processResponsesStream } from "@psyche-agent-runtime/ai/providers/openai-shared";
 import { minimaxTokenPlanOpenAIModel } from "./helpers";
 import { assistantMessage, testModel } from "./helpers/uai2";
 

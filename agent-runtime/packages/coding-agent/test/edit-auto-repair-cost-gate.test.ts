@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { Api, AssistantMessage, Model } from "@lina-agent-runtime/ai";
-import * as ai from "@lina-agent-runtime/ai";
-import { attemptEditAutoRepair } from "@lina-agent-runtime/coding-agent/edit/auto-repair";
-import type { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { CostCapError, CostGate } from "@lina-agent-runtime/coding-agent/session/cost-gate";
-import type { ModelUsageEntry } from "@lina-agent-runtime/coding-agent/session/session-entries";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { TempDir } from "@lina-agent-runtime/utils";
+import type { Api, AssistantMessage, Model } from "@psyche-agent-runtime/ai";
+import * as ai from "@psyche-agent-runtime/ai";
+import { attemptEditAutoRepair } from "@psyche-agent-runtime/coding-agent/edit/auto-repair";
+import type { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { CostCapError, CostGate } from "@psyche-agent-runtime/coding-agent/session/cost-gate";
+import type { ModelUsageEntry } from "@psyche-agent-runtime/coding-agent/session/session-entries";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 const PREV = ["export function beta(b: number): number {", "\tconst doubled = b * 2;", "\treturn doubled;", "}"].join(

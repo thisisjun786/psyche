@@ -18,28 +18,28 @@ import {
 import packageJson from "../package.json" with { type: "json" };
 import { useTempDirs } from "./helpers/tnatives1";
 
-const winNodeModulesNativeDir = "C:\\Users\\Admin\\node_modules\\@lina-agent-runtime\\natives\\native";
+const winNodeModulesNativeDir = "C:\\Users\\Test\\node_modules\\@psyche-agent-runtime\\natives\\native";
 const tempDir = useTempDirs();
 
 describe("windows native addon staging", () => {
 	it.each([
 		["a Windows node_modules install", "win32", false, winNodeModulesNativeDir, true],
 		// Rebuilds would be shadowed by a stale cache copy.
-		["Windows workspace dev", "win32", false, "C:\\Users\\Admin\\dev\\oh-my-pi\\packages\\natives\\native", false],
+		["Windows workspace dev", "win32", false, "C:\\Users\\Test\\dev\\oh-my-pi\\packages\\natives\\native", false],
 		// The embedded-addon extractor already populates versionedDir.
 		["a Windows compiled binary", "win32", true, winNodeModulesNativeDir, false],
 		// bun's atomic rename works elsewhere.
-		["linux", "linux", false, "/home/u/proj/node_modules/@lina-agent-runtime/natives/native", false],
-		["darwin", "darwin", false, "/home/u/proj/node_modules/@lina-agent-runtime/natives/native", false],
+		["linux", "linux", false, "/home/u/proj/node_modules/@psyche-agent-runtime/natives/native", false],
+		["darwin", "darwin", false, "/home/u/proj/node_modules/@psyche-agent-runtime/natives/native", false],
 	] as const)("staging for %s: %p", (_label, platform, isCompiledBinary, nativeDir, stage) => {
 		expect(shouldStageNodeModulesAddon({ platform, isCompiledBinary, nativeDir })).toBe(stage);
 	});
 
 	it("probes staged candidates first, then the leaf package, then core nativeDir, never user data", () => {
-		const versionedDir = "C:\\Users\\Admin\\.omp\\natives\\15.0.1";
-		const userDataDir = "C:\\Users\\Admin\\AppData\\Local\\omp";
-		const leafPackageDir = "C:\\Users\\Admin\\node_modules\\@lina-agent-runtime\\natives-win32-x64";
-		const execDir = "C:\\Users\\Admin\\node_modules\\.bin";
+		const versionedDir = "C:\\Users\\Test\\.omp\\natives\\15.0.1";
+		const userDataDir = "C:\\Users\\Test\\AppData\\Local\\omp";
+		const leafPackageDir = "C:\\Users\\Test\\node_modules\\@psyche-agent-runtime\\natives-win32-x64";
+		const execDir = "C:\\Users\\Test\\node_modules\\.bin";
 		const resolve = (leaf?: string) =>
 			resolveLoaderCandidates({
 				addonFilename: "pi_natives.win32-x64.node",
@@ -61,12 +61,12 @@ describe("windows native addon staging", () => {
 	});
 
 	it("classifies only Windows node_modules paths case-insensitively", () => {
-		const leafPackageDir = "/tmp/node_modules/@lina-agent-runtime/natives-darwin-arm64";
-		const uppercaseNativeDir = "/tmp/NODE_MODULES/@lina-agent-runtime/natives/native";
+		const leafPackageDir = "/tmp/node_modules/@psyche-agent-runtime/natives-darwin-arm64";
+		const uppercaseNativeDir = "/tmp/NODE_MODULES/@psyche-agent-runtime/natives/native";
 		const context = (platform: string, nativeDir: string) =>
 			initLoaderContext({ platform, isCompiledBinary: false, nativeDir, leafPackageDir });
 		const workspace = context("linux", "/tmp/oh-my-pi/packages/natives/native");
-		const installed = context("linux", "/tmp/node_modules/@lina-agent-runtime/natives/native");
+		const installed = context("linux", "/tmp/node_modules/@psyche-agent-runtime/natives/native");
 		const uppercaseWorkspace = context("linux", uppercaseNativeDir);
 		const uppercaseWindowsInstall = context("win32", uppercaseNativeDir);
 		const leafCandidate = path.join(leafPackageDir, installed.addonFilename);

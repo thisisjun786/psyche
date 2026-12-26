@@ -13,7 +13,7 @@ import {
 	setInteractiveHost,
 	stripGitRepoLocationEnv,
 	withOmpOtelEnv,
-} from "@lina-agent-runtime/utils/env";
+} from "@psyche-agent-runtime/utils/env";
 
 const tempDirs: string[] = [];
 const envModulePath = path.join(import.meta.dir, "..", "src", "env.ts");

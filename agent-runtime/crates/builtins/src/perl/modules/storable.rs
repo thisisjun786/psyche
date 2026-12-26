@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, io::{self, Read as _, Write as _}, rc::Rc};
 
-use lina_agent_runtime_vfs::OpenOptions;
+use psyche_agent_runtime_vfs::OpenOptions;
 
 use crate::perl::{
 	interp::{Cx, Interp, PResult, Ret},

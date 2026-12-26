@@ -10,32 +10,32 @@ import {
 	nonRetryableMCPTransportError,
 	normalizeMCPTransportError,
 	reportsLostSession,
-} from "@lina-agent-runtime/coding-agent/mcp/errors";
+} from "@psyche-agent-runtime/coding-agent/mcp/errors";
 import {
 	decodeHostError,
 	encodeHostError,
 	type McpRemoteSpec,
 	mcpIdentity,
 	mcpPublicIdentity,
-} from "@lina-agent-runtime/coding-agent/mcp/host/contract";
-import { encodeMcpHeaderValue, HttpUpstream } from "@lina-agent-runtime/coding-agent/mcp/host/http-upstream";
-import { LocalMcpHost } from "@lina-agent-runtime/coding-agent/mcp/host/local";
-import type { McpPeer } from "@lina-agent-runtime/coding-agent/mcp/host/peer";
-import { mcpUpstreams } from "@lina-agent-runtime/coding-agent/mcp/host/peers";
-import { McpStore } from "@lina-agent-runtime/coding-agent/mcp/host/store";
-import { HostLink } from "@lina-agent-runtime/coding-agent/mcp/link";
+} from "@psyche-agent-runtime/coding-agent/mcp/host/contract";
+import { encodeMcpHeaderValue, HttpUpstream } from "@psyche-agent-runtime/coding-agent/mcp/host/http-upstream";
+import { LocalMcpHost } from "@psyche-agent-runtime/coding-agent/mcp/host/local";
+import type { McpPeer } from "@psyche-agent-runtime/coding-agent/mcp/host/peer";
+import { mcpUpstreams } from "@psyche-agent-runtime/coding-agent/mcp/host/peers";
+import { McpStore } from "@psyche-agent-runtime/coding-agent/mcp/host/store";
+import { HostLink } from "@psyche-agent-runtime/coding-agent/mcp/link";
 import {
 	analyzeAuthError,
 	extractOAuthChallengeScopes,
 	extractOAuthEndpoints,
-} from "@lina-agent-runtime/coding-agent/mcp/oauth-discovery";
+} from "@psyche-agent-runtime/coding-agent/mcp/oauth-discovery";
 import {
 	MCP_LEGACY_PROTOCOL_VERSION,
 	MCP_PROTOCOL_VERSION,
 	MCPMeta,
 	requestMeta,
-} from "@lina-agent-runtime/coding-agent/mcp/protocol";
-import { logger, postmortem, removeWithRetries, withTimeout } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/mcp/protocol";
+import { logger, postmortem, removeWithRetries, withTimeout } from "@psyche-agent-runtime/utils";
 import { rejectionOf, trackUnhandled } from "../helpers/rejection";
 import { httpSpec, realDeps } from "./upstream-support";
 

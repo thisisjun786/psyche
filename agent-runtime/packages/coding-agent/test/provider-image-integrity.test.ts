@@ -7,9 +7,9 @@ import type {
 	TextContent,
 	ToolResultMessage,
 	UserMessage,
-} from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { dropUnreadableContextImages } from "@lina-agent-runtime/coding-agent/session/provider-image-budget";
+} from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { dropUnreadableContextImages } from "@psyche-agent-runtime/coding-agent/session/provider-image-budget";
 
 // This PNG decodes despite unusual IEND framing; the corrupt variant retains the signature and trailer.
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC";

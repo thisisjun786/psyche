@@ -11,7 +11,7 @@
 import type * as nodeFs from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEexist, isEnoent, isFsError } from "@lina-agent-runtime/utils/fs-error";
+import { isEexist, isEnoent, isFsError } from "@psyche-agent-runtime/utils/fs-error";
 
 const DIR_LOCKED = 0o500;
 const FILE_LOCKED = 0o400;

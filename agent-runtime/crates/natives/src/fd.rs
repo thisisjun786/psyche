@@ -1,7 +1,7 @@
 //! Fuzzy file path discovery for autocomplete and @-mention resolution.
 //!
 //! Searches for files and directories whose paths match a query string via
-//! subsequence scoring. Uses `lina-agent-runtime-xfs` for directory traversal
+//! subsequence scoring. Uses `psyche-agent-runtime-xfs` for directory traversal
 //! and caching.
 
 use std::{cmp::Ordering, collections::BinaryHeap, path::Path};
@@ -322,7 +322,7 @@ struct FuzzyFindConfig {
 }
 
 fn score_entries(
-	entries: &lina_agent_runtime_xfs::walk::Collection,
+	entries: &psyche_agent_runtime_xfs::walk::Collection,
 	query: &FuzzyQuery,
 	max_results: usize,
 	ct: &task::CancelToken,
@@ -331,7 +331,7 @@ fn score_entries(
 	let mut scratch = ScoreScratch::default();
 	for entry in entries.iter() {
 		ct.heartbeat()?;
-		let is_directory = entry.file_type == lina_agent_runtime_xfs::FileType::Dir;
+		let is_directory = entry.file_type == psyche_agent_runtime_xfs::FileType::Dir;
 		let path = entry.path_lossy();
 		let score = score_fuzzy_path(&path, is_directory, query, &mut scratch);
 		if score > 0 {
@@ -342,11 +342,11 @@ fn score_entries(
 }
 
 async fn fuzzy_find_async(
-	fs: &lina_agent_runtime_vfs::Fs,
+	fs: &psyche_agent_runtime_vfs::Fs,
 	config: FuzzyFindConfig,
 	ct: task::CancelToken,
 ) -> Result<FuzzyFindResult> {
-	let root = lina_agent_runtime_xfs::fs::resolve_dir(fs, std::path::Path::new(&config.path))
+	let root = psyche_agent_runtime_xfs::fs::resolve_dir(fs, std::path::Path::new(&config.path))
 		.await
 		.map_err(task::walk_failure)?;
 	let max_results = config.max_results.unwrap_or(100) as usize;
@@ -359,7 +359,7 @@ async fn fuzzy_find_async(
 		return Ok(FuzzyFindResult { matches: Vec::new(), total_matches: 0 });
 	}
 
-	let opts = lina_agent_runtime_xfs::walk::Options {
+	let opts = psyche_agent_runtime_xfs::walk::Options {
 		hidden: config.hidden.unwrap_or(false),
 		gitignore: config.gitignore.unwrap_or(true),
 		skip_git: true,
@@ -368,16 +368,16 @@ async fn fuzzy_find_async(
 		cache: config.cache.unwrap_or(false),
 		..Default::default()
 	};
-	let entries = lina_agent_runtime_xfs::walk::collect(
-		&lina_agent_runtime_xfs::Fs::new(fs, &root),
+	let entries = psyche_agent_runtime_xfs::walk::collect(
+		&psyche_agent_runtime_xfs::Fs::new(fs, &root),
 		&root,
 		&opts,
 		false,
 		|_, entry| match entry.file_type {
-			lina_agent_runtime_xfs::FileType::File | lina_agent_runtime_xfs::FileType::Dir => {
-				lina_agent_runtime_xfs::walk::Action::Continue
+			psyche_agent_runtime_xfs::FileType::File | psyche_agent_runtime_xfs::FileType::Dir => {
+				psyche_agent_runtime_xfs::walk::Action::Continue
 			},
-			lina_agent_runtime_xfs::FileType::Symlink => lina_agent_runtime_xfs::walk::Action::Skip,
+			psyche_agent_runtime_xfs::FileType::Symlink => psyche_agent_runtime_xfs::walk::Action::Skip,
 		},
 	)
 	.await
@@ -404,7 +404,7 @@ pub fn fuzzy_find<'env>(
 		env,
 		"fuzzy_find",
 		ct,
-		lina_agent_runtime_vfs::Fs::native(),
+		psyche_agent_runtime_vfs::Fs::native(),
 		move |fs| async move { fuzzy_find_async(&fs, config, cancel).await },
 	)
 }
@@ -427,7 +427,7 @@ mod tests {
 
 	#[cfg(unix)]
 	async fn find(config: FuzzyFindConfig, ct: task::CancelToken) -> napi::Result<FuzzyFindResult> {
-		fuzzy_find_async(&lina_agent_runtime_vfs::Fs::native(), config, ct).await
+		fuzzy_find_async(&psyche_agent_runtime_vfs::Fs::native(), config, ct).await
 	}
 
 	#[cfg(unix)]

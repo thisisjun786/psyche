@@ -8,8 +8,8 @@ import {
 	runKernel,
 	type ScanMode,
 	stoppedState,
-} from "@lina-agent-runtime/utils/regex/jit";
-import { LinearRegExp } from "@lina-agent-runtime/utils/regex";
+} from "@psyche-agent-runtime/utils/regex/jit";
+import { LinearRegExp } from "@psyche-agent-runtime/utils/regex";
 
 test("paired-state skips recover the state before an exceptional ASCII unit", () => {
 	const ranges = [

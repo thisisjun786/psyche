@@ -1,4 +1,4 @@
-import { type } from "@lina-agent-runtime/schema";
+import { type } from "@psyche-agent-runtime/schema";
 import type { Api, FetchImpl, ModelSpec, Provider } from "../types";
 import { discoveryFetch } from "../utils";
 

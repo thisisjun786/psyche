@@ -10,8 +10,8 @@ import type {
 	ToolResultMessage,
 	Usage,
 	UserMessage,
-} from "@lina-agent-runtime/ai";
-import { isRecord, parseJsonlLenient, sanitizeText } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import { isRecord, parseJsonlLenient, sanitizeText } from "@psyche-agent-runtime/utils";
 import { resolveClaudePaths } from "../config/claude-paths";
 import { collectForeignJsonRecords, type ForeignJsonRecord, readForeignJsonRecords } from "./foreign-session-jsonl";
 import { emptyForeignUsage, type ForeignSessionInfo, type ForeignSessionStore } from "./foreign-session-store";

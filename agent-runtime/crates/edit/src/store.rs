@@ -674,10 +674,10 @@ fn carried_seen_lines(parent: &str, child: &str, seen: Option<&BTreeSet<u32>>) -
 	let seen = seen.filter(|seen| !seen.is_empty());
 	let old_lines: Vec<&str> = parent.split('\n').collect();
 	let new_lines: Vec<&str> = child.split('\n').collect();
-	let (old_ids, new_ids) = lina_agent_runtime_diff::intern(&old_lines, &new_lines);
+	let (old_ids, new_ids) = psyche_agent_runtime_diff::intern(&old_lines, &new_lines);
 	let mut unshifted = Vec::new();
 	if let Some(runs) =
-		lina_agent_runtime_diff::myers_diff_within(&old_ids, &new_ids, CARRY_MAX_EDITS)
+		psyche_agent_runtime_diff::myers_diff_within(&old_ids, &new_ids, CARRY_MAX_EDITS)
 	{
 		let (mut old_line, mut new_line) = (1_u32, 1_u32);
 		for run in runs {

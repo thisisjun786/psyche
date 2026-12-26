@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import type { FileChangePrivacy } from "@lina-agent-runtime/natives";
+import type { FileChangePrivacy } from "@psyche-agent-runtime/natives";
 import {
 	getAuthBrokerSnapshotCachePath,
 	getBlobsDir,
@@ -12,7 +12,7 @@ import {
 	getManagedFileChangeRoots,
 	getNativesDir,
 	getSessionsDir,
-} from "@lina-agent-runtime/utils/dirs";
+} from "@psyche-agent-runtime/utils/dirs";
 import { resolveClaudePaths } from "../config/claude-paths";
 import type { ResolveContext } from "../internal-urls/types";
 

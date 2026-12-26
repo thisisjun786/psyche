@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as configValue from "@lina-agent-runtime/coding-agent/config/resolve-config-value";
-import * as mcpClient from "@lina-agent-runtime/coding-agent/mcp/client";
-import { disposeLocalMcpHost } from "@lina-agent-runtime/coding-agent/mcp/host/local";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import type { MCPServerCapabilities, MCPStdioServerConfig } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { removeWithRetries, withTimeout } from "@lina-agent-runtime/utils";
+import * as configValue from "@psyche-agent-runtime/coding-agent/config/resolve-config-value";
+import * as mcpClient from "@psyche-agent-runtime/coding-agent/mcp/client";
+import { disposeLocalMcpHost } from "@psyche-agent-runtime/coding-agent/mcp/host/local";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import type { MCPServerCapabilities, MCPStdioServerConfig } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { removeWithRetries, withTimeout } from "@psyche-agent-runtime/utils";
 import { TOOL_NAME as DELAYED_TOOL_NAME } from "./fixtures/delayed-tool-mcp";
 import { FakeHost } from "./mcp-host/link-fake-host";
 

@@ -6,7 +6,7 @@ import {
 	tinyMlxSupported,
 	tinyModelDeviceLoadOrder,
 	tinyModelDeviceSettingToEnv,
-} from "@lina-agent-runtime/coding-agent/tiny/device";
+} from "@psyche-agent-runtime/coding-agent/tiny/device";
 
 const loadOrder = (device: string | undefined) => tinyModelDeviceLoadOrder(resolveTinyModelDevicePreference(device));
 

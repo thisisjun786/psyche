@@ -4,15 +4,15 @@
  * exporter is registered.
  */
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { agentLoop, agentLoopDetailed } from "@lina-agent-runtime/agent-core/agent-loop";
+import { type } from "@psyche-agent-runtime/schema";
+import { agentLoop, agentLoopDetailed } from "@psyche-agent-runtime/agent-core/agent-loop";
 import {
 	type AgentRunSummary,
 	aggregateAgentRunCoverage,
 	aggregateAgentRunSummaries,
 	emptyAgentRunCoverage,
 	emptyAgentRunSummary,
-} from "@lina-agent-runtime/agent-core/run-collector";
+} from "@psyche-agent-runtime/agent-core/run-collector";
 import {
 	type AttributeValue,
 	EXECUTE_TOOL_STATUS_ATTR,
@@ -22,10 +22,10 @@ import {
 	type SpanOptions,
 	type SpanStatus,
 	type Tracer,
-} from "@lina-agent-runtime/agent-core/telemetry";
-import type { AgentEvent, AgentLoopConfig, AgentMessage, AgentTool } from "@lina-agent-runtime/agent-core/types";
-import type { Message } from "@lina-agent-runtime/ai";
-import { createMockModel, type MockResponse } from "@lina-agent-runtime/ai/providers/mock";
+} from "@psyche-agent-runtime/agent-core/telemetry";
+import type { AgentEvent, AgentLoopConfig, AgentMessage, AgentTool } from "@psyche-agent-runtime/agent-core/types";
+import type { Message } from "@psyche-agent-runtime/ai";
+import { createMockModel, type MockResponse } from "@psyche-agent-runtime/ai/providers/mock";
 import { createUserMessage, earlierSettledOf, withToolCall } from "./helpers";
 
 interface RecordedSpan {

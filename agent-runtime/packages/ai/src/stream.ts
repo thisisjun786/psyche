@@ -1,13 +1,13 @@
-import type { Effort } from "@lina-agent-runtime/catalog/effort";
+import type { Effort } from "@psyche-agent-runtime/catalog/effort";
 import {
 	defaultSupportedEffort,
 	mapEffortToAnthropicAdaptiveEffort,
 	requireSupportedEffort,
 	resolveWireModelId,
 	withoutUnverifiedThinking,
-} from "@lina-agent-runtime/catalog/model-thinking";
-import { resolveSamplingParameters } from "@lina-agent-runtime/catalog/compat/resolve";
-import { $env, logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/model-thinking";
+import { resolveSamplingParameters } from "@psyche-agent-runtime/catalog/compat/resolve";
+import { $env, logger } from "@psyche-agent-runtime/utils";
 import { getCustomApi } from "./api-registry";
 import {
 	type ApiKeyResolution,

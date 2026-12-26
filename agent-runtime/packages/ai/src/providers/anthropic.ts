@@ -3,16 +3,16 @@ import {
 	isAnthropicSigningProxyUrl,
 	isOfficialAnthropicApiUrl,
 	resolveAnthropicApiVersion,
-} from "@lina-agent-runtime/catalog/compat/anthropic";
-import { isKimiCodeEndpoint } from "@lina-agent-runtime/catalog/compat/kimi-code";
-import { hostMatchesUrl, isVertexRawPredictUrl, modelMatchesHost } from "@lina-agent-runtime/catalog/hosts";
-import type { Effort } from "@lina-agent-runtime/catalog/effort";
-import { mapEffortToAnthropicAdaptiveEffort } from "@lina-agent-runtime/catalog/model-thinking";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import type { ModelSpec } from "@lina-agent-runtime/catalog/types";
-import { calculateCost, getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { parseGitHubCopilotApiKey, resolveCopilotTokenBilling } from "@lina-agent-runtime/catalog/wire/github-copilot";
-import { resolveCatalogPolicy } from "@lina-agent-runtime/catalog/compat/catalog-policy";
+} from "@psyche-agent-runtime/catalog/compat/anthropic";
+import { isKimiCodeEndpoint } from "@psyche-agent-runtime/catalog/compat/kimi-code";
+import { hostMatchesUrl, isVertexRawPredictUrl, modelMatchesHost } from "@psyche-agent-runtime/catalog/hosts";
+import type { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { mapEffortToAnthropicAdaptiveEffort } from "@psyche-agent-runtime/catalog/model-thinking";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import type { ModelSpec } from "@psyche-agent-runtime/catalog/types";
+import { calculateCost, getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { parseGitHubCopilotApiKey, resolveCopilotTokenBilling } from "@psyche-agent-runtime/catalog/wire/github-copilot";
+import { resolveCatalogPolicy } from "@psyche-agent-runtime/catalog/compat/catalog-policy";
 import {
 	$env,
 	$flag,
@@ -20,7 +20,7 @@ import {
 	parseJsonWithRepair,
 	parseStreamingJsonThrottled,
 	readSseEvents,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import { NO_AUTH_SENTINEL } from "../auth-retry";
 import { renderDemotedThinking } from "../dialect/demotion";
 import * as AIError from "../error";

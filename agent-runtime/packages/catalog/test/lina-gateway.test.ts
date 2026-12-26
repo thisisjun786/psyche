@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { THINKING_EFFORTS } from "@lina-agent-runtime/catalog/effort";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { THINKING_EFFORTS } from "@psyche-agent-runtime/catalog/effort";
 import { fixtureModel } from "./helpers/ucatalog1";
 
 // The LINA engine registers each model the core opens under `lina-<index>`, typed `lina`.

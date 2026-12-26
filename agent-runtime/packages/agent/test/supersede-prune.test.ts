@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type AgentMessage, Tokenizer } from "@lina-agent-runtime/agent-core";
+import { type AgentMessage, Tokenizer } from "@psyche-agent-runtime/agent-core";
 import {
 	type BranchSummaryEntry,
 	type CacheLookbackConfig,
@@ -18,11 +18,11 @@ import {
 	type SupersedeCompleteFn,
 	type SupersedePruneConfig,
 	USELESS_NOTICE,
-} from "@lina-agent-runtime/agent-core/compaction";
-import type { ProtectedToolContext } from "@lina-agent-runtime/agent-core/compaction/tool-protection";
-import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage } from "@lina-agent-runtime/ai";
-import { convertAnthropicMessages } from "@lina-agent-runtime/ai/providers/anthropic";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/agent-core/compaction";
+import type { ProtectedToolContext } from "@psyche-agent-runtime/agent-core/compaction/tool-protection";
+import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage } from "@psyche-agent-runtime/ai";
+import { convertAnthropicMessages } from "@psyche-agent-runtime/ai/providers/anthropic";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { createAssistantMessage } from "./helpers";
 
 const tokenizer = new Tokenizer();

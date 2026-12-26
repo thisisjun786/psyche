@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { toError } from "@lina-agent-runtime/utils";
+import { toError } from "@psyche-agent-runtime/utils";
 import { purgeDeletedSessionRows } from "./session-db-purge";
 import {
 	directChildKeyName,

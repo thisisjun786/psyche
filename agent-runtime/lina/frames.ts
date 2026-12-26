@@ -1,11 +1,11 @@
 /** Wire protocol framing between core and engine (docs/core/engine.md). */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ToolLoadMode, ToolTier } from "@lina-agent-runtime/agent-core";
-import type { ImageContent } from "@lina-agent-runtime/ai";
-import type { Effort as CatalogEffort } from "@lina-agent-runtime/catalog/effort";
-import type { TokenField } from "@lina-agent-runtime/catalog/types";
-import { stringifyJsonLine } from "@lina-agent-runtime/utils";
+import type { ToolLoadMode, ToolTier } from "@psyche-agent-runtime/agent-core";
+import type { ImageContent } from "@psyche-agent-runtime/ai";
+import type { Effort as CatalogEffort } from "@psyche-agent-runtime/catalog/effort";
+import type { TokenField } from "@psyche-agent-runtime/catalog/types";
+import { stringifyJsonLine } from "@psyche-agent-runtime/utils";
 import levels from "../../contracts/models/efforts.json" with { type: "json" };
 import type { ReadFailureCode } from "../packages/coding-agent/src/tools/details/read-originals";
 import type { FailureKind } from "./failure";

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import { streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
-import type { Context, Model } from "@lina-agent-runtime/ai/types";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import { streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import type { Context, Model } from "@psyche-agent-runtime/ai/types";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 
 const testContext: Context = { messages: [{ role: "user", content: "hello", timestamp: Date.now() }] };
 

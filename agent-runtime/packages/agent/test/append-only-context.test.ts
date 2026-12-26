@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
+import { type } from "@psyche-agent-runtime/schema";
 import {
 	AppendOnlyContextManager,
 	AppendOnlyLog,
 	StablePrefix,
-} from "@lina-agent-runtime/agent-core/append-only-context";
-import { invalidateMessageCache } from "@lina-agent-runtime/agent-core/compaction/message-cache";
-import type { AgentContext, AgentTool } from "@lina-agent-runtime/agent-core/types";
-import type { Message, Tool, ToolExample } from "@lina-agent-runtime/ai";
-import { INTENT_FIELD } from "@lina-agent-runtime/wire";
+} from "@psyche-agent-runtime/agent-core/append-only-context";
+import { invalidateMessageCache } from "@psyche-agent-runtime/agent-core/compaction/message-cache";
+import type { AgentContext, AgentTool } from "@psyche-agent-runtime/agent-core/types";
+import type { Message, Tool, ToolExample } from "@psyche-agent-runtime/ai";
+import { INTENT_FIELD } from "@psyche-agent-runtime/wire";
 
 const makeContext = (overrides?: Partial<AgentContext>): AgentContext => ({
 	systemPrompt: ["You are a helpful assistant.", "Be concise."],

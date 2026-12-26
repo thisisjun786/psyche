@@ -10,8 +10,8 @@ import {
 	isPermissionDeniedError,
 	withFileMutationSession,
 	writeFileWithFallback,
-} from "@lina-agent-runtime/coding-agent/tools/file-write-fallback";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/tools/file-write-fallback";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { rejectionOf } from "../helpers/rejection";
 
 function fsError(code: string, message = `${code}: simulated`): NodeJS.ErrnoException {

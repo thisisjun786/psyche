@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { inceptionModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { inceptionModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import { jsonFetch, listFetch, withTempDir } from "./helpers/ucatalog2";
 
 // /models publishes per-token decimal strings, but omits reasoning support.

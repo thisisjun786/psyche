@@ -18,8 +18,8 @@
  * (the `/usage reset` command + auto-redeem) and any out-of-band tooling can
  * share one wire contract.
  */
-import { toNumber } from "@lina-agent-runtime/catalog/utils";
-import { USER_AGENT } from "@lina-agent-runtime/utils";
+import { toNumber } from "@psyche-agent-runtime/catalog/utils";
+import { USER_AGENT } from "@psyche-agent-runtime/utils";
 import type { FetchImpl } from "../types";
 import { isRecord } from "../utils";
 import { normalizeCodexBaseUrl } from "./openai-codex-base-url";

@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import * as vcs from "@lina-agent-runtime/natives/vcs";
-import { logger, normalizePathForComparison, resolveEquivalentPath } from "@lina-agent-runtime/utils";
+import * as vcs from "@psyche-agent-runtime/natives/vcs";
+import { logger, normalizePathForComparison, resolveEquivalentPath } from "@psyche-agent-runtime/utils";
 
 interface CheckoutNoticeTarget {
 	/** Absolute source or edited file path. */

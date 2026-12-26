@@ -2,7 +2,7 @@
 import { isReadableUrlPath } from "./details/read";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { parseArchivePathCandidates } from "@lina-agent-runtime/utils/ar";
+import { parseArchivePathCandidates } from "@psyche-agent-runtime/utils/ar";
 import { InternalUrlRouter } from "../internal-urls/router";
 import { bareHost, isPrivateHostName } from "../web/private-address";
 import { approvalCacheKeyForPath, approvalCacheKeysForPath } from "./approval-cache";

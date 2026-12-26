@@ -1,37 +1,37 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import { Agent, AgentBusyError, type AgentMessage } from "@lina-agent-runtime/agent-core";
-import { CompactionCancelledError } from "@lina-agent-runtime/agent-core/compaction";
-import type { AssistantMessage } from "@lina-agent-runtime/ai";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+import { Agent, AgentBusyError, type AgentMessage } from "@psyche-agent-runtime/agent-core";
+import { CompactionCancelledError } from "@psyche-agent-runtime/agent-core/compaction";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 import {
 	ExtensionRuntime,
 	loadExtensionFromFactory,
-} from "@lina-agent-runtime/coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@lina-agent-runtime/coding-agent/extensibility/extensions/runner";
-import { MAIN_AGENT_ID } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
+} from "@psyche-agent-runtime/coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/runner";
+import { MAIN_AGENT_ID } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
 import {
 	cfgCompactionAutoContinue,
 	cfgCompactionKeepRecentTokens,
-} from "@lina-agent-runtime/coding-agent/session/context-settings";
-import { SessionMaintenance } from "@lina-agent-runtime/coding-agent/session/session-maintenance";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+} from "@psyche-agent-runtime/coding-agent/session/context-settings";
+import { SessionMaintenance } from "@psyche-agent-runtime/coding-agent/session/session-maintenance";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import {
 	cfgRetryBaseDelayMs,
 	cfgRetryFallbackChains,
 	cfgRetryMaxDelayMs,
 	cfgRetryMaxRetries,
 	cfgRetryModelFallback,
-} from "@lina-agent-runtime/coding-agent/session/settings";
-import { EventBus } from "@lina-agent-runtime/coding-agent/utils/event-bus";
-import * as imageLoading from "@lina-agent-runtime/coding-agent/utils/image-loading";
-import { TempDir, withTimeout } from "@lina-agent-runtime/utils";
-import * as logger from "@lina-agent-runtime/utils/logger";
+} from "@psyche-agent-runtime/coding-agent/session/settings";
+import { EventBus } from "@psyche-agent-runtime/coding-agent/utils/event-bus";
+import * as imageLoading from "@psyche-agent-runtime/coding-agent/utils/image-loading";
+import { TempDir, withTimeout } from "@psyche-agent-runtime/utils";
+import * as logger from "@psyche-agent-runtime/utils/logger";
 import { activateTodoTool } from "./helpers/agent-session-setup";
 import { flush as flushEventLoop, until } from "./helpers/fake-clock";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";

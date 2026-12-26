@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { scope, type } from "@lina-agent-runtime/schema/ark";
+import { scope, type } from "@psyche-agent-runtime/schema/ark";
 
 it.each([
 	["base definition", () => scope({ actual: { name: "string" } }), () => type({ name: "string" })],

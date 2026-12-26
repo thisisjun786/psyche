@@ -3,7 +3,7 @@ import {
 	extractLeadingCdTarget,
 	lexShellCommand,
 	readShellWord,
-} from "@lina-agent-runtime/coding-agent/tools/shell-tokenize";
+} from "@psyche-agent-runtime/coding-agent/tools/shell-tokenize";
 
 it("preserves shell token spelling for reassembly and yields unquoted word values", () => {
 	const command = `git -C "my repo" log && echo 'a b' 2>&1`;

@@ -3,7 +3,7 @@
  * assistant `usage` report and tokenize only the tail appended after it.
  */
 
-import type { AssistantMessage, Message } from "@lina-agent-runtime/ai";
+import type { AssistantMessage, Message } from "@psyche-agent-runtime/ai";
 import type { MessageCountOptions, Tokenizer } from "../tokenizer";
 import type { AgentMessage } from "../types";
 import { calculateContextTokens, hasContextTokenUsage } from "./compaction";

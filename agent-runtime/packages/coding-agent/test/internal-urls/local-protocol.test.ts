@@ -8,8 +8,8 @@ import {
 	resolveLocalRoot,
 	listLocalFiles,
 	resolveLocalUrlToPath,
-} from "@lina-agent-runtime/coding-agent/internal-urls";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/internal-urls";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 describe("LocalProtocolHandler", () => {
 	let tmp: TempDir;

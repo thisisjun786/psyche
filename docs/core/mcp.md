@@ -14,7 +14,7 @@ MCP servers are optional external tool extensions ([ARCHITECTURE.md](../ARCHITEC
 - **`timeout`:** optional positive number in seconds, converted with `ceil(timeout * 1000)` to `timeout_ms` and capped at `2,147,483,646` ms (`i32::MAX - 1`). Values `<= 0` are ignored.
 - **`disabled: true` or `enabled: false`:** the server is switched off. No turn gets it, and no one can sign in to it.
 - **Ignored legacy keys:** `trust`, `connect_timeout`, `tool_costs`, `spend_limit`, and `cost_unit` log a warning and are not applied.
-- **Built-in web search:** legacy seeded `exa` (`https://mcp.exa.ai/mcp`) and `parallel` (`https://search.parallel.ai/mcp`) entries are skipped because web search runs through `lina-agent-runtime`'s built-in `web_search`.
+- **Built-in web search:** legacy seeded `exa` (`https://mcp.exa.ai/mcp`) and `parallel` (`https://search.parallel.ai/mcp`) entries are skipped because web search runs through `psyche-agent-runtime`'s built-in `web_search`.
 
 ## Discovery and calls
 

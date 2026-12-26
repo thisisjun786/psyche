@@ -1,5 +1,5 @@
-import { isAnthropicServerToolHistoryBlock } from "@lina-agent-runtime/ai/providers/anthropic-wire";
-import { countNewlines, isRecord, stringifyJson } from "@lina-agent-runtime/utils";
+import { isAnthropicServerToolHistoryBlock } from "@psyche-agent-runtime/ai/providers/anthropic-wire";
+import { countNewlines, isRecord, stringifyJson } from "@psyche-agent-runtime/utils";
 import {
 	type BlobStore,
 	externalizeImageDataSync,

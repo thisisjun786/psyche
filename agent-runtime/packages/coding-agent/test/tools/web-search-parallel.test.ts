@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, setSystemTime, vi } from "bun:test";
-import { AuthStorage, type FetchImpl } from "@lina-agent-runtime/ai";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { resolveConfigValue } from "@lina-agent-runtime/coding-agent/config/resolve-config-value";
-import type { SearchParams } from "@lina-agent-runtime/coding-agent/web/search/providers/base";
-import { ParallelProvider, searchParallel } from "@lina-agent-runtime/coding-agent/web/search/providers/parallel";
-import { USER_AGENT } from "@lina-agent-runtime/utils";
+import { AuthStorage, type FetchImpl } from "@psyche-agent-runtime/ai";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { resolveConfigValue } from "@psyche-agent-runtime/coding-agent/config/resolve-config-value";
+import type { SearchParams } from "@psyche-agent-runtime/coding-agent/web/search/providers/base";
+import { ParallelProvider, searchParallel } from "@psyche-agent-runtime/coding-agent/web/search/providers/parallel";
+import { USER_AGENT } from "@psyche-agent-runtime/utils";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 const anonymous = createInMemoryAuthStorage();

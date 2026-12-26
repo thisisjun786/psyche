@@ -1,16 +1,16 @@
 //! N-API bindings for cross-platform process tree management.
 //!
 //! The platform-specific implementation lives in
-//! [`lina_agent_runtime_shell::proctree`]; this module is a thin shim that
+//! [`psyche_agent_runtime_shell::proctree`]; this module is a thin shim that
 //! exposes that crate's `Process` surface to JavaScript and re-exports the
 //! termination primitives used by other native modules (e.g. [`crate::pty`]).
 
 use std::time::Duration;
 
-use lina_agent_runtime_shell::proctree::{
+use psyche_agent_runtime_shell::proctree::{
 	self as core_process, ProcessStatus as CoreProcessStatus,
 };
-pub use lina_agent_runtime_shell::proctree::{
+pub use psyche_agent_runtime_shell::proctree::{
 	KILL_SIGNAL, TERM_SIGNAL, TerminationTargets, kill_process_group,
 };
 use napi::{
@@ -230,11 +230,11 @@ impl Process {
 /// Start time of `pid` in milliseconds since the Unix epoch.
 #[cfg(target_os = "linux")]
 fn start_time_ms(pid: i32) -> Option<f64> {
-	Some(start_to_epoch_ms()?(lina_agent_runtime_builtins::proc_sys::start_time(pid)?))
+	Some(start_to_epoch_ms()?(psyche_agent_runtime_builtins::proc_sys::start_time(pid)?))
 }
 
 /// Converts a kernel start time (`/proc/<pid>/stat` clock ticks since boot,
-/// the unit of `lina_agent_runtime_shell::sys::proc::ProcInfo::start`) to
+/// the unit of `psyche_agent_runtime_shell::sys::proc::ProcInfo::start`) to
 /// milliseconds since the Unix epoch.
 #[cfg(target_os = "linux")]
 fn start_to_epoch_ms() -> Option<impl Fn(u64) -> f64> {
@@ -281,7 +281,7 @@ fn boot_secs_from_clock() -> Option<f64> {
 }
 
 /// Converts a kernel start time (µs since the epoch on macOS, the unit of
-/// `lina_agent_runtime_shell::sys::proc::ProcInfo::start`) to milliseconds
+/// `psyche_agent_runtime_shell::sys::proc::ProcInfo::start`) to milliseconds
 /// since the epoch.
 #[cfg(target_os = "macos")]
 #[allow(clippy::unnecessary_wraps, reason = "matches the Linux conversion, which can fail")]
@@ -292,14 +292,14 @@ fn start_to_epoch_ms() -> Option<impl Fn(u64) -> f64> {
 /// Start time of `pid` in milliseconds since the Unix epoch.
 #[cfg(target_os = "macos")]
 fn start_time_ms(pid: i32) -> Option<f64> {
-	let info = lina_agent_runtime_builtins::proc_sys::bsdinfo(pid)?;
+	let info = psyche_agent_runtime_builtins::proc_sys::bsdinfo(pid)?;
 	Some((info.pbi_start_tvsec as f64).mul_add(1000.0, info.pbi_start_tvusec as f64 / 1000.0))
 }
 
 /// Start time of `pid` in milliseconds since the Unix epoch.
 #[cfg(windows)]
 fn start_time_ms(pid: i32) -> Option<f64> {
-	use lina_agent_runtime_builtins::proc_sys as sys;
+	use psyche_agent_runtime_builtins::proc_sys as sys;
 	/// FILETIME ticks (100 ns) between 1601-01-01 and 1970-01-01.
 	const EPOCH_DELTA_TICKS: u64 = 116_444_736_000_000_000;
 	let handle =
@@ -406,8 +406,8 @@ mod scan {
 		io,
 	};
 
-	use lina_agent_runtime_builtins::proc_sys;
-	use lina_agent_runtime_shell::sys::proc::{self, ProcInfo, ProcState};
+	use psyche_agent_runtime_builtins::proc_sys;
+	use psyche_agent_runtime_shell::sys::proc::{self, ProcInfo, ProcState};
 
 	use super::TaggedProcess;
 
@@ -560,7 +560,7 @@ mod tests {
 		time::{Duration, Instant},
 	};
 
-	use lina_agent_runtime_shell::sys::proc::{self, ProcState};
+	use psyche_agent_runtime_shell::sys::proc::{self, ProcState};
 
 	use super::{
 		KillProcessFamilyOptions, TaggedProcess, kill_process_family, list_processes_with_env_prefix,

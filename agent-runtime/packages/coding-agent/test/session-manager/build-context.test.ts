@@ -1,14 +1,14 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { defaultConvertToLlm } from "@lina-agent-runtime/agent-core/compaction";
-import type { AssistantMessage, Model } from "@lina-agent-runtime/ai";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { convertToLlm, LIVE_DELEGATION_MESSAGE_TYPE } from "@lina-agent-runtime/coding-agent/session/messages";
-import { buildSessionContext, type SessionContext } from "@lina-agent-runtime/coding-agent/session/session-context";
+import { defaultConvertToLlm } from "@psyche-agent-runtime/agent-core/compaction";
+import type { AssistantMessage, Model } from "@psyche-agent-runtime/ai";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { convertToLlm, LIVE_DELEGATION_MESSAGE_TYPE } from "@psyche-agent-runtime/coding-agent/session/messages";
+import { buildSessionContext, type SessionContext } from "@psyche-agent-runtime/coding-agent/session/session-context";
 import type {
 	CompactionEntry,
 	SessionEntry,
 	SessionMessageEntry,
-} from "@lina-agent-runtime/coding-agent/session/session-entries";
+} from "@psyche-agent-runtime/coding-agent/session/session-entries";
 
 const T = "2025-01-01T00:00:00Z";
 const usage = {

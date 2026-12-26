@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import type { GlobToolDetails } from "@lina-agent-runtime/coding-agent/tools/details/glob";
-import { postProcessToolResult } from "@lina-agent-runtime/coding-agent/tools/output-meta";
-import { formatOutputNotice } from "@lina-agent-runtime/coding-agent/tools/output-meta-format";
-import { FileType } from "@lina-agent-runtime/natives";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import type { GlobToolDetails } from "@psyche-agent-runtime/coding-agent/tools/details/glob";
+import { postProcessToolResult } from "@psyche-agent-runtime/coding-agent/tools/output-meta";
+import { formatOutputNotice } from "@psyche-agent-runtime/coding-agent/tools/output-meta-format";
+import { FileType } from "@psyche-agent-runtime/natives";
 import { Settings } from "../../src/config/settings";
 import type { ToolSession } from "../../src/tools";
 import { GlobTool, type GlobToolInput } from "../../src/tools/glob";

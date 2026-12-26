@@ -1,27 +1,27 @@
-import { type Agent, ThinkingLevel } from "@lina-agent-runtime/agent-core";
+import { type Agent, ThinkingLevel } from "@psyche-agent-runtime/agent-core";
 import type {
 	Model,
 	ProviderSessionState,
 	ServiceTier,
 	ServiceTierByFamily,
 	ServiceTierFamily,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import {
 	Effort,
 	realizesPriorityServiceTier,
 	resolveModelServiceTier,
 	serviceTierFamily,
 	shouldSendServiceTier,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import {
 	clearAnthropicFastModeFallback,
 	isAnthropicFastModeFallbackDisabled,
-} from "@lina-agent-runtime/ai/providers/anthropic-state";
-import { isFireworksFastModelId } from "@lina-agent-runtime/catalog/fireworks-model-id";
-import { THINKING_EFFORTS } from "@lina-agent-runtime/catalog/effort";
-import { getSupportedEfforts } from "@lina-agent-runtime/catalog/model-thinking";
-import { modelsAreEqual, routedModelsAreEqual } from "@lina-agent-runtime/catalog/models";
-import { logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/providers/anthropic-state";
+import { isFireworksFastModelId } from "@psyche-agent-runtime/catalog/fireworks-model-id";
+import { THINKING_EFFORTS } from "@psyche-agent-runtime/catalog/effort";
+import { getSupportedEfforts } from "@psyche-agent-runtime/catalog/model-thinking";
+import { modelsAreEqual, routedModelsAreEqual } from "@psyche-agent-runtime/catalog/models";
+import { logger } from "@psyche-agent-runtime/utils";
 import { classifyDifficulty } from "../auto-thinking/classifier";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";

@@ -1,4 +1,4 @@
-import type { ToolTier } from "@lina-agent-runtime/agent-core";
+import type { ToolTier } from "@psyche-agent-runtime/agent-core";
 import { extractUriScheme } from "../internal-urls/parse";
 import { foldParents } from "./approval-cache";
 import { type LineRange } from "./line-ranges";
@@ -12,7 +12,7 @@ import {
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as url from "node:url";
-import { glob } from "@lina-agent-runtime/natives";
+import { glob } from "@psyche-agent-runtime/natives";
 import {
 	expandTilde,
 	hasFsCode,
@@ -23,7 +23,7 @@ import {
 	prompt,
 	stripWindowsExtendedLengthPathPrefix,
 	windowsPathToWslMount,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import { InternalUrlRouter } from "../internal-urls";
 import rootSearchRefusedTemplate from "../prompts/tools/root-search-refused.md" with { type: "text" };
 import { type InternalUrlFilesystem, joinUrlPath, UrlFsError } from "../internal-urls/url-filesystem";

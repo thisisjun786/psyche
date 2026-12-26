@@ -14,7 +14,7 @@ use std::{
 
 use async_trait::async_trait;
 use bstr::BString;
-use lina_agent_runtime_vfs::{
+use psyche_agent_runtime_vfs::{
 	FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir,
 };
 use parking_lot::Mutex;
@@ -455,18 +455,18 @@ struct Notes;
 #[async_trait]
 impl FileSystem for Notes {
 	fn is_native_local(&self, path: &Path) -> bool {
-		!lina_agent_runtime_vfs::is_virtual_path(path)
+		!psyche_agent_runtime_vfs::is_virtual_path(path)
 	}
 
 	async fn open(
 		&self,
 		path: &Path,
 		_options: &OpenOptions,
-	) -> io::Result<lina_agent_runtime_vfs::File> {
+	) -> io::Result<psyche_agent_runtime_vfs::File> {
 		if path != Path::new("mem://notes") {
 			return Err(io::ErrorKind::NotFound.into());
 		}
-		Ok(lina_agent_runtime_vfs::File::from_handle(NotesHandle { pos: Mutex::new(0) }))
+		Ok(psyche_agent_runtime_vfs::File::from_handle(NotesHandle { pos: Mutex::new(0) }))
 	}
 
 	async fn metadata(&self, path: &Path) -> io::Result<Metadata> {
@@ -483,7 +483,7 @@ impl FileSystem for Notes {
 
 fn notes_meta() -> Metadata {
 	Metadata::new(
-		FileType::from_kind(lina_agent_runtime_vfs::FileKind::File),
+		FileType::from_kind(psyche_agent_runtime_vfs::FileKind::File),
 		NOTES.len() as u64,
 		Permissions::from_mode(0o644),
 	)
@@ -525,7 +525,7 @@ impl FileHandle for NotesHandle {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn utilities_read_provider_files() {
 	let vfs = VfsFs::new(
-		lina_agent_runtime_vfs::Fs::new(Arc::new(Notes)),
+		psyche_agent_runtime_vfs::Fs::new(Arc::new(Notes)),
 		tokio::runtime::Handle::current(),
 	);
 	let cwd = std::env::current_dir().unwrap();

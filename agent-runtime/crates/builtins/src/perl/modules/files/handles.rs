@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, io, rc::Rc};
 
-use lina_agent_runtime_vfs::OpenOptions;
+use psyche_agent_runtime_vfs::OpenOptions;
 
 use super::{failure, isa, one, temp};
 use crate::perl::{

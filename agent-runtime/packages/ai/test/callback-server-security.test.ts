@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { parseHTML } from "@lina-agent-runtime/utils/dom";
+import { parseHTML } from "@psyche-agent-runtime/utils/dom";
 import {
 	canBindIpv6Loopback,
 	mockIpv4OnlyInterfaces,

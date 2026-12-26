@@ -1,5 +1,5 @@
 [package]
-name = "lina-storage"
+name = "psyche-storage"
 version.workspace = true
 edition = "2024"
 publish = false

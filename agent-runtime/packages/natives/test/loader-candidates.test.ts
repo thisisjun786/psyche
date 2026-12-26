@@ -6,7 +6,7 @@ import { useTempDirs } from "./helpers/tnatives1";
 
 const VERSION = "19.0.1";
 const TAG = `${process.platform}-${process.arch}`;
-const LEAF_PACKAGE = `@lina-agent-runtime/natives-${TAG}`;
+const LEAF_PACKAGE = `@psyche-agent-runtime/natives-${TAG}`;
 const ADDON = `pi_natives.${TAG}.node`;
 const tempDir = useTempDirs();
 
@@ -66,8 +66,8 @@ describe("native loader candidate resolution", () => {
 	});
 
 	it("prefers the platform leaf package, if installed, ahead of core nativeDir candidates", () => {
-		const leafPackageDir = "/app/node_modules/@lina-agent-runtime/natives-linux-x64";
-		const nativeDir = "/app/node_modules/@lina-agent-runtime/natives/native";
+		const leafPackageDir = "/app/node_modules/@psyche-agent-runtime/natives-linux-x64";
+		const nativeDir = "/app/node_modules/@psyche-agent-runtime/natives/native";
 		const execDir = "/app/node_modules/.bin";
 		const addonFilename = "pi_natives.linux-x64.node";
 		const resolve = (leaf?: string) =>
@@ -106,8 +106,8 @@ describe("native loader candidate resolution", () => {
 
 /**
  * A release run from bun's install cache has no `node_modules` segment; its leaf is a version-pinned sibling:
- *   <cache>/@lina-agent-runtime/natives@<ver>@@@1/        core, manifest declares the leaf
- *   <cache>/@lina-agent-runtime/natives-<tag>@<ver>@@@1/  leaf, holds the addon
+ *   <cache>/@psyche-agent-runtime/natives@<ver>@@@1/        core, manifest declares the leaf
+ *   <cache>/@psyche-agent-runtime/natives-<tag>@<ver>@@@1/  leaf, holds the addon
  * Each layout imports its own loader copy, so `import.meta.url` is the layout's path.
  */
 describe("platform leaf beside a bun-cache copy of the core package", () => {
@@ -115,7 +115,7 @@ describe("platform leaf beside a bun-cache copy of the core package", () => {
 	async function candidatesFor(coreDir: string, leafDir: string, declaresLeaf: boolean): Promise<string[]> {
 		const native = path.join(coreDir, "native");
 		fs.mkdirSync(native, { recursive: true });
-		const manifest = { name: "@lina-agent-runtime/natives", version: VERSION };
+		const manifest = { name: "@psyche-agent-runtime/natives", version: VERSION };
 		const optional = declaresLeaf ? { optionalDependencies: { [LEAF_PACKAGE]: VERSION } } : {};
 		fs.writeFileSync(path.join(coreDir, "package.json"), JSON.stringify({ ...manifest, ...optional }));
 		for (const file of ["loader-state.js", "embedded-addon.js", "version-sentinel.js"]) {
@@ -134,7 +134,7 @@ describe("platform leaf beside a bun-cache copy of the core package", () => {
 		["lists the leaf's addon", `natives-${TAG}@${VERSION}@@@1`, true],
 		["ignores a foreign-version sibling", `natives-${TAG}@18.9.0@@@1`, false],
 	])("%s", async (_label, leafName, listed) => {
-		const scope = path.join(fs.realpathSync(tempDir("natives-leaf-layout-")), "@lina-agent-runtime");
+		const scope = path.join(fs.realpathSync(tempDir("natives-leaf-layout-")), "@psyche-agent-runtime");
 		const leaf = path.join(scope, leafName);
 		const candidates = await candidatesFor(path.join(scope, `natives@${VERSION}@@@1`), leaf, true);
 		expect(candidates.includes(path.join(leaf, ADDON))).toBe(listed);

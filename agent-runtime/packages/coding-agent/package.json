@@ -1,5 +1,5 @@
 {
-	"name": "@lina-agent-runtime/coding-agent",
+	"name": "@psyche-agent-runtime/coding-agent",
 	"version": "19.4.6",
 	"description": "Coding agent CLI with read, bash, edit, write tools and session management",
 	"keywords": [
@@ -225,13 +225,13 @@
 	},
 	"dependencies": {
 		"@babel/parser": "catalog:",
-		"@lina-agent-runtime/schema": "catalog:",
-		"@lina-agent-runtime/agent-core": "catalog:",
-		"@lina-agent-runtime/ai": "catalog:",
-		"@lina-agent-runtime/catalog": "catalog:",
-		"@lina-agent-runtime/natives": "catalog:",
-		"@lina-agent-runtime/utils": "catalog:",
-		"@lina-agent-runtime/wire": "catalog:",
+		"@psyche-agent-runtime/schema": "catalog:",
+		"@psyche-agent-runtime/agent-core": "catalog:",
+		"@psyche-agent-runtime/ai": "catalog:",
+		"@psyche-agent-runtime/catalog": "catalog:",
+		"@psyche-agent-runtime/natives": "catalog:",
+		"@psyche-agent-runtime/utils": "catalog:",
+		"@psyche-agent-runtime/wire": "catalog:",
 		"yaml": "catalog:"
 	},
 	"devDependencies": {

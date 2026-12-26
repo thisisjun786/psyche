@@ -1,13 +1,13 @@
 import { vi } from "bun:test";
 import * as os from "node:os";
-import { AnthropicMessages } from "@lina-agent-runtime/ai/providers/anthropic-client";
+import { AnthropicMessages } from "@psyche-agent-runtime/ai/providers/anthropic-client";
 import {
 	OAuthCallbackFlow,
 	type OAuthCallbackFlowOptions,
-} from "@lina-agent-runtime/ai/registry/oauth/callback-server";
-import type { OAuthAuthInfo, OAuthController, OAuthCredentials } from "@lina-agent-runtime/ai/registry/oauth/types";
-import type { Api, AssistantMessage, Model, ModelSpec, ToolResultMessage } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/registry/oauth/callback-server";
+import type { OAuthAuthInfo, OAuthController, OAuthCredentials } from "@psyche-agent-runtime/ai/registry/oauth/types";
+import type { Api, AssistantMessage, Model, ModelSpec, ToolResultMessage } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { type MockReply, toRequest } from "./tai10-anthropic";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };

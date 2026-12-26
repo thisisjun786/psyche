@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { isRecord } from "@lina-agent-runtime/utils";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import { combine, effect, register, type ScopeLike, type Setting, type SettingValueOf } from "../config/registry";
 import {
 	buildServiceTierByFamily,
@@ -24,10 +24,10 @@ import {
 } from "../tiny/dtype";
 import { DEFAULT_WEB_SEARCH_TIMEOUT_SECONDS, MAX_WEB_SEARCH_TIMEOUT_SECONDS } from "../web/search/types";
 import { compileModelPatterns } from "../utils/model-patterns";
-import { DEFAULT_USAGE_RESERVE_PCT } from "@lina-agent-runtime/ai/auth-storage";
-import { configureProviderStoreResponses } from "@lina-agent-runtime/ai/providers/openai-responses-state";
-import { configureProviderMaxInFlightRequests } from "@lina-agent-runtime/ai/stream";
-import { THINKING_EFFORTS } from "@lina-agent-runtime/catalog/effort";
+import { DEFAULT_USAGE_RESERVE_PCT } from "@psyche-agent-runtime/ai/auth-storage";
+import { configureProviderStoreResponses } from "@psyche-agent-runtime/ai/providers/openai-responses-state";
+import { configureProviderMaxInFlightRequests } from "@psyche-agent-runtime/ai/stream";
+import { THINKING_EFFORTS } from "@psyche-agent-runtime/catalog/effort";
 import { AUTO_THINKING, getConfiguredThinkingLevelMetadata, getThinkingLevelMetadata } from "../thinking/levels";
 import { MAGIC_KEYWORDS, type MagicKeywordId } from "./magic-keywords-table";
 

@@ -5,8 +5,8 @@ import type {
 	ProviderPayload,
 	TextContent,
 	ToolResultMessage,
-} from "@lina-agent-runtime/ai";
-import { prompt } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import { prompt } from "@psyche-agent-runtime/utils";
 import type { AgentMessage } from "../types";
 import type { SessionEntry } from "./entries";
 import branchSummaryContextPrompt from "./prompts/branch-summary-context.md" with { type: "text" };

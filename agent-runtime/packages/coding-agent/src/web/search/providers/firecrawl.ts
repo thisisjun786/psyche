@@ -10,7 +10,7 @@ import {
 	resolveApiKeyOnce,
 	seedApiKeyResolver,
 	withAuth,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import type { SearchResponse, SearchSource } from "../types";
 import { SearchProviderError } from "../../../web/search/types";
 import { configuredFirecrawlBaseUrl, resolveFirecrawlUrl } from "../../firecrawl";

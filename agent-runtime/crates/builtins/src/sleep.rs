@@ -1,4 +1,4 @@
-//! The `sleep` builtin, moved from `lina-agent-runtime-shell`.
+//! The `sleep` builtin, moved from `psyche-agent-runtime-shell`.
 
 use std::{future::Future, io::Write, time::Duration};
 

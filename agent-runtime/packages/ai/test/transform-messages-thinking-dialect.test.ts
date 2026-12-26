@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { getDialectDefinition, renderDemotedThinking } from "@lina-agent-runtime/ai/dialect";
-import { transformMessages } from "@lina-agent-runtime/ai/providers/transform-messages";
-import type { Api, AssistantMessage, Model } from "@lina-agent-runtime/ai/types";
+import { getDialectDefinition, renderDemotedThinking } from "@psyche-agent-runtime/ai/dialect";
+import { transformMessages } from "@psyche-agent-runtime/ai/providers/transform-messages";
+import type { Api, AssistantMessage, Model } from "@psyche-agent-runtime/ai/types";
 import { assistantMessage, testModel } from "./helpers/uai2";
 
 /**

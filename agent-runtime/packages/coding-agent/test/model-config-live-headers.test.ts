@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import {
 	createConfigHeaderResolver,
 	invalidateAllCommandConfigs,
-} from "@lina-agent-runtime/coding-agent/config/resolve-config-value";
+} from "@psyche-agent-runtime/coding-agent/config/resolve-config-value";
 
 afterEach(() => {
 	delete process.env.OMP_TEST_LIVE_KEY;

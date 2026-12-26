@@ -1,5 +1,5 @@
-import { type } from "@lina-agent-runtime/schema";
-import { ptree } from "@lina-agent-runtime/utils";
+import { type } from "@psyche-agent-runtime/schema";
+import { ptree } from "@psyche-agent-runtime/utils";
 import * as AIError from "../../error";
 import type { AfterExchangeHook, ExchangeContext } from "../hooks/types";
 import type { FetchImpl } from "../../types";

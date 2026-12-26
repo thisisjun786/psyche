@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { encodeArchive } from "@lina-agent-runtime/utils/ar";
+import { encodeArchive } from "@psyche-agent-runtime/utils/ar";
 import { PptxConverter } from "../src/markit/converters/pptx";
 
 async function deck(slideXml: string): Promise<Buffer> {

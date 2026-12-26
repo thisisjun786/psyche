@@ -2,11 +2,11 @@
  * Shared file-operation tracking and transcript serialization for compaction.
  */
 
-import type { Message, TextContent, ToolCall } from "@lina-agent-runtime/ai";
-import { type Dialect, getDialectDefinition } from "@lina-agent-runtime/ai/dialect";
-import { escapeHarmonyControlTokens } from "@lina-agent-runtime/ai/utils/harmony-leak";
-import { joinTextContent } from "@lina-agent-runtime/ai/utils/text-content";
-import { formatGroupedPaths, prompt, stringifyJson } from "@lina-agent-runtime/utils";
+import type { Message, TextContent, ToolCall } from "@psyche-agent-runtime/ai";
+import { type Dialect, getDialectDefinition } from "@psyche-agent-runtime/ai/dialect";
+import { escapeHarmonyControlTokens } from "@psyche-agent-runtime/ai/utils/harmony-leak";
+import { joinTextContent } from "@psyche-agent-runtime/ai/utils/text-content";
+import { formatGroupedPaths, prompt, stringifyJson } from "@psyche-agent-runtime/utils";
 import type { AgentMessage } from "../types";
 import summarizationSystemPrompt from "./prompts/summarization-system.md" with { type: "text" };
 

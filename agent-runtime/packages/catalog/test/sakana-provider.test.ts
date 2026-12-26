@@ -1,16 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { getEnvApiKey } from "@lina-agent-runtime/ai/env-api-key";
-import { getOAuthProviders } from "@lina-agent-runtime/ai/registry/oauth";
-import { seedModels } from "@lina-agent-runtime/catalog/compat/providers";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { getBundledModels } from "@lina-agent-runtime/catalog/models";
+import { getEnvApiKey } from "@psyche-agent-runtime/ai/env-api-key";
+import { getOAuthProviders } from "@psyche-agent-runtime/ai/registry/oauth";
+import { seedModels } from "@psyche-agent-runtime/catalog/compat/providers";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { getBundledModels } from "@psyche-agent-runtime/catalog/models";
 import {
 	DEFAULT_MODEL_PER_PROVIDER,
 	PROVIDER_DESCRIPTORS,
-} from "@lina-agent-runtime/catalog/provider-models/descriptors";
-import { sakanaModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+} from "@psyche-agent-runtime/catalog/provider-models/descriptors";
+import { sakanaModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import { listFetch, restoreEnvAfterEach, spec, withTempDir } from "./helpers/ucatalog2";
 
 restoreEnvAfterEach("SAKANA_API_KEY", "FUGU_API_KEY", "SAKANA_BASE_URL", "FUGU_BASE_URL");

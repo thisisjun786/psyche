@@ -3,8 +3,8 @@ import {
 	isInvalidThinkingSignatureError,
 	isThinkingPrefixBindingError,
 	maybeAddReplayUnsignedThinkingHint,
-} from "@lina-agent-runtime/ai/providers/anthropic";
-import type { ModelSpec } from "@lina-agent-runtime/ai/types";
+} from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { ModelSpec } from "@psyche-agent-runtime/ai/types";
 import { testModel } from "./helpers/uai2";
 
 /**

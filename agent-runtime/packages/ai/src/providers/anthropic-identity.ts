@@ -1,5 +1,5 @@
 import * as nodeCrypto from "node:crypto";
-import { getInstallId } from "@lina-agent-runtime/utils";
+import { getInstallId } from "@psyche-agent-runtime/utils";
 import { claudeToolPrefix } from "./claude-code-fingerprint";
 
 const CLAUDE_CLOAKING_USER_ID_REGEX =

@@ -1,4 +1,4 @@
-import { logger } from "@lina-agent-runtime/utils";
+import { logger } from "@psyche-agent-runtime/utils";
 import { buildModel } from "../build";
 import { apiRouteFor } from "../compat/behavior";
 import { providerEntry, seedModels } from "../compat/providers";

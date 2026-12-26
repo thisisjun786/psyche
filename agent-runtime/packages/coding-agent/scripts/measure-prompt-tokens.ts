@@ -1,8 +1,8 @@
-import { Tokenizer } from "@lina-agent-runtime/agent-core";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { estimateToolSchemaTokens } from "@lina-agent-runtime/coding-agent/session/context-usage";
-import { buildSystemPrompt } from "@lina-agent-runtime/coding-agent/system-prompt";
-import { createTools, type Tool, type ToolSession } from "@lina-agent-runtime/coding-agent/tools";
+import { Tokenizer } from "@psyche-agent-runtime/agent-core";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { estimateToolSchemaTokens } from "@psyche-agent-runtime/coding-agent/session/context-usage";
+import { buildSystemPrompt } from "@psyche-agent-runtime/coding-agent/system-prompt";
+import { createTools, type Tool, type ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
 
 function bytes(s: string): number {
 	return Buffer.byteLength(s, "utf-8");

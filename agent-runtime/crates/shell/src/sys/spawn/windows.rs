@@ -525,7 +525,7 @@ impl Console {
 		let mut hpc: HPCON = 0;
 		// No `PSEUDOCONSOLE_INHERIT_CURSOR`: only with it does the console
 		// host query the cursor (`ESC[6n`) and wait for the reply before its
-		// clients run (the hang `lina-agent-runtime-natives`' `pty.rs` answers
+		// clients run (the hang `psyche-agent-runtime-natives`' `pty.rs` answers
 		// for its pseudoconsole, which sets it), so the discarded output needs
 		// none. SAFETY: open handles (the console host duplicates them) and a
 		// writable `hpc`.
@@ -699,11 +699,11 @@ fn command(path: &BStr, argv: &[BString]) -> io::Result<(Vec<u16>, Vec<u16>)> {
 /// The host file `path` runs, which decides how it is started: its host
 /// spelling ([`crate::sys::host_path`]: Git's `/usr/bin/env`), and for a
 /// missing `name` the `name.exe` a lookup found
-/// ([`lina_agent_runtime_vfs::msys::with_exe`]); `CreateProcessW` adds no
+/// ([`psyche_agent_runtime_vfs::msys::with_exe`]); `CreateProcessW` adds no
 /// extension.
 fn program(path: &BStr) -> io::Result<std::path::PathBuf> {
 	let host = crate::sys::host_path(path)?;
-	Ok(lina_agent_runtime_vfs::msys::with_exe(&host, |p| {
+	Ok(psyche_agent_runtime_vfs::msys::with_exe(&host, |p| {
 		std::fs::metadata(p).map(|_| p.to_path_buf())
 	})
 	.unwrap_or_else(|_| host.into_owned()))

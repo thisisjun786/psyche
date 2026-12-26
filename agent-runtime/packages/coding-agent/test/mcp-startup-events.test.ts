@@ -4,7 +4,7 @@ import {
 	formatMCPConnectingMessage,
 	formatMCPConnectionStatusMessage,
 	isMcpConnectionStatusEvent,
-} from "@lina-agent-runtime/coding-agent/mcp/startup-events";
+} from "@psyche-agent-runtime/coding-agent/mcp/startup-events";
 
 describe("MCP startup status", () => {
 	const format = formatMCPConnectionStatusMessage;

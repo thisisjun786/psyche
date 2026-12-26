@@ -2,15 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { createTools, type ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import type { GrepToolDetails } from "@lina-agent-runtime/coding-agent/tools/details/grep";
-import { GrepTool, MULTI_FILE_PER_FILE_MATCHES } from "@lina-agent-runtime/coding-agent/tools/grep";
-import { setSearchGate } from "@lina-agent-runtime/coding-agent/tools/search-gate";
-import { ToolAbortError, ToolError } from "@lina-agent-runtime/coding-agent/tools/tool-errors";
-import type { GrepOptions, GrepResult } from "@lina-agent-runtime/natives";
-import { removeWithRetries } from "@lina-agent-runtime/utils";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { createTools, type ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import type { GrepToolDetails } from "@psyche-agent-runtime/coding-agent/tools/details/grep";
+import { GrepTool, MULTI_FILE_PER_FILE_MATCHES } from "@psyche-agent-runtime/coding-agent/tools/grep";
+import { setSearchGate } from "@psyche-agent-runtime/coding-agent/tools/search-gate";
+import { ToolAbortError, ToolError } from "@psyche-agent-runtime/coding-agent/tools/tool-errors";
+import type { GrepOptions, GrepResult } from "@psyche-agent-runtime/natives";
+import { removeWithRetries } from "@psyche-agent-runtime/utils";
 import { resultText as textOf, toolSession } from "../helpers/ucodingagen7";
 
 function makeSession(cwd: string, settingsOverrides: Record<string, unknown> = {}): ToolSession {

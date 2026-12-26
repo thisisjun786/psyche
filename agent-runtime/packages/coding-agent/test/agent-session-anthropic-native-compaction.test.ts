@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { __resetProxyCache } from "@lina-agent-runtime/ai/utils/proxy";
-import { requestBodyText } from "@lina-agent-runtime/ai/utils/request-body";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { createAgentSession } from "@lina-agent-runtime/coding-agent/sdk";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { __resetProxyCache } from "@psyche-agent-runtime/ai/utils/proxy";
+import { requestBodyText } from "@psyche-agent-runtime/ai/utils/request-body";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { createAgentSession } from "@psyche-agent-runtime/coding-agent/sdk";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { assistantMessage, userMessage } from "./helpers/agent-session-8";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 

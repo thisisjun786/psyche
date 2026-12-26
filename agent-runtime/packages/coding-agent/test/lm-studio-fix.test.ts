@@ -2,14 +2,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Agent } from "@lina-agent-runtime/agent-core";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import type { FetchImpl } from "@lina-agent-runtime/ai/types";
-import { kNoAuth, ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import { Agent } from "@psyche-agent-runtime/agent-core";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import type { FetchImpl } from "@psyche-agent-runtime/ai/types";
+import { kNoAuth, ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 
 const LM_NATIVE = "http://127.0.0.1:1234/api/v0/models";
 const LM_OPENAI = "http://127.0.0.1:1234/v1/models";

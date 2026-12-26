@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import type { ToolCall } from "@lina-agent-runtime/ai";
+import type { ToolCall } from "@psyche-agent-runtime/ai";
 import {
 	createInbandScanner,
 	type Dialect,
 	getDialectDefinition,
 	type InbandScanEvent,
-} from "@lina-agent-runtime/ai/dialect";
+} from "@psyche-agent-runtime/ai/dialect";
 
 function scan(dialect: Dialect, text: string, charByChar = false): InbandScanEvent[] {
 	const scanner = createInbandScanner(dialect);

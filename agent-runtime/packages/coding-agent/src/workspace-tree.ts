@@ -1,8 +1,8 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { FileType, type GlobMatch, listWorkspace } from "@lina-agent-runtime/natives";
-import { formatAge, formatBytes } from "@lina-agent-runtime/utils";
+import { FileType, type GlobMatch, listWorkspace } from "@psyche-agent-runtime/natives";
+import { formatAge, formatBytes } from "@psyche-agent-runtime/utils";
 import { sanitizeDisplayWarning, TRUNCATE_LENGTHS } from "./utils/render-utils";
 import { truncateToWidth } from "./utils/text-width";
 

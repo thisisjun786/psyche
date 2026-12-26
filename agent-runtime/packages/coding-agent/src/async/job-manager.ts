@@ -1,7 +1,7 @@
-import type { ImageContent } from "@lina-agent-runtime/ai";
-import type { PipeStreams } from "@lina-agent-runtime/natives";
-import { isRecord, logger, truncate } from "@lina-agent-runtime/utils";
-import type { ShellTrace } from "@lina-agent-runtime/wire";
+import type { ImageContent } from "@psyche-agent-runtime/ai";
+import type { PipeStreams } from "@psyche-agent-runtime/natives";
+import { isRecord, logger, truncate } from "@psyche-agent-runtime/utils";
+import type { ShellTrace } from "@psyche-agent-runtime/wire";
 import { IrcBus } from "../irc/bus";
 import { yieldQueueStaleMessage } from "../session/yield-queue";
 import type { StructuredSubagentOutput } from "../task/task-details";

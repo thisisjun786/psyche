@@ -3,9 +3,9 @@ import { afterAll, beforeAll, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { ArtifactManager } from "@lina-agent-runtime/coding-agent/session/artifacts";
-import { GrepTool } from "@lina-agent-runtime/coding-agent/tools/grep";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { ArtifactManager } from "@psyche-agent-runtime/coding-agent/session/artifacts";
+import { GrepTool } from "@psyche-agent-runtime/coding-agent/tools/grep";
 import { resultText, toolSession } from "../helpers/ucodingagen7";
 
 const SECRET = "Qz7vKx2WmR9tLp4Yc8Hd";

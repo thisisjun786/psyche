@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { StreamFn } from "@lina-agent-runtime/agent-core";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { logger } from "@lina-agent-runtime/utils";
+import type { StreamFn } from "@psyche-agent-runtime/agent-core";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { logger } from "@psyche-agent-runtime/utils";
 import { useSessionHarness } from "./helpers/agent-session-9";
 
 const h = useSessionHarness({ mock: "test-key" });

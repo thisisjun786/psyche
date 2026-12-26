@@ -5,11 +5,11 @@
  */
 import { describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import * as compactionModule from "@lina-agent-runtime/agent-core/compaction";
-import type { ImageContent, Message, Model } from "@lina-agent-runtime/ai";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { SecretObfuscator } from "@lina-agent-runtime/coding-agent/secrets/obfuscator";
-import { convertToLlm } from "@lina-agent-runtime/coding-agent/session/messages";
+import * as compactionModule from "@psyche-agent-runtime/agent-core/compaction";
+import type { ImageContent, Message, Model } from "@psyche-agent-runtime/ai";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { SecretObfuscator } from "@psyche-agent-runtime/coding-agent/secrets/obfuscator";
+import { convertToLlm } from "@psyche-agent-runtime/coding-agent/session/messages";
 import { assistantMessage, sonnet, useSessionHarness } from "./helpers/agent-session-8";
 import { createTestImageDescriptions } from "./helpers/image-description";
 

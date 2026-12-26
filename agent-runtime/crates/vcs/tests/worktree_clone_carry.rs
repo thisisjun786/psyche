@@ -5,7 +5,7 @@ use std::{
 	process::Command,
 };
 
-use lina_agent_runtime_vcs::{
+use psyche_agent_runtime_vcs::{
 	git::GitRepo,
 	types::{WorktreeAddOptions, WorktreeClone},
 };
@@ -89,11 +89,11 @@ fn clone_works_on(root: &Path) -> bool {
 	let source = root.join("clone-probe-source");
 	let target = root.join("clone-probe-target");
 	write(&source, "file", "probe\n");
-	let works = lina_agent_runtime_iso::clone_candidates(None)
+	let works = psyche_agent_runtime_iso::clone_candidates(None)
 		.into_iter()
 		.any(|kind| {
 			let _ = fs::remove_dir_all(&target);
-			lina_agent_runtime_iso::backend(kind)
+			psyche_agent_runtime_iso::backend(kind)
 				.clone_tree(&source, &target, &[])
 				.is_ok()
 		});

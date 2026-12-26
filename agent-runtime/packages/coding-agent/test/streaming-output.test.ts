@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { outputMeta } from "@lina-agent-runtime/coding-agent/tools/output-meta";
-import { StreamMask } from "@lina-agent-runtime/coding-agent/exec/stream-mask";
-import { formatOutputNotice, stripOutputNotice } from "@lina-agent-runtime/coding-agent/tools/output-meta-format";
+import { outputMeta } from "@psyche-agent-runtime/coding-agent/tools/output-meta";
+import { StreamMask } from "@psyche-agent-runtime/coding-agent/exec/stream-mask";
+import { formatOutputNotice, stripOutputNotice } from "@psyche-agent-runtime/coding-agent/tools/output-meta-format";
 import {
 	enforceInlineByteCap,
 	formatHeadTruncationNotice,
@@ -20,8 +20,8 @@ import {
 	truncateMiddle,
 	truncateTail,
 	truncateTailBytes,
-} from "@lina-agent-runtime/coding-agent/tools/streaming-output";
-import { removeWithRetries, sanitizeText } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/tools/streaming-output";
+import { removeWithRetries, sanitizeText } from "@psyche-agent-runtime/utils";
 import { flush } from "./helpers/fake-clock";
 import { spillTo } from "./helpers/spill";
 

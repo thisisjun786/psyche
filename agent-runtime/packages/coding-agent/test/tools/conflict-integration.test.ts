@@ -2,11 +2,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { EditTool } from "@lina-agent-runtime/coding-agent/edit";
-import { createTools, type ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ConflictHistory } from "@lina-agent-runtime/coding-agent/tools/conflict-detect";
-import { removeWithRetries } from "@lina-agent-runtime/utils";
+import { resetSettingsForTest, Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { EditTool } from "@psyche-agent-runtime/coding-agent/edit";
+import { createTools, type ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ConflictHistory } from "@psyche-agent-runtime/coding-agent/tools/conflict-detect";
+import { removeWithRetries } from "@psyche-agent-runtime/utils";
 
 function getText(result: { content: Array<{ type: string; text?: string }> }): string {
 	return result.content

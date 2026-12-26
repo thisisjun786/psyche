@@ -14,14 +14,14 @@ import {
 	MCP_RESTART_METHOD,
 	MCP_STATUS_METHOD,
 	OmpMeta,
-} from "@lina-agent-runtime/coding-agent/mcp/host/contract";
-import { HostLink } from "@lina-agent-runtime/coding-agent/mcp/link";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import { reconnectMcpManagerServer } from "@lina-agent-runtime/coding-agent/mcp/oauth-reauth";
-import type { McpConnectionStatusEvent } from "@lina-agent-runtime/coding-agent/mcp/startup-events";
-import type { MCPTool } from "@lina-agent-runtime/coding-agent/mcp/tool-bridge";
-import type { MCPHttpServerConfig } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { removeSyncWithRetries } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/mcp/host/contract";
+import { HostLink } from "@psyche-agent-runtime/coding-agent/mcp/link";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import { reconnectMcpManagerServer } from "@psyche-agent-runtime/coding-agent/mcp/oauth-reauth";
+import type { McpConnectionStatusEvent } from "@psyche-agent-runtime/coding-agent/mcp/startup-events";
+import type { MCPTool } from "@psyche-agent-runtime/coding-agent/mcp/tool-bridge";
+import type { MCPHttpServerConfig } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { removeSyncWithRetries } from "@psyche-agent-runtime/utils";
 import { FakeHost, type FakeTunnel, type Message, metaOf, paramsOf, settled, unauthorized } from "./link-fake-host";
 
 const TIMEOUT_ENV = "OMP_MCP_TIMEOUT_MS";

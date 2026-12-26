@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, it, vi } from "bun:test";
-import type { AuthStorage } from "@lina-agent-runtime/ai";
-import type { FetchImpl } from "@lina-agent-runtime/ai/types";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import type { SearchParams } from "@lina-agent-runtime/coding-agent/web/search/providers/base";
-import { searchOllama } from "@lina-agent-runtime/coding-agent/web/search/providers/ollama";
-import { parseSearchQuery } from "@lina-agent-runtime/coding-agent/web/search/query";
+import type { AuthStorage } from "@psyche-agent-runtime/ai";
+import type { FetchImpl } from "@psyche-agent-runtime/ai/types";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import type { SearchParams } from "@psyche-agent-runtime/coding-agent/web/search/providers/base";
+import { searchOllama } from "@psyche-agent-runtime/coding-agent/web/search/providers/ollama";
+import { parseSearchQuery } from "@psyche-agent-runtime/coding-agent/web/search/query";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 
 const catalogAuthStorage = createInMemoryAuthStorage();

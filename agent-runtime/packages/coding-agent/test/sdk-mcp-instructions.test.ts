@@ -2,27 +2,27 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock,
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, type Context } from "@lina-agent-runtime/ai";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { closeModelCache } from "@lina-agent-runtime/catalog/model-cache";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { reset as resetCapabilityCache } from "@lina-agent-runtime/coding-agent/capability";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { HostLink } from "@lina-agent-runtime/coding-agent/mcp/link";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
+import { AuthStorage, type Context } from "@psyche-agent-runtime/ai";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { closeModelCache } from "@psyche-agent-runtime/catalog/model-cache";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { reset as resetCapabilityCache } from "@psyche-agent-runtime/coding-agent/capability";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { HostLink } from "@psyche-agent-runtime/coding-agent/mcp/link";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
 import {
 	isMcpConnectionStatusEvent,
 	MCP_CONNECTION_STATUS_EVENT_CHANNEL,
 	type McpConnectionStatusEvent,
-} from "@lina-agent-runtime/coding-agent/mcp/startup-events";
-import type { MCPStdioServerConfig } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { type CreateAgentSessionOptions, createAgentSession } from "@lina-agent-runtime/coding-agent/sdk";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { EventBus } from "@lina-agent-runtime/coding-agent/utils/event-bus";
-import { removeSyncWithRetries, Snowflake } from "@lina-agent-runtime/utils";
-import { getAgentDir, setAgentDir } from "@lina-agent-runtime/utils/dirs";
+} from "@psyche-agent-runtime/coding-agent/mcp/startup-events";
+import type { MCPStdioServerConfig } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { type CreateAgentSessionOptions, createAgentSession } from "@psyche-agent-runtime/coding-agent/sdk";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { EventBus } from "@psyche-agent-runtime/coding-agent/utils/event-bus";
+import { removeSyncWithRetries, Snowflake } from "@psyche-agent-runtime/utils";
+import { getAgentDir, setAgentDir } from "@psyche-agent-runtime/utils/dirs";
 import {
 	BOUNDED_GUIDANCE_MODE,
 	BOUNDED_GUIDANCE_TOOL_COUNT,

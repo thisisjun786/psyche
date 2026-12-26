@@ -1,6 +1,6 @@
 /** One session driven by wire frames (docs/core/engine.md). */
 import * as path from "node:path";
-import { type AgentToolResult, ThinkingLevel } from "@lina-agent-runtime/agent-core";
+import { type AgentToolResult, ThinkingLevel } from "@psyche-agent-runtime/agent-core";
 import {
 	type Api,
 	type AssistantMessage,
@@ -11,10 +11,10 @@ import {
 	type PriorRequest,
 	REQUEST_ID_HEADER,
 	type StreamOptions,
-} from "@lina-agent-runtime/ai";
-import { streamOpenAICompletions } from "@lina-agent-runtime/ai/providers/openai-completions";
-import { sendsImageInputOnWire } from "@lina-agent-runtime/ai/providers/vision-guard";
-import { extractRetryHint, logger, prompt } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import { streamOpenAICompletions } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { sendsImageInputOnWire } from "@psyche-agent-runtime/ai/providers/vision-guard";
+import { extractRetryHint, logger, prompt } from "@psyche-agent-runtime/utils";
 import { ModelRegistry } from "../packages/coding-agent/src/config/model-registry";
 import { setCommandConfigValuesEnabled } from "../packages/coding-agent/src/config/resolve-config-value";
 import { Settings } from "../packages/coding-agent/src/config/settings";

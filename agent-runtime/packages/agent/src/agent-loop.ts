@@ -26,7 +26,7 @@ import {
 	toolWireSchema,
 	type UserMessage,
 	withRequestServiceTier,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import {
 	type Dialect,
 	encodeInbandToolHistory,
@@ -34,11 +34,11 @@ import {
 	renderInbandToolPrompt,
 	renderToolExamples,
 	wrapInbandToolStream,
-} from "@lina-agent-runtime/ai/dialect";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { appendDuplicateSuffix, MAX_TOOL_CALL_ID_LENGTH } from "@lina-agent-runtime/ai/providers/transform-messages";
-import { getStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
-import { isDsmlLeakRecoveryTarget, removeDsmlToolMarkupLeak } from "@lina-agent-runtime/ai/utils/dsml-leak";
+} from "@psyche-agent-runtime/ai/dialect";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { appendDuplicateSuffix, MAX_TOOL_CALL_ID_LENGTH } from "@psyche-agent-runtime/ai/providers/transform-messages";
+import { getStreamingPartialJson } from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { isDsmlLeakRecoveryTarget, removeDsmlToolMarkupLeak } from "@psyche-agent-runtime/ai/utils/dsml-leak";
 import {
 	createHarmonyAuditEvent,
 	detectHarmonyLeakInAssistantMessage,
@@ -48,11 +48,11 @@ import {
 	isHarmonyLeakMitigationTarget,
 	recoverHarmonyToolCall,
 	signalListLabel,
-} from "@lina-agent-runtime/ai/utils/harmony-leak";
-import { schemaDefinesProperty } from "@lina-agent-runtime/ai/utils/schema/json-schema-validator";
-import { stamp } from "@lina-agent-runtime/ai/utils/schema/stamps";
-import { cloneJsonTree, Laps, logger, sanitizeText, structuredCloneJSON, toError } from "@lina-agent-runtime/utils";
-import { INTENT_FIELD } from "@lina-agent-runtime/wire";
+} from "@psyche-agent-runtime/ai/utils/harmony-leak";
+import { schemaDefinesProperty } from "@psyche-agent-runtime/ai/utils/schema/json-schema-validator";
+import { stamp } from "@psyche-agent-runtime/ai/utils/schema/stamps";
+import { cloneJsonTree, Laps, logger, sanitizeText, structuredCloneJSON, toError } from "@psyche-agent-runtime/utils";
+import { INTENT_FIELD } from "@psyche-agent-runtime/wire";
 import type { InheritedToolDescriptions } from "./inherited-tool-descriptions";
 import { LiveSteeringChannel } from "./live-steering";
 import { agentPauseGate } from "./pause";

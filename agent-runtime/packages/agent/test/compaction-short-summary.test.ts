@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { ThinkingLevel } from "@lina-agent-runtime/agent-core";
+import { ThinkingLevel } from "@psyche-agent-runtime/agent-core";
 import {
 	type CompactionSettings,
 	compact,
 	generateSummary,
 	type SummaryOptions,
-} from "@lina-agent-runtime/agent-core/compaction";
-import { type AssistantMessage, Effort, type Model } from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+} from "@psyche-agent-runtime/agent-core/compaction";
+import { type AssistantMessage, Effort, type Model } from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { createAssistantMessage } from "./helpers";
 import { makePreparation, sonnet, textReply } from "./helpers/tagent2";
 

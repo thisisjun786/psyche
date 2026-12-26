@@ -2,21 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { loadSkillsFromDir } from "@lina-agent-runtime/coding-agent/extensibility/skills";
-import { InternalUrlRouter } from "@lina-agent-runtime/coding-agent/internal-urls";
-import { readMcpResource } from "@lina-agent-runtime/coding-agent/internal-urls/mcp-protocol";
-import { parseInternalUrl } from "@lina-agent-runtime/coding-agent/internal-urls/parse";
-import { InternalUrlFilesystem } from "@lina-agent-runtime/coding-agent/internal-urls/url-filesystem";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { loadSkillsFromDir } from "@psyche-agent-runtime/coding-agent/extensibility/skills";
+import { InternalUrlRouter } from "@psyche-agent-runtime/coding-agent/internal-urls";
+import { readMcpResource } from "@psyche-agent-runtime/coding-agent/internal-urls/mcp-protocol";
+import { parseInternalUrl } from "@psyche-agent-runtime/coding-agent/internal-urls/parse";
+import { InternalUrlFilesystem } from "@psyche-agent-runtime/coding-agent/internal-urls/url-filesystem";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
 import type {
 	MCPResource,
 	MCPResourceReadResult,
 	MCPResourceTemplate,
-} from "@lina-agent-runtime/coding-agent/mcp/types";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { withTimeout } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/mcp/types";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { withTimeout } from "@psyche-agent-runtime/utils";
 import { readText } from "../helpers/ucodingagen8";
 
 type Catalog = { resources: MCPResource[]; templates: MCPResourceTemplate[] };

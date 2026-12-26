@@ -1,4 +1,4 @@
-import type { Context, Message, Tool } from "@lina-agent-runtime/ai";
+import type { Context, Message, Tool } from "@psyche-agent-runtime/ai";
 
 /**
  * Last wire definition this Agent sent for each tool name, so a provider that keeps

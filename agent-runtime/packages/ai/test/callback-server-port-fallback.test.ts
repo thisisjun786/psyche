@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { ConfigurationError } from "@lina-agent-runtime/ai/error";
+import { ConfigurationError } from "@psyche-agent-runtime/ai/error";
 import { occupyPort, ProbeCallbackFlow, startCallbackFlow } from "./helpers/uai2";
 
 afterEach(() => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { getBundledModels } from "@lina-agent-runtime/catalog/models";
-import { DEFAULT_MODEL_PER_PROVIDER } from "@lina-agent-runtime/catalog/provider-models";
-import { pickDefaultAvailableModel } from "@lina-agent-runtime/coding-agent/config/model-resolver";
+import { getBundledModels } from "@psyche-agent-runtime/catalog/models";
+import { DEFAULT_MODEL_PER_PROVIDER } from "@psyche-agent-runtime/catalog/provider-models";
+import { pickDefaultAvailableModel } from "@psyche-agent-runtime/coding-agent/config/model-resolver";
 
 // The old default was absent from Synthetic's catalog, so availability order won.
 describe("provider default selection", () => {

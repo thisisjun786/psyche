@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, spyOn, test, vi } from "bun:test";
-import { setRuntimeProviderRule } from "@lina-agent-runtime/catalog/compat/cascade";
-import { readModelCache, writeModelCache } from "@lina-agent-runtime/catalog/model-cache";
-import { fingerprintStaticModels } from "@lina-agent-runtime/catalog/model-manager";
-import * as catalogModels from "@lina-agent-runtime/catalog/models";
-import { EARLIEST_EFFECTIVE_FROM, NO_RECURRING_TARIFF } from "@lina-agent-runtime/catalog/pricing";
-import type { Api } from "@lina-agent-runtime/catalog/types";
-import { mergeDiscoveredModel } from "@lina-agent-runtime/coding-agent/config/model-patch";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
+import { setRuntimeProviderRule } from "@psyche-agent-runtime/catalog/compat/cascade";
+import { readModelCache, writeModelCache } from "@psyche-agent-runtime/catalog/model-cache";
+import { fingerprintStaticModels } from "@psyche-agent-runtime/catalog/model-manager";
+import * as catalogModels from "@psyche-agent-runtime/catalog/models";
+import { EARLIEST_EFFECTIVE_FROM, NO_RECURRING_TARIFF } from "@psyche-agent-runtime/catalog/pricing";
+import type { Api } from "@psyche-agent-runtime/catalog/types";
+import { mergeDiscoveredModel } from "@psyche-agent-runtime/coding-agent/config/model-patch";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
 import { testModel, useRegistryFixture } from "./helpers/t-model-3";
 
 const OPENAI_URL = "https://api.openai.com/v1";

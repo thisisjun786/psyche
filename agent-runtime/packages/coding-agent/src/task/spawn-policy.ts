@@ -1,4 +1,4 @@
-import { $env } from "@lina-agent-runtime/utils";
+import { $env } from "@psyche-agent-runtime/utils";
 import type { ToolSession } from "../tools";
 import { cfgTaskMaxRecursionDepth } from "./settings";
 import { canSpawnAtDepth } from "./types";

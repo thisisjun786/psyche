@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "bun:test";
-import type { AgentTool } from "@lina-agent-runtime/agent-core";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { observeSubagentRun } from "@lina-agent-runtime/coding-agent/task/executor";
-import { TodoTool } from "@lina-agent-runtime/coding-agent/tools";
+import type { AgentTool } from "@psyche-agent-runtime/agent-core";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { observeSubagentRun } from "@psyche-agent-runtime/coding-agent/task/executor";
+import { TodoTool } from "@psyche-agent-runtime/coding-agent/tools";
 import { createTestSession, disposeTestSessions, harnessDir } from "../helpers/t-agent-session-7";
 
 afterEach(async () => {

@@ -1,6 +1,6 @@
-import { type } from "@lina-agent-runtime/schema";
-import type { Tool } from "@lina-agent-runtime/ai";
-import { prompt } from "@lina-agent-runtime/utils";
+import { type } from "@psyche-agent-runtime/schema";
+import type { Tool } from "@psyche-agent-runtime/ai";
+import { prompt } from "@psyche-agent-runtime/utils";
 import type { CustomTool } from "../packages/coding-agent/src/extensibility/custom-tools/types";
 import { TOOL_SEARCH } from "./frames";
 import description from "./tool-search.md" with { type: "text" };

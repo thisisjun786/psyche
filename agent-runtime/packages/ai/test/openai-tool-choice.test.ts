@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
+import { type } from "@psyche-agent-runtime/schema";
 import {
 	type OpenAICompletionsOptions,
 	streamOpenAICompletions,
-} from "@lina-agent-runtime/ai/providers/openai-completions";
-import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
-import type { Context, Message, Model, ModelSpec, Tool, ToolChoice } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import * as piUtils from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import type { Context, Message, Model, ModelSpec, Tool, ToolChoice } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import * as piUtils from "@psyche-agent-runtime/utils";
 import { type Body, capturePayload } from "./helpers/tai12";
 
 const tool = (name: string, parameters: Tool["parameters"] = type({ text: "string" })): Tool => ({

@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { getEnvApiKey } from "@lina-agent-runtime/ai/env-api-key";
-import { getOAuthProviders } from "@lina-agent-runtime/ai/registry/oauth";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { getBundledModels } from "@lina-agent-runtime/catalog/models";
+import { getEnvApiKey } from "@psyche-agent-runtime/ai/env-api-key";
+import { getOAuthProviders } from "@psyche-agent-runtime/ai/registry/oauth";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { getBundledModels } from "@psyche-agent-runtime/catalog/models";
 import {
 	DEFAULT_MODEL_PER_PROVIDER,
 	PROVIDER_DESCRIPTORS,
-} from "@lina-agent-runtime/catalog/provider-models/descriptors";
-import { aiandModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+} from "@psyche-agent-runtime/catalog/provider-models/descriptors";
+import { aiandModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import { discoverById, listFetch, restoreEnvAfterEach } from "./helpers/ucatalog2";
 
 restoreEnvAfterEach("AIAND_API_KEY", "AIAND_BASE_URL");

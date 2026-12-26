@@ -1,5 +1,5 @@
-import { type } from "@lina-agent-runtime/schema";
-import type { AgentTool, AgentToolResult } from "@lina-agent-runtime/agent-core/types";
+import { type } from "@psyche-agent-runtime/schema";
+import type { AgentTool, AgentToolResult } from "@psyche-agent-runtime/agent-core/types";
 
 export interface GetCurrentTimeResult extends AgentToolResult<{ utcTimestamp: number }> {}
 

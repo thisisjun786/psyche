@@ -1,6 +1,6 @@
 //! `cmp` builtin: compare two files byte by byte.
 //!
-//! Ported from the `lina-agent-runtime-shell` in-process implementation.
+//! Ported from the `psyche-agent-runtime-shell` in-process implementation.
 
 use std::{
 	ffi::{OsStr, OsString},
@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use lina_agent_runtime_vfs::{BlockingFs, File};
+use psyche_agent_runtime_vfs::{BlockingFs, File};
 
 use crate::host::{Host, Stdin, Utility, format_usage, matches_parser};
 

@@ -1,22 +1,22 @@
-import { Agent, type AgentMessage, type AgentOptions, type AgentTool } from "@lina-agent-runtime/agent-core";
-import type { Model } from "@lina-agent-runtime/ai";
-import { createMockModel, type MockModel, type MockModelOptions } from "@lina-agent-runtime/ai/providers/mock";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+import { Agent, type AgentMessage, type AgentOptions, type AgentTool } from "@psyche-agent-runtime/agent-core";
+import type { Model } from "@psyche-agent-runtime/ai";
+import { createMockModel, type MockModel, type MockModelOptions } from "@psyche-agent-runtime/ai/providers/mock";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 import {
 	ExtensionRuntime,
 	loadExtensionFromFactory,
-} from "@lina-agent-runtime/coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@lina-agent-runtime/coding-agent/extensibility/extensions/runner";
-import type { ExtensionFactory } from "@lina-agent-runtime/coding-agent/extensibility/extensions/types";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@lina-agent-runtime/coding-agent/session/agent-session-types";
-import type { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { TodoTool } from "@lina-agent-runtime/coding-agent/tools";
-import { EventBus } from "@lina-agent-runtime/coding-agent/utils/event-bus";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/runner";
+import type { ExtensionFactory } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/types";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@psyche-agent-runtime/coding-agent/session/agent-session-types";
+import type { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { TodoTool } from "@psyche-agent-runtime/coding-agent/tools";
+import { EventBus } from "@psyche-agent-runtime/coding-agent/utils/event-bus";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { createAssistantMessage, createInMemoryAuthStorage } from "./agent-session-setup";
 
 let temp: TempDir | undefined;

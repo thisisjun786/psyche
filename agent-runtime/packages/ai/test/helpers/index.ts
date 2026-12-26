@@ -1,10 +1,10 @@
 import { afterEach, beforeEach } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Model } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import type { ModelSpec } from "@lina-agent-runtime/catalog/types";
-import { isEnoent } from "@lina-agent-runtime/utils";
+import type { Model } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import type { ModelSpec } from "@psyche-agent-runtime/catalog/types";
+import { isEnoent } from "@psyche-agent-runtime/utils";
 
 export async function withEnv(
 	overrides: Record<string, string | undefined>,

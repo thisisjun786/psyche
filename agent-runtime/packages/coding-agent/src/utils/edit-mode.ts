@@ -1,5 +1,5 @@
-import { classifyModel } from "@lina-agent-runtime/catalog/identity";
-import { $flag } from "@lina-agent-runtime/utils";
+import { classifyModel } from "@psyche-agent-runtime/catalog/identity";
+import { $flag } from "@psyche-agent-runtime/utils";
 
 import type { EditMode } from "../tools/details/edit";
 import type { Settings } from "../config/settings";

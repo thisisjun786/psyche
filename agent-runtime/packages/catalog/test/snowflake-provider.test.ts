@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { seedModels } from "@lina-agent-runtime/catalog/compat/providers";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { seedModels } from "@psyche-agent-runtime/catalog/compat/providers";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
 
 const gpt51 = seedModels("snowflake").find(model => model.id === "openai-gpt-5.1")!;
 

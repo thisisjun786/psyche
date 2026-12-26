@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { HistoryStorage } from "@lina-agent-runtime/coding-agent/session/history-storage";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { HistoryStorage } from "@psyche-agent-runtime/coding-agent/session/history-storage";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 let tempDir: TempDir | null = null;
 

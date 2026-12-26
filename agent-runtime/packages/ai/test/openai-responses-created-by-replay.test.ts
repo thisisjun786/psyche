@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { type as schemaType } from "@lina-agent-runtime/schema";
-import { streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
+import { type as schemaType } from "@psyche-agent-runtime/schema";
+import { streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
 import type {
 	AssistantMessage,
 	Context,
@@ -11,10 +11,10 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 	UserMessage,
-} from "@lina-agent-runtime/ai/types";
-import { createOpenAIResponsesHistoryPayload } from "@lina-agent-runtime/ai/utils";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import * as piUtils from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/types";
+import { createOpenAIResponsesHistoryPayload } from "@psyche-agent-runtime/ai/utils";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import * as piUtils from "@psyche-agent-runtime/utils";
 import { endpoint, type ResponsesWireEvent, send, sse, textEvents } from "./fixtures/openai-responses-server";
 import { assistantMessage, captureRequest, responsesModel, toolResult, type WireItem } from "./helpers/tai4";
 

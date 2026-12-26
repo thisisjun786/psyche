@@ -2,13 +2,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { EditTool } from "@lina-agent-runtime/coding-agent/edit";
-import { getEditStore } from "@lina-agent-runtime/coding-agent/edit/store";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { GrepTool } from "@lina-agent-runtime/coding-agent/tools/grep";
-import { removeWithRetries } from "@lina-agent-runtime/utils";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { EditTool } from "@psyche-agent-runtime/coding-agent/edit";
+import { getEditStore } from "@psyche-agent-runtime/coding-agent/edit/store";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { GrepTool } from "@psyche-agent-runtime/coding-agent/tools/grep";
+import { removeWithRetries } from "@psyche-agent-runtime/utils";
 
 import { fileToolSession, textOutput } from "./helpers/Ucodingagen26";
 

@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { Agent, type AgentMessage } from "@lina-agent-runtime/agent-core";
-import { AsyncJobManager } from "@lina-agent-runtime/coding-agent/async/job-manager";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { IrcBus, type IrcBusApi } from "@lina-agent-runtime/coding-agent/irc/bus";
-import { executeSend } from "@lina-agent-runtime/coding-agent/irc/messaging";
-import { type IrcMessage } from "@lina-agent-runtime/coding-agent/irc/irc-types";
-import { AgentLifecycleManager } from "@lina-agent-runtime/coding-agent/registry/agent-lifecycle";
-import { AgentRegistry, type AgentRegistryApi } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import { AgentSession, type AgentSessionEvent } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import type { AsyncNotifyEntry } from "@lina-agent-runtime/coding-agent/session/async-notify";
-import { IrcBridge, type IrcBridgeHost } from "@lina-agent-runtime/coding-agent/session/irc-bridge";
-import type { CustomMessage } from "@lina-agent-runtime/coding-agent/session/messages";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { ASYNC_NOTIFY_MESSAGE_TYPE } from "@lina-agent-runtime/coding-agent/session/transcript/messages";
-import { attachIrcWakeTurnMonitor } from "@lina-agent-runtime/coding-agent/task/executor";
-import type { AgentDefinition } from "@lina-agent-runtime/coding-agent/task/types";
+import { Agent, type AgentMessage } from "@psyche-agent-runtime/agent-core";
+import { AsyncJobManager } from "@psyche-agent-runtime/coding-agent/async/job-manager";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { IrcBus, type IrcBusApi } from "@psyche-agent-runtime/coding-agent/irc/bus";
+import { executeSend } from "@psyche-agent-runtime/coding-agent/irc/messaging";
+import { type IrcMessage } from "@psyche-agent-runtime/coding-agent/irc/irc-types";
+import { AgentLifecycleManager } from "@psyche-agent-runtime/coding-agent/registry/agent-lifecycle";
+import { AgentRegistry, type AgentRegistryApi } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import { AgentSession, type AgentSessionEvent } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import type { AsyncNotifyEntry } from "@psyche-agent-runtime/coding-agent/session/async-notify";
+import { IrcBridge, type IrcBridgeHost } from "@psyche-agent-runtime/coding-agent/session/irc-bridge";
+import type { CustomMessage } from "@psyche-agent-runtime/coding-agent/session/messages";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { ASYNC_NOTIFY_MESSAGE_TYPE } from "@psyche-agent-runtime/coding-agent/session/transcript/messages";
+import { attachIrcWakeTurnMonitor } from "@psyche-agent-runtime/coding-agent/task/executor";
+import type { AgentDefinition } from "@psyche-agent-runtime/coding-agent/task/types";
 import { createSessionDefaults } from "../helpers/session-defaults";
 
 /** Poll until `predicate` holds; frames ride real WebCrypto, which no fake clock drives. */

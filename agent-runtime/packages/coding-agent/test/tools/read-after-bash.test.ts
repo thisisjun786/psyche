@@ -8,14 +8,14 @@ import {
 	type AgentToolContext,
 	agentLoop,
 	type ToolCallContext,
-} from "@lina-agent-runtime/agent-core";
-import type { Message, ToolResultMessage } from "@lina-agent-runtime/ai";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { BashTool } from "@lina-agent-runtime/coding-agent/tools/bash";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { removeWithRetries } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/agent-core";
+import type { Message, ToolResultMessage } from "@psyche-agent-runtime/ai";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { BashTool } from "@psyche-agent-runtime/coding-agent/tools/bash";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { removeWithRetries } from "@psyche-agent-runtime/utils";
 
 const temporaryDirectories: string[] = [];
 

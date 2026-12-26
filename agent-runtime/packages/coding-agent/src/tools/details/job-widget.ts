@@ -1,4 +1,4 @@
-import type { TspTone } from "@lina-agent-runtime/wire";
+import type { TspTone } from "@psyche-agent-runtime/wire";
 
 /** Where a widget's view stands. */
 export type JobWidgetState =

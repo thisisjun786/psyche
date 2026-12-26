@@ -7,13 +7,13 @@
  * of the run.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { Model } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { TurnRecovery, type TurnRecoveryHost } from "@lina-agent-runtime/coding-agent/session/turn-recovery";
-import { runSubprocess } from "@lina-agent-runtime/coding-agent/task/executor";
-import type { AgentProgress } from "@lina-agent-runtime/coding-agent/task/task-details";
+import type { Model } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { TurnRecovery, type TurnRecoveryHost } from "@psyche-agent-runtime/coding-agent/session/turn-recovery";
+import { runSubprocess } from "@psyche-agent-runtime/coding-agent/task/executor";
+import type { AgentProgress } from "@psyche-agent-runtime/coding-agent/task/task-details";
 import {
 	assistantStop,
 	childSessionDefaults,

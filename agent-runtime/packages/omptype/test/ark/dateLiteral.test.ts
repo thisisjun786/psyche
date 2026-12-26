@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema/ark";
+import { type } from "@psyche-agent-runtime/schema/ark";
 import { expectAllows } from "../helpers/tomptype1";
 
 const now = new Date();

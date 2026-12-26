@@ -4,9 +4,9 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { ProviderHttpError } from "@lina-agent-runtime/ai/error";
-import type { FetchImpl } from "@lina-agent-runtime/ai/types";
-import type { UsageCredential } from "@lina-agent-runtime/ai/usage";
+import { ProviderHttpError } from "@psyche-agent-runtime/ai/error";
+import type { FetchImpl } from "@psyche-agent-runtime/ai/types";
+import type { UsageCredential } from "@psyche-agent-runtime/ai/usage";
 import { githubCopilotUsageProvider } from "../src/usage/github-copilot";
 
 interface BillingItem {

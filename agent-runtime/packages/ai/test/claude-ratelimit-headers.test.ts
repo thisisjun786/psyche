@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { parseClaudeRateLimitHeaders } from "@lina-agent-runtime/ai/usage/claude";
+import { parseClaudeRateLimitHeaders } from "@psyche-agent-runtime/ai/usage/claude";
 
 const now = 1_780_400_000_000;
 const prefix = "anthropic-ratelimit-unified-";

@@ -1,6 +1,6 @@
-import type { Agent } from "@lina-agent-runtime/agent-core";
-import type { Message } from "@lina-agent-runtime/ai";
-import { formatDuration, logger, prompt } from "@lina-agent-runtime/utils";
+import type { Agent } from "@psyche-agent-runtime/agent-core";
+import type { Message } from "@psyche-agent-runtime/ai";
+import { formatDuration, logger, prompt } from "@psyche-agent-runtime/utils";
 import type { Settings } from "../config/settings";
 import type { AsyncJobManagerApi } from "../async";
 import { heldShellProcesses } from "../exec/bash-executor";

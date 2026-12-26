@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { seedModels } from "@lina-agent-runtime/catalog/compat/providers";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
+import { seedModels } from "@psyche-agent-runtime/catalog/compat/providers";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
 import {
 	DEFAULT_MODEL_PER_PROVIDER,
 	PROVIDER_DESCRIPTORS,
-} from "@lina-agent-runtime/catalog/provider-models/descriptors";
-import { filterModelsDevCatalogRows } from "@lina-agent-runtime/catalog/provider-models/models-dev-policies";
-import { bedrockMantleModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { FetchImpl } from "@lina-agent-runtime/catalog/types";
+} from "@psyche-agent-runtime/catalog/provider-models/descriptors";
+import { filterModelsDevCatalogRows } from "@psyche-agent-runtime/catalog/provider-models/models-dev-policies";
+import { bedrockMantleModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { FetchImpl } from "@psyche-agent-runtime/catalog/types";
 import { fixtureModel } from "./helpers/ucatalog1";
 
 const mantle = "bedrock-mantle";

@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { readSessionHeaderId } from "@lina-agent-runtime/coding-agent/session/session-loader";
+import { readSessionHeaderId } from "@psyche-agent-runtime/coding-agent/session/session-loader";
 import {
 	SessionManager,
 	type SessionPersistenceNotice,
-} from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { FileSessionStorage, tryAcquireSessionLease } from "@lina-agent-runtime/coding-agent/session/session-storage";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { FileSessionStorage, tryAcquireSessionLease } from "@psyche-agent-runtime/coding-agent/session/session-storage";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const SESSION_MANAGER_MODULE = path.join(import.meta.dir, "../../src/session/session-manager.ts");
 

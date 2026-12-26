@@ -1,13 +1,13 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it, setSystemTime, vi } from "bun:test";
-import { AuthStorage, type FetchImpl, type Model, SqliteAuthCredentialStore } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { cfgModelProviderOrder } from "@lina-agent-runtime/coding-agent/config/model-settings";
-import { resetSettingsForTest, Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { rankXAIProviders, searchXAI, XAIProvider } from "@lina-agent-runtime/coding-agent/web/search/providers/xai";
-import type { SearchParams } from "@lina-agent-runtime/coding-agent/web/search/providers/base";
-import { SearchProviderError } from "@lina-agent-runtime/coding-agent/web/search/types";
+import { AuthStorage, type FetchImpl, type Model, SqliteAuthCredentialStore } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { cfgModelProviderOrder } from "@psyche-agent-runtime/coding-agent/config/model-settings";
+import { resetSettingsForTest, Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { rankXAIProviders, searchXAI, XAIProvider } from "@psyche-agent-runtime/coding-agent/web/search/providers/xai";
+import type { SearchParams } from "@psyche-agent-runtime/coding-agent/web/search/providers/base";
+import { SearchProviderError } from "@psyche-agent-runtime/coding-agent/web/search/types";
 
 type CapturedRequest = {
 	url: string;

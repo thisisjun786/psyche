@@ -8,7 +8,7 @@ use jiff::{
 	fmt::strtime::{BrokenDownTime, Config, PosixCustom},
 	tz::TimeZone,
 };
-use lina_agent_runtime_xfs::watch::{Backend, Batch, Flags};
+use psyche_agent_runtime_xfs::watch::{Backend, Batch, Flags};
 use regex::bytes::{Regex, RegexBuilder};
 use smallvec::SmallVec;
 

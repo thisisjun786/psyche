@@ -4,7 +4,7 @@ import {
 	convertAnthropicMessages,
 	streamAnthropic,
 	supportsAnthropicCompaction,
-} from "@lina-agent-runtime/ai/providers/anthropic";
+} from "@psyche-agent-runtime/ai/providers/anthropic";
 import type {
 	AssistantMessage,
 	Context,
@@ -13,9 +13,9 @@ import type {
 	ModelSpec,
 	Tool,
 	UserMessage,
-} from "@lina-agent-runtime/ai/types";
-import { requestBodyText } from "@lina-agent-runtime/ai/utils/request-body";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/types";
+import { requestBodyText } from "@psyche-agent-runtime/ai/utils/request-body";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { withEnv, withOfficialAnthropicEndpoint } from "./helpers";
 
 const spec: ModelSpec<"anthropic-messages"> = {

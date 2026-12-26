@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as path from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { Agent } from "@lina-agent-runtime/agent-core";
-import { getMessageFromEntry } from "@lina-agent-runtime/agent-core/compaction/messages";
-import type { AssistantMessage, Context } from "@lina-agent-runtime/ai";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { convertToLlm } from "@lina-agent-runtime/coding-agent/session/messages";
-import { buildSessionContext } from "@lina-agent-runtime/coding-agent/session/session-context";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { logger, TempDir } from "@lina-agent-runtime/utils";
+import { Agent } from "@psyche-agent-runtime/agent-core";
+import { getMessageFromEntry } from "@psyche-agent-runtime/agent-core/compaction/messages";
+import type { AssistantMessage, Context } from "@psyche-agent-runtime/ai";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { convertToLlm } from "@psyche-agent-runtime/coding-agent/session/messages";
+import { buildSessionContext } from "@psyche-agent-runtime/coding-agent/session/session-context";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { logger, TempDir } from "@psyche-agent-runtime/utils";
 
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 

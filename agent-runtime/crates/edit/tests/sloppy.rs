@@ -1,7 +1,7 @@
 mod common;
 
 use common::{DiskWriter, Workspace, run_fixture};
-use lina_agent_runtime_edit::{
+use psyche_agent_runtime_edit::{
 	EditError, EditMode, EditStore, ModeEngine,
 	files::FileCache,
 	modes::sloppy::{

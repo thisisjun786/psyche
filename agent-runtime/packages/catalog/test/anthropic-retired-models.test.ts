@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { filterModelsDevCatalogRows } from "@lina-agent-runtime/catalog/provider-models/models-dev-policies";
-import type { ModelSpec } from "@lina-agent-runtime/catalog/types";
+import { filterModelsDevCatalogRows } from "@psyche-agent-runtime/catalog/provider-models/models-dev-policies";
+import type { ModelSpec } from "@psyche-agent-runtime/catalog/types";
 
 function anthropicModel(id: string, provider = "anthropic"): ModelSpec<"anthropic-messages"> {
 	return {

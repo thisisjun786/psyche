@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { BoundedJsonReadError, readBoundedBody, readBoundedJson } from "@lina-agent-runtime/utils/bounded-json";
+import { BoundedJsonReadError, readBoundedBody, readBoundedJson } from "@psyche-agent-runtime/utils/bounded-json";
 
 function chunked(chunks: string[], { close = true } = {}): Response {
 	const encoder = new TextEncoder();

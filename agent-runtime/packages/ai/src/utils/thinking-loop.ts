@@ -66,8 +66,8 @@
  * layer that recovers from loops; its stall error is an ordinary retryable
  * failure to callers. Disable detection with `PI_NO_THINKING_LOOP_GUARD=1`.
  */
-import { resolveCatalogPolicy } from "@lina-agent-runtime/catalog/compat/catalog-policy";
-import { logger, prompt } from "@lina-agent-runtime/utils";
+import { resolveCatalogPolicy } from "@psyche-agent-runtime/catalog/compat/catalog-policy";
+import { logger, prompt } from "@psyche-agent-runtime/utils";
 import * as AIError from "../error";
 import continuationPrompt from "../prompts/thinking-loop-continuation.md" with { type: "text" };
 import planningPrompt from "../prompts/thinking-planning-continuation.md" with { type: "text" };

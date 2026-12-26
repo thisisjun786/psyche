@@ -5,9 +5,9 @@ import {
 	type CredentialCipher,
 	credentialVaultAvailable,
 	loadCredentialCipher,
-} from "@lina-agent-runtime/ai/auth/credential-cipher";
-import { getAgentDbPath, getAgentDir, logger } from "@lina-agent-runtime/utils";
-import { openSqliteDatabase } from "@lina-agent-runtime/utils/sqlite";
+} from "@psyche-agent-runtime/ai/auth/credential-cipher";
+import { getAgentDbPath, getAgentDir, logger } from "@psyche-agent-runtime/utils";
+import { openSqliteDatabase } from "@psyche-agent-runtime/utils/sqlite";
 import { normalizeSecretId } from "./id";
 
 const SCHEMA = `

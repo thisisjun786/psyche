@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { scope, type } from "@lina-agent-runtime/schema/ark";
+import { scope, type } from "@psyche-agent-runtime/schema/ark";
 
 const boxScope = () => scope({ "box<t,u>": { box: "t|u" }, bitBox: "box<0,1>" });
 

@@ -1,4 +1,4 @@
-import { isRecord } from "@lina-agent-runtime/utils";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import { MCPErrorCode } from "./protocol";
 import type { JsonRpcError } from "./types";
 

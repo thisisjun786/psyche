@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { convertAnthropicMessages } from "@lina-agent-runtime/ai/providers/anthropic";
-import { transformMessages } from "@lina-agent-runtime/ai/providers/transform-messages";
-import type { AssistantMessage, UserMessage } from "@lina-agent-runtime/ai/types";
+import { convertAnthropicMessages } from "@psyche-agent-runtime/ai/providers/anthropic";
+import { transformMessages } from "@psyche-agent-runtime/ai/providers/transform-messages";
+import type { AssistantMessage, UserMessage } from "@psyche-agent-runtime/ai/types";
 import { assistant } from "./helpers/tai7";
 import { testModel } from "./helpers/uai2";
 

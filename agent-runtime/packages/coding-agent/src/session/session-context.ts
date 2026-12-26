@@ -1,16 +1,16 @@
-import type { AgentMessage } from "@lina-agent-runtime/agent-core";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core";
 import {
 	canReplayRemoteCompaction,
 	getAnthropicCompactionPayload,
 	isTurnStartEntry,
-} from "@lina-agent-runtime/agent-core/compaction";
+} from "@psyche-agent-runtime/agent-core/compaction";
 import {
 	coerceServiceTierByFamily,
 	type Model,
 	type OpenAIResponsesHistoryPayload,
 	type ServiceTierByFamily,
-} from "@lina-agent-runtime/ai";
-import { isRecord } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import { CONTEXT_NOTES_ENTRY_TYPE, getContextNotes, renderContextNotes } from "./context-notes";
 import {
 	createBranchSummaryMessage,

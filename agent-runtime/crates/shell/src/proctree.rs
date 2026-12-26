@@ -8,11 +8,11 @@ use std::{
 use anyhow::Result;
 /// Current state of a process reference.
 ///
-/// Defined in `lina-agent-runtime-builtins` alongside the process-table
+/// Defined in `psyche-agent-runtime-builtins` alongside the process-table
 /// snapshots its process builtins read, and re-exported here so this module —
-/// and `lina-agent-runtime-natives` through it — keeps one status type for both
+/// and `psyche-agent-runtime-natives` through it — keeps one status type for both
 /// concerns.
-pub use lina_agent_runtime_builtins::ProcessStatus;
+pub use psyche_agent_runtime_builtins::ProcessStatus;
 
 use crate::cancel::CancelToken;
 
@@ -26,7 +26,7 @@ mod platform {
 		sync::Arc,
 	};
 
-	use lina_agent_runtime_builtins::proc_sys as sys;
+	use psyche_agent_runtime_builtins::proc_sys as sys;
 
 	use super::ProcessStatus;
 
@@ -265,7 +265,7 @@ mod platform {
 		ptr,
 	};
 
-	use lina_agent_runtime_builtins::proc_sys as sys;
+	use psyche_agent_runtime_builtins::proc_sys as sys;
 
 	use super::ProcessStatus;
 
@@ -513,7 +513,7 @@ mod platform {
 		sync::Arc,
 	};
 
-	use lina_agent_runtime_builtins::proc_sys as sys;
+	use psyche_agent_runtime_builtins::proc_sys as sys;
 	use smallvec::SmallVec;
 
 	use super::ProcessStatus;

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import {
 	deliveredImageSize,
 	type ImageTokenization,
 	imageTokens,
 	resolveImageMaxEdge,
 	resolveImageTokenization,
-} from "@lina-agent-runtime/catalog/compat/image-tokenization";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { isRecord } from "@lina-agent-runtime/utils/type-guards";
+} from "@psyche-agent-runtime/catalog/compat/image-tokenization";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { isRecord } from "@psyche-agent-runtime/utils/type-guards";
 import rules from "../src/compat/rules.json";
 import { fixtureModel } from "./helpers/ucatalog1";
 

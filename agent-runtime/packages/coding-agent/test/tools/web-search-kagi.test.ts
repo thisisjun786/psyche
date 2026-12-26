@@ -1,9 +1,9 @@
 import { afterAll, afterEach, describe, expect, it, setSystemTime, vi } from "bun:test";
-import type { AuthStorage, FetchImpl } from "@lina-agent-runtime/ai";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { type KagiSearchRequest, searchWithKagi } from "@lina-agent-runtime/coding-agent/web/kagi";
-import { KagiProvider, searchKagi } from "@lina-agent-runtime/coding-agent/web/search/providers/kagi";
-import { SearchProviderError } from "@lina-agent-runtime/coding-agent/web/search/types";
+import type { AuthStorage, FetchImpl } from "@psyche-agent-runtime/ai";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { type KagiSearchRequest, searchWithKagi } from "@psyche-agent-runtime/coding-agent/web/kagi";
+import { KagiProvider, searchKagi } from "@psyche-agent-runtime/coding-agent/web/search/providers/kagi";
+import { SearchProviderError } from "@psyche-agent-runtime/coding-agent/web/search/types";
 import { mockFetch } from "../helpers/fetch-mock";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 

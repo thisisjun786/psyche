@@ -20,8 +20,8 @@
  * Beyond standard MCP the tunnel carries the `omp/*` methods and `_meta` keys
  * declared here.
  */
-import { type } from "@lina-agent-runtime/schema";
-import { isRecord, stableStringifyJson, stringifyJsonLine } from "@lina-agent-runtime/utils";
+import { type } from "@psyche-agent-runtime/schema";
+import { isRecord, stableStringifyJson, stringifyJsonLine } from "@psyche-agent-runtime/utils";
 
 export interface UnitPolicy {
 	hold: "leases" | "persist" | "detached";

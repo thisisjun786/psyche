@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use lina_agent_runtime_shell::{
+use psyche_agent_runtime_shell::{
 	cancel::CancelToken,
 	shell::{ShellExecuteOptions, execute_shell},
 };

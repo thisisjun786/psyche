@@ -3,9 +3,9 @@ import type {
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
-} from "@lina-agent-runtime/agent-core";
-import { type } from "@lina-agent-runtime/schema";
-import { prompt } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/agent-core";
+import { type } from "@psyche-agent-runtime/schema";
+import { prompt } from "@psyche-agent-runtime/utils";
 import { raceJobSettlement } from "../async";
 import {
 	CodeKernels,

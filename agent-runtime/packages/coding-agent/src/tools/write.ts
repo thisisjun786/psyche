@@ -1,14 +1,14 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@lina-agent-runtime/schema";
+import { type } from "@psyche-agent-runtime/schema";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@lina-agent-runtime/agent-core";
+} from "@psyche-agent-runtime/agent-core";
 import {
 	BINARY_SNIFF_BYTES,
 	errorMessage,
@@ -18,7 +18,7 @@ import {
 	prompt,
 	untilAborted,
 	withFileLock,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import {
 	type ArchiveMemberContent,
 	archiveFormatFromPath,
@@ -28,8 +28,8 @@ import {
 	parseArchivePathCandidates,
 	readArchiveEntries,
 	writeArchive,
-} from "@lina-agent-runtime/utils/ar";
-import { assertNotHeldOpen } from "@lina-agent-runtime/utils/held-file";
+} from "@psyche-agent-runtime/utils/ar";
+import { assertNotHeldOpen } from "@psyche-agent-runtime/utils/held-file";
 import { detectLineEnding, normalizeToLF, restoreLineEndings } from "../edit/normalize";
 import { InternalUrlRouter, sessionResolveContext, sessionWriteContext } from "../internal-urls";
 import writeDescription from "../prompts/tools/write.md" with { type: "text" };

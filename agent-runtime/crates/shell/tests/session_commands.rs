@@ -11,7 +11,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use lina_agent_runtime_shell::{
+use psyche_agent_runtime_shell::{
 	SessionCommandFuture, SessionCommandHandler, SessionCommandRequest, SessionCommandResult,
 	SessionCommands, Shell, ShellRunOptions, ShellRunResult, cancel::CancelToken,
 	reserved_command_names,

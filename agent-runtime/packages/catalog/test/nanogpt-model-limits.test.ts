@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { nanoGptModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { nanoGptModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import { discoverById, listFetch } from "./helpers/ucatalog2";
 
 const PER_M = { currency: "USD", unit: "per_million_tokens" };

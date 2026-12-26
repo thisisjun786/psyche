@@ -4,8 +4,8 @@
  * Normalizes Copilot quota usage into the shared UsageReport schema.
  */
 
-import { toBoolean, toNumber } from "@lina-agent-runtime/catalog/utils";
-import { COPILOT_GITHUB_HEADERS, readCopilotTokenBilling } from "@lina-agent-runtime/catalog/wire/github-copilot";
+import { toBoolean, toNumber } from "@psyche-agent-runtime/catalog/utils";
+import { COPILOT_GITHUB_HEADERS, readCopilotTokenBilling } from "@psyche-agent-runtime/catalog/wire/github-copilot";
 import * as AIError from "../error";
 import type {
 	UsageAmount,

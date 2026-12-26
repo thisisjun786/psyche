@@ -1,4 +1,4 @@
-import { isRecord } from "@lina-agent-runtime/utils";
+import { isRecord } from "@psyche-agent-runtime/utils";
 
 /**
  * One `task.agentCompactionThresholdOverrides` or `compaction.modelThresholds`

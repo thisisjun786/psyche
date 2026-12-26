@@ -5,7 +5,7 @@ import {
 	type OpenAIGatewayRoutingParams,
 	type ResolveOpenAIOutputTokenInput,
 	resolveOpenAIOutputTokenParam,
-} from "@lina-agent-runtime/ai/providers/openai-shared";
+} from "@psyche-agent-runtime/ai/providers/openai-shared";
 
 const CEILING = 64_000;
 const DEFAULT: ResolveOpenAIOutputTokenInput = {

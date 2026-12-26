@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import * as compactionModule from "@lina-agent-runtime/agent-core/compaction";
-import { AsyncJobManager } from "@lina-agent-runtime/coding-agent/async";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import * as compactionModule from "@psyche-agent-runtime/agent-core/compaction";
+import { AsyncJobManager } from "@psyche-agent-runtime/coding-agent/async";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import { assistantMessage, compactionResult, useSessionHarness, userMessage } from "./helpers/agent-session-8";
 
 /**

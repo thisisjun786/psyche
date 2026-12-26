@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type CustomTool, toolCapability } from "@lina-agent-runtime/coding-agent/capability/tool";
-import { loadCapability } from "@lina-agent-runtime/coding-agent/discovery";
+import { type CustomTool, toolCapability } from "@psyche-agent-runtime/coding-agent/capability/tool";
+import { loadCapability } from "@psyche-agent-runtime/coding-agent/discovery";
 import {
 	discoverCustomToolPaths,
 	loadCustomTools,
-} from "@lina-agent-runtime/coding-agent/extensibility/custom-tools/loader";
+} from "@psyche-agent-runtime/coding-agent/extensibility/custom-tools/loader";
 import { SYMLINKS_USABLE } from "../helpers/symlink-support";
 import { useDiscoveryDirs, writeFile } from "../helpers/tcodingagen30-discovery-builtin";
 

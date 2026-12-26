@@ -7,8 +7,8 @@ import {
 	type OAuthCredential,
 	SqliteAuthCredentialStore,
 	type StoredAuthCredential,
-} from "@lina-agent-runtime/ai/auth-storage";
-import { TempDir } from "@lina-agent-runtime/utils/temp";
+} from "@psyche-agent-runtime/ai/auth-storage";
+import { TempDir } from "@psyche-agent-runtime/utils/temp";
 
 interface DiskAuthFixture {
 	dbPath: string;

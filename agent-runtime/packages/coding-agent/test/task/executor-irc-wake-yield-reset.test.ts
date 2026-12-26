@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { YieldTool } from "@lina-agent-runtime/coding-agent/tools/yield";
-import { attachIrcWakeTurnMonitor } from "@lina-agent-runtime/coding-agent/task/executor";
-import type { AgentDefinition } from "@lina-agent-runtime/coding-agent/task/types";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { YieldTool } from "@psyche-agent-runtime/coding-agent/tools/yield";
+import { attachIrcWakeTurnMonitor } from "@psyche-agent-runtime/coding-agent/task/executor";
+import type { AgentDefinition } from "@psyche-agent-runtime/coding-agent/task/types";
 import { createSessionDefaults } from "../helpers/session-defaults";
 
 const wakeAgent: AgentDefinition = { name: "task", description: "test", systemPrompt: "test", source: "bundled" };

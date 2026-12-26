@@ -7,23 +7,23 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@lina-agent-runtime/schema";
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import { buildOpenAiNativeHistory } from "@lina-agent-runtime/agent-core/compaction";
-import type { AssistantMessage, Context, ImageContent, Message } from "@lina-agent-runtime/ai";
-import { buildParams } from "@lina-agent-runtime/ai/providers/openai-responses";
+import { type } from "@psyche-agent-runtime/schema";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import { buildOpenAiNativeHistory } from "@psyche-agent-runtime/agent-core/compaction";
+import type { AssistantMessage, Context, ImageContent, Message } from "@psyche-agent-runtime/ai";
+import { buildParams } from "@psyche-agent-runtime/ai/providers/openai-responses";
 import type {
 	ResponseFileSearchToolCall,
 	ResponseFunctionWebSearch,
 	ResponseInputItem,
 	ResponseToolSearchOutputItemParam,
-} from "@lina-agent-runtime/ai/providers/openai-responses-wire";
-import { buildResponsesInput } from "@lina-agent-runtime/ai/providers/openai-shared";
-import { isJsonSchemaValueValid } from "@lina-agent-runtime/ai/utils/schema/json-schema-validator";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { richTextFromProviderText, richTextToMarkdownView } from "@lina-agent-runtime/coding-agent/atoms/format";
-import type { AsyncJob } from "@lina-agent-runtime/coding-agent/async";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+} from "@psyche-agent-runtime/ai/providers/openai-responses-wire";
+import { buildResponsesInput } from "@psyche-agent-runtime/ai/providers/openai-shared";
+import { isJsonSchemaValueValid } from "@psyche-agent-runtime/ai/utils/schema/json-schema-validator";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { richTextFromProviderText, richTextToMarkdownView } from "@psyche-agent-runtime/coding-agent/atoms/format";
+import type { AsyncJob } from "@psyche-agent-runtime/coding-agent/async";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 import {
 	buildSecretObfuscator,
 	builtinCredentialSecretEntries,
@@ -32,7 +32,7 @@ import {
 	getSecretPlaceholderKey,
 	getSecretPlaceholderKeySync,
 	loadSecrets,
-} from "@lina-agent-runtime/coding-agent/secrets";
+} from "@psyche-agent-runtime/coding-agent/secrets";
 import {
 	collectNativeReplayRegexSecretValues,
 	deobfuscateToolArguments,
@@ -41,21 +41,21 @@ import {
 	obfuscateProviderContext,
 	obfuscateToolArguments,
 	obfuscateToolResult,
-} from "@lina-agent-runtime/coding-agent/secrets/message-transform";
-import { type SecretEntry, SecretObfuscator } from "@lina-agent-runtime/coding-agent/secrets/obfuscator";
+} from "@psyche-agent-runtime/coding-agent/secrets/message-transform";
+import { type SecretEntry, SecretObfuscator } from "@psyche-agent-runtime/coding-agent/secrets/obfuscator";
 import {
 	sanitizeSecretFriendlyName,
 	secretEntriesNeedPlaceholderKey,
 	secretEntryNeedsPlaceholderKey,
 	stripPendingSecretPlaceholderSuffix,
-} from "@lina-agent-runtime/coding-agent/secrets/placeholder";
-import { compileSecretRegex } from "@lina-agent-runtime/coding-agent/secrets/regex";
-import { regexRematchesInContext } from "@lina-agent-runtime/coding-agent/secrets/replacement";
-import { cfgSecretsEnabled } from "@lina-agent-runtime/coding-agent/secrets/settings";
-import { buildAsyncResultBatchMessage } from "@lina-agent-runtime/coding-agent/session/async-job-delivery";
-import { convertToLlm } from "@lina-agent-runtime/coding-agent/session/messages";
-import { TempDir } from "@lina-agent-runtime/utils";
-import { getActiveProfile, getAgentDir, setProfile } from "@lina-agent-runtime/utils/dirs";
+} from "@psyche-agent-runtime/coding-agent/secrets/placeholder";
+import { compileSecretRegex } from "@psyche-agent-runtime/coding-agent/secrets/regex";
+import { regexRematchesInContext } from "@psyche-agent-runtime/coding-agent/secrets/replacement";
+import { cfgSecretsEnabled } from "@psyche-agent-runtime/coding-agent/secrets/settings";
+import { buildAsyncResultBatchMessage } from "@psyche-agent-runtime/coding-agent/session/async-job-delivery";
+import { convertToLlm } from "@psyche-agent-runtime/coding-agent/session/messages";
+import { TempDir } from "@psyche-agent-runtime/utils";
+import { getActiveProfile, getAgentDir, setProfile } from "@psyche-agent-runtime/utils/dirs";
 
 type AssistantContent = AssistantMessage["content"][number];
 

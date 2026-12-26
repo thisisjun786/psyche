@@ -1,6 +1,6 @@
 # agent
 
-The agent loop, published in the workspace as `@lina-agent-runtime/agent-core`: it calls the model, runs the tools, and shortens long histories. The [README](README.md) explains messages, events and the public API. Shared rules are in [agent-runtime/AGENTS.md](../../AGENTS.md).
+The agent loop, published in the workspace as `@psyche-agent-runtime/agent-core`: it calls the model, runs the tools, and shortens long histories. The [README](README.md) explains messages, events and the public API. Shared rules are in [agent-runtime/AGENTS.md](../../AGENTS.md).
 
 ## Where to look
 
@@ -30,7 +30,7 @@ The agent loop, published in the workspace as `@lina-agent-runtime/agent-core`: 
 - **Side data on a message or result** uses a symbol key (`src/tool-context.ts`), so it is never written to the session.
 - **Cancelled compaction** is a `CompactionCancelledError`. Test it with `instanceof`, not by its message.
 - **Prompts** are in `src/prompts/` and `src/compaction/prompts/`.
-- **Tests** use the scripted model from `@lina-agent-runtime/ai/providers/mock`.
+- **Tests** use the scripted model from `@psyche-agent-runtime/ai/providers/mock`.
 
 ## Anti-patterns
 

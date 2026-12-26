@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "bun:test";
-import { type AgentMessage, Tokenizer } from "@lina-agent-runtime/agent-core";
+import { type AgentMessage, Tokenizer } from "@psyche-agent-runtime/agent-core";
 import {
 	type CompactionPreparation,
 	type CompactionSettings,
@@ -14,12 +14,12 @@ import {
 	resolveThresholdTokens,
 	shouldCompact,
 	type SummaryOptions,
-} from "@lina-agent-runtime/agent-core/compaction/compaction";
-import * as ai from "@lina-agent-runtime/ai";
-import { encodeTextSignatureV1 } from "@lina-agent-runtime/ai/providers/openai-shared";
-import type { AssistantMessage, Model, ProviderPayload, Usage } from "@lina-agent-runtime/ai/types";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { buildSessionContext } from "@lina-agent-runtime/coding-agent/session/session-context";
+} from "@psyche-agent-runtime/agent-core/compaction/compaction";
+import * as ai from "@psyche-agent-runtime/ai";
+import { encodeTextSignatureV1 } from "@psyche-agent-runtime/ai/providers/openai-shared";
+import type { AssistantMessage, Model, ProviderPayload, Usage } from "@psyche-agent-runtime/ai/types";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { buildSessionContext } from "@psyche-agent-runtime/coding-agent/session/session-context";
 import type {
 	BranchSummaryEntry,
 	CompactionEntry,
@@ -29,10 +29,10 @@ import type {
 	SessionEntry,
 	SessionMessageEntry,
 	ThinkingLevelChangeEntry,
-} from "@lina-agent-runtime/coding-agent/session/session-entries";
-import { parseSessionEntries } from "@lina-agent-runtime/coding-agent/session/session-loader";
-import { migrateSessionEntries } from "@lina-agent-runtime/coding-agent/session/session-migrations";
-import { serializeTitleSlot } from "@lina-agent-runtime/coding-agent/session/session-title-slot";
+} from "@psyche-agent-runtime/coding-agent/session/session-entries";
+import { parseSessionEntries } from "@psyche-agent-runtime/coding-agent/session/session-loader";
+import { migrateSessionEntries } from "@psyche-agent-runtime/coding-agent/session/session-migrations";
+import { serializeTitleSlot } from "@psyche-agent-runtime/coding-agent/session/session-title-slot";
 import { mockFetch } from "./helpers/fetch-mock";
 import { e2eApiKey } from "./utilities";
 

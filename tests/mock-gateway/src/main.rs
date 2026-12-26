@@ -1,4 +1,4 @@
-//! `lina-mock-magpie <script.json> | --play`: CLI mock magpie server (docs/core/mock.md).
+//! `psyche-mock-magpie <script.json> | --play`: CLI mock magpie server (docs/core/mock.md).
 
 #![cfg_attr(not(test), warn(clippy::allow_attributes_without_reason))]
 
@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 use std::{env, fs, io, process, thread};
 
-use lina_mock_magpie::{Magpie, Part, Reply, started};
+use psyche_mock_magpie::{Magpie, Part, Reply, started};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -92,7 +92,7 @@ impl Step {
 }
 
 fn load_steps() -> Result<Option<VecDeque<Step>>, String> {
-    let usage = "usage: lina-mock-magpie <script.json> | --play";
+    let usage = "usage: psyche-mock-magpie <script.json> | --play";
     let arg = env::args_os().nth(1).ok_or(usage)?;
     if arg == "--play" {
         return Ok(None);
@@ -109,7 +109,7 @@ fn main() -> ExitCode {
     let mut script = match load_steps() {
         Ok(s) => s,
         Err(problem) => {
-            eprintln!("lina-mock-magpie: {problem}");
+            eprintln!("psyche-mock-magpie: {problem}");
             return ExitCode::FAILURE;
         }
     };
@@ -142,7 +142,7 @@ fn main() -> ExitCode {
             },
         }
     });
-    println!("lina-mock-magpie: listening on {}", magpie.base_url());
+    println!("psyche-mock-magpie: listening on {}", magpie.base_url());
     loop {
         thread::park();
     }

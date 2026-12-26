@@ -2,11 +2,11 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AuthCredential } from "@lina-agent-runtime/ai";
-import type { FetchImpl } from "@lina-agent-runtime/ai/types";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { KimiProvider, searchKimi } from "@lina-agent-runtime/coding-agent/web/search/providers/kimi";
-import { removeWithRetries } from "@lina-agent-runtime/utils";
+import type { AuthCredential } from "@psyche-agent-runtime/ai";
+import type { FetchImpl } from "@psyche-agent-runtime/ai/types";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { KimiProvider, searchKimi } from "@psyche-agent-runtime/coding-agent/web/search/providers/kimi";
+import { removeWithRetries } from "@psyche-agent-runtime/utils";
 import { isolateEnv } from "../helpers/Ucodingagen6";
 
 isolateEnv([

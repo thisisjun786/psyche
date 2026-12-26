@@ -8,7 +8,7 @@ use std::{
 	sync::{LazyLock, Mutex},
 };
 
-use lina_agent_runtime_ast::{
+use psyche_agent_runtime_ast::{
 	SupportLang,
 	block::{BlockRangeOptions, block_range_at},
 };

@@ -46,7 +46,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use lina_agent_runtime_vcs::git::GitRepo;
+use psyche_agent_runtime_vcs::git::GitRepo;
 
 use super::is_git_repo_location_var;
 

@@ -1,6 +1,6 @@
-import type { Api, AssistantMessage, FetchImpl, Model, ModelSpec } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { COPILOT_API_HEADERS } from "@lina-agent-runtime/catalog/wire/github-copilot";
+import type { Api, AssistantMessage, FetchImpl, Model, ModelSpec } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { COPILOT_API_HEADERS } from "@psyche-agent-runtime/catalog/wire/github-copilot";
 
 /** One request seen by {@link captureFetch}. */
 export interface WireRequest {

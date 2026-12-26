@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
 import {
 	clampThinkingLevelForModel,
 	defaultSupportedEffort,
@@ -9,7 +9,7 @@ import {
 	mapEffortToGoogleThinkingLevel,
 	minimumSupportedEffort,
 	requireSupportedEffort,
-} from "@lina-agent-runtime/catalog/model-thinking";
+} from "@psyche-agent-runtime/catalog/model-thinking";
 import type {
 	Api,
 	Model,
@@ -17,7 +17,7 @@ import type {
 	Provider,
 	ThinkingConfig,
 	ThinkingControlMode,
-} from "@lina-agent-runtime/catalog/types";
+} from "@psyche-agent-runtime/catalog/types";
 
 type Extra = Partial<Pick<ModelSpec<Api>, "name" | "baseUrl" | "reasoning" | "compat" | "thinking" | "requestModelId">>;
 

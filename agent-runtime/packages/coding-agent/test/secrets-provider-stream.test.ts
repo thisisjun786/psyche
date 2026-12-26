@@ -4,19 +4,19 @@ import {
 	type AssistantMessageEvent,
 	type TextContent,
 	type ToolCall,
-} from "@lina-agent-runtime/ai";
-import { parseStreamingJson } from "@lina-agent-runtime/utils";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { ProviderHttpError } from "@lina-agent-runtime/ai/error";
-import { getStreamingPartialJson, setStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
-import { builtinCredentialSecretEntries } from "@lina-agent-runtime/coding-agent/secrets";
-import { deobfuscateToolArguments } from "@lina-agent-runtime/coding-agent/secrets/message-transform";
-import { SecretObfuscator } from "@lina-agent-runtime/coding-agent/secrets/obfuscator";
+} from "@psyche-agent-runtime/ai";
+import { parseStreamingJson } from "@psyche-agent-runtime/utils";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { ProviderHttpError } from "@psyche-agent-runtime/ai/error";
+import { getStreamingPartialJson, setStreamingPartialJson } from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { builtinCredentialSecretEntries } from "@psyche-agent-runtime/coding-agent/secrets";
+import { deobfuscateToolArguments } from "@psyche-agent-runtime/coding-agent/secrets/message-transform";
+import { SecretObfuscator } from "@psyche-agent-runtime/coding-agent/secrets/obfuscator";
 import {
 	obfuscateProviderError,
 	obfuscateProviderStream,
-} from "@lina-agent-runtime/coding-agent/secrets/provider-stream";
-import { CostCapError } from "@lina-agent-runtime/coding-agent/session/cost-gate";
+} from "@psyche-agent-runtime/coding-agent/secrets/provider-stream";
+import { CostCapError } from "@psyche-agent-runtime/coding-agent/session/cost-gate";
 
 const LITERAL = 'synthetic-stream-"credential"';
 const REGEX_VALUE = "FGHJKLMN";

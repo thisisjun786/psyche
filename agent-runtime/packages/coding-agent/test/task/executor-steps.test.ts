@@ -5,14 +5,14 @@
  * records progress `omp --restore` reads.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AssistantMessage } from "@lina-agent-runtime/ai";
-import { AsyncJobManager } from "@lina-agent-runtime/coding-agent/async/job-manager";
-import { IrcBus } from "@lina-agent-runtime/coding-agent/irc/bus";
-import type { AgentSession, AgentSessionEvent } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import type { FileEntry } from "@lina-agent-runtime/coding-agent/session/session-entries";
-import { type ExecutorOptions, runSubprocess } from "@lina-agent-runtime/coding-agent/task/executor";
-import { readStepProgress } from "@lina-agent-runtime/coding-agent/task/steps";
-import type { AgentDefinition } from "@lina-agent-runtime/coding-agent/task/types";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai";
+import { AsyncJobManager } from "@psyche-agent-runtime/coding-agent/async/job-manager";
+import { IrcBus } from "@psyche-agent-runtime/coding-agent/irc/bus";
+import type { AgentSession, AgentSessionEvent } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import type { FileEntry } from "@psyche-agent-runtime/coding-agent/session/session-entries";
+import { type ExecutorOptions, runSubprocess } from "@psyche-agent-runtime/coding-agent/task/executor";
+import { readStepProgress } from "@psyche-agent-runtime/coding-agent/task/steps";
+import type { AgentDefinition } from "@psyche-agent-runtime/coding-agent/task/types";
 import {
 	assistantStop,
 	childSessionDefaults,

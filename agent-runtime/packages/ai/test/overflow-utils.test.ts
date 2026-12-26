@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage } from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { isContextOverflow, isPayloadRejection } from "@lina-agent-runtime/ai/error";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { isContextOverflow, isPayloadRejection } from "@psyche-agent-runtime/ai/error";
 
 function createErrorMessage(errorMessage: string): AssistantMessage {
 	return {

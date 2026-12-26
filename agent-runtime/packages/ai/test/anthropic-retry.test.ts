@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { isProviderRetryableError } from "@lina-agent-runtime/ai/error";
+import { isProviderRetryableError } from "@psyche-agent-runtime/ai/error";
 
 describe("isProviderRetryableError", () => {
 	it.each([

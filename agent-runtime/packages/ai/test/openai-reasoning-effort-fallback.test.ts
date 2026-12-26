@@ -2,12 +2,12 @@ import { describe, expect, it } from "bun:test";
 import {
 	type OpenAICompletionsOptions,
 	streamOpenAICompletions,
-} from "@lina-agent-runtime/ai/providers/openai-completions";
-import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
-import type { AssistantMessage, Context, FetchImpl, Model, ProviderSessionState } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import type { ModelSpec } from "@lina-agent-runtime/catalog/types";
+} from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import type { AssistantMessage, Context, FetchImpl, Model, ProviderSessionState } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import type { ModelSpec } from "@psyche-agent-runtime/catalog/types";
 import { type Body, bodyFetch, chatSse, jsonResponse, responsesSse } from "./helpers/tai12";
 
 const testContext: Context = { messages: [{ role: "user", content: "hello", timestamp: 0 }] };

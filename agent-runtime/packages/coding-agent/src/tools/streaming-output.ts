@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
-import type { AgentToolUpdateCallback } from "@lina-agent-runtime/agent-core";
-import { formatBytes, materializeString, sanitizeText } from "@lina-agent-runtime/utils";
+import type { AgentToolUpdateCallback } from "@psyche-agent-runtime/agent-core";
+import { formatBytes, materializeString, sanitizeText } from "@psyche-agent-runtime/utils";
 import type { StreamMask } from "../exec/stream-mask";
 import { sanitizeWithOptionalSixelPassthrough } from "../utils/sixel-passthrough";
 import { formatRawOutputNotice } from "./output-meta-format";

@@ -358,7 +358,7 @@ refreshDirsFromEnv();
 /**
  * Intentional re-export of Bun.env.
  *
- * All users should import this env module (import { $env } from "@lina-agent-runtime/utils")
+ * All users should import this env module (import { $env } from "@psyche-agent-runtime/utils")
  * before using environment variables. This ensures that .env files have been loaded and
  * overrides (project, home) have been applied, so $env always reflects the correct values.
  */

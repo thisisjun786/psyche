@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Tokenizer } from "@lina-agent-runtime/agent-core";
+import { Tokenizer } from "@psyche-agent-runtime/agent-core";
 import {
 	createCompactionSummaryMessage,
 	estimateTranscriptTokens,
 	findTranscriptUsageAnchor,
 	isTranscriptUsageAnchor,
-} from "@lina-agent-runtime/agent-core/compaction";
-import type { AssistantMessage, ToolCall, ToolResultMessage } from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/agent-core/compaction";
+import type { AssistantMessage, ToolCall, ToolResultMessage } from "@psyche-agent-runtime/ai";
 import { createAssistantMessage, createUserMessage as user } from "./helpers";
 import { usage } from "./helpers/uagent2";
 

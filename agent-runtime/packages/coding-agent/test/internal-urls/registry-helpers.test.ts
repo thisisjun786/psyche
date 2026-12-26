@@ -3,10 +3,10 @@ import {
 	hasResolvableTranscript,
 	registerArtifactsDir,
 	resetRegisteredArtifactDirsForTests,
-} from "@lina-agent-runtime/coding-agent/internal-urls/registry-helpers";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/internal-urls/registry-helpers";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 function reset() {
 	AgentRegistry.resetGlobalForTests();

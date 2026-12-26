@@ -1,4 +1,4 @@
-import { isRecord } from "@lina-agent-runtime/utils/type-guards";
+import { isRecord } from "@psyche-agent-runtime/utils/type-guards";
 import type {
 	UsageFetchContext,
 	UsageFetchParams,

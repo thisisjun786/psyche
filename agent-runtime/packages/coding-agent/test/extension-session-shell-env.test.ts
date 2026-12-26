@@ -1,14 +1,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { executeBash } from "@lina-agent-runtime/coding-agent/exec/bash-executor";
-import { loadExtensions } from "@lina-agent-runtime/coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@lina-agent-runtime/coding-agent/extensibility/extensions/runner";
-import type { ExtensionAgentIdentity } from "@lina-agent-runtime/coding-agent/extensibility/extensions/types";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { TempDir } from "@lina-agent-runtime/utils";
-import { __resetShellConfigCacheForTests, getShellConfig } from "@lina-agent-runtime/utils/procmgr";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { executeBash } from "@psyche-agent-runtime/coding-agent/exec/bash-executor";
+import { loadExtensions } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/runner";
+import type { ExtensionAgentIdentity } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/types";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { TempDir } from "@psyche-agent-runtime/utils";
+import { __resetShellConfigCacheForTests, getShellConfig } from "@psyche-agent-runtime/utils/procmgr";
 
 const SUBAGENT: ExtensionAgentIdentity = { kind: "sub", id: "0-Task", name: "task", depth: 1, parentId: "Main" };
 

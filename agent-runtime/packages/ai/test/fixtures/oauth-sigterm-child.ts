@@ -1,6 +1,6 @@
-import { AuthStorage, SqliteAuthCredentialStore } from "@lina-agent-runtime/ai/auth-storage";
-import { AgentStorage } from "@lina-agent-runtime/coding-agent/session/agent-storage";
-import { postmortem } from "@lina-agent-runtime/utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@psyche-agent-runtime/ai/auth-storage";
+import { AgentStorage } from "@psyche-agent-runtime/coding-agent/session/agent-storage";
+import { postmortem } from "@psyche-agent-runtime/utils";
 
 const db = process.argv[2];
 const release = process.argv[3];

@@ -4,15 +4,15 @@
  * registers from that hook must still reach the revived session's first request.
  */
 import { expect, it, vi } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import type { ExtensionFactory } from "@lina-agent-runtime/coding-agent/extensibility/extensions";
-import { AgentLifecycleManager } from "@lina-agent-runtime/coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { runSubprocess } from "@lina-agent-runtime/coding-agent/task/executor";
-import { createPersistedSubagentReviverFactory } from "@lina-agent-runtime/coding-agent/task/persisted-revive";
+import { type } from "@psyche-agent-runtime/schema";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import type { ExtensionFactory } from "@psyche-agent-runtime/coding-agent/extensibility/extensions";
+import { AgentLifecycleManager } from "@psyche-agent-runtime/coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { runSubprocess } from "@psyche-agent-runtime/coding-agent/task/executor";
+import { createPersistedSubagentReviverFactory } from "@psyche-agent-runtime/coding-agent/task/persisted-revive";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { localSession } from "../helpers/local-session";
 import { quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10";

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { compact, generateSummary, type SummaryOptions } from "@lina-agent-runtime/agent-core/compaction";
-import type { AssistantMessage } from "@lina-agent-runtime/ai";
+import { compact, generateSummary, type SummaryOptions } from "@psyche-agent-runtime/agent-core/compaction";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai";
 import {
 	HISTORY_TEXT,
 	makePreparation,

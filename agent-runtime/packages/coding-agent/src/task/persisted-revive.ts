@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { Model } from "@lina-agent-runtime/ai";
+import type { Model } from "@psyche-agent-runtime/ai";
 import type { AsyncJobManagerApi } from "../async";
 import { MAIN_AGENT_RULE_NAME, SUB_AGENT_RULE_NAME } from "../capability/rule";
 import type { EffectiveExtensionRoots } from "../capability/types";

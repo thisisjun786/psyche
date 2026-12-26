@@ -10,9 +10,9 @@ import type {
 	AgentToolExecFn,
 	AgentToolResult,
 	AgentToolUpdateCallback,
-} from "@lina-agent-runtime/agent-core";
-import type { ImageContent, TextContent } from "@lina-agent-runtime/ai";
-import { isRecord, logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/agent-core";
+import type { ImageContent, TextContent } from "@psyche-agent-runtime/ai";
+import { isRecord, logger } from "@psyche-agent-runtime/utils";
 import type { Setting } from "../config/registry";
 import type { Settings } from "../config/settings";
 

@@ -11,7 +11,7 @@ import {
 	resolveTelemetry,
 	type StreamFn,
 	type ThinkingLevel,
-} from "@lina-agent-runtime/agent-core";
+} from "@psyche-agent-runtime/agent-core";
 import type {
 	AssistantMessageEventStream,
 	Context,
@@ -24,25 +24,25 @@ import type {
 	ServiceTierByFamily,
 	SimpleStreamOptions,
 	TextContent,
-} from "@lina-agent-runtime/ai";
-import { getCustomApi } from "@lina-agent-runtime/ai/api-registry";
-import { resolveApiKeyOnce, withRequestServiceTier } from "@lina-agent-runtime/ai/auth-retry";
-import type { Dialect } from "@lina-agent-runtime/ai/dialect";
-import { isJudgmentApi } from "@lina-agent-runtime/ai/judgment";
-import { getProviderHooks } from "@lina-agent-runtime/ai/provider-hooks";
-import { anthropicHostRunsTool } from "@lina-agent-runtime/ai/providers/anthropic";
-import { withCredentialRedaction } from "@lina-agent-runtime/ai/providers/transform-messages";
-import { sendsImageInputOnWire } from "@lina-agent-runtime/ai/providers/vision-guard";
-import { serviceTierFamily } from "@lina-agent-runtime/ai/types";
-import { syncOpenAIResponsesHistoryTexts } from "@lina-agent-runtime/ai/utils";
-import { FALLBACK_DIALECT, preferredDialect } from "@lina-agent-runtime/catalog/identity";
-import { $env, discoversFromDisk, isInteractiveHost } from "@lina-agent-runtime/utils/env";
-import { getAgentDir, getModelDbPath, getProjectDir } from "@lina-agent-runtime/utils/dirs";
-import * as logger from "@lina-agent-runtime/utils/logger";
-import * as postmortem from "@lina-agent-runtime/utils/postmortem";
-import * as prompt from "@lina-agent-runtime/utils/prompt";
-import { Snowflake } from "@lina-agent-runtime/utils/snowflake";
-import { INTENT_FIELD } from "@lina-agent-runtime/wire";
+} from "@psyche-agent-runtime/ai";
+import { getCustomApi } from "@psyche-agent-runtime/ai/api-registry";
+import { resolveApiKeyOnce, withRequestServiceTier } from "@psyche-agent-runtime/ai/auth-retry";
+import type { Dialect } from "@psyche-agent-runtime/ai/dialect";
+import { isJudgmentApi } from "@psyche-agent-runtime/ai/judgment";
+import { getProviderHooks } from "@psyche-agent-runtime/ai/provider-hooks";
+import { anthropicHostRunsTool } from "@psyche-agent-runtime/ai/providers/anthropic";
+import { withCredentialRedaction } from "@psyche-agent-runtime/ai/providers/transform-messages";
+import { sendsImageInputOnWire } from "@psyche-agent-runtime/ai/providers/vision-guard";
+import { serviceTierFamily } from "@psyche-agent-runtime/ai/types";
+import { syncOpenAIResponsesHistoryTexts } from "@psyche-agent-runtime/ai/utils";
+import { FALLBACK_DIALECT, preferredDialect } from "@psyche-agent-runtime/catalog/identity";
+import { $env, discoversFromDisk, isInteractiveHost } from "@psyche-agent-runtime/utils/env";
+import { getAgentDir, getModelDbPath, getProjectDir } from "@psyche-agent-runtime/utils/dirs";
+import * as logger from "@psyche-agent-runtime/utils/logger";
+import * as postmortem from "@psyche-agent-runtime/utils/postmortem";
+import * as prompt from "@psyche-agent-runtime/utils/prompt";
+import { Snowflake } from "@psyche-agent-runtime/utils/snowflake";
+import { INTENT_FIELD } from "@psyche-agent-runtime/wire";
 import { AsyncJobManager, type AsyncJobManagerApi } from "./async";
 import { loadCapability, reset as resetCapabilities } from "./capability";
 import {
@@ -1508,8 +1508,8 @@ export const DISKLESS_SESSION_OPTIONS = {
  * const { session } = await createAgentSession();
  *
  * // With explicit model
- * import { ThinkingLevel } from '@lina-agent-runtime/agent-core';
- * import { getBundledModel } from '@lina-agent-runtime/catalog/models';
+ * import { ThinkingLevel } from '@psyche-agent-runtime/agent-core';
+ * import { getBundledModel } from '@psyche-agent-runtime/catalog/models';
  * const { session } = await createAgentSession({
  *   model: getBundledModel('anthropic', 'claude-opus-4-5'),
  *   thinkingLevel: ThinkingLevel.High,

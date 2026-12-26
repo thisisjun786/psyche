@@ -2,7 +2,7 @@
  * JSON Type Definition (JTD) primitive types and schema-form guards.
  * @see https://datatracker.ietf.org/doc/html/rfc8927
  */
-import { isRecord } from "@lina-agent-runtime/utils";
+import { isRecord } from "@psyche-agent-runtime/utils";
 
 export type JTDPrimitive =
 	| "boolean"

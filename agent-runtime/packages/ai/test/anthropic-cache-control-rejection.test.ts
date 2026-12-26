@@ -13,21 +13,21 @@
  * Both latches are written on success, so an unrelated 400 costs one request.
  */
 import { describe, expect, it } from "bun:test";
-import { isCacheControlUnsupported } from "@lina-agent-runtime/ai/error";
+import { isCacheControlUnsupported } from "@psyche-agent-runtime/ai/error";
 import {
 	buildAnthropicClientOptions,
 	clearAnthropicFastModeFallback,
 	type AnthropicOptions,
 	streamAnthropic,
-} from "@lina-agent-runtime/ai/providers/anthropic";
+} from "@psyche-agent-runtime/ai/providers/anthropic";
 import {
 	AnthropicMessagesClient,
 	type AnthropicMessagesClientLike,
-} from "@lina-agent-runtime/ai/providers/anthropic-client";
-import type { CacheControlEphemeral, MessageCreateParams } from "@lina-agent-runtime/ai/providers/anthropic-wire";
-import type { AssistantMessage, Context, FetchImpl, Model, ProviderSessionState } from "@lina-agent-runtime/ai/types";
-import { requestBodyText } from "@lina-agent-runtime/ai/utils/request-body";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/providers/anthropic-client";
+import type { CacheControlEphemeral, MessageCreateParams } from "@psyche-agent-runtime/ai/providers/anthropic-wire";
+import type { AssistantMessage, Context, FetchImpl, Model, ProviderSessionState } from "@psyche-agent-runtime/ai/types";
+import { requestBodyText } from "@psyche-agent-runtime/ai/utils/request-body";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { withOfficialAnthropicEndpoint } from "./helpers";
 
 const EXT_TTL = "extended-cache-ttl-2025-04-11";

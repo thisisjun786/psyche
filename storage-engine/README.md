@@ -2,7 +2,7 @@
 
 > Architecture: [Storage (Mnemosyne)](../docs/ARCHITECTURE.md#storage-mnemosyne)
 
-The storage engine owns the PostgreSQL schema, migrations, bootstrap scripts, object-rename metadata and the `lina-storage` crate.
+The storage engine owns the PostgreSQL schema, migrations, bootstrap scripts, object-rename metadata and the `psyche-storage` crate.
 
 ## Contents
 
@@ -19,7 +19,7 @@ Goal-, node-, and permission-coupled forge/artifact orchestration (`core/src/for
 
 ## Verification
 
-- `cargo test --locked -p lina-storage`
+- `cargo test --locked -p psyche-storage`
 - `python3 scripts/ci/check_release_migrations.py`
 - `python3 scripts/ci/check_migration_numbers.py --base origin/main`
 - `python3 scripts/ci/check_migration_data.py --base origin/main`

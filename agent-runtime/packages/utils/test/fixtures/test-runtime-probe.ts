@@ -1,3 +1,3 @@
-import { isBunTestRuntime } from "@lina-agent-runtime/utils/env";
+import { isBunTestRuntime } from "@psyche-agent-runtime/utils/env";
 
 process.stdout.write(JSON.stringify(isBunTestRuntime()));

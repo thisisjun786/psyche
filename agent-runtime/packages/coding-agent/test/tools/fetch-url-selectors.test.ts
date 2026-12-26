@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import * as os from "node:os";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { kReadOriginals, type WithReadOriginals } from "@lina-agent-runtime/coding-agent/tools/details/read-originals";
-import { type ParsedReadUrlTarget, parseReadUrlTarget } from "@lina-agent-runtime/coding-agent/tools/fetch";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { ToolAbortError } from "@lina-agent-runtime/coding-agent/tools/tool-errors";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { kReadOriginals, type WithReadOriginals } from "@psyche-agent-runtime/coding-agent/tools/details/read-originals";
+import { type ParsedReadUrlTarget, parseReadUrlTarget } from "@psyche-agent-runtime/coding-agent/tools/fetch";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { ToolAbortError } from "@psyche-agent-runtime/coding-agent/tools/tool-errors";
 import { resultText, toolSession } from "../helpers/ucodingagen7";
 
 const url = "https://example.com/foo";

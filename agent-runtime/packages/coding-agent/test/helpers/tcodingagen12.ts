@@ -1,6 +1,6 @@
 import * as os from "node:os";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
 
 /** Minimal headless ToolSession over isolated settings; spread `overrides` for per-test fields. */
 export function toolSession(overrides: Partial<ToolSession> = {}): ToolSession {

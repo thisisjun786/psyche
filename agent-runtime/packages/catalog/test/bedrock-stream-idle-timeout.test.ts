@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import type { ModelSpec } from "@lina-agent-runtime/catalog/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import type { ModelSpec } from "@psyche-agent-runtime/catalog/types";
 import { modelSpec } from "./helpers/tcatalog2";
 
 const idleTimeout = (id: string, overrides: Partial<ModelSpec<"bedrock-converse-stream">> = {}) =>

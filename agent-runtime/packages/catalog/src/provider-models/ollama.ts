@@ -1,4 +1,4 @@
-import { fetchWithRetry } from "@lina-agent-runtime/utils";
+import { fetchWithRetry } from "@psyche-agent-runtime/utils";
 import type { ModelManagerOptions } from "../model-manager";
 import type { FetchImpl, ModelSpec } from "../types";
 import { discoveryFetch } from "../utils";

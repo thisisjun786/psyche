@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { Agent } from "@lina-agent-runtime/agent-core";
+import { type } from "@psyche-agent-runtime/schema";
+import { Agent } from "@psyche-agent-runtime/agent-core";
 import {
 	agentLoop,
 	agentLoopContinue,
@@ -8,8 +8,8 @@ import {
 	resolveToolEffect,
 	TERMINAL_TOOL_RESULT_ABORT_REASON,
 	TOOL_INTERRUPT_ABORT_REASON,
-} from "@lina-agent-runtime/agent-core/agent-loop";
-import { SpeculativeOperationCoordinator } from "@lina-agent-runtime/agent-core/speculative-execution";
+} from "@psyche-agent-runtime/agent-core/agent-loop";
+import { SpeculativeOperationCoordinator } from "@psyche-agent-runtime/agent-core/speculative-execution";
 import type {
 	AgentContext,
 	AgentEvent,
@@ -22,8 +22,8 @@ import type {
 	ToolCallContext,
 	ToolChoiceDirective,
 	ToolSpeculationStreamSession,
-} from "@lina-agent-runtime/agent-core/types";
-import { ASIDE_MESSAGE_COMMIT, ASIDE_MESSAGE_DISCARD } from "@lina-agent-runtime/agent-core/types";
+} from "@psyche-agent-runtime/agent-core/types";
+import { ASIDE_MESSAGE_COMMIT, ASIDE_MESSAGE_DISCARD } from "@psyche-agent-runtime/agent-core/types";
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -33,20 +33,20 @@ import type {
 	ToolEffect,
 	ToolResultMessage,
 	TSchema,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import {
 	createMockModel,
 	type MockModel,
 	type MockResponse,
 	type MockResponseSource,
-} from "@lina-agent-runtime/ai/providers/mock";
-import { transformMessages } from "@lina-agent-runtime/ai/providers/transform-messages";
-import { setStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import type { HarmonyDetection } from "@lina-agent-runtime/ai/utils/harmony-leak";
-import * as harmonyLeak from "@lina-agent-runtime/ai/utils/harmony-leak";
-import { INTENT_FIELD } from "@lina-agent-runtime/wire";
-import { logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/providers/mock";
+import { transformMessages } from "@psyche-agent-runtime/ai/providers/transform-messages";
+import { setStreamingPartialJson } from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import type { HarmonyDetection } from "@psyche-agent-runtime/ai/utils/harmony-leak";
+import * as harmonyLeak from "@psyche-agent-runtime/ai/utils/harmony-leak";
+import { INTENT_FIELD } from "@psyche-agent-runtime/wire";
+import { logger } from "@psyche-agent-runtime/utils";
 import {
 	createAssistantMessage,
 	createHarmonyMitigationModel,
@@ -55,7 +55,7 @@ import {
 	withToolCall,
 } from "./helpers";
 
-declare module "@lina-agent-runtime/agent-core/types" {
+declare module "@psyche-agent-runtime/agent-core/types" {
 	interface CustomAgentMessages {
 		advisor: {
 			role: "custom";

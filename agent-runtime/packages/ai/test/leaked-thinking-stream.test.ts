@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { stream } from "@lina-agent-runtime/ai/stream";
+import { stream } from "@psyche-agent-runtime/ai/stream";
 import type {
 	AnthropicServerToolContent,
 	AssistantMessage,
@@ -10,11 +10,11 @@ import type {
 	TextContent,
 	ThinkingContent,
 	ToolCall,
-} from "@lina-agent-runtime/ai/types";
-import { getStreamingPartialJson, setStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { wrapLeakedThinkingStream } from "@lina-agent-runtime/ai/utils/leaked-thinking-stream";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/types";
+import { getStreamingPartialJson, setStreamingPartialJson } from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { wrapLeakedThinkingStream } from "@psyche-agent-runtime/ai/utils/leaked-thinking-stream";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { withOfficialAnthropicEndpoint } from "./helpers";
 import { sseResponse } from "./helpers/tai12";
 

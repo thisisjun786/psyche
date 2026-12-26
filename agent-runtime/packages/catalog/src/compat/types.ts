@@ -284,7 +284,7 @@ export interface CompiledBehavior {
 /**
  * A string setting from `auth/*.kdl` that may be overridden by environment
  * variables (consulted in order before `value`), stored obfuscated, or
- * resolved at runtime by a named `@lina-agent-runtime/ai` hook.
+ * resolved at runtime by a named `@psyche-agent-runtime/ai` hook.
  */
 export interface CompiledAuthValue {
 	value?: string;

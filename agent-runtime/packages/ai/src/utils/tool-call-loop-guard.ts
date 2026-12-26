@@ -1,4 +1,4 @@
-import { INTENT_FIELD } from "@lina-agent-runtime/wire";
+import { INTENT_FIELD } from "@psyche-agent-runtime/wire";
 import type { AssistantMessage, ToolCall, ToolResultMessage } from "../types";
 
 const LEGACY_INTENT_FIELD = "__intent";

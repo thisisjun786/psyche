@@ -1,5 +1,5 @@
-import { type ApiKey, type AuthStorage, type FetchImpl, withAuth } from "@lina-agent-runtime/ai";
-import { isRecord, USER_AGENT } from "@lina-agent-runtime/utils";
+import { type ApiKey, type AuthStorage, type FetchImpl, withAuth } from "@psyche-agent-runtime/ai";
+import { isRecord, USER_AGENT } from "@psyche-agent-runtime/utils";
 import { callMCP } from "../../../mcp/json-rpc";
 import type { SearchResponse } from "../types";
 import { SearchProviderError } from "../../../web/search/types";

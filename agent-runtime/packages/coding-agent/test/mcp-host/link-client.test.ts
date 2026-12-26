@@ -8,9 +8,9 @@ import {
 	type MCPConnectOptions,
 	subscribeToResources,
 	unsubscribeFromResources,
-} from "@lina-agent-runtime/coding-agent/mcp/client";
-import { type MCPElicitRequest, MCPMeta } from "@lina-agent-runtime/coding-agent/mcp/protocol";
-import type { MCPElicitHandler } from "@lina-agent-runtime/coding-agent/mcp/types";
+} from "@psyche-agent-runtime/coding-agent/mcp/client";
+import { type MCPElicitRequest, MCPMeta } from "@psyche-agent-runtime/coding-agent/mcp/protocol";
+import type { MCPElicitHandler } from "@psyche-agent-runtime/coding-agent/mcp/types";
 import { rejectionOf } from "../helpers/rejection";
 import { FakeHost, type FakeTunnel, type Message, metaOf, paramsOf, settled } from "./link-fake-host";
 

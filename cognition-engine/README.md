@@ -18,5 +18,5 @@ The source files here, and the files of `core` that [LICENSES/module-files.txt](
 
 ## Verification
 
-- `cargo test --locked -p lina-cognition`
+- `cargo test --locked -p psyche-cognition`
 - `python3 scripts/ci/check_module_graph.py`

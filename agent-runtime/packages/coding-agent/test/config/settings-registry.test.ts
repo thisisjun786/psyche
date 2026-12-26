@@ -1,32 +1,32 @@
 import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { orderedSettings } from "@lina-agent-runtime/coding-agent/config/all-settings";
-import { cfgModelRoles } from "@lina-agent-runtime/coding-agent/config/model-settings";
-import { all, bindEffects, combine, effect, lookup } from "@lina-agent-runtime/coding-agent/config/registry";
-import { resetSettingsForTest, Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgEditFuzzyMatch, cfgEditModelVariants } from "@lina-agent-runtime/coding-agent/edit/settings";
+import { orderedSettings } from "@psyche-agent-runtime/coding-agent/config/all-settings";
+import { cfgModelRoles } from "@psyche-agent-runtime/coding-agent/config/model-settings";
+import { all, bindEffects, combine, effect, lookup } from "@psyche-agent-runtime/coding-agent/config/registry";
+import { resetSettingsForTest, Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgEditFuzzyMatch, cfgEditModelVariants } from "@psyche-agent-runtime/coding-agent/edit/settings";
 import {
 	type BashPatternApproval,
 	cfgBashInterceptorPatterns,
 	cfgBashPatterns,
 	DEFAULT_BASH_INTERCEPTOR_RULES,
-} from "@lina-agent-runtime/coding-agent/exec/settings";
-import { cfgSteeringMode } from "@lina-agent-runtime/coding-agent/session/settings";
+} from "@psyche-agent-runtime/coding-agent/exec/settings";
+import { cfgSteeringMode } from "@psyche-agent-runtime/coding-agent/session/settings";
 import {
 	cfgProvidersMaxInFlightRequests,
 	cfgTemperature,
 	cfgTopK,
 	cfgTopP,
-} from "@lina-agent-runtime/coding-agent/session/settings";
-import { cfgTaskMaxConcurrency } from "@lina-agent-runtime/coding-agent/task/settings";
+} from "@psyche-agent-runtime/coding-agent/session/settings";
+import { cfgTaskMaxConcurrency } from "@psyche-agent-runtime/coding-agent/task/settings";
 import {
 	cfgToolInterceptorRules,
 	cfgToolsIntentTracing,
 	DEFAULT_TOOL_INTERCEPTOR_RULES,
-} from "@lina-agent-runtime/coding-agent/tools/settings";
-import { cfgSearxngBasicPassword, cfgSearxngEndpoint } from "@lina-agent-runtime/coding-agent/web/settings";
-import { logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/tools/settings";
+import { cfgSearxngBasicPassword, cfgSearxngEndpoint } from "@psyche-agent-runtime/coding-agent/web/settings";
+import { logger } from "@psyche-agent-runtime/utils";
 import { useSettingsSandbox, writeYaml } from "../helpers/tcodingagen35-settings";
 
 const tick = () => Promise.resolve();

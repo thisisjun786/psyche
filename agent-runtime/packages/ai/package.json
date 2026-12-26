@@ -1,5 +1,5 @@
 {
-	"name": "@lina-agent-runtime/ai",
+	"name": "@psyche-agent-runtime/ai",
 	"version": "19.4.6",
 	"description": "Unified LLM API with automatic model discovery and provider configuration",
 	"keywords": [
@@ -109,11 +109,11 @@
 		"fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts'"
 	},
 	"dependencies": {
-		"@lina-agent-runtime/schema": "catalog:",
-		"@lina-agent-runtime/catalog": "catalog:",
-		"@lina-agent-runtime/natives": "catalog:",
-		"@lina-agent-runtime/utils": "catalog:",
-		"@lina-agent-runtime/wire": "catalog:"
+		"@psyche-agent-runtime/schema": "catalog:",
+		"@psyche-agent-runtime/catalog": "catalog:",
+		"@psyche-agent-runtime/natives": "catalog:",
+		"@psyche-agent-runtime/utils": "catalog:",
+		"@psyche-agent-runtime/wire": "catalog:"
 	},
 	"devDependencies": {
 		"@types/bun": "catalog:"

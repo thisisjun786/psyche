@@ -1,6 +1,6 @@
-import type { FetchImpl } from "@lina-agent-runtime/ai";
-import type { ReaderHeader, ReaderResponse } from "@lina-agent-runtime/natives";
-import { AbortError } from "@lina-agent-runtime/utils/abortable";
+import type { FetchImpl } from "@psyche-agent-runtime/ai";
+import type { ReaderHeader, ReaderResponse } from "@psyche-agent-runtime/natives";
+import { AbortError } from "@psyche-agent-runtime/utils/abortable";
 import { HttpSession } from "../../http-session";
 import { buildBrowserNavigationHeaders } from "./browser-headers";
 import { SEARCH_HARD_TIMEOUT_MS } from "./utils";

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { getClaudeCodeVersion } from "@lina-agent-runtime/ai/providers/claude-code-fingerprint";
-import type { UsageLimit, UsageReport } from "@lina-agent-runtime/ai/usage";
-import { claudeRankingStrategy } from "@lina-agent-runtime/ai/usage/claude";
+import { getClaudeCodeVersion } from "@psyche-agent-runtime/ai/providers/claude-code-fingerprint";
+import type { UsageLimit, UsageReport } from "@psyche-agent-runtime/ai/usage";
+import { claudeRankingStrategy } from "@psyche-agent-runtime/ai/usage/claude";
 import { CANONICAL_USAGE_URL, claudeUsage, jsonResponse, plainUsageUrls, recordingFetch } from "./helpers/tai12";
 
 const HOUR = 3_600_000;

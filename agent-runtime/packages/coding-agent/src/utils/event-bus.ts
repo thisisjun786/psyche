@@ -1,4 +1,4 @@
-import { logger } from "@lina-agent-runtime/utils";
+import { logger } from "@psyche-agent-runtime/utils";
 
 /**
  * Methods are bound arrow fields: upstream Pi's `createEventBus()` returns

@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { providerEntry } from "@lina-agent-runtime/catalog/compat/providers";
-import { getBundledModelReferenceIndex } from "@lina-agent-runtime/catalog/identity/bundled";
-import { resolveModelReference } from "@lina-agent-runtime/catalog/identity/reference";
+import { providerEntry } from "@psyche-agent-runtime/catalog/compat/providers";
+import { getBundledModelReferenceIndex } from "@psyche-agent-runtime/catalog/identity/bundled";
+import { resolveModelReference } from "@psyche-agent-runtime/catalog/identity/reference";
 import {
 	MODELS_DEV_PROVIDER_DESCRIPTORS,
 	siliconflowCnModelManagerOptions,
 	siliconflowModelManagerOptions,
-} from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+} from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import { discoverById, jsonFetch } from "./helpers/ucatalog2";
 
 const glm = (name: string, input: number, output: number) => ({

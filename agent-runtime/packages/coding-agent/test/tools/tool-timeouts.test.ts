@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { ToolAbortError, throwIfAborted } from "@lina-agent-runtime/coding-agent/tools/tool-errors";
-import { clampTimeout, resolveLspTimeouts, TOOL_TIMEOUTS } from "@lina-agent-runtime/coding-agent/tools/tool-timeouts";
-import { postmortem } from "@lina-agent-runtime/utils";
+import { ToolAbortError, throwIfAborted } from "@psyche-agent-runtime/coding-agent/tools/tool-errors";
+import { clampTimeout, resolveLspTimeouts, TOOL_TIMEOUTS } from "@psyche-agent-runtime/coding-agent/tools/tool-timeouts";
+import { postmortem } from "@psyche-agent-runtime/utils";
 
 const { bash, lsp } = TOOL_TIMEOUTS;
 

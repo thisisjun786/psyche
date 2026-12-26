@@ -36,10 +36,10 @@ import {
 	resolveCacheRetention,
 	type SimpleStreamOptions,
 	type Usage,
-} from "@lina-agent-runtime/ai";
-import { isPromptCachePrewarmSupported } from "@lina-agent-runtime/catalog/compat/prompt-cache-prewarm";
-import { calculateCost } from "@lina-agent-runtime/catalog/models";
-import { isAnthropicOAuthToken } from "@lina-agent-runtime/catalog/utils";
+} from "@psyche-agent-runtime/ai";
+import { isPromptCachePrewarmSupported } from "@psyche-agent-runtime/catalog/compat/prompt-cache-prewarm";
+import { calculateCost } from "@psyche-agent-runtime/catalog/models";
+import { isAnthropicOAuthToken } from "@psyche-agent-runtime/catalog/utils";
 import type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult } from "../extensibility/shared-events";
 
 export type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult };

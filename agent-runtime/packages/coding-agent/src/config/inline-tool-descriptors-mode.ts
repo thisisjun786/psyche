@@ -1,4 +1,4 @@
-import { classifyModel } from "@lina-agent-runtime/catalog/identity";
+import { classifyModel } from "@psyche-agent-runtime/catalog/identity";
 
 /**
  * Resolves whether full tool descriptors should be inlined into the system

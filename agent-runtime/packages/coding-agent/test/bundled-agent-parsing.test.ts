@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { Effort } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import {
 	resolveAgentModelPatterns,
 	resolveAgentModelSelection,
 	resolveModelOverride,
-} from "@lina-agent-runtime/coding-agent/config/model-resolver";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { getBundledAgent } from "@lina-agent-runtime/coding-agent/task/agents";
-import { buildOutputValidator } from "@lina-agent-runtime/coding-agent/tools/output-schema-validator";
+} from "@psyche-agent-runtime/coding-agent/config/model-resolver";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { getBundledAgent } from "@psyche-agent-runtime/coding-agent/task/agents";
+import { buildOutputValidator } from "@psyche-agent-runtime/coding-agent/tools/output-schema-validator";
 
 describe("bundled agent parsing", () => {
 	it("accepts security-reviewer findings with optional remediation metadata", () => {

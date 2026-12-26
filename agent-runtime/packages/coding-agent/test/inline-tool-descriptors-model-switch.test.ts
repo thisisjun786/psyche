@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { CreateAgentSessionOptions } from "@lina-agent-runtime/coding-agent/sdk";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { CreateAgentSessionOptions } from "@psyche-agent-runtime/coding-agent/sdk";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 // `inlineToolDescriptors: auto` inlines descriptors (and strips them from the provider schemas) only for

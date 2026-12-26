@@ -3,7 +3,7 @@
  * fenced/XML blocks and replaces them in place with placeholders.
  */
 
-import type { TextContent, ToolResultMessage } from "@lina-agent-runtime/ai";
+import type { TextContent, ToolResultMessage } from "@psyche-agent-runtime/ai";
 import type { Tokenizer } from "../tokenizer";
 import type { AgentMessage } from "../types";
 import type { CustomMessageEntry, SessionEntry, SessionMessageEntry } from "./entries";

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { streamOpenAICompletions } from "@lina-agent-runtime/ai/providers/openai-completions";
-import type { FetchImpl, ModelSpec } from "@lina-agent-runtime/ai/types";
-import { getStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import { streamOpenAICompletions } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import type { FetchImpl, ModelSpec } from "@psyche-agent-runtime/ai/types";
+import { getStreamingPartialJson } from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 
 const model = buildModel({
 	id: "local-bash-model",

@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import * as capabilities from "@lina-agent-runtime/coding-agent/capability";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { buildSessionContextView } from "@lina-agent-runtime/coding-agent/session/context-view";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import * as repoContext from "@lina-agent-runtime/coding-agent/utils/active-repo-context";
-import type { WorkspaceTree } from "@lina-agent-runtime/coding-agent/workspace-tree";
+import * as capabilities from "@psyche-agent-runtime/coding-agent/capability";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { buildSessionContextView } from "@psyche-agent-runtime/coding-agent/session/context-view";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import * as repoContext from "@psyche-agent-runtime/coding-agent/utils/active-repo-context";
+import type { WorkspaceTree } from "@psyche-agent-runtime/coding-agent/workspace-tree";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 const promptText = (session: AgentSession) => session.systemPrompt.join("\n");

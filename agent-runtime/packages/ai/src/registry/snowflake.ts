@@ -1,4 +1,4 @@
-import { $env } from "@lina-agent-runtime/utils";
+import { $env } from "@psyche-agent-runtime/utils";
 import * as AIError from "../error";
 import type { ProviderTransport } from "./build";
 

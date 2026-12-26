@@ -1,17 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import type { UsageProvider, UsageReport } from "@lina-agent-runtime/ai";
-import { unregisterOAuthProvider } from "@lina-agent-runtime/ai/oauth";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
+import type { UsageProvider, UsageReport } from "@psyche-agent-runtime/ai";
+import { unregisterOAuthProvider } from "@psyche-agent-runtime/ai/oauth";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
 import {
 	ExtensionRuntime,
 	loadExtensionFromFactory,
-} from "@lina-agent-runtime/coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@lina-agent-runtime/coding-agent/extensibility/extensions/runner";
-import type { ProviderConfig } from "@lina-agent-runtime/coding-agent/extensibility/extensions/types";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { EventBus } from "@lina-agent-runtime/coding-agent/utils/event-bus";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/runner";
+import type { ProviderConfig } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/types";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { EventBus } from "@psyche-agent-runtime/coding-agent/utils/event-bus";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { initializeRunnerForTest } from "./helpers/sdk-bare-session";
 
 const testProviderConfig: ProviderConfig = {

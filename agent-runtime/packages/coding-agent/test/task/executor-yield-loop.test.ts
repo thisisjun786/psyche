@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { AsyncJobManager } from "@lina-agent-runtime/coding-agent/async";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentLifecycleManager } from "@lina-agent-runtime/coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
+import { AsyncJobManager } from "@psyche-agent-runtime/coding-agent/async";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentLifecycleManager } from "@psyche-agent-runtime/coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
 import {
 	type AgentSession,
 	type AgentSessionEvent,
 	PromptDroppedError,
 	type PromptOptions,
-} from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { runSubprocess } from "@lina-agent-runtime/coding-agent/task/executor";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { runSubprocess } from "@psyche-agent-runtime/coding-agent/task/executor";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { drive } from "../helpers/fake-clock";
 import {
 	assistantStop,

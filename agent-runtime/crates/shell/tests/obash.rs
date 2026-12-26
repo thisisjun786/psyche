@@ -7,7 +7,7 @@ use std::{fmt::Write as _, fs, path::PathBuf};
 #[cfg(unix)]
 use std::{os::unix::process::CommandExt, time::UNIX_EPOCH};
 
-use lina_agent_runtime_shell::testkit::golden;
+use psyche_agent_runtime_shell::testkit::golden;
 
 use crate::obash_support::{command, obash, output};
 
@@ -262,7 +262,7 @@ fn ir_flag_disassembles_without_running() {
 		"{text}"
 	);
 	assert!(
-		lina_agent_runtime_shell::bash::ir::asm::asm(&text).is_ok(),
+		psyche_agent_runtime_shell::bash::ir::asm::asm(&text).is_ok(),
 		"the disassembly assembles back"
 	);
 }

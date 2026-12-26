@@ -1,7 +1,7 @@
-import { isOfficialAnthropicApiUrl } from "@lina-agent-runtime/catalog/compat/anthropic";
-import { isCatalogEndpointUrl } from "@lina-agent-runtime/catalog/compat/catalog-endpoint";
-import { resolveCatalogPolicy } from "@lina-agent-runtime/catalog/compat/catalog-policy";
-import { $env } from "@lina-agent-runtime/utils";
+import { isOfficialAnthropicApiUrl } from "@psyche-agent-runtime/catalog/compat/anthropic";
+import { isCatalogEndpointUrl } from "@psyche-agent-runtime/catalog/compat/catalog-endpoint";
+import { resolveCatalogPolicy } from "@psyche-agent-runtime/catalog/compat/catalog-policy";
+import { $env } from "@psyche-agent-runtime/utils";
 import type { Api, Model, ProviderSessionState } from "../types";
 import { isFoundryEnabled } from "../utils/foundry";
 

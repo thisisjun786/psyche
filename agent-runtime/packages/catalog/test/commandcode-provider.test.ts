@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import { getEnvApiKey } from "@lina-agent-runtime/ai/env-api-key";
-import { getProviderDefinition } from "@lina-agent-runtime/ai/registry";
-import { getOAuthProviders } from "@lina-agent-runtime/ai/registry/oauth";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { calculateCost, getBundledModels } from "@lina-agent-runtime/catalog/models";
+import { getEnvApiKey } from "@psyche-agent-runtime/ai/env-api-key";
+import { getProviderDefinition } from "@psyche-agent-runtime/ai/registry";
+import { getOAuthProviders } from "@psyche-agent-runtime/ai/registry/oauth";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { calculateCost, getBundledModels } from "@psyche-agent-runtime/catalog/models";
 import {
 	DEFAULT_MODEL_PER_PROVIDER,
 	PROVIDER_DESCRIPTORS,
-} from "@lina-agent-runtime/catalog/provider-models/descriptors";
-import { commandCodeModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { FetchImpl, Model, Usage } from "@lina-agent-runtime/catalog/types";
+} from "@psyche-agent-runtime/catalog/provider-models/descriptors";
+import { commandCodeModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { FetchImpl, Model, Usage } from "@psyche-agent-runtime/catalog/types";
 
 const originalPrimaryKey = Bun.env.COMMAND_CODE_API_KEY;
 const originalLegacyKey = Bun.env.COMMANDCODE_API_KEY;

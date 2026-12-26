@@ -1,4 +1,4 @@
-import { logger, toError } from "@lina-agent-runtime/utils";
+import { logger, toError } from "@psyche-agent-runtime/utils";
 import {
 	IndexedSessionStorage,
 	normalizeTitleSource,

@@ -9,8 +9,8 @@ import {
 	type RawHttpRequestDump,
 	rewriteClinePassError,
 	shouldDumpRejectedRequest,
-} from "@lina-agent-runtime/ai/utils/http-inspector";
-import { TempDir } from "@lina-agent-runtime/utils/temp";
+} from "@psyche-agent-runtime/ai/utils/http-inspector";
+import { TempDir } from "@psyche-agent-runtime/utils/temp";
 
 class HttpError extends Error {
 	constructor(

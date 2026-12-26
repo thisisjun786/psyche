@@ -2,9 +2,9 @@ import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { VcsCommitAuthor, VcsGitRepo } from "@lina-agent-runtime/natives";
-import * as natives from "@lina-agent-runtime/natives";
-import * as vcs from "@lina-agent-runtime/natives/vcs";
+import type { VcsCommitAuthor, VcsGitRepo } from "@psyche-agent-runtime/natives";
+import * as natives from "@psyche-agent-runtime/natives";
+import * as vcs from "@psyche-agent-runtime/natives/vcs";
 import {
 	errorMessage,
 	formatBytes,
@@ -13,7 +13,7 @@ import {
 	isEnotdir,
 	logger,
 	Snowflake,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import type { SettingValueOf } from "../config/registry";
 import { patchSectionPaths, splitPatchSections } from "../utils/git-diff-paths";
 import { withRepoLock } from "../utils/repo-lock";

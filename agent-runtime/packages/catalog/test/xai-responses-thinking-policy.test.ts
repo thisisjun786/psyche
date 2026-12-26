@@ -1,9 +1,9 @@
 import { expect, it } from "bun:test";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
 import {
 	MODELS_DEV_PROVIDER_DESCRIPTORS,
 	mapModelsDevToModels,
-} from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+} from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import { applyGeneratedModelPolicies } from "../scripts/generated-policies";
 
 const base = [Effort.Minimal, Effort.Low, Effort.Medium, Effort.High];

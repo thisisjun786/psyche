@@ -3,7 +3,7 @@
  * {@link AgentRunSummary} and {@link AgentRunCoverage} rollups.
  */
 
-import type { AssistantMessage, Model, StopReason } from "@lina-agent-runtime/ai";
+import type { AssistantMessage, Model, StopReason } from "@psyche-agent-runtime/ai";
 import type { Span } from "./telemetry";
 
 export type ToolStatus = "ok" | "error" | "skipped" | "blocked" | "timeout" | "aborted";

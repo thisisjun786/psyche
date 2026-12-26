@@ -3,7 +3,7 @@ import {
 	DEFAULT_COMPACTION_SETTINGS,
 	prepareCompaction,
 	type SessionEntry,
-} from "@lina-agent-runtime/agent-core/compaction";
+} from "@psyche-agent-runtime/agent-core/compaction";
 import { createAssistantMessage, createUserMessage } from "./helpers";
 
 let seq = 0;

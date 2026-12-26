@@ -2,7 +2,7 @@
 //! file contents, and change stamps.
 //!
 //! [`Fs::Native`] is the host filesystem with per-platform fast paths
-//! (`native/`); [`Fs::Provider`] adapts a [`lina_agent_runtime_vfs::Fs`]
+//! (`native/`); [`Fs::Provider`] adapts a [`psyche_agent_runtime_vfs::Fs`]
 //! provider (`provider.rs`), such as an in-memory tree or a `scheme://` URL
 //! namespace. Walkers, ignore loading, the listing cache, and the searches only
 //! ever talk to an [`Fs`], so no tool bypasses the layer with its own I/O.
@@ -217,8 +217,8 @@ pub enum Fs {
 	/// The host filesystem through direct syscalls.
 	Native,
 	/// A provider (or any facade path that is not plain host storage), read
-	/// through its [`lina_agent_runtime_vfs::Fs`] methods.
-	Provider(lina_agent_runtime_vfs::Fs),
+	/// through its [`psyche_agent_runtime_vfs::Fs`] methods.
+	Provider(psyche_agent_runtime_vfs::Fs),
 }
 
 impl Fs {
@@ -231,11 +231,11 @@ impl Fs {
 	/// [`Self::Native`] when `fs.is_native_local(root)`, else
 	/// [`Self::Provider`]. A walk or search reads below `root`: a host
 	/// layer bypasses `fs`, so `fs`'s sink hears of the read here
-	/// ([`lina_agent_runtime_vfs::Fs::note_access`]); a provider layer reads
+	/// ([`psyche_agent_runtime_vfs::Fs::note_access`]); a provider layer reads
 	/// through `fs`.
-	pub fn new(fs: &lina_agent_runtime_vfs::Fs, root: &Path) -> Self {
+	pub fn new(fs: &psyche_agent_runtime_vfs::Fs, root: &Path) -> Self {
 		if fs.is_native_local(root) {
-			fs.note_access(lina_agent_runtime_vfs::FileAccess::Read, Some(root));
+			fs.note_access(psyche_agent_runtime_vfs::FileAccess::Read, Some(root));
 			Self::Native
 		} else {
 			Self::Provider(fs.clone())
@@ -269,7 +269,7 @@ impl Fs {
 	/// Absolute spelling of the walk-relative `rel` (`/`-separated raw
 	/// names; empty for `root` itself) below `root`. Host paths join with
 	/// the platform separator; URL roots join segment by segment with
-	/// [`lina_agent_runtime_vfs::child_path`], which percent-encodes raw names.
+	/// [`psyche_agent_runtime_vfs::child_path`], which percent-encodes raw names.
 	pub fn join(&self, root: &Path, rel: &[u8]) -> PathBuf {
 		let mut path = PathBuf::new();
 		self.join_into(&mut path, root, rel);
@@ -284,12 +284,12 @@ impl Fs {
 		if rel.is_empty() {
 			return;
 		}
-		if lina_agent_runtime_vfs::is_virtual_path(root) {
+		if psyche_agent_runtime_vfs::is_virtual_path(root) {
 			for segment in rel
 				.split(|&b| b == b'/')
 				.filter(|segment| !segment.is_empty())
 			{
-				*out = lina_agent_runtime_vfs::child_path(out, &os_name(segment));
+				*out = psyche_agent_runtime_vfs::child_path(out, &os_name(segment));
 			}
 		} else {
 			out.push(os_name(rel));
@@ -346,7 +346,7 @@ pub struct File {
 #[derive(Debug)]
 enum FileRepr {
 	Native(native::Handle),
-	Provider(lina_agent_runtime_vfs::File),
+	Provider(psyche_agent_runtime_vfs::File),
 }
 
 impl File {
@@ -500,7 +500,7 @@ impl File {
 	/// # Errors
 	///
 	/// The handle's (or provider's) status query.
-	pub fn metadata(&self) -> io::Result<lina_agent_runtime_vfs::Metadata> {
+	pub fn metadata(&self) -> io::Result<psyche_agent_runtime_vfs::Metadata> {
 		match &self.repr {
 			FileRepr::Native(handle) => native::handle_metadata(handle),
 			FileRepr::Provider(file) => file.metadata(),
@@ -540,7 +540,7 @@ pub struct Session {
 
 enum Imp {
 	Native(native::Scratch),
-	Provider(lina_agent_runtime_vfs::Fs),
+	Provider(psyche_agent_runtime_vfs::Fs),
 }
 
 /// A directory from another kind of [`Fs`] than the session's.

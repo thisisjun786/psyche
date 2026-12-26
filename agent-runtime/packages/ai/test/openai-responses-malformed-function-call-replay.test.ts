@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import type { AssistantMessage } from "@lina-agent-runtime/ai/types";
-import { removeDsmlToolMarkupLeak } from "@lina-agent-runtime/ai/utils/dsml-leak";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai/types";
+import { removeDsmlToolMarkupLeak } from "@psyche-agent-runtime/ai/utils/dsml-leak";
 import { assistantMessage, replayInput, responsesModel, type WireItem } from "./helpers/tai4";
 
 const model = responsesModel();

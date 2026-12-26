@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { getBundledModels } from "@lina-agent-runtime/catalog/models";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { getBundledModels } from "@psyche-agent-runtime/catalog/models";
 import {
 	DEEPINFRA_BASE_URL,
 	deepinfraModelManagerOptions,
-} from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+} from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import { discoverById, jsonFetch, spec, withTempDir } from "./helpers/ucatalog2";
 
 const row = (id: string, metadata: Record<string, unknown>) => ({ id, object: "model", metadata });

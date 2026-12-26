@@ -1,18 +1,18 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { writeModelCache } from "@lina-agent-runtime/catalog/model-cache";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { writeModelCache } from "@psyche-agent-runtime/catalog/model-cache";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
 import {
 	googleModelManagerOptions,
 	googleVertexModelManagerOptions,
-} from "@lina-agent-runtime/catalog/provider-models/google";
+} from "@psyche-agent-runtime/catalog/provider-models/google";
 import {
 	MODELS_DEV_PROVIDER_DESCRIPTORS,
 	mapModelsDevToModels,
-} from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { Api, Model } from "@lina-agent-runtime/catalog/types";
+} from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { Api, Model } from "@psyche-agent-runtime/catalog/types";
 import { spec, withTempDir } from "./helpers/ucatalog2";
 
 const VERTEX = "https://{location}-aiplatform.googleapis.com";

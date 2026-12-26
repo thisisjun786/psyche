@@ -1,9 +1,9 @@
 import { afterAll, afterEach, describe, expect, it, setSystemTime } from "bun:test";
-import type { FetchImpl } from "@lina-agent-runtime/ai";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import type { SearchParams } from "@lina-agent-runtime/coding-agent/web/search/providers/base";
-import { searchHackerNews } from "@lina-agent-runtime/coding-agent/web/search/providers/hackernews";
-import { SearchProviderError } from "@lina-agent-runtime/coding-agent/web/search/types";
+import type { FetchImpl } from "@psyche-agent-runtime/ai";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import type { SearchParams } from "@psyche-agent-runtime/coding-agent/web/search/providers/base";
+import { searchHackerNews } from "@psyche-agent-runtime/coding-agent/web/search/providers/hackernews";
+import { SearchProviderError } from "@psyche-agent-runtime/coding-agent/web/search/types";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 
 const authStorage = createInMemoryAuthStorage();

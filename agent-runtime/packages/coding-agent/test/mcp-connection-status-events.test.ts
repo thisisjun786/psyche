@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import type { McpConnectionStatusEvent } from "@lina-agent-runtime/coding-agent/mcp/startup-events";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import type { McpConnectionStatusEvent } from "@psyche-agent-runtime/coding-agent/mcp/startup-events";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 it("reports connecting, success, and failure from discovered servers, with the failure's source path", async () => {
 	using dir = TempDir.createSync("@omp-mcp-status-");

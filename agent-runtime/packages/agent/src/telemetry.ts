@@ -18,8 +18,8 @@ import {
 	shouldSendServiceTier,
 	type ToolChoice,
 	type Usage,
-} from "@lina-agent-runtime/ai";
-import { $otelEnv } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import { $otelEnv } from "@psyche-agent-runtime/utils";
 import { AgentRunCollector, type AgentRunCoverage, type AgentRunSummary, type ToolStatus } from "./run-collector";
 import type { AgentTool } from "./types";
 

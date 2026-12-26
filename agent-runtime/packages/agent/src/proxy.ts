@@ -13,15 +13,15 @@ import {
 	type SimpleStreamOptions,
 	type StopReason,
 	type ToolCall,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import {
 	clearStreamingPartialJson,
 	kStreamingPartialJson,
 	type StreamingPartialJsonCarrier,
 	setStreamingPartialJson,
-} from "@lina-agent-runtime/ai/utils/block-symbols";
-import { parseToolCallArguments } from "@lina-agent-runtime/ai/utils/tool-call-arguments";
-import { parseStreamingJsonThrottled, readSseJson } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { parseToolCallArguments } from "@psyche-agent-runtime/ai/utils/tool-call-arguments";
+import { parseStreamingJsonThrottled, readSseJson } from "@psyche-agent-runtime/utils";
 
 export class ProxyMessageEventStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
 	constructor() {

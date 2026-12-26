@@ -1,7 +1,7 @@
 //! Touch routes: what a launched program or a daemon acting for it changes.
 //!
 //! The filesystem reports what the shell's own builtins and redirections
-//! change ([`lina_agent_runtime_vfs::Fs::begin_changes`]); launched programs
+//! change ([`psyche_agent_runtime_vfs::Fs::begin_changes`]); launched programs
 //! report writes through the daemon under the run's route ([`ID`]). The host
 //! registers the route's collector on first launch, and Linux syscall tracking
 //! uses the same collector. When the last external exits the host flushes the
@@ -16,7 +16,7 @@ use std::{
 };
 
 use bstr::ByteSlice;
-use lina_agent_runtime_vfs::{ChangeCollector, TouchRoute};
+use psyche_agent_runtime_vfs::{ChangeCollector, TouchRoute};
 use parking_lot::Mutex;
 
 use crate::bash::{EnvView, ExitStatus, ExtProc, ProcEvent, ProcUsage, Signal, SpawnSpec};
@@ -128,7 +128,7 @@ impl TouchLog {
 	/// or `fs` can supply one.
 	pub(super) fn start(
 		env: &EnvView,
-		fs: lina_agent_runtime_vfs::Fs,
+		fs: psyche_agent_runtime_vfs::Fs,
 		active: &Arc<TouchActive>,
 	) -> Option<Self> {
 		let id = env.get(ID).filter(|id| !id.is_empty())?.to_str().ok()?;
@@ -211,7 +211,7 @@ mod tests {
 	use std::path::{Path, PathBuf};
 
 	use bstr::BString;
-	use lina_agent_runtime_vfs::report_touch;
+	use psyche_agent_runtime_vfs::report_touch;
 
 	use super::*;
 
@@ -228,7 +228,7 @@ mod tests {
 	fn socket_without_a_route_does_not_track_externals() {
 		let active = Arc::default();
 		let command = env(&[("PI_TOUCH_SOCK", "daemon-endpoint")]);
-		let fs = lina_agent_runtime_vfs::Fs::native().with_change_sink(Arc::new(Heard::default()));
+		let fs = psyche_agent_runtime_vfs::Fs::native().with_change_sink(Arc::new(Heard::default()));
 		assert!(TouchLog::start(&command, fs, &active).is_none());
 	}
 
@@ -238,7 +238,7 @@ mod tests {
 	#[derive(Default)]
 	struct Heard(Mutex<Vec<RecordedChange>>);
 
-	impl lina_agent_runtime_vfs::ChangeSink for Heard {
+	impl psyche_agent_runtime_vfs::ChangeSink for Heard {
 		fn wants(&self, _: &Path) -> bool {
 			true
 		}
@@ -253,11 +253,11 @@ mod tests {
 	#[test]
 	fn shares_a_touch_route_across_pipeline_stages() {
 		let scratch = tempfile::tempdir().expect("scratch directory");
-		let file = lina_agent_runtime_vfs::change_path(&scratch.path().join("notes.md"));
+		let file = psyche_agent_runtime_vfs::change_path(&scratch.path().join("notes.md"));
 		std::fs::write(&file, "one\n").expect("write");
 		let id = "shell-test-pipeline";
 		let heard = Arc::new(Heard::default());
-		let fs = lina_agent_runtime_vfs::Fs::native().with_change_sink(heard.clone());
+		let fs = psyche_agent_runtime_vfs::Fs::native().with_change_sink(heard.clone());
 		let command = env(&[("PI_TOUCH_ID", id)]);
 		let active: Arc<TouchActive> = Arc::default();
 		let launch = || TouchLog::start(&command, fs.clone(), &active).expect("a touch route");

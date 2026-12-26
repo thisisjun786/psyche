@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage } from "@lina-agent-runtime/ai";
-import { applyOpenAIResponsesServiceTierCost } from "@lina-agent-runtime/ai/providers/openai-shared";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai";
+import { applyOpenAIResponsesServiceTierCost } from "@psyche-agent-runtime/ai/providers/openai-shared";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 
 function usage(): AssistantMessage["usage"] {
 	return {

@@ -3,8 +3,8 @@
  * and keeps message history byte-stable up to the first diverged entry (AppendOnlyLog).
  */
 
-import type { Context, Message, Tool } from "@lina-agent-runtime/ai";
-import { toolWireSchema } from "@lina-agent-runtime/ai";
+import type { Context, Message, Tool } from "@psyche-agent-runtime/ai";
+import { toolWireSchema } from "@psyche-agent-runtime/ai";
 import { normalizeTools } from "./agent-loop";
 import { messageEstimateVersion } from "./compaction/message-cache";
 import type { InheritedToolDescriptions } from "./inherited-tool-descriptions";

@@ -8,10 +8,10 @@
 // `function_call_arguments.{delta,done}` and `output_item.done` event must be
 // routed by `output_index`/`item_id`, not by arrival order.
 import { describe, expect, test } from "bun:test";
-import type { ResponseStreamEvent } from "@lina-agent-runtime/ai/providers/openai-responses-wire";
-import { processResponsesStream } from "@lina-agent-runtime/ai/providers/openai-shared";
-import type { AssistantMessage } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import type { ResponseStreamEvent } from "@psyche-agent-runtime/ai/providers/openai-responses-wire";
+import { processResponsesStream } from "@psyche-agent-runtime/ai/providers/openai-shared";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 
 const model = buildModel({
 	api: "openai-responses",

@@ -1,10 +1,10 @@
 import { describe, expect, test, vi } from "bun:test";
 import * as path from "node:path";
-import { loadCapability } from "@lina-agent-runtime/coding-agent/capability";
-import type { MCPServer } from "@lina-agent-runtime/coding-agent/capability/mcp";
-import { loadAllMCPConfigs } from "@lina-agent-runtime/coding-agent/mcp/config";
-import { logger } from "@lina-agent-runtime/utils";
-import "@lina-agent-runtime/coding-agent/discovery/claude-plugins";
+import { loadCapability } from "@psyche-agent-runtime/coding-agent/capability";
+import type { MCPServer } from "@psyche-agent-runtime/coding-agent/capability/mcp";
+import { loadAllMCPConfigs } from "@psyche-agent-runtime/coding-agent/mcp/config";
+import { logger } from "@psyche-agent-runtime/utils";
+import "@psyche-agent-runtime/coding-agent/discovery/claude-plugins";
 import { useTempHome, writeRegistry } from "../helpers/tcodingagen30-discovery-plugins";
 
 describe("Claude plugin MCP timeout compatibility", () => {

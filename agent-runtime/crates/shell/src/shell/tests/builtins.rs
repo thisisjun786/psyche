@@ -325,11 +325,11 @@ async fn command_v_iterates_all_operands() {
 	let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// Every utility `lina-agent-runtime-builtins` offers must actually be
+/// Every utility `psyche-agent-runtime-builtins` offers must actually be
 /// dispatchable in process, under the name it is registered as.
 ///
-/// The registry (`lina_agent_runtime_builtins::extras::extras()`, its
-/// [`lina_agent_runtime_builtins::extras::ExtraKind::Utility`] rows) maps a
+/// The registry (`psyche_agent_runtime_builtins::extras::extras()`, its
+/// [`psyche_agent_runtime_builtins::extras::ExtraKind::Utility`] rows) maps a
 /// name to an implementation, and each renders its help from its own `clap`
 /// command. Wiring a name to the wrong module — easy to do, since the
 /// mapping is written by hand — still compiles and still runs; the only
@@ -463,9 +463,9 @@ async fn every_utility_builtin_is_registered_under_its_own_name() {
 		"xdg-open",
 		"yes",
 	];
-	let mut names: Vec<&'static str> = lina_agent_runtime_builtins::extras::extras()
+	let mut names: Vec<&'static str> = psyche_agent_runtime_builtins::extras::extras()
 		.filter(|(_, kind)| {
-			matches!(kind, lina_agent_runtime_builtins::extras::ExtraKind::Utility { .. })
+			matches!(kind, psyche_agent_runtime_builtins::extras::ExtraKind::Utility { .. })
 		})
 		.map(|(name, _)| name)
 		.collect();
@@ -514,10 +514,10 @@ async fn every_utility_builtin_is_registered_under_its_own_name() {
 }
 
 /// Every process builtin pi offers must be installed and dispatch in
-/// process: `lina-agent-runtime-builtins`' process extras and the engine tools
+/// process: `psyche-agent-runtime-builtins`' process extras and the engine tools
 /// `nohup` and `timeout` (`src/tools`).
 ///
-/// `lina_agent_runtime_builtins::extras` maps each name to a struct by hand, so
+/// `psyche_agent_runtime_builtins::extras` maps each name to a struct by hand, so
 /// a mis-wire compiles and runs — and with `PATH` emptied there is no binary to
 /// silently fall back to, which is the failure this catches. Each command gets
 /// an invocation that is benign but must reach the builtin: exit 127 means the
@@ -569,10 +569,10 @@ async fn every_process_builtin_is_installed_and_dispatches() {
 	// `kill` is the engine's own intrinsic (with pi's refusal policy), so it
 	// is checked alongside but not listed here even when the table carries it.
 	let tools = ["nohup", "timeout"];
-	let mut registered: Vec<&'static str> = lina_agent_runtime_builtins::extras::extras()
+	let mut registered: Vec<&'static str> = psyche_agent_runtime_builtins::extras::extras()
 		.filter(|(name, kind)| {
 			*name != "kill"
-				&& !matches!(kind, lina_agent_runtime_builtins::extras::ExtraKind::Utility { .. })
+				&& !matches!(kind, psyche_agent_runtime_builtins::extras::ExtraKind::Utility { .. })
 		})
 		.map(|(name, _)| name)
 		.collect();

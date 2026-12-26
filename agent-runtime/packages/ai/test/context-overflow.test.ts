@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { ChildProcess } from "node:child_process";
 import { execSync, spawn } from "node:child_process";
-import { isContextOverflow } from "@lina-agent-runtime/ai/error";
-import { complete } from "@lina-agent-runtime/ai/stream";
-import type { AssistantMessage, Context, Model } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { $which } from "@lina-agent-runtime/utils";
+import { isContextOverflow } from "@psyche-agent-runtime/ai/error";
+import { complete } from "@psyche-agent-runtime/ai/stream";
+import type { AssistantMessage, Context, Model } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { $which } from "@psyche-agent-runtime/utils";
 
 import { e2eApiKey, resolveApiKey } from "./oauth";
 

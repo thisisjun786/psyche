@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { Message, Usage } from "@lina-agent-runtime/ai";
-import { getDialectDefinition } from "@lina-agent-runtime/ai/dialect";
+import type { Message, Usage } from "@psyche-agent-runtime/ai";
+import { getDialectDefinition } from "@psyche-agent-runtime/ai/dialect";
 import { userMessage } from "./helpers/uai7";
 
 function usage(): Usage {

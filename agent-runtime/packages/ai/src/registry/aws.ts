@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { $env, $flag } from "@lina-agent-runtime/utils";
+import { $env, $flag } from "@psyche-agent-runtime/utils";
 import { awsSharedFilePaths, hasConfiguredAwsProfile } from "../utils/aws-profile";
 import { AUTHENTICATED_SENTINEL } from "./types";
 

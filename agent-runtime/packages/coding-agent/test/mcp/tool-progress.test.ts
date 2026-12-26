@@ -1,20 +1,20 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as os from "node:os";
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import type { CustomToolContext } from "@lina-agent-runtime/coding-agent/extensibility/custom-tools/types";
-import { MCPTool, PROGRESS_UPDATE_INTERVAL_MS } from "@lina-agent-runtime/coding-agent/mcp/tool-bridge";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import type { CustomToolContext } from "@psyche-agent-runtime/coding-agent/extensibility/custom-tools/types";
+import { MCPTool, PROGRESS_UPDATE_INTERVAL_MS } from "@psyche-agent-runtime/coding-agent/mcp/tool-bridge";
 import type {
 	MCPRequestOptions,
 	MCPServerConnection,
 	MCPToolCallResult,
 	MCPTransport,
-} from "@lina-agent-runtime/coding-agent/mcp/types";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { visibleWidth } from "@lina-agent-runtime/coding-agent/utils/text-width";
-import type { MCPToolDetails } from "@lina-agent-runtime/coding-agent/tools/details/mcp";
-import type { MCPProgress } from "@lina-agent-runtime/coding-agent/tools/mcp-progress";
+} from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { visibleWidth } from "@psyche-agent-runtime/coding-agent/utils/text-width";
+import type { MCPToolDetails } from "@psyche-agent-runtime/coding-agent/tools/details/mcp";
+import type { MCPProgress } from "@psyche-agent-runtime/coding-agent/tools/mcp-progress";
 
 const definition = { name: "progress_tool", inputSchema: { type: "object" as const } };
 const result: MCPToolCallResult = {

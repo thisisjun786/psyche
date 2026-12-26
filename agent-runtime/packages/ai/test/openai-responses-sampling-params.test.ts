@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { Context, Model } from "@lina-agent-runtime/ai/types";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import type { Context, Model } from "@psyche-agent-runtime/ai/types";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { captureRequest } from "./helpers/tai4";
 
 const ctx: Context = { systemPrompt: ["hi"], messages: [{ role: "user", content: "ping", timestamp: 1 }] };

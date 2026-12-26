@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { getSupportedEfforts } from "@lina-agent-runtime/catalog/model-thinking";
-import { getBundledModel, getBundledModels } from "@lina-agent-runtime/catalog/models";
-import { seedModels } from "@lina-agent-runtime/catalog/compat/providers";
-import { openaiModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { Api, ModelSpec } from "@lina-agent-runtime/catalog/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { getSupportedEfforts } from "@psyche-agent-runtime/catalog/model-thinking";
+import { getBundledModel, getBundledModels } from "@psyche-agent-runtime/catalog/models";
+import { seedModels } from "@psyche-agent-runtime/catalog/compat/providers";
+import { openaiModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { Api, ModelSpec } from "@psyche-agent-runtime/catalog/types";
 import { applyGeneratedModelPolicies } from "../scripts/generated-policies";
 import { listFetch, withTempDir } from "./helpers/ucatalog2";
 

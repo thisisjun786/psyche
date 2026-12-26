@@ -1,6 +1,6 @@
 //! `errno` builtin: look up errno names, numbers, and descriptions.
 //!
-//! Ported from lina-agent-runtime-shell's in-process implementation of the moreutils-inspired
+//! Ported from psyche-agent-runtime-shell's in-process implementation of the moreutils-inspired
 //! `errno` utility. A name prints its `NAME NUMBER Description` line; numeric
 //! arguments reverse-map to the first-listed canonical name. Lists include
 //! aliases and are sorted by number, then name.

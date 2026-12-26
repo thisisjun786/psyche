@@ -2,14 +2,14 @@
 // `finish_reason: "error"`. The mapped message must match the session retry gate's
 // transient-transport pattern so the turn is auto-retried instead of pinned.
 import { describe, expect, it } from "bun:test";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { getNativeFinishReasonError } from "@lina-agent-runtime/ai/providers/native-finish-reason";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { getNativeFinishReasonError } from "@psyche-agent-runtime/ai/providers/native-finish-reason";
 import {
 	type OpenAICompletionsOptions,
 	streamOpenAICompletions,
-} from "@lina-agent-runtime/ai/providers/openai-completions";
-import type { AssistantMessage, Model, Tool } from "@lina-agent-runtime/ai/types";
-import { validateToolArguments } from "@lina-agent-runtime/ai/utils/validation";
+} from "@psyche-agent-runtime/ai/providers/openai-completions";
+import type { AssistantMessage, Model, Tool } from "@psyche-agent-runtime/ai/types";
+import { validateToolArguments } from "@psyche-agent-runtime/ai/utils/validation";
 import {
 	chunk,
 	completionsModel,

@@ -7,15 +7,15 @@ import {
 	type TodoToolDetails,
 	todoTaskTargets,
 } from "./details/todo";
-import { type } from "@lina-agent-runtime/schema";
+import { type } from "@psyche-agent-runtime/schema";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
-} from "@lina-agent-runtime/agent-core";
+} from "@psyche-agent-runtime/agent-core";
 
-import { isRecord, prompt } from "@lina-agent-runtime/utils";
+import { isRecord, prompt } from "@psyche-agent-runtime/utils";
 import { earlierCalls, everyCall, type FileTouchingTool } from "./earlier-calls";
 
 import todoDescription from "../prompts/tools/todo.md" with { type: "text" };

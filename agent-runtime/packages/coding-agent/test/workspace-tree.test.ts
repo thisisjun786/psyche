@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as natives from "@lina-agent-runtime/natives";
-import { buildDirectoryTree, buildWorkspaceTree } from "@lina-agent-runtime/coding-agent/workspace-tree";
-import { TempDir } from "@lina-agent-runtime/utils";
+import * as natives from "@psyche-agent-runtime/natives";
+import { buildDirectoryTree, buildWorkspaceTree } from "@psyche-agent-runtime/coding-agent/workspace-tree";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const BASE = Date.now() - 60_000;
 const pad = (i: number) => String(i).padStart(2, "0");

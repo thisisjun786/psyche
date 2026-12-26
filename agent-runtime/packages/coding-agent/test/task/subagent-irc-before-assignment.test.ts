@@ -4,11 +4,11 @@
  * must not start a turn the assignment never reaches (#17587).
  */
 import { expect, it, vi } from "bun:test";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import type { ExtensionFactory } from "@lina-agent-runtime/coding-agent/extensibility/extensions";
-import { AgentRegistry, MAIN_AGENT_ID } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import { runSubprocess } from "@lina-agent-runtime/coding-agent/task/executor";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import type { ExtensionFactory } from "@psyche-agent-runtime/coding-agent/extensibility/extensions";
+import { AgentRegistry, MAIN_AGENT_ID } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import { runSubprocess } from "@psyche-agent-runtime/coding-agent/task/executor";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { localSession } from "../helpers/local-session";
 import { quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10";

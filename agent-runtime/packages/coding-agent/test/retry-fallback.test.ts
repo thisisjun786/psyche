@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { ThinkingLevel } from "@lina-agent-runtime/agent-core";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import type { Model, ModelKind } from "@lina-agent-runtime/catalog/types";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { ThinkingLevel } from "@psyche-agent-runtime/agent-core";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import type { Model, ModelKind } from "@psyche-agent-runtime/catalog/types";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import {
 	expandDefaultRetryFallbackChains,
 	findRetryFallbackCandidates,
@@ -11,9 +11,9 @@ import {
 	parseRetryFallbackSelector,
 	resolveRetryFallbackChainKey,
 	validateRetryFallbackChains,
-} from "@lina-agent-runtime/coding-agent/session/retry-fallback-chains";
-import { resolveProviderModelReference } from "@lina-agent-runtime/coding-agent/config/model-resolver";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+} from "@psyche-agent-runtime/coding-agent/session/retry-fallback-chains";
+import { resolveProviderModelReference } from "@psyche-agent-runtime/coding-agent/config/model-resolver";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 
 function createContext(
 	chains: RetryFallbackResolutionContext["chains"],

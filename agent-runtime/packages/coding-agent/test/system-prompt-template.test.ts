@@ -1,17 +1,17 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentStorage } from "@lina-agent-runtime/coding-agent/session/agent-storage";
-import { cfgSystemPromptTemplates } from "@lina-agent-runtime/coding-agent/session/settings";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentStorage } from "@psyche-agent-runtime/coding-agent/session/agent-storage";
+import { cfgSystemPromptTemplates } from "@psyche-agent-runtime/coding-agent/session/settings";
 import {
 	type BuildSystemPromptOptions,
 	buildSystemPrompt,
 	discoverSystemPromptOverride,
 	loadSystemPromptFiles,
-} from "@lina-agent-runtime/coding-agent/system-prompt";
-import { compileModelPatterns } from "@lina-agent-runtime/coding-agent/utils/model-patterns";
-import { __resetDirsFromEnvForTests, CONFIG_DIR_NAME, getAgentDir, logger, TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/system-prompt";
+import { compileModelPatterns } from "@psyche-agent-runtime/coding-agent/utils/model-patterns";
+import { __resetDirsFromEnvForTests, CONFIG_DIR_NAME, getAgentDir, logger, TempDir } from "@psyche-agent-runtime/utils";
 import { YAML } from "bun";
 import eagerTasksTemplate from "./fixtures/system-prompt-template/eager-tasks.md" with { type: "text" };
 import literalDataTemplate from "./fixtures/system-prompt-template/literal-data.md" with { type: "text" };

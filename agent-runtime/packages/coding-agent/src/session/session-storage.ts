@@ -1,23 +1,23 @@
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { FileLock as NativeFileLock } from "@lina-agent-runtime/natives";
-import { getSessionOwnersDir, getSessionsDir, getTestTempDir } from "@lina-agent-runtime/utils/dirs";
-import { isBunTestRuntime } from "@lina-agent-runtime/utils/env";
+import { FileLock as NativeFileLock } from "@psyche-agent-runtime/natives";
+import { getSessionOwnersDir, getSessionsDir, getTestTempDir } from "@psyche-agent-runtime/utils/dirs";
+import { isBunTestRuntime } from "@psyche-agent-runtime/utils/env";
 import {
 	acquireFileLockSync,
 	type FileLockHandle,
 	isFileLockHeld,
 	tryAcquireFileLock,
 	withFileLockSync,
-} from "@lina-agent-runtime/utils/file-lock";
-import { type FsError, hasFsCode, isEnoent } from "@lina-agent-runtime/utils/fs-error";
-import * as logger from "@lina-agent-runtime/utils/logger";
-import { popLoopPhase, pushLoopPhase, withLoopPhase } from "@lina-agent-runtime/utils/loop-phase";
-import { peekFileEnds } from "@lina-agent-runtime/utils/peek-file";
-import { isPidAlive } from "@lina-agent-runtime/utils/pid";
-import { Snowflake } from "@lina-agent-runtime/utils/snowflake";
-import { toError } from "@lina-agent-runtime/utils/type-guards";
+} from "@psyche-agent-runtime/utils/file-lock";
+import { type FsError, hasFsCode, isEnoent } from "@psyche-agent-runtime/utils/fs-error";
+import * as logger from "@psyche-agent-runtime/utils/logger";
+import { popLoopPhase, pushLoopPhase, withLoopPhase } from "@psyche-agent-runtime/utils/loop-phase";
+import { peekFileEnds } from "@psyche-agent-runtime/utils/peek-file";
+import { isPidAlive } from "@psyche-agent-runtime/utils/pid";
+import { Snowflake } from "@psyche-agent-runtime/utils/snowflake";
+import { toError } from "@psyche-agent-runtime/utils/type-guards";
 import { purgeDeletedSessionRows } from "./session-db-purge";
 import { readSessionHeaderIdSync } from "./session-header-id";
 import { overlayTitleSlotContent, type SessionTitleUpdate, serializeTitleSlot } from "./session-title-slot";

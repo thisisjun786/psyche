@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentOutputManager } from "@lina-agent-runtime/coding-agent/task/output-manager";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentOutputManager } from "@psyche-agent-runtime/coding-agent/task/output-manager";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 // Contract: subagent output ids are the requested name, cleaned to `A-Za-z0-9_-`,
 // then used as is the first time and suffixed (`-2`, `-3`, …) only when the same

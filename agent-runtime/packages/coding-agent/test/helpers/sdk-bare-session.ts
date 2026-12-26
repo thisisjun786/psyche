@@ -2,8 +2,8 @@ import type {
 	ExtensionActions,
 	ExtensionContextActions,
 	ExtensionRunner,
-} from "@lina-agent-runtime/coding-agent/extensibility/extensions";
-import type { CreateAgentSessionOptions } from "@lina-agent-runtime/coding-agent/sdk";
+} from "@psyche-agent-runtime/coding-agent/extensibility/extensions";
+import type { CreateAgentSessionOptions } from "@psyche-agent-runtime/coding-agent/sdk";
 
 /** Options that switch off every ambient discovery source (extensions, skills, context, MCP, LSP, Python). */
 export function bareSessionOptions(): CreateAgentSessionOptions {

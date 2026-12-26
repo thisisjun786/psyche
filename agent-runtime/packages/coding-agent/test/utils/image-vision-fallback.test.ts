@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { Api, Context, completeSimple, ImageContent, Model } from "@lina-agent-runtime/ai";
-import type { ModelSpec, SimpleStreamOptions } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { cfgOffline } from "@lina-agent-runtime/coding-agent/config/auxiliary-model-policy";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { CostGate } from "@lina-agent-runtime/coding-agent/session/cost-gate";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import type { Api, Context, completeSimple, ImageContent, Model } from "@psyche-agent-runtime/ai";
+import type { ModelSpec, SimpleStreamOptions } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { cfgOffline } from "@psyche-agent-runtime/coding-agent/config/auxiliary-model-policy";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { CostGate } from "@psyche-agent-runtime/coding-agent/session/cost-gate";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import {
 	type DescribeAttachedImagesDeps,
 	describeAttachedImagesForTextModel,
 	ImageDescriptions,
-} from "@lina-agent-runtime/coding-agent/utils/image-vision-fallback";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/utils/image-vision-fallback";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { assistantMessage } from "../helpers/ucodingagen14";
 
 // 1x1 transparent PNG, and a second, distinct 1x1 red PNG.

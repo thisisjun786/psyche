@@ -8,16 +8,16 @@ import type {
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
-} from "@lina-agent-runtime/agent-core";
-import type { TSchema } from "@lina-agent-runtime/ai/types";
+} from "@psyche-agent-runtime/agent-core";
+import type { TSchema } from "@psyche-agent-runtime/ai/types";
 import {
 	dereferenceJsonSchema,
 	isValidJsonSchema,
 	type JsonSchemaValidationResult,
 	sanitizeSchemaForStrictMode,
 	tryEnforceStrictSchema,
-} from "@lina-agent-runtime/ai/utils/schema";
-import { isRecord, prompt } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/utils/schema";
+import { isRecord, prompt } from "@psyche-agent-runtime/utils";
 import yieldDescription from "../prompts/tools/yield.md" with { type: "text" };
 import yieldDataErrorConflictMessage from "../prompts/tools/yield-data-error-conflict.md" with { type: "text" };
 import { subprocessToolRegistry } from "../task/subprocess-tool-registry";

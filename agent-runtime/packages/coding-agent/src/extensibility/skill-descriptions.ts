@@ -1,9 +1,9 @@
 import { Database, type Statement } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type AgentTelemetry, instrumentedCompleteSimple } from "@lina-agent-runtime/agent-core";
-import type { Api, AssistantMessage, Model } from "@lina-agent-runtime/ai";
-import { transportFetch } from "@lina-agent-runtime/ai/utils/transport-fetch";
+import { type AgentTelemetry, instrumentedCompleteSimple } from "@psyche-agent-runtime/agent-core";
+import type { Api, AssistantMessage, Model } from "@psyche-agent-runtime/ai";
+import { transportFetch } from "@psyche-agent-runtime/ai/utils/transport-fetch";
 import {
 	getAgentDir,
 	getSkillDescriptionsDbPath,
@@ -13,7 +13,7 @@ import {
 	postmortem,
 	toError,
 	withFileLockSync,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import {

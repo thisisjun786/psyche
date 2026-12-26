@@ -5,7 +5,7 @@ use std::{
 	path::{Component, Path, PathBuf},
 };
 
-use lina_agent_runtime_vfs::{canonical_host_path, change_path};
+use psyche_agent_runtime_vfs::{canonical_host_path, change_path};
 use napi_derive::napi;
 
 /// Host storage excluded from automatic shell and eval snapshots, including

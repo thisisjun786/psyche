@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { Effort } from "@lina-agent-runtime/ai";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { Model, SimpleStreamOptions } from "@lina-agent-runtime/ai/types";
+import { Effort } from "@psyche-agent-runtime/ai";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import type { Model, SimpleStreamOptions } from "@psyche-agent-runtime/ai/types";
 import { inspectPayload, modelFixture, userContext } from "./helpers/uai9";
 
 interface CapturedPayload {

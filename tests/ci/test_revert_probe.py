@@ -62,6 +62,7 @@ def actions(monkeypatch):
         return lambda job_id: responses[f"/actions/jobs/{job_id}/logs"]
 
     monkeypatch.setattr(ci.subprocess, "run", gh)
+    monkeypatch.setattr(ci.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(ci, "_job_log", job_log, raising=False)
     return responses
 
@@ -103,6 +104,20 @@ def test_unreadable_log_names_the_request_only(actions, monkeypatch, error):
     with pytest.raises(Unproved, match="log of job 31") as caught:
         ci.signature("o/r", 17, 1, "rust")
     assert "signed address" not in str(caught.value)
+
+
+def test_one_bad_answer_is_asked_for_again(actions):
+    bad = iter(["", "<html>Bad gateway</html>"])
+    row = {"jobs": [job()], "total_count": 1}
+    actions[JOBS] = lambda: next(bad, row)
+    assert re.fullmatch("[a-f0-9]{64}", ci.signature("o/r", 17, 1, "rust"))
+
+
+def test_answers_that_stay_bad_name_the_request(actions):
+    actions[JOBS] = "<html>Bad gateway</html>"
+    with pytest.raises(Unproved, match="attempts/1/jobs") as caught:
+        ci.signature("o/r", 17, 1, "rust")
+    assert "html" not in str(caught.value)
 
 
 def test_success_needs_no_failure_log(actions):

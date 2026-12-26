@@ -11,6 +11,7 @@ from http.client import HTTPException
 from urllib.parse import quote
 
 from scripts.ci.flaky_checks import _job_log
+from scripts.ci.nightly_issue import patiently
 from scripts.ci.revert_search import Unproved
 
 JOBS = {"checks": "Checks", "rust": "Rust", "toolbox": "Toolbox", "runtime": "Runtime"}
@@ -31,13 +32,18 @@ def _gh(path: str, body: dict | None = None) -> str:
 
 
 def _api(path: str, body: dict | None = None) -> dict:
-    try:
-        result = json.loads(_gh(path, body))
-    except ValueError:
-        raise Unproved("Invalid GitHub response.") from None
-    if not isinstance(result, dict):
-        raise Unproved("Missing GitHub response.")
-    return result
+    def ask() -> dict:
+        answer = _gh(path, body)
+        try:
+            result = json.loads(answer)
+        except ValueError:
+            raise Unproved(f"GitHub gave no valid answer to {path}.") from None
+        if not isinstance(result, dict):
+            raise Unproved(f"GitHub gave no valid answer to {path}.")
+        return result
+
+    # The one request here with a body starts a probe. A second probe only reads, and no result of the first is used.
+    return patiently(ask)
 
 
 def _positive(value: object) -> bool:
@@ -69,10 +75,13 @@ def _job(repo: str, run_id: int, attempt: int, job: str) -> dict:
 
 
 def _log(repo: str, row: dict) -> str:
-    try:
-        raw = _job_log(repo)(row["id"])
-    except (OSError, RuntimeError, HTTPException, ValueError):
-        raise Unproved(f"Could not read the log of job {row['id']} from GitHub.") from None
+    def ask() -> str:
+        try:
+            return _job_log(repo)(row["id"])
+        except (OSError, RuntimeError, HTTPException, ValueError):
+            raise Unproved(f"Could not read the log of job {row['id']} from GitHub.") from None
+
+    raw = patiently(ask)
     clean = re.sub(r"\x1b\[[0-9;]*m", "", raw)
     return re.sub(r"(?m)^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ", "", clean)
 

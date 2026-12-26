@@ -185,6 +185,16 @@ fn owner_can_settle_an_existing_matter_once() {
 }
 
 #[test]
+fn only_a_held_matter_said_to_be_over_is_settled() {
+    let answer = json!({
+        "held":[{"matter":"a","over":true},{"matter":"b","over":false},{"matter":"c"}],
+        "new":[{"toward":"kite","text":"A page is missing."},{"toward":"kite"}]
+    });
+    assert_eq!(moves(&answer), [settle("a"), open("kite")]);
+    assert!(moves(&json!(null)).is_empty());
+}
+
+#[test]
 fn the_same_matter_opens_again_only_after_it_is_settled() {
     let opened = |life: &Life, moves| admit(life, "reed", &[], vec![], moves).1;
     let start = Life::start(&setting());

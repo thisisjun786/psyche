@@ -152,7 +152,7 @@ fn turns_and_three_closing_runs_keep_minds_separate() {
 fn side(felt: &str) -> Value {
     json!({"felt":felt,"told":["I failed."," "],"heard":[{"about":41,"text":"Lost it."},{"about":42,"text":"Found it."}],
         "shifts":[{"toward":"ghost","way":"closer","because":["this"],"note":"Hello."}],
-        "matters":[{"move":"open","toward":"ghost","text":"Missing."}]})
+        "matters":{"held":[],"new":[{"toward":"ghost","text":"Missing."}]}})
 }
 
 #[test]

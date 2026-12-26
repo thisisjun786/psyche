@@ -98,6 +98,12 @@ reopen and read the journal before reconciling any uncertain action.
 
 `Session::items` returns typed entries in journal order. The session key
 and sequence identify an immutable line. Its revision starts at one.
+For visible model text, create `StreamingMasker::new(hidden)` for one
+text block with the same configured values as the writer. Display each
+`push(piece)` return value and finally `finish()`. A partial value,
+escape or possible key may need another piece before it can be shown.
+Keep the original deltas for recording. Do not feed tool output or
+provider JSON into this text stream.
 When output collection hits a byte limit, return `ActResult::Truncated`
 with `text`, `failed`, and `cut` at the UTF-8 byte boundary just after the
 captured data, including any preceding notice in the offset. An ordinary

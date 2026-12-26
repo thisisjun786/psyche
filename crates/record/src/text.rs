@@ -6,7 +6,9 @@ use serde_json::Value;
 mod escapes;
 mod inspect;
 mod responses;
+mod stream;
 use inspect::Inspect;
+pub use stream::StreamingMasker;
 
 // Compare whitespace runs as one space without changing unrelated layout.
 // Return the matched byte length in the original string.

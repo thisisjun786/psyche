@@ -125,3 +125,62 @@ fn collect(
         current = &layers[layers.len() - 1].text;
     }
 }
+
+// A piece can stop after a backslash, partway through a hex unit, or
+// between surrogate halves. A prefix just before it is still undecided.
+fn unfinished(text: &str) -> usize {
+    let start = text.ceil_char_boundary(text.len().saturating_sub(11));
+    for (offset, _) in text[start..].char_indices() {
+        let i = start + offset;
+        let suffix = &text[i..];
+        if suffix == "\\" {
+            return i;
+        }
+        if let Some(hex) = suffix.strip_prefix("\\u") {
+            if hex.len() < 4 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return i;
+            }
+            if let Some(unit) = hex.get(..4)
+                && u16::from_str_radix(unit, 16).is_ok_and(|u| (0xd800..=0xdbff).contains(&u))
+                && hex.len() < 10
+            {
+                return i;
+            }
+        }
+    }
+    text.len()
+}
+
+pub(super) fn pending(text: &str, hidden: &[String], layers: usize) -> usize {
+    if hidden.is_empty() {
+        return text.len();
+    }
+    let mut end = unfinished(text);
+    if let Some(i) = text.rfind(['«', '[']) {
+        let tail = &text[i..];
+        if psyche_masking::SECRET.starts_with(tail) && tail != psyche_masking::SECRET
+            || psyche_masking::KEY_MASK.starts_with(tail) && tail != psyche_masking::KEY_MASK
+            || tail.starts_with("«redacted:") && !tail.contains('»')
+        {
+            end = end.min(i);
+        }
+    }
+    if layers != 0 && text.contains('\\') {
+        let decoded = Decoded::new(text);
+        if !decoded.offsets.is_empty() {
+            end = end.min(decoded.original(pending(&decoded.text, hidden, layers - 1)));
+        }
+    }
+    let prefix = &text[..end];
+    for (i, ch) in prefix.char_indices() {
+        let rest = &prefix[i..];
+        if hidden.iter().any(|value| {
+            (value.starts_with(ch) || value.trim_start().starts_with(ch))
+                && super::matched(rest, value, true) == Some(rest.len())
+                && super::matched(rest, value, false) != Some(rest.len())
+        }) {
+            return i;
+        }
+    }
+    end
+}

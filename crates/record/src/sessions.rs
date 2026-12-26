@@ -146,6 +146,79 @@ impl Sessions {
     fn items(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
         Ok(self.journal(key)?.items)
     }
+
+    // Unlike entries(), these projections need no cross-session withdrawal
+    // lookup. A withdrawal changes evidence, not what was already delivered.
+    fn originals(
+        &self,
+        owner: &Owner,
+    ) -> Result<impl Iterator<Item = (SessionKey, Vec<Item>)>, StoreError> {
+        Ok(self.keys(owner)?.into_iter().filter_map(|key| {
+            let mut journal = self.journal(&key).ok()?;
+            if let Some((through, _)) = journal.origins.last() {
+                journal.items.retain(|item| item.seq > *through);
+            }
+            Some((key, journal.items))
+        }))
+    }
+
+    /// Trusted delivery history, including private notes and their original
+    /// sources. Skip damaged sessions and inherited copies in forks.
+    pub fn delivered_notes(&self, owner: &Owner, plugs: &[&str]) -> Result<Vec<Note>, StoreError> {
+        let mut notes = Vec::new();
+        for (_, items) in self.originals(owner)? {
+            for item in items {
+                if let Entry::Note(name, note) = item.event
+                    && plugs.contains(&name.as_str())
+                {
+                    notes.push(note);
+                }
+            }
+        }
+        Ok(notes)
+    }
+
+    /// Stable run identities and first end times, independent of later edits
+    /// to evidence. Delegated tasks are not exchanges with the person.
+    pub fn ended_exchanges(&self, owner: &Owner) -> Result<Vec<(String, At)>, StoreError> {
+        let mut ended = Vec::new();
+        for (key, items) in self.originals(owner)? {
+            if matches!(items.first().map(|i| &i.event), Some(Entry::Opened(o)) if o.parent.is_some())
+            {
+                continue;
+            }
+            let session = crate::identity(&key);
+            let mut words = std::collections::HashSet::new();
+            let mut finished = std::collections::HashSet::new();
+            for item in items {
+                match item.event {
+                    Entry::Words(_) => {
+                        words.insert(item.run);
+                    }
+                    Entry::Ended { .. }
+                        if words.contains(&item.run) && finished.insert(item.run) =>
+                    {
+                        ended.push((format!("{session}/{}", item.run.0), item.at));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(ended)
+    }
+
+    /// Whether the last run has accepted words but has no durable end.
+    /// This says nothing about whether the writer is still alive.
+    pub fn unfinished_exchange(&self, key: &SessionKey) -> Result<bool, StoreError> {
+        let items = self.items(key)?;
+        let Some(last) = items.last() else {
+            return Ok(false);
+        };
+        let mut run = items.iter().rev().filter(|i| i.run == last.run);
+        Ok(!run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
+            && run.any(|i| matches!(i.event, Entry::Words(_))))
+    }
+
     pub fn list(&self, owner: &Owner) -> Result<Vec<SessionInfo>, StoreError> {
         let mut result = Vec::new();
         for key in self.keys(owner)? {

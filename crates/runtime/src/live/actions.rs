@@ -109,28 +109,15 @@ impl Driver {
             self.transition(Input::Stop, entries).await?;
             return Ok(());
         }
-        self.transition(Input::Result { id: act.id }, entries)
-            .await?;
-        if !self.run.acts.iter().any(|(_, m)| {
-            matches!(
-                m,
-                Mark::Started(_)
-                    | Mark::Proposed
-                    | Mark::Ready(_)
-                    | Mark::Waiting
-                    | Mark::Answered
-                    | Mark::Handed
-            )
-        }) {
-            // The result can interrupt an outward batch and block its tail.
-            // A plug may append notes only after those slots are filled.
-            self.settled().await?;
-            let items = self.session.items()?;
-            for settled in completed_answers(&items, self.session.run()) {
-                self.outlets().after(settled).await?;
-            }
+        self.transition(Input::Result { id: act.id }, entries).await
+    }
+
+    pub(super) async fn after_entries(&mut self) -> Result<Vec<Entry>, Error> {
+        let mut entries = Vec::new();
+        for settled in completed_answers(&self.session.items()?, self.session.run()) {
+            entries.extend(self.outlets().after_entries(settled).await?);
         }
-        Ok(())
+        Ok(entries)
     }
     pub(super) fn complete_slots(
         &self,

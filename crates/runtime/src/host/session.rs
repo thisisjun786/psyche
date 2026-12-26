@@ -227,6 +227,12 @@ impl<S: Store> SessionOutlets<'_, S> {
 
     /// Called once by the loop after all results of one answer are durable.
     pub async fn after(&mut self, settled: Vec<Settled>) -> Result<(), Error> {
+        let batch = self.after_entries(settled).await?;
+        self.session.record_batch(batch).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn after_entries(&self, settled: Vec<Settled>) -> Result<Vec<Entry>, Error> {
         if settled.is_empty() {
             return Err(Error::Sequence);
         }
@@ -245,8 +251,7 @@ impl<S: Store> SessionOutlets<'_, S> {
             .await;
         let mut batch = failures(report.failures);
         add_notes(&mut batch, report.value);
-        self.session.record_batch(batch).await?;
-        Ok(())
+        Ok(batch)
     }
 
     pub async fn shorten(&mut self, mut summary: Shortened) -> Result<(), Error> {

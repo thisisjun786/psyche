@@ -309,6 +309,17 @@ pub(super) fn seen(life: &Life, agent: &str, other: &str) -> Option<(Ms, PlaceId
         .find_map(|k| Some((k.occurred, k.place.clone()?)))
 }
 
+/// Whether `agent` can tell who `other` is: from before, from hearing them speak or
+/// from words of theirs. Seeing them, or agreeing on something with a nod, does not do.
+pub(super) fn knows_name(setting: &Setting, life: &Life, agent: &str, other: &str) -> bool {
+    setting.ties.iter().any(|t| {
+        (t.from == agent && t.toward == other) || (t.from == other && t.toward == agent)
+    }) || life.met.contains(&(agent.into(), other.into()))
+        || history(life, agent).iter().any(|k| {
+            matches!(&k.how, How::Heard { from, .. } | How::Read { author: from } if from == other)
+        })
+}
+
 pub(super) fn knows(life: &Life, agent: &str, seq: Seq) -> bool {
     history(life, agent)
         .iter()

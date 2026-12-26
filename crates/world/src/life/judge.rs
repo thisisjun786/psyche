@@ -1,14 +1,280 @@
 // SPDX-License-Identifier: MIT
 //! Where an attempt ends up. Code decides time, place and presence.
 use super::{Entry, ledger::*};
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn apply(_life: &mut Life, _before: &Life, _setting: &Setting, _entry: &Entry<'_>) {}
+fn pairs(agents: &[AgentId]) -> impl Iterator<Item = (&AgentId, &AgentId)> {
+    agents
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| agents[i + 1..].iter().map(move |b| (a.min(b), a.max(b))))
+}
 
-pub(super) fn tick(_setting: &Setting, _life: &Life, at: Ms) -> Tick {
-    Tick {
-        at,
-        verdicts: vec![],
-        sights: vec![],
-        encounters: vec![],
+fn home(life: &mut Life, person: &Character, from: Ms) {
+    life.stays.insert(
+        person.id.clone(),
+        Stay {
+            place: person.home.clone(),
+            what: None,
+            from,
+            busy_until: from,
+        },
+    );
+}
+
+fn together(life: &mut Life, encounter: &Encounter, at: Ms, until: Ms) {
+    let [a, b] = &encounter.agents;
+    life.met.insert((a.clone(), b.clone()));
+    for agent in &encounter.agents {
+        let stay = life.stays.entry(agent.clone()).or_insert_with(|| Stay {
+            place: encounter.place.clone(),
+            what: None,
+            from: at,
+            busy_until: until,
+        });
+        if stay.place != encounter.place {
+            stay.place.clone_from(&encounter.place);
+            stay.what = None;
+            stay.from = at;
+        }
+        stay.busy_until = stay.busy_until.max(until);
     }
 }
+
+pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+    match entry.body {
+        Body::Wake(wake) => {
+            if let Some(person) = setting.person(&wake.agent) {
+                home(life, person, wake.at);
+            }
+        }
+        Body::Sleep(sleep) => {
+            if let Some(person) = setting.person(&sleep.agent) {
+                home(life, person, sleep.at);
+            }
+        }
+        Body::Gap(gap) => {
+            for person in &setting.cast {
+                home(life, person, gap.to);
+            }
+        }
+        Body::Tick(tick) => {
+            for v in &tick.verdicts {
+                if v.result == Outcome::Went {
+                    life.stays.insert(
+                        v.agent.clone(),
+                        Stay {
+                            place: v.attempt.place.clone(),
+                            what: Some(v.attempt.what.clone()),
+                            from: tick.at,
+                            busy_until: v.attempt.until,
+                        },
+                    );
+                }
+            }
+            for sight in &tick.sights {
+                for (a, b) in pairs(&sight.agents) {
+                    life.met.insert((a.clone(), b.clone()));
+                }
+            }
+        }
+        Body::Chat(chat) => {
+            let [a, b] = &chat.encounter.agents;
+            life.chatted.insert(format!("{a}+{b}"), chat.at);
+            together(life, &chat.encounter, chat.at, chat.until);
+        }
+        Body::Open(open) => {
+            if open.held {
+                together(life, &open.encounter, open.at, open.at);
+            }
+        }
+        Body::Close(close) => {
+            if let Some(running) = &before.meeting {
+                let open = &running.open;
+                if open.held && open.meeting == close.meeting {
+                    together(life, &open.encounter, open.at, close.until);
+                }
+            }
+        }
+        Body::Rethink(_) | Body::Turn(_) | Body::In(_) | Body::Talked(_) => {}
+    }
+}
+
+fn open(setting: &Setting, place: &Place, attempt: &Attempt) -> bool {
+    if place.open.is_empty() {
+        return true;
+    }
+    // Check every touched local minute, at most one complete repeating day.
+    let start = setting.minute(attempt.at);
+    let last = (attempt.until - 1) / 60_000 - attempt.at / 60_000;
+    (0..=last.min(1439)).all(|offset| {
+        let minute = (u64::from(start) + offset) % 1440;
+        place.open.iter().any(|&(from, to)| {
+            let (from, to) = (u64::from(from), u64::from(to));
+            if from > to {
+                minute >= from || minute < to
+            } else {
+                (from..to).contains(&minute)
+            }
+        })
+    })
+}
+
+fn outcome(setting: &Setting, (origin, free): (&str, Ms), attempt: &Attempt) -> Outcome {
+    if attempt.at < free || attempt.until <= attempt.at {
+        return Outcome::NotFree;
+    }
+    let Some(place) = setting.place(&attempt.place) else {
+        return Outcome::UnknownPlace;
+    };
+    if !open(setting, place, attempt) {
+        Outcome::Closed
+    } else if attempt.at - free < setting.travel(origin, &place.id) {
+        Outcome::TooFar
+    } else {
+        Outcome::Went
+    }
+}
+
+pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
+    let mut verdicts = Vec::new();
+    let mut present = BTreeMap::new();
+    let mut arrivals = BTreeSet::new();
+    let mut sought = BTreeMap::new();
+    for (agent, day) in &life.days {
+        let Some(person) = setting.person(agent) else {
+            continue;
+        };
+        let running = life
+            .meeting
+            .as_ref()
+            .map(|m| &m.open)
+            .filter(|o| o.held && o.encounter.agents.contains(agent));
+        let (mut place, available) = life
+            .stays
+            .get(agent)
+            .map_or((&person.home, life.now), |s| (&s.place, s.busy_until));
+        if let Some(open) = running {
+            place = &open.encounter.place;
+        }
+        let mut free = day.awake && running.is_none() && at >= life.now;
+        for attempt in day.tries.iter().filter(|t| t.at == at) {
+            let result = if free {
+                outcome(setting, (place, available), attempt)
+            } else {
+                Outcome::NotFree
+            };
+            if result == Outcome::Went {
+                free = false;
+                place = &attempt.place;
+                arrivals.insert(place);
+                for other in &attempt.with {
+                    // Days are ordered by id, so the first visitor wins a mutual visit.
+                    sought
+                        .entry((agent.min(other), agent.max(other)))
+                        .or_insert(agent);
+                }
+            }
+            verdicts.push(Verdict {
+                agent: agent.clone(),
+                attempt: attempt.clone(),
+                result,
+                missed: vec![],
+            });
+        }
+        if day.awake {
+            present.insert(agent, place);
+        }
+    }
+
+    for v in &mut verdicts {
+        if v.result == Outcome::Went {
+            v.missed = v
+                .attempt
+                .with
+                .iter()
+                .filter(|other| present.get(*other).copied() != Some(&v.attempt.place))
+                .cloned()
+                .collect();
+        }
+    }
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for (agent, place) in present {
+        if arrivals.contains(place) {
+            groups.entry(place).or_default().push(agent.clone());
+        }
+    }
+    let sights: Vec<_> = groups
+        .into_iter()
+        .filter(|(_, agents)| agents.len() > 1)
+        .map(|(place, agents)| Sight {
+            place: place.clone(),
+            agents,
+        })
+        .collect();
+
+    let encounters = encounters(setting, life, at, &sights, &sought);
+    Tick {
+        at,
+        verdicts,
+        sights,
+        encounters,
+    }
+}
+
+fn encounters(
+    setting: &Setting,
+    life: &Life,
+    at: Ms,
+    sights: &[Sight],
+    sought: &BTreeMap<(&AgentId, &AgentId), &AgentId>,
+) -> Vec<Encounter> {
+    let local_day = |time: Ms| {
+        (i128::from(time / 60_000) + i128::from(setting.utc_offset_min)).div_euclid(1440)
+    };
+    let mut candidates = Vec::new();
+    for sight in sights {
+        for (a, b) in pairs(&sight.agents) {
+            let known = setting.ties.iter().any(|tie| {
+                (&tie.from == a && &tie.toward == b) || (&tie.from == b && &tie.toward == a)
+            });
+            let (priority, why) = if !known && !life.met.contains(&(a.clone(), b.clone())) {
+                (0, Meaning::First)
+            } else if life.matters.values().any(|m| {
+                m.settled.is_none()
+                    && ((&m.of == a && &m.toward == b) || (&m.of == b && &m.toward == a))
+            }) {
+                (1, Meaning::Unsettled)
+            } else if sought.contains_key(&(a, b)) {
+                (2, Meaning::Sought)
+            } else if life
+                .chatted
+                .get(&format!("{a}+{b}"))
+                .is_some_and(|&last| local_day(last) == local_day(at))
+            {
+                continue;
+            } else {
+                (3, Meaning::Everyday)
+            };
+            candidates.push((priority, a, b, &sight.place, why));
+        }
+    }
+    candidates.sort_unstable();
+    let mut taken = BTreeSet::new();
+    let mut encounters = Vec::new();
+    for (_, a, b, place, why) in candidates {
+        if !taken.contains(a) && !taken.contains(b) {
+            taken.extend([a, b]);
+            encounters.push(Encounter {
+                place: place.clone(),
+                agents: [a.clone(), b.clone()],
+                why,
+                sought_by: sought.get(&(a, b)).copied().cloned(),
+            });
+        }
+    }
+    encounters
+}
+
+#[cfg(test)]
+mod tests;

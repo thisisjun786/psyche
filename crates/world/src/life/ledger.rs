@@ -58,7 +58,8 @@ pub struct Character {
 pub struct Place {
     pub id: PlaceId,
     pub name: String,
-    /// Local minutes of the day. Empty means always open.
+    /// Local minutes of the day. An end before the start is after midnight.
+    /// Empty means always open.
     pub open: Vec<(u32, u32)>,
 }
 

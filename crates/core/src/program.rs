@@ -49,6 +49,8 @@ pub struct Folder {
     pub path: String,
     pub guides: Snapshot,
     pub instructions: psyche_types::Instructions,
+    /// Only this invocation's unattended permissions. Never written to an opening.
+    pub child_allow: Vec<String>,
 }
 
 impl Folder {
@@ -63,6 +65,7 @@ impl Folder {
             path,
             guides,
             instructions,
+            child_allow: Vec::new(),
         })
     }
 }
@@ -72,6 +75,13 @@ pub trait Backend {
     type Live: Connection;
     fn list(&self, dir: &Path) -> Result<Vec<Row>, Failure>;
     fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<listing::CacheReceipt>, Failure>;
+    fn child_receipts(
+        &self,
+        _dir: &Path,
+        _selected: Option<&str>,
+    ) -> Result<Vec<listing::ChildUsage>, Failure> {
+        Ok(Vec::new())
+    }
     /// Backends without private workers have no additional usage.
     fn engine_receipts(
         &self,
@@ -134,6 +144,7 @@ pub fn execute(
         } => {
             let dir = folder(sessions)?;
             let all = session.is_empty();
+            let children = backend.child_receipts(&dir, (!all).then_some(session.as_str()))?;
             let names = if all {
                 let mut names: Vec<_> = backend.list(&dir)?.into_iter().map(|row| row.id).collect();
                 names.sort_unstable();
@@ -164,6 +175,7 @@ pub fn execute(
             if !jsonl {
                 summary.write(out, "conversation")?;
             }
+            listing::children(out, &children, jsonl, &mut summary)?;
             if all {
                 let report = backend.engine_receipts(&dir)?;
                 if report.damaged != 0 {
@@ -173,7 +185,10 @@ pub fn execute(
                         report.damaged
                     )?;
                 }
-                listing::engines(out, &report.attempts, jsonl)?;
+                listing::engines(out, &report.attempts, jsonl, &mut summary)?;
+            }
+            if !jsonl && !children.is_empty() {
+                summary.write(out, "total")?;
             }
             out.flush()?;
             return Ok(Exit::Success);
@@ -247,7 +262,10 @@ pub fn execute(
     } else {
         Start::Either
     };
-    let folder = Folder::at(cwd, guides.clone(), &options)?;
+    let mut folder = Folder::at(cwd, guides.clone(), &options)?;
+    if let Mode::Run { allow, .. } = &mode {
+        folder.child_allow.clone_from(allow);
+    }
     let mut live = backend.open(&dir, options, start, folder, tx.clone())?;
     let drive = || -> Result<Exit, Failure> {
         if let Some(text) = first {

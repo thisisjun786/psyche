@@ -40,10 +40,27 @@ fn failure(error: StoreError) -> Failure {
 /// # Errors
 /// Returns a failure if the directory cannot be read.
 pub fn list(dir: &Path) -> Result<Vec<Row>, Failure> {
-    Ok(Sessions::at(dir)
-        .list(&owner())
-        .map_err(failure)?
+    let db = Sessions::at(dir);
+    let rows = db.list(&owner()).map_err(failure)?;
+    let mut hidden = std::collections::HashSet::new();
+    for info in &rows {
+        if let Ok(entries) = db.entries(&info.key) {
+            if parent(&entries.items).is_some() {
+                hidden.insert(info.key.name.clone());
+            }
+            // A start can survive even when the child journal is unreadable.
+            for item in entries.items {
+                if let Entry::ChildStarted(start) = item.event
+                    && start.child.owner == info.key.owner
+                {
+                    hidden.insert(start.child.name);
+                }
+            }
+        }
+    }
+    Ok(rows
         .into_iter()
+        .filter(|info| !hidden.contains(&info.key.name))
         .map(|info| Row {
             id: info.key.name,
             title: info.title,
@@ -53,6 +70,56 @@ pub fn list(dir: &Path) -> Result<Vec<Row>, Failure> {
             damaged: info.damaged,
         })
         .collect())
+}
+
+pub(crate) fn parent(items: &[psyche_types::Item]) -> Option<&SessionKey> {
+    match &items.first()?.event {
+        Entry::Opened(opening) => Some(&opening.parent.as_ref()?.parent),
+        _ => None,
+    }
+}
+
+pub(crate) fn children(
+    dir: &Path,
+    selected: Option<&str>,
+) -> Result<Vec<crate::listing::ChildUsage>, Failure> {
+    let db = Sessions::at(dir);
+    let mut children = Vec::new();
+    let selected_keys = if let Some(name) = selected {
+        let entries = db.entries(&key(name)).map_err(failure)?;
+        Some(
+            entries
+                .items
+                .into_iter()
+                .filter_map(|item| match item.event {
+                    Entry::ChildStarted(start) => Some(start.child.name),
+                    _ => None,
+                })
+                .collect::<std::collections::HashSet<_>>(),
+        )
+    } else {
+        None
+    };
+    for info in db.list(&owner()).map_err(failure)? {
+        if selected_keys
+            .as_ref()
+            .is_some_and(|keys| !keys.contains(&info.key.name))
+        {
+            continue;
+        }
+        let items = db.entries(&info.key).map_err(failure)?.items;
+        if let Some(parent) = parent(&items)
+            && parent.owner == info.key.owner
+            && selected.is_none_or(|name| name == parent.name)
+        {
+            children.push(crate::listing::ChildUsage {
+                parent: parent.name.clone(),
+                session: info.key.name,
+                receipts: usage(items),
+            });
+        }
+    }
+    Ok(children)
 }
 
 /// Fork through the last typed entry while holding the source writer lock.
@@ -71,9 +138,11 @@ pub fn fork(dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
     let locked = runtime
         .block_on(Session::open(source, RunId(1), &hands::gate(), store))
         .map_err(source_error)?;
-    let seq = locked
-        .items()
-        .map_err(source_error)?
+    let items = locked.items().map_err(source_error)?;
+    if parent(&items).is_some() {
+        return Err(Failure::new(Exit::Session, "fork the parent session"));
+    }
+    let seq = items
         .last()
         .ok_or_else(|| Failure::new(Exit::Session, "empty session"))?
         .seq;
@@ -91,14 +160,22 @@ pub fn fork(dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
 /// # Errors
 /// Returns a failure if the journal cannot be read or validated.
 pub fn receipts(dir: &Path, session: &str) -> Result<Vec<CacheReceipt>, Failure> {
-    Ok(Sessions::at(dir)
+    let items = Sessions::at(dir)
         .entries(&key(session))
         .map_err(failure)?
-        .items
+        .items;
+    if parent(&items).is_some() {
+        return Err(Failure::new(Exit::Session, "select the parent session"));
+    }
+    Ok(usage(items))
+}
+
+fn usage(items: Vec<psyche_types::Item>) -> Vec<CacheReceipt> {
+    items
         .into_iter()
         .filter_map(|item| match item.event {
             Entry::Used(receipt) => Some((Some((item.seq, item.run)), *receipt)),
             _ => None,
         })
-        .collect())
+        .collect()
 }

@@ -74,10 +74,8 @@ impl Day<'_> {
         let id = v["plan"].as_str()?;
         let p = self.life.plans.get(id).filter(|p| self.open(p))?;
         let plan = id.to_owned();
-        // What two agreed on stands until both change it. Alone, one can only call it off.
-        let agreed = p.agents.len() > 1 && p.next.as_ref().is_some_and(|n| n.at >= self.at);
         let change = match v["move"].as_str()? {
-            "next" | "done" if agreed => return None,
+            "next" | "done" if self.agreed(p) => return None,
             "next" => PlanMove::Next {
                 plan,
                 next: self

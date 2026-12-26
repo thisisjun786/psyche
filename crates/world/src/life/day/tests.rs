@@ -591,6 +591,30 @@ fn what_two_agreed_on_is_not_changed_by_one() {
 }
 
 #[test]
+fn the_answer_can_name_only_plans_that_may_change() {
+    let s = promise();
+    let mut life = Life::start(&s);
+    let ids = |life: &Life| {
+        let run = request(&s, life, &wake());
+        let schema: Value = parse(&run.shape.schema.0).unwrap();
+        let moves = schema["properties"]["plans"]["items"]["anyOf"].as_array();
+        let named = |kind: &str| {
+            let of = |m: &&Value| m["properties"]["move"]["enum"][0] == kind;
+            let found = moves.unwrap().iter().find(of);
+            found.map_or(json!([]), |m| m["properties"]["plan"]["enum"].clone())
+        };
+        ["next", "done", "drop"].map(named)
+    };
+    let (own, both) = (json!(["seed#0"]), json!(["promise#0", "seed#0"]));
+    life.plans.get_mut("promise#0").unwrap().kept.push(1);
+    assert_eq!(ids(&life), [own, json!([]), both.clone()]);
+    life.plans.get_mut("promise#0").unwrap().next = None;
+    assert_eq!(ids(&life), [both.clone(), json!(["promise#0"]), both]);
+    life.plans.clear();
+    assert_eq!(ids(&life), [json!([]), json!([]), json!([])]);
+}
+
+#[test]
 fn a_new_step_leaves_time_to_get_there() {
     let (s, mut life) = changed_day();
     life.plans.get_mut("promise#0").unwrap().next = None;

@@ -7,6 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+psyche-compact = { path = "../compact" }
 psyche-types = { path = "../types" }
 psyche-record = { path = "../record" }
 psyche-model = { path = "../model" }

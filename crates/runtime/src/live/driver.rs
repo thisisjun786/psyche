@@ -27,6 +27,7 @@ pub(super) struct Driver {
     pub(super) cancel: Cancel,
     pub(super) queue: VecDeque<Do>,
     pub(super) flight: Option<JoinHandle<Report>>,
+    pub(super) summary: Option<compact::Summary>,
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
     pub(super) allowed: HashMap<u64, psyche_permission::Allowed>,
@@ -145,6 +146,7 @@ impl Driver {
         Ok(())
     }
     pub(super) async fn cut(&mut self) -> Result<bool, Error> {
+        self.summary = None;
         self.cancel.cancel();
         let sure = match &mut self.workers {
             Some(w) => w.cut().await,
@@ -190,13 +192,7 @@ impl Driver {
                     self.wake = Some((Instant::now() + Duration::from_millis(self.delay), attempt));
                 }
                 Do::ReportFailure { .. } => self.failure("model call failed while waiting".into()),
-                Do::Compact { attempt } => {
-                    let success = self.compact(attempt).await?;
-                    if !success {
-                        self.failure("The current request exceeds the model context and no earlier exchange can be shortened safely.".into());
-                    }
-                    self.input(Input::Compacted { attempt, success }).await?
-                }
+                Do::Compact { attempt } => self.recover_length(attempt).await?,
                 other => self.action(other).await?,
             }
         }

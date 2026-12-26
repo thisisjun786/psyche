@@ -209,6 +209,20 @@ impl Backend for App {
         let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
+        let context_window = std::env::var_os("PSYCHE_CONTEXT_WINDOW")
+            .map(|value| {
+                value
+                    .to_str()
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| {
+                        Failure::new(
+                            Exit::Config,
+                            "PSYCHE_CONTEXT_WINDOW must be a positive token count",
+                        )
+                    })
+            })
+            .transpose()?;
         let mut hidden = vec![credentials.base_url];
         // A local gateway may accept an ordinary word or a single letter.
         // Limit only automatic key registration, never caller-supplied masks.
@@ -287,6 +301,7 @@ impl Backend for App {
             Arc::new(psyche_runtime::drive::receipts::FileReceipts::at(dir)),
         ));
         let mut parts = Parts::new(gateway, gate, move |_| Ok(store.clone()));
+        parts.context_window = context_window;
         parts.hidden = hidden.clone();
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir)?;
         parts.classify = hands::classify;

@@ -2,6 +2,8 @@
 #[path = "live_tools/after_reuse.rs"]
 mod after_reuse;
 mod common;
+#[path = "live_tools/compaction.rs"]
+mod compaction;
 #[path = "live_tools/cuts.rs"]
 mod cuts;
 #[path = "live_tools/deaths.rs"]

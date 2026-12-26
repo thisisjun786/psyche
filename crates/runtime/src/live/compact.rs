@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
-use super::{Commit, Error, driver::Driver};
+mod cost;
+
+use self::cost::Costs;
+use super::{Commit, Error, driver::Driver, stream::Report};
 use crate::host::history;
+use psyche_compact::{Accepted, Budget, Recovery, Reduction, Trigger, plan, recover};
+use psyche_loop::{Do, Event as Input, ModelError as Failure};
 use psyche_model::replay::replay;
 use psyche_types::{
-    Anchors, Answer, Block, ChildHow, ConversationItem, Entry, Format, How, Item, Request, Reset,
-    Role, Shortened, SourceRef, Stop,
+    Anchors, Answer, Block, ChildHow, ConversationItem, Entry, Format, How, Item, ModelError,
+    Receipt, Request, Reset, Role, Shortened, SourceRef, Stop,
 };
 use std::collections::BTreeSet;
 
@@ -134,71 +139,268 @@ impl Driver {
         .map_err(|e| Error::Failure(format!("request preparation failed: {e:?}")))
     }
 
-    pub(super) async fn compact(&mut self, attempt: u64) -> Result<bool, Error> {
-        if attempt != self.run.attempt {
-            return Ok(false);
+    pub(super) fn plan_summary(
+        &mut self,
+        items: &[Item],
+        request: Request,
+    ) -> Result<Request, Error> {
+        let Some(window) = self.app.parts.context_window.filter(|n| *n > 0) else {
+            return Ok(request);
+        };
+        // A cut is durable before the next send. PowerOn, retries and the
+        // post-cut Ready do not themselves create more conversation work.
+        if self.run.compacted || !new_work(items) {
+            return Ok(request);
         }
-        let (_, request, _) = self.request().await?;
-        let mut items = self.session.items()?;
-        let Some(placed) = items
-            .iter()
-            .rposition(|i| matches!(i.event, Entry::Placed(_)))
-        else {
-            return Ok(false);
-        };
-        let Some(cut) = items[..placed].iter().rev().find_map(|i| match &i.event {
-            Entry::Answer { answer, .. } if answer.end == Some(Stop::Done) => Some(i.seq),
-            _ => None,
-        }) else {
-            return Ok(false);
-        };
-        let reason = format!("context too long, attempt {attempt}");
-        // PowerOn can repeat Compact after the append but before Compacted.
-        if items[placed..].iter().any(|i| {
-            i.run == self.session.run()
-                && matches!(&i.event, Entry::Shortened(s) if s.cut == cut && s.reason == reason)
+        let costs = Costs::new(items);
+        let used = costs.used(items, &request);
+        let budget = budget(window, &request);
+        let reduction = match plan(items, (budget, Trigger::Automatic { used }), |i| {
+            costs.item(i)
         }) {
-            return Ok(true);
+            Ok(Some(r)) => r,
+            Ok(None) | Err(psyche_compact::Error::NoProgress) => return Ok(request),
+            Err(e) => return Err(Error::Failure(format!("cannot plan shortening: {e:?}"))),
+        };
+        let prompt = reduction
+            .request(&request)
+            .ok_or(Error::Invalid("missing summary prompt"))?;
+        self.summary = Some(Summary::Automatic(reduction));
+        Ok(prompt)
+    }
+
+    pub(super) async fn recover_length(&mut self, attempt: u64) -> Result<(), Error> {
+        let (format, _, reset) = self.request().await?;
+        let items = self.session.items()?;
+        // The receipt and cut share a batch. A crash can leave the reducer
+        // waiting for Compacted even though the writer already synced both.
+        if synced_recovery(&items, self.session.run()) {
+            return self
+                .input(Input::Compacted {
+                    attempt,
+                    success: true,
+                })
+                .await;
         }
-        let mut prefix = Vec::new();
-        for item in &items {
+        let Some((through, accepted, receipt)) = self.accepted(&items)? else {
+            return self.no_room(attempt).await;
+        };
+        // The rejected suffix is never sent to the summarizer. The accepted
+        // front may still fit with the short prompt. Only an actual refusal
+        // of this send authorizes a local extract, never a token estimate.
+        let prior = Accepted {
+            through,
+            request: &accepted,
+            room: u64::MAX,
+        };
+        let recovery = recover(&items, Some(prior), cost::message)
+            .map_err(|e| Error::Failure(format!("cannot recover context: {e:?}")))?;
+        let Some(prompt) = recovery.request().cloned() else {
+            return self.no_room(attempt).await;
+        };
+        self.summary = Some(Summary::Overflow(Box::new(recovery), receipt));
+        self.launch_model(format, prompt, reset, &items);
+        Ok(())
+    }
+
+    fn accepted(&self, items: &[Item]) -> Result<Option<(u64, Request, Receipt)>, Error> {
+        // Used and Answer are committed together. Ready alone can precede
+        // an automatic cut, and late results may arrive before the receipt.
+        for (index, item) in items.iter().enumerate().rev() {
             match &item.event {
-                Entry::Shortened(s) if s.cut >= cut => return Ok(false),
-                Entry::Withdrawn { .. } | Entry::Shortened(_) => {}
-                _ if item.seq > cut => continue,
+                Entry::Withdrawn { .. } | Entry::Shortened(_) | Entry::ModelChanged { .. } => break,
+                Entry::Answer {
+                    answer,
+                    request,
+                    attempt,
+                } if matches!(answer.end, Some(Stop::Done | Stop::Calls)) => {
+                    let Some((used, before)) = items[..index].split_last() else {
+                        break;
+                    };
+                    let Entry::Used(receipt) = &used.event else {
+                        break;
+                    };
+                    if (receipt.request, receipt.attempt) != (*request, *attempt) {
+                        break;
+                    }
+                    let Some(front) = before.iter().rposition(|i| {
+                        matches!(
+                            i.event,
+                            Entry::Loop(Input::Ready { .. })
+                                | Entry::Shortened(_)
+                                | Entry::ModelChanged { .. }
+                        )
+                    }) else {
+                        break;
+                    };
+                    let (_, request, _) =
+                        replay(self.session.key(), &items[..=front]).map_err(|e| {
+                            Error::Failure(format!("cannot replay accepted request: {e:?}"))
+                        })?;
+                    return Ok(Some((items[front].seq, request, (**receipt).clone())));
+                }
                 _ => {}
             }
-            prefix.push(item.clone());
         }
-        let key = self.session.key();
-        let (_, earlier, _) = replay(key, &prefix)
-            .map_err(|e| Error::Failure(format!("cannot replay completed exchange: {e:?}")))?;
-        let shortened = Shortened {
-            cut,
-            summary: extract(&earlier.messages, &self.app.parts.hidden),
-            from: sources(&prefix),
-            anchors: anchors(&prefix),
-            notes: vec![],
-            views: vec![],
-            reason,
-        };
-        let last = items.last().ok_or(Error::Missing)?;
-        items.push(Item {
-            seq: last
-                .seq
-                .checked_add(1)
-                .ok_or(Error::Invalid("sequence exhausted"))?,
-            event: Entry::Shortened(shortened.clone()),
-            ..*last
-        });
-        let (_, retry, _) = replay(key, &items)
-            .map_err(|e| Error::Failure(format!("invalid shortening: {e:?}")))?;
-        if retry.messages.len() >= request.messages.len()
-            || retry.messages.last() != request.messages.last()
-        {
-            return Ok(false);
-        }
-        self.outlets().shorten(shortened).await?;
-        Ok(true)
+        Ok(None)
     }
+
+    async fn no_room(&mut self, attempt: u64) -> Result<(), Error> {
+        self.failure("The current request exceeds the model context and no earlier exchange can be shortened safely.".into());
+        self.input(Input::Compacted {
+            attempt,
+            success: false,
+        })
+        .await
+    }
+
+    pub(super) async fn finish_summary(
+        &mut self,
+        summary: Summary,
+        mut report: Report,
+    ) -> Result<(), Error> {
+        let attempt = self.run.attempt;
+        let overflow = matches!(summary, Summary::Overflow(..));
+        self.sync_withdrawals(None).await?;
+        let items = self.session.items()?;
+        let through = match &summary {
+            Summary::Automatic(r) => r.through,
+            Summary::Overflow(r, _) => r.through,
+        };
+        // Unplaced arrivals remain queued in the reducer and are not inputs.
+        if items
+            .iter()
+            .rev()
+            .take_while(|i| i.seq > through)
+            .any(|i| !matches!(i.event, Entry::Words(_)))
+        {
+            self.receipt(&mut report).await?;
+            self.queue.push_back(if overflow {
+                Do::Compact { attempt }
+            } else {
+                Do::CallModel { attempt }
+            });
+            return Ok(());
+        }
+        let text = match report.error.take() {
+            Some(ModelError::TooLong) => None,
+            None if report.answer.end == Some(Stop::Done) && !report.text.trim().is_empty() => {
+                Some(self.session.stored_text(&report.text))
+            }
+            _ => {
+                self.receipt(&mut report).await?;
+                if overflow {
+                    return self.no_room(attempt).await;
+                }
+                self.failure("The model did not return a complete text summary.".into());
+                return self
+                    .input(Input::Failed {
+                        attempt,
+                        error: Failure::Fatal,
+                    })
+                    .await;
+            }
+        };
+        let local = text.is_none();
+        let mut shortened = match summary {
+            Summary::Automatic(r) => {
+                const NOTICE: &str = "Summary exceeded the context limit. Check the original journal for omitted details.";
+                let summary = text.unwrap_or_else(|| NOTICE.into());
+                r.finish(Some(summary), vec![])
+                    .map_err(|_| Error::Invalid("empty summary"))?
+            }
+            Summary::Overflow(r, _) => r
+                .finish(text.ok_or(ModelError::TooLong), vec![])
+                .map_err(|_| Error::Invalid("invalid recovery summary"))?,
+        };
+        if local {
+            // Extract only from the omitted prefix. Later withdrawals must
+            // still apply, even if the note itself lies before this cut.
+            let prefix: Vec<_> = items
+                .into_iter()
+                .filter_map(|mut i| {
+                    if let Entry::Shortened(s) = &mut i.event {
+                        // Earlier views of the surviving tail are not part
+                        // of this temporary projection of the prefix.
+                        s.views.retain(|(seq, _)| *seq <= shortened.cut);
+                    } else if i.seq > shortened.cut
+                        && !matches!(
+                            i.event,
+                            Entry::Withdrawn { .. } | Entry::ModelChanged { .. }
+                        )
+                    {
+                        return None;
+                    }
+                    Some(i)
+                })
+                .collect();
+            let (_, request, _) = replay(self.session.key(), &prefix)
+                .map_err(|_| Error::Invalid("invalid recovery prefix"))?;
+            shortened.summary.push('\n');
+            shortened
+                .summary
+                .push_str(&extract(&request.messages, &self.app.parts.hidden));
+        }
+        let batch = report
+            .receipt
+            .into_iter()
+            .map(|r| Entry::Used(Box::new(r)))
+            .collect();
+        self.outlets().shorten_with(shortened, batch).await?;
+        if overflow {
+            self.input(Input::Compacted {
+                attempt,
+                success: true,
+            })
+            .await?;
+        } else {
+            self.queue.push_back(Do::CallModel { attempt });
+        }
+        Ok(())
+    }
+}
+
+pub(super) enum Summary {
+    Automatic(Reduction),
+    Overflow(Box<Recovery>, Receipt),
+}
+
+// The reason can be masked. Recognize the writer's Used, PlugFailed*,
+// Shortened batch instead. A rebuild after a withdrawal has no such receipt.
+fn synced_recovery(items: &[Item], run: psyche_types::RunId) -> bool {
+    let mut tail = items
+        .iter()
+        .rev()
+        .take_while(|i| i.run == run && !matches!(i.event, Entry::Loop(Input::Failed { .. })));
+    while let Some(i) = tail.next() {
+        if matches!(i.event, Entry::Shortened(_))
+            && tail
+                .clone()
+                .find(|p| !matches!(p.event, Entry::PlugFailed { .. }))
+                .is_some_and(|p| matches!(p.event, Entry::Used(_)))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn budget(window: u64, request: &Request) -> Budget {
+    let mut budget = Budget::new(window);
+    budget.reserve = budget.reserve.max(request.max_output.into());
+    if budget.reserve >= window {
+        budget.reserve = window / 2;
+    }
+    budget
+}
+
+fn new_work(items: &[Item]) -> bool {
+    items
+        .iter()
+        .rev()
+        .take_while(|i| !matches!(i.event, Entry::Shortened(_)))
+        .any(|i| match &i.event {
+            Entry::Answer { answer, .. } => matches!(answer.end, Some(Stop::Done | Stop::Calls)),
+            _ => false,
+        })
 }

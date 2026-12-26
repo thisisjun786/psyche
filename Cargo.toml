@@ -12,6 +12,7 @@ members = [
     "crates/record",
     "crates/behavior",
     "crates/runtime",
+    "crates/compact",
     "crates/world",
     "crates/tools",
     "crates/core",

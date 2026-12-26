@@ -950,19 +950,22 @@ async fn too_long_retries_with_a_shorter_completed_exchange_and_the_same_request
 
     assert!(matches!(
         &seen.last().unwrap().kind,
-        EventKind::Ended { answer: Some(text), .. } if text == "reply 3"
+        EventKind::Ended { answer: Some(text), .. } if text == "reply 4"
     ));
     assert!(seen.iter().any(|e| matches!(
         &e.kind, EventKind::Used(r) if r.reset == Some(Reset::Shortened)
     )));
     let sent = model.sent.lock().unwrap();
-    assert_eq!(sent.len(), 3);
-    assert!(sent[2].bytes.len() < sent[1].bytes.len());
-    let body: serde_json::Value = serde_json::from_slice(&sent[2].bytes).unwrap();
-    assert_eq!(body["messages"].as_array().unwrap().len(), 2);
-    assert!(common::input(&sent[2]).contains("reply 1"));
+    assert_eq!(sent.len(), 4);
+    assert!(sent[0].is_continued_by(&sent[2]));
+    assert!(String::from_utf8_lossy(&sent[2].plain).contains("Summarize the accepted history"));
+    assert!(sent[3].bytes.len() < sent[1].bytes.len());
+    let body: serde_json::Value = serde_json::from_slice(&sent[3].bytes).unwrap();
+    assert_eq!(body["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(common::input(&sent[3]), "reply 3");
+    assert_eq!(body["messages"][1]["content"][0]["text"], "reply 1");
     assert_eq!(
-        body["messages"][1]["content"][0]["text"],
+        body["messages"][2]["content"][0]["text"],
         "keep this question"
     );
 }

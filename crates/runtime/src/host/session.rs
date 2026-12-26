@@ -254,13 +254,21 @@ impl<S: Store> SessionOutlets<'_, S> {
         Ok(batch)
     }
 
-    pub async fn shorten(&mut self, mut summary: Shortened) -> Result<(), Error> {
+    pub async fn shorten(&mut self, summary: Shortened) -> Result<(), Error> {
+        self.shorten_with(summary, Vec::new()).await
+    }
+
+    pub(crate) async fn shorten_with(
+        &mut self,
+        mut summary: Shortened,
+        mut batch: Vec<Entry>,
+    ) -> Result<(), Error> {
         let OpeningIn { owner, session } = self.input();
         let report = self
             .plugs
             .shortening(ShorteningIn { owner, session }, self.cancel)
             .await;
-        let mut batch = failures(report.failures);
+        batch.extend(failures(report.failures));
         if self.cancel.is_cancelled() {
             self.session.record_batch(batch).await?;
             return Err(Error::Cancelled);

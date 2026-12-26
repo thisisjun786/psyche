@@ -141,6 +141,8 @@ impl std::error::Error for Error {}
 type Sessions = dyn Fn(&SessionKey) -> Result<Journal, StoreError> + Send + Sync;
 pub struct Parts {
     pub model: Arc<dyn Model>,
+    /// Total context tokens for the assembled model. None waits for a length refusal.
+    pub context_window: Option<u64>,
     pub gate: Gate,
     pub hands: Option<Arc<dyn Tools>>,
     pub plugs: Dispatcher,
@@ -157,6 +159,7 @@ impl Parts {
     ) -> Self {
         Self {
             model,
+            context_window: None,
             gate,
             hands: None,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),

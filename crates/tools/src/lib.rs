@@ -9,6 +9,9 @@ pub use hands::Hands;
 /// Worker exit status reserved for a known tool failure.
 pub const TOOL_FAILED: u8 = 2;
 
+/// Worker stderr notification. The launch remains live until cleanup finishes.
+pub const CLEANUP_UNCONFIRMED: &str = "\n[psyche: cleanup unconfirmed]\n";
+
 /// End background jobs of the calling worker only.
 #[doc(hidden)]
 pub fn finish_background(
@@ -18,7 +21,6 @@ pub fn finish_background(
     let marker = std::env::var("PSYCHE_LAUNCH").map_err(|_| std::io::ErrorKind::InvalidInput)?;
     tree::cleanup(
         pid,
-        tree::started(pid)?,
         &marker,
         #[cfg(target_os = "macos")]
         reader,

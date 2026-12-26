@@ -106,13 +106,25 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
             .status()
             .map_err(|e| format!("cannot run shell: {e}"))?
     };
-    let ended = match psyche_tools::finish_background(
-        #[cfg(target_os = "macos")]
-        reader,
-    ) {
+    let cleanup = || {
+        psyche_tools::finish_background(
+            #[cfg(target_os = "macos")]
+            reader.try_clone()?,
+        )
+    };
+    let ended = match cleanup() {
         Ok(ended) => ended,
         Err(_) => {
-            eprintln!("\n[{status}]\nBackground process exit unconfirmed.");
+            // Keep this launch identity, the directory lock and (on Darwin)
+            // the original pipe reader until termination is certain. A lost
+            // parent must not make a failed status write abort cleanup.
+            let _ = io::stderr().write_all(psyche_tools::CLEANUP_UNCONFIRMED.as_bytes());
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                if cleanup().is_ok() {
+                    break;
+                }
+            }
             std::process::exit(1);
         }
     };

@@ -30,16 +30,21 @@ pub(crate) fn stop(pid: u32, start: u64, nonce: &str) -> io::Result<bool> {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn cleanup(
     pid: u32,
-    start: u64,
     nonce: &str,
     #[cfg(target_os = "macos")] reader: io::PipeReader,
 ) -> io::Result<bool> {
     if pid != std::process::id() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
+    // A subreaper can still prove that its last child exited when procfs
+    // remains inaccessible, for example after descriptor exhaustion.
+    #[cfg(target_os = "linux")]
+    if platform::reap(std::time::Instant::now() + std::time::Duration::from_secs(1))? {
+        return Ok(false);
+    }
     platform::cleanup(
         pid,
-        start,
+        started(pid)?,
         nonce,
         #[cfg(target_os = "macos")]
         reader,
@@ -424,7 +429,7 @@ mod platform {
 
     // Only the single-threaded subreaper may consume these statuses. ECHILD
     // rules out even a detached orphan missed by a racing directory walk.
-    fn reap(deadline: Instant) -> io::Result<bool> {
+    pub(super) fn reap(deadline: Instant) -> io::Result<bool> {
         while Instant::now() < deadline {
             // SAFETY: null discards status. Include clone children as well.
             let pid =
@@ -662,7 +667,6 @@ mod cleanup_tests {
         for pid in [0, foreign, u32::MAX] {
             let error = cleanup(
                 pid,
-                123,
                 "abc",
                 #[cfg(target_os = "macos")]
                 io::pipe().unwrap().0,

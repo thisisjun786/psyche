@@ -601,6 +601,7 @@ fn the_answer_can_name_only_plans_that_may_change() {
         for m in moves.unwrap() {
             let fields = m["properties"].as_object().unwrap();
             assert_eq!(fields.keys().min().unwrap(), "move", "it is written first");
+            assert_ne!(fields.get("plan").map(|p| &p["enum"]), Some(&json!([])));
         }
         let named = |kind: &str| {
             let of = |m: &&Value| m["properties"]["move"]["enum"][0] == kind;

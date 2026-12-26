@@ -163,10 +163,17 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
                 StoreError::Damaged { .. } => damaged(),
                 other => other,
             })?;
-            if item.seq != index as u64 + 1 || !checked.check(key, &item, &items, &[]) {
+            if item.seq != index as u64 + 1 {
                 return Err(damaged());
             }
-            items.push(item);
+            // Old writers could end a run with a child still open. Preserve
+            // that raw sequence but let the runtime resume the owning run.
+            if !checked.premature_end(&item) {
+                if !checked.check(key, &item, &items, &[]) {
+                    return Err(damaged());
+                }
+                items.push(item);
+            }
         } else if !["allowed", "launched", "note"]
             .iter()
             .any(|k| entry.get(k).is_some())

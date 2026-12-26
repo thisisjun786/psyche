@@ -72,6 +72,12 @@ a later result fills any such earlier slots in the same durable batch.
 `LateTool` and deferred `ChildSettled` append the outcome as a new message.
 The original placeholder stays unchanged.
 
+Only the run that started a child can record `ChildSettled`. Settle every
+child before `Ended`, including when the run keeps dying. Use `Unknown`
+when recovery cannot establish an outcome. On reopen, a premature end
+from an older writer keeps its raw sequence but is omitted from `items()`.
+Resume the original run to record the missing settlements and a valid end.
+
 Opening rebuilds the validator once. Each subsequent append validates only
 the new entries. Requesting a snapshot with `items()` copies the journal.
 

@@ -28,6 +28,14 @@ pub(super) struct State {
     unknown: Vec<(u64, String)>,
 }
 impl State {
+    pub(super) fn premature_end(&self, item: &Item) -> bool {
+        matches!(item.event, Entry::Ended { .. })
+            && self
+                .children
+                .as_ref()
+                .is_some_and(|children| children.has_open(item.run))
+    }
+
     pub(super) fn settled(&self) -> bool {
         self.pending.is_empty()
             && self.deferred.is_empty()
@@ -91,12 +99,13 @@ impl State {
                 true
             }
             Entry::ChildStarted(start) => {
-                children.start(start.clone()).is_ok() && self.running.insert(start.call_id.clone())
+                children.start_in(item.run, start.clone()).is_ok()
+                    && self.running.insert(start.call_id.clone())
             }
             Entry::ChildSettled(end) => {
                 let id = &end.call_id;
                 if (!self.deferred.contains(id) && self.pending.front() != Some(id))
-                    || children.settle(end.clone()).is_err()
+                    || children.settle_in(item.run, end.clone()).is_err()
                 {
                     return false;
                 }
@@ -206,7 +215,8 @@ impl State {
             Entry::PlugFailed { plug, outlet, why } => [plug, outlet, why]
                 .iter()
                 .all(|s| !s.trim().is_empty() && !s.contains(['\n', '\r'])),
-            Entry::Loop(_) | Entry::Ended { .. } | Entry::Used(_) | Entry::Retrying { .. } => true,
+            Entry::Ended { .. } => !children.has_open(item.run),
+            Entry::Loop(_) | Entry::Used(_) | Entry::Retrying { .. } => true,
         }
     }
 }

@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+mod support;
+
+use psyche_cognition::moirai::Moirai;
+use psyche_outlets::{commit::Commit, past::Past, run::Worker};
+use psyche_record::Sessions;
+use psyche_runtime::drive::seat::FileSeat;
+use psyche_types::{At, Owner};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
+    net::{TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    process::{Child, Stdio},
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+const LIMIT: Duration = Duration::from_secs(10);
+const SEED: &str = "My orchard is in Bristol.";
+
+fn event(text: &str) -> String {
+    let message = json!({"type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":text}]});
+    let done = json!({"type":"response.completed","response":{"output":[message]}});
+    let delta = json!({"type":"response.output_text.delta","delta":text});
+    format!("data: {delta}\n\ndata: {done}\n\n")
+}
+
+struct Run {
+    child: Child,
+    root: PathBuf,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Run {
+    fn start(root: &Path, url: &str, session: &str, engines: &str, wait: bool, text: &str) -> Self {
+        let mut cmd = support::binary();
+        cmd.current_dir(root.join("work"))
+            .env("PSYCHE_HOME", root)
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("ICARUS_BASE_URL", url)
+            .env("ICARUS_API_KEY", "local")
+            .args(["run", "--model", "fixture", "--session", session])
+            .args(["--engines", engines])
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(root.join("stdout")).unwrap())
+            .stderr(std::fs::File::create(root.join("stderr")).unwrap());
+        if wait {
+            cmd.arg("--wait-engines");
+        }
+        Self {
+            child: cmd.arg(text).spawn().unwrap(),
+            root: root.into(),
+        }
+    }
+
+    fn success(mut self, limit: Duration) -> String {
+        let deadline = Instant::now() + limit;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "exit timeout: {limit:?}");
+            thread::sleep(Duration::from_millis(5));
+        };
+        let stderr = std::fs::read_to_string(self.root.join("stderr")).unwrap();
+        let stdout = std::fs::read_to_string(self.root.join("stdout")).unwrap();
+        assert!(status.success(), "{status}: {stderr}");
+        assert!(stdout.contains("DONE"), "{stdout:?} {stderr}");
+        stderr
+    }
+}
+
+fn seed() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("work")).unwrap();
+    let gateway = support::Gateway::new(vec![event("DONE")]);
+    let url = gateway.base_url();
+    Run::start(root.path(), &url, "seed", "none", false, SEED).success(LIMIT);
+    assert_eq!(gateway.requests().len(), 1);
+    root
+}
+
+struct Request {
+    stream: TcpStream,
+    body: Value,
+}
+
+impl Request {
+    fn accept(server: &TcpListener) -> Self {
+        let deadline = Instant::now() + LIMIT;
+        let mut stream = loop {
+            match server.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "missing gateway request");
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(LIMIT)).unwrap();
+        stream.set_write_timeout(Some(LIMIT)).unwrap();
+        let mut input = BufReader::new(&mut stream);
+        let mut length = None;
+        for line in input.by_ref().lines() {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            if let Some((key, value)) = line.split_once(':')
+                && key.eq_ignore_ascii_case("content-length")
+            {
+                length = Some(value.trim().parse::<usize>().unwrap());
+            }
+        }
+        let mut bytes = vec![0; length.unwrap()];
+        input.read_exact(&mut bytes).unwrap();
+        let body = serde_json::from_slice(&bytes).unwrap();
+        Self { stream, body }
+    }
+
+    fn input(&self, stage: &str) -> Value {
+        let format = &self.body["text"]["format"];
+        assert_eq!(format["type"], "json_schema");
+        assert_eq!(format["name"], stage);
+        let text = &self.body["input"][0]["content"][0]["text"];
+        serde_json::from_str(text.as_str().unwrap()).unwrap()
+    }
+
+    fn reply(mut self, status: &str, mime: &str, body: &str) {
+        write!(
+            self.stream,
+            "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    }
+
+    fn answer(self, text: &str) {
+        self.reply("200 OK", "text/event-stream", &event(text));
+    }
+}
+
+// Wait for both calls before answering either, regardless of scheduling order.
+fn concurrent(root: &Path, session: &str, wait: bool) -> (Run, TcpListener, Request) {
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    server.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1", server.local_addr().unwrap());
+    let run = Run::start(root, &url, session, "moirai", wait, "Hello");
+    let mut chat = Request::accept(&server);
+    let mut private = Request::accept(&server);
+    if chat.body["text"]["format"]["type"] == "json_schema" {
+        std::mem::swap(&mut chat, &mut private);
+    }
+    assert!(chat.body["text"]["format"].is_null());
+    assert_eq!(private.input("moirai_draw")["session"], "seed");
+    chat.answer("DONE");
+    (run, server, private)
+}
+
+#[tokio::test]
+async fn default_exits_with_draw_in_flight_and_wait_resumes_it() {
+    let dir = seed();
+    let root = dir.path();
+    let sessions = root.join("sessions");
+    let owner = Owner::new("psyche", "local", "core").unwrap();
+    let open = || Arc::new(FileSeat::open(sessions.join("engines.json")).unwrap());
+    let (run, server, held) = concurrent(root, "second", false);
+    run.success(Duration::from_secs(3));
+    let pending = held.input("moirai_draw");
+    drop((held, server));
+    let rows = open().read("moirai", &owner, 0, 10).await.unwrap();
+    assert!(rows.is_empty());
+
+    let (mut run, server, draw) = concurrent(root, "third", true);
+    assert_eq!(draw.input("moirai_draw"), pending);
+    let past = Arc::new(Sessions::at(&sessions));
+    let deadline = Instant::now() + LIMIT;
+    while past.ended(&owner).await.unwrap().len() != 3 {
+        assert!(Instant::now() < deadline, "foreground run never ended");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(run.child.try_wait().unwrap().is_none());
+
+    let line = pending["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["by"] == "person")
+        .unwrap();
+    assert_eq!(line["text"], SEED);
+    let fact = json!({"message":line["id"],"date":line["date"],"quote":SEED,
+        "text":SEED,"standing":false,"how":null,"replaces":null});
+    draw.answer(&json!({"facts":[fact]}).to_string());
+    let verify = Request::accept(&server);
+    let input = verify.input("moirai_verify");
+    assert_eq!(input["draft"]["facts"][0]["quote"], SEED);
+    verify.answer(r#"{"keep":[0]}"#);
+    for session in ["second", "third"] {
+        let draw = Request::accept(&server);
+        assert_eq!(draw.input("moirai_draw")["session"], session);
+        draw.answer(r#"{"facts":[]}"#);
+    }
+    run.success(LIMIT);
+
+    let seat = open();
+    let rows = seat.read("moirai", &owner, 0, 10).await.unwrap();
+    let kinds: Vec<_> = rows.iter().map(|r| r.proposal.kind.as_str()).collect();
+    assert_eq!(kinds, ["draft", "memory", "memory", "memory"]);
+    let memory: Value = serde_json::from_str(&rows[1].proposal.body.0).unwrap();
+    assert_eq!(memory["facts"][0]["quote"], SEED);
+    let worker = Moirai::new(seat, "fixture".into(), String::new()).with_past(past);
+    assert!(worker.next(&owner, At(0)).await.unwrap().is_none());
+}
+
+#[test]
+fn killed_private_send_has_no_receipt() {
+    let dir = seed();
+    let (mut run, _server, _draw) = concurrent(dir.path(), "killed", true);
+    run.child.kill().unwrap();
+    assert!(!run.child.wait().unwrap().success());
+    let files = psyche_runtime::drive::receipts::FileReceipts::at(dir.path().join("sessions"));
+    let owner = Owner::new("psyche", "local", "core").unwrap();
+    let report = files.read(&owner).unwrap();
+    assert!(report.attempts.is_empty());
+    assert_eq!(report.damaged, 0);
+}
+
+#[test]
+fn failed_private_request_preserves_successful_conversation() {
+    let dir = seed();
+    let (run, _server, draw) = concurrent(dir.path(), "next", true);
+    draw.reply(
+        "400 Bad Request",
+        "application/json",
+        r#"{"error":{"type":"invalid_request_error"}}"#,
+    );
+    let stderr = run.success(LIMIT);
+    assert!(
+        stderr.contains("moirai could not finish its step"),
+        "{stderr}"
+    );
+}

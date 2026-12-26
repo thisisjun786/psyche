@@ -219,8 +219,9 @@ mod platform {
         }
 
         fn marked(&self, env: &[u8]) -> bool {
-            env.split(|&b| b == 0)
-                .any(|field| field == self.marker.as_bytes())
+            // A short read can end in the middle of a longer field.
+            env.split_inclusive(|&b| b == 0)
+                .any(|field| field.strip_suffix(&[0]) == Some(self.marker.as_bytes()))
         }
 
         // Build a forest breadth first. A live leader is the only root. In
@@ -270,6 +271,18 @@ mod platform {
             previous: &HashMap<u32, u64>,
             internal: bool,
         ) -> io::Result<Vec<(Task, OwnedFd)>> {
+            self.walk(deadline, previous, internal, &mut false)
+        }
+
+        fn walk(
+            &self,
+            deadline: Instant,
+            previous: &HashMap<u32, u64>,
+            internal: bool,
+            retry_marker: &mut bool,
+        ) -> io::Result<Vec<(Task, OwnedFd)>> {
+            #[cfg(test)]
+            tests::begin_walk();
             let mut tasks = HashMap::new();
             let mut zombies = false;
             for item in fs::read_dir("/proc")? {
@@ -350,7 +363,9 @@ mod platform {
                     continue;
                 }
                 let pid = task.pid;
-                let env = fs::read(format!("/proc/{pid}/environ"))?;
+                let env = environment(pid).inspect_err(|e| {
+                    *retry_marker = e.raw_os_error() == Some(libc::EACCES);
+                })?;
                 if &stat(pid)? != task || !signal(fd, 0)? {
                     return Err(io::Error::from_raw_os_error(libc::ESRCH));
                 }
@@ -366,8 +381,20 @@ mod platform {
                     return Err(io::Error::from_raw_os_error(libc::ESRCH));
                 }
             }
+            // An exiting command can return an empty or partial environment
+            // even on the first walk after its leader died. No length proves
+            // that the marker is absent. Discard all candidates on failure.
+            *retry_marker = true;
             Err(io::Error::other("cannot verify worker launch marker"))
         }
+    }
+
+    fn environment(pid: u32) -> io::Result<Vec<u8>> {
+        #[cfg(test)]
+        if let Some(result) = tests::next_read(pid) {
+            return result;
+        }
+        fs::read(format!("/proc/{pid}/environ"))
     }
 
     fn leaves<'a>(leader: u32, tasks: impl Iterator<Item = &'a Task> + Clone) -> HashSet<u32> {
@@ -551,7 +578,18 @@ mod platform {
         loop {
             // Directory walks are not atomic. Recheck for late forks and
             // require two empty walks, including when only zombies remain.
-            let members = match launch.snapshot(deadline, &previous, false) {
+            let mut retry_marker = false;
+            let members = match launch.walk(deadline, &previous, false, &mut retry_marker) {
+                Err(e) if retry_marker => {
+                    // Keep the same margin as the stop below. Preserve the
+                    // authentication error if there is no time for a new walk.
+                    if Instant::now() + Duration::from_millis(50) >= deadline {
+                        return Err(e);
+                    }
+                    empty = false;
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
                 Err(e) if vanished(&e) && Instant::now() < deadline => {
                     empty = false;
                     continue;
@@ -586,6 +624,102 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        struct Reads {
+            pid: u32,
+            attempts: usize,
+            walks: usize,
+            first: Option<io::Result<Vec<u8>>>,
+            always_denied: bool,
+        }
+
+        thread_local! {
+            static READS: std::cell::RefCell<Option<Reads>> = const { std::cell::RefCell::new(None) };
+        }
+
+        pub(super) fn begin_walk() {
+            READS.with_borrow_mut(|slot| {
+                if let Some(reads) = slot {
+                    reads.walks += 1;
+                }
+            });
+        }
+
+        pub(super) fn next_read(pid: u32) -> Option<io::Result<Vec<u8>>> {
+            READS.with_borrow_mut(|slot| {
+                let reads = slot.as_mut().filter(|r| r.pid == pid)?;
+                reads.attempts += 1;
+                if reads.always_denied {
+                    return Some(Err(io::Error::from_raw_os_error(libc::EACCES)));
+                }
+                reads.first.take()
+            })
+        }
+
+        #[test]
+        fn orphan_authentication_requires_a_fresh_walk_after_an_inconclusive_read() {
+            use std::io::{BufRead, BufReader};
+            use std::process::{Command, Stdio};
+            // The session leader exits before the first walk. The command
+            // stays alive until we close its input, even if the test fails.
+            let mut leader = Command::new("python3")
+                .args([
+                    "-c",
+                    "import os,sys
+os.setsid()
+if os.fork(): os._exit(0)
+print(os.getpid(), flush=True)
+sys.stdin.read()",
+                ])
+                .env("PSYCHE_LAUNCH", "test")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let pid = leader.id();
+            let start = started(pid).unwrap();
+            let input = leader.stdin.take().unwrap();
+            let mut output = BufReader::new(leader.stdout.take().unwrap());
+            let mut line = String::new();
+            output.read_line(&mut line).unwrap();
+            let child = line.trim().parse().unwrap();
+            assert!(leader.wait().unwrap().success());
+            let inject = |first, always_denied| {
+                READS.set(Some(Reads {
+                    pid: child,
+                    attempts: 0,
+                    walks: 0,
+                    first,
+                    always_denied,
+                }));
+            };
+            let denied = || Err(io::Error::from_raw_os_error(libc::EACCES));
+            let samples = || [denied(), Ok(Vec::new()), Ok(b"PSYCHE_LAUNCH=test".to_vec())];
+            for first in samples() {
+                let expected = first.as_ref().err().and_then(io::Error::raw_os_error);
+                inject(Some(first), false);
+                let error = survivors(pid, start, "test").unwrap_err();
+                assert_eq!(error.raw_os_error(), expected);
+                let reads = READS.take().unwrap();
+                assert_eq!((reads.walks, reads.attempts), (1, 1));
+            }
+            for first in samples() {
+                inject(Some(first), false);
+                assert!(check(pid, start, "test", false).unwrap());
+                let reads = READS.take().unwrap();
+                assert!(reads.walks >= 2 && reads.attempts >= 2);
+            }
+            inject(None, true);
+            let err = check(pid, start, "test", true).unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(libc::EACCES));
+            assert!(READS.take().unwrap().attempts >= 2);
+            inject(None, false);
+            let err = check(pid, start, "wrong", true).unwrap_err();
+            assert_eq!(err.to_string(), "cannot verify worker launch marker");
+            assert!(READS.take().unwrap().attempts >= 2);
+            assert!(check(pid, start, "test", false).unwrap());
+            drop(input);
+        }
 
         fn launch() -> Launch {
             Launch {
@@ -757,6 +891,7 @@ mod platform {
         fn nonce_is_a_whole_environment_entry() {
             let launch = launch();
             assert!(launch.marked(b"X=\xff\0PSYCHE_LAUNCH=abc\0Y=z\0"));
+            assert!(!launch.marked(b"PSYCHE_LAUNCH=abc"));
             assert!(!launch.marked(b"X=PSYCHE_LAUNCH=abc\0PSYCHE_LAUNCH=abcd\0"));
             assert!(!launch.marked(b""));
         }

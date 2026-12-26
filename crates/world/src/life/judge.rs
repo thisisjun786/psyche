@@ -80,11 +80,6 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                     );
                 }
             }
-            for sight in &tick.sights {
-                for (a, b) in pairs(&sight.agents) {
-                    life.met.insert((a.clone(), b.clone()));
-                }
-            }
         }
         Body::Chat(chat) => {
             let [a, b] = &chat.encounter.agents;
@@ -194,12 +189,11 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
         for attempt in day.tries.iter().filter(|t| t.at == at) {
             let step = clipped(setting, attempt);
             let result = if free {
-                // A promise ends an own activity early.
-                let leaves = if attempt.plan.is_some() {
-                    available.min(talk)
-                } else {
-                    available
-                };
+                // A promise ends an own activity early, but not before it was made.
+                let leaves = attempt.plan.as_ref().map_or(available, |id| {
+                    let set = life.plans.get(id).map_or(0, |p| p.set);
+                    available.min(talk).max(set)
+                });
                 outcome(setting, (place, leaves), &step)
             } else {
                 Outcome::NotFree

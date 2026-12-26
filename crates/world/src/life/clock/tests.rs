@@ -317,6 +317,23 @@ fn offset_keeps_recorded_times() {
 }
 
 #[test]
+fn nobody_falls_asleep_in_the_middle_of_a_talk() {
+    let mut sim = Sim::new(1);
+    sim.step(at(0, 7, 0)).unwrap();
+    let day = sim.life.days.get_mut("fern").unwrap();
+    day.tries.clear();
+    let bed = day.until;
+    let over = bed + 2 * MINUTE;
+    sim.life.stays.get_mut("fern").unwrap().talk_until = over;
+    assert_eq!(sim.due(over - 1), None);
+    assert_eq!(sim.timer(bed), over);
+    let Some(Due::Sleep { at, .. }) = sim.due(over) else {
+        panic!("expected sleep");
+    };
+    assert_eq!(at, over);
+}
+
+#[test]
 fn outside_waits_and_counts_once() {
     let mut sim = Sim::new(1);
     let later = words("ferry", at(0, 7, 0));
@@ -658,6 +675,7 @@ fn moving_then_dropping_changes_the_other_schedule() {
             ended: None,
             trail: vec![sim.life.seq],
             changed: 0,
+            set: 0,
         },
     );
     let moved = at(0, 17, 0);

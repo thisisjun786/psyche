@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/storage",
+    "crates/seat-pg",
     "crates/cognition",
     "crates/masking",
     "crates/mock-gateway",

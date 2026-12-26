@@ -651,6 +651,9 @@ pub struct Plan {
     pub trail: Vec<Seq>,
     /// World time of the last of them.
     pub changed: Ms,
+    /// When the next step was set. Nobody sets out for it before that.
+    #[serde(skip)]
+    pub set: Ms,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

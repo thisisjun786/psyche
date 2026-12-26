@@ -136,7 +136,7 @@ pub(super) fn runs(
         Due::Turn { agent, n, .. } => {
             let mut input = private(agent);
             input["turn"] = json!(n);
-            input["turns_left"] = json!((setting.rules.turns + 1).saturating_sub(*n));
+            input["turns_left"] = json!(setting.rules.turns.saturating_sub(n.saturating_sub(1)));
             input["places"] = json!(setting.places.iter().map(|p| &p.id).collect::<Vec<_>>());
             Ok(Runs::one(ask::run(
                 setting,

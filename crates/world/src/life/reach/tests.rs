@@ -87,6 +87,24 @@ fn numbers(note: &Note) -> BTreeSet<Seq> {
 }
 
 #[test]
+fn another_day_without_an_answer_is_no_news() {
+    let mut s = setting();
+    s.promises = vec![promise("Chart")];
+    let missed = trip(0, "Reads the gauge.", Outcome::TooFar);
+    let first = tell(
+        &s,
+        &fold(&s, std::slice::from_ref(&missed)),
+        "reed",
+        &BTreeSet::new(),
+    )
+    .unwrap();
+    assert!(first.text.contains("Missed step: Chart"));
+    let next_day = fold(&s, &[missed, wake(vec![])]);
+    assert_eq!(next_day.plans["promise#0"].unanswered, Some(1));
+    assert!(tell(&s, &next_day, "reed", &numbers(&first)).is_none());
+}
+
+#[test]
 fn a_week_of_ordinary_days_is_quiet() {
     let week: Vec<_> = (0..7)
         .map(|d| trip(d, "Mended nets.", Outcome::Went))

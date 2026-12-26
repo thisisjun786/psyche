@@ -178,6 +178,24 @@ fn regular(info: &libc::stat) -> bool {
     info.st_mode & libc::S_IFMT == libc::S_IFREG && info.st_nlink == 1
 }
 
+fn unchanged(before: &libc::stat, now: &libc::stat) -> io::Result<()> {
+    if !regular(before)
+        || !regular(now)
+        || before.st_dev != now.st_dev
+        || before.st_ino != now.st_ino
+        || before.st_size != now.st_size
+        || before.st_mtime != now.st_mtime
+        || before.st_mtime_nsec != now.st_mtime_nsec
+        || before.st_ctime != now.st_ctime
+        || before.st_ctime_nsec != now.st_ctime_nsec
+    {
+        return Err(invalid(
+            "file changed since it was opened. Read it again before retrying",
+        ));
+    }
+    Ok(())
+}
+
 fn verify(file: &File, expected: &libc::stat) -> io::Result<()> {
     let mut info = std::mem::MaybeUninit::uninit();
     // SAFETY: fstat initializes info on success for this live descriptor.
@@ -186,24 +204,28 @@ fn verify(file: &File, expected: &libc::stat) -> io::Result<()> {
     }
     // SAFETY: fstat succeeded.
     let meta = unsafe { info.assume_init() };
-    if !regular(expected)
-        || !regular(&meta)
-        || meta.st_dev != expected.st_dev
-        || meta.st_ino != expected.st_ino
-    {
-        return Err(invalid("file changed or is not a single-link regular file"));
-    }
-    Ok(())
+    unchanged(expected, &meta)
 }
 
-fn load(dir: &File, name: &CStr) -> io::Result<File> {
+struct Original {
+    file: File,
+    before: libc::stat,
+}
+
+fn open_regular(dir: &File, name: &CStr, access: i32) -> io::Result<Original> {
     let info = stat(dir, name)?;
     if !regular(&info) {
         return Err(invalid("expected a single-link regular file"));
     }
-    let file = open(dir, name, libc::O_RDONLY)?;
+    let file = open(dir, name, access)?;
     verify(&file, &info)?;
-    Ok(file)
+    Ok(Original { file, before: info })
+}
+
+fn load(dir: &File, name: &CStr) -> io::Result<Original> {
+    // A writable directory alone would let rename bypass the file's ACL.
+    // Open without truncating so the kernel checks the caller's access.
+    open_regular(dir, name, libc::O_RDWR)
 }
 
 pub(crate) fn read(path: &str, offset: usize, limit: usize) -> Result<String, String> {
@@ -212,7 +234,7 @@ pub(crate) fn read(path: &str, offset: usize, limit: usize) -> Result<String, St
             return Err(invalid("offset and limit must be positive"));
         }
         let (dir, name) = parent(path, false)?;
-        let mut reader = BufReader::new(load(&dir, &name)?);
+        let mut reader = BufReader::new(open_regular(&dir, &name, libc::O_RDONLY)?.file);
         for _ in 1..offset {
             if reader.skip_until(b'\n')? == 0 {
                 return Err(invalid("offset is past the end of the file"));
@@ -245,7 +267,7 @@ pub(crate) fn read(path: &str, offset: usize, limit: usize) -> Result<String, St
     })
 }
 
-fn replace(dir: &File, name: &CStr, original: Option<&File>, text: &str) -> io::Result<()> {
+fn replace(dir: &File, name: &CStr, original: Option<&Original>, text: &str) -> io::Result<()> {
     let nonce = RandomState::new().hash_one(name);
     let temp = CString::new(format!(".psyche-{nonce:016x}")).unwrap();
     if temp.as_c_str() == name {
@@ -255,13 +277,17 @@ fn replace(dir: &File, name: &CStr, original: Option<&File>, text: &str) -> io::
     let mut update = || {
         file.write_all(text.as_bytes())?;
         if let Some(old) = original {
-            file.set_permissions(Permissions::from_mode(old.metadata()?.mode() & 0o777))?;
+            file.set_permissions(Permissions::from_mode(old.file.metadata()?.mode() & 0o777))?;
         }
         file.sync_all()?;
+        #[cfg(test)]
+        changes::after_staging();
         verify(&file, &stat(dir, &temp)?)?;
         let fd = dir.as_raw_fd();
         let rc = if let Some(old) = original {
-            verify(old, &stat(dir, name)?)?;
+            // A fresh fstat of the original descriptor would also see an
+            // in-place save. Compare the name to the pre-read snapshot.
+            unchanged(&old.before, &stat(dir, name)?)?;
             // SAFETY: both names are live, single components on the same fd.
             unsafe { libc::renameat(fd, temp.as_ptr(), fd, name.as_ptr()) }
         } else {
@@ -301,7 +327,7 @@ pub(crate) fn write(path: &str, content: &str) -> Result<String, String> {
             return Err(too_large());
         }
         let (dir, name) = parent(path, true)?;
-        let original = match load(&dir, &name) {
+        let original = match open_regular(&dir, &name, libc::O_WRONLY) {
             Ok(file) => Some(file),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
@@ -365,11 +391,11 @@ pub(crate) fn edit(path: &str, edits: &[(&str, &str)]) -> Result<String, String>
             return Err(invalid("provide at least one edit"));
         }
         let (dir, name) = parent(path, false)?;
-        let file = load(&dir, &name)?;
-        if file.metadata()?.len() > MAX_BYTES as u64 {
+        let source = load(&dir, &name)?;
+        if source.before.st_size > MAX_BYTES as i64 {
             return Err(too_large());
         }
-        let (original, more) = prefix(&mut BufReader::new(&file), usize::MAX)?;
+        let (original, more) = prefix(&mut BufReader::new(&source.file), usize::MAX)?;
         if more || edits.len() > MAX_BYTES / size_of::<(usize, &str, &str)>() {
             return Err(too_large());
         }
@@ -404,7 +430,7 @@ pub(crate) fn edit(path: &str, edits: &[(&str, &str)]) -> Result<String, String>
             cursor = start + old.len();
         }
         output.push_str(&original[cursor..]);
-        replace(&dir, &name, Some(&file), &output)?;
+        replace(&dir, &name, Some(&source), &output)?;
         Ok(format!("Applied {} edits to {path}", edits.len()))
     })
 }
@@ -512,6 +538,7 @@ impl Pending {
 struct Output {
     text: String,
     partial: bool,
+    skipped: usize,
 }
 
 impl Output {
@@ -533,18 +560,33 @@ impl Output {
     }
 
     fn finish(mut self, pending: Pending) -> String {
+        let mut suffix = String::new();
         if pending
             .cutoff
             .as_deref()
             .is_some_and(|p| p.len() >= libc::PATH_MAX as usize)
         {
-            append_notice(
-                &mut self.text,
-                "\n[Partial output: path length limit reached]",
-            );
+            suffix.push_str("\n[Partial output: path length limit reached]");
         } else if self.partial || pending.cutoff.is_some() {
-            append_notice(&mut self.text, &notice());
+            suffix.push_str(&notice());
         }
+        if self.skipped > 0 {
+            if !self.text.is_empty() || !suffix.is_empty() {
+                suffix.push('\n');
+            }
+            let plural = if self.skipped == 1 { "" } else { "s" };
+            suffix.push_str(&format!(
+                "[Skipped {} unreadable path{plural}]",
+                self.skipped
+            ));
+            if self.text.len() + suffix.len() > MAX_BYTES
+                && !self.partial
+                && pending.cutoff.is_none()
+            {
+                suffix.insert_str(0, &notice());
+            }
+        }
+        append_notice(&mut self.text, &suffix);
         self.text
     }
 }
@@ -585,55 +627,81 @@ pub(crate) fn search(path: &str, query: &str, names: bool) -> Result<String, Str
         let mut pending = Pending::new();
         pending.push(&start);
         let mut output = Output::default();
-        'walk: while let Some(base) = pending.pop() {
-            let dir = if base.is_empty() {
-                File::open(".")?
-            } else {
-                let (parent, name) = parent(base.trim_end_matches('/'), false)?;
-                let info = stat(&parent, &name)?;
-                if regular(&info) {
-                    if names {
-                        if base.contains(query) && !output.row(&[&base]) {
-                            break;
-                        }
-                        continue;
-                    }
-                    let mut reader = BufReader::new(load(&parent, &name)?);
-                    let (text, more) = match prefix(&mut reader, usize::MAX) {
-                        Ok(page) => page,
-                        Err(e) if e.kind() == io::ErrorKind::InvalidData => continue,
-                        Err(e) => return Err(e),
-                    };
-                    output.partial |= more;
-                    for (index, line) in text.lines().enumerate() {
-                        if line.contains(query)
-                            && !output.row(&[&base, ":", &(index + 1).to_string(), ":", line])
-                        {
-                            break 'walk;
-                        }
-                    }
-                    continue;
-                }
-                open(&parent, &name, libc::O_DIRECTORY | libc::O_RDONLY)?
-            };
-            entries(&dir, |child| {
-                let info = stat(&dir, &CString::new(child).unwrap())?;
-                let separator = if base.is_empty() || base.ends_with('/') {
-                    ""
-                } else {
-                    "/"
-                };
-                if info.st_mode & libc::S_IFMT == libc::S_IFDIR {
-                    pending.push(&format!("{base}{separator}{child}/"));
-                } else if regular(&info) {
-                    pending.push(&format!("{base}{separator}{child}"));
-                }
-                Ok(())
-            })?;
+        while let Some(base) = pending.pop() {
+            match search_path(&base, query, names, &mut pending, &mut output) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => output.skipped += 1,
+                Err(e) => return Err(e),
+            }
         }
         Ok(output.finish(pending))
     })
 }
+
+// Return false only when the output buffer cannot accept another row.
+fn search_path(
+    base: &str,
+    query: &str,
+    names: bool,
+    pending: &mut Pending,
+    output: &mut Output,
+) -> io::Result<bool> {
+    let dir = if base.is_empty() {
+        File::open(".")?
+    } else {
+        let (parent, name) = parent(base.trim_end_matches('/'), false)?;
+        let info = stat(&parent, &name)?;
+        if regular(&info) {
+            let file = open(&parent, &name, libc::O_RDONLY)?;
+            verify(&file, &info)?;
+            if names {
+                return Ok(!base.contains(query) || output.row(&[base]));
+            }
+            let (text, more) = match prefix(&mut BufReader::new(file), usize::MAX) {
+                Ok(page) => page,
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(true),
+                Err(e) => return Err(e),
+            };
+            output.partial |= more;
+            for (index, line) in text.lines().enumerate() {
+                if line.contains(query)
+                    && !output.row(&[base, ":", &(index + 1).to_string(), ":", line])
+                {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        open(&parent, &name, libc::O_DIRECTORY | libc::O_RDONLY)?
+    };
+    let separator = if base.is_empty() || base.ends_with('/') {
+        ""
+    } else {
+        "/"
+    };
+    entries(&dir, |child| {
+        let info = match stat(&dir, &CString::new(child).unwrap()) {
+            Ok(info) => info,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                output.skipped += 1;
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
+        if info.st_mode & libc::S_IFMT == libc::S_IFDIR {
+            pending.push(&format!("{base}{separator}{child}/"));
+        } else if regular(&info) {
+            pending.push(&format!("{base}{separator}{child}"));
+        }
+        Ok(())
+    })?;
+    Ok(true)
+}
+
+#[cfg(test)]
+#[path = "../tests/files/changes.rs"]
+mod changes;
 
 #[cfg(test)]
 mod tests {

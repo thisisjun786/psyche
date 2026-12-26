@@ -19,6 +19,24 @@ nested mounts and concurrent moves out of the folder. The file tools open
 one component at a time without following links. Writes publish by rename.
 Interrupted writes may leave a staging file. Edits match the original UTF-8
 text exactly, including line endings. Search includes ignored files.
+`grep` and `find` continue past permission-denied files and folders and
+report the number of skipped paths in one line. A skipped directory
+counts once because its contents are unknown.
+
+## File tool limits
+
+`write` and `edit` require write access to an existing destination. Before
+renaming the staged file, both tools check the original device, inode,
+link count, size, modification time and change time, including nanoseconds.
+They refuse replacement if those values changed. A save between the last
+check and the rename can still be overwritten. Filesystems with coarse
+timestamps can also miss a same-size save within one clock tick.
+
+Replacement preserves the ordinary permission bits. An edit or overwrite
+loses the original ACLs and extended attributes and can change ownership.
+File tools have no time limit.
+
+## Shell execution
 
 Shell calls run with the caller's environment and working folder by default.
 They can access the same files and programs as the caller, so authorize only

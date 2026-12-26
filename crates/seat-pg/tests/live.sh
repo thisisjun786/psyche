@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Run only inside a managed host slot. The Rust restart tests call back here.
+set -euo pipefail
+: "${LINA_SLOT:?run through slot-run --host}"
+image=pgvector/pgvector@sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784
+
+start_db() {
+    docker start "$db" >/dev/null
+    docker exec "$db" bash -ec '
+        for ((i=0;i<1200;i++)); do
+            if [[ $(< /proc/1/comm) == postgres ]] && pg_isready -q -U postgres -h /seat; then exit 0; fi
+            sleep .05
+        done
+        exit 1'
+}
+
+if [[ ${1:-} == restart ]]; then
+    : "${SEAT_RUN_DIR:?missing proof directory}"
+    read -r db <"$SEAT_RUN_DIR/container"
+    [[ $db =~ ^[a-f0-9]{64}$ && $PGHOST == "$SEAT_RUN_DIR/socket" ]]
+    # Never target a caller-supplied server by name or port.
+    read -r volume <"$SEAT_RUN_DIR/volume"
+    verify_mounts() {
+        docker inspect -f '{{.Config.Image}} {{range .Mounts}}{{if eq .Destination "/seat"}}{{.Source}}{{end}}{{end}} {{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}' "$db"
+    }
+    [[ $(verify_mounts) == "$image $PGHOST $volume" ]]
+    since=$(date +%s.%N)
+    docker kill --signal KILL "$db" >/dev/null
+    [[ $(docker inspect -f '{{.State.ExitCode}} {{.State.OOMKilled}}' "$db") == '137 false' ]]
+    until_time=$(date +%s.%N)
+    docker events --since "$since" --until "$until_time" --filter "container=$db" \
+        --filter event=kill --filter event=die --filter event=stop --filter event=oom \
+        --format '{{.Actor.ID}} {{.Action}} {{index .Actor.Attributes "signal"}} {{index .Actor.Attributes "exitCode"}}' |
+        awk -v id="$db" '
+          NR==1 && $1==id && $2=="kill" && $3==9 {k=1}
+          NR==2 && $1==id && $2=="die" && $3==137 {d=1}
+          END {exit !(NR==2 && k && d)}'
+    start_db
+    echo 'server SIGKILL confirmed exit=137 restarted'
+    exit 0
+fi
+[[ $# == 0 ]] || exit 2
+cd "$(dirname "$0")/../../.."
+work=$(mktemp -d /tmp/pg-seat.XXXXXXXX)
+db=
+volume=
+cleanup() {
+    local rc=$?
+    trap - EXIT INT TERM HUP
+    set +e
+    if [[ -n $db ]]; then
+        docker rm -fv "$db" >/dev/null || rc=1
+        if docker inspect "$db" >/dev/null 2>&1; then rc=1; fi
+    fi
+    if [[ -n $volume ]]; then
+        docker volume rm "$volume" >/dev/null || rc=1
+        if docker volume inspect "$volume" >/dev/null 2>&1; then rc=1; fi
+    fi
+    rm -rf -- "$work" || rc=1
+    [[ ! -e $work ]] || rc=1
+    echo "live exit=$rc (including cleanup)"
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+export SEAT_RUN_DIR="$work" PGHOST="$work/socket" PGUSER=postgres PGDATABASE=postgres PGPORT=5432
+unset PGPASSWORD PGPASSFILE SEAT_KIT_LONG
+export CARGO_TARGET_DIR="$work/target" CARGO_BUILD_JOBS=6 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+mkdir -m 700 "$PGHOST"
+# Only the slot user can traverse the parent. The mounted socket directory
+# must be writable by the database user inside the container.
+chmod 777 "$PGHOST"
+volume=$(docker volume create)
+printf '%s\n' "$volume" >"$work/volume"
+db=$(docker create --network none --memory 4g --cpus 4 --shm-size 512m \
+    -e POSTGRES_HOST_AUTH_METHOD=trust -e PGDATA=/var/lib/postgresql/18/docker \
+    -v "$volume:/var/lib/postgresql" -v "$PGHOST:/seat" "$image" \
+    postgres -c listen_addresses= -c unix_socket_directories=/var/run/postgresql,/seat \
+    -c shared_buffers=512MB -c fsync=on -c synchronous_commit=on -c full_page_writes=on)
+printf '%s\n' "$db" >"$work/container"
+start_db
+unset SEAT_MIGRATION_CHILD
+check=$(docker exec "$db" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -c \
+    "CREATE EXTENSION vector;
+     SELECT current_setting('server_version_num')::int / 10000, extversion,
+            current_setting('fsync'), current_setting('synchronous_commit'),
+            current_setting('full_page_writes') FROM pg_extension WHERE extname='vector'")
+echo "PostgreSQL|vector|fsync|synchronous_commit|full_page_writes=$check"
+[[ $check == '18|1.0.0|on|on|on' ]]
+
+run() {
+    local label=$1 start=$SECONDS rc=0
+    shift
+    echo "starting $label"
+    "$@" || rc=$?
+    echo "$label exit=$rc seconds=$((SECONDS-start))"
+    return "$rc"
+}
+run migrations cargo test --locked -p psyche-seat-pg --test migrations -- --ignored --nocapture
+run contracts cargo test --locked -p psyche-seat-pg --test conformance -- --ignored --nocapture --test-threads=1
+run inputs cargo test --locked -p psyche-seat-pg --test inputs -- --ignored --nocapture --test-threads=1
+run settings cargo test --locked -p psyche-seat-pg --test settings -- --ignored --nocapture --test-threads=1
+run transactions cargo test --locked -p psyche-seat-pg --test transactions -- --ignored --nocapture --test-threads=1
+run client-crashes cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --features postgres --test postgres -- --nocapture --test-threads=1
+run server-crashes cargo test --locked -p psyche-seat-pg --test server -- --ignored --nocapture --test-threads=1
+run measurements cargo test --locked -p psyche-seat-pg --test measure -- --ignored --nocapture

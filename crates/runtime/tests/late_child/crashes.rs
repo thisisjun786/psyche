@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use std::{io::Write, process::Command, time::Duration};
+use std::{
+    io::Write,
+    process::Command,
+    sync::mpsc,
+    time::{Duration, SystemTime},
+};
 
 const POINT: &str = "ICARUS_LATE_CHILD_APPEND";
+const LIMIT: Duration = Duration::from_secs(8);
 const AFTER_APPEND: i32 = 86;
 pub(super) const AT_GATE: i32 = 87;
 
@@ -50,7 +56,7 @@ impl Store for Journal {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
-            let seq = self.file.append(writer, after, lines).await?;
+            let who = if self.root { "parent" } else { "child" };
             let mut labels = vec![];
             for line in lines {
                 let raw: serde_json::Value = serde_json::from_str(&line.0).unwrap();
@@ -64,8 +70,26 @@ impl Store for Journal {
                         "begin"
                     });
                 labels.push(label.to_owned());
-                if self.root {
-                    match label {
+            }
+            let batch = format!("{who}:{}", labels.join("+"));
+            let mut starts = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.dir.join("append-starts"))
+                .unwrap();
+            let start = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap();
+            writeln!(
+                starts,
+                "{batch} after={after} unix_ms={}",
+                start.as_millis()
+            )
+            .unwrap();
+            let seq = self.file.append(writer, after, lines).await?;
+            if self.root {
+                for label in labels {
+                    match label.as_str() {
                         "child_started" => {
                             fs::File::create_new(self.dir.join("started")).unwrap();
                         }
@@ -85,8 +109,7 @@ impl Store for Journal {
                 .append(true)
                 .open(self.dir.join("trace"))
                 .unwrap();
-            let who = if self.root { "parent" } else { "child" };
-            writeln!(trace, "{who}:{}", labels.join("+")).unwrap();
+            writeln!(trace, "{batch}").unwrap();
             if self.kill.is_some_and(|n| n == boundaries(&self.dir).len()) {
                 std::process::exit(AFTER_APPEND);
             }
@@ -101,6 +124,18 @@ fn boundaries(dir: &Path) -> Vec<String> {
         .lines()
         .map(str::to_owned)
         .collect()
+}
+
+fn stall(dir: &Path) -> (String, bool) {
+    // A blocked first append has no completed trace yet. Both files span
+    // the same gate exits, and this host performs one file append at a time.
+    let trace = fs::read_to_string(dir.join("trace")).unwrap_or_default();
+    let completed: Vec<_> = trace.lines().collect();
+    let starts = fs::read_to_string(dir.join("append-starts")).unwrap_or_default();
+    match starts.lines().nth(completed.len()) {
+        Some(line) => (format!("{completed:?}; unfinished append: {line}"), true),
+        None => (format!("{completed:?}; no unfinished append"), false),
+    }
 }
 
 fn host(name: &str, dir: &Path, point: usize) -> i32 {
@@ -134,9 +169,24 @@ pub(super) async fn sweep(name: &str, drive: impl AsyncFn(&Path, Option<usize>))
     if let Ok(point) = std::env::var(POINT) {
         let n = point.parse::<usize>().unwrap();
         let dir = std::env::current_dir().unwrap();
-        tokio::time::timeout(Duration::from_secs(8), drive(&dir, (n != 0).then_some(n)))
+        // FileStore syncs on the executor thread. If that thread blocks,
+        // the Tokio timer cannot report the stall. Only this host exits.
+        let (done, wait) = mpsc::channel::<()>();
+        let scene = name.to_owned();
+        let path = dir.clone();
+        std::thread::spawn(move || {
+            if wait.recv_timeout(LIMIT) == Err(mpsc::RecvTimeoutError::Timeout) {
+                let (message, unfinished) = stall(&path);
+                if unfinished {
+                    eprintln!("{scene} stalled at {message}");
+                    std::process::exit(101);
+                }
+            }
+        });
+        tokio::time::timeout(LIMIT, drive(&dir, (n != 0).then_some(n)))
             .await
-            .unwrap_or_else(|_| panic!("{name} stalled at {:?}", boundaries(&dir)));
+            .unwrap_or_else(|_| panic!("{name} stalled at {}", stall(&dir).0));
+        drop(done);
         return;
     }
     let control = tempfile::tempdir().unwrap();

@@ -20,8 +20,7 @@ const ENGINE: &str = "recovery";
 const CHILD_PATH: &str = "RECOVERY_DRIVER_PATH";
 const PAUSE: &str = "RECOVERY_DRIVER_PAUSE";
 const WRITTEN: Outcome = Outcome::Committed(Committed::Written(1));
-// One initial call, twelve shortened calls and the exclusive expiry boundary.
-const EXPIRES: u64 = 13 * 100 + 1;
+const EXPIRES: u64 = 2 * 100;
 
 fn owner() -> Owner {
     Owner::new("app", "reader", "agent").unwrap()
@@ -181,6 +180,10 @@ impl Worker for Script {
 }
 
 fn drive(dir: &Path, now: u64, answer: &'static str) -> Work {
+    drive_with_tries(dir, now, answer, 1)
+}
+
+fn drive_with_tries(dir: &Path, now: u64, answer: &'static str, max_tries: u8) -> Work {
     let seat = FileSeat::open(dir.join("state"))
         .unwrap()
         .with_kind_policy(|_, _, _| {
@@ -196,7 +199,7 @@ fn drive(dir: &Path, now: u64, answer: &'static str) -> Work {
         host: Runner::Other(&script),
         owner: &owner(),
         hold_ms: 10,
-        max_tries: 1,
+        max_tries,
     };
     block(driver.work(&script, At(now), &Cancel::default()))
 }
@@ -263,6 +266,21 @@ fn death_at_each_boundary() {
         };
         assert_finished(path, expected);
     }
+}
+
+#[test]
+fn killed_during_call_can_be_reclaimed_at_twice_the_run_limit() {
+    let dir = fresh();
+    let mut child = paused(dir.path(), "private");
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let held = drive_with_tries(dir.path(), EXPIRES - 1, "2", 2);
+    assert_eq!(held.outcome, Outcome::Held(At(EXPIRES)));
+    assert!(held.usage.is_empty());
+    let recovered = drive_with_tries(dir.path(), EXPIRES, "2", 2);
+    assert_eq!(recovered.outcome, WRITTEN);
+    assert_eq!(recovered.usage.len(), 1);
+    assert_finished(dir.path(), proposal("answer", Json("2".into())));
 }
 
 #[test]

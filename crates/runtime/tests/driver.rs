@@ -247,9 +247,9 @@ async fn no_partial_commit_and_no_penalty_for_interruption() {
                 .is_empty()
         );
     }
-    assert_eq!(s.run(7000, vec![]).await, Outcome::Held(At(7001)));
+    assert_eq!(s.run(1499, vec![]).await, Outcome::Held(At(1500)));
     assert_eq!(
-        s.run(7001, vec![]).await,
+        s.run(1500, vec![]).await,
         Outcome::Committed(Committed::Written(1))
     );
     assert_eq!(

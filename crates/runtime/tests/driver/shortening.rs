@@ -2,9 +2,10 @@
 use super::*;
 use psyche_runtime::drive::{Disposition, DriverSeat};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 // A store whose source lookup is never ready on the first poll.
-struct Delayed(Arc<FileSeat>, AtomicUsize);
+struct Delayed(Arc<FileSeat>, AtomicUsize, Duration);
 
 impl Commit for Delayed {
     fn claim(
@@ -46,7 +47,9 @@ impl Commit for Delayed {
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
         Box::pin(async move {
             tokio::task::yield_now().await;
-            self.1.fetch_add(1, Ordering::SeqCst);
+            if self.1.fetch_add(1, Ordering::SeqCst) == 2 && !self.2.is_zero() {
+                tokio::time::advance(self.2).await;
+            }
             self.0.fallen(sources).await
         })
     }
@@ -99,7 +102,7 @@ async fn repeated(delayed: bool) {
         during: &|| {},
     };
     let mut driver = s.driver(&script);
-    let slow = Arc::new(Delayed(s.seat(), AtomicUsize::new(0)));
+    let slow = Arc::new(Delayed(s.seat(), AtomicUsize::new(0), Duration::ZERO));
     if delayed {
         driver.seat = slow.clone();
     }
@@ -139,7 +142,7 @@ async fn withdrawal_between_shortened_calls_prevents_another_send() {
         during: &during,
     };
     let mut driver = s.driver(&script);
-    driver.seat = Arc::new(Delayed(s.seat(), AtomicUsize::new(0)));
+    driver.seat = Arc::new(Delayed(s.seat(), AtomicUsize::new(0), Duration::ZERO));
     let work = driver.work(&s, At(0), &s.cancel).await;
     assert_eq!(work.outcome, Outcome::Refused(Refusal::Withdrawn));
     assert_eq!(work.usage.len(), 2);
@@ -150,6 +153,58 @@ async fn withdrawal_between_shortened_calls_prevents_another_send() {
             .unwrap()
             .is_empty()
     );
+}
+
+struct Timed(Mutex<Vec<u64>>);
+
+impl Host for Timed {
+    fn private<'a>(
+        &'a self,
+        run: Private,
+        _: Option<(&'a Step, &'a dyn Looks)>,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Finished> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(run.limits.ms);
+            let end = if run.input.len() > 25 {
+                tokio::time::advance(Duration::from_millis(400)).await;
+                PrivateEnd::TooLong
+            } else {
+                answer()
+            };
+            Finished {
+                end,
+                usage: vec![Usage::default()],
+            }
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn shortened_calls_pay_for_source_checks_and_reserve_the_next_run() {
+    // Two 500 ms runs share 1500 ms. After two 400 ms calls, the
+    // first run has 200 ms left, including its third source lookup.
+    for (micros, expected, kind) in [
+        (50_001, vec![500, 500, 149, 500], "x".repeat(25)),
+        (199_001, vec![500, 500], "gave-up".into()),
+        (700_000, vec![500, 500], "gave-up".into()),
+    ] {
+        let s = long_scene().await;
+        let host = Timed(Mutex::default());
+        let mut driver = s.driver(&host);
+        driver.seat = Arc::new(Delayed(
+            s.seat(),
+            AtomicUsize::new(0),
+            Duration::from_micros(micros),
+        ));
+        let work = driver.work(&s, At(0), &s.cancel).await;
+        assert_eq!(work.outcome, Outcome::Committed(Committed::Written(1)));
+        assert_eq!(*host.0.lock().unwrap(), expected);
+        assert_eq!(work.usage.len(), expected.len());
+        let rows = s.seat().read("worker", &s.owner, 0, 2).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].proposal.kind, kind);
+    }
 }
 
 #[tokio::test]

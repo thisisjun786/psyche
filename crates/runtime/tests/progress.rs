@@ -153,7 +153,7 @@ async fn exercise(failure: Provider, wakes: u64) -> Vec<(String, String)> {
             hold_ms: 20,
             max_tries: 2,
         };
-        driver.work(&queue, At(131 * n), &Cancel::default()).await;
+        driver.work(&queue, At(20 * n), &Cancel::default()).await;
     }
     queue
         .0
@@ -212,7 +212,7 @@ async fn three_distinct_give_ups_stop_across_reopens_and_answer_resets_count() {
                 hold_ms: 1,
                 max_tries: 1,
             };
-            let result = driver.work(&queue, At(n * 131), &Cancel::default()).await;
+            let result = driver.work(&queue, At(n * 20), &Cancel::default()).await;
             if n == third {
                 assert_eq!(
                     result.outcome,

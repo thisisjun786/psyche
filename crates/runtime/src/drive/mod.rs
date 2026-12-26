@@ -9,7 +9,8 @@ use psyche_outlets::{
     model::Usage,
     run::{Asked, Host, PrivateEnd, Runs, Todo, Worker, WorkerError},
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+use tokio::time::Instant;
 
 /// A caller chooses when to wake again. No work is queued here.
 pub struct Driver<'a> {
@@ -63,20 +64,32 @@ fn lease(todo: &Todo, minimum: u64) -> u64 {
         return minimum.max(1);
     };
     // A run's wall limit includes its transport retries, waits and shape repairs.
-    // Any run could spend the entire budget. Each retry inherits its ceiling.
+    // All reductions share one extra run, even if several runs need them.
     let mut total = 0u64;
     let mut longest = 0u64;
     for run in runs.iter() {
         longest = longest.max(run.limits.ms);
         total = total.saturating_add(run.limits.ms);
     }
-    let retries = longest.saturating_mul(MAX_SHORTENINGS);
-    minimum.max(total.saturating_add(retries).saturating_add(1))
+    minimum.max(total.saturating_add(longest)).max(1)
+}
+
+struct Budget {
+    started: Instant,
+    hold: Duration,
+}
+
+impl Budget {
+    fn left(&self, at: Instant, reserved_ms: u128) -> u64 {
+        let left = self.hold.saturating_sub(at.duration_since(self.started));
+        // Round down. A fraction of a millisecond cannot fund a call.
+        left.as_millis().saturating_sub(reserved_ms) as u64
+    }
 }
 
 pub enum Runner<'a> {
     Private(&'a PrivateHost),
-    /// Alternative extraction strategies must check sources on internal retries.
+    /// Alternative hosts must honor limits.ms and check sources on internal retries.
     Other(&'a dyn Host),
 }
 
@@ -121,6 +134,9 @@ impl Driver<'_> {
         cancel: &Cancel,
         usage: &mut Vec<Usage>,
     ) -> Result<Outcome, Unsure> {
+        // The seat's expiry is relative to the caller's wake time, even if
+        // selecting work or persisting the claim takes time.
+        let started = Instant::now();
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
@@ -144,14 +160,14 @@ impl Driver<'_> {
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
+        let hold = lease(&todo, self.hold_ms);
+        let budget = Budget {
+            started,
+            hold: Duration::from_millis(hold.min(u64::MAX - now.0)),
+        };
         let claim = match self
             .seat
-            .claim(
-                step.clone(),
-                now,
-                lease(&todo, self.hold_ms),
-                self.max_tries,
-            )
+            .claim(step.clone(), now, hold, self.max_tries)
             .await?
         {
             Claimed::Already => return Ok(Outcome::Already),
@@ -167,7 +183,7 @@ impl Driver<'_> {
         let proposal = match todo {
             Todo::Ready(_, p) => (p, Disposition::Ready),
             Todo::Ask(_, run) => {
-                match self.draw(worker, &claim, run, cancel, usage).await {
+                match self.draw(worker, &claim, run, cancel, usage, budget).await {
                     Ok(p) => p,
                     // Leave the counted attempt in place until the lease expires.
                     Err(reason @ (Outcome::Unreadable | Outcome::ModelRefused(_)))
@@ -213,19 +229,22 @@ impl Driver<'_> {
         runs: Runs,
         cancel: &Cancel,
         usage: &mut Vec<Usage>,
+        budget: Budget,
     ) -> Result<(Proposal, Disposition), Outcome> {
         let step = claim.step();
         let mut remaining = MAX_SHORTENINGS;
         let mut answers = Vec::new();
         let guarded;
-        let host: &dyn Host = match self.host {
+        let host = match self.host {
             Runner::Private(host) => {
                 guarded = host.guarded(self.seat.clone(), step.basis.clone());
-                &guarded
+                Runner::Private(&guarded)
             }
-            Runner::Other(host) => host,
+            Runner::Other(host) => Runner::Other(host),
         };
+        let mut reserved: u128 = runs.iter().map(|run| u128::from(run.limits.ms)).sum();
         for mut asked in std::iter::once(*runs.first).chain(runs.others) {
+            reserved -= u128::from(asked.limits.ms);
             loop {
                 if asked.owner != *self.owner {
                     return Err(Outcome::Refused(Refusal::NotAllowed));
@@ -248,7 +267,17 @@ impl Driver<'_> {
                 if !asked.looks.is_empty() && looks.is_none() {
                     return Err(Outcome::ModelRefused("missing look handler".into()));
                 }
-                let result = host.private(asked.clone(), looks, cancel).await;
+                let mut request = asked.clone();
+                let at = Instant::now();
+                asked.limits.ms = asked.limits.ms.min(budget.left(at, reserved));
+                if asked.limits.ms == 0 {
+                    return Ok((worker.give_up(step), Disposition::GiveUp));
+                }
+                request.limits.ms = asked.limits.ms;
+                let result = match host {
+                    Runner::Private(host) => host.private_at(request, looks, cancel, at).await,
+                    Runner::Other(host) => host.private(request, looks, cancel).await,
+                };
                 usage.extend(result.usage);
                 if cancel.is_cancelled() {
                     return Err(Outcome::Cancelled);

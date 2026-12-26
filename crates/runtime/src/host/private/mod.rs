@@ -249,6 +249,18 @@ impl Host for PrivateHost {
         looks: Option<(&'a Step, &'a dyn Looks)>,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Finished> {
+        Box::pin(async move { self.private_at(run, looks, cancel, Instant::now()).await })
+    }
+}
+
+impl PrivateHost {
+    pub(crate) fn private_at<'a>(
+        &'a self,
+        run: Private,
+        looks: Option<(&'a Step, &'a dyn Looks)>,
+        cancel: &'a Cancel,
+        started: Instant,
+    ) -> BoxFuture<'a, Finished> {
         Box::pin(async move {
             let mut usage = vec![];
             if cancel.is_cancelled() {
@@ -266,7 +278,7 @@ impl Host for PrivateHost {
             let control = Control {
                 caller: cancel,
                 admission,
-                started: Instant::now(),
+                started,
                 limit: Duration::from_millis(run.limits.ms),
                 received: AtomicBool::new(false),
             };

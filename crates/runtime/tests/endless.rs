@@ -185,7 +185,7 @@ async fn both_get_done(bad: Bad) {
     let mut last = Outcome::Quiet;
     for wake in 0..12u64 {
         last = driver
-            .work(&worker, At(1000 + wake * 780_001), &Cancel::default())
+            .work(&worker, At(1000 + wake * 120_000), &Cancel::default())
             .await
             .outcome;
         if last == Outcome::Quiet {

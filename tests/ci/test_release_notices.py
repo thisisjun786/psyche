@@ -19,6 +19,7 @@ ROW = "| Vendor | `vendor/` | example.org | MIT | `vendor/LICENSE` | None | `lin
 OWN = "| Path | What |\n| --- | --- |\n| `LICENSE` | Own. |\n"
 RELEASE = "LICENSE lina-server lina-agent-runtime\nvendor/LICENSE lina-server\ncore/LICENSE lina-server\n"
 TERMS = (REPO / "core/LICENSE").read_bytes()
+MIT_TEXT = (REPO / "LICENSE").read_bytes()
 MIT = "// SPDX-License-Identifier: MIT\n"
 SUL = f"// SPDX-License-Identifier: {cpn.SUL}\n"
 RETIRED = f"// SPDX-License-Identifier: {cpn.RETIRED}\n"
@@ -26,7 +27,7 @@ RETIRED = f"// SPDX-License-Identifier: {cpn.RETIRED}\n"
 
 def _tree(root: Path, files: dict[str, str | bytes]) -> Path:
     base = {
-        "LICENSE": "own\n",
+        "LICENSE": MIT_TEXT,
         "vendor/LICENSE": "MIT\n",
         "vendor/code.rs": "// Vendored from example.org\n",
         "src/own.rs": MIT,
@@ -170,6 +171,24 @@ def test_renaming_an_exception_requires_review(tmp_path):
     root = _tree(tmp_path, {})
     (root / path).unlink()
     assert any(error.startswith(path + ":") for error in cpn.check(root))
+
+
+@pytest.mark.parametrize("text", [
+    b"Scope note\n\n" + MIT_TEXT,
+    MIT_TEXT.replace(b"2026 LINA", b"2025 LINA"),
+    MIT_TEXT.replace(b"free of charge", b"for a fee"),
+    MIT_TEXT + b"\n",
+])
+def test_root_licence_requires_only_the_plain_mit_text(tmp_path, text):
+    assert text != MIT_TEXT
+    errors = cpn.check(_tree(tmp_path, {"LICENSE": text}))
+    assert len(errors) == 1 and errors[0].startswith("LICENSE: expected plain MIT"), errors
+
+
+def test_missing_root_licence_fails(tmp_path):
+    root = _tree(tmp_path, {})
+    (root / "LICENSE").unlink()
+    assert any(error.startswith("LICENSE is missing") for error in cpn.check(root))
 
 
 def test_a_core_without_its_terms_fails(tmp_path):

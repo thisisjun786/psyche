@@ -7,3 +7,12 @@ pub use live::{
     Decision, Error, Event, EventKind, Events, How, Icarus, Live, Parts, Reason, SessionSeat,
     Status, Stopped,
 };
+
+// Both drivers ask before the reducer counts this failure. Five doublings
+// already exceed the one-minute default ceiling. Provider hints may be zero.
+fn retry_ms(previous_failures: u64, after_ms: Option<u64>) -> u64 {
+    match after_ms {
+        Some(ms) => ms.min(300_000),
+        None => (2_000_u64 << previous_failures.min(5)).min(60_000),
+    }
+}

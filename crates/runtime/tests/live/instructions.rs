@@ -52,7 +52,14 @@ impl Plug<Instructing> for Extra {
     }
 }
 
-async fn requests(format: Format, restart: bool) -> Vec<Wire> {
+#[derive(Clone, Copy, PartialEq)]
+enum Restart {
+    None,
+    Caller,
+    Complete,
+}
+
+async fn requests(format: Format, restart: Restart) -> Vec<Wire> {
     let dir = tempfile::tempdir().unwrap();
     let model = Arc::new(Script {
         format: Some(format),
@@ -72,16 +79,24 @@ async fn requests(format: Format, restart: bool) -> Vec<Wire> {
     let mut settings = opening();
     settings.format = format;
     settings.tail = "Café".into();
+    let mut complete = settings.clone();
+    complete.fixed.push_str(" Frozen.");
+    complete.tail.push_str(" Today.");
     let mut live = app()
         .open(key(), settings.clone(), How::Create, None)
         .await
         .unwrap();
     let mut events = live.events();
     for words in ["start", "continue"] {
-        if restart && words == "continue" {
+        if restart != Restart::None && words == "continue" {
             live.close().await.unwrap();
+            let supplied = match restart {
+                Restart::Caller => settings.clone(),
+                Restart::Complete => complete.clone(),
+                Restart::None => unreachable!(),
+            };
             live = app()
-                .open(key(), settings.clone(), How::Resume, None)
+                .open(key(), supplied, How::Resume, None)
                 .await
                 .unwrap();
             events = live.events();
@@ -92,8 +107,13 @@ async fn requests(format: Format, restart: bool) -> Vec<Wire> {
     live.close().await.unwrap();
     let mut shorter = settings.clone();
     shorter.fixed.pop();
+    let mut caller_tail = complete.clone();
+    caller_tail.tail.clone_from(&settings.tail);
+    let mut caller_fixed = complete.clone();
+    caller_fixed.fixed.clone_from(&settings.fixed);
+    complete.tail.push('!');
     settings.tail.push(' ');
-    for changed in [shorter, settings] {
+    for changed in [shorter, settings, caller_tail, caller_fixed, complete] {
         assert!(matches!(
             app().open(key(), changed, How::Resume, None).await,
             Err(Error::Setting("instructions"))
@@ -109,16 +129,20 @@ async fn requests(format: Format, restart: bool) -> Vec<Wire> {
 
 #[tokio::test]
 async fn frozen_messages() {
+    let original = requests(Format::Messages, Restart::None).await;
+    assert_eq!(original, requests(Format::Messages, Restart::Caller).await);
     assert_eq!(
-        requests(Format::Messages, false).await,
-        requests(Format::Messages, true).await
+        original,
+        requests(Format::Messages, Restart::Complete).await
     );
 }
 
 #[tokio::test]
 async fn frozen_responses() {
+    let original = requests(Format::Responses, Restart::None).await;
+    assert_eq!(original, requests(Format::Responses, Restart::Caller).await);
     assert_eq!(
-        requests(Format::Responses, false).await,
-        requests(Format::Responses, true).await
+        original,
+        requests(Format::Responses, Restart::Complete).await
     );
 }

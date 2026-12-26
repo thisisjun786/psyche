@@ -43,9 +43,14 @@ fn settings(
             .map_err(|_| Error::Invalid("invalid instruction lengths"))?,
         None => [actual.fixed.len(), actual.tail.len()],
     };
-    if actual.fixed.get(..fixed) != Some(supplied.fixed.as_str())
-        || actual.tail.get(..tail) != Some(supplied.tail.as_str())
-    {
+    let (Some(caller_fixed), Some(caller_tail)) =
+        (actual.fixed.get(..fixed), actual.tail.get(..tail))
+    else {
+        return Err(Error::Invalid("invalid instruction lengths"));
+    };
+    let supplied = (supplied.fixed.as_str(), supplied.tail.as_str());
+    let recorded = (actual.fixed.as_str(), actual.tail.as_str());
+    if supplied != (caller_fixed, caller_tail) && supplied != recorded {
         return Err(Error::Setting("instructions"));
     }
     Ok(())

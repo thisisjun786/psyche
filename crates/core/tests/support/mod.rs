@@ -37,6 +37,13 @@ pub struct Gateway {
 
 impl Gateway {
     pub fn new(replies: Vec<String>) -> Self {
+        Self::observed(replies, |_| true)
+    }
+
+    pub fn observed(
+        replies: Vec<String>,
+        mut respond: impl FnMut(&[u8]) -> bool + Send + 'static,
+    ) -> Self {
         let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let url = format!("http://{}/v1", server.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -77,6 +84,9 @@ impl Gateway {
                     continue;
                 }
                 requests.lock().unwrap().push(request);
+                if !respond(&bytes) {
+                    continue;
+                }
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",reply.len()).unwrap();
                 replies.next();
             }

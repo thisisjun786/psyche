@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::life::support::*;
+use contracts::Json;
+use serde_json::{Value, json};
+
+#[path = "privacy.rs"]
+mod privacy;
+
+const AT: Ms = MIDNIGHT + 12 * HOUR;
+
+fn encounter(why: Meaning) -> Encounter {
+    Encounter {
+        place: "pier".into(),
+        agents: ["kite".into(), "reed".into()],
+        why,
+        sought_by: None,
+    }
+}
+
+fn tick(encounters: Vec<Encounter>) -> Body {
+    Body::Tick(Tick {
+        at: AT,
+        verdicts: vec![],
+        sights: vec![],
+        encounters,
+    })
+}
+
+fn start(s: &Setting) -> Life {
+    let mut e = encounter(Meaning::First);
+    e.sought_by = Some("kite".into());
+    let o = open(s, &Life::default(), AT, &e, &[]);
+    fold(
+        s,
+        &[
+            ("tick".into(), AT, tick(vec![e])),
+            ("open".into(), AT, Body::Open(o)),
+        ],
+    )
+}
+
+fn script(s: &Setting, l: &Life, values: &[Value]) -> Result<Body, WorkerError> {
+    let step = due(s, l).unwrap();
+    let runs = ask(s, l, &step, &[])?;
+    let raw: Vec<_> = values
+        .iter()
+        .map(|v| Json(format!("```json\n{v}\n```")))
+        .collect();
+    assert_eq!(runs.iter().count(), raw.len());
+    let asked: Vec<_> = runs
+        .iter()
+        .zip(&raw)
+        .map(|(run, answer)| Asked { run, answer })
+        .collect();
+    read(s, l, &step, &asked)
+}
+
+fn push(s: &Setting, l: &mut Life, b: &Body) {
+    let key = due(s, l).unwrap().key();
+    l.apply(s, &record(l.seq + 1, &key, AT, b)).unwrap();
+}
+
+fn say(line: &str) -> Value {
+    json!({"say":line,"does":null,"offer":null,"answer":null,"mentions":[],"leaves":false})
+}
+
+fn speak(s: &Setting, l: &mut Life, v: Value) -> Words {
+    let b = script(s, l, &[v]).unwrap();
+    push(s, l, &b);
+    let Body::Turn(t) = b else { panic!() };
+    t.words.unwrap()
+}
+
+fn finish(s: &Setting, l: &Life) -> Close {
+    let Body::Close(c) = give_up(s, l, &due(s, l).unwrap()) else {
+        panic!()
+    };
+    c
+}
+
+#[test]
+fn busy_open_consumes_only_its_encounter() {
+    let s = setting();
+    let e = encounter(Meaning::Sought);
+    let mut next = encounter(Meaning::Everyday);
+    next.agents = ["fern".into(), "moss".into()];
+    let mut l = fold(
+        &s,
+        &[("tick".into(), AT, tick(vec![e.clone(), next.clone()]))],
+    );
+    assert!(ask(&s, &l, &due(&s, &l).unwrap(), &[]).is_err());
+    let o = open(&s, &l, AT, &e, &["reed".into()]);
+    assert!(!o.held);
+    push(&s, &mut l, &Body::Open(o));
+    assert_eq!(
+        due(&s, &l),
+        Some(Due::Chat {
+            at: AT,
+            encounter: next
+        })
+    );
+}
+
+#[test]
+fn running_meeting_excludes_another_until_close() {
+    let mut s = setting();
+    s.rules.turns = 1;
+    let mut l = start(&s);
+    let mut next = encounter(Meaning::Unsettled);
+    next.agents = ["fern".into(), "moss".into()];
+    l.waiting.push((AT, next.clone()));
+    let mut second = open(&s, &l, AT, &next, &[]);
+    assert!(!second.held);
+    second.held = true;
+    push(&s, &mut l, &Body::Open(second));
+    assert_eq!(due(&s, &l).unwrap().key(), format!("meet/{AT}/kite+reed/1"));
+    speak(&s, &mut l, say("transient-line"));
+    let c = finish(&s, &l);
+    push(&s, &mut l, &Body::Close(c));
+    assert_eq!(
+        due(&s, &l),
+        Some(Due::Open {
+            at: AT,
+            encounter: next
+        })
+    );
+    assert!(!json!(l).to_string().contains("transient-line"));
+}
+
+#[test]
+fn visitor_then_open_matter_then_first_id() {
+    let s = setting();
+    let mut l = start(&s);
+    l.meeting.as_mut().unwrap().open.encounter.sought_by = None;
+    l.matters.clear();
+    let first = |l: &Life| match due(&s, l).unwrap() {
+        Due::Turn { agent, .. } => agent,
+        _ => panic!(),
+    };
+    assert_eq!(first(&l), "kite");
+    l.matters.insert(
+        "lost".into(),
+        Matter {
+            of: "reed".into(),
+            toward: "kite".into(),
+            text: "lost".into(),
+            opened: 1,
+            settled: None,
+        },
+    );
+    assert_eq!(first(&l), "reed");
+    l.meeting.as_mut().unwrap().open.encounter.sought_by = Some("kite".into());
+    assert_eq!(first(&l), "kite");
+    l.meeting.as_mut().unwrap().open.encounter.sought_by = Some("reed".into());
+    l.matters.get_mut("lost").unwrap().settled = Some(2);
+    assert_eq!(first(&l), "reed");
+}
+
+#[test]
+fn replay_resumes_each_number_and_stops_at_limit() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    let mut e = encounter(Meaning::First);
+    e.sought_by = Some("reed".into());
+    let mut log = vec![("tick".into(), AT, tick(vec![e]))];
+    let mut l = fold(&s, &log);
+    let step = due(&s, &l).unwrap();
+    let o = read(&s, &l, &step, &[]).unwrap();
+    push(&s, &mut l, &o);
+    log.push((step.key(), AT, o));
+    for (n, id) in [(1, "reed"), (2, "kite"), (3, "reed"), (4, "kite")] {
+        let replay = fold(&s, &log);
+        let step = Due::Turn {
+            meeting: format!("meet/{AT}/kite+reed"),
+            n,
+            agent: id.into(),
+        };
+        assert_eq!(due(&s, &replay), Some(step.clone()));
+        let b = script(&s, &replay, &[say("Oh?")]).unwrap();
+        assert_eq!(b, script(&s, &l, &[say("Oh?")]).unwrap());
+        push(&s, &mut l, &b);
+        log.push((step.key(), AT, b));
+    }
+    assert_eq!(fold(&s, &log), l);
+    assert_eq!(finish(&s, &l).ending, Ending::Limit);
+}
+
+fn offer(at: Ms, place: &str) -> Value {
+    let mut v = say("Meet later?");
+    v["offer"] = json!({"aim":"check tide","next":{"what":"read scale","place":place,"at":at}});
+    v
+}
+
+fn answer(n: u32, yes: bool) -> Value {
+    let mut v = say("You already agreed.");
+    v["answer"] = json!({"offer":n,"yes":yes});
+    v
+}
+
+#[test]
+fn claims_wrong_numbers_self_answers_and_refusals_make_no_plan() {
+    let mut s = setting();
+    s.rules.turns = 6;
+    for reply in [say("You agreed."), answer(1, false)] {
+        let mut l = start(&s);
+        speak(&s, &mut l, offer(AT + HOUR, "pier"));
+        assert_eq!(speak(&s, &mut l, answer(9, true)).answer, None);
+        assert_eq!(speak(&s, &mut l, answer(1, true)).answer, None);
+        speak(&s, &mut l, reply.clone());
+        speak(&s, &mut l, say("Fine."));
+        speak(
+            &s,
+            &mut l,
+            if reply["answer"].is_null() {
+                say("Bye.")
+            } else {
+                answer(1, true)
+            },
+        );
+        assert!(finish(&s, &l).agreed.is_empty());
+    }
+}
+
+#[test]
+fn delayed_yes_survives_close_failure_with_same_day_step() {
+    let s = setting();
+    let mut l = start(&s);
+    speak(&s, &mut l, offer(AT + HOUR, "pier"));
+    speak(&s, &mut l, say("When?"));
+    let mut bye = say("In an hour.");
+    bye["leaves"] = json!(true);
+    speak(&s, &mut l, bye);
+    speak(&s, &mut l, answer(1, true));
+    let c = finish(&s, &l);
+    assert_eq!(c.ending, Ending::Left);
+    assert_eq!((l.now, c.at, c.until), (AT, AT, AT + 2 * MINUTE));
+    assert_eq!(c.agreed.len(), 1);
+    assert_eq!(c.agreed[0].next.as_ref().unwrap().at, AT + HOUR);
+}
+
+#[test]
+fn invalid_step_loses_only_the_step_and_bad_lines_retry() {
+    let s = setting();
+    let mut l = start(&s);
+    for bad in [" ", "two\nlines", "a\rb", &"é".repeat(1025)] {
+        assert!(script(&s, &l, &[say(bad)]).is_err());
+    }
+    for (at, place) in [(AT - 1, "pier"), (AT + HOUR, "nowhere")] {
+        let mut v = offer(at, place);
+        v["say"] = json!("\"Later?\"");
+        v["does"] = json!("\n");
+        let w = speak(&s, &mut l, v);
+        assert_eq!(w.say, "\"Later?\"");
+        assert_eq!(w.does, None);
+        assert_eq!(
+            w.offer,
+            Some(Offer {
+                aim: "check tide".into(),
+                next: None
+            })
+        );
+    }
+}
+
+#[test]
+fn consecutive_silences_close_without_inventing_a_scene() {
+    let s = setting();
+    let mut l = start(&s);
+    for _ in 0..2 {
+        let b = give_up(&s, &l, &due(&s, &l).unwrap());
+        push(&s, &mut l, &b);
+    }
+    let step = due(&s, &l).unwrap();
+    assert!(ask(&s, &l, &step, &[]).is_err());
+    let Body::Close(c) = read(&s, &l, &step, &[]).unwrap() else {
+        panic!()
+    };
+    assert_eq!(c.ending, Ending::Silent);
+    assert_eq!(c.until, AT + MINUTE);
+    assert!(c.what.is_none() && c.sides.is_empty() && c.agreed.is_empty());
+}
+
+#[test]
+fn a_spoken_line_resets_silence_and_still_needs_three_accounts() {
+    let s = setting();
+    let mut l = start(&s);
+    for n in 1..=4 {
+        if n == 2 {
+            speak(&s, &mut l, say("Anyone?"));
+        } else {
+            let step = due(&s, &l).unwrap();
+            assert!(matches!(step, Due::Turn { .. }));
+            let silent = give_up(&s, &l, &step);
+            push(&s, &mut l, &silent);
+        }
+    }
+    assert_eq!(finish(&s, &l).ending, Ending::Silent);
+    let step = due(&s, &l).unwrap();
+    assert_eq!(ask(&s, &l, &step, &[]).unwrap().iter().count(), 3);
+    assert!(read(&s, &l, &step, &[]).is_err());
+}

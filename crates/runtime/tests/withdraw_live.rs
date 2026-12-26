@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: MIT
+use psyche_outlets::{
+    BoxFuture,
+    model::{Answering, Model},
+    store::StoreError,
+};
+use psyche_permission::{Gate, Rules};
+use psyche_record::FileStore;
+use psyche_runtime::{EventKind, How, Icarus, Live, Parts, delegate_tool, drive::seat::FileSeat};
+use psyche_types::*;
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use tokio::sync::{mpsc, oneshot};
+
+const WORDS: &str = "blue-orchid-237";
+const FORMATS: [Format; 2] = [Format::Messages, Format::Responses];
+
+struct AllowChild;
+impl Rules for AllowChild {
+    fn may(&self, _: &SessionKey, call: &Call, _: bool) -> Option<bool> {
+        Some(call.act.kind == Kind::Child)
+    }
+}
+
+struct Reply(std::vec::IntoIter<Piece>);
+impl Answering for Reply {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        Box::pin(async { self.0.next().map(Ok) })
+    }
+}
+
+struct SendPoint {
+    body: Value,
+    reply: oneshot::Sender<Vec<Piece>>,
+}
+
+impl SendPoint {
+    fn messages(&self) -> &[Value] {
+        self.body
+            .get("messages")
+            .unwrap_or(&self.body["input"])
+            .as_array()
+            .unwrap()
+    }
+
+    fn answer(self, text: &str) {
+        self.reply
+            .send(vec![Piece::Text(text.into()), Piece::End(Stop::Done)])
+            .unwrap();
+    }
+}
+
+struct Script(Format, mpsc::UnboundedSender<SendPoint>);
+impl Model for Script {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        let account = psyche_model::wire::affinity(request, b"runtime-tests");
+        psyche_model::wire::wire(request, self.0, &account)
+    }
+
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        Box::pin(async move {
+            let body = serde_json::from_slice(&wire.bytes).unwrap();
+            let (reply, wait) = oneshot::channel();
+            self.1.send(SendPoint { body, reply }).unwrap();
+            Ok(Box::new(Reply(wait.await.unwrap().into_iter())) as Box<dyn Answering>)
+        })
+    }
+}
+
+fn key() -> SessionKey {
+    SessionKey {
+        owner: Owner::new("atlas", "reader", "guide").unwrap(),
+        name: "parent".into(),
+    }
+}
+
+// In a new session, say returns the journal sequence of the original Words.
+fn source(id: MessageId) -> SourceRef {
+    let key = key();
+    let identity = json!({
+        "product": key.owner.product(),
+        "person": key.owner.person(),
+        "agent": key.owner.agent(),
+        "name": key.name,
+    });
+    SourceRef {
+        id: format!("line/{identity}/{}/0", id.0),
+        revision: 1,
+    }
+}
+
+async fn open(
+    dir: &tempfile::TempDir,
+    format: Format,
+) -> (Live, mpsc::UnboundedReceiver<SendPoint>) {
+    let root = dir.path().canonicalize().unwrap();
+    let opening = Opening {
+        affinity: key(),
+        format,
+        model: "script".into(),
+        effort: "low".into(),
+        thinking: None,
+        max_output: 128,
+        lane: Lane("survey".into()),
+        fixed: "Survey routes.".into(),
+        tail: String::new(),
+        shape: None,
+        parent: None,
+        tools: vec![delegate_tool()],
+        grant: ChildGrant {
+            folder: root.to_str().unwrap().into(),
+            tools: vec!["delegate".into()],
+            limits: Limits {
+                turns: 6,
+                retries: 1,
+                deaths: 1,
+                all_deaths: 2,
+                ms: 30_000,
+            },
+        },
+    };
+    let (send, sends) = mpsc::unbounded_channel();
+    let mut parts = Parts::new(
+        Arc::new(Script(format, send)),
+        Gate::new(Box::new(AllowChild)),
+        move |key| {
+            FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
+        },
+    );
+    parts.seat = Some(Arc::new(FileSeat::open(dir.path().join("seat")).unwrap()));
+    let live = Icarus::new(parts)
+        .open(key(), opening, How::Create, None)
+        .await
+        .unwrap();
+    (live, sends)
+}
+
+async fn finish(live: Live, last: SendPoint) {
+    let mut events = live.events();
+    let mut resets = Vec::new();
+    last.answer("finished");
+    loop {
+        match events.recv().await.unwrap().kind {
+            EventKind::Used(r) => resets.push(r.reset),
+            EventKind::Failure(e) => panic!("{e}"),
+            EventKind::Unread { id, .. } => panic!("unexpected unread message {id:?}"),
+            EventKind::Ended { answer, .. } => {
+                assert_eq!(answer.as_deref(), Some("finished"));
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(resets[0], None);
+    assert_eq!(resets[1], Some(Reset::Withdrawn));
+    assert!(resets[2..].iter().all(Option::is_none));
+    live.close().await.unwrap();
+}
+
+async fn unread(format: Format) {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, mut sends) = open(&dir, format).await;
+    live.say("begin", Delivery::Immediate).await.unwrap();
+    let first = sends.recv().await.unwrap();
+    assert_eq!(first.messages()[0]["content"][0]["text"], "begin");
+    let queued = live.say(WORDS, Delivery::Boundary).await.unwrap();
+    live.say("continue", Delivery::Boundary).await.unwrap();
+    live.forget(source(queued)).await.unwrap();
+    first.answer("ready");
+
+    let next = sends.recv().await.unwrap();
+    assert!(!next.body.to_string().contains(WORDS));
+    let last = next.messages().last().unwrap();
+    assert_eq!(last["role"], "user");
+    assert_eq!(last["content"][0]["text"], "[withdrawn by the user]");
+    next.answer("acknowledged");
+    let next = sends.recv().await.unwrap();
+    assert!(!next.body.to_string().contains(WORDS));
+    let last = next.messages().last().unwrap();
+    assert_eq!(last["role"], "user");
+    assert_eq!(last["content"][0]["text"], "continue");
+    finish(live, next).await;
+}
+
+#[tokio::test]
+async fn forgetting_unread_words_keeps_the_next_boundary_message() {
+    for format in FORMATS {
+        tokio::time::timeout(Duration::from_secs(10), unread(format))
+            .await
+            .unwrap_or_else(|_| panic!("{format:?} unread withdrawal timed out"));
+    }
+}
+
+async fn in_flight(format: Format, copy: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, mut sends) = open(&dir, format).await;
+    let id = live.say(WORDS, Delivery::Immediate).await.unwrap();
+    let first = sends.recv().await.unwrap();
+    assert_eq!(first.messages()[0]["role"], "user");
+    assert_eq!(first.messages()[0]["content"][0]["text"], WORDS);
+    live.forget(source(id)).await.unwrap();
+
+    // The provider already received the words and can echo them in its reply.
+    first
+        .reply
+        .send(vec![
+            Piece::Block(Block::Text(WORDS.into())),
+            Piece::Block(Block::Call {
+                id: "survey".into(),
+                item_id: None,
+                tool: "delegate".into(),
+                args: Json(
+                    json!({"name":"east","task": if copy { WORDS } else { "inspect" }}).to_string(),
+                ),
+            }),
+            Piece::End(Stop::Calls),
+        ])
+        .unwrap();
+
+    // The child's first arrival has the same sequence in its own session.
+    let child = sends.recv().await.unwrap();
+    assert_eq!(child.messages().len(), 1);
+    assert_eq!(child.messages()[0]["role"], "user");
+    assert_eq!(
+        child.messages()[0]["content"][0]["text"],
+        if copy {
+            "[withdrawn by the user]"
+        } else {
+            "inspect"
+        }
+    );
+    assert!(!child.body.to_string().contains(WORDS));
+    assert_eq!(child.body["tools"], json!([]));
+    match format {
+        Format::Messages => assert_eq!(child.body["system"][0]["text"], "Survey routes."),
+        Format::Responses => assert_eq!(child.body["instructions"], "Survey routes."),
+    }
+    child.answer(WORDS);
+
+    let next = sends.recv().await.unwrap();
+    let messages = next.messages();
+    let assistant = messages.iter().find(|m| m["role"] == "assistant").unwrap();
+    assert_eq!(assistant["content"][0]["text"], WORDS);
+    let result = messages.last().unwrap();
+    match format {
+        Format::Messages => {
+            assert_eq!(result["role"], "user");
+            let block = &result["content"][0];
+            assert_eq!(block["type"], "tool_result");
+            assert_eq!(block["tool_use_id"], "survey");
+            assert_eq!(block["content"], WORDS);
+        }
+        Format::Responses => {
+            assert_eq!(result["type"], "function_call_output");
+            assert_eq!(result["call_id"], "survey");
+            assert_eq!(result["output"], WORDS);
+        }
+    }
+    // The assistant's original call arguments remain part of its answer.
+    assert_eq!(
+        next.body.to_string().matches(WORDS).count(),
+        if copy { 3 } else { 2 }
+    );
+    finish(live, next).await;
+}
+
+#[tokio::test]
+async fn forgetting_in_flight_cleans_the_child_task_and_preserves_independent_echoes() {
+    for format in FORMATS {
+        for copy in [false, true] {
+            tokio::time::timeout(Duration::from_secs(10), in_flight(format, copy))
+                .await
+                .unwrap_or_else(|_| panic!("{format:?} in-flight withdrawal timed out"));
+        }
+    }
+}
+
+async fn ended(events: &mut psyche_runtime::Events) -> Option<Reset> {
+    let mut used = Vec::new();
+    loop {
+        match events.recv().await.unwrap().kind {
+            EventKind::Used(r) => used.push(r.reset),
+            EventKind::Failure(e) => panic!("{e}"),
+            EventKind::Ended { .. } => {
+                assert_eq!(used.len(), 1);
+                return used[0];
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_inflight_reset_only_acknowledges_its_own_withdrawals() {
+    for format in FORMATS {
+        let dir = tempfile::tempdir().unwrap();
+        let (live, mut sends) = open(&dir, format).await;
+        let mut events = live.events();
+        let a = live.say(WORDS, Delivery::Immediate).await.unwrap();
+        sends.recv().await.unwrap().answer("done");
+        assert_eq!(ended(&mut events).await, None);
+        live.forget(source(a)).await.unwrap();
+        let b = live.say("silver lake", Delivery::Immediate).await.unwrap();
+        let second = sends.recv().await.unwrap();
+        assert!(second.body.to_string().contains("silver lake"));
+        live.forget(source(b)).await.unwrap();
+        second.answer("done");
+        assert_eq!(ended(&mut events).await, Some(Reset::Withdrawn));
+        for (prompt, reset) in [("third", Some(Reset::Withdrawn)), ("fourth", None)] {
+            live.say(prompt, Delivery::Immediate).await.unwrap();
+            let send = sends.recv().await.unwrap();
+            assert_eq!(
+                send.body
+                    .to_string()
+                    .matches("[withdrawn by the user]")
+                    .count(),
+                2
+            );
+            send.answer("done");
+            assert_eq!(ended(&mut events).await, reset);
+        }
+        live.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_running_child_rechecks_the_source_of_its_task() {
+    for format in FORMATS {
+        let dir = tempfile::tempdir().unwrap();
+        let (live, mut sends) = open(&dir, format).await;
+        let id = live.say("east", Delivery::Immediate).await.unwrap();
+        let call = |tool: &str, args: Value| {
+            vec![
+                Piece::Block(Block::Call {
+                    id: "inspect".into(),
+                    item_id: None,
+                    tool: tool.into(),
+                    args: Json(args.to_string()),
+                }),
+                Piece::End(Stop::Calls),
+            ]
+        };
+        sends
+            .recv()
+            .await
+            .unwrap()
+            .reply
+            .send(call(
+                "delegate",
+                json!({"name":"scout","task":"inspect east"}),
+            ))
+            .unwrap();
+        let child = sends.recv().await.unwrap();
+        assert!(child.body.to_string().contains("inspect east"));
+        live.forget(source(id)).await.unwrap();
+        child.reply.send(call("unavailable", json!({}))).unwrap();
+        let retry = tokio::time::timeout(Duration::from_secs(5), sends.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.body["tools"], json!([]));
+        assert!(!retry.body.to_string().contains("inspect east"));
+        retry.answer("done");
+        finish(live, sends.recv().await.unwrap()).await;
+    }
+}

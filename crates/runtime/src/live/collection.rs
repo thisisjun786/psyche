@@ -31,6 +31,20 @@ impl Driver {
         }
         let (start, at) = start.ok_or(Error::Invalid("missing child start"))?;
         let task = Task::parse(&call.args).ok_or(Error::Invalid("invalid child arguments"))?;
+        // Recompute on revival as well. A child can outlive withdrawal of
+        // a line copied into its task. Only pass source IDs across sessions.
+        let sources = items
+            .iter()
+            .take_while(|i| i.seq < proposal)
+            .filter_map(|i| {
+                let Entry::Words(m) = &i.event else {
+                    return None;
+                };
+                crate::host::history::copies(&task.task, &m.text)
+                    .next()
+                    .map(|_| self.session.line_source(i, 0))
+            })
+            .collect();
         let mut opening = opening::current(settings(&items)?, &items);
         opening.parent = Some(start.first(self.session.key()));
         opening.affinity = start.child.clone();
@@ -44,6 +58,7 @@ impl Driver {
             start: start.clone(),
             opening,
             task: task.task,
+            sources,
             expires: at.0.saturating_add(start.grant.limits.ms),
             book: self.children_book(&items)?,
         }))

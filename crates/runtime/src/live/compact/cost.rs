@@ -72,23 +72,32 @@ impl<'a> Costs<'a> {
     }
 
     pub(super) fn used(&self, items: &[Item], request: &Request) -> u64 {
+        // Keep an already due cut after withdrawal. The previous metered
+        // input is a conservative budget, never a source for the new prompt.
+        let mut prior = 0;
+        let mut withdrawn = false;
         for (index, i) in items.iter().enumerate().rev() {
             match &i.event {
-                Entry::Shortened(_) | Entry::Withdrawn { .. } | Entry::ModelChanged { .. } => break,
+                Entry::Shortened(_) | Entry::ModelChanged { .. } => break,
+                Entry::Withdrawn { .. } => withdrawn = true,
                 Entry::Used(r)
                     if let Some(input) = psyche_model::usage::total(r)
                         && let Some((answer, tail)) = items[index + 1..].split_first()
                         && matches!(&answer.event, Entry::Answer { answer, .. } if matches!(answer.end, Some(Stop::Done | Stop::Calls))) =>
                 {
                     let output = r.output.unwrap_or_else(|| self.item(answer));
-                    return input
+                    prior = input
                         .saturating_add(output)
                         .saturating_add(tail.iter().map(|i| self.item(i)).sum());
+                    if !withdrawn {
+                        return prior;
+                    }
+                    break;
                 }
                 _ => {}
             }
         }
-        tokens(&request.instructions.fixed)
+        let current = tokens(&request.instructions.fixed)
             + tokens(&request.instructions.session)
             + request
                 .tools
@@ -96,6 +105,7 @@ impl<'a> Costs<'a> {
                 .map(|t| tokens(&t.name) + tokens(&t.about) + tokens(&t.schema.0) + 8)
                 .sum::<u64>()
             + request.messages.iter().map(message).sum::<u64>()
-            + request.shape.as_ref().map_or(0, |s| tokens(&s.schema.0))
+            + request.shape.as_ref().map_or(0, |s| tokens(&s.schema.0));
+        current.max(prior)
     }
 }

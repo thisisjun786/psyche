@@ -28,6 +28,146 @@ impl From<ModelError> for Error {
 
 pub(crate) type Gone = BTreeSet<SourceRef>;
 
+const WITHDRAWN: &str = "[withdrawn by the user]";
+
+pub(crate) fn word_sources<S: Store>(
+    session: &Session<S>,
+    items: &[Item],
+    gone: &Gone,
+) -> Vec<SourceRef> {
+    items
+        .iter()
+        .filter(|i| matches!(i.event, Entry::Words(_)))
+        .map(|i| session.line_source(i, 0))
+        .filter(|s| !gone.contains(s))
+        .collect()
+}
+
+/// Only change the working copy. Placement, provider blocks and tool results
+/// keep their journal identities, even when their text happens to match.
+#[derive(Default)]
+pub(crate) struct Withdrawals {
+    words: Vec<String>,
+    pub(crate) pending: bool,
+    rebuild: bool,
+}
+
+impl Withdrawals {
+    pub(crate) fn project<S: Store>(session: &Session<S>, items: &mut [Item]) -> Self {
+        Self::including(session, items, &Gone::new())
+    }
+
+    fn including<S: Store>(session: &Session<S>, items: &mut [Item], fresh: &Gone) -> Self {
+        let mut result = Self::default();
+        let mut gone = known(items);
+        gone.extend(fresh.iter().cloned());
+        if gone.is_empty() {
+            return result;
+        }
+        let last = items
+            .iter()
+            .rev()
+            .find(|i| matches!(i.event, Entry::Shortened(_)))
+            .map(|i| i.seq);
+        let acknowledged = items
+            .iter()
+            .rev()
+            .find(|item| matches!(&item.event, Entry::Used(r) if r.reset == Some(Reset::Withdrawn)))
+            .map_or(0, |receipt| session.request_through(receipt));
+        let mut arrivals = std::collections::BTreeMap::new();
+        for item in items {
+            if matches!(item.event, Entry::Words(_)) {
+                let source = session.line_source(item, 0);
+                if gone.contains(&source)
+                    && let Entry::Words(m) = &mut item.event
+                {
+                    arrivals.insert(source, item.seq);
+                    result
+                        .words
+                        .push(std::mem::replace(&mut m.text, WITHDRAWN.into()));
+                }
+            }
+            match &item.event {
+                Entry::Withdrawn { source } if let Some(arrival) = arrivals.remove(source) => {
+                    // A summary prompt includes the retained tail too. Older
+                    // journals only recorded dependencies on plug notes.
+                    result.rebuild |= last.is_some_and(|seq| arrival < seq && seq < item.seq);
+                    result.pending |= item.seq > acknowledged;
+                }
+                _ => {}
+            }
+        }
+        for arrival in arrivals.values() {
+            result.pending = true;
+            result.rebuild |= last.is_some_and(|seq| *arrival < seq);
+        }
+        result
+    }
+
+    pub(crate) fn redact(&self, text: &mut String) {
+        if self.words.is_empty() {
+            return;
+        }
+        let mut spans = Vec::new();
+        for original in &self.words {
+            spans.extend(copies(text, original));
+        }
+        // Match only against the input, never against an inserted placeholder.
+        spans.sort_unstable();
+        let mut out = String::new();
+        let mut end = 0;
+        for (start, next) in spans {
+            if start >= end {
+                out.push_str(&text[end..start]);
+                out.push_str(WITHDRAWN);
+            }
+            end = end.max(next);
+        }
+        if end > 0 {
+            out.push_str(&text[end..]);
+            *text = out;
+        }
+    }
+}
+
+/// A short message like "east" is not a copy inside "northeast".
+pub(crate) fn copies<'a>(
+    text: &'a str,
+    original: &'a str,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(original)
+        .filter_map(move |(start, value)| {
+            let end = start + value.len();
+            let before = &text[..start];
+            let after = &text[end..];
+            if value.is_empty()
+                || (before.ends_with(word) && value.starts_with(word))
+                || (after.starts_with(word) && value.ends_with(word))
+                || before.rfind('[').is_some_and(|i| {
+                    start - i < WITHDRAWN.len() && text[i..].starts_with(WITHDRAWN)
+                })
+            {
+                return None;
+            }
+            Some((start, end))
+        })
+}
+
+#[test]
+fn direct_copies_keep_word_boundaries_and_existing_placeholders() {
+    let mut text = "northeast: east, [withdrawn by the user] and a user".to_owned();
+    Withdrawals {
+        words: vec!["east".into(), "user".into(), "a".into()],
+        ..Default::default()
+    }
+    .redact(&mut text);
+    assert_eq!(
+        text,
+        format!("northeast: {WITHDRAWN}, {WITHDRAWN} and {WITHDRAWN} {WITHDRAWN}")
+    );
+}
+
 pub(crate) fn known(items: &[Item]) -> Gone {
     items
         .iter()
@@ -142,22 +282,26 @@ pub async fn prepare<S: Store, F: Future<Output = Result<String, ModelError>>>(
     seat: Option<&dyn Commit>,
     summarize: impl FnOnce(Vec<ConversationItem>) -> F,
 ) -> Result<(Format, Request, Option<Reset>), Error> {
-    let items = session.items()?;
+    let mut items = session.items()?;
     let mut gone = known(&items);
-    let refs = sources(&items, &gone);
+    let mut refs = sources(&items, &gone);
+    if seat.is_some() {
+        refs.extend(word_sources(session, &items, &gone));
+    }
     let fresh = check(seat, &refs).await?;
     gone.extend(fresh.iter().cloned());
-    let last = items.iter().rev().find_map(|i| match &i.event {
-        Entry::Shortened(s) => Some(s),
-        _ => None,
-    });
     let mut batch: Vec<_> = fresh
         .iter()
         .cloned()
         .map(|source| Entry::Withdrawn { source })
         .collect();
+    let withdrawn = Withdrawals::including(session, &mut items, &fresh);
+    let last = items.iter().rev().find_map(|i| match &i.event {
+        Entry::Shortened(s) => Some(s),
+        _ => None,
+    });
     if let Some(old) = last
-        && !survives(&old.from, &gone)
+        && (withdrawn.rebuild || !survives(&old.from, &gone))
     {
         let (messages, from) = originals(session.key(), &items, old.cut, &gone)?;
         let mut replacement = old.clone();
@@ -175,12 +319,20 @@ pub async fn prepare<S: Store, F: Future<Output = Result<String, ModelError>>>(
         }
         replacement.reason = "withdrawal".into();
         replacement.notes.retain(|n| survives(&n.from, &gone));
+        withdrawn.redact(&mut replacement.summary);
         batch.push(Entry::Shortened(replacement));
     }
-    if batch.is_empty() {
-        return Ok(replay(session.key(), &items)?);
+    if !batch.is_empty() {
+        items.extend(session.record_batch(batch).await?);
     }
-    session.record_batch(batch).await?;
-    let items = session.items()?;
-    Ok(replay(session.key(), &items)?)
+    let (format, request, reset) = replay(session.key(), &items)?;
+    Ok((
+        format,
+        request,
+        if withdrawn.pending {
+            Some(Reset::Withdrawn)
+        } else {
+            reset
+        },
+    ))
 }

@@ -220,9 +220,13 @@ moving a guide without changing its contents can go unnoticed.
 Changing a file never edits earlier instructions. Use
 `--instructions` and repeated `--append-instructions` at creation.
 
-History excludes model-only notes and withdrawn notes. Withdrawal cannot
-erase a detail already quoted in a reply or tool result. Start a fresh
-session to leave those messages behind.
+History excludes model-only notes and withdrawn messages and notes.
+After `/forget`, later requests put `[withdrawn by the user]` in the
+message's place. This also applies after resuming or forking a conversation.
+Affected summaries are rebuilt before use. A request already sent cannot
+be recalled. The append-only journal still contains the original text,
+and replies and tool results can still quote it. Start a fresh session
+to leave those messages behind.
 
 ## Library example
 

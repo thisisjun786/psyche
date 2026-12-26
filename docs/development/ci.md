@@ -1,6 +1,6 @@
 # CI
 
-One workflow, `.github/workflows/ci.yml`, on every pull request and every push to `main`. What it leaves out, and why, is in [not-running-yet.md](not-running-yet.md).
+`.github/workflows/ci.yml` runs on every pull request to `main` and every push there. What it leaves out, and why, is in [not-running-yet.md](not-running-yet.md).
 
 | Job | What it does |
 | --- | --- |
@@ -8,7 +8,21 @@ One workflow, `.github/workflows/ci.yml`, on every pull request and every push t
 | **Rust** | Format, Clippy and tests of the crates named in `Cargo.toml` |
 | **Toolbox** | Tests of the skills |
 
-A running push ends, and of the waiting ones only the newest stays.
+Every push has its own run. A newer commit to a pull request replaces its previous run.
+
+## When main fails
+
+Require merge commits, resolved conversations and the three checks above from GitHub Actions, with no bypass. Enable **Require branches to be up to date before merging** so a check on an old base cannot admit a stale PR. Enable **Allow GitHub Actions to create and approve pull requests**. The device creates PRs and never approves them.
+
+`Checks` requires green push CI on the current base. If it was still running, rerun the PR checks after it passes. A token merge may have no push run. In that case the gate accepts only a verified full Actions bot dispatch on the same commit. A missing or cancelled run blocks ordinary changes too.
+
+For a manual repair, a maintainer first reviews a same-repository PR based on the current tip and then applies `main-red-fix`. Create that label before rollout. Only the labeling event by a user with write access or higher authorizes the exception. Reapply after any change. All three jobs still have to pass. Repair a migration with a new migration.
+
+`auto-revert.yml` opens an issue and retries failed jobs once. A successful retry is recorded as likely flaky. After a repeated failure, read-only jobs check the last green commit, every subsequent merge and the suspect change in isolation. The suspect merge must fail again. Unknown diagnostics, joint failures, dependent changes, migrations, workflow edits and conflicts require human intervention.
+
+The device opens a draft that restores only the affected files. It dispatches full CI on the draft head. Only the `mirror` job can post the three commit statuses, after checking the run, job outcomes, repository, PR and both live refs. It marks a green draft ready and requests a normal merge at the verified head. A second full dispatch checks the resulting `main` commit before the issue closes. If any step fails, inspect the issue and run before intervening.
+
+For a future review gate, require the same repository, PR author `github-actions[bot]` (ID `41898282`), head `revert/<culprit SHA>-<base SHA>`, matching parent and the verified device run for that exact head. A branch name or commit author alone is insufficient.
 
 ## The crates
 

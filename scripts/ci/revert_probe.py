@@ -93,7 +93,7 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
             raise Unproved("Incomplete compiler diagnostic.")
         evidence.extend(errors)
         if step.startswith("Run cargo nextest "):
-            results = re.findall(r"(?m)^ *FAIL +\[[ \d.]+s\] +(\S+ +\S+)$", log)
+            results = re.findall(r"(?m)^ *FAIL +\[[ \d.]+s\] +(?:\( *\d+/\d+\) +)?(\S+ +\S+)$", log)
             if len(results) != len(re.findall(r"(?m)^ *FAIL +\[", log)):
                 raise Unproved("Incomplete nextest result.")
             evidence.extend(set(results))

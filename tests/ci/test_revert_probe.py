@@ -67,6 +67,7 @@ RUN = "/actions/runs/17"
     ("rust", RUST, "     Running unittests src/lib.rs (target/debug/deps/app-abc123)\ntest tests::goal ... FAILED"),
     ("checks", "Tests of the scripts", "FAILED tests/ci/test_example.py::test_goal - AssertionError"),
     ("runtime", "Run cargo nextest run --locked", "        FAIL [   0.042s] runtime::unit tests::goal"),
+    ("runtime", "Run cargo nextest run --locked", "        FAIL [   0.042s] ( 21/155) runtime::unit tests::goal"),
     ("toolbox", "Tests of the skills", "not ok 9 - goal\n  ---\n  duration_ms: 42\n  location: 'test.mjs:9:1'"),
     ("toolbox", "Run bun test watch-pr", "(fail) goal [2.00ms]"),
 ])

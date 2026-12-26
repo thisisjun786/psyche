@@ -42,6 +42,7 @@ Each record explains a choice that a future contributor might otherwise reverse 
 | [0034](0034-psyche-proposes-core-commits.md) | Psyche proposes, the core commits, and foundation engines keep what lasts | Accepted, partly built |
 | [0035](0035-lina-is-built-on-psyche.md) | Psyche sets the rules of a core and brings one, and LINA is a product built on them | Accepted, not built |
 | [0036](0036-riya-connects-models.md) | RIYA connects Psyche to models, and the core decides which model and account | Accepted, not built |
+| [0037](0037-release-number-names-the-contract.md) | A release number says which contract it keeps, and counts releases | Accepted, not built |
 
 ## Adding a record
 

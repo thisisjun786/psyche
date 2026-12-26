@@ -16,7 +16,7 @@ A developer builds an agent for a repair shop on Psyche. The shop pays one model
 
 RIYA never picks another model or account by itself. When the chosen one cannot answer, it says so, and the core decides what happens next.
 
-**Until RIYA is built, Psyche connects to Magpie**, a gateway that runs outside it. A person gives its address and a key. That is enough for `0.1.0`.
+**Until RIYA is built, Psyche connects to Magpie**, a gateway that runs outside it. A person gives its address and a key. That is enough for the first release.
 
 ## Alternatives
 

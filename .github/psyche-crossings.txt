@@ -120,11 +120,6 @@ docs/development/modules.md services/telegram
 docs/development/not-running-yet.md apps/client/src/words.ts
 docs/development/not-running-yet.md apps/web/src/markdown.tsx
 docs/development/not-running-yet.md deploy/slot/Dockerfile
-docs/development/versioning.md apps/scripts/version.ts
-docs/development/versioning.md contracts/openapi/platform.yaml
-docs/development/versioning.md docs/releases 3
-docs/development/versioning.md docs/releases/0.1.0-alpha.N.md
-docs/development/versioning.md docs/releases/README.md]
 docs/store.md core/src/data_report.rs
 ruff.toml services/helper/macos/unlock/tools/installer.py
 scripts/ci/check_domain_boundaries.py services/node/src

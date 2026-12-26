@@ -1,5 +1,89 @@
 // SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
 use super::*;
+use serde_json::Value;
+
+#[test]
+fn a_return_meeting_can_retry_even_before_its_first_beat() {
+    let p = start();
+    for t in 0..5 {
+        advance(&p.1, t);
+    }
+    let Activity::Meet(mut meeting) = plan().remove(1) else {
+        panic!()
+    };
+    meeting.at = At(17 * HOUR);
+    let worker = World::new(
+        Schedule::new(owner(), vec![Activity::Meet(meeting)]).unwrap(),
+        Arc::new(p.1.clone()),
+        "script".into(),
+    );
+    let next = || block(worker.next(&owner(), END)).unwrap().unwrap();
+    let opening = next();
+    let c = claim(&p.1, &opening, 5);
+    let Todo::Ready(_, proposal) = opening else {
+        panic!()
+    };
+    assert_eq!(
+        block(p.1.commit(c, proposal)).unwrap(),
+        Committed::Written(6)
+    );
+    for (t, event) in [(6, "A chart unfolded."), (7, "A mark emerged.")] {
+        let todo = next();
+        let c = claim(&p.1, &todo, t);
+        let Todo::Ask(step, runs) = todo else {
+            panic!()
+        };
+        let run = &runs.first;
+        let short = worker.shorter(&step, run).expect("history can be removed");
+        let before: Value = serde_json::from_str(&run.input).unwrap();
+        let after: Value = serde_json::from_str(&short.input).unwrap();
+        assert_eq!(short.instructions, run.instructions);
+        for key in ["place", "topic", "participants", "observations"] {
+            assert_eq!(after[key], before[key]);
+        }
+        assert_eq!(after["history"][0]["events"], serde_json::json!([]));
+        assert_eq!(
+            after["history"][1]["events"],
+            serde_json::json!([before["history"][1]["events"][1]])
+        );
+        for i in 0..2 {
+            assert_eq!(
+                after["history"][i]["peer_update"],
+                before["history"][i]["peer_update"]
+            );
+        }
+        let minimal = worker.shorter(&step, &short).unwrap();
+        assert!(worker.shorter(&step, &minimal).is_none());
+        let answer = Json(serde_json::json!({"event":event,"post":null}).to_string());
+        let proposal = worker
+            .read(
+                &step,
+                &[Asked {
+                    run: &short,
+                    answer: &answer,
+                }],
+            )
+            .unwrap();
+        assert_eq!(
+            block(p.1.commit(c, proposal)).unwrap(),
+            Committed::Written(t + 1)
+        );
+    }
+    let Todo::Ask(step, runs) = next() else {
+        panic!()
+    };
+    let first = worker.shorter(&step, &runs.first).unwrap();
+    let short = worker.shorter(&step, &first).unwrap();
+    let history_removed: Value = serde_json::from_str(&short.input).unwrap();
+    assert_eq!(history_removed["observations"].as_array().unwrap().len(), 2);
+    let minimal = worker.shorter(&step, &short).unwrap();
+    let input: Value = serde_json::from_str(&minimal.input).unwrap();
+    assert_eq!(
+        input["observations"],
+        serde_json::json!([{"event":"A mark emerged."}])
+    );
+    assert!(worker.shorter(&step, &minimal).is_none());
+}
 
 #[test]
 fn exhausted_meeting_stays_closed_after_restart_and_clock_rollback() {

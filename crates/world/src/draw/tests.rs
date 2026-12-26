@@ -292,6 +292,9 @@ fn only_visible_evidence_can_be_cited_even_after_shortening() {
     let q = q.first;
     assert!(!q.input.contains("future") && !q.input.contains("other"));
     let short = w.shorter(&s, &q).unwrap();
+    let bare = w.shorter(&s, &short).unwrap();
+    assert!(!bare.input.contains("recent"));
+    assert!(w.shorter(&s, &bare).is_none());
     let cite = |id: &str| {
         Json(format!(
             r#"{{"cause":"map","summary":"Chart.","detail":"Ink.","made_from":["{id}@1"]}}"#

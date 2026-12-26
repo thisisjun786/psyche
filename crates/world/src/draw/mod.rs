@@ -176,11 +176,26 @@ impl Worker for World {
     }
     fn shorter(&self, _step: &Step, asked: &Private) -> Option<Private> {
         let mut input: Value = serde_json::from_str(&asked.input).ok()?;
-        let observations = input["observations"].as_array_mut()?;
-        if observations.len() < 2 || observations.first()?.get("event_ref").is_none() {
-            return None;
+        let mut reduced = false;
+        if let Some(history) = input.get_mut("history").and_then(Value::as_array_mut) {
+            for participant in history {
+                let events = participant["events"].as_array_mut()?;
+                if !events.is_empty() {
+                    events.drain(..events.len().div_ceil(2));
+                    reduced = true;
+                }
+            }
         }
-        observations.drain(..observations.len() / 2);
+        if !reduced {
+            // The latest beat anchors the next action or close. Day entries
+            // can still be written without any observations.
+            let meeting = input.get("participants").is_some();
+            let observations = input["observations"].as_array_mut()?;
+            if observations.len() <= usize::from(meeting) {
+                return None;
+            }
+            observations.drain(..observations.len().div_ceil(2));
+        }
         Some(Private {
             input: input.to_string(),
             ..asked.clone()

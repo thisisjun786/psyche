@@ -397,6 +397,7 @@ async fn results_prevent_restarting_reads_in_their_run() {
     .await
     .unwrap();
     s.record(Entry::Question {
+        why: psyche_types::QuestionWhy::Unknown,
         id: QuestionId(1),
         call_id: "late".into(),
         call: read(0),
@@ -408,6 +409,16 @@ async fn results_prevent_restarting_reads_in_their_run() {
         .unwrap();
     drop(s);
     let mut s = open(RUN).await.unwrap();
+    assert_eq!(s.proposed(RUN, 0), Some(2));
+    assert_eq!(s.proposed(RUN, 2), Some(2));
+    assert_eq!(s.proposed(NEXT, 0), None);
+    assert!(matches!(
+        s.items().unwrap()[2].event,
+        Entry::Question {
+            why: psyche_types::QuestionWhy::Unknown,
+            ..
+        }
+    ));
     let result = |id: &str| Entry::ToolResult {
         id: id.into(),
         text: String::new(),

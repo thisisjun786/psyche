@@ -64,12 +64,27 @@ pub trait Pending: Send {
     fn release(self: Box<Self>, permit: Release<'_>) -> Option<Box<dyn Running>>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stopped {
+    pub gone: bool,
+    pub text: String,
+}
+
+impl Stopped {
+    pub fn into_result(self) -> ActResult {
+        ActResult::Stopped {
+            gone: self.gone,
+            text: self.text,
+        }
+    }
+}
+
 pub trait Running: Send {
     /// Cancellation must leave the handle usable for stop. Report Unknown
     /// when the result for the model could not be established.
     fn finish(&mut self) -> BoxFuture<'_, ActResult>;
-    /// End the entire tree. True confirms that all of it is gone.
-    fn stop(self: Box<Self>) -> BoxFuture<'static, bool>;
+    /// End the entire tree. Return its output even if a survivor remains.
+    fn stop(self: Box<Self>) -> BoxFuture<'static, Stopped>;
 }
 
 pub enum Reopened {
@@ -321,10 +336,13 @@ mod tests {
             Box::pin(async { ActResult::Unknown })
         }
 
-        fn stop(self: Box<Self>) -> BoxFuture<'static, bool> {
+        fn stop(self: Box<Self>) -> BoxFuture<'static, Stopped> {
             Box::pin(async move {
                 self.event("stop");
-                true
+                Stopped {
+                    gone: true,
+                    text: "partial".into(),
+                }
             })
         }
     }

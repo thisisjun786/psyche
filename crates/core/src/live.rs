@@ -58,7 +58,7 @@ impl Store for Locked {
 }
 
 fn storage(error: StoreError) -> Failure {
-    Failure(
+    Failure::new(
         Exit::Session,
         match error {
             StoreError::Taken => "session is already open",
@@ -69,6 +69,20 @@ fn storage(error: StoreError) -> Failure {
     )
 }
 
+fn runtime_failure(mut error: psyche_runtime::Error, hidden: &[String]) -> Failure {
+    // Display uses Debug, so redact credentials before they are escaped.
+    if let psyche_runtime::Error::Failure(text) = &mut error {
+        for value in hidden {
+            *text = text.replace(value, "[redacted]");
+        }
+    }
+    match error {
+        psyche_runtime::Error::Store(e) => storage(e),
+        psyche_runtime::Error::Setting(field) => Failure::new(Exit::Session, field),
+        cause => Failure(Exit::Session, cause.to_string()),
+    }
+}
+
 fn settings(
     key: &SessionKey,
     options: &Options,
@@ -77,7 +91,7 @@ fn settings(
 ) -> Result<Opening, Failure> {
     if let Some(item) = items.first() {
         let Entry::Opened(saved) = &item.event else {
-            return Err(Failure(Exit::Session, "missing session opening"));
+            return Err(Failure::new(Exit::Session, "missing session opening"));
         };
         let mut saved = (**saved).clone();
         for item in items {
@@ -103,22 +117,29 @@ fn settings(
         });
         let code = if ended { Exit::Session } else { Exit::Usage };
         if options.model.as_ref().is_some_and(|v| v != &saved.model) {
-            return Err(Failure(code, "model differs from the recorded session"));
+            return Err(Failure::new(
+                code,
+                "model differs from the recorded session",
+            ));
         }
         if options.effort.as_ref().is_some_and(|v| v != &saved.effort) {
-            return Err(Failure(code, "effort differs from the recorded session"));
+            return Err(Failure::new(
+                code,
+                "effort differs from the recorded session",
+            ));
         }
         if (options.instructions.is_some() || !options.append_instructions.is_empty())
             && folder.instructions.fixed != saved.fixed
         {
-            return Err(Failure(
+            return Err(Failure::new(
                 Exit::Session,
                 "instructions differ from the recorded session",
             ));
         }
         return Ok(saved);
     }
-    let model = config::model(options.model.as_deref()).map_err(|e| Failure(Exit::Config, e))?;
+    let model =
+        config::model(options.model.as_deref()).map_err(|e| Failure::new(Exit::Config, e))?;
     let tools = hands::tools();
     Ok(Opening {
         affinity: key.clone(),
@@ -166,9 +187,9 @@ impl Backend for App {
         folder: Folder,
         events: SyncSender<session::Input>,
     ) -> Result<Bridge, Failure> {
-        let _engines =
-            config::engines(options.engines.as_deref()).map_err(|e| Failure(Exit::Config, e))?;
-        let credentials = config::gateway().map_err(|e| Failure(Exit::Config, e))?;
+        let _engines = config::engines(options.engines.as_deref())
+            .map_err(|e| Failure::new(Exit::Config, e))?;
+        let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
         let hidden = vec![credentials.api_key, credentials.base_url];
         let db = Sessions::at(dir).with_hidden(hidden.clone());
         let name = options
@@ -181,11 +202,12 @@ impl Backend for App {
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound && !matches!(start, Start::Resume) =>
             {
-                config::model(options.model.as_deref()).map_err(|e| Failure(Exit::Config, e))?;
+                config::model(options.model.as_deref())
+                    .map_err(|e| Failure::new(Exit::Config, e))?;
                 db.create(&key)
-                    .map_err(|_| Failure(Exit::Session, "cannot create session"))?
+                    .map_err(|e| Failure(Exit::Session, e.to_string()))?
             }
-            Err(_) => return Err(Failure(Exit::Session, "cannot open session")),
+            Err(e) => return Err(Failure(Exit::Session, e.to_string())),
         };
         let store = Locked(Arc::new(store));
         let gate = hands::gate();
@@ -211,9 +233,9 @@ impl Backend for App {
             Arc::new(Wall),
             |_| {},
         )
-        .map_err(|_| Failure(Exit::Config, "invalid gateway configuration"))?;
+        .map_err(|_| Failure::new(Exit::Config, "invalid gateway configuration"))?;
         let mut parts = Parts::new(Arc::new(gateway), gate, move |_| Ok(store.clone()));
-        parts.hidden = hidden;
+        parts.hidden = hidden.clone();
         parts.hands = Some(hands::hands(key.clone(), &opening.grant.folder, dir)?);
         parts.classify = hands::classify;
         let plugs = assembly::assemble(
@@ -222,7 +244,7 @@ impl Backend for App {
             input::opening_notes(&folder.guides),
         );
         parts.plugs = Dispatcher::new(plugs)
-            .map_err(|_| Failure(Exit::Config, "invalid plug registration"))?;
+            .map_err(|_| Failure::new(Exit::Config, "invalid plug registration"))?;
         let how = if resumed || matches!(start, Start::Resume) {
             How::Resume
         } else {
@@ -241,11 +263,7 @@ impl Backend for App {
         };
         let live = rt
             .block_on(Icarus::new(parts).open(key.clone(), opening, how, first))
-            .map_err(|e| match e {
-                psyche_runtime::Error::Store(e) => storage(e),
-                psyche_runtime::Error::Setting(field) => Failure(Exit::Session, field),
-                _ => Failure(Exit::Session, "runtime could not open session"),
-            })?;
+            .map_err(|e| runtime_failure(e, &hidden))?;
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;
         }
@@ -259,4 +277,19 @@ impl Backend for App {
             interrupted,
         )
     }
+}
+
+#[test]
+fn runtime_open_reports_the_host_cause_and_redacts_credentials() {
+    let error =
+        psyche_runtime::Error::from(psyche_runtime::host::session::Error::AmbiguousNoteNames);
+    let Failure(code, message) = runtime_failure(error.clone(), &[]);
+    assert_eq!(code, Exit::Session);
+    assert_eq!(message, error.to_string());
+    assert!(message.contains("AmbiguousNoteNames"));
+
+    let error = psyche_runtime::Error::Failure("rejected private-marker".into());
+    let Failure(_, message) = runtime_failure(error, &["private-marker".into()]);
+    assert!(message.contains("rejected"));
+    assert!(!message.contains("private-marker"));
 }

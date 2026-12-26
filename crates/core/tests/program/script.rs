@@ -87,7 +87,7 @@ impl Script {
         let session = runtime
             .block_on(Session::open(key, run, &Gate::new(Box::new(Deny)), store))
             .map_err(|error| match error {
-                StoreError::Taken => Failure(Exit::Session, "busy"),
+                StoreError::Taken => Failure::new(Exit::Session, "busy"),
                 other => panic!("opening {name}: {other:?}"),
             })?;
         Ok(Journal { runtime, session })
@@ -444,7 +444,7 @@ impl Backend for Script {
         let name = options.session.as_deref().unwrap();
         let resume_only = matches!(start, Start::Resume);
         if resume_only && !self.dir.join(name).exists() {
-            return Err(Failure(Exit::Session, "missing session"));
+            return Err(Failure::new(Exit::Session, "missing session"));
         }
         let run = RunId(self.next_run.fetch_add(1, Ordering::Relaxed));
         let mut journal = self.journal(name, run)?;
@@ -465,10 +465,10 @@ impl Backend for Script {
                 Exit::Session
             };
             if options.model.as_ref().is_some_and(|m| m != &open.model) {
-                return Err(Failure(code, "model"));
+                return Err(Failure::new(code, "model"));
             }
             if options.effort.as_ref().is_some_and(|e| e != &open.effort) {
-                return Err(Failure(code, "effort"));
+                return Err(Failure::new(code, "effort"));
             }
             if let Some(proposal) = pending {
                 // Session binds the run at open. Continue with the original ID.

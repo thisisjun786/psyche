@@ -37,6 +37,17 @@ fn local_commands_work_without_a_home_or_gateway() {
 }
 
 #[test]
+fn opening_a_sensitive_session_reports_the_journal_reason_without_the_key() {
+    let output = binary(&["rpc", "--session", "private-marker"])
+        .env("ICARUS_BASE_URL", "https://example.invalid")
+        .env("ICARUS_API_KEY", "private-marker")
+        .env("PSYCHE_HOME", ".")
+        .output()
+        .unwrap();
+    failure(output, 4, "sensitive session key");
+}
+
+#[test]
 fn live_commands_require_both_settings_and_never_echo_values() {
     let endpoint = format!("{}://{}.invalid/v1", "https", "private-marker");
     for args in [

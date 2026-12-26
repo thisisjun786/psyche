@@ -49,17 +49,20 @@ pub fn hands(key: SessionKey, folder: &str, dir: &Path) -> Result<Arc<dyn Tools>
     let root = Path::new(folder).canonicalize()?;
     let sibling = std::env::current_exe()?.with_file_name("psyche-worker");
     let worker = sibling.canonicalize().map_err(|_| {
-        Failure(
+        Failure::new(
             Exit::Config,
             "install psyche-worker beside psyche with cargo install --path crates/tools",
         )
     })?;
     let metadata = worker.metadata()?;
     if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
-        return Err(Failure(Exit::Config, "psyche-worker must be executable"));
+        return Err(Failure::new(
+            Exit::Config,
+            "psyche-worker must be executable",
+        ));
     }
     if worker.starts_with(&root) || dir.canonicalize()?.starts_with(&root) {
-        return Err(Failure(
+        return Err(Failure::new(
             Exit::Config,
             "keep psyche-worker and the sessions directory outside the working folder",
         ));

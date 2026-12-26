@@ -21,11 +21,17 @@ pub trait Connection {
 }
 
 #[derive(Debug)]
-pub struct Failure(pub Exit, pub &'static str);
+pub struct Failure(pub Exit, pub String);
+
+impl Failure {
+    pub fn new(exit: Exit, cause: impl Into<String>) -> Self {
+        Self(exit, cause.into())
+    }
+}
 
 impl From<io::Error> for Failure {
     fn from(_: io::Error) -> Self {
-        Self(Exit::Failed, "I/O failed")
+        Self::new(Exit::Failed, "I/O failed")
     }
 }
 
@@ -51,7 +57,7 @@ impl Folder {
             .canonicalize()?
             .into_os_string()
             .into_string()
-            .map_err(|_| Failure(Exit::Config, "working directory must be UTF-8"))?;
+            .map_err(|_| Failure::new(Exit::Config, "working directory must be UTF-8"))?;
         let instructions = input::instructions(options, "", &path);
         Ok(Self {
             path,
@@ -99,7 +105,7 @@ pub fn execute(
         Some(dir) => Ok(dir),
         None => config::home()
             .map(|dir| dir.join("sessions"))
-            .map_err(|e| Failure(Exit::Config, e)),
+            .map_err(|e| Failure::new(Exit::Config, e)),
     };
     let (mode, mut options, parts, resume_only) = match command {
         Command::Help => {
@@ -152,8 +158,8 @@ pub fn execute(
         } => {
             let dir = folder(sessions)?;
             let rows = backend.list(&dir)?;
-            let from =
-                listing::resolve(&rows, Some(&session)).map_err(|e| Failure(Exit::Session, e))?;
+            let from = listing::resolve(&rows, Some(&session))
+                .map_err(|e| Failure::new(Exit::Session, e))?;
             backend.fork(&dir, from, &new_id)?;
             writeln!(out, "{new_id}")?;
             return Ok(Exit::Success);
@@ -162,7 +168,7 @@ pub fn execute(
             let dir = folder(sessions)?;
             let rows = backend.list(&dir)?;
             let id = listing::resolve(&rows, selector.as_deref())
-                .map_err(|e| Failure(Exit::Session, e))?;
+                .map_err(|e| Failure::new(Exit::Session, e))?;
             let options = Options {
                 session: Some(id.into()),
                 sessions: Some(dir),
@@ -184,14 +190,17 @@ pub fn execute(
         Ok(first) => first,
         Err(error) => {
             writeln!(err, "psyche: {error}")?;
-            return Err(Failure(Exit::Usage, "cannot read first message"));
+            return Err(Failure::new(Exit::Usage, "cannot read first message"));
         }
     };
     let mut guides = match scan_guides(cwd, err) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             writeln!(err, "psyche: {error}")?;
-            return Err(Failure(Exit::Config, "cannot read folder instructions"));
+            return Err(Failure::new(
+                Exit::Config,
+                "cannot read folder instructions",
+            ));
         }
     };
     let (tx, rx) = mpsc::sync_channel(64);
@@ -199,7 +208,7 @@ pub fn execute(
         Start::Run(
             first
                 .take()
-                .ok_or(Failure(Exit::Usage, "missing instruction"))?,
+                .ok_or_else(|| Failure::new(Exit::Usage, "missing instruction"))?,
         )
     } else if resume_only {
         Start::Resume
@@ -211,7 +220,7 @@ pub fn execute(
     let drive = || -> Result<Exit, Failure> {
         if let Some(text) = first {
             tx.send(Input::Command(Request::Prompt { id: 1, text }))
-                .map_err(|_| Failure(Exit::Session, "session disconnected"))?;
+                .map_err(|_| Failure::new(Exit::Session, "session disconnected"))?;
         }
         if !matches!(mode, Mode::Run { .. }) {
             let rpc = mode == Mode::Rpc;

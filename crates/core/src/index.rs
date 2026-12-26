@@ -28,10 +28,10 @@ pub fn key(name: &str) -> SessionKey {
 
 fn failure(error: StoreError) -> Failure {
     match error {
-        StoreError::Taken => Failure(Exit::Session, "session is busy or already exists"),
-        StoreError::Damaged { .. } => Failure(Exit::Session, "damaged or unsettled session"),
-        StoreError::Newer { .. } => Failure(Exit::Session, "session requires a newer version"),
-        StoreError::Unsure(_) => Failure(Exit::Failed, "session storage failed"),
+        StoreError::Taken => Failure::new(Exit::Session, "session is busy or already exists"),
+        StoreError::Damaged { .. } => Failure::new(Exit::Session, "damaged or unsettled session"),
+        StoreError::Newer { .. } => Failure::new(Exit::Session, "session requires a newer version"),
+        StoreError::Unsure(_) => Failure::new(Exit::Failed, "session storage failed"),
     }
 }
 
@@ -62,7 +62,9 @@ pub fn list(dir: &Path) -> Result<Vec<Row>, Failure> {
 pub fn fork(dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
     let sessions = Sessions::at(dir);
     let source = key(from);
-    let store = sessions.resume(&source)?;
+    let store = sessions
+        .resume(&source)
+        .map_err(|e| Failure(Exit::Failed, e.to_string()))?;
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     // Opening requires a run ID. No events are appended to the source.
     let locked = runtime
@@ -72,11 +74,14 @@ pub fn fork(dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
         .items()
         .map_err(failure)?
         .last()
-        .ok_or(Failure(Exit::Session, "empty session"))?
+        .ok_or_else(|| Failure::new(Exit::Session, "empty session"))?
         .seq;
     runtime
         .block_on(sessions.fork(locked.key(), seq, to))
-        .map_err(failure)?;
+        .map_err(|error| match error {
+            StoreError::Unsure(reason) => Failure(Exit::Failed, reason),
+            other => failure(other),
+        })?;
     Ok(())
 }
 

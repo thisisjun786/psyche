@@ -12,15 +12,15 @@ fn start() -> Result<Exit, Failure> {
         .skip(1)
         .map(|arg| {
             arg.into_string()
-                .map_err(|_| Failure(Exit::Usage, "arguments must be UTF-8"))
+                .map_err(|_| Failure::new(Exit::Usage, "arguments must be UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let command = cli::parse(args).map_err(|message| Failure(Exit::Usage, message))?;
+    let command = cli::parse(args).map_err(|message| Failure::new(Exit::Usage, message))?;
     if matches!(
         command,
         Command::Chat { .. } | Command::Run { .. } | Command::Resume { .. } | Command::Rpc { .. }
     ) {
-        config::gateway().map_err(|message| Failure(Exit::Config, message))?;
+        config::gateway().map_err(|message| Failure::new(Exit::Config, message))?;
     }
     program::execute(
         &psyche_core::live::App::command(),

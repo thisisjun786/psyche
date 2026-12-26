@@ -114,7 +114,7 @@ fn unfinished_run_rejects_changed_settings_or_a_busy_session_without_writing() {
             &mut out,
         )
         .unwrap_err();
-        assert_eq!((exit as u8, reason), (code, cause));
+        assert_eq!((exit as u8, reason.as_str()), (code, cause));
         assert!(out.is_empty());
         assert_eq!(fs::read(path).unwrap(), before);
         drop(writer);
@@ -176,7 +176,7 @@ fn measure(format: Format) {
     );
     assert!(matches!(
         dispatch(&script, &run("changed", "Rejected"), &mut Vec::new()),
-        Err(Failure(Exit::Session, "effort"))
+        Err(Failure(Exit::Session, reason)) if reason == "effort"
     ));
 
     let cache = success(

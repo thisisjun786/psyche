@@ -160,8 +160,8 @@ const CRASHES: usize = 6;
 // Each entry replaces exactly one rule in either the loop or its simulated environment.
 const MUTATIONS: [(&str, &str, usize, &str); 18] = [
     (
-        "let mut cut = false;",
-        "let mut cut = false; for (_,m) in &mut self.acts { if *m == Mark::Answered { *m = Mark::Waiting; } }",
+        "for (_, m) in &mut self.acts {\n                    if let Mark::Ready(said) = *m {",
+        "for (_, m) in &mut self.acts { if *m == Mark::Answered { *m = Mark::Waiting; } if let Mark::Ready(said) = *m {",
         OUTWARD,
         "asked twice after approval",
     ),

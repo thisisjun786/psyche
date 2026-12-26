@@ -108,7 +108,9 @@ fn restarted_read_cannot_reuse_a_durable_begin() {
     let mut r = to_judge(vec![Kind::Read]);
     r.on(Event::Allowed { id: 0, rev: 0 });
     assert_eq!(r.acts[0].1, Mark::Started(false));
-    r.on(Event::PowerOn);
+    assert_eq!(r.on(Event::PowerOn), [Do::Write, Do::Cut]);
+    assert_eq!(r.on(Event::PowerOn), [Do::Write, Do::Cut]);
+    r.on(Event::Gone { sure: true });
     assert_eq!(r.acts[0].0.rev, 1);
     assert!(r.on(Event::Allowed { id: 0, rev: 0 }).is_empty());
 }
@@ -214,4 +216,92 @@ fn cancellation_crashes_preserve_progress_and_write_errors_still_cut() {
     }
     assert_eq!(disk.why, Why::StillRunning);
     assert!(disk.on(Event::PowerOn).is_empty());
+}
+
+#[test]
+fn deferred_input_is_read_even_if_the_gate_parks_the_call() {
+    for delivery in [Delivery::Boundary, Delivery::FollowUp] {
+        let mut r = to_judge(vec![Kind::Outward]);
+        r.on(Event::Said {
+            id: MessageId(7),
+            delivery,
+        });
+        let effects = r.on(Event::Ask { id: 0, rev: 0 });
+        assert_eq!(
+            effects,
+            [
+                Do::Write,
+                Do::AskPerson(r.acts[0].0),
+                Do::Prepare { attempt: 2 }
+            ]
+        );
+        assert_eq!(r.reading, Some(MessageId(7)));
+    }
+}
+#[test]
+fn exhaustion_requires_confirmation_or_lists_the_worker() {
+    let mut r = to_judge(vec![Kind::Outward]);
+    r.on(Event::Allowed { id: 0, rev: 0 });
+    r.limits.deaths = 0;
+    assert!(matches!(
+        r.on(Event::PowerOn).as_slice(),
+        [Do::Checkpoint(_)]
+    ));
+    assert_eq!((r.state, r.why), (State::Stopping, Why::KeepsDying));
+    let mut lost = r.clone();
+    lost.on(Event::PowerOn);
+    assert_eq!(lost.why, Why::StillRunning);
+    assert_eq!(lost.survivors, [r.acts[0].0]);
+    assert_eq!(r.on(Event::Gone { sure: true }), [Do::Write]);
+    assert_eq!((r.state, r.why), (State::Ended, Why::KeepsDying));
+}
+
+#[test]
+fn interrupted_recovered_read_was_started_and_then_cut() {
+    let mut r = to_judge(vec![Kind::Read]);
+    for e in [
+        Event::Ask { id: 0, rev: 0 },
+        Event::Said {
+            id: MessageId(0),
+            delivery: Delivery::Immediate,
+        },
+        Event::Ready { attempt: 2 },
+        Event::Failed {
+            attempt: 2,
+            error: ModelError::Later,
+        },
+        Event::Yes { id: 0, rev: 0 },
+        Event::Allowed { id: 0, rev: 0 },
+        Event::Wake { attempt: 2 },
+    ] {
+        r.on(e);
+    }
+    assert_eq!(r.acts[0].1, Mark::Started(true));
+    r.on(Event::PowerOn);
+    r.on(Event::Gone { sure: true });
+    assert_eq!(r.acts[0].1, Mark::Cut);
+}
+#[test]
+fn recovery_rejects_old_worker_replies_and_reconstructs_notifications() {
+    let mut r = to_judge(vec![Kind::Read]);
+    r.on(Event::Allowed { id: 0, rev: 0 });
+    let old = Do::Run(r.acts[0].0);
+    r.on(Event::PowerOn);
+    r.on(Event::Gone { sure: true });
+    r.on(Event::Allowed { id: 0, rev: 1 });
+    assert!(r.worker_reply(1, old, Event::Result { id: 0 }).is_empty());
+    assert_eq!(r.acts[0].1, Mark::Started(false));
+    r.on(Event::Said {
+        id: MessageId(7),
+        delivery: Delivery::Boundary,
+    });
+    r.on(Event::Stop);
+    assert!(
+        r.worker_reply(0, Do::Cut, Event::Gone { sure: true })
+            .is_empty()
+    );
+    assert_eq!(r.state, State::Stopping);
+    let effects = r.worker_reply(1, Do::Cut, Event::Gone { sure: true });
+    assert_eq!(r.terminal_notifications(), effects[2..]);
+    assert_eq!(r.terminal_notifications().len(), 2);
 }

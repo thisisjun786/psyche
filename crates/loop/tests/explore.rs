@@ -184,6 +184,7 @@ impl World {
         let blind = matches!(event, Event::Allowed { id, .. } if self.open.is_some()
             && run.acts[id as usize].0.kind == O && run.acts[id as usize].1 == Mark::Proposed);
         let was_live = run.state != State::Ended;
+        let confirmed = run.state == State::Stopping && event == Event::Gone { sure: true };
         let rejudge = match event {
             Event::Ask { id, rev } | Event::Unsure { id, rev }
                 if run.state == State::Judging
@@ -256,7 +257,11 @@ impl World {
             Some("retried unknown outcome")
         } else if self.halt && !run.stop {
             Some("forgot durable stop")
+        } else if was_live && run.state == State::Ended && run.why == Why::KeepsDying && !confirmed
+        {
+            Some("ended before confirmed shutdown")
         } else if was_live
+            && !confirmed
             && run.state == State::Ended
             && !self
                 .queue
@@ -289,19 +294,12 @@ impl World {
         n.queue.pop_front();
         let mut bad = None;
         match effect {
-            Do::Checkpoint(shutdown) => {
-                shutdown
-                    .execute(
-                        || {
-                            n.disk = run.clone();
-                            Ok::<_, ()>(())
-                        },
-                        || n.queue.push_front(Do::Cut),
-                    )
-                    .unwrap();
-                n.halt = true;
-            }
-            Do::Write => {
+            Do::Checkpoint(_) | Do::Write => {
+                if let Do::Checkpoint(shutdown) = effect {
+                    shutdown
+                        .execute(|| Ok::<_, ()>(()), || n.queue.push_front(Do::Cut))
+                        .unwrap();
+                }
                 for (i, (a, m)) in run.acts.iter().enumerate() {
                     let was = self.disk.acts.get(i).map(|x| x.1);
                     if *m == Mark::Unknown && was != Some(Mark::Unknown) {
@@ -550,6 +548,23 @@ impl World {
         }
         let Some(run) = &self.memory else {
             let mut n = self.clone();
+            // A final checkpoint can survive a crash inside cancellation. Every
+            // remaining handle must be reported, including unfinished children.
+            if self.disk.why == Why::StillRunning {
+                if n.tools
+                    .iter()
+                    .any(|(a, _)| !self.disk.survivors.contains(a))
+                    || n.children
+                        .iter()
+                        .any(|id| !self.disk.survivors.iter().any(|a| a.id == *id))
+                {
+                    edges.push(("restart".into(), n, Some("lost survivor identity")));
+                    return edges;
+                }
+                n.adrift();
+                n.children.clear();
+                n.unconfirmed = true;
+            }
             n.memory = Some(self.disk.clone());
             edges.push(n.give(Event::PowerOn, None));
             return edges;
@@ -850,7 +865,13 @@ fn words_survive_each_write_and_are_acknowledged_once() {
                         }
                         replies
                     }
-                    State::Judging => vec![Event::Allowed { id: 0, rev: 0 }],
+                    State::Judging => vec![Event::Allowed {
+                        id: 0,
+                        rev: run.acts[0].0.rev,
+                    }],
+                    State::Reviving => {
+                        vec![Event::Gone { sure: true }, Event::Gone { sure: false }]
+                    }
                     State::Acting => vec![Event::Result { id: 0 }],
                     State::Parked => vec![Event::Wake { attempt }],
                     State::Stopping => vec![Event::Gone { sure: true }],
@@ -982,6 +1003,18 @@ fn repeated_crashes() {
                         },
                     ),
                     Do::Run(a) => (at == "read" || a.kind == O, Event::Result { id: a.id }),
+                    Do::Checkpoint(shutdown) => {
+                        shutdown
+                            .execute(
+                                || {
+                                    disk = run.clone();
+                                    Ok::<_, ()>(())
+                                },
+                                || {},
+                            )
+                            .unwrap();
+                        (false, Event::Gone { sure: true })
+                    }
                     Do::Cut => (false, Event::Gone { sure: true }),
                     Do::Check(a) => (
                         false,

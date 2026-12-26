@@ -119,6 +119,8 @@ pub struct Run {
     /// A successful model response acknowledges its reserved message exactly once.
     pub consumed: Vec<MessageId>,
     pub why: Why,
+    /// Unconfirmed workers to report to the host on StillRunning.
+    pub survivors: Vec<Act>,
     pub cleared: u64,
     confirmed_gone: bool,
     risk_questions: Vec<Act>,
@@ -155,6 +157,7 @@ impl Run {
             reading: None,
             consumed: vec![],
             why: Why::Open,
+            survivors: vec![],
             cleared: 0,
             confirmed_gone: false,
             risk_questions: vec![],
@@ -202,6 +205,13 @@ impl Run {
     }
 
     fn end(&mut self, why: Why) -> Vec<Do> {
+        if why == Why::StillRunning {
+            self.survivors.extend(
+                self.acts.iter().filter_map(|(a, m)| {
+                    matches!(m, Mark::Started(_) | Mark::Handed).then_some(*a)
+                }),
+            );
+        }
         for (a, m) in &mut self.acts {
             *m = match (*m, a.kind) {
                 (Mark::Started(_), Kind::Outward) => Mark::Unknown,
@@ -311,6 +321,13 @@ impl Run {
             return self.prepare();
         }
         if self.retry || self.outstanding() {
+            // A question may stay open for days. Nothing that was already said waits for its answer.
+            if !self.retry && !self.failure_reported && !self.unread.is_empty() {
+                self.reading = self
+                    .pending(Delivery::Boundary)
+                    .or_else(|| self.pending(Delivery::FollowUp));
+                return self.prepare();
+            }
             self.state = State::Parked;
             return vec![Do::Write];
         }
@@ -354,7 +371,11 @@ impl Run {
                     || self.all_deaths > self.limits.all_deaths
                 {
                     if self.state != State::Stopping {
-                        return self.end(Why::KeepsDying);
+                        self.state = State::Stopping;
+                        self.stop = true;
+                        self.retry = false;
+                        self.why = Why::KeepsDying;
+                        return vec![Do::Checkpoint(Shutdown(()))];
                     }
                     let mut final_effects = self.end(Why::StillRunning);
                     final_effects.splice(..2, [Do::Checkpoint(Shutdown(()))]);
@@ -363,21 +384,9 @@ impl Run {
                 if self.state == State::Stopping {
                     return vec![Do::Checkpoint(Shutdown(()))];
                 }
-                let mut cut = false;
-                for (a, m) in &mut self.acts {
-                    if let Mark::Ready(said) | Mark::Started(said) = *m
-                        && (a.kind == Kind::Read || matches!(m, Mark::Ready(_)))
-                    {
-                        if matches!(m, Mark::Started(_)) {
-                            cut = true;
-                            let Some(next) = a.rev.checked_add(1) else {
-                                return self.end(Why::Limit);
-                            };
-                            a.rev = next;
-                            *m = Mark::Proposed;
-                        } else {
-                            *m = if said { Mark::Answered } else { Mark::Proposed };
-                        }
+                for (_, m) in &mut self.acts {
+                    if let Mark::Ready(said) = *m {
+                        *m = if said { Mark::Answered } else { Mark::Proposed };
                     }
                 }
                 if self.state == State::Compacting {
@@ -391,11 +400,7 @@ impl Run {
                     self.state = State::Reviving;
                     vec![Do::Write, Do::Cut]
                 } else {
-                    let mut effects = self.settle();
-                    if cut {
-                        effects.insert(0, Do::Cut);
-                    }
-                    effects
+                    self.settle()
                 }
             }
         };
@@ -452,6 +457,41 @@ impl Run {
             }
             _ => vec![Do::Write],
         }
+    }
+
+    /// Recover terminal notifications by stable message id without issuing a new cut.
+    pub fn terminal_notifications(&self) -> Vec<Do> {
+        if self.state != State::Ended {
+            return vec![];
+        }
+        let mut effects: Vec<_> = self
+            .unread
+            .iter()
+            .map(|&(id, delivery)| Do::ReturnUnread { id, delivery })
+            .collect();
+        if self.why == Why::Stopped {
+            effects.push(Do::TellStopped);
+        }
+        effects
+    }
+
+    /// Validate a worker callback against the effect and recovery generation
+    /// captured at dispatch. Journal only accepted events. Replaying a journal
+    /// uses `on` directly because the original handles no longer exist.
+    pub fn worker_reply(&mut self, generation: u64, effect: Do, event: Event) -> Vec<Do> {
+        if self.all_deaths != generation {
+            return vec![];
+        }
+        let valid = match (effect, &event) {
+            (Do::Run(a), Event::Result { id })
+            | (Do::Spawn(a), Event::ChildDone { id })
+            | (Do::Check(a) | Do::CheckEarlier(a), Event::Checked { id, .. }) => {
+                a.id == *id && self.get(*id).is_some_and(|(current, _)| current == a)
+            }
+            (Do::Cut | Do::Checkpoint(_), Event::Gone { .. }) => true,
+            _ => false,
+        };
+        if valid { self.on(event) } else { vec![] }
     }
 
     /// Apply one event. Stale replies and events after termination have no effects.
@@ -633,6 +673,28 @@ impl Run {
                 vec![Do::Write]
             }
             (State::Reviving, Event::Gone { sure }) => match self.started() {
+                Some(a) if a.kind == Kind::Read => {
+                    if !sure {
+                        return self.end(Why::StillRunning);
+                    }
+                    let interrupted = self.pending(Delivery::Immediate).is_some()
+                        && !self.retry
+                        && !self.failure_reported;
+                    for (act, mark) in &mut self.acts {
+                        if matches!(mark, Mark::Started(_)) {
+                            if interrupted {
+                                *mark = Mark::Cut;
+                                continue;
+                            }
+                            let Some(next) = act.rev.checked_add(1) else {
+                                return self.end(Why::Limit);
+                            };
+                            act.rev = next;
+                            *mark = Mark::Proposed;
+                        }
+                    }
+                    self.settle()
+                }
                 Some(a) if sure => {
                     self.confirmed_gone = true;
                     vec![Do::Write, Do::Check(a)]
@@ -683,6 +745,12 @@ impl Run {
                 }
             }
             (State::Stopping, Event::Gone { sure: true }) => {
+                if self.why == Why::KeepsDying {
+                    let mut effects = self.end(Why::KeepsDying);
+                    // The worker tree is already gone. Never issue a second fatal cut.
+                    effects.remove(0);
+                    return effects;
+                }
                 let mut effects = self.end(Why::Stopped);
                 effects.push(Do::TellStopped);
                 effects

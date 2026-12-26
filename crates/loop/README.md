@@ -38,7 +38,15 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
   the crash budget during cancellation ends with `StillRunning`.
   On a stopping restart dispatch `Checkpoint` using `Shutdown::execute`.
   It saves the death count or terminal state before cutting and still cuts
-  if saving fails. A restarted read needs a new revision and permission.
+  if saving fails. Exceeding the ordinary crash budget enters `Stopping`.
+  Only a confirmed exit ends that path with `KeepsDying`. Otherwise report
+  `StillRunning` and list `Run::survivors`. A restarted read needs a new
+  revision and permission after the previous worker is confirmed gone.
+* For worker callbacks capture `all_deaths` and the issued effect at
+  dispatch. Use `worker_reply` to reject stale generations and revisions.
+  For a run already ended, use `terminal_notifications` to recover unread
+  message IDs and a confirmed stop without cutting again. Deduplicate
+  notifications by run and message ID.
 
 ## Checks
 

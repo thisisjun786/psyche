@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::life::support::*;
+use contracts::{Json, run::Private};
+
+#[test]
+fn wake_shows_local_context_and_held_plans() {
+    let s = promise();
+    let mut life = Life::start(&s);
+    life.plans.get_mut("promise#0").unwrap().state = PlanState::Held;
+    life.stays.insert(
+        "reed".into(),
+        Stay {
+            place: "pier".into(),
+            what: None,
+            from: MIDNIGHT,
+            busy_until: MIDNIGHT,
+        },
+    );
+    let input: Value = parse(&request(&s, &life, &wake()).input).unwrap();
+    assert_eq!(
+        input["now"],
+        json!({"at":at(0,7,30),"date":"2026-03-02","weekday":"Monday","time":"07:30"})
+    );
+    assert_eq!(input["bedtime"]["time"], "23:30");
+    assert_eq!(input["aim"], s.seeds[0].aim);
+    assert_eq!(input["places"][0]["open"], json!([["09:00", "22:00"]]));
+    assert_eq!(input["places"][0]["travel_minutes"], 20);
+    assert_eq!(input["people"][0]["id"], "kite");
+    assert_eq!(input["people"][0]["toward"]["stance"], s.ties[0].stance);
+    assert_eq!(input["unanswered"], json!(["promise#0"]));
+    assert_eq!(input["plans"]["promise#0"]["state"], "held");
+    assert_eq!(input["today"], json!([]));
+}
+
+#[test]
+fn each_run_sees_only_its_own_private_material() {
+    let (s, mut life) = changed_day();
+    life.apply(
+        &s,
+        &record(
+            3,
+            "in/note@1",
+            at(0, 11, 0),
+            &Body::In(In {
+                source: "note".into(),
+                revision: 1,
+                author: "visitor".into(),
+                to: vec!["kite".into()],
+                text: "Other letter.".into(),
+                at: at(0, 11, 0),
+            }),
+        ),
+    )
+    .unwrap();
+    for due in [wake(), rethink(), night()] {
+        let run = request(&s, &life, &due);
+        let input: Value = parse(&run.input).unwrap();
+        assert_eq!(run.lane.0, "life_day/reed");
+        assert_eq!(input["remembered"], json!(["Mine."]));
+        assert_eq!(input["known"]["always"], json!(s.cast[3].knows));
+        for secret in [
+            &s.cast[1].character,
+            &s.cast[1].knows[0],
+            "Other letter.",
+            "Hidden.",
+        ] {
+            assert!(!run.input.contains(secret) && !run.instructions.contains(secret));
+        }
+    }
+}
+
+#[test]
+fn only_shown_posts_are_read_and_commentable() {
+    let s = setting();
+    let mut life = Life::start(&s);
+    for seq in [1, 2, 3] {
+        life.posts.insert(
+            seq,
+            Post {
+                author: "kite".into(),
+                text: format!("Post {seq}"),
+                at: MIDNIGHT,
+                source: None,
+                comments: vec![],
+                read_by: BTreeSet::new(),
+            },
+        );
+    }
+    let due = wake();
+    let d = Day::new(&s, &life, &due).unwrap();
+    let mut agenda = d.agenda();
+    agenda.unread = vec![1, 3];
+    let mut input = d.morning(agenda);
+    assert_eq!(
+        input["posts"][0],
+        json!({"seq":1,"author":"kite","text":"Post 1"})
+    );
+    input["step"] = json!(due.key());
+    input["agent"] = json!("reed");
+    let mut run = request(&s, &life, &due);
+    run.input = input.to_string();
+    let reply = Json(
+        json!({"tries":[],"plans":[],"comments":[{"post":2,"text":"No."},
+        {"post":3,"text":"\"Hello\""},{"post":1,"text":"\n"}]})
+        .to_string(),
+    );
+    let Body::Wake(w) = read(
+        &s,
+        &life,
+        &due,
+        &[Asked {
+            run: &run,
+            answer: &reply,
+        }],
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(w.read, [1, 3]);
+    assert_eq!(
+        w.comments,
+        [Comment {
+            post: 3,
+            text: "\"Hello\"".into()
+        }]
+    );
+}
+
+#[test]
+fn schemas_close_and_require_every_object_field() {
+    fn check(v: &Value) {
+        if let Some(fields) = v.as_object() {
+            if v["type"] == "object" || fields.contains_key("properties") {
+                assert_eq!(v["additionalProperties"], false);
+                let keys: BTreeSet<_> = v["properties"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                let required: BTreeSet<_> = v["required"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|s| s.as_str().unwrap())
+                    .collect();
+                assert_eq!(keys, required);
+            }
+            fields.values().for_each(check);
+        } else if let Some(array) = v.as_array() {
+            array.iter().for_each(check);
+        }
+    }
+    let s = setting();
+    for due in [wake(), rethink(), night()] {
+        let schema: Value = parse(&request(&s, &Life::start(&s), &due).shape.schema.0).unwrap();
+        assert_eq!(schema["type"], "object");
+        check(&schema);
+    }
+}
+
+fn wake() -> Due {
+    Due::Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+    }
+}
+
+fn rethink() -> Due {
+    Due::Rethink {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 10, 0),
+        about: vec![2],
+    }
+}
+
+fn night() -> Due {
+    Due::Sleep {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 23, 30),
+    }
+}
+
+fn promise() -> Setting {
+    let mut s = setting();
+    s.promises.push(Promise {
+        agents: vec!["reed".into(), "kite".into()],
+        aim: "Find out whether I can trust Kite.".into(),
+        next: Next {
+            at: at(0, 12, 0),
+            place: "pier".into(),
+            what: "Unroll the chart.".into(),
+        },
+        since: MIDNIGHT,
+    });
+    s
+}
+
+fn answer(s: &Setting, l: &Life, d: &Due, v: Value) -> Result<Body, WorkerError> {
+    let runs = ask(s, l, d, &[])?;
+    read(
+        s,
+        l,
+        d,
+        &[Asked {
+            run: &runs.first,
+            answer: &Json(v.to_string()),
+        }],
+    )
+}
+
+fn request(s: &Setting, l: &Life, d: &Due) -> Box<Private> {
+    let runs = ask(
+        s,
+        l,
+        d,
+        &[
+            ("reed".into(), "Mine.".into()),
+            ("kite".into(), "Hidden.".into()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(runs.iter().count(), 1);
+    runs.first
+}
+
+fn attempt(start: &str, end: &str) -> Value {
+    json!({"at":start,"until":end,"place":"cafe","what":"Turn the page.","with":[]})
+}
+
+#[test]
+fn forgotten_promise_displaces_overlap_without_exposing_aim() {
+    let s = promise();
+    let Body::Wake(w) = answer(
+        &s,
+        &Life::start(&s),
+        &wake(),
+        json!({
+            "tries":[attempt("11:30","12:30")],"plans":[],"comments":[]
+        }),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        w.tries,
+        vec![Attempt {
+            at: at(0, 12, 0),
+            until: at(0, 13, 0),
+            place: "pier".into(),
+            what: "Unroll the chart.".into(),
+            with: vec!["kite".into()],
+            plan: Some("promise#0".into())
+        }]
+    );
+}
+
+#[test]
+fn moving_a_promise_frees_its_old_hour() {
+    let s = promise();
+    let Body::Wake(w) = answer(&s,&Life::start(&s),&wake(),json!({
+        "tries":[attempt("12:00","13:00")],"plans":[
+            {"move":"done","plan":"promise#0"},
+            {"move":"next","plan":"promise#0","next":{"days":1,"at":"10:30","what":"Walk.","place":"pier"}}
+        ],"comments":[]
+    })).unwrap() else {panic!()};
+    assert!(matches!(&w.plans[..],[PlanMove::Next {next,..}] if next.at == at(1,10,30)));
+    assert!(matches!(&w.tries[..],[a] if a.plan.is_none() && a.place=="cafe"));
+}
+
+#[test]
+fn new_steps_use_visible_actions_and_count_only_new_plans() {
+    let s = setting();
+    let Body::Wake(w) = answer(&s,&Life::start(&s),&wake(),json!({"tries":[],"comments":[],"plans":[
+        {"move":"new","aim":"Later.","next":null},
+        {"move":"new","aim":"Private motive.","next":{"days":0,"at":"23:00","what":"Fold paper.","place":"pier"}}
+    ]})).unwrap() else {panic!()};
+    assert!(
+        matches!(&w.tries[..],[a] if a.plan.as_deref()==Some("life/reed/0/wake#1") && a.what=="Fold paper." && a.until==at(0,23,30))
+    );
+}
+
+#[test]
+fn midnight_is_inside_the_waking_day() {
+    let mut s = setting();
+    s.cast[3].sleeps = 90;
+    let Body::Wake(w) = answer(
+        &s,
+        &Life::start(&s),
+        &wake(),
+        json!({
+            "tries":[attempt("00:30","01:30"),attempt("23:30","00:30")],"plans":[],"comments":[]
+        }),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        w.tries.iter().map(|a| (a.at, a.until)).collect::<Vec<_>>(),
+        [(at(0, 23, 30), at(1, 0, 30)), (at(1, 0, 30), at(1, 1, 30))]
+    );
+}
+
+#[test]
+fn bad_items_and_overlaps_leave_sorted_future_attempts() {
+    let s = setting();
+    let mut tries = vec![
+        attempt("14:00", "15:00"),
+        attempt("13:00", "14:30"),
+        attempt("07:30", "08:00"),
+        attempt("06:30", "07:00"),
+        attempt("22:00", "23:31"),
+        attempt("9:00", "10:00"),
+        attempt("12:00", "13:00"),
+        Value::Null,
+    ];
+    for (key, v) in [
+        ("place", json!("nowhere")),
+        ("with", json!(["ghost"])),
+        ("with", json!(["moss"])),
+        ("what", json!(" ")),
+        ("what", json!("a\nb")),
+        ("what", json!("é".repeat(1025))),
+    ] {
+        let mut bad = attempt("09:00", "10:00");
+        bad[key] = v;
+        tries.push(bad);
+    }
+    let Body::Wake(w) = answer(
+        &s,
+        &Life::start(&s),
+        &wake(),
+        json!({"tries":tries,"plans":[],"comments":[]}),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        w.tries.iter().map(|a| a.at).collect::<Vec<_>>(),
+        [at(0, 12, 0), at(0, 13, 0)]
+    );
+}
+
+#[test]
+fn no_usable_answer_retries() {
+    let s = setting();
+    for (due, v) in [
+        (wake(), json!({"tries":[attempt("09:60","10:00")]})),
+        (night(), json!({"summary":"\r"})),
+    ] {
+        assert_eq!(
+            answer(&s, &Life::start(&s), &due, v),
+            Err(WorkerError("no usable day answer".into()))
+        );
+    }
+}
+
+fn changed_day() -> (Setting, Life) {
+    let s = promise();
+    let w = answer(
+        &s,
+        &Life::start(&s),
+        &wake(),
+        json!({"tries":[attempt("16:00","17:00")],"plans":[],"comments":[]}),
+    )
+    .unwrap();
+    let words = Body::In(In {
+        source: "letter".into(),
+        revision: 1,
+        author: "visitor".into(),
+        to: vec!["reed".into()],
+        text: "Cancel today.".into(),
+        at: at(0, 10, 0),
+    });
+    let life = fold(
+        &s,
+        &[
+            (wake().key(), at(0, 7, 30), w),
+            ("in/letter@1".into(), at(0, 10, 0), words),
+        ],
+    );
+    (s, life)
+}
+
+#[test]
+fn cancellation_drops_plan_and_its_attempt() {
+    let (s, mut life) = changed_day();
+    let input: Value = parse(&request(&s, &life, &rethink()).input).unwrap();
+    assert_eq!(input["words"][0]["what"], "Cancel today.");
+    assert_eq!(input["today"].as_array().unwrap().len(), 2);
+    let body = answer(
+        &s,
+        &life,
+        &rethink(),
+        json!({"tries":[],"plans":[{"move":"drop","plan":"promise#0","why":"Cancelled."}]}),
+    )
+    .unwrap();
+    life.apply(&s, &record(3, &rethink().key(), at(0, 10, 0), &body))
+        .unwrap();
+    assert_eq!(life.plans["promise#0"].state, PlanState::Dropped);
+    assert!(life.days["reed"].tries.is_empty());
+    assert!(!life.unweighed.contains_key("reed"));
+}
+
+#[test]
+fn rethink_keeps_unmentioned_promise() {
+    let (s, life) = changed_day();
+    let Body::Rethink(r) = answer(&s, &life, &rethink(), json!({"tries":[],"plans":[]})).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(r.about, [2]);
+    assert_eq!(r.tries, life.days["reed"].tries[..1]);
+    assert!(!r.gave_up);
+}
+
+#[test]
+fn giving_up_rethink_preserves_all_pending_attempts() {
+    let (s, life) = changed_day();
+    let Body::Rethink(r) = give_up(&s, &life, &rethink()) else {
+        panic!()
+    };
+    assert!(r.gave_up);
+    assert_eq!(r.tries, life.days["reed"].tries);
+    assert_eq!(r.about, [2]);
+}
+
+#[test]
+fn fallback_day_is_empty_and_sleep_respects_minimum() {
+    let s = promise();
+    let life = Life::start(&s);
+    let Body::Wake(w) = give_up(&s, &life, &wake()) else {
+        panic!()
+    };
+    assert!(w.gave_up && w.tries.is_empty() && w.plans.is_empty());
+    assert_eq!(w.until, at(0, 23, 30));
+    for (late, expected) in [
+        (at(1, 2, 30), at(1, 7, 30)),
+        (at(1, 2, 30) + 1, at(2, 7, 30)),
+    ] {
+        let Body::Sleep(b) = give_up(
+            &s,
+            &life,
+            &Due::Sleep {
+                agent: "reed".into(),
+                day: 0,
+                at: late,
+            },
+        ) else {
+            panic!()
+        };
+        assert_eq!(b.next_wake, expected);
+        assert!(b.summary.is_none() && b.post.is_none() && b.went.is_empty());
+    }
+}

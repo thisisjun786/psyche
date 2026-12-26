@@ -1,2 +1,198 @@
 // SPDX-License-Identifier: MIT
-//! What a character is asked on waking and at bedtime.
+//! One private decision at waking, on new information, or at bedtime.
+mod bedtime;
+#[cfg(test)]
+mod bedtime_tests;
+mod input;
+mod schedule;
+mod schema;
+#[cfg(test)]
+mod tests;
+
+use super::{ask, bond, known, ledger::*, plan, post};
+use crate::draw::draft::parse;
+use contracts::run::{Asked, Runs, WorkerError};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+const MORNING: &str = "Choose a handful of things you actually want to try before bed. If new words arrived, reconsider only the remaining day. Return the full remaining list of ordinary tries, including any you still want. Look at recent days. Let one small, concrete, unfinished detail pull you somewhere different today. Leave room for habit, hesitation and empty time. You owe nobody a list of achievements.
+Use local HH:MM after now, ending by bedtime. Midnight does not end your waking day. Check opening hours and travel. Use only supplied place and people ids. With means whom you seek, never a promise they will come. Onlookers see every attempt's what and every next step's what. Write only what someone could see from outside, never a motive, secret or feeling. Put motives in the plan's aim.
+Dated steps are kept automatically. Do not repeat them as tries. Answer unanswered plans. Use next to move a step, drop to cancel with a reason, done only after a kept step, and new only for a personal plan. For a next step, days counts local calendar midnights from now, zero for today. A shared agreement requires an accepted offer. Only comment on shown posts if you feel like it. Never quote private memories. Keep each text on one line.";
+
+const NIGHT: &str = "Look back in your own voice. Give one sentence in went for each of your successful ticks, using its tick number. Never give a result for a failed attempt. You may invent a small concrete detail inside something you did alone. Never invent a conversation, an agreement or anyone's presence. A missed person was absent. Keep recorded chats and meetings as they were. Respect your own feelings and never contradict anything in told.
+Write a short personal summary. Leave unfinished things unfinished. Set post to null unless you would really share something on the timeline. Never quote private memories. If a relationship shifted, say why and cite records you know by number, even if someone stood you up. Open a matter only if it still troubles you. Settle only your own. Empty lists are fine. Keep each text on one line.";
+
+struct Day<'a> {
+    setting: &'a Setting,
+    life: &'a Life,
+    due: &'a Due,
+    who: &'a Character,
+    day: u32,
+    at: Ms,
+}
+
+impl<'a> Day<'a> {
+    fn new(setting: &'a Setting, life: &'a Life, due: &'a Due) -> Result<Self, WorkerError> {
+        let (agent, day, at) = match due {
+            Due::Wake { agent, day, at }
+            | Due::Rethink { agent, day, at, .. }
+            | Due::Sleep { agent, day, at } => (agent, *day, *at),
+            _ => return Err(WorkerError("expected a day decision".into())),
+        };
+        let who = setting
+            .person(agent)
+            .ok_or_else(|| WorkerError("unknown sleeper".into()))?;
+        Ok(Self {
+            setting,
+            life,
+            due,
+            who,
+            day,
+            at,
+        })
+    }
+
+    fn until(&self) -> Ms {
+        if matches!(self.due, Due::Rethink { .. })
+            && let Some(state) = self.life.days.get(&self.who.id)
+        {
+            return state.until;
+        }
+        self.setting.upcoming(self.at, self.who.sleeps)
+    }
+
+    fn remaining(&self) -> &[Attempt] {
+        self.life.days.get(&self.who.id).map_or(&[], |d| &d.tries)
+    }
+
+    fn sleep(&self) -> Sleep {
+        let earliest = self
+            .at
+            .saturating_add(self.setting.rules.min_sleep_ms)
+            .max(self.at.saturating_add(1));
+        Sleep {
+            agent: self.who.id.clone(),
+            day: self.day,
+            at: self.at,
+            next_wake: self.setting.upcoming(earliest - 1, self.who.wakes),
+            went: vec![],
+            summary: None,
+            post: None,
+            shifts: vec![],
+            matters: vec![],
+        }
+    }
+}
+
+pub(super) fn ask(
+    setting: &Setting,
+    life: &Life,
+    due: &Due,
+    remembered: &[(AgentId, String)],
+) -> Result<Runs, WorkerError> {
+    let day = Day::new(setting, life, due)?;
+    let id = &day.who.id;
+    let (task, mut input, schema) = match due {
+        Due::Sleep { .. } => (NIGHT, day.bedtime(), schema::night()),
+        _ => (
+            MORNING,
+            day.morning(day.agenda()),
+            schema::morning(matches!(due, Due::Wake { .. })),
+        ),
+    };
+    input["step"] = json!(due.key());
+    input["agent"] = json!(id);
+    input["known"] = known::brief(setting, life, id);
+    input["remembered"] = json!(
+        remembered
+            .iter()
+            .filter(|(a, _)| a == id)
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+    );
+    Ok(Runs::one(ask::run(
+        setting,
+        "life_day",
+        Some(id),
+        ask::as_character(day.who, task),
+        &input,
+        &schema,
+    )))
+}
+
+pub(super) fn read(
+    setting: &Setting,
+    life: &Life,
+    due: &Due,
+    asked: &[Asked<'_>],
+) -> Result<Body, WorkerError> {
+    let day = Day::new(setting, life, due)?;
+    let [Asked { run, answer }] = asked else {
+        return Err(WorkerError("expected one day answer".into()));
+    };
+    let input: Value = parse(&run.input)?;
+    if run.owner != setting.owner || input["step"] != due.key() || input["agent"] != day.who.id {
+        return Err(WorkerError("wrong day input".into()));
+    }
+    let answer: Value = parse(&answer.0)?;
+    match due {
+        Due::Sleep { .. } => day.reflect(&answer),
+        _ => day.schedule(&input, &answer),
+    }
+}
+
+pub(super) fn give_up(setting: &Setting, life: &Life, due: &Due) -> Body {
+    let Ok(day) = Day::new(setting, life, due) else {
+        return Body::Gap(Gap {
+            from: life.now,
+            to: life.now,
+        });
+    };
+    match due {
+        Due::Sleep { .. } => Body::Sleep(day.sleep()),
+        Due::Rethink {
+            agent,
+            day: n,
+            at,
+            about,
+        } => Body::Rethink(Rethink {
+            agent: agent.clone(),
+            day: *n,
+            at: *at,
+            about: about.clone(),
+            tries: day.remaining().to_vec(),
+            plans: vec![],
+            gave_up: true,
+        }),
+        _ => Body::Wake(Wake {
+            agent: day.who.id.clone(),
+            day: day.day,
+            at: day.at,
+            until: day.until(),
+            tries: vec![],
+            plans: vec![],
+            read: day
+                .shown_posts(&post::unread(life, &day.who.id))
+                .map(|(seq, _)| seq)
+                .collect(),
+            comments: vec![],
+            gave_up: true,
+        }),
+    }
+}
+
+fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn text(value: &Value) -> Option<String> {
+    let s = value.as_str()?;
+    (s.len() <= 2048
+        && !s.trim().is_empty()
+        && !s.contains(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}']))
+    .then(|| s.to_owned())
+}
+
+fn unusable() -> WorkerError {
+    WorkerError("no usable day answer".into())
+}

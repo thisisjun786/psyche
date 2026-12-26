@@ -36,8 +36,8 @@ Versions published before these terms keep the terms they were published with. P
 
 | Slice | Paths | Source | Licence | Notice files | Source offer | Ships in | Decision |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Hermes Agent | `core/src/permissions/policy/command/` | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent). LINA began as a fork of it. The Rust core is written new; the command rules are ported from its Python approval-detection module, and the CI lanes follow its workflows. | MIT, Copyright (c) 2025 Nous Research | `LICENSES/Hermes-MIT.txt` | None | `lina-server` | Keep the notice for the whole repository and in the archive of the core, not only for the paths named here. |
-| Engine | `agent-runtime/` | [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi), forked at `e8c09171198f8efaff4aefd54c8ce892a529b742` (19.4.6), changed by LINA (`docs/core/engine.md`). | MIT, Copyright (c) 2025 Mario Zechner, Copyright (c) 2025-2026 Can Bölük, Copyright (c) 2026 Stencil Labs, Inc. Code it adapts or vendors keeps its own licence (MIT, Unlicense, Apache-2.0 and others), named in the notice files. | `agent-runtime/LICENSE`, `agent-runtime/packages/coding-agent/THIRD-PARTY-NOTICES.txt`, `agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt`, `agent-runtime/crates/shell/NOTICE`, `agent-runtime/packages/coding-agent/src/markit/NOTICE` | None | `lina-server`, `lina-agent-runtime` | Keep every licence and notice file where upstream has it. Each archive that holds `lina-agent-runtime` carries the five files named here. LINA's changes are under the Sustainable Use License 1.0. |
+| Hermes Agent | `core/src/permissions/policy/command/`, `agent-runtime/packages/catalog/src/compat/rules/auth/xai-oauth.kdl` | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent). LINA began as a fork of it. The Rust core is written new; the command rules are ported from its Python approval-detection module, and the CI lanes follow its workflows. | MIT, Copyright (c) 2025 Nous Research | `LICENSES/Hermes-MIT.txt` | None | `lina-server` | Keep the notice for the whole repository and in the archive of the core, not only for the paths named here. |
+| Engine | `agent-runtime/` | [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi), forked at `e8c09171198f8efaff4aefd54c8ce892a529b742` (19.4.6), changed by LINA (`docs/core/engine.md`). | MIT, Copyright (c) 2025 Mario Zechner, Copyright (c) 2025-2026 Can Bölük, Copyright (c) 2026 Stencil Labs, Inc. Code and data from others keep their own licence (MIT, Unlicense, Apache-2.0, the zsh licence, the Gemma Terms of Use, the Kimi licences and others), named in the notice files. See [Data in the engine](#data-in-the-engine). | `agent-runtime/LICENSE`, `agent-runtime/packages/coding-agent/THIRD-PARTY-NOTICES.txt`, `agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt`, `agent-runtime/crates/builtins/LICENSE`, `agent-runtime/crates/shell/NOTICE`, `agent-runtime/packages/coding-agent/src/markit/NOTICE` | None | `lina-server`, `lina-agent-runtime` | Keep every licence and notice file where upstream has it. Each archive that holds `lina-agent-runtime` carries the five files named here. LINA's changes are under the Sustainable Use License 1.0. |
 | LCM-X table layout | `storage/postgres/migrations/0007_ctx_lcm.sql`, `storage/postgres/migrations/0008_ctx_lcm_vectors.sql`, `storage/postgres/migrations/0011_ctx_lcm_fts_match.sql`, `storage/postgres/migrations/0012_ctx_lcm_like_match.sql` | [electricsheephq/lcm-x](https://github.com/electricsheephq/lcm-x). The migrations keep its table, column and index names and the effect of its triggers; the SQL functions are written for LINA. A later migration drops the tables. | MIT, Copyright (c) 2026 Stephen Schoettler | `LICENSES/LCM-X-MIT.txt` | None | `lina-server` | `lina-core` embeds every migration, so the archive carries the notice. |
 | Work-instruction skills | `toolbox/` | [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), adapted in `toolbox/skills/` and translated into conversation workflow parts in `toolbox/workflows/`. The writing rules in `toolbox/skills/report-document/references/korean-protocol/` come from [project820/korean-protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). | MIT for what comes from the three sources; LINA's text is under the Sustainable Use License 1.0 | `toolbox/NOTICES.md`, `LICENSES/Paperthin-MIT.txt`, `LICENSES/pstack-MIT.txt`, `LICENSES/Korean-Protocol-MIT.txt` | None | `lina-server` | `lina-core` compiles in `toolbox/` texts, so the `lina-server` archive carries `toolbox/NOTICES.md` and the three MIT licence files. The credit for `mattpocock/skills` is not carried: none of the three files it covers is in `toolbox/`. |
 | Chat parts | `apps/web/src/kit/` | Adapted for the chat window (`docs/design/chat.md`): the tool steps and shimmer from [ibelick/prompt-kit](https://github.com/ibelick/prompt-kit), the tool and code block from [vercel/ai-elements](https://github.com/vercel/ai-elements), the scroll follower ported from [stackblitz-labs/use-stick-to-bottom](https://github.com/stackblitz-labs/use-stick-to-bottom), and the glass of the composer and the docked card from [shuding/liquid-glass](https://github.com/shuding/liquid-glass) (the refraction) and [rdev/liquid-glass-react](https://github.com/rdev/liquid-glass-react) (the rim and the highlight). Tailwind, Radix and icon packages are replaced by the app's own CSS and markup. | MIT, Copyright (c) 2025 Julien Thibeaut (prompt-kit); Apache-2.0, Copyright 2023 Vercel, Inc. (AI Elements); MIT, Copyright (c) 2024 StackBlitz (use-stick-to-bottom); MIT, Copyright (c) 2025 Shu Ding (liquid-glass); MIT, Copyright 2025 Max Rovensky (liquid-glass-react) | `LICENSES/prompt-kit-MIT.txt`, `LICENSES/ai-elements-NOTICE.txt`, `LICENSES/use-stick-to-bottom-MIT.txt`, `LICENSES/liquid-glass-shuding-MIT.txt`, `LICENSES/liquid-glass-react-MIT.txt` | None | `lina-server` | Each file in the folder names its source at the top. The `lina-server` archive carries the five notice files and `LICENSES/Apache-2.0.txt`. |
@@ -53,6 +53,32 @@ How to read the columns:
   slice does, and LINA's own licence asks for no source offer either; the public repository holds the source.
 - **Ships in** names the release archives that hold code of the slice: `lina-server`, `lina-agent-runtime`, or
   `repository only`.
+
+## Data in the engine
+
+The engine holds data as well as code. The notice files of its row have a text for each group below.
+`agent-runtime/TEST-DATA-NOTICES.txt` covers test data, which no archive holds.
+
+Origin and licence confirmed:
+
+| Data | Licence | What to know |
+| --- | --- | --- |
+| Vocabularies qwen2, qwen3, minimax, llama4 and gemma4 | Apache-2.0 | |
+| Vocabularies deepseek3 and ctok | MIT | |
+| Vocabulary glm5 | MIT, by its model card | Its repository has no licence file and names no copyright holder. |
+| Vocabulary kimi_k2 | Kimi K2 (Modified MIT) and Kimi K3 licences | The same file is published under both. Both set conditions for large commercial use. |
+| Vocabularies gemma3 and gemini4 | Gemma Terms of Use | Not an open-source licence: it restricts use, and whoever passes the files on must pass the terms on. |
+| Vocabularies jev_base and jev_whole | MIT | Measured and published by the oh-my-pi authors. |
+| Texts of direnv, watchexec, jq and zsh, the grammar of Codex, filters from RTK | MIT, Apache-2.0 and the zsh licence | |
+
+Origin or licence not fully confirmed:
+
+| Data | What is known | What is not |
+| --- | --- | --- |
+| Vocabularies cl100k_base and o200k_base | The same content is published under MIT (microsoft/phi-4) and Apache-2.0 (openai/gpt-oss-20b), compared entry by entry. | A licence statement for OpenAI's own vocabulary files. |
+| Rules for providers and models, `agent-runtime/packages/catalog/src/compat/rules/` | First seen in oh-my-pi, commit `dd57045396`, signed by a copyright holder of that project, which was under MIT. | What the "o2 catalog census" is, which their README names as the source. |
+| Table of models and prices, `agent-runtime/packages/catalog/src/models.json` | Generated from models.dev (MIT) and the lists of the providers. | The terms of each provider's list. |
+| Terminal description `xterm-256color` | The code names ncurses 6.4, which has an MIT-style licence. | Who made this version: it differs from the entry in ncurses 6.4. |
 
 ## LINA's own licence files
 
@@ -74,8 +100,8 @@ same path, below a folder for licences, so that two files named `LICENSE` do not
 
 | Archive | Holds | Files |
 | --- | --- | --- |
-| `lina-server` | For each Linux target: `lina-core`, `lina-node`, `lina-telegram`, the `lina-agent-runtime` built for it and the web app's build (`app/`). | `LICENSE`, `LICENSES/LINA-Module-1.1.txt`, `LICENSES/module-files.txt`, `LICENSES/Hermes-MIT.txt`, `LICENSES/LCM-X-MIT.txt`, the five files of the engine row, `toolbox/NOTICES.md`, `LICENSES/Apache-2.0.txt`, the five files of the chat parts row, `LICENSES/Pretendard-OFL-1.1.txt`, `LICENSES/Lucide-ISC.txt`, and the two notice files the build makes (below) |
-| `lina-agent-runtime` | For macOS arm64: `lina-agent-runtime` alone. | `LICENSE`, the five files of the engine row |
+| `lina-server` | For each Linux target: `lina-core`, `lina-node`, `lina-telegram`, the `lina-agent-runtime` built for it and the web app's build (`app/`). | `LICENSE`, `LICENSES/LINA-Module-1.1.txt`, `LICENSES/module-files.txt`, `LICENSES/Hermes-MIT.txt`, `LICENSES/LCM-X-MIT.txt`, the six files of the engine row, `toolbox/NOTICES.md`, `LICENSES/Apache-2.0.txt`, the five files of the chat parts row, `LICENSES/Pretendard-OFL-1.1.txt`, `LICENSES/Lucide-ISC.txt`, and the two notice files the build makes (below) |
+| `lina-agent-runtime` | For macOS arm64: `lina-agent-runtime` alone. | `LICENSE`, the six files of the engine row |
 
 There is no archive of the native app under `apps/native/`. Whether that app can go to TestFlight and the App Store
 under its licences is an open question for legal review (#510):

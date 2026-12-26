@@ -32,6 +32,86 @@ The adjective and animal word lists come from unique-names-generator
 (https://github.com/andreasonny83/unique-names-generator), used under the MIT
 License.
 
+-------------------------------------------------------------------------------
+Rules for providers and models — packages/catalog/src/compat/rules, rules.json
+
+Origin not fully confirmed. What is known: the rules first appear in
+https://github.com/can1357/oh-my-pi in commit
+dd570453966ec791670b8307ec0aee2904c8cc53 of 30 August 2026, signed by Can Bölük
+(can1357), who owns that repository and is a copyright holder in its LICENSE.
+The project was under the MIT License at that commit, and the text is in LICENSE
+of the engine. The README
+beside the rules says that they were "vendored from the o2 catalog census". We
+do not know what the o2 catalog census is, who made it or under which licence.
+Several files were changed later, there and here.
+
+The sign-in rule for xAI (rules/auth/xai-oauth.kdl) is adapted from
+https://github.com/NousResearch/hermes-agent:
+
+MIT License
+
+Copyright (c) 2025 Nous Research
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+Table of models and prices — packages/catalog/src/models.json
+
+Generated from https://models.dev (https://github.com/anomalyco/models.dev) and
+from the lists that model providers publish. The licence of models.dev follows.
+For the providers' own lists, origin and licence are not confirmed one by one.
+
+MIT License
+
+Copyright (c) 2025 models.dev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+Prompt ratchet.md — packages/coding-agent/src/prompts/tools
+
+Adapted from the claude-api skill of https://github.com/anthropics/skills,
+Copyright 2026 Anthropic, PBC., Apache License 2.0 (full license text below).
+
+-------------------------------------------------------------------------------
+Prompt scan-coordinator.md — packages/coding-agent/src/prompts/security
+
+Derived from https://github.com/openai/codex-security, commit
+f22d4a36f26d16287bcdfd707b369116e02a08c3, Copyright 2025 OpenAI, Apache License
+2.0 (full license text below), and changed.
+
 BUNDLED NPM PACKAGES
 ====================
 

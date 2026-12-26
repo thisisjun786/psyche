@@ -1,0 +1,71 @@
+NOTICES FOR TEST DATA FROM OTHER PROJECTS
+=========================================
+
+These files are used by tests only. They are in the repository and in no
+program. Paths start at the folder of this file. The full text of the Apache
+License 2.0 is in packages/natives/THIRD-PARTY-NOTICES.txt.
+
+-------------------------------------------------------------------------------
+OpenAI Codex — crates/edit/tests/fixtures/apply_patch, packages/ai/test/fixtures/codex-0154-additional-tools.json
+
+The apply_patch scenarios come from https://github.com/openai/codex, Copyright
+2025 OpenAI, Apache License 2.0. The second file is a request recorded from
+the Codex program. The NOTICE file of that project:
+
+OpenAI Codex
+Copyright 2025 OpenAI
+
+This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers
+
+-------------------------------------------------------------------------------
+OpenAI Codex Security — packages/coding-agent/test/fixtures/security/codex-security-completed
+
+The example of a completed scan comes from
+https://github.com/openai/codex-security, commit
+f22d4a36f26d16287bcdfd707b369116e02a08c3, Copyright 2025 OpenAI, Apache License
+2.0. PROVENANCE.json beside it holds the details.
+
+-------------------------------------------------------------------------------
+zsh 5.9 — crates/shell, test data
+
+The pattern tests (src/bash/pattern/zsh/testdata) and the functions zcalc and
+zmv (src/testkit/fixtures/zcompile) come from zsh 5.9. Its licence is in
+packages/natives/THIRD-PARTY-NOTICES.txt.
+
+-------------------------------------------------------------------------------
+JSON Schema meta-schemas — packages/omptype/test/fixtures/meta-schemas
+
+Unchanged official files of https://github.com/json-schema-org/json-schema-spec,
+offered under the Academic Free License 3.0 or the BSD 3-Clause License. The BSD
+text:
+
+Copyright (c) 2022 JSON Schema Specification Authors
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

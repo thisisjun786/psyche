@@ -14,6 +14,7 @@ LICENSES/Lucide-ISC.txt lina-server
 agent-runtime/LICENSE lina-server lina-agent-runtime
 agent-runtime/packages/coding-agent/THIRD-PARTY-NOTICES.txt lina-server lina-agent-runtime
 agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt lina-server lina-agent-runtime
+agent-runtime/crates/builtins/LICENSE lina-server lina-agent-runtime
 agent-runtime/crates/shell/NOTICE lina-server lina-agent-runtime
 agent-runtime/packages/coding-agent/src/markit/NOTICE lina-server lina-agent-runtime
 toolbox/NOTICES.md lina-server

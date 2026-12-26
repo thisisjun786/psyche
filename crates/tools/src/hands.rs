@@ -264,6 +264,10 @@ impl Tools for Hands {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
+    /// On macOS, a leaderless session with no visible environment can
+    /// yield likely survivors. The SID, start times and effective UID are
+    /// checked, but continuity with the recorded launch is not proven.
+    /// Never use this list as authority to signal or reopen a process.
     fn survivors<'a>(
         &'a self,
         identity: &'a Identity,

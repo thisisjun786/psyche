@@ -260,7 +260,9 @@ pub fn execute(
             live.opened_at(),
             rx,
             |request, err| {
-                if matches!(request, Request::Prompt { .. } | Request::Words { .. }) {
+                // Words belong to the active run, where the runtime rejects
+                // note edits. Compare the last recorded snapshot at idle.
+                if matches!(request, Request::Prompt { .. }) {
                     match scan_guides(cwd, err) {
                         Ok(current) => {
                             if let Some(note) = guides::change_note(&guides, &current) {

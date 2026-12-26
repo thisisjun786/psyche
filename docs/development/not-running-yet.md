@@ -17,10 +17,10 @@ When something here runs again, take it off this page and out of the list in `ci
 
 ## Cradle
 
-`crates/world/` holds the World simulation. Its modules still use the core's store and model client.
+The `psyche-world` crate builds and its tests run in CI. The older World simulation in `crates/world/` is not part of it: its modules still use the core's store and model client.
 The excluded `core` package points to these sources and to the `world_runner` and `world_runner_live`
-tests. CI builds neither the simulation nor those tests. The live test also needs `real-model`
-and model credentials. No standalone Cradle package exists yet.
+tests. CI builds neither that simulation nor those tests. The live test also needs `real-model`
+and model credentials.
 
 ## Mnemosyne
 

@@ -81,7 +81,9 @@ means the answer arrived late. Resume reissues unanswered questions.
 withdraws its source from the commit seat before recording the withdrawal.
 An unavailable message cannot be selected.
 `Replay` returns journal events with `seq` greater than `after` and then
-`replayed`. `ChangeModel` records a reset. A fork retains account affinity.
+`replayed`. `ChangeModel` records a reset, adopts the new model's format
+and clears effort and thinking because those settings belong to the previous
+model. A fork retains account affinity.
 
 ## Events
 

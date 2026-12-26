@@ -4,6 +4,57 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[test]
+fn leaderless_system_commands_are_listed_but_not_stopped() {
+    use super::tree;
+    let session = Session::new();
+    let mut worker = session.gate("shell", serde_json::json!({
+        "command": "test -n \"$PSYCHE_LAUNCH\" || exit 1; /bin/sleep 2 & n=$!; echo $$ $n > ready; wait $n && : > ended"
+    }));
+    let pid = worker.pid();
+    let start = worker.start;
+    let nonce = worker.nonce.clone();
+    worker.release().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let before = loop {
+        assert!(Instant::now() < deadline, "system commands did not start");
+        if session.0.join("ready").exists()
+            && let Ok(names) = tree::survivors(pid, start, &nonce)
+            && names.len() == 2
+            && names.iter().any(|(_, name)| name == "sleep")
+        {
+            break names;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let mut ids = std::fs::read_to_string(session.0.join("ready"))
+        .unwrap()
+        .split_whitespace()
+        .map(|s| s.parse::<u32>().unwrap())
+        .collect::<Vec<_>>();
+    let shell = ids[0];
+    ids.sort_unstable();
+    assert_eq!(tree::started(pid).unwrap(), start);
+    worker.child.kill().unwrap();
+    worker.child.wait().unwrap();
+    let found = tree::survivors(pid, start, &nonce);
+    eprintln!("After worker exit: {found:?}");
+    let inspect = tree::inspect(pid, start, &nonce);
+    let too_late = tree::survivors(pid, tree::started(shell).unwrap() + 1, &nonce);
+    let stop = tree::stop(pid, start, &nonce);
+    while tree::started(shell).is_ok() {
+        assert!(Instant::now() < deadline, "shell did not exit");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(session.0.join("ended").exists());
+    assert!(stop.is_err());
+    assert!(inspect.is_err());
+    assert!(too_late.is_err());
+    assert!(tree::survivors(pid, start, &nonce).unwrap().is_empty());
+    assert_eq!(before.iter().map(|t| t.0).collect::<Vec<_>>(), ids);
+    assert_eq!(found.unwrap(), before);
+}
+
 // The original process waits for the final exec via a close-on-exec pipe.
 // Neither output stream nor the parent chain can reveal the sleeper.
 const DETACH: &str = r#"python3 -c '

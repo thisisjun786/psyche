@@ -9,12 +9,22 @@
   <a href="docs/decisions/README.md">Decisions</a>
 </p>
 
-Psyche is a collection of agent systems. The aim is for each part to work on its own so you can take only the ones you need. Today you can already use the agent instruction compiler and the memory ranking library separately. Other parts still depend on the original core.
+Psyche is a collection of agent systems. The aim is for each part to work on its own so you can take only the ones you need. Today Icarus runs agents on its own, written in Rust, and Pieria, Moirai and Cradle each plug into it. Each of the three works without the other two. Older parts still depend on the original core.
 
-The built-in example, **Psyche Core**, will show how to connect the parts into one working agent. We are still building it and its terminal app.
+The built-in example, **Psyche Core**, connects the parts into one working agent: the `psyche` command. You can talk to it line by line, run a single request or drive it from another program. A full-screen terminal app is planned.
 
 > [!WARNING]
-> **Under construction.** The code has moved here from [LINA](https://github.com/lina-system/lina), the product it grew up in. Psyche does not run by itself yet, and there is nothing to install. [What exists today](#what-exists-today) says how far each part is.
+> **Under construction.** The code has moved here from [LINA](https://github.com/lina-system/lina), the product it grew up in. There is no release yet, and formats and commands may still change. [What exists today](#what-exists-today) says how far each part is.
+
+## Try it
+
+You need Rust, the address and key of a model gateway, and a checkout of this repository. From its root:
+
+```sh
+cargo install --locked --path crates/tools && cargo install --locked --path crates/core
+```
+
+This installs `psyche` and its helper `psyche-worker`. The [guide to Psyche Core](crates/core/README.md) covers the settings and the first conversation.
 
 ## How it fits together
 
@@ -61,14 +71,14 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 | Part | Today |
 | --- | --- |
-| **Icarus** | [`agent-runtime/`](agent-runtime/README.md) holds the runtime that LINA uses for sessions, model calls and tools. It builds here. Its checks do not run in this repository's CI yet |
-| **Pieria** | [`crates/behavior/`](crates/behavior/) compiles agent instructions from product definitions and holds the [three base prompts](crates/behavior/base/) used by LINA |
-| **Moirai** | [`crates/cognition/`](crates/cognition/README.md) holds the trust ranking, the ontology rules and the packing of memories. Database-backed interpretation lives beside the crate and still uses core |
-| **Cradle** | [`crates/world/`](crates/world/README.md) holds the simulation and its runner tests. Agent identity stays in `core/src/world` |
+| **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. The older TypeScript runtime that LINA uses is in [`agent-runtime/`](agent-runtime/README.md). Its checks do not run in this repository's CI yet |
+| **Pieria** | [`crates/behavior/`](crates/behavior/) compiles agent instructions from product definitions and holds the [three base prompts](crates/behavior/base/) used by LINA. It plugs into Icarus |
+| **Moirai** | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a plug and a worker for Icarus. It also holds the trust ranking, the ontology rules and the packing of memories. The older database-backed interpretation lives beside the crate and still uses core |
+| **Cradle** | [`crates/world/`](crates/world/README.md) moves meetings and days of characters forward, as a worker for Icarus. The older simulation beside it still uses core |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
 | **Larnax** | [`crates/method/`](crates/method/README.md) holds the reviewed workflows, kits and skills. Its `crates/method/src/` folder holds the code that selects them |
 | **RIYA** | [`model-gateway/`](model-gateway/README.md) describes the planned gateway. For now Psyche connects to Magpie with an address and a key |
-| **Psyche Core** | Not written yet. `core/` holds what it can be built from: memory, World, permission, records, policy, model connections and backup. These parts came from LINA's core. They do not build yet, and some files still mix in what is LINA's |
+| **Psyche Core** | [`crates/core/`](crates/core/README.md) is the `psyche` command. It is a first version: the engines do not pass work to each other yet. `core/` holds older parts: memory, World, permission, records, policy, model connections and backup. These parts came from LINA's core. They do not build yet, and some files still mix in what is LINA's |
 | **Terminal** | [`terminal/`](terminal/README.md) describes the planned screen for Psyche Core. The agent can have a life and feelings of its own. You will be able to turn either off |
 
 ## Why it is built this way
@@ -82,7 +92,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 ## Licence
 
-The [MIT licence](LICENSE) covers all of LINA's work except `core/` and the planned crates/core/ directory for **Psyche Core**. Both directories fall under the [Sustainable Use License 1.0](core/LICENSE), except for ten MIT-marked engine files in `core/`. Third-party material keeps its own terms.
+The [MIT licence](LICENSE) covers all of LINA's work except `core/` and `crates/core/`, the directory of **Psyche Core**. Both directories fall under the [Sustainable Use License 1.0](core/LICENSE), except for ten MIT-marked engine files in `core/`. Third-party material keeps its own terms.
 
 Icarus, Moirai, Cradle, the published SQL migrations and the slot where you plug in your own core are MIT licensed. Companies may use Psyche Core, the built-in example and terminal app, internally. Nobody may sell it or offer it as a paid service.
 

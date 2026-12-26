@@ -30,9 +30,12 @@ async fn crash_at_release(path: &Path) -> PathBuf {
     path.with_extension("crash")
 }
 
+#[derive(Default)]
 struct Tree {
     alive: AtomicBool,
     uncertain: AtomicBool,
+    gone: AtomicBool,
+    probes: AtomicUsize,
     launches: Mutex<Vec<String>>,
 }
 
@@ -64,7 +67,14 @@ impl Tools for Tree {
 
     fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
         assert_eq!(identity, &IDENTITY);
-        Box::pin(async { Reopened::CannotTell })
+        Box::pin(async move {
+            self.probes.fetch_add(1, SeqCst);
+            if self.gone.load(SeqCst) {
+                Reopened::Gone
+            } else {
+                Reopened::CannotTell
+            }
+        })
     }
 
     fn survivors<'a>(
@@ -122,7 +132,10 @@ impl Model for Conversation {
                         assert_eq!(block["is_error"], true);
                         assert_survivor(text);
                     }
-                    "uncertain" => assert!(text.contains("could not be confirmed as ended")),
+                    "uncertain" | "again" => {
+                        assert_eq!(block["is_error"], true);
+                        assert!(text.contains("could not be confirmed as ended"), "{text}");
+                    }
                     "read" | "retry" => assert_eq!(text, "sample data"),
                     _ => panic!("unexpected tool result {block}"),
                 }
@@ -131,7 +144,7 @@ impl Model for Conversation {
                 let words = block["text"].as_str().unwrap();
                 match words {
                     "hello" => answer("hello back"),
-                    "read" | "before" | "after" | "retry" | "uncertain" => [
+                    "read" | "before" | "after" | "retry" | "uncertain" | "again" => [
                         Piece::Block(Block::Call {
                             item_id: None,
                             id: words.into(),
@@ -166,7 +179,7 @@ async fn result(events: &mut Events, id: &str, expected: Outcome) {
             other => panic!("unexpected event for {id}: {other:?}"),
         }
     }
-    if id == "uncertain" {
+    if matches!(id, "uncertain" | "again") {
         assert!(output.contains("could not be confirmed as ended"));
     } else if expected == Outcome::Blocked {
         assert_survivor(&output);
@@ -184,8 +197,7 @@ async fn surviving_worker_blocks_only_outward_calls_until_it_exits() {
         let crash = crash_at_release(&dir.path().join("chat")).await;
         let tree = Arc::new(Tree {
             alive: AtomicBool::new(true),
-            uncertain: AtomicBool::new(false),
-            launches: Mutex::default(),
+            ..Tree::default()
         });
         let reopen = || async {
             let (mut parts, _, _) = fixture(&crash, Conversation, false);
@@ -232,4 +244,52 @@ async fn surviving_worker_blocks_only_outward_calls_until_it_exits() {
     })
     .await
     .expect("survivor recovery stalled");
+}
+
+#[tokio::test]
+async fn unlisted_worker_blocks_only_outward_calls_until_reopened_as_gone() {
+    timeout(Duration::from_secs(5), async {
+        let dir = tempfile::tempdir().unwrap();
+        let crash = crash_at_release(&dir.path().join("chat")).await;
+        let tree = Arc::new(Tree {
+            uncertain: AtomicBool::new(true),
+            ..Tree::default()
+        });
+        let (mut parts, _, _) = fixture(&crash, Conversation, false);
+        parts.hands = Some(tree.clone());
+        let live = Icarus::new(parts)
+            .open(key(), settings(TOOLS), How::Resume, None)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        result(&mut events, "a_0", Outcome::Unknown).await;
+        assert!(tree.probes.load(SeqCst) > 0);
+        assert!(tree.launches.lock().unwrap().is_empty());
+
+        live.say("hello", Delivery::Immediate).await.unwrap();
+        assert!(matches!(
+            next_action(&mut events).await,
+            EventKind::Ended { answer: Some(answer), .. } if answer == "hello back"
+        ));
+        live.say("read", Delivery::Immediate).await.unwrap();
+        result(&mut events, "read", Outcome::Done).await;
+
+        for id in ["uncertain", "again"] {
+            let before = tree.probes.load(SeqCst);
+            live.say(id, Delivery::Immediate).await.unwrap();
+            result(&mut events, id, Outcome::Blocked).await;
+            assert!(tree.probes.load(SeqCst) > before);
+            assert_eq!(*tree.launches.lock().unwrap(), ["read"]);
+        }
+
+        let before = tree.probes.load(SeqCst);
+        tree.gone.store(true, SeqCst);
+        live.say("retry", Delivery::Immediate).await.unwrap();
+        result(&mut events, "retry", Outcome::Done).await;
+        assert!(tree.probes.load(SeqCst) > before);
+        live.close().await.unwrap();
+        assert_eq!(*tree.launches.lock().unwrap(), ["read", "send"]);
+    })
+    .await
+    .expect("unlisted worker recovery stalled");
 }

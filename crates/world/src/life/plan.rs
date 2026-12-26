@@ -82,21 +82,35 @@ fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, changes: &[PlanMove]) 
     }
 }
 
-fn judge(life: &mut Life, tick: &Tick, seq: Seq) {
+fn overdue(life: &mut Life, agent: &str, at: Ms, seq: Seq) {
+    for plan in life.plans.values_mut() {
+        if plan.active_for(agent) && plan.next.as_ref().is_some_and(|n| n.at < at) {
+            plan.next = None;
+            plan.unanswered.get_or_insert(0);
+            plan.touch(seq);
+        }
+    }
+}
+
+fn judge(life: &mut Life, setting: &Setting, tick: &Tick, seq: Seq) {
+    let day =
+        |at: Ms| (i128::from(at / 60_000) + i128::from(setting.utc_offset_min)).div_euclid(1440);
     // A missed meeting outweighs a successful trip by the other participant.
     let mut results = std::collections::BTreeMap::new();
     for verdict in &tick.verdicts {
         let attempt = &verdict.attempt;
         let Some(id) = &attempt.plan else { continue };
-        let Some(plan) = life.plans.get(id) else {
+        let Some(plan) = life.plans.get_mut(id) else {
             continue;
         };
-        if !plan.active_for(&verdict.agent)
-            || plan.state != PlanState::Open
-            || plan.unanswered.is_some()
-            || plan.next.as_ref().is_some_and(|next| {
-                next.at != tick.at || next.place != attempt.place || next.what != attempt.what
-            })
+        if !plan.active_for(&verdict.agent) || plan.state != PlanState::Open {
+            continue;
+        }
+        plan.touch(seq);
+        if plan
+            .next
+            .as_ref()
+            .is_some_and(|next| day(next.at) != day(tick.at) || next.place != attempt.place)
         {
             continue;
         }
@@ -106,11 +120,9 @@ fn judge(life: &mut Life, tick: &Tick, seq: Seq) {
     for (id, kept) in results {
         if let Some(plan) = life.plans.get_mut(id) {
             plan.next = None;
-            plan.touch(seq);
+            plan.unanswered = (!kept).then_some(0);
             if kept {
                 plan.kept.push(seq);
-            } else {
-                plan.unanswered = Some(0);
             }
         }
     }
@@ -118,10 +130,13 @@ fn judge(life: &mut Life, tick: &Tick, seq: Seq) {
 
 pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
     match entry.body {
+        Body::Sleep(sleep) => overdue(life, &sleep.agent, sleep.at, entry.seq),
         Body::Wake(wake) => {
+            overdue(life, &wake.agent, wake.at, entry.seq);
             moves(life, entry, &wake.agent, &wake.plans);
             for plan in life.plans.values_mut() {
-                if plan.agents.first() != Some(&wake.agent) {
+                if plan.agents.first() != Some(&wake.agent) || plan.trail.last() == Some(&entry.seq)
+                {
                     continue;
                 }
                 if let Some(count) = plan.unanswered {
@@ -160,7 +175,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 }
             }
         }
-        Body::Tick(tick) => judge(life, tick, entry.seq),
+        Body::Tick(tick) => judge(life, setting, tick, entry.seq),
         Body::Gap(gap) => {
             for plan in life.plans.values_mut() {
                 if plan
@@ -174,12 +189,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 }
             }
         }
-        Body::Chat(_)
-        | Body::Open(_)
-        | Body::Turn(_)
-        | Body::Sleep(_)
-        | Body::In(_)
-        | Body::Talked(_) => {}
+        Body::Chat(_) | Body::Open(_) | Body::Turn(_) | Body::In(_) | Body::Talked(_) => {}
     }
 }
 

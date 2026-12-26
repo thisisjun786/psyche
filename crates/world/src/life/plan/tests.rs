@@ -318,3 +318,91 @@ fn rethink_is_not_an_unanswered_wake() {
     );
     assert_eq!(life.plans[PROMISE].unanswered, Some(0));
 }
+
+#[test]
+fn sleep_catches_an_unjudged_step_before_the_next_wake() {
+    let time = at(1, 23, 0);
+    let steps = [
+        (
+            "life/reed/1/sleep".into(),
+            time,
+            Body::Sleep(Sleep {
+                agent: "reed".into(),
+                day: 1,
+                at: time,
+                next_wake: at(2, 8, 0),
+                went: vec![],
+                summary: None,
+                post: None,
+                shifts: vec![],
+                matters: vec![],
+            }),
+        ),
+        wake("reed", 2, vec![]),
+    ];
+    let life = fold(&promised(), &steps[..1]);
+    assert_eq!(unanswered(&life, "reed"), [PROMISE]);
+    assert_eq!(life.plans[PROMISE].next, None);
+    let life = fold(&promised(), &steps);
+    assert_eq!(life.plans[PROMISE].unanswered, Some(1));
+    assert_eq!(life.plans[PROMISE].trail, [1, 2]);
+}
+
+#[test]
+fn discovering_wake_can_redate_but_does_not_age_the_miss() {
+    let steps = [
+        wake("fern", 2, vec![]),
+        wake("reed", 2, vec![]),
+        wake("reed", 3, vec![]),
+    ];
+    let life = fold(&promised(), &steps[..2]);
+    assert_eq!(life.plans[PROMISE].unanswered, Some(0));
+    assert_eq!(life.plans[PROMISE].trail, [2]);
+    assert_eq!(fold(&promised(), &steps).plans[PROMISE].unanswered, Some(1));
+    let redated = fold(&promised(), &[wake("reed", 2, vec![moved(PROMISE, 3)])]);
+    assert_eq!(redated.plans[PROMISE].next, Some(next(3)));
+    assert_eq!(redated.plans[PROMISE].trail, [1]);
+    assert!(unanswered(&redated, "reed").is_empty());
+}
+
+#[test]
+fn rephrased_step_counts_across_utc_midnight_on_the_same_local_day() {
+    let mut s = promised();
+    s.promises[0].next.at = at(1, 8, 59);
+    let mut v = verdict(PROMISE, 1, Outcome::Went);
+    v.attempt.at = at(1, 9, 1);
+    v.attempt.what = "Check the water level.".into();
+    let life = fold(&s, &[tick(vec![v])]);
+    assert_eq!(life.plans[PROMISE].kept, [1]);
+    assert_eq!(life.plans[PROMISE].next, None);
+}
+
+#[test]
+fn other_days_or_places_touch_only_the_trail() {
+    let mut s = promised();
+    s.promises[0].next.at = at(1, 0, 1);
+    let mut early = verdict(PROMISE, 0, Outcome::Went);
+    early.attempt.at = at(0, 23, 59);
+    early.attempt.until = at(1, 0, 0);
+    let mut elsewhere = verdict(PROMISE, 1, Outcome::Closed);
+    elsewhere.attempt.place = "cafe".into();
+    let life = fold(&s, &[tick(vec![early]), tick(vec![elsewhere])]);
+    let plan = &life.plans[PROMISE];
+    assert_eq!(plan.trail, [1, 2]);
+    assert_eq!(plan.next.as_ref(), Some(&s.promises[0].next));
+    assert!(plan.kept.is_empty());
+    assert_eq!(plan.unanswered, None);
+}
+
+#[test]
+fn keeping_an_undated_retry_clears_the_miss() {
+    let life = fold(
+        &promised(),
+        &[
+            tick(vec![verdict(PROMISE, 1, Outcome::Closed)]),
+            tick(vec![verdict(PROMISE, 2, Outcome::Went)]),
+        ],
+    );
+    assert_eq!(life.plans[PROMISE].kept, [2]);
+    assert!(unanswered(&life, "reed").is_empty());
+}

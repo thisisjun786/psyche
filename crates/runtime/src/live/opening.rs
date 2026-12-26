@@ -7,7 +7,12 @@ use psyche_types::{Cancel, Entry, Item};
 #[path = "recovery.rs"]
 mod recovery;
 
-fn settings(original: &Opening, items: &[Item], mut supplied: Opening) -> Result<(), Error> {
+fn settings(
+    original: &Opening,
+    items: &[Item],
+    mut supplied: Opening,
+    first: &Json,
+) -> Result<(), Error> {
     let mut actual = original.clone();
     supplied.tools.sort_by(|a, b| a.name.cmp(&b.name));
     for item in items {
@@ -29,10 +34,40 @@ fn settings(original: &Opening, items: &[Item], mut supplied: Opening) -> Result
     compare!(
         format, model, effort, thinking, max_output, tools, lane, shape, grant, parent
     );
-    if actual.fixed != supplied.fixed || actual.tail != supplied.tail {
+    let line: serde_json::Value =
+        serde_json::from_str(&first.0).map_err(|_| Error::Invalid("invalid opening"))?;
+    // Legacy journals only identify the complete frozen strings. Never
+    // guess a boundary by accepting arbitrary prefixes.
+    let [fixed, tail] = match line.get("caller_bytes") {
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|_| Error::Invalid("invalid instruction lengths"))?,
+        None => [actual.fixed.len(), actual.tail.len()],
+    };
+    let (Some(caller_fixed), Some(caller_tail)) =
+        (actual.fixed.get(..fixed), actual.tail.get(..tail))
+    else {
+        return Err(Error::Invalid("invalid instruction lengths"));
+    };
+    let supplied = (supplied.fixed.as_str(), supplied.tail.as_str());
+    let recorded = (actual.fixed.as_str(), actual.tail.as_str());
+    if supplied != (caller_fixed, caller_tail) && supplied != recorded {
         return Err(Error::Setting("instructions"));
     }
     Ok(())
+}
+
+fn remaining_retry_ms(items: &[Item], run_id: RunId, failures: u64) -> u64 {
+    // Replay already counted the failure. Older journals can lack its marker.
+    let fallback = crate::retry_ms(failures.saturating_sub(1), None);
+    for item in items.iter().rev().filter(|item| item.run == run_id) {
+        let delay = match item.event {
+            Entry::Retrying { after_ms, .. } => crate::retry_ms(0, Some(after_ms)),
+            Entry::Loop(psyche_loop::Event::Failed { .. }) => fallback,
+            _ => continue,
+        };
+        return delay.saturating_sub(super::stream::now_ms().saturating_sub(item.at.0));
+    }
+    fallback
 }
 
 impl Driver {
@@ -68,6 +103,7 @@ impl Driver {
         let limits = opening.grant.limits.clone();
         let mut run_id = RunId(1);
         let mut active = false;
+        let mut caller_bytes = None;
         if let Some(first) = items.first() {
             if how == How::Create {
                 return Err(Error::Exists);
@@ -75,7 +111,7 @@ impl Driver {
             let Entry::Opened(saved) = &first.event else {
                 return Err(Error::Invalid("missing opening"));
             };
-            settings(saved, &items, opening)?;
+            settings(saved, &items, opening, &session.read()[0])?;
             run_id = items.last().map_or(first.run, |item| item.run);
             active = items
                 .iter()
@@ -103,10 +139,16 @@ impl Driver {
             if how == How::Resume {
                 return Err(Error::Missing);
             }
+            let lengths = [opening.fixed.len(), opening.tail.len()];
             let batch = match creation {
                 Some(entries) => entries,
                 None => opening_batch(&key, &parts.plugs, &cancel, opening).await?,
             };
+            if let Some(Entry::Opened(saved)) = batch.first()
+                && [saved.fixed.len(), saved.tail.len()] != lengths
+            {
+                caller_bytes = Some(lengths);
+            }
             session.record_batch(batch).await?;
         }
         let bounds = psyche_loop::Limits {
@@ -116,6 +158,11 @@ impl Driver {
             all_deaths: limits.all_deaths,
         };
         let (run, clean) = recovery::restore(bounds, &mut session, &items).await?;
+        let delay = if run.retry {
+            remaining_retry_ms(&items, run_id, run.fails)
+        } else {
+            0
+        };
         let workers = parts.hands.clone().map(Workers::new);
         let mut d = Self {
             app,
@@ -146,16 +193,7 @@ impl Driver {
             // Opening publishes the entire history once, including any stop
             // completed below. Suppress incremental publication until then.
             published: u64::MAX,
-            delay: items
-                .iter()
-                .rev()
-                .filter(|i| i.run == run_id)
-                .take_while(|i| !matches!(i.event, Entry::Loop(psyche_loop::Event::Failed { .. })))
-                .find_map(|i| match i.event {
-                    Entry::Retrying { after_ms, .. } => Some(after_ms),
-                    _ => None,
-                })
-                .unwrap_or(100),
+            delay,
             closing: false,
             notifications: None,
         };
@@ -163,7 +201,7 @@ impl Driver {
         if opened > 0 {
             d.sync_withdrawals(None).await?;
         }
-        d.journal.commit_open(opened).await?;
+        d.journal.commit_open(opened, caller_bytes).await?;
         Ok(d)
     }
     pub(super) fn publish_open(&mut self) -> Result<usize, Error> {

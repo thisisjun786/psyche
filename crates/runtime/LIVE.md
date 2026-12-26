@@ -44,8 +44,12 @@ live.close().await?;
 ```
 
 `How::Create` requires an empty journal. `How::Resume` requires an existing
-opening. Supply the frozen settings on resume, including recorded instruction
-contributions and any explicit model change. New words on an unfinished run
+opening. Resume with either the caller's original fixed text and tail or
+the complete recorded pair, including plug text. Both parts must match
+the same form exactly. Older journals without caller boundaries accept
+only the complete pair. Supply any recorded model change. The runtime
+reuses the frozen instructions without calling instruction outlets again.
+New words on an unfinished run
 arrive as `Boundary` before recovery. The writer reconciles recorded worker
 identities before publishing events. An unknown outward result stays in
 history. A repeat proposal with the same tool and arguments needs explicit
@@ -59,6 +63,13 @@ run again. The outcomes and the journal's settlement marker share one
 append, so another crash during opening cannot erase the uncertainty.
 Only a later proposal to repeat the action asks for `Reason::Unknown`
 consent. Store wrappers must forward the writer's doubtful tail number.
+
+When a command outlives its worker, the session can reopen with an unknown
+outcome for that launch. Words and reads still work. Each outward attempt
+checks the original launch identity and reports the remaining executable
+names and PIDs, or that exit could not be confirmed. A stop cannot report
+success while that check still fails. Closing and reopening keeps the check
+in force until the adapter confirms the command is gone.
 
 Clone `Live` to send commands from several tasks. `say` returns a durable
 message ID. `take_back` accepts queued words until reserved. `stop` waits

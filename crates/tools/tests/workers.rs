@@ -58,6 +58,56 @@ fn finish(worker: &mut Process) -> String {
 }
 
 #[test]
+fn byte_cuts_come_from_the_worker_and_end_on_complete_characters() {
+    use psyche_tools::output::MAX_BYTES;
+    let session = Session::new();
+    let file = session.0.join("text");
+    let notice = format!("[Partial output: {MAX_BYTES}-byte limit reached]");
+    let reserve = notice.len()
+        + " [remainder of line omitted]".len()
+        + format!("[next offset: {}]\n", usize::MAX).len();
+    let mut data = "x".repeat(MAX_BYTES - reserve - 1);
+    data.push('日');
+    data.push_str(&"x".repeat(MAX_BYTES - data.len() - 1));
+    data.push('日');
+    fs::write(&file, &data).unwrap();
+    let mut worker = session.gate("read", json!({"path":"text"}));
+    worker.release().unwrap();
+    let text = finish(&mut worker);
+    assert_eq!(
+        text.split_once('\n').unwrap().1,
+        &data[..MAX_BYTES - reserve - 1]
+    );
+    assert_eq!(worker.cut, Some(text.len()));
+    assert!(!worker.interrupted && !worker.failed());
+
+    let data = format!("{}\nhit violet日", "x".repeat(MAX_BYTES - 12));
+    fs::write(&file, data).unwrap();
+    let mut worker = session.gate("grep", json!({"path":"text","pattern":"hit"}));
+    worker.release().unwrap();
+    let text = finish(&mut worker);
+    assert_eq!(text, format!("{notice}\ntext:2:hit violet"));
+    assert_eq!(worker.cut, Some(text.len()));
+    assert!(!worker.interrupted && !worker.failed());
+
+    // The same bytes are ordinary data when read without a cap.
+    fs::write(&file, &text).unwrap();
+    let mut worker = session.gate("read", json!({"path":"text"}));
+    worker.release().unwrap();
+    assert_eq!(finish(&mut worker), text);
+    assert_eq!(worker.cut, None);
+    let mut worker = session.gate("read", json!({"path":"text","limit":1}));
+    worker.release().unwrap();
+    assert!(finish(&mut worker).ends_with("[next offset: 2]"));
+    assert_eq!(worker.cut, None);
+    let mut worker = session.gate("shell", json!({"command":"cat text; exit 7"}));
+    worker.release().unwrap();
+    assert_eq!(finish(&mut worker), format!("{text}\n[exit status: 7]"));
+    assert!(worker.failed());
+    assert_eq!(worker.cut, None);
+}
+
+#[test]
 fn empty_successes_explain_what_was_empty() {
     let session = Session::new();
     for (name, args, expected) in [
@@ -87,6 +137,7 @@ fn no_release_no_write_and_wrong_identity_cannot_stop() {
     assert!(tree::stop(pid, worker.start + 1, &worker.nonce).is_err());
     assert!(tree::stop(pid, worker.start, "wrong").is_err());
     assert!(tree::inspect(pid, worker.start, &worker.nonce).unwrap());
+    assert!(tree::survivors(pid, worker.start, &worker.nonce).is_err());
     worker.interrupt("Stopped").unwrap();
     assert!(!session.0.join("a").exists());
     let mut worker = session.gate("write", args);

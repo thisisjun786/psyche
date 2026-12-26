@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! A second process drives the same file. Pipes order the events; only At advances time.
+//! Pipes order the processes. Each uses a paused clock and explicit seat times.
+#[path = "recovery/receipts.rs"]
+mod receipts;
 use psyche_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
     commit::{Commit, Committed, Proposal, Refusal, Step, StepKey},
@@ -20,6 +22,7 @@ const ENGINE: &str = "recovery";
 const CHILD_PATH: &str = "RECOVERY_DRIVER_PATH";
 const PAUSE: &str = "RECOVERY_DRIVER_PAUSE";
 const WRITTEN: Outcome = Outcome::Committed(Committed::Written(1));
+const EXPIRES: u64 = 2 * 100;
 
 fn owner() -> Owner {
     Owner::new("app", "reader", "agent").unwrap()
@@ -141,7 +144,7 @@ impl Worker for Script {
                 urgency: Urgency::Work,
                 limits: Limits {
                     turns: 1,
-                    retries: 0,
+                    retries: 1,
                     deaths: 0,
                     all_deaths: 0,
                     ms: 100,
@@ -169,8 +172,11 @@ impl Worker for Script {
         Ok(proposal("answer", answer.answer.clone()))
     }
 
-    fn shorter(&self, _: &Step, _: &Private) -> Option<Private> {
-        None
+    fn shorter(&self, _: &Step, asked: &Private) -> Option<Private> {
+        checkpoint("receipt");
+        let mut run = asked.clone();
+        run.input.pop()?;
+        Some(run)
     }
 
     fn give_up(&self, _: &Step) -> Proposal {
@@ -179,6 +185,10 @@ impl Worker for Script {
 }
 
 fn drive(dir: &Path, now: u64, answer: &'static str) -> Work {
+    drive_with_tries(dir, now, answer, 1)
+}
+
+fn drive_with_tries(dir: &Path, now: u64, answer: &'static str, max_tries: u8) -> Work {
     let seat = FileSeat::open(dir.join("state"))
         .unwrap()
         .with_kind_policy(|_, _, _| {
@@ -194,7 +204,7 @@ fn drive(dir: &Path, now: u64, answer: &'static str) -> Work {
         host: Runner::Other(&script),
         owner: &owner(),
         hold_ms: 10,
-        max_tries: 1,
+        max_tries,
     };
     block(driver.work(&script, At(now), &Cancel::default()))
 }
@@ -211,9 +221,13 @@ fn assert_finished(dir: &Path, expected: Proposal) {
     assert!(next.usage.is_empty());
 }
 
-#[test]
-fn death_at_each_boundary() {
+#[tokio::test(start_paused = true)]
+async fn death_at_each_boundary() {
     if let Some(path) = env::var_os(CHILD_PATH) {
+        if env::var(PAUSE).unwrap() == "receipt" {
+            receipts::child(Path::new(&path)).await;
+            panic!("expected process kill");
+        }
         let result = drive(Path::new(&path), 0, "1");
         let expected = if env::var(PAUSE).unwrap() == "restart" {
             Outcome::Committed(Committed::Refused(Refusal::Stopped))
@@ -251,9 +265,9 @@ fn death_at_each_boundary() {
                 proposal("answer", Json("1".into()))
             }
             _ => {
-                assert_eq!(recovery.outcome, Outcome::Held(At(201)), "{point}");
+                assert_eq!(recovery.outcome, Outcome::Held(At(EXPIRES)), "{point}");
                 assert!(recovery.usage.is_empty());
-                let expired = drive(path, 201, "2");
+                let expired = drive(path, EXPIRES, "2");
                 assert_eq!(expired.outcome, WRITTEN, "{point}");
                 assert!(expired.usage.is_empty());
                 proposal("gave-up", Json("null".into()))
@@ -263,19 +277,34 @@ fn death_at_each_boundary() {
     }
 }
 
-#[test]
-fn concurrent_driver_does_not_run_the_model_for_a_held_step() {
+#[tokio::test(start_paused = true)]
+async fn killed_during_call_can_be_reclaimed_at_twice_the_run_limit() {
+    let dir = fresh();
+    let mut child = paused(dir.path(), "private");
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let held = drive_with_tries(dir.path(), EXPIRES - 1, "2", 2);
+    assert_eq!(held.outcome, Outcome::Held(At(EXPIRES)));
+    assert!(held.usage.is_empty());
+    let recovered = drive_with_tries(dir.path(), EXPIRES, "2", 2);
+    assert_eq!(recovered.outcome, WRITTEN);
+    assert_eq!(recovered.usage.len(), 1);
+    assert_finished(dir.path(), proposal("answer", Json("2".into())));
+}
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_driver_does_not_run_the_model_for_a_held_step() {
     let dir = fresh();
     let child = paused(dir.path(), "private");
     let contender = drive(dir.path(), 0, "2");
-    assert_eq!(contender.outcome, Outcome::Held(At(201)));
+    assert_eq!(contender.outcome, Outcome::Held(At(EXPIRES)));
     assert!(contender.usage.is_empty());
     resume(child);
     assert_finished(dir.path(), proposal("answer", Json("1".into())));
 }
 
-#[test]
-fn restart_during_answer_fences_the_old_driver() {
+#[tokio::test(start_paused = true)]
+async fn restart_during_answer_fences_the_old_driver() {
     let dir = fresh();
     let child = paused(dir.path(), "restart");
     let seat = FileSeat::open(dir.path().join("state")).unwrap();
@@ -289,13 +318,13 @@ fn restart_during_answer_fences_the_old_driver() {
     assert_finished(dir.path(), proposal("answer", Json("2".into())));
 }
 
-#[test]
-fn worker_read_error_keeps_usage_and_spends_the_try() {
+#[tokio::test(start_paused = true)]
+async fn worker_read_error_keeps_usage_and_spends_the_try() {
     let dir = fresh();
     let invalid = drive(dir.path(), 0, "0");
     assert_eq!(invalid.outcome, Outcome::Unreadable);
     assert_eq!(invalid.usage.len(), 1);
-    let expired = drive(dir.path(), 201, "2");
+    let expired = drive(dir.path(), EXPIRES, "2");
     assert_eq!(expired.outcome, WRITTEN);
     assert!(expired.usage.is_empty());
     assert_finished(dir.path(), proposal("gave-up", Json("null".into())));

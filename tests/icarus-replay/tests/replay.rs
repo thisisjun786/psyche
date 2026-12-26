@@ -150,6 +150,7 @@ fn round_trip(format: Format) {
         front_len,
         front,
         reset,
+        rejected: false,
         miss_reason: None,
     };
     block(session.record(Entry::Used(Box::new(receipt)))).unwrap();
@@ -796,6 +797,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                     front_len: 0,
                     front: [0; 32],
                     reset: None,
+                    rejected: false,
                     miss_reason: Some(value.clone()),
                 })),
                 Entry::Answer {

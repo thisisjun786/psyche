@@ -14,6 +14,7 @@ mod opening;
 mod replay;
 mod risk;
 mod stream;
+pub(crate) use stream::visible;
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};
 pub use events::{Event, EventKind, Reason};
@@ -70,12 +71,69 @@ impl From<StoreError> for Error {
 }
 impl From<crate::host::session::Error> for Error {
     fn from(e: crate::host::session::Error) -> Self {
-        Self::Failure(format!("{e:?}"))
+        use crate::host::session::Error as Host;
+        match e {
+            Host::Record(error) => Self::Store(error),
+            Host::AmbiguousNoteNames => Self::Failure("AmbiguousNoteNames".into()),
+            Host::Cancelled => Self::Failure("The session operation was cancelled.".into()),
+            Host::Sequence => Self::Failure("The session entries are out of order.".into()),
+            Host::Instructions(failures) => {
+                let reasons = failures
+                    .iter()
+                    .map(|f| format!("{} ({:?})", f.plug, f.reason))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Self::Failure(format!("Required instructions failed for {reasons}."))
+            }
+        }
+    }
+}
+impl Error {
+    // The session factory can fail before a Session exists. Use the journal's
+    // text policy here too, before an error leaves the runtime.
+    fn masked(mut self, hidden: &[String]) -> Self {
+        use psyche_types::{Answer, Block};
+        if let Self::Failure(text) | Self::Store(StoreError::Unsure(text)) = &mut self {
+            let answer = Answer {
+                blocks: vec![Block::Text(std::mem::take(text))],
+                end: None,
+                native_stop: None,
+            };
+            *text = match psyche_record::mask_answer(&answer, hidden)
+                .and_then(|(mut answer, _)| answer.blocks.pop())
+            {
+                Some(Block::Text(safe)) => safe,
+                _ => "The error details contained private data.".into(),
+            };
+        }
+        self
     }
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Self::Exists => f.write_str("The session already exists."),
+            Self::Missing => f.write_str("The session does not exist."),
+            Self::Setting(name) => write!(f, "The saved session has a different value for {name}."),
+            Self::Closed => f.write_str("The session is closed."),
+            Self::Busy => f.write_str("The session is still working."),
+            Self::Invalid(reason) => write!(f, "The session cannot continue because of {reason}."),
+            Self::Failure(text) if text == "AmbiguousNoteNames" => {
+                f.write_str("Two note sources have the same name after masking.")
+            }
+            Self::Failure(text) => f.write_str(text),
+            Self::Store(StoreError::Taken) => f.write_str("Another writer holds the session."),
+            Self::Store(StoreError::Damaged { seq }) => {
+                write!(f, "The session journal is damaged at entry {seq}.")
+            }
+            Self::Store(StoreError::Newer { version }) => {
+                write!(f, "The session requires newer journal version {version}.")
+            }
+            Self::Store(StoreError::Unsure(reason)) => write!(
+                f,
+                "The session store could not confirm the operation ({reason})."
+            ),
+        }
     }
 }
 impl std::error::Error for Error {}
@@ -134,13 +192,19 @@ impl Icarus {
     ) -> Result<Live, Error> {
         let (tx, rx) = mpsc::channel(64);
         let feed = Feed::new();
-        let mut driver =
-            driver::Driver::open(self.clone(), key, opening, how, first, feed.clone()).await?;
+        let mut driver = driver::Driver::open(self.clone(), key, opening, how, first, feed.clone())
+            .await
+            .map_err(|e| e.masked(&self.parts.hidden))?;
         let opened = driver.opened;
-        let start = driver.publish_open()?;
+        let start = driver
+            .publish_open()
+            .map_err(|e| e.masked(&self.parts.hidden))?;
         let (done, closed) = watch::channel(None);
         tokio::spawn(async move {
-            let result = driver.run(rx).await;
+            let result = driver
+                .run(rx)
+                .await
+                .map_err(|e| e.masked(&driver.app.parts.hidden));
             if let Err(err) = &result {
                 driver.failure(err.to_string());
             }
@@ -148,6 +212,7 @@ impl Icarus {
             done.send_replace(Some(result));
         });
         Ok(Live {
+            hidden: self.parts.hidden.clone().into(),
             tx,
             feed,
             opened,
@@ -228,6 +293,7 @@ enum Command {
 }
 #[derive(Clone)]
 pub struct Live {
+    hidden: Arc<[String]>,
     tx: mpsc::Sender<Command>,
     feed: Feed,
     opened: u64,
@@ -276,7 +342,9 @@ impl Live {
     async fn request<T>(&self, build: impl FnOnce(Reply<T>) -> Command) -> Result<T, Error> {
         let (send, recv) = oneshot::channel();
         self.tx.send(build(send)).await.map_err(|_| Error::Closed)?;
-        recv.await.map_err(|_| Error::Closed)?
+        recv.await
+            .map_err(|_| Error::Closed)?
+            .map_err(|e| e.masked(&self.hidden))
     }
     pub async fn say(
         &self,

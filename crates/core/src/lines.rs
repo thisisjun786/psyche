@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Interactive line input and terminal output for the public protocol.
+use crate::protocol::{Event, Outcome, QuestionReason, Request, Role, When};
+use std::fmt;
+use std::io::{self, Write};
+
+pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'static str> {
+    if id == 0 {
+        return Err("request id must be positive");
+    }
+    let line = line.trim_end_matches(['\r', '\n']);
+    let input = line.trim();
+    if input.is_empty() || line.contains(['\r', '\n']) {
+        return Err("expected one nonblank line");
+    }
+    if !input.starts_with('/') {
+        if run.is_some() {
+            return Err("use /interrupt TEXT or /follow TEXT while running");
+        }
+        return Ok(Request::Prompt {
+            id,
+            text: line.into(),
+        });
+    }
+
+    let (name, args) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
+    let args = args.trim_start();
+    match name {
+        "/interrupt" | "/follow" => {
+            if args.is_empty() {
+                return Err("expected /interrupt TEXT or /follow TEXT");
+            }
+            Ok(Request::Words {
+                id,
+                run: run.ok_or("no active run")?.into(),
+                when: if name == "/interrupt" {
+                    When::Interrupt
+                } else {
+                    When::Follow
+                },
+                text: args.into(),
+            })
+        }
+        "/yes" | "/no" => {
+            const USAGE: &str = "expected /yes or /no followed by RUN ACT REVISION PERMISSION";
+            let mut fields = args.split_whitespace();
+            let run = fields.next().ok_or(USAGE)?;
+            let act = fields.next().ok_or(USAGE)?.parse().map_err(|_| USAGE)?;
+            let revision = fields.next().ok_or(USAGE)?.parse().map_err(|_| USAGE)?;
+            let permission = fields.next().ok_or(USAGE)?;
+            if fields.next().is_some()
+                || run.contains(char::is_control)
+                || permission.contains(char::is_control)
+            {
+                return Err(USAGE);
+            }
+            // Only the controller knows whether this exact question is still open.
+            Ok(Request::Decision {
+                id,
+                run: run.into(),
+                act,
+                revision,
+                permission: permission.into(),
+                allow: name == "/yes",
+            })
+        }
+        "/stop" | "/status" | "/history" | "/close" if !args.is_empty() => {
+            Err("unexpected arguments")
+        }
+        "/stop" => Ok(Request::Stop {
+            id,
+            run: run.ok_or("no active run")?.into(),
+        }),
+        "/status" => Ok(Request::Status { id }),
+        "/history" => Ok(Request::History { id }),
+        "/forget" => {
+            let seq = args
+                .parse::<std::num::NonZeroU64>()
+                .map_err(|_| "expected /forget SEQ (see /history)")?;
+            Ok(Request::Forget { id, seq: seq.get() })
+        }
+        "/shorten" | "/close" if run.is_some() => Err("wait for the run to finish or use /stop"),
+        "/shorten" => Ok(Request::Shorten {
+            id,
+            words: args.into(),
+        }),
+        "/close" => Ok(Request::Close { id }),
+        _ => Err("unknown command"),
+    }
+}
+
+// Keep quotes and backslashes intact so the user can inspect the original JSON.
+struct Safe<'a>(&'a str);
+
+impl fmt::Display for Safe<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut start = 0;
+        for (i, ch) in self.0.char_indices() {
+            if ch.is_control() || matches!(ch, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+                f.write_str(&self.0[start..i])?;
+                write!(f, "{}", ch.escape_debug())?;
+                start = i + ch.len_utf8();
+            }
+        }
+        f.write_str(&self.0[start..])
+    }
+}
+
+/// Preserve answer layout and leave the final newline to the caller.
+pub fn write_answer(out: &mut impl Write, text: &str) -> io::Result<()> {
+    let mut start = 0;
+    for (i, separator) in text.match_indices(['\n', '\t']) {
+        write!(out, "{}{separator}", Safe(&text[start..i]))?;
+        start = i + separator.len();
+    }
+    write!(out, "{}", Safe(&text[start..]))
+}
+
+pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
+    match event {
+        Event::Ready {
+            session, resumed, ..
+        } => {
+            let state = if *resumed { "resumed" } else { "ready" };
+            writeln!(out, "Session {} {state}", Safe(session))?;
+        }
+        Event::Accepted { run, message, .. } => {
+            writeln!(out, "Accepted {} for {}", Safe(message), Safe(run))?;
+        }
+        Event::TakenBack { .. } => writeln!(out, "Message withdrawn")?,
+        Event::Forgotten { seq, .. } => writeln!(out, "Forgot message {seq}")?,
+        Event::Replayed { .. } => writeln!(out, "Replay complete")?,
+        Event::ModelChanged { .. } => writeln!(out, "Model changed")?,
+        Event::Text { text, .. } => write_answer(out, text)?,
+        Event::ToolStarted { call, tool, .. } => {
+            writeln!(out, "[{}] Started {}", Safe(call), Safe(tool))?;
+        }
+        Event::ToolEnded { call, outcome, .. } => {
+            let result = match outcome {
+                Outcome::Done => "done",
+                Outcome::Failed => "failed",
+                Outcome::Blocked => "blocked",
+                Outcome::Cut => "cut",
+                Outcome::Unknown => "unknown",
+            };
+            writeln!(out, "[{}] Tool {result}", Safe(call))?;
+        }
+        Event::Permission {
+            reason,
+            run,
+            act,
+            revision,
+            permission,
+            call,
+            tool,
+            arguments,
+            ..
+        } => {
+            writeln!(
+                out,
+                "\nPermission requested for [{}] {}",
+                Safe(call),
+                Safe(tool)
+            )?;
+            writeln!(out, "Arguments: {}", Safe(arguments))?;
+            if *reason == QuestionReason::Unknown {
+                writeln!(
+                    out,
+                    "The earlier outcome is unknown. This action may have succeeded."
+                )?;
+                writeln!(
+                    out,
+                    "Choosing /yes could repeat its effects. Use /no to skip the retry."
+                )?;
+            }
+            for answer in ["/yes", "/no"] {
+                writeln!(
+                    out,
+                    "{answer} {} {act} {revision} {}",
+                    Safe(run),
+                    Safe(permission)
+                )?;
+            }
+        }
+        Event::PermissionClosed {
+            run,
+            act,
+            revision,
+            permission,
+            ..
+        } => {
+            writeln!(
+                out,
+                "Permission closed: {} {act} {revision} {}",
+                Safe(run),
+                Safe(permission)
+            )?;
+        }
+        Event::Decision { taken, .. } => {
+            writeln!(
+                out,
+                "{}",
+                if *taken {
+                    "Answer accepted"
+                } else {
+                    "Answer too late"
+                }
+            )?;
+        }
+        Event::Retrying {
+            after_ms, reason, ..
+        } => {
+            writeln!(out, "Retrying in {after_ms} ms: {}", Safe(reason))?;
+        }
+        Event::Status { run: Some(run), .. } => writeln!(out, "Running {}", Safe(run))?,
+        Event::Status { run: None, .. } => writeln!(out, "Idle")?,
+        Event::History { messages, .. } => {
+            writeln!(out, "History ({} messages)", messages.len())?;
+            for message in messages {
+                let role = match message.role {
+                    Role::User => "User",
+                    Role::Assistant => "Assistant",
+                };
+                if let Some(seq) = message.seq {
+                    write!(out, "[{seq}] ")?;
+                }
+                write!(out, "{role}: ")?;
+                write_answer(out, &message.text)?;
+                writeln!(out)?;
+            }
+        }
+        Event::Shortened { reason, .. } => writeln!(out, "Shortened: {}", Safe(reason))?,
+        Event::StillRunning { run, calls, .. } => {
+            write!(out, "Still running: {}", Safe(run))?;
+            for call in calls {
+                write!(out, " [{}]", Safe(call))?;
+            }
+            writeln!(out)?;
+        }
+        Event::Closed { .. } => writeln!(out, "Session closed")?,
+        Event::Usage {
+            request,
+            attempt,
+            rejected,
+            plain,
+            read,
+            written,
+            output,
+            ..
+        } => {
+            let count = |n: &Option<u64>| n.map_or_else(|| "?".into(), |n| n.to_string());
+            let status = if *rejected { " (rejected)" } else { "" };
+            writeln!(
+                out,
+                "Request {request} attempt {attempt}{status} tokens: plain {}, cache read {}, written {}, output {}",
+                count(plain),
+                count(read),
+                count(written),
+                count(output)
+            )?;
+        }
+        Event::Done { .. } => writeln!(out)?,
+        Event::Stopped { run, .. } => writeln!(out, "Stopped {}", Safe(run))?,
+        Event::Error { code, cause, .. } => {
+            writeln!(out, "Error ({}): {}", Safe(code), Safe(cause))?
+        }
+    }
+    out.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forget_accepts_only_a_positive_sequence_in_chat_and_rpc() {
+        let request = Request::Forget { id: 2, seq: 17 };
+        assert_eq!(command("/forget 17", 2, Some("r")).unwrap(), request);
+        for line in ["/forget", "/forget 0", "/forget -1", "/forget 17 18"] {
+            assert!(command(line, 2, None).is_err());
+        }
+        let mut input = &b"{\"type\":\"forget\",\"id\":2,\"seq\":17}\n\
+                           {\"type\":\"forget\",\"id\":3,\"seq\":0}\n\
+                           {\"type\":\"forget\",\"id\":4,\"seq\":17,\"source\":\"x\"}\n"[..];
+        let mut next = || crate::protocol::receive(&mut input).unwrap().unwrap();
+        assert_eq!(next().unwrap(), request);
+        assert!(next().is_err());
+        assert!(next().is_err());
+    }
+
+    #[test]
+    fn rejected_usage_is_marked_and_legacy_usage_defaults_to_accepted() {
+        let mut usage = serde_json::json!({
+            "type":"usage", "seq":8, "run":"1", "request":2, "attempt":3,
+            "model":"example", "format":"openai-responses", "sent_ms":1,
+            "ended_ms":2, "front_length":12, "front":"abcd"
+        });
+        for rejected in [false, true] {
+            if rejected {
+                usage["rejected"] = true.into();
+            }
+            let event: Event = serde_json::from_value(usage.clone()).unwrap();
+            let mut out = Vec::new();
+            display(&event, &mut out).unwrap();
+            assert_eq!(
+                String::from_utf8(out).unwrap().contains("rejected"),
+                rejected
+            );
+        }
+    }
+
+    #[test]
+    fn midway_delivery_is_explicit() {
+        assert_eq!(
+            command("  hello  \r\n", 1, None),
+            Ok(Request::Prompt {
+                id: 1,
+                text: "  hello  ".into()
+            })
+        );
+        let active = Some("r1");
+        for invalid in [
+            "hello",
+            "/follow",
+            "/interrupt  ",
+            "/close",
+            "/shorten",
+            "/stop r2",
+        ] {
+            assert!(command(invalid, 2, active).is_err());
+        }
+        for (line, when) in [
+            ("/interrupt do it", When::Interrupt),
+            ("/follow do it", When::Follow),
+        ] {
+            assert!(command(line, 2, None).is_err());
+            assert_eq!(
+                command(line, 2, active),
+                Ok(Request::Words {
+                    id: 2,
+                    run: "r1".into(),
+                    when,
+                    text: "do it".into()
+                })
+            );
+        }
+        assert_eq!(
+            command("/stop", 3, active),
+            Ok(Request::Stop {
+                id: 3,
+                run: "r1".into()
+            })
+        );
+        assert!(command("/stop", 3, None).is_err());
+        assert_eq!(command("/status", 4, active), Ok(Request::Status { id: 4 }));
+        assert_eq!(
+            command("/history", 5, active),
+            Ok(Request::History { id: 5 })
+        );
+        assert_eq!(
+            command("/shorten keep this", 6, None),
+            Ok(Request::Shorten {
+                id: 6,
+                words: "keep this".into()
+            })
+        );
+        assert_eq!(command("/close", 7, None), Ok(Request::Close { id: 7 }));
+    }
+
+    #[test]
+    fn answers_echo_only_the_explicit_question() {
+        for invalid in [
+            "/yes",
+            "/no r1",
+            "/yes r1 2 1",
+            "/yes r1 X 1 p1",
+            "/no r1 2 1 p1 x",
+        ] {
+            assert!(command(invalid, 1, Some("r1")).is_err());
+        }
+        let arguments = r#"{"file":"notes.txt","text":"a\nb"}"#;
+        let question = |reason| Event::Permission {
+            seq: 3,
+            reason,
+            proposed: 1,
+            run: "r1".into(),
+            act: 2,
+            revision: 1,
+            permission: "p1".into(),
+            call: "c1".into(),
+            tool: "write".into(),
+            arguments: arguments.into(),
+        };
+        let mut bytes = Vec::new();
+        display(&question(QuestionReason::Permission), &mut bytes).unwrap();
+        let rendered = String::from_utf8(bytes).unwrap();
+        assert!(!rendered.contains("unknown"));
+        assert!(rendered.contains("[c1] write"));
+        assert!(rendered.contains(arguments));
+        let mut bytes = Vec::new();
+        display(&question(QuestionReason::Unknown), &mut bytes).unwrap();
+        let warning = String::from_utf8(bytes).unwrap();
+        assert!(warning.contains("earlier outcome is unknown"));
+        assert!(warning.contains("/yes could repeat its effects"));
+        assert!(warning.contains(arguments));
+        for (line, allow) in [("/yes r1 2 1 p1", true), ("/no r1 2 1 p1", false)] {
+            assert!(rendered.lines().any(|s| s == line));
+            assert!(warning.lines().any(|s| s == line));
+            assert_eq!(
+                command(line, 4, Some("r2")),
+                Ok(Request::Decision {
+                    id: 4,
+                    run: "r1".into(),
+                    act: 2,
+                    revision: 1,
+                    permission: "p1".into(),
+                    allow,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn permission_fields_cannot_insert_lines_or_tabs() {
+        let mut out = Vec::new();
+        display(
+            &Event::Permission {
+                seq: 3,
+                reason: QuestionReason::Permission,
+                proposed: 1,
+                run: "r\n".into(),
+                act: 2,
+                revision: 1,
+                permission: "p\t".into(),
+                call: "c\n".into(),
+                tool: "write\t".into(),
+                arguments: "a\n\tb".into(),
+            },
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "\nPermission requested for [c\\n] write\\t\n\
+             Arguments: a\\n\\tb\n\
+             /yes r\\n 2 1 p\\t\n\
+             /no r\\n 2 1 p\\t\n"
+        );
+    }
+
+    fn shown(text: &str) -> String {
+        let mut out = Vec::new();
+        display(
+            &Event::Text {
+                run: "1".into(),
+                text: text.into(),
+            },
+            &mut out,
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn an_answer_with_two_lines_has_two_lines() {
+        assert_eq!(shown("First.\n\tSecond.\n"), "First.\n\tSecond.\n");
+    }
+
+    #[test]
+    fn an_escape_sequence_is_still_shown_and_not_obeyed() {
+        assert_eq!(shown("\u{1b}[2J"), "\\u{1b}[2J");
+        assert_eq!(shown("a\rb"), "a\\rb");
+    }
+
+    #[test]
+    fn history_preserves_layout_and_escapes_controls() {
+        let mut out = Vec::new();
+        display(
+            &Event::History {
+                id: 1,
+                messages: vec![crate::protocol::VisibleMessage {
+                    seq: None,
+                    role: Role::Assistant,
+                    text: "First.\n\tSecond.\r\x1b".into(),
+                }],
+            },
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            b"History (1 messages)\nAssistant: First.\n\tSecond.\\r\\u{1b}\n"
+        );
+    }
+
+    #[test]
+    fn streams_once_and_escapes_terminal_controls() {
+        let mut out = io::BufWriter::new(Vec::new());
+        for text in ["It'", "s ☃\x1b[2J\r\n"] {
+            display(
+                &Event::Text {
+                    run: "r1".into(),
+                    text: text.into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+            assert!(out.buffer().is_empty());
+        }
+        display(
+            &Event::Done {
+                seq: 1,
+                run: "r1".into(),
+                answer: "duplicate".into(),
+            },
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(
+            out.get_ref().as_slice(),
+            "It's ☃\\u{1b}[2J\\r\n\n".as_bytes()
+        );
+    }
+}

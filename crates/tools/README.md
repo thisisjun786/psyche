@@ -27,6 +27,19 @@ regular file while opening it.
 
 ## File tool limits
 
+Large batches of long edits share one scan of the original file. Each
+matching eight-byte prefix charges the full candidate length against a
+256 MiB comparison budget. If many candidates share a prefix and exhaust
+the budget, the worker refuses the batch before staging any changes.
+
+Byte-limit notices precede the retained data. If `grep` emits an incomplete
+matching line it stops there, so the cut stays at the end of the result.
+For a byte limit the file worker sends the retained UTF-8 byte count on
+its private metadata pipe. `Hands` passes that boundary and completion
+status to the journal to mask a partial configured value. Visible notices,
+line paging and timeouts alone supply no boundary. The worker never
+receives the configured values.
+
 `write` and `edit` require write access to an existing destination. Before
 renaming the staged file, both tools check the original device, inode,
 link count, size, modification time and change time, including nanoseconds.
@@ -36,7 +49,14 @@ timestamps can also miss a same-size save within one clock tick.
 
 Replacement preserves the ordinary permission bits. An edit or overwrite
 loses the original ACLs and extended attributes and can change ownership.
-File tools have no time limit.
+
+Each file operation has a 120-second budget starting at dispatch in the
+worker, after the session lock. `find` and `grep` return collected rows
+with a time-limit notice. `read` and `ls` report a timeout. `write` and
+`edit` check before publication and discard staged output on timeout.
+New parent directories can remain. A rename already in progress can finish.
+Checks run between chunks, directory entries and matching steps. A blocked
+system call or waiting for the session lock requires host cancellation.
 
 ## Shell execution
 
@@ -83,8 +103,13 @@ A daemon that closes all inherited descriptors and detaches before the
 worker identifies it can escape cleanup. With only a visible marker it is
 reported and left running, just like an opened application. Without a
 visible marker it may go undetected. The pipe belongs to the live worker.
-Recovery assumes the worker survives a host crash. If identity or
-termination is uncertain, keep the act unresolved.
+After a host crash, `Tools::survivors` inspects a recorded launch without
+taking the folder lock, waiting for exit or stopping anyone. If the worker
+also died, only the authenticated original session and its attached
+descendants can be identified. The list contains verified descendant PIDs
+and executable basenames, never arguments or marker-only programs. An
+empty list confirms exit. A worker alone, an identity race or an unreadable
+executable leaves the result uncertain. Keep an uncertain act unresolved.
 
 The default shell limit is two minutes. The caller can choose up to thirty
 minutes. Tool data is bounded by `output::MAX_BYTES` per retained buffer.

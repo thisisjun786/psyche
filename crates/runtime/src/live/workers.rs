@@ -6,7 +6,7 @@ use psyche_record::{
 };
 use psyche_types::{Act, ActResult, Entry, Item, events::Event};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     future::pending,
     sync::Arc,
 };
@@ -24,6 +24,7 @@ pub(super) struct Workers {
     queue: VecDeque<Worker>,
     stopped: Vec<(Act, ActResult)>,
     uncertain: Vec<Identity>,
+    descendants: Vec<Launched>,
 }
 
 impl Workers {
@@ -33,7 +34,30 @@ impl Workers {
             queue: VecDeque::new(),
             stopped: Vec::new(),
             uncertain: Vec::new(),
+            descendants: Vec::new(),
         }
+    }
+
+    // These trees have lost their worker. Never signal a PID from a listing.
+    // Ask the adapter about the original launch again on every attempt.
+    pub(super) async fn objection(&mut self) -> Option<String> {
+        let mut left = Vec::new();
+        for receipt in &self.descendants {
+            let Some(processes) = self.tools.survivors(&receipt.identity).await else {
+                return Some(UNCONFIRMED.into());
+            };
+            for (pid, name) in processes {
+                left.push(format!("{name} (PID {pid})"));
+            }
+        }
+        if left.is_empty() {
+            self.descendants.clear();
+            return None;
+        }
+        Some(format!(
+            "Outward actions are blocked until the following processes exit: {}.",
+            left.join(", ")
+        ))
     }
 
     pub(super) async fn launch<S: Store>(
@@ -152,16 +176,18 @@ impl Workers {
 
 enum Scope<'a> {
     Acts(&'a [Act]),
-    Unconfirmed,
+    Unconfirmed(&'a mut HashSet<usize>),
 }
+
+const UNCONFIRMED: &str = "An earlier command could not be confirmed as ended.";
 
 // A cut changes the reducer's marks before the worker exits. A result or a
 // confirmed cut covers only launches preceding it, in that same run.
 pub(super) async fn settle(
     session: &mut Session<super::Journal>,
     items: &[Item],
-    tools: Option<&dyn Tools>,
-) -> Result<(), super::Error> {
+    mut workers: Option<&mut Workers>,
+) -> Result<Vec<Launched>, super::Error> {
     let mut finished = HashMap::new();
     let mut gone = HashMap::new();
     for item in items {
@@ -179,27 +205,48 @@ pub(super) async fn settle(
         }
     }
     let mut reconciled = false;
-    let mut sure = true;
-    for (index, receipt) in launches(session, Scope::Unconfirmed)? {
+    let mut watched = HashSet::new();
+    let mut left = Vec::new();
+    for (index, receipt) in launches(session, Scope::Unconfirmed(&mut watched))? {
         let after = |seq: &u64| *seq > index as u64;
-        if gone.get(&receipt.run).is_some_and(after)
-            || finished.get(&(receipt.run, receipt.act)).is_some_and(after)
+        let tracked = watched.contains(&index);
+        if !tracked
+            && (gone.get(&receipt.run).is_some_and(after)
+                || finished.get(&(receipt.run, receipt.act)).is_some_and(after))
         {
             continue;
         }
-        let tools = tools.ok_or(super::Error::Invalid("missing recovery adapter"))?;
-        sure &= stop_survivor(tools, &receipt.identity).await;
+        let worker = workers
+            .as_deref_mut()
+            .ok_or(super::Error::Invalid("missing recovery adapter"))?;
+        let tools = &*worker.tools;
         reconciled = true;
+        match tools.survivors(&receipt.identity).await {
+            Some(processes) if processes.is_empty() => continue,
+            None if !tracked => {
+                if !stop_survivor(tools, &receipt.identity).await {
+                    return Err(super::Error::Failure(UNCONFIRMED.into()));
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if !tracked {
+            // A later Ended or parked record covers only the new workers.
+            // Keep the original receipt index until the whole tree is gone.
+            let marker = format!("survivor {index}");
+            if session.stored_text(&marker) != marker {
+                return Err(super::Error::Failure(UNCONFIRMED.into()));
+            }
+            session.note(&marker).await?;
+        }
+        worker.descendants.push(receipt.clone());
+        left.push(receipt);
     }
-    if !sure {
-        return Err(super::Error::Failure(
-            "previous worker still running".into(),
-        ));
-    }
-    if reconciled {
+    if reconciled && left.is_empty() {
         session.note("workers gone").await?;
     }
-    Ok(())
+    Ok(left)
 }
 
 impl Drop for Workers {
@@ -230,7 +277,7 @@ async fn stop_survivor(tools: &dyn Tools, identity: &Identity) -> bool {
 // session ownership before passing any recorded identity to the adapter.
 fn launches<S: Store>(
     session: &Session<S>,
-    scope: Scope<'_>,
+    mut scope: Scope<'_>,
 ) -> Result<Vec<(usize, Launched)>, StoreError> {
     let key = session.key();
     let owner = serde_json::json!({
@@ -248,10 +295,20 @@ fn launches<S: Store>(
         // A successful recovery settles all earlier receipts. Keep them for
         // effect checks, which still need the original durable launch index.
         let Some(raw) = entry.get_mut("launched") else {
-            if matches!(scope, Scope::Unconfirmed) && entry["session"] == owner {
+            if let Scope::Unconfirmed(watched) = &mut scope
+                && entry["session"] == owner
+            {
                 match entry["note"].as_str() {
-                    Some("workers gone") => found.clear(),
-                    Some("parked") => found.retain(|(_, r)| entry["run"] != r.run.0),
+                    Some("workers gone") => {
+                        found.clear();
+                        watched.clear();
+                    }
+                    Some(note) if note.starts_with("survivor ") => {
+                        watched.insert(note["survivor ".len()..].parse().map_err(|_| damaged())?);
+                    }
+                    Some("parked") => {
+                        found.retain(|(i, r)| watched.contains(i) || entry["run"] != r.run.0)
+                    }
                     _ => {}
                 }
             }

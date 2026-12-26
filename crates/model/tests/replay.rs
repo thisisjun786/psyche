@@ -157,6 +157,7 @@ fn used() -> Entry {
         front_len: 0,
         front: [0; 32],
         reset: None,
+        rejected: false,
         miss_reason: None,
     }))
 }
@@ -345,6 +346,7 @@ fn fork_and_retry_recover_the_previous_mark_across_a_long_append() {
     let used = |request, w: &Wire| {
         Entry::Used(Box::new(receipt(
             Attempt {
+                rejected: false,
                 request,
                 attempt: 1,
                 model: &first.model,

@@ -43,6 +43,13 @@ fn run() -> Private {
     }
 }
 
+// Allow both default waits (2 s and 4 s) in tests of retry exhaustion.
+fn retry_run() -> Private {
+    let mut task = run();
+    task.limits.ms = 10_000;
+    task
+}
+
 enum Script {
     Stream(Vec<Piece>),
     Fail(ModelError),
@@ -53,6 +60,55 @@ enum Script {
 
 fn done(text: &str) -> Script {
     Script::Stream(vec![Piece::Text(text.into()), Piece::End(Stop::Done)])
+}
+
+fn message(text: &str) -> Block {
+    Block::Opaque {
+        provider: Format::Responses.name().into(),
+        model: run().model,
+        raw: Json(
+            serde_json::json!({
+                "type": "message", "role": "assistant", "id": "msg_1",
+                "content": [{"type": "output_text", "text": text}]
+            })
+            .to_string(),
+        ),
+    }
+}
+
+#[tokio::test]
+async fn private_output_without_deltas() {
+    let (host, _) = host(vec![Script::Stream(vec![
+        Piece::Block(message("2")),
+        Piece::End(Stop::Done),
+    ])]);
+    let mut input = run();
+    input.shape.tries = 1;
+    let result = host.private(input, None, &Cancel::default()).await;
+    assert_eq!(result.end, PrivateEnd::Answer(Json("2".into())));
+}
+
+#[tokio::test]
+async fn private_output_replays_only_the_completed_message_when_preview_differs() {
+    let opaque = message("0");
+    let (host, log) = host(vec![
+        Script::Stream(vec![
+            Piece::Text("1".into()),
+            Piece::Block(opaque.clone()),
+            Piece::End(Stop::Done),
+        ]),
+        done("3"),
+    ]);
+    let result = host.private(run(), None, &Cancel::default()).await;
+    assert_eq!(result.end, PrivateEnd::Answer(Json("3".into())));
+    assert_eq!(log.requests.lock().unwrap()[1].messages[1].blocks, [opaque]);
+}
+
+#[tokio::test]
+async fn private_output_uses_plain_deltas_when_there_is_no_message() {
+    let (host, _) = host(vec![done("4")]);
+    let result = host.private(run(), None, &Cancel::default()).await;
+    assert_eq!(result.end, PrivateEnd::Answer(Json("4".into())));
 }
 
 fn report() -> Usage {
@@ -183,6 +239,60 @@ async fn shape_repair_keeps_prefix_and_final_blocks_without_leaking_into_next_ru
 }
 
 #[tokio::test(start_paused = true)]
+async fn private_retry_schedule_and_provider_hint() {
+    let (runtime, log) = host(vec![
+        Script::Fail(ModelError::Later { after_ms: None }),
+        Script::Fail(ModelError::Later { after_ms: None }),
+        Script::Fail(ModelError::Later { after_ms: None }),
+        Script::Fail(ModelError::Later { after_ms: Some(45) }),
+        done("1"),
+    ]);
+    let mut task = run();
+    task.limits.retries = 4;
+    task.limits.ms = 15_000;
+    let start = Instant::now();
+    let result = runtime.private(task, None, &Cancel::default()).await;
+    assert_eq!(result.end, PrivateEnd::Answer(Json("1".into())));
+    assert_eq!(log.sends.lock().unwrap().len(), 5);
+    assert_eq!(start.elapsed(), Duration::from_millis(14_045));
+}
+
+#[tokio::test(start_paused = true)]
+async fn private_retry_must_leave_time_for_the_next_send() {
+    for after_ms in [None, Some(1000), Some(1001)] {
+        let (runtime, log) = host(vec![
+            Script::Partial(ModelError::Later { after_ms }),
+            done("1"),
+        ]);
+        let start = Instant::now();
+        let result = runtime.private(run(), None, &Cancel::default()).await;
+        assert!(matches!(result.end, PrivateEnd::ModelFailed(_)));
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert_eq!(log.sends.lock().unwrap().len(), 1);
+        assert_eq!(result.usage.len(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn private_retry_is_interruptible() {
+    let (runtime, log) = host(vec![Script::Fail(ModelError::Later {
+        after_ms: Some(900),
+    })]);
+    let cancel = Cancel::default();
+    let mut pending = runtime.private(run(), None, &cancel);
+    tokio::select! {
+        biased;
+        _ = &mut pending => panic!("expected a retry wait"),
+        _ = std::future::ready(()) => {}
+    }
+    cancel.cancel();
+    let start = Instant::now();
+    assert_eq!(pending.await.end, PrivateEnd::Cancelled);
+    assert!(start.elapsed() <= Duration::from_millis(5));
+    assert_eq!(log.sends.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn limits_for_shape_and_transport_are_independent() {
     for (tries, turns, count) in [(2, 4, 2), (3, 1, 1), (0, 1, 0), (2, 0, 0)] {
         let (host, _) = host(vec![done("bad"), done("null")]);
@@ -201,9 +311,9 @@ async fn limits_for_shape_and_transport_are_independent() {
         done("6"),
     ]);
     let start = Instant::now();
-    let result = host.private(run(), None, &Cancel::default()).await;
+    let result = host.private(retry_run(), None, &Cancel::default()).await;
     assert_eq!(result.end, PrivateEnd::Answer(Json("6".into())));
-    assert!(start.elapsed() >= Duration::from_millis(35));
+    assert_eq!(start.elapsed(), Duration::from_millis(6035));
     assert_eq!(result.usage.len(), 5);
     assert_eq!(log.requests.lock().unwrap().len(), 2);
     let sends = log.sends.lock().unwrap();
@@ -211,6 +321,24 @@ async fn limits_for_shape_and_transport_are_independent() {
     assert_eq!(sends[1].0, sends[2].0);
     assert_ne!(sends[2].0, sends[3].0);
     assert_eq!(sends[3].0, sends[4].0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn refusal_after_output_keeps_the_reported_usage() {
+    for started in [false, true] {
+        let mut pieces = vec![Piece::Usage(report())];
+        if started {
+            pieces.push(Piece::Text("partial".into()));
+        }
+        pieces.push(Piece::End(Stop::Refused));
+        let (host, _) = host(vec![Script::Stream(pieces)]);
+        let result = host.private(run(), None, &Cancel::default()).await;
+        assert!(matches!(result.end, PrivateEnd::Refused(_)));
+        assert_eq!(
+            result.usage,
+            [if started { report() } else { Usage::default() }]
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -233,7 +361,7 @@ async fn model_errors_and_deadlines_keep_one_receipt_per_attempt() {
         assert_eq!(result.usage, [Usage::default()]);
     }
     let (runtime, _) = host((0..3).map(|_| Script::Stream(vec![])).collect());
-    let result = runtime.private(run(), None, &Cancel::default()).await;
+    let result = runtime.private(retry_run(), None, &Cancel::default()).await;
     assert!(matches!(result.end, PrivateEnd::ModelFailed(_)));
     assert_eq!(result.usage.len(), 3);
     let (runtime, log) = host(vec![Script::Silent, Script::Hang]);
@@ -263,7 +391,7 @@ async fn exhausted_incomplete_answers_count_even_when_the_last_retry_is_silent()
             Script::Stream(vec![]),
             Script::Fail(ModelError::Later { after_ms: None }),
         ]);
-        let result = runtime.private(run(), None, &Cancel::default()).await;
+        let result = runtime.private(retry_run(), None, &Cancel::default()).await;
         assert_eq!(result.end, PrivateEnd::Unreadable);
         assert_eq!(result.usage.len(), 3);
         assert_eq!(log.requests.lock().unwrap().len(), 1);
@@ -430,7 +558,7 @@ async fn withdrawal_or_two_unknown_checks_prevent_both_kinds_of_retry() {
             .into(),
         )));
         let guarded = host.guarded(checks.clone(), vec![source()]);
-        let result = guarded.private(run(), None, &Cancel::default()).await;
+        let result = guarded.private(retry_run(), None, &Cancel::default()).await;
         assert!(matches!(result.end, PrivateEnd::ModelFailed(_)));
         assert_eq!(result.usage.len(), 1);
         let result = guarded.private(run(), None, &Cancel::default()).await;
@@ -463,7 +591,7 @@ impl Looks for Reader {
 
 #[tokio::test(start_paused = true)]
 async fn looks_require_a_handler_a_declared_name_and_a_complete_turn() {
-    let mut task = run();
+    let mut task = retry_run();
     task.shape.tries = 1;
     task.looks.push(Look {
         name: "inspect".into(),

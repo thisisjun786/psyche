@@ -119,7 +119,19 @@ impl Driver {
                 self.say(text, Delivery::Boundary).await?;
             }
         }
-        workers::settle(&mut self.session, items, self.app.parts.hands.as_deref()).await?;
+        let left = workers::settle(&mut self.session, items, self.workers.as_mut()).await?;
+        for receipt in &left {
+            if receipt.run == self.session.run()
+                && let Some((act, mark)) = self.run.acts.get_mut(receipt.act as usize)
+                && act.rev == receipt.revision
+                && matches!(mark, Mark::Started(_))
+            {
+                *mark = Mark::Unknown;
+            }
+        }
+        if !left.is_empty() && continuing {
+            self.settled().await?;
+        }
         if continuing {
             if self.run.state != State::Ended {
                 self.queue.clear();
@@ -128,11 +140,10 @@ impl Driver {
             return Ok(());
         }
         if self.run.state == State::Stopping {
-            // Reconciliation confirmed the pending cut, even if its original
-            // handle died before it could report Gone.
+            // A surviving command prevents confirmation of the pending cut.
             self.input(Input::Gone {
                 cut: self.run.cuts,
-                sure: true,
+                sure: left.is_empty(),
             })
             .await?;
         }

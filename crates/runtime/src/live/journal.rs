@@ -26,9 +26,22 @@ impl Journal {
         }
     }
 
-    pub(super) async fn commit_open(&self, after: u64) -> Result<(), StoreError> {
+    pub(super) async fn commit_open(
+        &self,
+        after: u64,
+        caller_bytes: Option<[usize; 2]>,
+    ) -> Result<(), StoreError> {
         let mut state = self.state.lock().await;
-        let batch = state.opening.take().ok_or(StoreError::Taken)?;
+        let mut batch = state.opening.take().ok_or(StoreError::Taken)?;
+        // Keep the boundaries on the opening envelope so forks retain them
+        // even when the first entry is the entire copied history.
+        if let Some(lengths) = caller_bytes {
+            let first = batch.first_mut().ok_or(StoreError::Taken)?;
+            let mut line: serde_json::Value =
+                serde_json::from_str(&first.0).map_err(|_| StoreError::Damaged { seq: 1 })?;
+            line["caller_bytes"] = serde_json::json!(lengths);
+            first.0 = line.to_string();
+        }
         if !batch.is_empty() {
             let writer = state.writer.as_mut().ok_or(StoreError::Taken)?;
             let end = self.store.append(writer, after, &batch).await?;

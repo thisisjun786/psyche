@@ -13,44 +13,47 @@ use std::os::fd::AsFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
+fn captured(output: files::Capture, empty: &str) -> String {
+    if let Some(cut) = output.cut {
+        // File workers reserve stderr for a single big-endian byte offset.
+        // A lost signal must not turn a cut into an ordinary completion.
+        if io::stderr().write_all(&(cut as u32).to_be_bytes()).is_err() {
+            std::process::exit(1);
+        }
+    }
+    if output.text.is_empty() {
+        empty.into()
+    } else {
+        output.text
+    }
+}
+
 fn execute(action: Action) -> Result<(String, bool), String> {
     let text = match action {
         Action::Read {
             path,
             offset,
             limit,
-        } => files::read(&path, offset, limit),
-        Action::Write { path, content } => files::write(&path, &content),
+        } => captured(files::read_output(&path, offset, limit)?, ""),
+        Action::Write { path, content } => files::write(&path, &content)?,
         Action::Edit { path, edits } => {
             let replacements = edits
                 .iter()
                 .map(|edit| (edit.old_text.as_str(), edit.new_text.as_str()))
                 .collect::<Vec<_>>();
-            files::edit(&path, &replacements)
+            files::edit(&path, &replacements)?
         }
-        Action::Find { path, pattern } => files::search(&path, &pattern, true).map(|s| {
-            if s.is_empty() {
-                "No matching paths.".into()
-            } else {
-                s
-            }
-        }),
-        Action::Grep { path, pattern } => files::search(&path, &pattern, false).map(|s| {
-            if s.is_empty() {
-                "No matching lines.".into()
-            } else {
-                s
-            }
-        }),
-        Action::Ls { path } => files::ls(&path).map(|s| {
-            if s.is_empty() {
-                "Empty directory.".into()
-            } else {
-                s
-            }
-        }),
+        Action::Find { path, pattern } => captured(
+            files::search_output(&path, &pattern, true)?,
+            "No matching paths.",
+        ),
+        Action::Grep { path, pattern } => captured(
+            files::search_output(&path, &pattern, false)?,
+            "No matching lines.",
+        ),
+        Action::Ls { path } => captured(files::list_output(&path)?, "Empty directory."),
         Action::Shell { command, .. } => return supervise(&command),
-    }?;
+    };
     Ok((text, true))
 }
 

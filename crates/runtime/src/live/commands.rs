@@ -63,15 +63,18 @@ impl Driver {
                 let _ = r.send(self.decide(id, d).await);
             }
             Command::Stop(r) => {
-                if self.run.why == Why::StillRunning && self.cut().await? {
-                    let _ = r.send(Ok(Stopped::Stopped));
-                    return Ok(());
-                }
+                let confirmed = self.run.why == Why::StillRunning && self.cut().await?;
                 if self.active {
                     self.input(Input::Stop).await?;
                     self.effects().await?;
                 }
-                let _ = r.send(Ok(if self.run.why == Why::StillRunning {
+                if let Some(workers) = &mut self.workers
+                    && let Some(reason) = workers.objection().await
+                {
+                    let _ = r.send(Err(Error::Failure(reason)));
+                    return Ok(());
+                }
+                let _ = r.send(Ok(if !confirmed && self.run.why == Why::StillRunning {
                     Stopped::StillRunning(self.run.survivors.clone())
                 } else {
                     Stopped::Stopped

@@ -71,9 +71,38 @@ impl Decoded {
 
 pub(super) fn mask(text: &str, hidden: &[String], cut: Option<usize>) -> String {
     let mut spans: Vec<Range<usize>> = Vec::new();
+    // Decode the captured prefix separately if the suffix itself contains
+    // escapes. Decoding across the cut could otherwise move it inside UTF-8.
+    if let Some(end) = cut
+        && end < text.len()
+    {
+        collect(&text[..end], hidden, Some(end), &mut spans);
+        collect(text, hidden, None, &mut spans);
+    } else {
+        collect(text, hidden, cut, &mut spans);
+    }
+    spans.sort_unstable_by_key(|span| span.start);
+    let mut out = String::with_capacity(text.len());
+    let mut end = 0;
+    for span in spans {
+        if end == 0 || span.start > end {
+            out.push_str(&text[end..span.start]);
+            out.push_str(psyche_masking::SECRET);
+        }
+        end = end.max(span.end);
+    }
+    out.push_str(&text[end..]);
+    out
+}
+
+fn collect(
+    text: &str,
+    hidden: &[String],
+    mut boundary: Option<usize>,
+    spans: &mut Vec<Range<usize>>,
+) {
     let mut layers: Vec<Decoded> = Vec::new();
     let mut current = text;
-    let mut boundary = cut;
     loop {
         for (at, _, end) in super::matches_in(current, hidden, boundary) {
             if end > at {
@@ -95,16 +124,63 @@ pub(super) fn mask(text: &str, hidden: &[String], cut: Option<usize>) -> String 
         layers.push(decoded);
         current = &layers[layers.len() - 1].text;
     }
-    spans.sort_unstable_by_key(|span| span.start);
-    let mut out = String::with_capacity(text.len());
-    let mut end = 0;
-    for span in spans {
-        if end == 0 || span.start > end {
-            out.push_str(&text[end..span.start]);
-            out.push_str(psyche_masking::SECRET);
+}
+
+// A piece can stop after a backslash, partway through a hex unit, or
+// between surrogate halves. A prefix just before it is still undecided.
+fn unfinished(text: &str) -> usize {
+    let start = text.ceil_char_boundary(text.len().saturating_sub(11));
+    for (offset, _) in text[start..].char_indices() {
+        let i = start + offset;
+        let suffix = &text[i..];
+        if suffix == "\\" {
+            return i;
         }
-        end = end.max(span.end);
+        if let Some(hex) = suffix.strip_prefix("\\u") {
+            if hex.len() < 4 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return i;
+            }
+            if let Some(unit) = hex.get(..4)
+                && u16::from_str_radix(unit, 16).is_ok_and(|u| (0xd800..=0xdbff).contains(&u))
+                && hex.len() < 10
+            {
+                return i;
+            }
+        }
     }
-    out.push_str(&text[end..]);
-    out
+    text.len()
+}
+
+pub(super) fn pending(text: &str, hidden: &[String], layers: usize) -> usize {
+    if hidden.is_empty() {
+        return text.len();
+    }
+    let mut end = unfinished(text);
+    if let Some(i) = text.rfind(['«', '[']) {
+        let tail = &text[i..];
+        if psyche_masking::SECRET.starts_with(tail) && tail != psyche_masking::SECRET
+            || psyche_masking::KEY_MASK.starts_with(tail) && tail != psyche_masking::KEY_MASK
+            || tail.starts_with("«redacted:") && !tail.contains('»')
+        {
+            end = end.min(i);
+        }
+    }
+    if layers != 0 && text.contains('\\') {
+        let decoded = Decoded::new(text);
+        if !decoded.offsets.is_empty() {
+            end = end.min(decoded.original(pending(&decoded.text, hidden, layers - 1)));
+        }
+    }
+    let prefix = &text[..end];
+    for (i, ch) in prefix.char_indices() {
+        let rest = &prefix[i..];
+        if hidden.iter().any(|value| {
+            (value.starts_with(ch) || value.trim_start().starts_with(ch))
+                && super::matched(rest, value, true) == Some(rest.len())
+                && super::matched(rest, value, false) != Some(rest.len())
+        }) {
+            return i;
+        }
+    }
+    end
 }

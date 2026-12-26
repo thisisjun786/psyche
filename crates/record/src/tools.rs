@@ -116,6 +116,8 @@ pub enum Effect {
     Unknown,
 }
 
+pub type Survivors = Option<Vec<(u32, String)>>;
+
 pub trait Tools: Send + Sync {
     /// Spawn behind a closed gate. Cancellation must also fail closed.
     fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>>;
@@ -123,6 +125,15 @@ pub trait Tools: Send + Sync {
     /// Verify all identity fields before returning a handle. Never signal
     /// a reused pid. Report CannotTell if the tree cannot be accounted for.
     fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened>;
+
+    /// Inspect the recorded launch without waiting for exit, taking the folder
+    /// lock or ending anything. `Some(nonempty)` lists verified descendants
+    /// by PID and executable basename. A marker alone is insufficient.
+    /// `Some(empty)` confirms the tree is gone. `None` means unsupported
+    /// or uncertain.
+    fn survivors<'a>(&'a self, _identity: &'a Identity) -> BoxFuture<'a, Survivors> {
+        Box::pin(async { None })
+    }
 
     fn check<'a>(&'a self, act: Gone<'a>) -> BoxFuture<'a, Effect>;
 }

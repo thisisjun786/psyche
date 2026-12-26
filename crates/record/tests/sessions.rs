@@ -80,6 +80,7 @@ fn receipt() -> Receipt {
         front: [4; 32],
         front_len: 9,
         reset: None,
+        rejected: false,
         miss_reason: Some("unknown".into()),
     }
 }
@@ -246,6 +247,31 @@ async fn start_format(db: &Sessions, format: Format) -> Session<FileStore> {
     .await
     .unwrap();
     s
+}
+
+#[tokio::test]
+async fn reopened_receipts_keep_rejected_counts_separate() {
+    let folder = Folder::new("rejected");
+    let mut session = start(&Sessions::at(&folder.0)).await;
+    let rejected = Receipt {
+        request: 9,
+        attempt: 1,
+        rejected: true,
+        plain: Some(1_920_000),
+        output: None,
+        first_piece_ms: None,
+        miss_reason: None,
+        ..receipt()
+    };
+    session
+        .record(Entry::Used(Box::new(rejected.clone())))
+        .await
+        .unwrap();
+    drop(session);
+    assert_eq!(
+        Sessions::at(&folder.0).receipts(&key()).unwrap(),
+        [receipt(), rejected]
+    );
 }
 
 #[tokio::test]

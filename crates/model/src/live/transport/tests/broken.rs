@@ -143,6 +143,7 @@ async fn scripted(format: Format, failure: Failure) {
                 "The model returned an invalid or incomplete answer.",
         })
     );
+    assert!(!measurement.rejected);
     let first = measurement.receipt((1, 1), &wire, None, None);
     assert_eq!(first.miss_reason.as_deref(), Some("first"));
     assert_eq!(first.first_piece_ms, None);

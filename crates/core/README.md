@@ -1,0 +1,225 @@
+<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+
+# Psyche Core
+
+The `psyche-core` crate provides command dispatch, plug assembly and the [JSONL protocol](PROTOCOL.md).
+See the [Psyche Core license](LICENSE).
+From the repository root, use the pinned Rust toolchain to install and
+start the command interface. Put Cargo's install directory on your `PATH`.
+
+```sh
+cargo install --locked --path crates/tools && cargo install --locked --path crates/core && psyche --help
+```
+
+`psyche --version` works without settings. Live commands require
+`ICARUS_BASE_URL` and `ICARUS_API_KEY` and exit 3 if either is missing.
+`sessions`, `cache` and `fork` work offline. Keep `psyche-worker` beside
+`psyche`. Choose a working folder that contains neither the installed
+worker nor the sessions directory.
+
+Run the library and integration tests from the repository root.
+
+```sh
+cargo test --locked -p psyche-core
+```
+
+The integration tests use the file journal and both request encoders.
+The scripted tests run without gateway credentials.
+
+## First conversation with the live runtime
+
+Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`
+and `ICARUS_API_KEY` through the environment of the process. Keep both
+out of arguments, project files and session logs.
+Psyche automatically masks gateway keys of eight bytes or more, treats
+shorter gateway keys as ordinary text, and always masks explicitly hidden values.
+
+`PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
+the model name supplied by your gateway. `PSYCHE_FORMAT` selects
+`anthropic-messages` for Opus or `openai-responses` for Astra.
+
+Start a named session.
+
+```sh
+psyche chat --session first
+```
+
+Type a question. While the agent works, use `/interrupt TEXT` to steer at
+the next safe boundary or `/follow TEXT` to queue a follow-up. Inspect the
+exact arguments before entering the displayed `/yes` or `/no` command.
+With one open question, `/yes` or `/no` alone answers it. With several,
+include the displayed run, act, revision and permission ID.
+An approval belongs to one run, act and revision. `/stop` requests a stop.
+Wait for confirmation. Use `/close` when idle.
+
+```sh
+psyche sessions
+psyche resume first
+psyche run --session first "Summarize the last answer."
+psyche cache --session first --jsonl
+```
+
+`resume` alone chooses the most recent session. An ID, title or list number
+must resolve unambiguously. `--session` opens or creates an ID. `--name`
+sets a title. `--sessions DIR` selects the record directory. Use a fresh
+directory for experiments. `fork first second` copies recorded context to
+a new session with the same account affinity.
+New IDs, including fork targets, can contain up to 111 ASCII letters,
+digits, hyphens or underscores.
+
+`run` prints the final answer once. `--file`, `--stdin` and text contribute
+in argument order, separated by newlines. Use `--jsonl` for streamed events.
+`--file` accepts absolute paths and paths relative to the working directory.
+
+Reads need no approval. `--allow write,shell` permits those tools to pass
+the caller's permission check. `--allow all` covers every tool. Both grants
+apply only to new acts in this invocation and expire when it ends. Policy
+and plug refusals still hold. `run` immediately denies other permission
+requests and tells the model so it can finish its answer.
+
+## Engines and memory
+
+Pieria and Moirai are on by default. Use `PSYCHE_ENGINES` to select a
+comma-separated list or `none`. The `--engines` option takes precedence
+in chat and run.
+
+```sh
+psyche run --engines none "Explain the main entry point."
+psyche run --engines moirai --allow remember "Remember that I prefer brief summaries."
+psyche run --engines pieria,moirai --wait-engines "What kind of summaries do I prefer?"
+psyche cache
+```
+
+Pieria supplies the default instructions. Moirai adds relevant private
+notes when it hears a message. Its `remember` and `correct` tools ask
+for permission and save before reporting success. A session keeps the
+instructions and tools it opened with. Turning off Moirai prevents new
+memory actions even when those tools remain in the recorded list.
+Use `/history` in chat to find a user message number, then `/forget 17`
+to withdraw message 17 and the memories that depend on it.
+
+Moirai can also read completed conversations in the selected sessions
+directory in the background. This can include earlier runs made with
+engines off. Use a separate `--sessions DIR` to keep experiments apart.
+By default `run` cancels pending work once the answer is recorded.
+The next start with that engine enabled resumes unfinished work.
+`--wait-engines` gives workers time to finish. If a previous process died
+during a step, this option reports the lease deadline on stderr and waits
+to retry. An open chat also retries without another message. A failed step
+does not change the conversation's exit code.
+
+Cradle is off by default. Select `--engines pieria,moirai,cradle` to
+include it. It stays idle without a plan. For a meeting, put a JSON
+array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
+2030. Before trying them, replace `at` or the first `slots` value with
+the current Unix time in milliseconds. In a macOS or Linux shell, run
+`echo $(( $(date +%s) * 1000 ))` and copy the number into the JSON.
+For `close`, add 3600000 to that number for one hour later. Keep the
+chosen times stable across restarts. Future slots wait until they are
+due. Cradle can close work a day or more overdue as a gap.
+
+```json
+[
+  {"kind":"meet","at":1893456000000,"place":"garden","topic":"seeds",
+   "participants":[
+     {"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":"curious"},
+     {"agent_id":"b","character":"Botanist","place":"garden","free":true,"stance":"friendly"}
+   ]}
+]
+```
+
+A day entry requires a stable `name` unique to that character. Keep it
+unchanged across restarts. Names must be nonempty and cannot contain
+control characters, `/`, `+` or surrounding whitespace. Each slot must
+be strictly earlier than `close`. All times are Unix milliseconds.
+
+```json
+[
+  {"kind":"day","name":"first watch","slots":[1893456000000],"close":1893492000000,
+   "agent":{"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":"curious"}}
+]
+```
+
+A missing or repeated day name disables Cradle for that start. Psyche
+prints a warning and continues the conversation.
+
+`psyche cache` reports conversation and engine totals separately when
+engine calls are present. `psyche cache --session first` shows only that
+conversation. Add `--jsonl` to inspect each attempt. Rejected attempts
+keep their reported counts for inspection and are excluded from totals
+and misses. A question mark indicates a missing count.
+
+## Continuing after a forced end
+
+Use `psyche run --session first "Report what finished."` with the same
+session ID and record directory. If another live process has the session
+open, `run` exits with code 4 and records nothing. An unfinished run keeps
+its recorded tools, instructions, model and effort. Until it finishes,
+specifying a different `--model` or `--effort` gives code 2.
+
+`run` records the new text first, then resumes the unfinished run. It uses
+the launch receipt to find and stop any surviving shell and its descendants
+before starting new work. The model reads the new text at the next safe
+boundary, after pending work settles and before the next model request.
+One invocation waits for the run to finish and all input to be read.
+
+If an act's outcome is unknown, a person must decide whether to repeat it.
+`run` never retries it, even with `--allow all`. It tells the model that
+the outcome is unknown so the model can continue.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Execution or I/O failure |
+| 2 | Bad input |
+| 3 | Configuration error |
+| 4 | Session error |
+| 5 | Chat input ended with an unanswered question |
+| 6 | A tool act was refused |
+| 7 | A tool act has an unknown outcome |
+| 130 | Confirmed stop |
+| 143 | Confirmed stop after SIGTERM |
+
+In chat, run and RPC, SIGINT or SIGTERM requests a stop and waits for
+the runtime to confirm the tools are gone. SIGINT returns 130. If shutdown
+cannot be confirmed, the command warns and returns 1. A second signal
+while waiting forces an immediate exit with the same warning and code 1.
+
+If several apply, the first of 1, 7, 6 wins. `run` reports all problems on
+stderr, naming refused tools and tools with unknown outcomes. A complete
+answer still goes to stdout with exit code 6 or 7.
+
+## Context and privacy
+
+Only the caller supplies permission policy. Folder guides cannot grant
+permissions. On creation, one line in the session instructions names the
+tools' working directory. It is sent to the model. The fixed instructions
+stay the same across folders. A resumed session keeps the original line.
+At opening, applicable AGENTS.md files become notes in order
+from the repository root to the current directory. Links within the checkout
+work. Links outside it are skipped with a warning. If a guide becomes
+unreadable during chat, the previous snapshot stays in effect and the
+message still goes through. Later changes append
+new notes. Changing a file never edits earlier instructions. Use
+`--instructions` and repeated `--append-instructions` at creation.
+
+History excludes model-only notes and withdrawn notes. Withdrawal cannot
+erase a detail already quoted in a reply or tool result. Start a fresh
+session to leave those messages behind.
+
+## Library example
+
+Read one command without invoking a model.
+
+```rust
+use psyche_core::protocol::{Request, receive};
+
+let mut line = &b"{\"type\":\"status\",\"id\":7}\n"[..];
+assert_eq!(receive(&mut line).unwrap(), Some(Ok(Request::Status { id: 7 })));
+```
+
+To register engine plugs before the caller and folder contributions, pass
+the ordered collection to [`assemble`](src/assembly.rs). See the
+[plug examples](tests/assembly.rs) for both opening outlets.

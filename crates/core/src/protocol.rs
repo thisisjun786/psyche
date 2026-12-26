@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Public pipe format. No outlet, execution or journal types cross this boundary.
+use psyche_types::{Delivery, Entry, Item, Reset};
+pub use psyche_types::{How as Outcome, QuestionWhy as QuestionReason, Role};
+use serde::{Deserialize, Serialize};
+use std::io::{self, BufRead, Read, Write};
+
+const MAX_LINE: u64 = 1024 * 1024;
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    Interrupt,
+    Follow,
+}
+
+impl From<When> for Delivery {
+    fn from(when: When) -> Self {
+        match when {
+            When::Interrupt => Self::Boundary,
+            When::Follow => Self::FollowUp,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Prompt {
+        id: u64,
+        text: String,
+    },
+    Words {
+        id: u64,
+        run: String,
+        when: When,
+        text: String,
+    },
+    TakeBack {
+        id: u64,
+        message: String,
+    },
+    Decision {
+        id: u64,
+        run: String,
+        act: u64,
+        revision: u64,
+        permission: String,
+        allow: bool,
+    },
+    Stop {
+        id: u64,
+        run: String,
+    },
+    Status {
+        id: u64,
+    },
+    History {
+        id: u64,
+    },
+    Forget {
+        id: u64,
+        seq: u64,
+    },
+    Shorten {
+        id: u64,
+        words: String,
+    },
+    Replay {
+        id: u64,
+        after: u64,
+    },
+    ChangeModel {
+        id: u64,
+        model: String,
+    },
+    Close {
+        id: u64,
+    },
+}
+
+impl Request {
+    pub fn id(&self) -> u64 {
+        match self {
+            Self::Prompt { id, .. }
+            | Self::Words { id, .. }
+            | Self::TakeBack { id, .. }
+            | Self::Decision { id, .. }
+            | Self::Stop { id, .. }
+            | Self::Status { id }
+            | Self::History { id }
+            | Self::Forget { id, .. }
+            | Self::Shorten { id, .. }
+            | Self::Close { id }
+            | Self::Replay { id, .. }
+            | Self::ChangeModel { id, .. } => *id,
+        }
+    }
+
+    fn valid(&self) -> bool {
+        let token = |s: &str| {
+            !s.is_empty() && !s.contains(char::is_whitespace) && !s.contains(char::is_control)
+        };
+        self.id() != 0
+            && match self {
+                Self::Prompt { text, .. } => !text.trim().is_empty(),
+                Self::Words { run, text, .. } => token(run) && !text.trim().is_empty(),
+                Self::TakeBack { message, .. } => token(message),
+                Self::Forget { seq, .. } => *seq != 0,
+                Self::ChangeModel { model, .. } => token(model),
+                Self::Decision {
+                    run, permission, ..
+                } => token(run) && token(permission),
+                Self::Stop { run, .. } => token(run),
+                Self::Status { .. }
+                | Self::History { .. }
+                | Self::Shorten { .. }
+                | Self::Close { .. }
+                | Self::Replay { .. } => true,
+            }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "QuestionReason", rename_all = "snake_case")]
+enum QuestionJson {
+    Permission,
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Outcome", rename_all = "snake_case")]
+enum OutcomeJson {
+    Done,
+    Failed,
+    Blocked,
+    Cut,
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Role", rename_all = "snake_case")]
+enum RoleJson {
+    User,
+    Assistant,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisibleMessage {
+    /// Only user arrivals can be selected for withdrawal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
+    #[serde(with = "RoleJson")]
+    pub role: Role,
+    pub text: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Event {
+    Ready {
+        version: u32,
+        session: String,
+        resumed: bool,
+    },
+    Accepted {
+        id: u64,
+        run: String,
+        message: String,
+    },
+    TakenBack {
+        id: u64,
+    },
+    Forgotten {
+        id: u64,
+        seq: u64,
+    },
+    Replayed {
+        id: u64,
+    },
+    ModelChanged {
+        id: u64,
+    },
+    Text {
+        run: String,
+        text: String,
+    },
+    ToolStarted {
+        seq: u64,
+        run: String,
+        call: String,
+        tool: String,
+    },
+    ToolEnded {
+        seq: u64,
+        run: String,
+        call: String,
+        tool: String,
+        #[serde(with = "OutcomeJson")]
+        outcome: Outcome,
+    },
+    Permission {
+        seq: u64,
+        #[serde(with = "QuestionJson")]
+        reason: QuestionReason,
+        /// Journal sequence of the act's first proposal, across all revisions.
+        proposed: u64,
+        run: String,
+        act: u64,
+        revision: u64,
+        permission: String,
+        call: String,
+        tool: String,
+        arguments: String,
+    },
+    PermissionClosed {
+        seq: u64,
+        run: String,
+        act: u64,
+        revision: u64,
+        permission: String,
+    },
+    Decision {
+        id: u64,
+        taken: bool,
+    },
+    Retrying {
+        run: String,
+        after_ms: u64,
+        reason: String,
+    },
+    Status {
+        id: u64,
+        run: Option<String>,
+    },
+    History {
+        id: u64,
+        messages: Vec<VisibleMessage>,
+    },
+    Shortened {
+        seq: u64,
+        reason: String,
+    },
+    StillRunning {
+        id: u64,
+        run: String,
+        calls: Vec<String>,
+    },
+    Closed {
+        id: u64,
+    },
+    Usage {
+        seq: u64,
+        run: String,
+        request: u64,
+        attempt: u64,
+        #[serde(default)]
+        rejected: bool,
+        model: String,
+        used: Option<String>,
+        format: String,
+        account: Option<String>,
+        #[serde(rename = "sent_ms")]
+        sent: u64,
+        #[serde(rename = "first_ms")]
+        first_piece: Option<u64>,
+        #[serde(rename = "ended_ms")]
+        ended: u64,
+        front_length: u64,
+        #[serde(rename = "front")]
+        fingerprint: String,
+        reset: Option<String>,
+        plain: Option<u64>,
+        read: Option<u64>,
+        written: Option<u64>,
+        output: Option<u64>,
+        miss: Option<String>,
+    },
+    Done {
+        seq: u64,
+        run: String,
+        answer: String,
+    },
+    Stopped {
+        seq: u64,
+        run: String,
+    },
+    Error {
+        id: Option<u64>,
+        run: Option<String>,
+        code: String,
+        cause: String,
+    },
+}
+
+/// Use the proposal's sequence, even when the question was reissued or revised.
+/// A missing proposal cannot be interpreted as a new act.
+pub fn permission(
+    session: &psyche_record::Session<impl psyche_record::Store>,
+    item: &Item,
+) -> io::Result<Event> {
+    let Entry::Question {
+        why,
+        id,
+        call_id,
+        call,
+    } = &item.event
+    else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a question",
+        ));
+    };
+    let proposed = session
+        .proposed(item.run, call.act.id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing proposal"))?;
+    Ok(Event::Permission {
+        seq: item.seq,
+        proposed,
+        reason: *why,
+        run: item.run.0.to_string(),
+        act: call.act.id,
+        revision: call.act.rev,
+        permission: id.0.to_string(),
+        call: call_id.clone(),
+        tool: call.tool.clone(),
+        arguments: call.args.clone(),
+    })
+}
+
+/// Project a recorded receipt without recalculating the model's cache verdict.
+pub fn usage(item: &Item) -> Option<Event> {
+    let Entry::Used(receipt) = &item.event else {
+        return None;
+    };
+    Some(Event::Usage {
+        seq: item.seq,
+        run: item.run.0.to_string(),
+        request: receipt.request,
+        attempt: receipt.attempt,
+        rejected: receipt.rejected,
+        model: receipt.model.clone(),
+        used: receipt.actual_model.clone(),
+        format: receipt.format.name().into(),
+        account: receipt.account.clone(),
+        sent: receipt.sent_ms,
+        first_piece: receipt.first_piece_ms,
+        ended: receipt.ended_ms,
+        front_length: receipt.front_len as u64,
+        fingerprint: base16ct::lower::encode_string(&receipt.front),
+        reset: receipt.reset.map(|reason| {
+            match reason {
+                Reset::Shortened => "shortened",
+                Reset::ModelChanged => "model_changed",
+                Reset::Withdrawn => "withdrawn",
+            }
+            .into()
+        }),
+        plain: receipt.plain,
+        read: receipt.read,
+        written: receipt.written,
+        output: receipt.output,
+        miss: receipt.miss_reason.clone(),
+    })
+}
+
+impl Event {
+    pub fn send(&self, output: &mut impl Write) -> io::Result<()> {
+        serde_json::to_writer(&mut *output, self).map_err(io::Error::other)?;
+        output.write_all(b"\n")?;
+        output.flush()
+    }
+}
+
+/// A rejected line is recoverable. A transport failure ends the stream.
+pub fn receive(input: &mut impl BufRead) -> io::Result<Option<Result<Request, Box<Event>>>> {
+    let mut line = Vec::new();
+    if input.take(MAX_LINE).read_until(b'\n', &mut line)? == 0 {
+        return Ok(None);
+    }
+    let invalid = |id, cause: &str| {
+        Box::new(Event::Error {
+            id,
+            run: None,
+            code: "invalid".into(),
+            cause: cause.into(),
+        })
+    };
+    if !line.ends_with(b"\n") {
+        input.skip_until(b'\n')?;
+        return Ok(Some(Err(invalid(None, "Oversized or incomplete request."))));
+    }
+    Ok(Some(match serde_json::from_slice::<Request>(&line) {
+        Ok(request) if request.valid() => Ok(request),
+        Ok(request) => Err(invalid(Some(request.id()), "Invalid request fields.")),
+        Err(_) => Err(invalid(None, "Expected a JSON request.")),
+    }))
+}

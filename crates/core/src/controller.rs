@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Keep the caller's view of pending work. The runtime remains authoritative.
+use crate::protocol::{Event, Request};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+pub struct Controller {
+    active: Option<String>,
+    pending: BTreeSet<(u64, u64, String)>,
+}
+
+impl Controller {
+    pub fn active(&self) -> Option<&str> {
+        self.active.as_deref()
+    }
+
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn decision(&self, id: u64, allow: bool) -> Result<Request, &'static str> {
+        let mut questions = self.pending.iter();
+        let (act, revision, permission) = questions.next().ok_or("No open question.")?;
+        if questions.next().is_some() {
+            return Err("Which question? Use /yes or /no followed by RUN ACT REVISION PERMISSION.");
+        }
+        Ok(Request::Decision {
+            id,
+            run: self.active().ok_or("No matching run.")?.into(),
+            act: *act,
+            revision: *revision,
+            permission: permission.clone(),
+            allow,
+        })
+    }
+
+    /// Feed only current events here. A historical replay never opens an act.
+    pub fn observe(&mut self, event: &Event) {
+        match event {
+            Event::Accepted { run, .. } | Event::Status { run: Some(run), .. } => {
+                self.active.get_or_insert_with(|| run.clone());
+            }
+            Event::Permission {
+                run,
+                act,
+                revision,
+                permission,
+                ..
+            } => {
+                if self.active.get_or_insert_with(|| run.clone()) == run {
+                    self.pending.insert((*act, *revision, permission.clone()));
+                }
+            }
+            Event::PermissionClosed {
+                run,
+                act,
+                revision,
+                permission,
+                ..
+            } if self.active() == Some(run) => {
+                self.pending.remove(&(*act, *revision, permission.clone()));
+            }
+            Event::Done { run, .. }
+            | Event::Stopped { run, .. }
+            | Event::Error { run: Some(run), .. }
+                if self.active() == Some(run) =>
+            {
+                self.active = None;
+                self.pending.clear();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn check(&self, request: &Request) -> Result<(), &'static str> {
+        match request {
+            Request::Prompt { .. }
+            | Request::Shorten { .. }
+            | Request::ChangeModel { .. }
+            | Request::Close { .. }
+                if self.active.is_some() =>
+            {
+                Err("A run is in progress.")
+            }
+            Request::Words { run, .. }
+            | Request::Stop { run, .. }
+            | Request::Decision { run, .. }
+                if Some(run.as_str()) != self.active() =>
+            {
+                Err("No matching run.")
+            }
+            Request::Decision {
+                act,
+                revision,
+                permission,
+                ..
+            } if !self
+                .pending
+                .contains(&(*act, *revision, permission.clone())) =>
+            {
+                Err("No matching permission.")
+            }
+            _ => Ok(()),
+        }
+    }
+}

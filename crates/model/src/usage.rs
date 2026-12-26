@@ -65,8 +65,19 @@ impl Observations {
     }
 }
 
+// A provider can replace one cumulative count without repeating the others.
+pub fn merge(total: &mut Usage, update: Usage) {
+    total.input = update.input.or(total.input);
+    total.cache_read = update.cache_read.or(total.cache_read);
+    total.cache_write = update.cache_write.or(total.cache_write);
+    total.output = update.output.or(total.output);
+    total.model = update.model.or_else(|| total.model.take());
+    total.account = update.account.or_else(|| total.account.take());
+}
+
 /// Supplied by the caller even when the stream never produced a piece.
 pub struct Attempt<'a> {
+    pub rejected: bool,
     pub request: u64,
     pub attempt: u64,
     pub model: &'a str,
@@ -119,6 +130,7 @@ fn finish(
 ) -> Receipt {
     let (front_len, front) = wire::front(wire);
     let mut current = Receipt {
+        rejected: attempt.rejected,
         request: attempt.request,
         attempt: attempt.attempt,
         model: attempt.model.into(),
@@ -137,11 +149,17 @@ fn finish(
         reset: attempt.reset,
         miss_reason: None,
     };
-    current.miss_reason = reason(previous, &current).map(String::from);
+    if !current.rejected {
+        current.miss_reason =
+            reason(previous.filter(|(_, r)| !r.rejected), &current).map(String::from);
+    }
     current
 }
 
 pub fn total(receipt: &Receipt) -> Option<u64> {
+    if receipt.rejected {
+        return None;
+    }
     let input = receipt.plain?.checked_add(receipt.read?)?;
     match receipt.format {
         Format::Messages => input.checked_add(receipt.written?),
@@ -156,7 +174,7 @@ pub fn miss(previous: &Receipt, current: &Receipt) -> Option<bool> {
 
 /// Only adjacent requests within five minutes enter this statistic.
 pub fn below_half(previous: &Receipt, current: &Receipt) -> Option<bool> {
-    if current.sent_ms.checked_sub(previous.ended_ms)? > 300_000 {
+    if current.rejected || current.sent_ms.checked_sub(previous.ended_ms)? > 300_000 {
         return None;
     }
     Some(u128::from(current.read?) * 2 < u128::from(total(previous)?))

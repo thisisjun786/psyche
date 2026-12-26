@@ -53,8 +53,9 @@ fn parse_opening(v: &Value) -> Result<Opening, StoreError> {
         parent,
     })
 }
-pub(super) fn encode(item: &Item) -> Value {
+pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
     let (kind, data) = match &item.event {
+        Entry::Truncated { .. } => return Err(StoreError::Damaged { seq: item.seq }),
         Entry::Opened(o) => ("opened", opening(o)),
         Entry::Loop(event) => ("loop", crate::events::encode(event)),
         Entry::Words(m) => (
@@ -137,7 +138,9 @@ pub(super) fn encode(item: &Item) -> Value {
         }
         Entry::Ended { why, answer } => ("ended", json!({"why":why,"answer":answer})),
     };
-    json!({"v":1,"seq":item.seq,"revision":item.revision,"at":item.at.0,"run":item.run.0,"kind":kind,"data":data})
+    Ok(
+        json!({"v":1,"seq":item.seq,"revision":item.revision,"at":item.at.0,"run":item.run.0,"kind":kind,"data":data}),
+    )
 }
 pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
     let seq = get(v, "seq")?;

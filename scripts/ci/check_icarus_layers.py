@@ -24,8 +24,9 @@ ALLOWED = {
     "psyche-behavior": {"psyche-types", "psyche-outlets"},
     "psyche-record": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-masking"},
     "psyche-tools": {"psyche-types", "psyche-outlets", "psyche-record"},
+    "psyche-core": {"psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world"},
 }
-OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-runtime", "psyche-cognition", "psyche-tools", "psyche-world"}
+OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-runtime", "psyche-cognition", "psyche-tools", "psyche-world", "psyche-core"}
 
 
 def packages(root: Path) -> list[dict]:
@@ -48,6 +49,9 @@ def core_dependencies(root: Path, workspace: list[dict]) -> list[str]:
                 continue
             seen.add(source)
             for dep in package["dependencies"]:
+                if dep["name"] == "psyche-core":
+                    alias = f" as {dep['rename']}" if dep["rename"] else ""
+                    errors.append(f"{package['name']} -> psyche-core{alias}: remove the application dependency.")
                 if not dep.get("path"):
                     continue
                 target = Path(dep["path"]).resolve()

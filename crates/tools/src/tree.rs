@@ -21,6 +21,25 @@ pub(crate) fn inspect(pid: u32, start: u64, nonce: &str) -> io::Result<bool> {
     platform::check(pid, start, nonce, false)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn survivors(pid: u32, start: u64, nonce: &str) -> io::Result<Vec<(u32, String)>> {
+    if start == 0 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut names = platform::survivors(pid, start, nonce)?;
+    names.sort_unstable_by_key(|entry| entry.0);
+    Ok(names)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn basename(path: &std::path::Path) -> io::Result<String> {
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidData)?;
+    Ok(name.to_string_lossy().replace(
+        |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'),
+        "?",
+    ))
+}
+
 /// True means gone, false means survivors, errors mean uncertain.
 pub(crate) fn stop(pid: u32, start: u64, nonce: &str) -> io::Result<bool> {
     platform::check(pid, start, nonce, true).map(|alive| !alive)
@@ -427,6 +446,35 @@ mod platform {
         })
     }
 
+    pub(super) fn survivors(pid: u32, start: u64, nonce: &str) -> io::Result<Vec<(u32, String)>> {
+        let launch = launch(pid, start, nonce)?;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let scan = || launch.snapshot(deadline, &HashMap::new(), false);
+        let mut members = scan()?;
+        // As in check, require two empty walks. Never sleep or retry a race.
+        if members.is_empty() {
+            members = scan()?;
+        }
+        let mut names = Vec::new();
+        for (task, fd) in &members {
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            if task.pid == pid {
+                continue;
+            }
+            let path = fs::read_link(format!("/proc/{}/exe", task.pid))?;
+            if &stat(task.pid)? != task || !signal(fd, 0)? {
+                return Err(io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            names.push((task.pid, super::basename(&path)?));
+        }
+        if names.is_empty() && !members.is_empty() {
+            return Err(io::Error::other("worker still active"));
+        }
+        Ok(names)
+    }
+
     // Only the single-threaded subreaper may consume these statuses. ECHILD
     // rules out even a detached orphan missed by a racing directory walk.
     pub(super) fn reap(deadline: Instant) -> io::Result<bool> {
@@ -674,5 +722,14 @@ mod cleanup_tests {
             .unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         }
+    }
+
+    #[test]
+    fn survivor_names_exclude_paths_and_line_breaks() {
+        assert_eq!(
+            basename(std::path::Path::new("/private/a\nb")).unwrap(),
+            "a?b"
+        );
+        assert!(survivors(0, 1, "test").is_err());
     }
 }

@@ -126,6 +126,10 @@ impl Running for Handle {
             if let Some(rx) = self.done.take() {
                 match rx.await {
                     Ok((ActResult::Stopped { gone, text }, _)) => return Stopped { gone, text },
+                    Ok((ActResult::Truncated { mut text, cut, .. }, _)) => {
+                        text.truncate(cut);
+                        return Stopped { gone: true, text };
+                    }
                     Ok((ActResult::Completed(mut text) | ActResult::Failed(mut text), raw_len)) => {
                         // Completion may already be queued when the caller stops.
                         text.truncate(raw_len);
@@ -219,8 +223,7 @@ impl Tools for Hands {
                             gone: true,
                             text: process.partial(),
                         },
-                        Ok(text) if process.failed() => ActResult::Failed(text),
-                        Ok(text) => ActResult::Completed(text),
+                        Ok(text) => completed(text, process.cut, process.failed()),
                         Err(_) => ActResult::Stopped {
                             gone: false,
                             text: process.partial(),
@@ -260,9 +263,90 @@ impl Tools for Hands {
         })
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn survivors<'a>(
+        &'a self,
+        identity: &'a Identity,
+    ) -> BoxFuture<'a, psyche_record::tools::Survivors> {
+        Box::pin(async move {
+            let id = identity.clone();
+            let (tx, rx) = oneshot::channel();
+            std::thread::Builder::new()
+                .spawn(move || {
+                    let _ = tx.send(tree::survivors(id.pid, id.start_time, &marker(&id)));
+                })
+                .ok()?;
+            rx.await.ok()?.ok()
+        })
+    }
+
     fn check<'a>(&'a self, _: Gone<'a>) -> BoxFuture<'a, Effect> {
         // A file's current contents cannot prove which launch changed it.
         // No external receipt exists for arbitrary shell side effects.
         Box::pin(async { Effect::Unknown })
+    }
+}
+
+fn completed(text: String, cut: Option<usize>, failed: bool) -> ActResult {
+    match cut {
+        Some(cut) => ActResult::Truncated { text, cut, failed },
+        None if failed => ActResult::Failed(text),
+        None => ActResult::Completed(text),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_after_queued_truncation_keeps_only_the_captured_data() {
+        let (tx, rx) = oneshot::channel();
+        let text = "日 violet\nstatus".to_owned();
+        let cut = "日 violet".len();
+        let len = text.len();
+        tx.send((completed(text, Some(cut), true), len)).unwrap();
+        let handle = Box::new(Handle {
+            identity: Identity {
+                pid: 0,
+                start_time: 0,
+                launch_id: [0; 16],
+            },
+            cancel: Arc::default(),
+            done: Some(rx),
+            gone: false,
+        });
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert_eq!(
+            handle.stop().as_mut().poll(&mut cx),
+            std::task::Poll::Ready(Stopped {
+                gone: true,
+                text: "日 violet".into()
+            })
+        );
+    }
+
+    #[test]
+    fn completion_preserves_failure_independently_of_byte_limits() {
+        for failed in [false, true] {
+            let text = "日 violet\nstatus".to_owned();
+            let cut = "日 violet".len();
+            assert_eq!(
+                completed(text.clone(), Some(cut), failed),
+                ActResult::Truncated {
+                    text: text.clone(),
+                    cut,
+                    failed
+                }
+            );
+            assert_eq!(
+                completed(text.clone(), None, failed),
+                if failed {
+                    ActResult::Failed(text)
+                } else {
+                    ActResult::Completed(text)
+                }
+            );
+        }
     }
 }

@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Person-directed memory. A correction records the original location so that
+//! checking its outcome never depends on the old fact remaining visible.
+use psyche_cognition::moirai::{FactPlace, Remember};
+use psyche_outlets::past::Line;
+use psyche_record::tools::Effect;
+use psyche_runtime::drive::seat::FileSeat;
+use psyche_types::{At, Call, Json, Owner, Tool};
+use serde::Deserialize;
+use serde_json::json;
+use std::sync::Arc;
+
+pub(crate) fn tools() -> [Tool; 2] {
+    let quote = json!({"type":"string","description":"Exact unique words from the person's message in this turn, without paraphrasing."});
+    let old = json!({"type":"object","additionalProperties":false,
+        "description":"Copy record from ids[i][0] and message, start and end from facts[i] of the recalled memory.",
+        "properties":{"record":{"type":"integer"},"message":{"type":"string"},
+                      "start":{"type":"integer"},"end":{"type":"integer"}},
+        "required":["record","message","start","end"]});
+    [
+        Tool {
+            name: "correct".into(),
+            about: "Replace a recalled fact when the person corrects it. Confirm only after saved."
+                .into(),
+            schema: Json(
+                json!({"type":"object","additionalProperties":false,
+                "properties":{"old":old,"quote":quote},"required":["old","quote"]})
+                .to_string(),
+            ),
+        },
+        Tool {
+            name: "remember".into(),
+            about: "Save a new fact the person asks you to remember. Confirm only after saved."
+                .into(),
+            schema: Json(
+                json!({"type":"object","additionalProperties":false,
+                "properties":{"quote":quote},"required":["quote"]})
+                .to_string(),
+            ),
+        },
+    ]
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Place {
+    record: u64,
+    message: String,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    quote: String,
+    old: Option<Place>,
+}
+
+fn parse(call: &Call) -> Result<(String, Option<FactPlace>), &'static str> {
+    let Arguments { quote, old } =
+        serde_json::from_str(&call.args).map_err(|_| "invalid memory arguments")?;
+    match (call.tool.as_str(), old) {
+        ("remember", None) => Ok((quote, None)),
+        ("correct", Some(p)) if p.record > 0 && !p.message.trim().is_empty() && p.start < p.end => {
+            Ok((
+                quote,
+                Some(FactPlace {
+                    record: p.record,
+                    line: p.message,
+                    start: p.start,
+                    end: p.end,
+                }),
+            ))
+        }
+        _ => Err("invalid memory location"),
+    }
+}
+
+pub(crate) async fn save(
+    seat: &Arc<FileSeat>,
+    owner: &Owner,
+    call: &Call,
+    line: &Line,
+) -> Result<(), String> {
+    let (quote, old) = parse(call)?;
+    seat.put(&line.source)
+        .map_err(|_| "memory source unavailable")?;
+    let memory = Remember::new(seat.clone());
+    let now = At(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "clock unavailable")?
+        .as_millis() as u64);
+    match old {
+        Some(place) => memory.replace(owner, place, line, &quote, now).await,
+        None => memory.keep(owner, line, &quote, now).await,
+    }
+    .map(|_| ())
+    .map_err(|error| error.0)
+}
+
+pub(crate) async fn effect(
+    seat: &Arc<FileSeat>,
+    owner: &Owner,
+    call: &Call,
+    line: &Line,
+) -> Effect {
+    let Ok((quote, old)) = parse(call) else {
+        return Effect::Unknown;
+    };
+    let key = match old {
+        Some(place) => Remember::replace_key(&place, line, &quote),
+        None => Remember::keep_key(line, &quote),
+    };
+    let Ok(key) = key else { return Effect::Unknown };
+    match Remember::new(seat.clone()).done(owner, &key).await {
+        Ok(true) => Effect::Happened,
+        Ok(false) => Effect::DidNotHappen,
+        Err(_) => Effect::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_outlets::{
+        commit::Commit,
+        past::{By, What},
+    };
+    use psyche_types::{Act, Kind, SourceRef};
+
+    fn scene(correct: bool) -> (Call, Line) {
+        let (tool, args, text) = if correct {
+            (
+                "correct",
+                json!({"quote":"Tuesday","old":{"record":1,"message":"one","start":0,"end":6}}),
+                "Tuesday",
+            )
+        } else {
+            ("remember", json!({"quote":"Monday"}), "Monday")
+        };
+        (
+            Call {
+                act: Act {
+                    id: 0,
+                    rev: 0,
+                    kind: Kind::Outward,
+                },
+                tool: tool.into(),
+                args: args.to_string(),
+            },
+            Line {
+                source: SourceRef {
+                    id: if correct { "two" } else { "one" }.into(),
+                    revision: 1,
+                },
+                at: At(1),
+                what: What::Said {
+                    by: By::Person,
+                    text: text.into(),
+                },
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn recovery_checks_the_original_location_even_after_withdrawal() {
+        let dir = std::env::temp_dir().join(format!(
+            "psyche-memory-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let open = || Arc::new(FileSeat::open(dir.join("seat")).unwrap());
+        let seat = open();
+        seat.start("moirai").await.unwrap();
+        let owner = crate::index::owner();
+        for correct in [false, true] {
+            let (call, line) = scene(correct);
+            assert_eq!(
+                effect(&seat, &owner, &call, &line).await,
+                Effect::DidNotHappen
+            );
+            save(&seat, &owner, &call, &line).await.unwrap();
+            assert_eq!(
+                effect(&open(), &owner, &call, &line).await,
+                Effect::Happened
+            );
+        }
+        assert_eq!(seat.read("moirai", &owner, 0, 10).await.unwrap().len(), 2);
+        seat.withdraw("one").unwrap();
+        let (call, line) = scene(true);
+        assert_eq!(
+            effect(&open(), &owner, &call, &line).await,
+            Effect::Happened
+        );
+        std::fs::write(dir.join("seat"), b"{").unwrap();
+        assert_eq!(effect(&seat, &owner, &call, &line).await, Effect::Unknown);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

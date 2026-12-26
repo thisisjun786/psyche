@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+mod support;
+
+use psyche_record::Sessions;
+use psyche_types::{Entry, Owner, Seen, SessionKey};
+use serde_json::{Value, json};
+use std::{path::Path, process::Command};
+use support::Gateway;
+
+fn response(item: Value) -> String {
+    let event = json!({"type":"response.completed","response":{"output":[item]}});
+    format!("data: {event}\n\n")
+}
+
+fn answer() -> String {
+    response(json!({
+        "type":"message","role":"assistant","content":[{"type":"output_text","text":"DONE"}]
+    }))
+}
+
+fn run(root: &Path, gateway: &Gateway, session: &str) -> Command {
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let mut command = support::binary();
+    command
+        .current_dir(work)
+        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_FORMAT", "openai-responses")
+        .env("ICARUS_BASE_URL", gateway.base_url())
+        .env("ICARUS_API_KEY", "local")
+        .args(["run", "--model", "fixture", "--session", session]);
+    command
+}
+
+fn finish(command: &mut Command, prompt: &str) {
+    let output = command.arg(prompt).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("DONE"));
+}
+
+fn selection(root: &Path, session: &str, cli: &[&str], env: Option<&str>) -> Value {
+    let gateway = Gateway::new(vec![answer()]);
+    let mut command = run(root, &gateway, session);
+    if let Some(value) = env {
+        command.env("PSYCHE_ENGINES", value);
+    }
+    finish(command.args(cli), "Hello");
+    let [request]: [Value; 1] = gateway.requests().try_into().unwrap();
+    request
+}
+
+fn check(request: &Value, pieria: bool, moirai: bool) {
+    assert_eq!(
+        request["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("You are Core, a Psyche agent."),
+        pieria
+    );
+    let tools = request["tools"].as_array().unwrap();
+    for name in ["remember", "correct"] {
+        assert_eq!(tools.iter().any(|tool| tool["name"] == name), moirai);
+    }
+}
+
+#[test]
+fn cradle_is_idle_without_characters_for_every_engine_combination() {
+    let dir = tempfile::tempdir().unwrap();
+    for (i, (base, cradle, pieria, moirai)) in [
+        ("none", "cradle", false, false),
+        ("pieria", "pieria,cradle", true, false),
+        ("moirai", "moirai,cradle", false, true),
+        ("pieria,moirai", "pieria,moirai,cradle", true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let get = |name: &str, engines| selection(dir.path(), name, &["--engines", engines], None);
+        let plain = get(&format!("base-{i}"), base);
+        let idle = get(&format!("idle-{i}"), cradle);
+        check(&plain, pieria, moirai);
+        for field in ["instructions", "tools", "input"] {
+            assert_eq!(plain[field], idle[field], "{cradle}: {field}");
+        }
+    }
+}
+
+#[test]
+fn invalid_day_names_disable_only_cradle() {
+    let day = json!({
+        "kind":"day","name":"watch","slots":[1],"close":2,
+        "agent":{"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":""}
+    });
+    let mut missing = day.clone();
+    missing.as_object_mut().unwrap().remove("name");
+    let mut later = day.clone();
+    later["slots"] = json!([3]);
+    later["close"] = json!(4);
+    for (plan, reason) in [
+        (json!([missing]), "invalid cradle.json"),
+        (json!([day, later]), "invalid Cradle schedule"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("cradle.json"), plan.to_string()).unwrap();
+        let gateway = Gateway::new(vec![answer()]);
+        let output = run(dir.path(), &gateway, "plan")
+            .args(["--engines", "cradle", "--wait-engines", "Hello"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "DONE");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim(),
+            format!("psyche: Cradle disabled: {reason}\nSession plan ready")
+        );
+    }
+}
+
+#[test]
+fn cli_overrides_environment_which_overrides_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    check(&selection(root, "default", &[], None), true, true);
+    check(&selection(root, "env", &[], Some("pieria")), true, false);
+    let cli = selection(root, "cli", &["--engines", "moirai"], Some("pieria"));
+    check(&cli, false, true);
+    let none = selection(root, "off", &["--engines", "none"], Some("moirai"));
+    check(&none, false, false);
+}
+
+#[test]
+fn unknown_engine_is_rejected_before_contacting_the_gateway() {
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = Gateway::new(vec![answer()]);
+    let output = run(dir.path(), &gateway, "invalid")
+        .args(["--engines", "unknown", "Hello"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--engines"));
+    assert!(gateway.requests().is_empty());
+}
+
+fn save(root: &Path, tool: &str, prompt: &str, args: Value) {
+    let call = response(json!({
+        "type":"function_call","call_id":"save","name":tool,"arguments":args.to_string()
+    }));
+    let gateway = Gateway::new(vec![call, answer()]);
+    finish(
+        run(root, &gateway, tool).args(["--allow", "remember,correct"]),
+        prompt,
+    );
+    let [_, follow_up]: [Value; 2] = gateway.requests().try_into().unwrap();
+    assert!(follow_up["input"].as_array().unwrap().iter().any(|item| {
+        item["type"] == "function_call_output"
+            && item["call_id"] == "save"
+            && item["output"] == "saved"
+    }));
+}
+
+fn recall(root: &Path, session: &str, expected: &str) -> Value {
+    let gateway = Gateway::new(vec![answer()]);
+    finish(&mut run(root, &gateway, session), "Where is the orchard?");
+    let db = Sessions::at(root.join("sessions"));
+    let key = SessionKey {
+        owner: Owner::new("psyche", "local", "core").unwrap(),
+        name: session.into(),
+    };
+    let entries = db.entries(&key).unwrap();
+    let mut notes = entries.items.iter().filter_map(|item| match &item.event {
+        Entry::Note(name, note) if name == "moirai.heard" => Some(note),
+        _ => None,
+    });
+    let note = notes.next().expect("missing words.heard recall");
+    assert!(notes.next().is_none());
+    assert_eq!(note.seen, Seen::ModelOnly);
+    let [request]: [Value; 1] = gateway.requests().try_into().unwrap();
+    assert!(request["input"].as_array().unwrap().iter().any(|item| {
+        item["content"]
+            .as_array()
+            .is_some_and(|blocks| blocks.iter().any(|block| block["text"] == note.text))
+    }));
+    let history = db.history(&key).unwrap();
+    assert!(
+        history
+            .iter()
+            .any(|item| matches!(item.event, Entry::Words(_)))
+    );
+    assert!(
+        !history
+            .iter()
+            .any(|item| matches!(item.event, Entry::Note(..)))
+    );
+
+    let body: Value = serde_json::from_str(&note.text).unwrap();
+    assert_eq!(body["facts"].as_array().unwrap().len(), 1);
+    let fact = &body["facts"][0];
+    assert_eq!(fact["quote"], expected);
+    assert_eq!(fact["text"], expected);
+    json!({
+        "record":body["ids"][0][0], "message":fact["message"],
+        "start":fact["start"], "end":fact["end"]
+    })
+}
+
+#[test]
+fn correcting_a_recalled_location_replaces_the_private_fact_across_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let first = "The orchard is in Bristol";
+    let next = "The orchard is in York";
+    save(
+        root,
+        "remember",
+        &format!("Remember: {first}."),
+        json!({"quote":first}),
+    );
+    let old = recall(root, "before", first);
+    save(
+        root,
+        "correct",
+        &format!("Correction: {next}."),
+        json!({"old":old,"quote":next}),
+    );
+    recall(root, "after", next);
+}

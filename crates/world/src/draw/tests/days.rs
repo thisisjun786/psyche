@@ -87,6 +87,58 @@ fn past_midnight_close_at_0130() {
     );
 }
 
+// Local midnight in Korea is 15:00 UTC on the previous date.
+fn kst(day: u64, hour: u64, minute: u64) -> u64 {
+    (15 + 24 * day + hour) * HOUR + minute * 60_000
+}
+
+#[test]
+fn consecutive_korean_days_have_disjoint_entry_and_close_keys() {
+    for (start, close) in [
+        (kst(0, 8, 0), kst(0, 23, 30)),
+        (kst(0, 10, 0), kst(1, 1, 30)),
+        (kst(0, 10, 0), kst(1, 9, 30)),
+    ] {
+        let times = [start, kst(0, 18, 0)];
+        live_day(&times, close);
+        let schedule = Schedule::new(
+            owner(),
+            vec![
+                journal("첫날", &times, close),
+                journal("둘째날", &[kst(1, 18, 0), kst(1, 22, 0)], kst(1, 23, 30)),
+            ],
+        )
+        .unwrap();
+        let keys = |activity| {
+            schedule
+                .slots
+                .iter()
+                .filter(|s| s.activity == activity)
+                .map(|s| s.key.as_str())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let first = keys(0);
+        let second = keys(1);
+        assert_eq!(first.len(), 3);
+        assert_eq!(second.len(), 3);
+        assert!(first.is_disjoint(&second), "{first:?} and {second:?}");
+    }
+}
+
+#[test]
+fn slots_exactly_24_hours_apart_keep_distinct_full_timestamps() {
+    let times = [kst(0, 8, 0), kst(1, 8, 0)];
+    let schedule = Schedule::new(owner(), vec![journal("밤샘", &times, kst(1, 9, 30))]).unwrap();
+    let [first, second, close] = schedule.slots.as_slice() else {
+        panic!("expected two entries and a close")
+    };
+    assert_eq!(second.at.0 - first.at.0, 24 * HOUR);
+    assert_ne!(first.key, second.key);
+    assert_eq!(first.key, format!("day/reed/named/밤샘/{}", times[0]));
+    assert_eq!(second.key, format!("day/reed/named/밤샘/{}", times[1]));
+    assert_eq!(close.key, "day/reed/named/밤샘/close");
+}
+
 #[test]
 fn day_name_is_unique_per_character_across_dates() {
     let first = journal("watch", &[HOUR], 2 * HOUR);

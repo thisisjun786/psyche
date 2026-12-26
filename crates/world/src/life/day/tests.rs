@@ -321,6 +321,47 @@ fn new_steps_use_visible_actions_and_count_only_new_plans() {
 }
 
 #[test]
+fn there_is_always_time_to_get_there() {
+    let s = promise();
+    let go = |place: &str, start: &str, end: &str| {
+        let mut a = attempt(start, end);
+        a["place"] = json!(place);
+        a
+    };
+    let Body::Wake(w) = answer(
+        &s,
+        &Life::start(&s),
+        &wake(),
+        json!({"plans":[],"comments":[],"tries":[
+            go("pier","07:31","09:30"), go("cafe","09:30","11:55"),
+            go("cafe","13:00","14:00"), go("pier","14:00","14:10"), go("pier","15:00","16:00")
+        ]}),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    let road = |a: &str, b: &str| s.travel(a, b);
+    assert_eq!(
+        (road("reed-home", "pier"), road("cafe", "pier")),
+        (15 * MINUTE, 20 * MINUTE)
+    );
+    assert_eq!(
+        w.tries
+            .iter()
+            .map(|a| (a.place.as_str(), a.at, a.until))
+            .collect::<Vec<_>>(),
+        [
+            ("pier", at(0, 7, 45), at(0, 9, 30)),
+            ("cafe", at(0, 9, 50), at(0, 11, 40)),
+            // The promise keeps its hour.
+            ("pier", at(0, 12, 0), at(0, 13, 0)),
+            ("cafe", at(0, 13, 20), at(0, 14, 0)),
+            ("pier", at(0, 15, 0), at(0, 16, 0)),
+        ]
+    );
+}
+
+#[test]
 fn midnight_is_inside_the_waking_day() {
     let mut s = setting();
     s.cast[3].sleeps = 90;
@@ -426,7 +467,7 @@ fn changed_day() -> (Setting, Life) {
 fn cancellation_drops_plan_and_its_attempt() {
     let (s, mut life) = changed_day();
     let input: Value = parse(&request(&s, &life, &rethink()).input).unwrap();
-    assert_eq!(input["words"][0]["what"], "Cancel today.");
+    assert_eq!(input["news"][0]["what"], "Cancel today.");
     assert_eq!(input["today"].as_array().unwrap().len(), 2);
     let body = answer(
         &s,

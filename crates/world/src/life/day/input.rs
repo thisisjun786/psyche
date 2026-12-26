@@ -48,6 +48,14 @@ impl Day<'_> {
             && plan.agents.contains(&self.who.id)
     }
 
+    /// Where this character is, and from when they can leave.
+    pub(super) fn here(&self) -> (&PlaceId, Ms) {
+        match self.life.stays.get(&self.who.id) {
+            Some(stay) => (&stay.place, stay.busy_until.max(self.at)),
+            None => (&self.who.home, self.at),
+        }
+    }
+
     /// When everyone else in the plan is awake to hear of a new step.
     pub(super) fn all_awake(&self, plan: &Plan) -> Ms {
         let others = plan.agents.iter().filter(|a| **a != self.who.id);
@@ -96,7 +104,7 @@ impl Day<'_> {
 
     pub(super) fn morning(&self, agenda: Agenda) -> Value {
         let id = &self.who.id;
-        let here = self.life.stays.get(id).map_or(&self.who.home, |s| &s.place);
+        let (here, free) = self.here();
         let places: Vec<_> = self
             .setting
             .places
@@ -132,15 +140,15 @@ impl Day<'_> {
             .collect();
         let today: Vec<_> = agenda.today.iter().map(|a| json!(a)).collect();
         let mut input = json!({"now":self.setting.stamp(self.at),"bedtime":self.setting.stamp(self.until()),
-            "here":here,"places":places,"people":people,"plans":plans,"today":today,"unanswered":agenda.unanswered});
+            "here":here,"free_from":self.setting.stamp(free),"places":places,"people":people,"plans":plans,"today":today,"unanswered":agenda.unanswered});
         if let Due::Rethink { about, .. } = self.due {
-            input["words"] = json!(
+            input["news"] = json!(
                 self.life
                     .known
                     .get(id)
                     .into_iter()
                     .flatten()
-                    .filter(|k| about.contains(&k.seq) && matches!(k.how, How::Told { .. }))
+                    .filter(|k| about.contains(&k.seq))
                     .collect::<Vec<_>>()
             );
         } else {

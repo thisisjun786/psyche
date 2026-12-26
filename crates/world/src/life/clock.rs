@@ -130,6 +130,17 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         }
                     }
                 }
+                // What was said may have settled what they still meant to do.
+                for side in &c.sides {
+                    if life
+                        .days
+                        .get(&side.agent)
+                        .is_some_and(|d| d.awake && !d.tries.is_empty())
+                    {
+                        let news = life.unweighed.entry(side.agent.clone()).or_default();
+                        news.push(entry.seq);
+                    }
+                }
             }
         }
         Body::Open(_) | Body::Turn(_) | Body::Chat(_) => {}

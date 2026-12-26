@@ -156,13 +156,6 @@ impl Day<'_> {
                     .collect::<Vec<_>>()
             );
         } else {
-            input["aim"] = json!(
-                self.setting
-                    .seeds
-                    .iter()
-                    .find(|s| s.agent == *id && s.day == self.day)
-                    .map(|s| &s.aim)
-            );
             input["posts"] = Value::Array(
                 self.shown_posts(&agenda.unread)
                     .map(|(seq, p)| json!({"seq":seq,"author":p.author,"text":p.text}))

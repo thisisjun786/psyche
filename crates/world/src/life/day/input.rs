@@ -127,7 +127,9 @@ impl Day<'_> {
             .filter_map(|a| self.setting.person(a))
             .map(|p| {
                 let toward = bond::toward(self.setting, self.life, id, &p.id);
-                json!({"id":p.id,"name":p.name,"toward":toward})
+                let seen = known::seen(self.life, id, &p.id)
+                    .map(|(at, place)| json!({"at":at,"place":place}));
+                json!({"id":p.id,"name":p.name,"toward":toward,"seen":seen})
             })
             .collect();
         let plans: BTreeMap<_, _> = self

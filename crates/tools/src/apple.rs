@@ -8,6 +8,9 @@ use std::io;
 use std::mem::{size_of, size_of_val};
 use std::time::{Duration, Instant};
 
+#[path = "apple_pipe.rs"]
+mod pipe;
+
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid macOS process listing")
 }
@@ -197,6 +200,7 @@ struct Launch {
     start: u64,
     marker: String,
     deadline: Instant,
+    writer: Option<pipe::Endpoints>,
 }
 
 impl Launch {
@@ -310,7 +314,8 @@ impl Launch {
                 return Err(io::Error::other("cannot verify worker launch marker"));
             }
             authenticated |= original && (marked || remembered);
-            if original || marked || remembered {
+            if original || marked || remembered || self.writer.is_some_and(|w| w.held_by(task.pid))
+            {
                 members.push(task);
                 included.insert(task.pid);
             }
@@ -382,16 +387,28 @@ impl Launch {
 }
 
 pub(super) fn check(pid: u32, start: u64, nonce: &str, stop: bool) -> io::Result<bool> {
-    walk(pid, start, nonce, stop, false)
+    walk(pid, start, nonce, stop, None)
 }
 
 /// Called by the single-threaded session leader after waiting for the shell.
 /// True means background work was killed and its disappearance confirmed.
-pub(super) fn cleanup(pid: u32, start: u64, nonce: &str) -> io::Result<bool> {
-    walk(pid, start, nonce, true, true)
+pub(super) fn cleanup(
+    pid: u32,
+    start: u64,
+    nonce: &str,
+    reader: io::PipeReader,
+) -> io::Result<bool> {
+    walk(pid, start, nonce, true, Some(reader))
 }
 
-fn walk(pid: u32, start: u64, nonce: &str, stop: bool, inside: bool) -> io::Result<bool> {
+fn walk(
+    pid: u32,
+    start: u64,
+    nonce: &str,
+    stop: bool,
+    mut reader: Option<io::PipeReader>,
+) -> io::Result<bool> {
+    let inside = reader.is_some();
     if !(2..=i32::MAX as u32).contains(&pid)
         || (pid == std::process::id()) != inside
         || start == 0
@@ -400,11 +417,12 @@ fn walk(pid: u32, start: u64, nonce: &str, stop: bool, inside: bool) -> io::Resu
     {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let launch = Launch {
+    let mut launch = Launch {
         pid,
         start,
         marker: format!("PSYCHE_LAUNCH={nonce}"),
         deadline: Instant::now() + Duration::from_secs(1),
+        writer: None,
     };
     // SAFETY: sysconf takes only a scalar query selector.
     let max = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
@@ -432,6 +450,18 @@ fn walk(pid: u32, start: u64, nonce: &str, stop: bool, inside: bool) -> io::Resu
             members.swap_remove(leader);
         }
         if members.is_empty() {
+            if let Some(reader) = &mut reader
+                && !pipe::eof(reader, launch.deadline)?
+            {
+                // Only pay for descriptor discovery when ordinary cleanup
+                // missed a writer. Never infer closure from a failed lookup.
+                if launch.writer.is_some() {
+                    return Err(io::Error::other("unidentified shell pipe writer"));
+                }
+                launch.writer = Some(pipe::Endpoints::writer(reader)?);
+                empty = false;
+                continue;
+            }
             // A process can fork and exit during a walk.
             if empty {
                 return Ok(inside && ended);
@@ -465,6 +495,7 @@ mod tests {
             start: 1,
             marker: String::from("PSYCHE_LAUNCH=test"),
             deadline: Instant::now() + Duration::from_secs(1),
+            writer: None,
         }
     }
 

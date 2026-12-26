@@ -11,10 +11,18 @@ pub const TOOL_FAILED: u8 = 2;
 
 /// End background jobs of the calling worker only.
 #[doc(hidden)]
-pub fn finish_background() -> std::io::Result<bool> {
+pub fn finish_background(
+    #[cfg(target_os = "macos")] reader: std::io::PipeReader,
+) -> std::io::Result<bool> {
     let pid = std::process::id();
     let marker = std::env::var("PSYCHE_LAUNCH").map_err(|_| std::io::ErrorKind::InvalidInput)?;
-    tree::cleanup(pid, tree::started(pid)?, &marker)
+    tree::cleanup(
+        pid,
+        tree::started(pid)?,
+        &marker,
+        #[cfg(target_os = "macos")]
+        reader,
+    )
 }
 
 /// Freeze this catalog when opening the session. On resume use its record.

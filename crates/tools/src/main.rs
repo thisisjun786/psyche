@@ -71,15 +71,45 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
         .stdin(Stdio::null())
         .stderr(errors)
         .args(["-c", command]);
+    #[cfg(target_os = "macos")]
+    let (reader, writer) = io::pipe().map_err(|e| e.to_string())?;
     let status = if std::env::args_os().nth(1).as_deref() == Some("--confined".as_ref()) {
         shell.env("PATH", "/usr/lib/klibc/bin:/usr/bin:/bin");
         confined(shell)?
     } else {
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::process::CommandExt;
+
+            let fd = writer.as_raw_fd();
+            // SAFETY: fcntl is async-signal-safe. Only the child duplicates
+            // the live writer, above the shell's usual redirection slots.
+            unsafe {
+                shell.pre_exec(move || {
+                    if libc::fcntl(fd, libc::F_DUPFD, 10) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            let mut child = shell
+                .spawn()
+                .map_err(|e| format!("cannot run shell: {e}"))?;
+            drop(writer);
+            child
+                .wait()
+                .map_err(|e| format!("cannot wait for shell: {e}"))?
+        }
+        #[cfg(not(target_os = "macos"))]
         shell
             .status()
             .map_err(|e| format!("cannot run shell: {e}"))?
     };
-    let ended = match psyche_tools::finish_background() {
+    let ended = match psyche_tools::finish_background(
+        #[cfg(target_os = "macos")]
+        reader,
+    ) {
         Ok(ended) => ended,
         Err(_) => {
             eprintln!("\n[{status}]\nBackground process exit unconfirmed.");

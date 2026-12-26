@@ -28,11 +28,22 @@ pub(crate) fn stop(pid: u32, start: u64, nonce: &str) -> io::Result<bool> {
 
 /// Called by the worker after reaping its shell. True if we ended background work.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn cleanup(pid: u32, start: u64, nonce: &str) -> io::Result<bool> {
+pub(crate) fn cleanup(
+    pid: u32,
+    start: u64,
+    nonce: &str,
+    #[cfg(target_os = "macos")] reader: io::PipeReader,
+) -> io::Result<bool> {
     if pid != std::process::id() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    platform::cleanup(pid, start, nonce)
+    platform::cleanup(
+        pid,
+        start,
+        nonce,
+        #[cfg(target_os = "macos")]
+        reader,
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -649,7 +660,14 @@ mod cleanup_tests {
         // Include a valid-looking PID so ordinary range checks cannot suffice.
         let foreign = if std::process::id() == 42 { 43 } else { 42 };
         for pid in [0, foreign, u32::MAX] {
-            let error = cleanup(pid, 123, "abc").unwrap_err();
+            let error = cleanup(
+                pid,
+                123,
+                "abc",
+                #[cfg(target_os = "macos")]
+                io::pipe().unwrap().0,
+            )
+            .unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         }
     }

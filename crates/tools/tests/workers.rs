@@ -5,6 +5,10 @@ mod process;
 #[path = "../src/tree.rs"]
 mod tree;
 
+#[cfg(target_os = "macos")]
+#[path = "workers/detached.rs"]
+mod detached;
+
 use process::Process;
 use psyche_tools::{TOOL_FAILED, catalog, output};
 use serde_json::json;

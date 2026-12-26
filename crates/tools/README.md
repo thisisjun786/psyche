@@ -39,13 +39,23 @@ Some metadata queries can still succeed.
 The foreground command determines success. When it exits, the worker ends
 remaining background jobs and reports that cleanup. Linux uses pidfds and
 a subreaper to track children even when they start a new session.
+
 macOS checks the session, ancestry and inherited launch marker. Unreadable
 unrelated processes do not restart the scan. The worker cross-checks child
-lists and rechecks previously identified processes. Unresolved evidence of
-a survivor prevents confirmation. Each signal targets one PID after a fresh
-start time check. Darwin cannot pin the PID across the
-last check and signal. Detached orphans that discard the marker can be
-unidentifiable. Recovery assumes the worker survives a host
+lists and rechecks previously identified processes. Each signal targets
+one PID after a fresh start time check. Darwin cannot pin the PID across
+the last check and signal.
+
+macOS can hide a system program's environment even when it inherited the
+marker. The shell also inherits a private pipe writer separate from its
+standard streams. After foreground exit the worker requires EOF on the
+reader before confirming cleanup. If a writer remains, the worker looks
+for matching pipe endpoints and checks each holder's identity. An open
+pipe with no identifiable holder leaves cleanup unconfirmed.
+
+A daemon that closes all inherited descriptors, leaves the session and
+loses its observable marker before discovery can still escape. The pipe
+belongs to the live worker. Recovery assumes the worker survives a host
 crash. If identity or termination is uncertain, keep the act unresolved.
 
 The default shell limit is two minutes. The caller can choose up to thirty

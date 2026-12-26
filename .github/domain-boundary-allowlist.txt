@@ -8,116 +8,8 @@ core/src/memory/people.rs use crate::goals::cards::keeper
 core/src/memory/people.rs use crate::goals::cards::open_identity
 core/src/memory/people.rs use crate::goals::cards::update_identity
 # Existing crossings found when coverage expanded to all core files, lina-node and SQL definitions (lina#1874).
-services/node/src/drive.rs use lina_core::permissions::secrets::in_a_file
-services/node/src/engine.rs use lina_core::RESULT_MAX
-services/node/src/engine.rs use lina_core::skills::GATED
-services/node/src/folder.rs use lina_core::artifacts
-services/node/src/folder.rs use lina_core::artifacts::valid
-services/node/src/forge_check.rs use lina_core::forge::jobs::Job
-services/node/src/forge_check.rs use lina_core::forge::jobs::Request
-services/node/src/forge_check.rs use lina_core::forge::jobs::Request::End
-services/node/src/forge_check.rs use lina_core::forge::jobs::Request::Offer
-services/node/src/main.rs use lina_core::VERSION
-services/node/src/main.rs use lina_core::permissions::keep::remote::collect_unused
-services/node/src/main.rs use lina_core::permissions::keep::remote::remove
-services/node/src/protocol.rs use lina_core::VERSION
-services/node/src/protocol.rs use lina_core::artifacts
-services/node/src/protocol.rs use lina_core::artifacts::sha256
-services/node/src/protocol.rs use lina_core::forge::jobs::Job
-services/node/src/protocol.rs use lina_core::forge::jobs::Request
-services/node/src/retention_tests.rs use lina_core::permissions::keep
-services/node/src/retention_tests.rs use lina_core::permissions::keep::FOLDER
-services/node/src/retention_tests.rs use lina_core::permissions::keep::store_size
-services/node/src/retention_tests.rs use lina_core::permissions::keep::stored
-services/node/src/skills.rs use lina_core::artifacts
-services/node/src/skills.rs use lina_core::artifacts::valid
-core/src/forge.rs read goals.artifacts 2
-core/src/forge.rs read goals.commit_failures 2
-core/src/forge.rs read goals.goals 4
-core/src/forge.rs read goals.runs 3
-core/src/forge.rs read goals.tasks 3
-core/src/forge.rs write goals.artifacts
-core/src/forge.rs write goals.commit_failures 2
-core/src/forge/jobs.rs read goals.forge_decisions
-core/src/forge/jobs.rs read goals.forge_jobs 3
-core/src/forge/jobs.rs read goals.goals 2
-core/src/forge/jobs.rs read goals.pull_request_merges
-core/src/forge/jobs.rs read goals.pull_requests
-core/src/forge/jobs.rs read goals.runs 5
-core/src/forge/jobs.rs read goals.tasks 2
-core/src/forge/jobs.rs write goals.forge_jobs 3
-core/src/forge/jobs.rs write goals.forge_offers
-core/src/forge/jobs.rs write goals.todos
-core/src/forge/pulls.rs write goals.forge_jobs
-core/src/forge/pulls/required.rs read goals.forge_jobs 3
-core/src/forge/pulls/required.rs read goals.forge_offers
-core/src/forge/pulls/required.rs read goals.pull_request_checks
-core/src/forge/pulls/required.rs read goals.runs
-core/src/forge/pulls/required.rs read goals.tasks
-core/src/forge/pulls/required.rs write goals.forge_jobs 4
-core/src/application/intake/exchange.rs read goals.goals
-core/src/application/intake/store.rs read goals.goals 4
-core/src/application/intake/store.rs read goals.runs
-core/src/application/intake/store.rs read goals.todos 5
-core/src/application/intake/store.rs read public.nodes
-core/src/application/intake/store.rs read world.agent_list
-core/src/main.rs read goals.goals
-core/src/main.rs read world.person
 core/src/platform/models/model.rs read goals.goals
-core/src/adapters/push.rs read goals.todos
-core/src/adapters/push.rs read world.agent_list
-core/src/cli/read_back.rs read world.agents
-core/src/adapters/serve/device_sign_in.rs read public.node_asks
-core/src/adapters/serve/device_sign_in.rs read public.nodes
-core/src/adapters/serve/devices.rs read permissions.connections
-core/src/adapters/serve/goal_sources.rs read goals.artifacts
-core/src/adapters/serve/goal_sources.rs read goals.goals 2
-core/src/adapters/serve/goal_sources.rs read goals.runs 3
-core/src/adapters/serve/goal_sources.rs read goals.tasks 3
-core/src/adapters/serve/goal_sources.rs read public.nodes 2
-core/src/adapters/serve/items.rs read goals.goals
-core/src/adapters/serve/items.rs read goals.report_item_images
-core/src/adapters/serve/items.rs read goals.report_items 2
-core/src/adapters/serve/items.rs read goals.todos 2
-core/src/adapters/serve/items.rs read permissions.decisions 2
-core/src/adapters/serve/items.rs read permissions.mcp_registrations
-core/src/adapters/serve/items.rs read permissions.mcp_results
-core/src/adapters/serve/items.rs read world.agents
-core/src/adapters/serve/items.rs write permissions.mcp_results
-core/src/adapters/serve/mail_period.rs read memory.routine_bindings
-core/src/adapters/serve/mail_period.rs read public.fires 2
-core/src/adapters/serve/node.rs read goals.goals 2
-core/src/adapters/serve/node.rs read goals.runs 4
-core/src/adapters/serve/node.rs read goals.tasks 3
-core/src/adapters/serve/node.rs read memory.reads
-core/src/adapters/serve/node.rs write goals.runs
-core/src/adapters/serve/node/act.rs read goals.runs
-core/src/adapters/serve/node/check.rs read goals.end_reports
-core/src/adapters/serve/node/kept.rs read permissions.decisions 2
-core/src/adapters/serve/node/kept.rs read public.nodes
-core/src/adapters/serve/node/kept.rs write permissions.decisions
-core/src/adapters/serve/node/model.rs read goals.runs 2
-core/src/adapters/serve/node/usage.rs read goals.goals
-core/src/adapters/serve/node/usage.rs read goals.runs
-core/src/adapters/serve/node/usage.rs read goals.tasks
-core/src/adapters/serve/oauth.rs read world.agents
-core/src/adapters/serve/preview.rs read goals.runs 3
-core/src/adapters/serve/preview.rs read goals.tasks 2
-core/src/adapters/serve/receipt.rs call goals.goal_receipts
-core/src/adapters/serve/work_search.rs read goals.artifacts
-core/src/adapters/serve/work_search.rs read goals.goals
-core/src/adapters/serve/work_search.rs read goals.items
-core/src/adapters/serve/work_search.rs read goals.report_items
-core/src/adapters/serve/work_search.rs read goals.runs
-core/src/adapters/serve/work_search.rs read goals.tasks
-core/src/adapters/serve/work_search.rs read goals.todos
-core/src/adapters/serve/work_search.rs read memory.pages
-core/src/adapters/serve/work_search.rs read world.agent_list
 core/src/application/services/mcp.rs write permissions.mcp_results
-core/src/adapters/tools/goal_set.rs read goals.goals 2
-core/src/adapters/tools/goal_set.rs read goals.runs
-core/src/adapters/tools/goal_set.rs read goals.tasks
-core/src/adapters/tools/goal_tell.rs read goals.goals 2
 core/src/adapters/tools/open.rs call memory.open_channel_message
 core/src/adapters/tools/open.rs call memory.read_span
 core/src/adapters/tools/open.rs call memory.span_readable
@@ -128,10 +20,6 @@ core/src/adapters/tools/open.rs read memory.lines
 core/src/adapters/tools/open.rs read memory.pages
 core/src/adapters/tools/open.rs read memory.sources
 core/src/adapters/tools/open.rs read memory.spans
-core/src/adapters/tools/plan.rs read goals.decisions
-core/src/adapters/tools/plan.rs read goals.goals 2
-core/src/adapters/tools/plan.rs read goals.tasks 6
-core/src/adapters/tools/plan.rs read goals.todos
 core/src/adapters/tools/remember.rs call memory.page_of
 core/src/adapters/tools/remember.rs call memory.remember_line
 core/src/adapters/tools/remember.rs read memory.lines
@@ -140,7 +28,6 @@ core/src/adapters/tools/rule.rs call memory.rule_reason
 core/src/adapters/tools/rule.rs read memory.corrections
 core/src/adapters/tools/rule.rs read memory.standing_rules 3
 core/src/adapters/tools/rule.rs write memory.corrections
-core/src/adapters/tools/run_note.rs read goals.runs
 core/src/adapters/tools/search.rs call memory.fold
 core/src/adapters/tools/search.rs call memory.search
 core/src/adapters/tools/search.rs call memory.search_channels
@@ -148,18 +35,6 @@ core/src/adapters/tools/search.rs call memory.term
 core/src/adapters/tools/search.rs read memory.line_sources
 core/src/adapters/tools/search.rs read memory.lines
 core/src/adapters/tools/search.rs read memory.pages
-core/src/adapters/tools/todo_close.rs read goals.todo_evidence
-core/src/adapters/tools/todo_close.rs read goals.todos 2
-core/src/adapters/tools/todo_open.rs read goals.goals
-core/src/adapters/tools/todo_open.rs read goals.todos
-core/src/adapters/tools/verify.rs read goals.runs 3
-core/src/adapters/tools/verify.rs read goals.tasks
-core/src/adapters/tools/work_list.rs read goals.goals
-core/src/adapters/tools/work_list.rs read goals.items
-core/src/adapters/tools/work_list.rs read goals.tasks
-core/src/adapters/tools/work_list.rs read goals.todos
-core/src/adapters/tools/work_list.rs read world.agent_list
-core/src/adapters/tools/work_list.rs read world.person
 core/src/application/evaluation/voice.rs read goals.items
 core/src/application/evaluation/voice.rs read goals.todos
 storage/postgres/migrations/0206_domain_schemas.sql:memory.taste_check_evidence read talk.messages

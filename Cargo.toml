@@ -1,5 +1,7 @@
 [workspace]
-members = ["core", "storage", "cognition-engine", "contracts/masking", "services/node", "services/telegram", "tests/mock-gateway"]
+members = ["storage", "cognition-engine", "contracts/masking", "tests/mock-gateway"]
+# Here with its history, but it does not build alone yet (docs/development/not-running-yet.md).
+exclude = ["core"]
 resolver = "3"
 
 # The one version of everything this repository ships (docs/development/versioning.md).

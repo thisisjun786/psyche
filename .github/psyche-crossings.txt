@@ -1,0 +1,266 @@
+# What Psyche still points to in LINA's repository, for scripts/ci/check_psyche_alone.py. The list only shrinks.
+# When a crossing is gone, run the script with --shrink.
+
+.github/actions/detect-changes/action.yml services/helper
+.github/actions/linux-rust-tests/action.yml deploy/server/lina-node.apparmor
+.github/domain-boundary-allowlist.txt core/src/main.rs 2
+agent-runtime/packages/coding-agent/src/tools/browser.ts services/browser/src/protocol.ts
+contracts/README.md apps/client/src/api 2
+contracts/masking/README.md services/helper/macos
+contracts/masking/README.md services/helper/macos/app/Sources/HelperCore/CaptureMask.swift
+core/build.rs docs/releases 2
+core/src/adapters/AGENTS.md contracts/openapi/talk.yaml
+core/src/adapters/AGENTS.md core/src/talk/routes.rs
+core/src/adapters/tools.rs contracts/openapi/talk.yaml
+core/src/application/upkeep/backup.rs deploy/server/install.sh
+core/src/permissions/policy.rs apps/web/index.html
+core/src/platform/AGENTS.md contracts/openapi/platform.yaml
+core/src/platform/models/model/magpie.rs contracts/openapi/platform-node.yaml
+core/src/talk/AGENTS.md contracts/openapi/talk.yaml 2
+core/src/talk/AGENTS.md core/src/adapters/serve/talk.rs
+core/src/talk/AGENTS.md core/src/talk.rs
+core/src/talk/AGENTS.md core/tests/talk/failure.rs
+core/src/talk/AGENTS.md core/tests/talk_queued_edits.rs
+core/tests/fixtures/judge/world-eval.md core/src/adapters/serve.rs 3
+core/tests/fixtures/judge/world-eval.md core/src/platform/outgoing/dispatch.rs
+core/tests/fixtures/judge/world-eval.md core/src/talk/awaiting.rs
+core/tests/kits/browser.rs services/browser/test/kit.test.ts
+core/tests/kits/refs.rs agents/prompts/workers/lead.md
+core/tests/memory_suite/storage_backup.rs deploy/server/install.sh
+core/tests/runtime_comparison.rs core/src/talk/before.rs
+core/tests/talk/harness.rs contracts/openapi/talk.yaml
+core/tests/talk/reads.rs contracts/openapi/channels.yaml
+core/tests/talk/reads.rs contracts/openapi/goals.yaml
+core/tests/talk/reads.rs contracts/openapi/platform.yaml
+core/tests/talk/reads.rs contracts/openapi/talk.yaml
+docs/core/README.md contracts/openapi/capture.yaml
+docs/core/README.md contracts/openapi/channels.yaml
+docs/core/README.md contracts/openapi/goals.yaml
+docs/core/README.md contracts/openapi/platform-node.yaml
+docs/core/README.md contracts/openapi/platform.yaml 3
+docs/core/README.md contracts/openapi/talk.yaml
+docs/core/README.md core/src/adapters/push.rs
+docs/core/README.md core/src/adapters/serve/devices.rs
+docs/core/README.md core/src/platform/events.rs
+docs/core/README.md core/src/platform/outgoing.rs
+docs/core/README.md services/telegram
+docs/core/bench.md core/benches/concurrent_admission.rs
+docs/core/bench.md core/benches/turn_path.rs
+docs/core/bench.md core/src/talk/run.rs 2
+docs/core/bench.md core/tests/engine_local/admission.rs
+docs/core/engine.md contracts/openapi/platform-node.yaml
+docs/core/engine.md core/src/serve/node/model.rs
+docs/core/engine.md core/src/talk/cold.rs
+docs/core/engine.md core/src/talk/figures.rs
+docs/core/engine.md core/src/talk/repeats.rs
+docs/core/engine.md core/src/talk/run.rs
+docs/core/engine.md services/node/src/drive.rs
+docs/core/events.md contracts/openapi/platform.yaml
+docs/core/events.md core/src/platform/events.rs
+docs/core/learn.md contracts/openapi/talk.yaml
+docs/core/mcp.md contracts/openapi/goals.yaml
+docs/core/mock.md apps/web/tests 2
+docs/core/mock.md apps/web/tests/core-talk.spec.ts
+docs/core/mock.md apps/web/tests/todo-detail-core.mock.json
+docs/core/model-uses.md contracts/openapi/platform.yaml
+docs/core/model-uses.md core/src/goals/requests.rs
+docs/core/ontology.md core/tests/goal_suite/goal_watch.rs
+docs/core/pages.md core/src/goals/session.md
+docs/core/pages.md core/src/goals/session.rs
+docs/core/pages.md core/src/model/magpie.rs
+docs/core/pages.md core/src/prompt.rs
+docs/core/pages.md core/src/talk.rs
+docs/core/pages.md core/src/talk/compact.rs
+docs/core/permissions.md services/helper/macos/README.md
+docs/core/secrets.md services/node/src/drive.rs
+docs/core/storage.md contracts/openapi/goals.yaml 2
+docs/core/storage.md contracts/openapi/platform-node.yaml 2
+docs/core/storage.md contracts/openapi/talk.yaml
+docs/core/storage.md core/src/forge.rs 2
+docs/core/storage.md core/src/forge/ci.rs
+docs/core/storage.md core/src/forge/pulls.rs 2
+docs/core/storage.md core/src/forge/serving.rs
+docs/core/storage.md core/src/forge/sign_in.rs
+docs/core/storage.md core/src/forge/sync.rs
+docs/core/storage.md core/src/goals/forge_issue.rs
+docs/core/storage.md core/src/removal.rs
+docs/core/storage.md deploy/server/install.sh
+docs/core/talk.md apps/web/src/screens/talk.tsx
+docs/core/talk.md contracts/openapi/talk.yaml 4
+docs/core/talk.md contracts/openapi/talk.yaml]
+docs/core/talk.md core/src/quoted.rs
+docs/core/talk.md core/src/talk.rs 2
+docs/core/talk.md core/src/talk/input.rs
+docs/core/talk.md core/src/talk/run.rs
+docs/core/world.md core/src/platform/outgoing.rs
+docs/core/world.md core/src/prompt.rs
+docs/decisions/0010-conversation-goal-task.md core/src/talk/background.rs
+docs/decisions/0011-acceptance-moves-responsibility.md core/src/talk/consult.rs
+docs/decisions/0011-acceptance-moves-responsibility.md core/tests/transfer_general.rs
+docs/decisions/0012-lead-agent-and-team-size.md core/tests/goals_suite/lead.rs
+docs/decisions/0012-lead-agent-and-team-size.md deploy/server/install.sh
+docs/decisions/0024-promised-reports-outlive-notifications.md core/tests/goal_suite/tick.rs
+docs/decisions/0026-return-to-the-same-place.md apps/web/src/chrome.test.tsx
+docs/decisions/0026-return-to-the-same-place.md apps/web/src/desk-edit-recovery.test.tsx
+docs/decisions/0026-return-to-the-same-place.md apps/web/src/kept-drafts.test.tsx
+docs/decisions/0029-team-authority.md core/src/adapters/serve/gate.rs
+docs/development/modules.md agents/prompts/workers
+docs/development/modules.md apps/client
+docs/development/modules.md apps/client/src/api
+docs/development/modules.md apps/glasses
+docs/development/modules.md apps/native
+docs/development/modules.md apps/web
+docs/development/modules.md deploy/server
+docs/development/modules.md deploy/slot
+docs/development/modules.md docs/releases
+docs/development/modules.md services/browser
+docs/development/modules.md services/helper/macos
+docs/development/modules.md services/node
+docs/development/modules.md services/telegram
+docs/development/not-running-yet.md apps/client/src/words.ts
+docs/development/not-running-yet.md apps/web/src/markdown.tsx
+docs/development/not-running-yet.md deploy/slot/Dockerfile
+docs/development/versioning.md apps/scripts/version.ts
+docs/development/versioning.md contracts/openapi/platform.yaml
+docs/development/versioning.md docs/releases 3
+docs/development/versioning.md docs/releases/0.1.0-alpha.N.md
+docs/development/versioning.md docs/releases/README.md]
+docs/store.md core/src/data_report.rs
+ruff.toml services/helper/macos/unlock/tools/installer.py
+scripts/ci/check_domain_boundaries.py services/node/src
+scripts/ci/check_module_graph.py apps/native/Cargo.toml
+scripts/ci/check_module_graph.py apps/scripts
+scripts/ci/check_module_graph.py services/node/Cargo.toml
+scripts/ci/check_module_graph.py services/telegram/Cargo.toml
+scripts/ci/check_old_names.py apps/web/tests/chat-layout.spec.ts
+scripts/ci/check_old_names.py core/src/adapters/serve.rs
+scripts/ci/check_old_names.py core/src/main.rs
+scripts/ci/check_old_names.py core/src/memory/readers
+scripts/ci/check_old_names.py core/tests/goals_suite/cors.rs
+scripts/ci/check_old_names.py core/tests/node_suite.rs
+scripts/ci/check_old_names.py deploy/server/install.sh
+scripts/ci/check_old_names.py docs/releases/
+scripts/ci/check_old_names.py services/browser/src/agent.ts
+scripts/ci/check_old_names.py services/browser/test/agent.test.ts
+scripts/ci/check_old_names.py services/node/src/main.rs
+scripts/ci/check_old_names.py services/node/src/skills.rs
+scripts/ci/classify_changes.py apps/client/src/activity/lines.ts
+scripts/ci/classify_changes.py apps/client/src/api
+scripts/ci/classify_changes.py apps/client/src/data
+scripts/ci/classify_changes.py apps/client/src/model
+scripts/ci/classify_changes.py apps/client/src/views/access-model.ts
+scripts/ci/classify_changes.py apps/client/src/views/view-model.ts
+scripts/ci/classify_changes.py apps/client/src/words.ts
+scripts/ci/classify_changes.py apps/glasses
+scripts/ci/classify_changes.py apps/glasses/vite.glasses.config.ts
+scripts/ci/classify_changes.py apps/glasses/vitest.glasses.config.ts
+scripts/ci/classify_changes.py apps/native/README.md
+scripts/ci/classify_changes.py apps/scripts/generate-client.mjs
+scripts/ci/classify_changes.py apps/scripts/version.ts
+scripts/ci/classify_changes.py apps/web/src/data
+scripts/ci/classify_changes.py apps/web/src/fixtures
+scripts/ci/classify_changes.py apps/web/src/push.ts
+scripts/ci/classify_changes.py apps/web/src/screens/talk.tsx
+scripts/ci/classify_changes.py apps/web/tests/core-talk.spec.ts
+scripts/ci/classify_changes.py core/src/adapters/serve/goal_
+scripts/ci/classify_changes.py core/src/adapters/serve/node
+scripts/ci/classify_changes.py core/src/adapters/serve/oauth.rs
+scripts/ci/classify_changes.py core/src/adapters/serve/talk
+scripts/ci/classify_changes.py core/src/adapters/tools/goal_
+scripts/ci/classify_changes.py core/src/platform/nodes
+scripts/ci/classify_changes.py core/src/platform/scheduler/script
+scripts/ci/classify_changes.py core/tests/engine_local/goal.rs
+scripts/ci/classify_changes.py core/tests/engine_local/precheck.rs
+scripts/ci/classify_changes.py core/tests/goal_suite
+scripts/ci/classify_changes.py core/tests/lina_node
+scripts/ci/classify_changes.py core/tests/node_suite
+scripts/ci/classify_changes.py core/tests/talk/secrets
+scripts/ci/classify_changes.py core/tests/worker_
+scripts/ci/classify_changes.py deploy/server/install.sh
+scripts/ci/classify_changes.py services/helper 2
+scripts/ci/classify_changes.py services/helper/macos/README.md
+scripts/ci/classify_changes.py services/helper/macos/unlock/README.md
+scripts/ci/classify_changes.py services/node
+scripts/ci/classify_changes.py services/node/Cargo.toml 2
+scripts/ci/classify_changes.py services/telegram
+scripts/ci/classify_changes.py services/telegram/Cargo.toml 2
+scripts/dev/verify_plan.py services/helper/macos
+storage/README.md core/src/forge
+tests/ci/test_check_anti_slop.py apps/client/src/api/schema.generated.ts
+tests/ci/test_check_anti_slop.py apps/web/src/bad.test.ts 2
+tests/ci/test_check_anti_slop.py apps/web/src/focus.test.tsx
+tests/ci/test_check_anti_slop.py apps/web/src/hint.test.tsx
+tests/ci/test_check_anti_slop.py apps/web/src/kit/vendor.ts
+tests/ci/test_check_anti_slop.py apps/web/src/markdown.tsx
+tests/ci/test_check_anti_slop.py apps/web/src/prod.ts 3
+tests/ci/test_check_anti_slop.py apps/web/src/sample.test.ts 2
+tests/ci/test_check_anti_slop.py apps/web/src/sample.test.tsx
+tests/ci/test_check_anti_slop.py apps/web/src/sample.ts
+tests/ci/test_check_anti_slop.py apps/web/tests/e2e.spec.ts
+tests/ci/test_check_anti_slop.py apps/web/tests/sample.test.ts
+tests/ci/test_check_anti_slop.py core/src/arms.rs 2
+tests/ci/test_check_anti_slop.py core/src/file_test_only.rs
+tests/ci/test_check_anti_slop.py core/src/outbound.rs 2
+tests/ci/test_check_anti_slop.py core/src/sample.rs 4
+tests/ci/test_check_anti_slop.py core/src/scoped.rs 3
+tests/ci/test_check_anti_slop.py core/src/tests.rs
+tests/ci/test_check_anti_slop.py core/tests/integration.rs
+tests/ci/test_check_domain_boundaries.py core/src/adapters/serve/talk.rs
+tests/ci/test_check_domain_boundaries.py core/src/capture/mod.rs
+tests/ci/test_check_domain_boundaries.py core/src/channels/mod.rs
+tests/ci/test_check_domain_boundaries.py core/src/goals.rs
+tests/ci/test_check_domain_boundaries.py core/src/goals/session.rs
+tests/ci/test_check_domain_boundaries.py core/src/goals/tests.rs
+tests/ci/test_check_domain_boundaries.py core/src/other/new.rs
+tests/ci/test_check_domain_boundaries.py core/src/platform/nodes.rs
+tests/ci/test_check_domain_boundaries.py core/src/platform/scheduler.rs 2
+tests/ci/test_check_domain_boundaries.py core/src/platform/scheduler/tick.rs
+tests/ci/test_check_domain_boundaries.py core/src/talk.rs
+tests/ci/test_check_domain_boundaries.py core/src/talk/run.rs
+tests/ci/test_check_domain_boundaries.py services/node/src/job.rs
+tests/ci/test_check_domain_boundaries.py services/node/src/main.rs 3
+tests/ci/test_check_domain_boundaries.py services/node/src/worker.rs
+tests/ci/test_check_module_graph.py apps/client/src/words
+tests/ci/test_check_old_names.py contracts/openapi/a.yaml 5
+tests/ci/test_check_old_names.py docs/releases/v0.0.1.md
+tests/ci/test_check_old_names.py services/node/src/main.rs 2
+tests/ci/test_classify_changes.py apps/client/src/api/goals.generated.ts
+tests/ci/test_classify_changes.py apps/glasses/src/lens.ts
+tests/ci/test_classify_changes.py apps/glasses/vitest.glasses.config.ts
+tests/ci/test_classify_changes.py apps/native/app/src/macos.rs 3
+tests/ci/test_classify_changes.py apps/scripts/keychain.py
+tests/ci/test_classify_changes.py apps/web/src/app.tsx 2
+tests/ci/test_classify_changes.py apps/web/src/screens/talk.tsx
+tests/ci/test_classify_changes.py contracts/openapi/goals.yaml 2
+tests/ci/test_classify_changes.py contracts/openapi/other.json
+tests/ci/test_classify_changes.py core/src/adapters/serve/talk.rs
+tests/ci/test_classify_changes.py core/src/goals/session.md
+tests/ci/test_classify_changes.py core/src/talk/history.rs
+tests/ci/test_classify_changes.py core/tests/engine_wire.rs
+tests/ci/test_classify_changes.py deploy/server/install.sh
+tests/ci/test_classify_changes.py services/helper/macos/README.md
+tests/ci/test_classify_changes.py services/helper/macos/app/Sources/HelperApp/main.swift
+tests/ci/test_classify_changes.py services/node/Cargo.toml
+tests/ci/test_classify_changes.py services/telegram/Cargo.toml
+tests/ci/test_dev_tooling.py apps/web/src/app.tsx 3
+tests/ci/test_dev_tooling.py apps/web/src/moved.tsx 2
+tests/ci/test_dev_tooling.py core/src/goals/check.rs
+tests/ci/test_dev_tooling.py core/src/moved.rs 2
+tests/ci/test_release_notices.py core/src/application/inner_new.rs 4
+tests/ci/test_release_notices.py core/src/application/intake.rs
+tests/ci/test_release_notices.py core/src/application/intake/new.rs
+tests/ci/test_release_notices.py core/src/application/refiner/new.rs 2
+toolbox/AGENTS.md core/src/adapters/tools/report/length.rs
+toolbox/README.md agents/prompts/workers 4
+toolbox/README.md core/src/goals/assign.rs
+toolbox/kits/README.md core/src/kits.rs
+toolbox/skills/container-image/scripts/check.test.mjs deploy/slot/Dockerfile
+toolbox/skills/report-document/references/maintaining.md apps/web/src/markdown.tsx
+toolbox/skills/report-document/references/maintaining.md core/src/adapters/tools/report.rs
+toolbox/skills/report-document/references/maintaining.md core/src/adapters/tools/report/length.rs
+toolbox/skills/report-document/references/maintaining.md core/src/adapters/tools/report_guide.rs
+toolbox/skills/report-document/references/maintaining.md core/src/talk/attempts.rs
+toolbox/skills/report-document/references/maintaining.md core/src/talk/run.rs
+toolbox/skills/report-document/scripts/check.mjs apps/client/src/words.ts
+toolbox/skills/report-document/scripts/check.mjs apps/web/src/markdown.tsx
+toolbox/skills/report-document/scripts/check.test.mjs apps/client/src/words.ts

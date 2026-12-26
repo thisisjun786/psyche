@@ -170,7 +170,7 @@ fn round_trip(format: Format) {
         tool: "read".into(),
         args: Json(input.into()),
     };
-    let blocks = vec![
+    let mut blocks = vec![
         Block::Opaque {
             provider: format.name().into(),
             model: request.model.clone(),
@@ -179,6 +179,18 @@ fn round_trip(format: Format) {
         call("call_z", "fc_91", args),
         call("call_a", "fc_72", r#"{"a":"b"}"#),
     ];
+    let visible = |text: &str| match format {
+        Format::Messages => Block::Text(text.into()),
+        Format::Responses => Block::Opaque {
+            provider: format.name().into(),
+            model: request.model.clone(),
+            raw: Json(format!(
+                r#"{{"type":"message", "role":"assistant","id":"m1","content":[{{"type":"output_text","text":"{text}","annotations":[]}}, {{"type":"output_text","text":"\u0061"}}]}}"#
+            )),
+        },
+    };
+    let key = format!("ghp_{}", "Ab12".repeat(9));
+    blocks.insert(1, visible(&format!("Found {key}.")));
     block(session.record(Entry::Answer {
         request: 1,
         attempt: 1,
@@ -193,7 +205,7 @@ fn round_trip(format: Format) {
     // The second read finishes first. It must wait for the first result.
     let second = Entry::ToolResult {
         id: "call_a".into(),
-        text: "missing".into(),
+        text: r#"missing {"dsn":"private\u002dfixture-value-long-enough"}"#.into(),
         how: How::Failed,
         view: 0..usize::MAX,
     };
@@ -211,7 +223,7 @@ fn round_trip(format: Format) {
     .unwrap();
     block(session.record(follow_up.clone())).unwrap();
     drop(session);
-    let mut session = file.open();
+    let mut session = file.open().with_hidden(vec![hidden.into()]);
     assert_eq!(session.items().unwrap()[6].event, follow_up);
     assert_eq!(
         block(session.record(Entry::Placed(MessageId(2)))),
@@ -233,6 +245,12 @@ fn round_trip(format: Format) {
     block(session.record(Entry::Placed(MessageId(2)))).unwrap();
 
     // Continue the original request independently of the journal decoder.
+    blocks[1] = visible("Found «redacted:ghp_…».");
+    let Entry::Answer { answer, .. } = &session.items().unwrap()[4].event else {
+        panic!("missing recorded answer");
+    };
+    assert_eq!(answer.blocks, blocks);
+    assert!(!fs::read_to_string(&file.0).unwrap().contains(&key));
     request.messages.extend([
         ConversationItem {
             role: Role::Assistant,
@@ -248,7 +266,7 @@ fn round_trip(format: Format) {
                 },
                 Block::Result {
                     id: "call_a".into(),
-                    text: "missing".into(),
+                    text: r#"missing {"dsn":"«redacted-secret»"}"#.into(),
                     error: true,
                 },
                 Block::Text("Use UTC.".into()),

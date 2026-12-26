@@ -1,0 +1,927 @@
+// SPDX-License-Identifier: MIT
+use psyche_outlets::{
+    past::{By, Past, What},
+    store::StoreError,
+};
+use psyche_permission::{Gate, Rules};
+use psyche_record::{FileStore, Session, Sessions};
+use psyche_types::*;
+use std::{env, fs, io::Write, path::PathBuf, process};
+
+struct Deny;
+impl Rules for Deny {
+    fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+        Some(false)
+    }
+}
+struct Folder(PathBuf);
+impl Folder {
+    fn new(name: &str) -> Self {
+        let path = env::temp_dir().join(format!("sessions-{name}-{}", process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+    fn journal(&self) -> PathBuf {
+        let dir = fs::read_dir(&self.0)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .find(|f| f.extension().unwrap() == "jsonl")
+            .unwrap()
+    }
+}
+impl Drop for Folder {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap()
+    }
+}
+fn key() -> SessionKey {
+    SessionKey {
+        owner: Owner::new("desk", "user", "agent").unwrap(),
+        name: "../日\n".into(),
+    }
+}
+fn source(revision: u64) -> SourceRef {
+    SourceRef {
+        id: "memory".into(),
+        revision,
+    }
+}
+fn note(text: &str, revision: u64, seen: Seen) -> Entry {
+    Entry::Note(
+        "context".into(),
+        Note {
+            text: text.into(),
+            from: vec![source(revision)],
+            seen,
+        },
+    )
+}
+fn receipt() -> Receipt {
+    Receipt {
+        request: 8,
+        attempt: 2,
+        model: "asked".into(),
+        actual_model: Some("used".into()),
+        format: Format::Messages,
+        sent_ms: 1,
+        first_piece_ms: None,
+        ended_ms: 9,
+        plain: Some(0),
+        read: None,
+        written: None,
+        output: None,
+        account: Some("fixture".into()),
+        front: [4; 32],
+        front_len: 9,
+        reset: None,
+        miss_reason: Some("unknown".into()),
+    }
+}
+#[path = "support/free_text.rs"]
+mod free_text;
+#[path = "support/review.rs"]
+mod review;
+
+async fn start(db: &Sessions) -> Session<FileStore> {
+    start_format(db, Format::Messages).await
+}
+
+async fn start_format(db: &Sessions, format: Format) -> Session<FileStore> {
+    let gate = Gate::new(Box::new(Deny));
+    assert!(db.resume(&key()).is_err());
+    let mut s = Session::open(key(), RunId(3), &gate, db.create(&key()).unwrap())
+        .await
+        .unwrap();
+    assert!(db.create(&key()).is_err());
+    let opening = Opening {
+        affinity: key(),
+        format,
+        model: "model".into(),
+        effort: "low".into(),
+        thinking: None,
+        max_output: 10,
+        lane: Lane("lane".into()),
+        fixed: "fixed".into(),
+        tail: String::new(),
+        tools: vec![],
+        shape: None,
+        parent: None,
+        grant: ChildGrant {
+            tools: vec![],
+            folder: ".".into(),
+            limits: Limits {
+                turns: 1,
+                retries: 1,
+                deaths: 1,
+                all_deaths: 1,
+                ms: 100,
+            },
+        },
+    };
+    s.record_batch_at(
+        At(10),
+        vec![
+            Entry::Opened(Box::new(opening)),
+            Entry::Words(Message {
+                id: MessageId(1),
+                text: "original".into(),
+                delivery: Delivery::Immediate,
+            }),
+            Entry::Placed(MessageId(1)),
+            note("private", 1, Seen::ModelOnly),
+            note("visible", 2, Seen::Everyone),
+            Entry::Used(Box::new(receipt())),
+            Entry::Answer {
+                request: 8,
+                attempt: 2,
+                answer: Answer {
+                    blocks: vec![
+                        Block::Text("checking".into()),
+                        Block::Call {
+                            id: "call".into(),
+                            item_id: None,
+                            tool: "read".into(),
+                            args: Json("{ }".into()),
+                        },
+                    ],
+                    end: Some(Stop::Calls),
+                    native_stop: None,
+                },
+            },
+            Entry::ToolResult {
+                id: "call".into(),
+                text: "full output".into(),
+                view: 0..4,
+                how: How::Done,
+            },
+            Entry::RebuildProgress {
+                target: 8,
+                upto: 4,
+                summary: "checkpoint".into(),
+                from: vec![],
+            },
+            Entry::Shortened(Shortened {
+                cut: 8,
+                summary: "summary".into(),
+                from: vec![source(1)],
+                notes: vec![],
+                views: vec![],
+                anchors: Anchors::default(),
+                reason: "budget".into(),
+            }),
+            Entry::Ended {
+                why: "done".into(),
+                answer: None,
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    s
+}
+
+#[tokio::test]
+async fn hidden_arguments_stay_blocked_after_reopen() {
+    use psyche_record::{MASKED_ARGUMENTS, mask_answer};
+    let folder = Folder::new("masked-call");
+    let db = Sessions::at(&folder.0);
+    let hidden = vec!["violet meadow".into()];
+    let mut s = start(&db).await.with_hidden(hidden.clone());
+    let call = |id: &str, args: &str| Block::Call {
+        id: id.into(),
+        item_id: None,
+        tool: "read".into(),
+        args: Json(args.into()),
+    };
+    let clean = r#" { "z":1.00e+2, "a":"\u0061" } "#;
+    let answer = Answer {
+        blocks: vec![
+            Block::Text("violet meadow".into()),
+            call("a", r#"{"path":["violet\tmeadow"]}"#),
+            call("b", clean),
+            call("c", r#"{"violet\u0020meadow":true}"#),
+            call("d", r#"{"nested":"{\"value\":\"violet\\nmeadow\"}"}"#),
+        ],
+        end: Some(Stop::Calls),
+        native_stop: None,
+    };
+    let entry = |answer| Entry::Answer {
+        request: 9,
+        attempt: 1,
+        answer,
+    };
+    let path = folder.journal();
+    let before = fs::read(&path).unwrap();
+    assert_eq!(
+        s.record(entry(answer.clone())).await,
+        Err(StoreError::Damaged { seq: 12 })
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let (safe, blocked) = mask_answer(&answer, &hidden).unwrap();
+    assert_eq!(blocked, [1, 3, 4]);
+    assert_eq!(safe.blocks[0], Block::Text(psyche_masking::SECRET.into()));
+    assert_eq!(safe.blocks[2], call("b", clean));
+    for i in blocked {
+        let Block::Call { args, .. } = &safe.blocks[i] else {
+            panic!("missing call")
+        };
+        assert_eq!(args.0, MASKED_ARGUMENTS);
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&args.0)
+                .unwrap()
+                .is_object()
+        );
+    }
+    s.record(entry(safe.clone())).await.unwrap();
+    drop(s);
+    assert!(!fs::read_to_string(&path).unwrap().contains("violet"));
+    let items = resume(&db, &key()).await.items().unwrap();
+    let Entry::Answer {
+        answer: recovered, ..
+    } = &items.last().unwrap().event
+    else {
+        panic!("missing answer")
+    };
+    assert_eq!(recovered, &safe);
+    assert_eq!(mask_answer(recovered, &[]).unwrap().1, [1, 3, 4]);
+}
+
+#[test]
+fn sensitive_immutable_answer_fields_require_dropping_the_answer() {
+    let secret = "violet meadow";
+    let call = |id: &str, item_id: Option<String>, tool: &str| Block::Call {
+        id: id.into(),
+        item_id,
+        tool: tool.into(),
+        args: Json("{}".into()),
+    };
+    for block in [
+        call(secret, None, "read"),
+        call("c", Some(secret.into()), "read"),
+        call("c", None, secret),
+        Block::Opaque {
+            provider: "provider".into(),
+            model: "model".into(),
+            raw: Json(r#"{"signature":"violet\tmeadow"}"#.into()),
+        },
+        Block::Image {
+            mime: "image/png".into(),
+            base64: secret.into(),
+        },
+    ] {
+        let answer = Answer {
+            blocks: vec![block],
+            end: Some(Stop::Done),
+            native_stop: None,
+        };
+        assert_eq!(psyche_record::mask_answer(&answer, &[secret.into()]), None);
+    }
+}
+
+#[tokio::test]
+async fn escaped_json_is_checked_before_masking_and_again_before_append() {
+    use psyche_record::{MASKED_ARGUMENTS, mask_answer};
+    let folder = Folder::new("escaped-json");
+    let db = Sessions::at(&folder.0);
+    let hidden = vec!["violet meadow".into()];
+    let mut session = start(&db).await.with_hidden(hidden.clone());
+    let path = folder.journal();
+    let before = fs::read(&path).unwrap();
+    let duplicate = r#"{"a":"vio\u006cet meadow","a":"ok"}"#;
+    let nested = serde_json::to_string(duplicate).unwrap();
+    let mut layers = "clean".to_owned();
+    for _ in 0..12 {
+        layers = serde_json::to_string(&layers).unwrap();
+    }
+    let call = |args: &str| Block::Call {
+        id: "second".into(),
+        item_id: None,
+        tool: "read".into(),
+        args: Json(args.into()),
+    };
+    for raw in [
+        duplicate.to_owned(),
+        r#"{"vio\u006cet meadow":1,"vio\u006cet meadow":2}"#.into(),
+        format!(
+            r#"{{"a":{}"vio\u006cet meadow"{}}}"#,
+            "[".repeat(200),
+            "]".repeat(200)
+        ),
+        format!(r#"{{"a":{nested}}}"#),
+        format!(r#"{{{nested}:true}}"#),
+        format!(r#"{{"a":{layers}}}"#),
+        r#"{"a":1"#.into(),
+        r#"{"a":1} trailing"#.into(),
+        r#"{"a":"{\"x\":1""#.into(),
+        r#"{"a":"\uD800"}"#.into(),
+    ] {
+        for block in [
+            call(&raw),
+            Block::Opaque {
+                provider: "provider".into(),
+                model: "model".into(),
+                raw: Json(raw.clone()),
+            },
+        ] {
+            let is_call = matches!(block, Block::Call { .. });
+            let answer = Answer {
+                blocks: vec![block],
+                end: Some(if is_call { Stop::Calls } else { Stop::Done }),
+                native_stop: None,
+            };
+            let masked = mask_answer(&answer, &hidden);
+            if is_call {
+                let (safe, blocked) = masked.unwrap();
+                assert_eq!(blocked, [0], "{raw}");
+                assert_eq!(safe.blocks, [call(MASKED_ARGUMENTS)]);
+            } else {
+                assert_eq!(masked, None, "{raw}");
+            }
+            let entry = Entry::Answer {
+                request: 9,
+                attempt: 1,
+                answer,
+            };
+            assert_eq!(
+                session.record(entry).await,
+                Err(StoreError::Damaged { seq: 12 })
+            );
+        }
+    }
+    assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn bracketed_prose_and_incomplete_json_are_text_in_notes() {
+    let folder = Folder::new("json-prose");
+    let db = Sessions::at(&folder.0);
+    let mut session = start(&db).await.with_hidden(vec!["violet meadow".into()]);
+    for text in [
+        "[tool stopped]",
+        "[note] text after a label",
+        "[plain text",
+        "{example} words",
+    ] {
+        let item = session.record(note(text, 3, Seen::Everyone)).await.unwrap();
+        assert_eq!(item.event, note(text, 3, Seen::Everyone));
+    }
+    let deep = format!("{}\"clean\"{}", "[".repeat(2000), "]".repeat(2000));
+    session.note(&deep).await.unwrap();
+    for (raw, expected) in [
+        (r#"{"x":1"#, r#"{"x":1"#),
+        (r#"["clean"] more"#, r#"["clean"] more"#),
+        (
+            r#"{"a":"vio\u006cet meadow","a":0}"#,
+            r#"{"a":"«redacted-secret»","a":0}"#,
+        ),
+    ] {
+        session.note(raw).await.unwrap();
+        let entry: serde_json::Value =
+            serde_json::from_str(&session.read().last().unwrap().0).unwrap();
+        assert_eq!(entry["note"], expected);
+    }
+}
+
+#[tokio::test]
+async fn heard_note_comparison_matches_the_reopened_journal() {
+    let folder = Folder::new("heard");
+    let db = Sessions::at(&folder.0);
+    let hidden = vec!["violet meadow".to_owned()];
+    let mut s = start(&db).await.with_hidden(hidden.clone());
+    let input = "visible violet\nmeadow\nPASSWORD=\"hunter2\"";
+    let expected = format!("visible {0}\nPASSWORD=\"{0}\"", psyche_masking::SECRET);
+    assert_eq!(s.stored_text(input), expected);
+    let item = s.record(note(input, 3, Seen::ModelOnly)).await.unwrap();
+    assert_eq!(item.event, note(&expected, 3, Seen::ModelOnly));
+    drop(s);
+    let s = resume(&db, &key()).await.with_hidden(hidden);
+    let items = s.items().unwrap();
+    let Entry::Note(_, last) = &items.last().unwrap().event else {
+        panic!("missing note")
+    };
+    assert_eq!(last.text, s.stored_text(input));
+    assert_ne!(last.text, s.stored_text("changed violet meadow"));
+    assert_eq!(s.read().len(), 12);
+}
+
+#[tokio::test]
+async fn titles_are_masked_before_publication() {
+    let folder = Folder::new("titles");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    db.set_title(&key(), "PASSWORD=\"violet meadow\"").unwrap();
+    let title = fs::read_to_string(folder.journal().with_extension("title")).unwrap();
+    assert!(!title.contains("violet"));
+    let mut seed = 0x166_u64;
+    let gaps = [" ", "\n", "\t", "\r\n", "  ", "\u{2003}"];
+    for gap in gaps {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let db = db.clone().with_hidden(vec![format!("꽃{gap}雪")]);
+        let value = format!("꽃{}雪", gaps[(seed >> 32) as usize % gaps.len()]);
+        db.set_title(&key(), &value).unwrap();
+        assert_eq!(
+            fs::read_to_string(folder.journal().with_extension("title")).unwrap(),
+            psyche_masking::SECRET
+        );
+        assert!(
+            db.create(&SessionKey {
+                name: value.clone(),
+                ..key()
+            })
+            .is_err()
+        );
+        assert!(db.fork(&key(), 11, &value).await.is_err());
+        assert_eq!(db.list(&key().owner).unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn unlocked_reader_observes_only_complete_batches() {
+    const CHILD: &str = "PSYCHE_READER_ROOT";
+    if let Some(root) = env::var_os(CHILD) {
+        let db = Sessions::at(root);
+        let rows = db.list(&key().owner).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].damaged);
+        assert_eq!(rows[0].title.as_deref(), Some("Review"));
+        assert_eq!(rows[0].ended.as_deref(), Some("done"));
+        assert_eq!(rows[0].started, Some(At(10)));
+        assert_eq!(db.receipts(&key()).unwrap(), [receipt()]);
+        let history = db.history(&key()).unwrap();
+        assert_eq!(
+            history.iter().map(|i| i.seq).collect::<Vec<_>>(),
+            [2, 5, 7, 8]
+        );
+        let gate = Gate::new(Box::new(Deny));
+        assert!(matches!(
+            Session::open(key(), RunId(3), &gate, db.resume(&key()).unwrap()).await,
+            Err(StoreError::Taken)
+        ));
+        process::exit(42)
+    }
+    let folder = Folder::new("read");
+    let db = Sessions::at(&folder.0);
+    let writer = start(&db).await;
+    db.set_title(&key(), "Review").unwrap();
+    let path = folder.journal();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"{\"v\":1")
+        .unwrap();
+    let before = fs::read(&path).unwrap();
+    let child = process::Command::new(env::current_exe().unwrap())
+        .args(["--exact", "unlocked_reader_observes_only_complete_batches"])
+        .env(CHILD, &folder.0)
+        .status()
+        .unwrap();
+    assert_eq!(child.code(), Some(42));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    drop(writer);
+    fs::write(&path, b"bad\nmore\n").unwrap();
+    assert!(db.list(&key().owner).unwrap()[0].damaged);
+    assert!(db.history(&key()).is_err());
+    assert!(
+        db.list(&Owner::new("desk", "other", "agent").unwrap())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn past_tracks_original_results_and_invalidates_only_matching_revisions() {
+    let folder = Folder::new("past");
+    let db = Sessions::at(&folder.0);
+    let mut s = start(&db).await;
+    let owner = &key().owner;
+    let (old, at) = db.ended(owner).await.unwrap().pop().unwrap();
+    assert_eq!(at, At(10));
+    let past = db.stretch(owner, &old).await.unwrap().unwrap();
+    let original = past.lines[0].source.clone();
+    assert!(matches!(&past.lines[0].what,What::Said{by:By::Person,text} if text=="original"));
+    assert!(matches!(&past.lines[1].what,What::Noted{text,..} if text=="private"));
+    assert!(matches!(&past.lines[3].what,What::Said{by:By::Agent,text} if text=="checking"));
+    assert!(
+        matches!(&past.lines[4].what,What::Did{tool,args,how:How::Done,text} if tool=="read" && args.0=="{ }" && text=="full output")
+    );
+    s.record(Entry::Withdrawn { source: source(3) })
+        .await
+        .unwrap();
+    assert_eq!(db.stretch(owner, &old).await.unwrap(), Some(past));
+    s.record(Entry::Withdrawn { source: source(1) })
+        .await
+        .unwrap();
+    assert!(db.stretch(owner, &old).await.unwrap().is_none());
+    let new = db.ended(owner).await.unwrap()[0].0.clone();
+    assert!(new.revision > old.revision);
+    let lines = db.stretch(owner, &new).await.unwrap().unwrap().lines;
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0].source, original);
+    assert!(matches!(&lines[1].what,What::Noted{text,..} if text=="visible"));
+    s.record(Entry::Withdrawn { source: source(2) })
+        .await
+        .unwrap();
+    assert_eq!(
+        db.history(&key())
+            .unwrap()
+            .iter()
+            .map(|i| i.seq)
+            .collect::<Vec<_>>(),
+        [2, 7, 8]
+    );
+}
+
+#[tokio::test]
+async fn fork_keeps_affinity_and_cut_positions_without_recovery_data() {
+    let folder = Folder::new("fork");
+    let db = Sessions::at(&folder.0);
+    let mut s = start(&db).await;
+    s.record(Entry::Withdrawn { source: source(1) })
+        .await
+        .unwrap();
+    assert!(db.fork(&key(), 7, "partial").await.is_err());
+    let fork = db.fork(&key(), 11, "branch").await.unwrap();
+    assert!(db.fork(&key(), 11, "branch").await.is_err());
+    let gate = Gate::new(Box::new(Deny));
+    let child = Session::open(fork.clone(), RunId(4), &gate, db.resume(&fork).unwrap())
+        .await
+        .unwrap();
+    let items = child.items().unwrap();
+    assert!(matches!(&items[0].event,Entry::Opened(o) if o.affinity==key()));
+    assert!(
+        items
+            .iter()
+            .any(|i| i.seq == 10 && matches!(i.event, Entry::Shortened(_)))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(&i.event,Entry::Withdrawn{source:s} if *s==source(1)))
+    );
+    assert!(child.read().iter().all(|l| !l.0.contains("checkpoint")));
+    assert_eq!(db.history(&fork).unwrap(), db.history(&key()).unwrap());
+}
+
+#[tokio::test]
+async fn ended_runs_are_ordered_by_end_time_and_isolated_by_owner() {
+    let folder = Folder::new("ordered");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let owner = &key().owner;
+    let gate = Gate::new(Box::new(Deny));
+    let mut s = Session::open(key(), RunId(4), &gate, db.resume(&key()).unwrap())
+        .await
+        .unwrap();
+    let message=Block::Opaque{
+        provider:Format::Responses.name().into(),model:"model".into(),
+        raw:Json(r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"visible response"}]}"#.into()),
+    };
+    let reasoning = Block::Opaque {
+        provider: Format::Responses.name().into(),
+        model: "model".into(),
+        raw: Json(r#"{"type":"reasoning","encrypted_content":"private"}"#.into()),
+    };
+    s.record_at(
+        At(7),
+        Entry::Answer {
+            request: 9,
+            attempt: 1,
+            answer: Answer {
+                blocks: vec![reasoning, message],
+                end: Some(Stop::Done),
+                native_stop: None,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(db.ended(owner).await.unwrap().len(), 1);
+    assert_eq!(db.list(owner).unwrap()[0].ended, None);
+    s.record_at(
+        At(8),
+        Entry::Ended {
+            why: "stopped".into(),
+            answer: None,
+        },
+    )
+    .await
+    .unwrap();
+    let ended = db.ended(owner).await.unwrap();
+    assert_eq!(
+        ended.iter().map(|(_, at)| *at).collect::<Vec<_>>(),
+        [At(8), At(10)]
+    );
+    let first = &ended[0].0;
+    let other = Owner::new("desk", "other", "agent").unwrap();
+    assert_eq!(db.stretch(&other, first).await.unwrap(), None);
+    let stretch = db.stretch(owner, first).await.unwrap().unwrap();
+    assert_eq!(stretch.lines.len(), 1);
+    assert!(
+        matches!(&stretch.lines[0].what,What::Said{by:By::Agent,text} if text=="visible response")
+    );
+    assert!(matches!(&db.history(&key()).unwrap().last().unwrap().event,
+        Entry::Answer{answer,..} if answer.blocks==[Block::Text("visible response".into())]));
+}
+
+fn said(lines: &[psyche_outlets::past::Line]) -> Vec<String> {
+    lines
+        .iter()
+        .filter_map(|l| match &l.what {
+            What::Said { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+/// One file is broken on the disk. The other conversations of this person can still be learned from.
+#[tokio::test]
+async fn a_damaged_session_does_not_hide_the_others() {
+    let folder = Folder::new("one-bad");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let owner = &key().owner;
+    let bad = SessionKey {
+        owner: owner.clone(),
+        name: "bad".into(),
+    };
+    drop(db.create(&bad).unwrap());
+    let path = fs::read_dir(folder.journal().parent().unwrap())
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| p.file_stem().unwrap() == "s626164")
+        .unwrap();
+    fs::write(&path, b"bad\nmore\n").unwrap();
+    assert_eq!(
+        db.list(owner).unwrap().iter().filter(|s| s.damaged).count(),
+        1
+    );
+    let ended = db.ended(owner).await;
+    assert_eq!(
+        ended.as_ref().map(Vec::len).ok(),
+        Some(1),
+        "{:?}",
+        ended.err()
+    );
+}
+/// A copy of a conversation is not a second conversation.
+#[tokio::test]
+async fn a_fork_is_not_heard_twice() {
+    let folder = Folder::new("twice");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let owner = &key().owner;
+    db.fork(&key(), 11, "branch").await.unwrap();
+    let mut lines = vec![];
+    for (s, _) in db.ended(owner).await.unwrap() {
+        lines.extend(db.stretch(owner, &s).await.unwrap().unwrap().lines);
+    }
+    let ids: std::collections::BTreeSet<_> = lines
+        .iter()
+        .filter(|l| matches!(&l.what, What::Said { text, .. } if text == "original"))
+        .map(|l| l.source.id.clone())
+        .collect();
+    assert_eq!(
+        ids.len(),
+        1,
+        "the same words under {} names: {ids:?}",
+        ids.len()
+    );
+}
+/// The person forgets a line. It was copied into a fork before.
+#[tokio::test]
+async fn a_forgotten_line_is_forgotten_in_the_fork_too() {
+    let folder = Folder::new("forget-fork");
+    let db = Sessions::at(&folder.0);
+    let mut s = start(&db).await;
+    let owner = &key().owner;
+    db.fork(&key(), 11, "branch").await.unwrap();
+    for (st, _) in db.ended(owner).await.unwrap() {
+        let st = db.stretch(owner, &st).await.unwrap().unwrap();
+        if st.session == key().name {
+            let line = st.lines[0].source.clone();
+            s.record(Entry::Withdrawn { source: line }).await.unwrap();
+        }
+    }
+    let mut left = vec![];
+    for (st, _) in db.ended(owner).await.unwrap() {
+        left.extend(said(&db.stretch(owner, &st).await.unwrap().unwrap().lines));
+    }
+    assert!(
+        !left.contains(&"original".to_string()),
+        "still there: {left:?}"
+    );
+}
+
+async fn resume(db: &Sessions, key: &SessionKey) -> Session<FileStore> {
+    let gate = Gate::new(Box::new(Deny));
+    Session::open(key.clone(), RunId(3), &gate, db.resume(key).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn say(s: &mut Session<FileStore>, id: u64, text: &str) -> u64 {
+    let items = s
+        .record_batch(vec![
+            Entry::Words(Message {
+                id: MessageId(id),
+                delivery: Delivery::Immediate,
+                text: text.into(),
+            }),
+            Entry::Placed(MessageId(id)),
+        ])
+        .await
+        .unwrap();
+    items[1].seq
+}
+
+async fn finish(s: &mut Session<FileStore>) {
+    s.record(Entry::Ended {
+        why: "done".into(),
+        answer: None,
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn nested_forks_keep_each_segments_origin_and_share_withdrawals() {
+    for in_root in [true, false] {
+        for before in [true, false] {
+            let folder = Folder::new("nested");
+            let db = Sessions::at(&folder.0);
+            let mut root = start(&db).await;
+            let owner = &key().owner;
+            let initial = db.ended(owner).await.unwrap()[0].0.clone();
+            let original = db.stretch(owner, &initial).await.unwrap().unwrap().lines[0]
+                .source
+                .clone();
+            let withdraw = || Entry::Withdrawn {
+                source: original.clone(),
+            };
+            if in_root && before {
+                root.record(withdraw()).await.unwrap();
+            }
+            let branch = db.fork(&key(), 8, "branch").await.unwrap();
+            let mut child = resume(&db, &branch).await;
+            let cut = say(&mut child, 2, "branch words").await;
+            if !in_root && before {
+                child.record(withdraw()).await.unwrap();
+            }
+            let leaf = db.fork(&branch, cut, "leaf").await.unwrap();
+            let mut grandchild = resume(&db, &leaf).await;
+            say(&mut grandchild, 3, "leaf words").await;
+            finish(&mut grandchild).await;
+            finish(&mut child).await;
+            let db = Sessions::at(&folder.0);
+            let ended = db.ended(owner).await.unwrap();
+            assert_eq!(ended.len(), 3);
+            let mut branch_lines = vec![];
+            for (source, _) in &ended {
+                let stretch = db.stretch(owner, source).await.unwrap().unwrap();
+                let lines = &stretch.lines;
+                assert_eq!(lines.iter().any(|l| l.source == original), !before);
+                assert_eq!(said(lines).iter().any(|s| s == "original"), !before);
+                for line in lines {
+                    if let What::Said { text, .. } = &line.what {
+                        if text == "branch words" {
+                            branch_lines.push(line.source.clone());
+                        }
+                        if text == "leaf words" {
+                            assert_eq!(stretch.session, "leaf");
+                        }
+                    }
+                }
+            }
+            assert_eq!(branch_lines.len(), 2);
+            assert_eq!(branch_lines[0], branch_lines[1]);
+            assert!(branch_lines[0].id.contains(r#""name":"branch""#));
+            if !before {
+                let writer = if in_root { &mut root } else { &mut child };
+                writer.record(withdraw()).await.unwrap();
+                for (old, _) in ended {
+                    assert!(db.stretch(owner, &old).await.unwrap().is_none());
+                }
+            }
+            assert!(db.stretch(owner, &initial).await.unwrap().is_none());
+            let updated = db.ended(owner).await.unwrap();
+            assert_eq!(updated.len(), 3);
+            for (id, _) in updated {
+                let lines = db.stretch(owner, &id).await.unwrap().unwrap().lines;
+                assert!(!said(&lines).iter().any(|s| s == "original"));
+            }
+        }
+    }
+}
+
+async fn past_lines(db: &Sessions, name: &str) -> Vec<psyche_outlets::past::Line> {
+    let owner = &key().owner;
+    for (source, _) in db.ended(owner).await.unwrap() {
+        let stretch = db.stretch(owner, &source).await.unwrap().unwrap();
+        if stretch.session == name {
+            return stretch.lines;
+        }
+    }
+    panic!("missing stretch for {name}");
+}
+
+#[tokio::test]
+async fn unreadable_root_cannot_restore_withdrawn_words_through_nested_forks() {
+    let folder = Folder::new("lost-root");
+    let db = Sessions::at(&folder.0);
+    let mut root = start(&db).await;
+    let path = folder.journal();
+    let source = past_lines(&db, &key().name).await[0].source.clone();
+    let branch = db.fork(&key(), 8, "branch").await.unwrap();
+    let mut child = resume(&db, &branch).await;
+    let cut = say(&mut child, 2, "branch words").await;
+    let leaf = db.fork(&branch, cut, "leaf").await.unwrap();
+    let mut writer = resume(&db, &leaf).await;
+    say(&mut writer, 3, "leaf words").await;
+    finish(&mut writer).await;
+    finish(&mut child).await;
+    root.record(Entry::Withdrawn { source }).await.unwrap();
+    drop(root);
+    let before = past_lines(&db, "leaf").await;
+    assert_eq!(said(&before), ["checking", "branch words", "leaf words"]);
+    fs::write(&path, b"damaged\n").unwrap();
+    assert_eq!(past_lines(&db, "branch").await, before[4..5]);
+    assert_eq!(past_lines(&db, "leaf").await, before[4..]);
+}
+
+#[tokio::test]
+async fn unreadable_middle_preserves_root_and_leaf_evidence() {
+    let folder = Folder::new("lost-middle");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let root = folder.journal();
+    let branch = db.fork(&key(), 8, "branch").await.unwrap();
+    let path = fs::read_dir(root.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|p| p != &root && p.extension().unwrap() == "jsonl")
+        .unwrap();
+    let mut child = resume(&db, &branch).await;
+    let cut = say(&mut child, 2, "branch words").await;
+    let leaf = db.fork(&branch, cut, "leaf").await.unwrap();
+    let mut writer = resume(&db, &leaf).await;
+    say(&mut writer, 3, "leaf words").await;
+    finish(&mut writer).await;
+    drop(child);
+    let mut expected = past_lines(&db, "leaf").await;
+    assert_eq!(
+        said(&expected),
+        ["original", "checking", "branch words", "leaf words"]
+    );
+    expected.remove(5);
+    fs::write(path, b"damaged\n").unwrap();
+    assert_eq!(past_lines(&db, "leaf").await, expected);
+}
+
+#[tokio::test]
+async fn unreadable_missing_origin_invalidates_old_stretch_and_keeps_new_words() {
+    let folder = Folder::new("missing-origin");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let path = folder.journal();
+    let branch = db.fork(&key(), 8, "branch").await.unwrap();
+    let mut writer = resume(&db, &branch).await;
+    say(&mut writer, 2, "branch words").await;
+    finish(&mut writer).await;
+    let owner = &key().owner;
+    let old = db.ended(owner).await.unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(said(&past_lines(&db, "branch").await), ["branch words"]);
+    for (source, _) in old {
+        assert!(db.stretch(owner, &source).await.unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn completed_prefix_is_offered_once_through_two_forks() {
+    let folder = Folder::new("ended-prefix");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let original = db.ended(&key().owner).await.unwrap();
+    let branch = db.fork(&key(), 11, "branch").await.unwrap();
+    db.fork(&branch, 11, "leaf").await.unwrap();
+    assert_eq!(db.ended(&key().owner).await.unwrap(), original);
+    let mut writer = resume(&db, &branch).await;
+    writer
+        .record(Entry::Withdrawn { source: source(2) })
+        .await
+        .unwrap();
+    for row in db.list(&key().owner).unwrap() {
+        assert!(
+            !db.history(&row.key)
+                .unwrap()
+                .iter()
+                .any(|item| item.seq == 5)
+        );
+    }
+}

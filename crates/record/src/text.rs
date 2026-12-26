@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! Final text policy shared by the typed and untyped writers.
-use crate::StoreError;
+use crate::{Session, Store, StoreError};
 use psyche_types::*;
 use serde_json::Value;
-
-fn folded(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+mod escapes;
+mod inspect;
+mod responses;
+use inspect::Inspect;
 
 // Compare whitespace runs as one space without changing unrelated layout.
 // Return the matched byte length in the original string.
@@ -34,31 +34,54 @@ fn matched(text: &str, value: &str, interrupted: bool) -> Option<usize> {
     Some(text.len() - rest.len())
 }
 
+fn match_end(text: &str, hidden: &[String], cut: Option<usize>, at: usize, ch: char) -> usize {
+    let mut end = at;
+    for value in hidden {
+        if !value.starts_with(ch) && !value.trim_start().starts_with(ch) {
+            continue;
+        }
+        if let Some(len) = matched(&text[at..], value, false) {
+            end = end.max(at + len);
+        }
+        if let Some(cut) = cut
+            && at < cut
+            && text[at..cut].chars().nth(3).is_some()
+            && matched(&text[at..cut], value, true) == Some(cut - at)
+        {
+            end = end.max(cut);
+        }
+    }
+    end
+}
+
+fn matches_in<'a>(
+    text: &'a str,
+    hidden: &'a [String],
+    cut: Option<usize>,
+) -> impl Iterator<Item = (usize, char, usize)> + 'a {
+    let mut marker_end = 0;
+    text.char_indices().map(move |(at, ch)| {
+        if matches!(ch, '«' | '[') {
+            marker_end = at + psyche_masking::marker_len(&text[at..]);
+        }
+        let end = match_end(text, hidden, cut, at, ch);
+        (at, ch, if end <= marker_end { at } else { end })
+    })
+}
+
 fn configured(text: &str, hidden: &[String], cut: Option<usize>) -> String {
     if hidden.is_empty() {
         return text.to_owned();
     }
+    if text.contains('\\') {
+        return escapes::mask(text, hidden, cut);
+    }
     // A partial match applies only at the cut. Full matches may cross the
     // status boundary. Scan all starts so both participate in the same union.
-    let last_start = cut.and_then(|end| text[..end].char_indices().rev().nth(3));
     let mut out = String::with_capacity(text.len());
     let mut covered = 0;
-    for (at, ch) in text.char_indices() {
-        let mut end = covered;
-        for value in hidden {
-            if !value.starts_with(ch) && !value.trim_start().starts_with(ch) {
-                continue;
-            }
-            if let Some(len) = matched(&text[at..], value, false) {
-                end = end.max(at + len);
-            }
-            if let (Some(cut), Some((last, _))) = (cut, last_start)
-                && at <= last
-                && matched(&text[at..cut], value, true) == Some(cut - at)
-            {
-                end = end.max(cut);
-            }
-        }
+    for (at, ch, matched) in matches_in(text, hidden, cut) {
+        let end = covered.max(matched);
         if end <= at {
             out.push(ch)
         } else if at == 0 || covered < at {
@@ -83,40 +106,64 @@ pub(super) fn stored(text: &str, hidden: &[String], cut: Option<usize>) -> Strin
 // acquire a different meaning. Check nested JSON strings without rewriting
 // any provider bytes or changing the permission fingerprint.
 pub(super) fn check(value: &Value, hidden: &[String], seq: u64) -> Result<(), StoreError> {
-    if hidden.is_empty() {
-        return Ok(());
-    }
-    match value {
-        Value::String(s) => {
-            if configured(s, hidden, None) != *s {
-                return Err(StoreError::Damaged { seq });
-            }
-            if s.trim_start().starts_with(['{', '[', '"'])
-                && let Ok(json) = serde_json::from_str::<Value>(s)
-            {
-                check(&json, hidden, seq)?;
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                check(item, hidden, seq)?
-            }
-        }
-        Value::Object(map) => {
-            for (name, field) in map {
-                if configured(name, hidden, None) != *name {
-                    return Err(StoreError::Damaged { seq });
-                }
-                check(field, hidden, seq)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
+    Inspect(hidden)
+        .entry(value)
+        .then_some(())
+        .ok_or(StoreError::Damaged { seq })
 }
 
-pub(super) fn prepare(event: &mut Entry, hidden: &[String]) {
-    let mask = |s: &mut String| *s = stored(s, hidden, None);
+pub(super) fn check_copy(line: &str, hidden: &[String], seq: u64) -> Result<(), StoreError> {
+    Inspect(hidden)
+        .copied_entry(line)
+        .then_some(())
+        .ok_or(StoreError::Damaged { seq })
+}
+
+/// Reserved journal representation of a blocked call. Never dispatch it,
+/// including when restoring a run before its permission decision.
+pub const MASKED_ARGUMENTS: &str = r#"{"_psyche_masked":true}"#;
+
+fn answer_text(answer: &mut Answer, hidden: &[String]) -> Option<()> {
+    for block in &mut answer.blocks {
+        match block {
+            Block::Text(s) | Block::Result { text: s, .. } => *s = stored(s, hidden, None),
+            Block::Opaque { provider, raw, .. } if provider == Format::Responses.name() => {
+                responses::mask(&mut raw.0, hidden)?;
+            }
+            Block::Call { .. } | Block::Image { .. } | Block::Opaque { .. } => {}
+        }
+    }
+    if let Some(stop) = &mut answer.native_stop {
+        *stop = stored(stop, hidden, None);
+    }
+    Some(())
+}
+
+/// Return the recordable answer and zero-based indices in `Answer::blocks`
+/// of calls the runtime must refuse. Drop the answer on `None`: a sensitive
+/// field remains that cannot safely be changed, such as a provider signature.
+/// Clean argument JSON keeps its exact spelling. The writer still checks
+/// every field independently and never grants permission through this helper.
+pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<usize>)> {
+    let mut answer = answer.clone();
+    answer_text(&mut answer, hidden)?;
+    let mut blocked = Vec::new();
+    for (index, block) in answer.blocks.iter_mut().enumerate() {
+        let Block::Call { args, .. } = block else {
+            continue;
+        };
+        if args.0 == MASKED_ARGUMENTS || !Inspect(hidden).json(&args.0) {
+            args.0 = MASKED_ARGUMENTS.into();
+            blocked.push(index);
+        }
+    }
+    check(&crate::pieces::encode_answer(&answer), hidden, 0).ok()?;
+    Some((answer, blocked))
+}
+
+pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) -> Option<()> {
+    let hidden = &session.hidden;
+    let mask = |s: &mut String| *s = session.stored_text(s);
     match event {
         Entry::Opened(o) => {
             o.tools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -131,17 +178,7 @@ pub(super) fn prepare(event: &mut Entry, hidden: &[String]) {
             mask(plug);
             mask(&mut n.text)
         }
-        Entry::Answer { answer, .. } => {
-            for block in &mut answer.blocks {
-                match block {
-                    Block::Text(s) | Block::Result { text: s, .. } => mask(s),
-                    Block::Call { .. } | Block::Image { .. } | Block::Opaque { .. } => {}
-                }
-            }
-            if let Some(stop) = &mut answer.native_stop {
-                mask(stop)
-            }
-        }
+        Entry::Answer { answer, .. } => answer_text(answer, hidden)?,
         Entry::Used(r) => {
             mask(&mut r.model);
             for field in [&mut r.actual_model, &mut r.account, &mut r.miss_reason]
@@ -157,8 +194,15 @@ pub(super) fn prepare(event: &mut Entry, hidden: &[String]) {
                 (outlet, "unnamed"),
                 (why, "no reason given"),
             ] {
-                let line = folded(field);
-                *field = stored(if line.is_empty() { fallback } else { &line }, hidden, None);
+                *field = stored(
+                    if field.trim().is_empty() {
+                        fallback
+                    } else {
+                        field
+                    },
+                    hidden,
+                    None,
+                );
             }
         }
         Entry::RebuildProgress { summary, .. } => mask(summary),
@@ -180,7 +224,10 @@ pub(super) fn prepare(event: &mut Entry, hidden: &[String]) {
             view.end = text.floor_char_boundary(view.end);
             view.start = view.start.min(view.end);
         }
-        Entry::ChildSettled(c) => mask(&mut c.result),
+        Entry::ChildSettled(c) => {
+            let cut = matches!(c.how, ChildHow::Cut | ChildHow::Unknown).then_some(c.result.len());
+            c.result = stored(&c.result, hidden, cut);
+        }
         Entry::Shortened(s) => {
             mask(&mut s.summary);
             mask(&mut s.reason);
@@ -203,4 +250,5 @@ pub(super) fn prepare(event: &mut Entry, hidden: &[String]) {
         | Entry::Withdrawn { .. }
         | Entry::ChildStarted(_) => {}
     }
+    Some(())
 }

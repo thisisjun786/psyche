@@ -262,6 +262,7 @@ fn conversation(
                 if pending.is_empty() {
                     c.deliver(&mut late_messages);
                 }
+                c.flush();
                 answering = true;
             }
             Entry::Answer { .. }

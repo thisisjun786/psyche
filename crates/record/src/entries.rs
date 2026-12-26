@@ -365,14 +365,35 @@ impl<S: Store> Session<S> {
             Entry::Opened(o) => o.tools.sort_by(|a, b| a.name.cmp(&b.name)),
             Entry::Note(_, n) => mask(&mut n.text),
             Entry::PlugFailed { plug, outlet, why } => {
-                for field in [plug, outlet, why] {
+                for (field, fallback) in [
+                    (plug, "unnamed"),
+                    (outlet, "unnamed"),
+                    (why, "no reason given"),
+                ] {
                     mask(field);
                     *field = field.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if field.is_empty() {
+                        field.push_str(fallback);
+                    }
                 }
             }
             Entry::RebuildProgress { summary, .. } => mask(summary),
-            Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. } => {
+            Entry::ToolResult {
+                text, view, how, ..
+            }
+            | Entry::LateTool {
+                text, view, how, ..
+            } => {
+                let status = match how {
+                    How::Cut => "\n[tool stopped]",
+                    How::Unknown => "\n[tool outcome unknown]",
+                    How::Done | How::Blocked | How::Failed => "",
+                };
+                if !status.is_empty() {
+                    mask_tail(text, &self.hidden);
+                }
                 mask(text);
+                text.push_str(status);
                 view.start = text.ceil_char_boundary(view.start);
                 view.end = text.floor_char_boundary(view.end);
                 if view.start > view.end {
@@ -449,5 +470,22 @@ impl<S: Store> Session<S> {
             lines.push(Json(json!({"item":data}).to_string()));
         }
         Ok(())
+    }
+}
+
+fn mask_tail(text: &mut String, hidden: &[String]) {
+    let limit = hidden.iter().map(String::len).max().unwrap_or(0);
+    let start = text.ceil_char_boundary(text.len().saturating_sub(limit));
+    for (offset, _) in text[start..].char_indices() {
+        let index = start + offset;
+        let suffix = &text[index..];
+        if suffix.chars().nth(3).is_none() {
+            break;
+        }
+        if hidden.iter().any(|value| value.starts_with(suffix)) {
+            text.truncate(index);
+            text.push_str(psyche_masking::SECRET);
+            break;
+        }
     }
 }

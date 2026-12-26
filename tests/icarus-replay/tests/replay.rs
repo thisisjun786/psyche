@@ -296,6 +296,79 @@ fn messages_replays_signed_thinking_byte_for_byte() {
 }
 
 #[test]
+fn ready_before_power_loss_keeps_the_batch_front() {
+    use events::Event;
+    for format in [Format::Messages, Format::Responses] {
+        let mut prior = None;
+        for batch in [false, true] {
+            let file = Journal::new("front");
+            let mut s = start(&file, format);
+            let note = |text: &str| {
+                Entry::Note(
+                    "fixture".into(),
+                    Note {
+                        text: text.into(),
+                        from: vec![],
+                        seen: Seen::Everyone,
+                    },
+                )
+            };
+            block(s.record(words(2, "second"))).unwrap();
+            let entries = vec![Entry::Placed(MessageId(2)), note("attached")];
+            if batch {
+                block(s.record_batch(entries)).unwrap();
+            } else {
+                for entry in entries {
+                    block(s.record(entry)).unwrap();
+                }
+            }
+            drop(s);
+            let mut s = file.open();
+            block(s.record(Entry::Loop(Event::Ready { attempt: 1 }))).unwrap();
+            let sent = render(format, &replay(s.key(), &s.items().unwrap()).unwrap().1);
+            drop(s);
+            let mut s = file.open();
+            block(s.record_batch(vec![
+                Entry::Loop(Event::PowerOn),
+                note("new"),
+                Entry::Loop(Event::Ready { attempt: 2 }),
+            ]))
+            .unwrap();
+            let (_, request, reset) = replay(s.key(), &s.items().unwrap()).unwrap();
+            assert_eq!(reset, None);
+            let next = render(format, &request);
+            assert!(sent.is_continued_by(&next), "{format:?}");
+            drop(s);
+            let mut s = file.open();
+            block(s.record_batch(vec![
+                Entry::Loop(Event::PowerOn),
+                note("after second crash"),
+                words(3, "continue"),
+                Entry::Placed(MessageId(3)),
+                Entry::Loop(Event::Ready { attempt: 3 }),
+            ]))
+            .unwrap();
+            let (_, request, reset) = replay(s.key(), &s.items().unwrap()).unwrap();
+            assert_eq!(reset, None);
+            let third = render(format, &request);
+            assert!(next.is_continued_by(&third));
+            assert_eq!(
+                request.messages.last().unwrap().blocks,
+                [
+                    Block::Text("after second crash".into()),
+                    Block::Text("continue".into())
+                ]
+            );
+            if let Some(expected) = prior {
+                assert_eq!((sent.bytes, next.bytes, third.bytes), expected);
+                break;
+            }
+            prior = Some((sent.bytes, next.bytes, third.bytes));
+        }
+    }
+}
+
+#[test]
 fn responses_replays_encrypted_reasoning_byte_for_byte() {
     round_trip(Format::Responses);
 }
@@ -471,7 +544,7 @@ fn protected_result_view_survives_restart_on_both_wires() {
         for bad in [
             summary("missing", 0..1),
             summary("a", 1..2),
-            summary("a", 0..12),
+            summary("a", 0..usize::MAX),
         ] {
             assert_eq!(
                 block(session.record(bad)),
@@ -481,7 +554,10 @@ fn protected_result_view_survives_restart_on_both_wires() {
         block(session.record(summary("a", 2..6))).unwrap();
         let project = |s: &Session<FileStore>| {
             let items = s.items().unwrap();
-            assert_eq!(items[4].event, result);
+            assert!(
+                matches!(&items[4].event,Entry::ToolResult{id,text,view,how:How::Unknown}
+                if id=="a" && text=="αkeep tail\n[tool outcome unknown]" && *view==(0..11))
+            );
             let (_, request, _) = replay(s.key(), &items).unwrap();
             assert!(
                 matches!(&request.messages[2].blocks[..],[Block::Result{text,..}] if text=="keep")
@@ -491,6 +567,77 @@ fn protected_result_view_survives_restart_on_both_wires() {
         let original = project(&session);
         drop(session);
         assert_eq!(project(&file.open()), original);
+    }
+}
+
+#[test]
+fn interrupted_output_is_safe_at_every_character_boundary() {
+    let hidden = "ab日πfixture";
+    for format in [Format::Responses, Format::Messages] {
+        for (count, end) in hidden
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([hidden.len()])
+            .enumerate()
+        {
+            for how in [How::Done, How::Cut, How::Unknown] {
+                let file = Journal::new("interruption");
+                let mut session =
+                    start(&file, format).with_hidden(vec![hidden.into(), hidden[1..].into()]);
+                let suffix = &hidden[..end];
+                let output = format!("prefix {suffix}");
+                let status = match how {
+                    How::Cut => "\n[tool stopped]",
+                    How::Unknown => "\n[tool outcome unknown]",
+                    _ => "",
+                };
+                let expected = if (count >= 4 && how != How::Done) || end == hidden.len() {
+                    "«redacted-secret»"
+                } else {
+                    suffix
+                };
+                block(session.record_batch(vec![
+                    Entry::Answer {
+                        request: 1,
+                        attempt: 1,
+                        answer: Answer {
+                            blocks: vec![Block::Call {
+                                id: "call".into(),
+                                item_id: None,
+                                tool: "read".into(),
+                                args: Json("{}".into()),
+                            }],
+                            end: Some(Stop::Calls),
+                            native_stop: None,
+                        },
+                    },
+                    Entry::ToolResult {
+                        id: "call".into(),
+                        text: output,
+                        how,
+                        view: 0..usize::MAX,
+                    },
+                ]))
+                .unwrap();
+                drop(session);
+                let reopened = file.open();
+                let items = reopened.items().unwrap();
+                let (_, request, _) = replay(reopened.key(), &items).unwrap();
+                let expected = format!("prefix {expected}{status}");
+                assert!(
+                    matches!(&items[4].event,Entry::ToolResult{text,..} if text==&expected),
+                    "{count} {how:?}"
+                );
+                assert!(
+                    matches!(&request.messages[2].blocks[..],[Block::Result{text,..}] if text==&expected)
+                );
+                let wire = render(format, &request);
+                if count >= 4 && how != How::Done {
+                    assert!(!fs::read_to_string(&file.0).unwrap().contains(suffix));
+                    assert!(!std::str::from_utf8(&wire.bytes).unwrap().contains(suffix));
+                }
+            }
+        }
     }
 }
 

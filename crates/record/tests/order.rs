@@ -7,6 +7,8 @@ use psyche_permission::{Gate, Rules};
 use psyche_record::Session;
 use psyche_types::*;
 struct Yes;
+#[path = "support/batch.rs"]
+mod batch;
 impl Rules for Yes {
     fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
         Some(true)
@@ -464,6 +466,14 @@ async fn partial_output_is_masked_even_for_a_surviving_worker() {
             panic!()
         };
         assert_eq!(how, want);
-        assert_eq!(&text[view], format!("before {}", psyche_masking::SECRET));
+        let status = if gone {
+            "tool stopped"
+        } else {
+            "tool outcome unknown"
+        };
+        assert_eq!(
+            &text[view],
+            format!("before {}\n[{status}]", psyche_masking::SECRET)
+        );
     }
 }

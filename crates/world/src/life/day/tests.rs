@@ -260,7 +260,8 @@ fn forgotten_promise_displaces_overlap_without_exposing_aim() {
 
 #[test]
 fn moving_a_promise_frees_its_old_hour() {
-    let s = promise();
+    let mut s = promise();
+    s.promises[0].agents = vec!["reed".into()];
     let Body::Wake(w) = answer(&s,&Life::start(&s),&wake(),json!({
         "tries":[attempt("12:00","13:00")],"plans":[
             {"move":"done","plan":"promise#0"},
@@ -285,7 +286,8 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
         },
     );
     // Before the first waking there is no state, only the usual hour.
-    for life in [Life::start(&s), asleep] {
+    for mut life in [Life::start(&s), asleep] {
+        life.plans.get_mut("promise#0").unwrap().next = None;
         let input: Value = parse(&request(&s, &life, &wake()).input).unwrap();
         assert_eq!(
             input["plans"]["promise#0"]["not_before"],
@@ -297,15 +299,15 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
                 &s,
                 &life,
                 &wake(),
-                json!({"tries":[],"comments":[],"plans":[{"move":"next","plan":"promise#0",
+                json!({"tries":[attempt("20:00","21:00")],"comments":[],"plans":[{"move":"next","plan":"promise#0",
                     "next":{"days":0,"at":time,"what":"Walk.","place":"pier"}}]}),
             )
             .unwrap() else {
                 panic!()
             };
             assert_eq!(w.plans.len(), usize::from(moved));
-            let kept = if moved { at(0, 8, 0) } else { at(0, 12, 0) };
-            assert_eq!(w.tries[0].at, kept);
+            let first = if moved { at(0, 8, 0) } else { at(0, 20, 0) };
+            assert_eq!(w.tries[0].at, first);
         }
     }
 }
@@ -314,9 +316,11 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
 fn two_who_wake_together_can_move_their_step_on_the_first_day() {
     let mut s = promise();
     s.cast.iter_mut().for_each(|c| c.wakes = 450);
+    let mut life = Life::start(&s);
+    life.plans.get_mut("promise#0").unwrap().next = None;
     let Body::Wake(w) = answer(
         &s,
-        &Life::start(&s),
+        &life,
         &wake(),
         json!({"tries":[],"comments":[],"plans":[{"move":"next","plan":"promise#0",
             "next":{"days":0,"at":"10:30","what":"Walk.","place":"pier"}}]}),
@@ -555,8 +559,41 @@ fn a_rethink_may_clear_the_day_but_garbage_may_not() {
 }
 
 #[test]
+fn what_two_agreed_on_is_not_changed_by_one() {
+    let s = promise();
+    let mut life = Life::start(&s);
+    let day = |life: &Life, change: &Value| {
+        let v = json!({"tries":[attempt("20:00","21:00")],"plans":[change],"comments":[]});
+        let Body::Wake(w) = answer(&s, life, &wake(), v).unwrap() else {
+            panic!()
+        };
+        let kept = w
+            .tries
+            .iter()
+            .any(|a| a.plan.as_deref() == Some("promise#0"));
+        (w.plans.len(), kept)
+    };
+    let step = json!({"days":1,"at":"12:00","what":"Sweeps the floor.","place":"pier"});
+    let next = json!({"move":"next","plan":"promise#0","next":step});
+    let done = json!({"move":"done","plan":"promise#0"});
+    let drop = json!({"move":"drop","plan":"promise#0","why":"Ill."});
+    life.plans.get_mut("promise#0").unwrap().kept.push(1);
+    assert_eq!(day(&life, &next), (0, true));
+    assert_eq!(day(&life, &done), (0, true));
+    assert_eq!(day(&life, &drop), (1, false));
+    // Without a date still ahead there is nothing to break.
+    let plan = life.plans.get_mut("promise#0").unwrap();
+    plan.next.as_mut().unwrap().at = at(0, 7, 0);
+    assert_eq!(day(&life, &next), (1, false));
+    life.plans.get_mut("promise#0").unwrap().next = None;
+    assert_eq!(day(&life, &next), (1, false));
+    assert_eq!(day(&life, &done), (1, false));
+}
+
+#[test]
 fn a_new_step_leaves_time_to_get_there() {
-    let (s, life) = changed_day();
+    let (s, mut life) = changed_day();
+    life.plans.get_mut("promise#0").unwrap().next = None;
     // Ten o'clock at home.
     let way = s.travel("reed-home", "cafe") / MINUTE;
     for (minute, fits) in [(way - 1, false), (way, true)] {

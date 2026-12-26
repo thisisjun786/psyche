@@ -5,7 +5,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 // A store whose source lookup is never ready on the first poll.
-struct Delayed(Arc<FileSeat>, AtomicUsize, Duration);
+struct Delayed(Arc<FileSeat>, AtomicUsize, Delay);
+
+enum Delay {
+    Claim,
+    ThirdLookup(Duration),
+    Yield,
+}
 
 impl Commit for Delayed {
     fn claim(
@@ -15,7 +21,13 @@ impl Commit for Delayed {
         hold: u64,
         max: u8,
     ) -> BoxFuture<'_, Result<Claimed, Unsure>> {
-        self.0.claim(s, now, hold, max)
+        Box::pin(async move {
+            let claim = self.0.claim(s, now, hold, max).await?;
+            if matches!(self.2, Delay::Claim) && matches!(claim, Claimed::Yours(_)) {
+                tokio::time::advance(Duration::from_millis(hold + 1)).await;
+            }
+            Ok(claim)
+        })
     }
     fn release(&self, c: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
         self.0.release(c)
@@ -47,8 +59,10 @@ impl Commit for Delayed {
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
         Box::pin(async move {
             tokio::task::yield_now().await;
-            if self.1.fetch_add(1, Ordering::SeqCst) == 2 && !self.2.is_zero() {
-                tokio::time::advance(self.2).await;
+            if self.1.fetch_add(1, Ordering::SeqCst) == 2
+                && let Delay::ThirdLookup(time) = self.2
+            {
+                tokio::time::advance(time).await;
             }
             self.0.fallen(sources).await
         })
@@ -102,7 +116,7 @@ async fn repeated(delayed: bool) {
         during: &|| {},
     };
     let mut driver = s.driver(&script);
-    let slow = Arc::new(Delayed(s.seat(), AtomicUsize::new(0), Duration::ZERO));
+    let slow = Arc::new(Delayed(s.seat(), AtomicUsize::new(0), Delay::Yield));
     if delayed {
         driver.seat = slow.clone();
     }
@@ -142,7 +156,7 @@ async fn withdrawal_between_shortened_calls_prevents_another_send() {
         during: &during,
     };
     let mut driver = s.driver(&script);
-    driver.seat = Arc::new(Delayed(s.seat(), AtomicUsize::new(0), Duration::ZERO));
+    driver.seat = Arc::new(Delayed(s.seat(), AtomicUsize::new(0), Delay::Yield));
     let work = driver.work(&s, At(0), &s.cancel).await;
     assert_eq!(work.outcome, Outcome::Refused(Refusal::Withdrawn));
     assert_eq!(work.usage.len(), 2);
@@ -195,16 +209,96 @@ async fn shortened_calls_pay_for_source_checks_and_reserve_the_next_run() {
         driver.seat = Arc::new(Delayed(
             s.seat(),
             AtomicUsize::new(0),
-            Duration::from_micros(micros),
+            Delay::ThirdLookup(Duration::from_micros(micros)),
         ));
         let work = driver.work(&s, At(0), &s.cancel).await;
-        assert_eq!(work.outcome, Outcome::Committed(Committed::Written(1)));
+        let outcome = if expected.len() == 2 {
+            assert_eq!(work.outcome, Outcome::TimedOut);
+            // A later wake must exhaust the one allowed try before giving up.
+            assert_eq!(s.run(1499, vec![]).await, Outcome::Held(At(1500)));
+            s.run(1500, vec![]).await
+        } else {
+            work.outcome
+        };
+        assert_eq!(outcome, Outcome::Committed(Committed::Written(1)));
         assert_eq!(*host.0.lock().unwrap(), expected);
         assert_eq!(work.usage.len(), expected.len());
         let rows = s.seat().read("worker", &s.owner, 0, 2).await.unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].proposal.kind, kind);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_claim_leaves_the_step_for_the_next_wake() {
+    let s = Scene::new().await;
+    let script = Script {
+        replies: Mutex::new(vec![answer(), answer()].into_iter()),
+        during: &|| {},
+    };
+    let mut driver = s.driver(&script);
+    driver.max_tries = 2;
+    driver.seat = Arc::new(Delayed(s.seat(), AtomicUsize::new(0), Delay::Claim));
+    let late = driver.work(&s, At(0), &s.cancel).await;
+    assert_eq!(late.outcome, Outcome::TimedOut);
+    assert!(late.usage.is_empty());
+    assert_eq!(s.run(1499, vec![]).await, Outcome::Held(At(1500)));
+    driver.seat = s.seat();
+    let next = driver.work(&s, At(1501), &s.cancel).await;
+    assert_eq!(next.outcome, Outcome::Committed(Committed::Written(1)));
+    assert_eq!(next.usage.len(), 2);
+    let rows = s.seat().read("worker", &s.owner, 0, 2).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].proposal.kind, s.input);
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_claims_spend_the_try_until_the_seat_gives_up() {
+    let s = Scene::new().await;
+    let script = Script {
+        replies: Mutex::new(vec![].into_iter()),
+        during: &|| {},
+    };
+    let mut driver = s.driver(&script);
+    driver.max_tries = 2;
+    driver.seat = Arc::new(Delayed(s.seat(), AtomicUsize::new(0), Delay::Claim));
+    for now in [0, 1501] {
+        let late = driver.work(&s, At(now), &s.cancel).await;
+        assert_eq!(late.outcome, Outcome::TimedOut);
+        assert!(late.usage.is_empty());
+        assert!(
+            s.seat()
+                .done("worker", &s.owner, 0, 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let last = driver.work(&s, At(3002), &s.cancel).await;
+    assert_eq!(last.outcome, Outcome::Committed(Committed::Written(1)));
+    assert!(last.usage.is_empty());
+    let rows = s.seat().read("worker", &s.owner, 0, 2).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].proposal.kind, "gave-up");
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_lookup_before_a_later_run_keeps_usage_without_committing() {
+    let s = Scene::new().await;
+    let script = Script {
+        replies: Mutex::new(vec![PrivateEnd::TooLong, answer()].into_iter()),
+        during: &|| {},
+    };
+    let mut driver = s.driver(&script);
+    driver.seat = Arc::new(Delayed(
+        s.seat(),
+        AtomicUsize::new(0),
+        Delay::ThirdLookup(Duration::from_millis(1500)),
+    ));
+    let late = driver.work(&s, At(0), &s.cancel).await;
+    assert_eq!(late.outcome, Outcome::TimedOut);
+    assert_eq!(late.usage.len(), 2);
+    assert_eq!(s.run(1499, vec![]).await, Outcome::Held(At(1500)));
 }
 
 #[tokio::test]

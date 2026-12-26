@@ -7,7 +7,11 @@
 
 extern crate alloc;
 mod contracts;
+mod journal;
+pub use journal::*;
+mod history;
 pub use contracts::*;
+pub use history::*;
 
 use alloc::string::String;
 

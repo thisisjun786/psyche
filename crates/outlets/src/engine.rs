@@ -35,26 +35,30 @@ pub trait Plug<O: Outlet>: Send + Sync {
 }
 
 pub use psyche_types::{Note, Seen, SourceRef};
-/// A session is opened for the first time. Not asked again when it is resumed: the recorded text is used.
-pub struct Opening;
 pub struct OpeningIn {
     pub owner: Owner,
     pub session: String,
 }
-/// `instructions` holds nothing of today: no date, no mood, no list that changes. That goes into `notes`, which
-/// stand after the instructions as the first message, so sessions of one agent share the front of their requests.
-#[derive(Default, Debug, Clone, PartialEq, Eq)]
-pub struct OpeningOut {
-    pub instructions: Option<String>,
-    pub notes: Vec<Note>,
-}
-impl Outlet for Opening {
+/// Who the agent is. Asked once, when a session is first opened: a resumed session uses the recorded text.
+/// Without it nothing starts, so only what the agent cannot be without belongs here.
+pub struct Instructing;
+impl Outlet for Instructing {
     type In = OpeningIn;
-    type Out = OpeningOut;
-    const NAME: &'static str = "session.opening";
+    type Out = crate::model::Instructions;
+    const NAME: &'static str = "session.instructions";
     const WITHOUT: Without = Without::DoNotStart;
     const LIMIT_MS: u64 = 5_000;
     const MAX_CHARS: usize = 200_000;
+}
+/// What the agent should know at the start. Asked once, at the same time. Without it the session opens all the same.
+pub struct Opening;
+impl Outlet for Opening {
+    type In = OpeningIn;
+    type Out = Vec<Note>;
+    const NAME: &'static str = "session.opening";
+    const WITHOUT: Without = Without::GoOn;
+    const LIMIT_MS: u64 = 3_000;
+    const MAX_CHARS: usize = 32_000;
 }
 /// New words came and a request is about to be made. Notes stand right after those words, at the end.
 pub struct Heard;
@@ -175,6 +179,7 @@ impl Outlet for ChildEnded {
 /// What is plugged in. Plugs of one outlet are asked at the same time and their answers stand in this order.
 #[derive(Default)]
 pub struct Plugs {
+    pub instructing: Vec<Box<dyn Plug<Instructing>>>,
     pub opening: Vec<Box<dyn Plug<Opening>>>,
     pub heard: Vec<Box<dyn Plug<Heard>>>,
     pub act_before: Vec<Box<dyn Plug<ActBefore>>>,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! The public test of a commit seat. The small seat of Icarus and the core's own seat both pass it.
+//! The public test of a commit seat. Run this against each implementation.
 use crate::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef};
 use std::{
     future::Future,
@@ -42,6 +42,7 @@ fn step(key: &str, basis: &[SourceRef]) -> Step {
         owner: who("p"),
         key: StepKey(key.into()),
         basis: basis.to_vec(),
+        seen: None,
     }
 }
 fn says(body: &str, from: &[SourceRef]) -> Proposal {
@@ -169,6 +170,76 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
         b.reopen();
         Some(now && all(b, &who("p")).is_empty())
     });
+    rule(
+        "a finished step stays finished when its content was withdrawn",
+        &|b| {
+            let c = yours(b, step("1", &s1), 0)?;
+            commit(b, c, says("x", &s1));
+            b.withdraw("s");
+            b.reopen();
+            let d = b.block(b.seat().done("e", &who("p"), 0, 99)).unwrap();
+            let other = b.block(b.seat().done("e", &who("q"), 0, 99)).unwrap();
+            Some(d.len() == 1 && d[0].1 == StepKey("1".into()) && other.is_empty())
+        },
+    );
+    rule(
+        "a session can ask what has fallen, also after a restart",
+        &|b| {
+            let c = yours(b, step("1", &s1), 0)?;
+            let Committed::Written(n) = commit(b, c, says("x", &s1)) else {
+                return None;
+            };
+            b.put(&src("t", 1));
+            let asked = [src("t", 1), src(&format!("record:{n}"), 1)];
+            let ask = |b: &B| b.block(b.seat().fallen(&asked)).unwrap();
+            let before = ask(b);
+            b.withdraw("s");
+            b.reopen();
+            Some(before.is_empty() && ask(b) == [asked[1].clone()])
+        },
+    );
+    rule(
+        "two different steps cannot take the same place in an order",
+        &|b| {
+            let at = |k: &str, n: u64| Step {
+                seen: Some(n),
+                ..step(k, &s1)
+            };
+            let (x, y) = (yours(b, at("gap", 0), 0)?, yours(b, at("meet", 0), 0)?);
+            let Committed::Written(n) = commit(b, x, says("x", &s1)) else {
+                return None;
+            };
+            let second = commit(b, y, says("y", &s1));
+            let z = yours(b, at("next", n), 0)?;
+            Some(
+                second == Committed::Refused(Refusal::Changed)
+                    && matches!(commit(b, z, says("z", &s1)), Committed::Written(_)),
+            )
+        },
+    );
+    rule(
+        "a withdrawal reaches what was made from a record, through every step",
+        &|b| {
+            let c = yours(b, step("1", &s1), 0)?;
+            let Committed::Written(one) = commit(b, c, says("x", &s1)) else {
+                return None;
+            };
+            let two = [src(&format!("record:{one}"), 1)];
+            let c = yours(b, step("2", &two), 0)?;
+            let Committed::Written(n) = commit(b, c, says("y", &two)) else {
+                return None;
+            };
+            let three = [src(&format!("record:{n}"), 1)];
+            let c = yours(b, step("3", &three), 0)?;
+            let before = all(b, &who("p")).len();
+            b.withdraw("s");
+            Some(
+                before == 2
+                    && all(b, &who("p")).is_empty()
+                    && commit(b, c, says("z", &three)) == Committed::Refused(Refusal::Withdrawn),
+            )
+        },
+    );
     rule("a step that keeps killing the process is given up", &|b| {
         for t in 0..3 {
             yours(b, step("1", &s1), t * 200)?;

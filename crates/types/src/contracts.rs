@@ -57,6 +57,7 @@ pub struct Step {
     pub owner: Owner,
     pub key: StepKey,
     pub basis: Vec<SourceRef>,
+    pub seen: Option<u64>,
 }
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Proposal {
@@ -150,7 +151,12 @@ pub struct Finished {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Block {
     Text(String),
+    Image {
+        mime: String,
+        base64: String,
+    },
     Call {
+        item_id: Option<String>,
         id: String,
         tool: String,
         args: Json,
@@ -162,6 +168,7 @@ pub enum Block {
     },
     /// Signed thinking and the like: kept as it came and sent back as it came, to the same provider only.
     Opaque {
+        model: String,
         provider: String,
         raw: Json,
     },
@@ -182,24 +189,58 @@ pub struct Tool {
     pub about: String,
     pub schema: Json,
 }
+/// Two parts, sent in this order. Neither holds anything of today: no date, folder, mood or memory. Those are notes.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Instructions {
+    /// The same for every session of this kind of agent. The mark for the cache stands at its end.
+    pub fixed: String,
+    /// What differs from session to session and stays the same within one.
+    pub session: String,
+}
+/// Which account the requests should stay on, because a cache belongs to one account. The adapter sends a salted hash
+/// of it and never the name. The salt is kept with the installation, so the value is the same after a restart.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Affinity {
+    Session(crate::SessionKey),
+    Lane(Lane),
+}
 /// Built from the record alone. No clock, no random number, no map without an order.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Request {
     pub model: String,
+    pub thinking: Option<Json>,
     pub effort: String,
-    pub lane: Lane,
     pub max_output: u32,
+    /// With the model, the fixed instructions and the tools it makes the key of the front. Shared between sessions.
+    pub lane: Lane,
+    pub affinity: Affinity,
     pub tools: Vec<Tool>,
-    pub instructions: String,
+    pub instructions: Instructions,
     pub messages: Vec<ConversationItem>,
     pub shape: Option<Shape>,
 }
-/// The bytes of one request, and where each message ends in them. The next request of the same session holds
-/// `bytes[..ends.last()]` of this one unchanged, unless the record gives a `Reset` between the two.
+/// One request in two forms. `bytes` is what is sent. `plain` is the same without the marks for the cache, because in
+/// `anthropic-messages` the marks move to the end with every request. Messages stand last in `plain`, after all settings.
+/// The rule of condition 0-2: the next request of the session begins with `plain[..ends.last()]` of this one, unless
+/// the record gives a `Reset` between the two. Where the marks stand, and that there are at most four, is another test.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Wire {
     pub bytes: Vec<u8>,
+    pub plain: Vec<u8>,
+    /// Where each message ends in `plain`.
     pub ends: Vec<usize>,
+    /// Where each mark stands, as places in `plain`. Empty when the format has none.
+    pub marks: Vec<usize>,
+}
+impl Wire {
+    /// Condition 0-2 for two requests that follow each other. The CI test calls this and nothing of its own.
+    pub fn is_continued_by(&self, next: &Wire) -> bool {
+        let end = self.ends.last().copied().unwrap_or(0);
+        end > 0
+            && end <= self.plain.len()
+            && next.ends.contains(&end)
+            && next.plain.get(..end) == self.plain.get(..end)
+    }
 }
 /// Why the front of a request may differ from the last one. Recorded each time.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -239,4 +280,46 @@ pub enum ModelError {
     TooLong,
     Fatal(String),
     Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Messages,
+    Responses,
+}
+impl Format {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Messages => "anthropic-messages",
+            Self::Responses => "openai-responses",
+        }
+    }
+}
+/// Ordered pieces remain available for diagnosis even if no terminal event arrived.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub blocks: Vec<Block>,
+    pub end: Option<Stop>,
+    pub native_stop: Option<String>,
+}
+/// One attempt, even if cancelled. Unknown provider counts stay absent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    pub request: u64,
+    pub attempt: u64,
+    pub model: String,
+    pub format: Format,
+    pub sent_ms: u64,
+    pub first_piece_ms: Option<u64>,
+    pub ended_ms: u64,
+    pub plain: Option<u64>,
+    pub read: Option<u64>,
+    pub written: Option<u64>,
+    pub output: Option<u64>,
+    pub actual_model: Option<String>,
+    pub account: Option<String>,
+    pub front_len: usize,
+    pub front: [u8; 32],
+    pub reset: Option<Reset>,
+    pub miss_reason: Option<String>,
 }

@@ -14,22 +14,27 @@ complete line stops recovery. A newer version is left untouched.
 This file adapter does synchronous file I/O when polled. After `Unsure`,
 reopen and read the journal before reconciling any uncertain action.
 
-`Session::read` returns the JSON payloads in order. Each holds a `session`
-object (product, person, agent and name) plus either a `note` string or an
-`allowed` array. The latter records one batch with each act's id, revision,
+`Session::read` returns the JSON payloads in order. `Session::note` masks
+recognized secrets and exact values configured with `with_hidden`.
+An `allowed` array records one batch with each act's run ID, id, revision,
 kind, tool, exact arguments and SHA-256 digest. Restrict access to the file
 because these arguments can contain sensitive data.
+
+Choose a fresh `RunId` for each new run and reuse it on resume. A launch
+receipt belongs to that same run. The journal rejects repeated starts for a
+given run, act number and revision, including after a restart. Old approval
+records missing the run ID cannot safely be resumed.
 
 The host passes each `Begun` by value to the tool runner.
 
 ```no_run
 use psyche_permission::{Decision, Gate};
 use psyche_record::{Begun, FileStore, Session};
-use psyche_types::{Call, SessionKey};
+use psyche_types::{Call, RunId, SessionKey};
 fn run(action: Begun) { let _ = action.call(); }
-async fn dispatch(key: SessionKey, gate: &Gate, store: FileStore, call: Call) {
-    let mut s = Session::open(key, gate, store).await.unwrap();
-    if let Decision::Allowed(token) = gate.decide(s.key(), call, None) {
+async fn dispatch(key: SessionKey, id: RunId, gate: &Gate, store: FileStore, call: Call) {
+    let mut s = Session::open(key, id, gate, store).await.unwrap();
+    if let Decision::Allowed(token) = gate.decide(s.key(), id, call, None) {
         let mut batch = s.begin(vec![token]).await.unwrap();
         run(batch.remove(0));
     }
@@ -77,6 +82,6 @@ Every session requires an identity.
 ```compile_fail,E0308
 use psyche_record::{Session, Store};
 async fn anonymous(gate: &psyche_permission::Gate, store: impl Store) {
-    let _ = Session::open(None, gate, store).await;
+    let _ = Session::open(None, psyche_types::RunId(1), gate, store).await;
 }
 ```

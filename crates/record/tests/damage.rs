@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use psyche_outlets::store::StoreError;
+use psyche_permission::{Decision, Gate, Rules};
+use psyche_record::{FileStore, Refused, Session};
+use psyche_types::{Act, Call, Kind, Owner, RunId, SessionKey};
+use std::{env, fs, io, path::PathBuf, process};
+
+struct Yes;
+
+impl Rules for Yes {
+    fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+        Some(true)
+    }
+}
+
+fn key() -> SessionKey {
+    SessionKey {
+        owner: Owner::new("a", "p", "g").unwrap(),
+        name: "s".into(),
+    }
+}
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        for id in 0u64.. {
+            let dir = env::temp_dir().join(format!("brk-{name}-{}-{id}", process::id()));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Self(dir.join("session.jsonl")),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        unreachable!()
+    }
+
+    async fn session(&self, gate: &Gate) -> Result<Session<FileStore>, StoreError> {
+        Session::open(key(), RunId(1), gate, FileStore::open(&self.0).unwrap()).await
+    }
+
+    async fn write(&self, notes: &[&str]) {
+        let mut s = self.session(&Gate::new(Box::new(Yes))).await.unwrap();
+        for note in notes {
+            s.note(note).await.unwrap();
+        }
+    }
+
+    async fn open(&self) -> Result<(usize, bool), StoreError> {
+        self.session(&Gate::new(Box::new(Yes)))
+            .await
+            .map(|s| (s.read().len(), s.torn()))
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(self.0.parent().unwrap()).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn one_act_begins_once() {
+    let p = Fixture::new("twice");
+    let gate = Gate::new(Box::new(Yes));
+    let mut s = p.session(&gate).await.unwrap();
+    let call = Call {
+        act: Act {
+            id: 0,
+            rev: 0,
+            kind: Kind::Outward,
+        },
+        tool: "send".into(),
+        args: "x".into(),
+    };
+    let token = || {
+        let Decision::Allowed(a) = gate.decide(&key(), RunId(1), call.clone(), None) else {
+            panic!("expected permission")
+        };
+        a
+    };
+    let (a, b) = (token(), token());
+    assert!(s.begin(vec![a]).await.is_ok());
+    assert!(
+        matches!(s.begin(vec![b]).await, Err(Refused::Duplicate)),
+        "the same act and revision begins twice"
+    );
+}
+
+#[tokio::test]
+async fn a_hole_in_the_last_line_is_a_torn_line() {
+    let p = Fixture::new("hole");
+    p.write(&["one", &"x".repeat(20_000)]).await;
+    let mut bytes = fs::read(&p.0).unwrap();
+    let n = bytes.len();
+    bytes[n - 12_000..n - 8_000].fill(0);
+    fs::write(&p.0, &bytes).unwrap();
+    assert_eq!(
+        p.open().await,
+        Ok((1, true)),
+        "a power cut can lose a page in the middle of the last line"
+    );
+    let offset = bytes.iter().position(|&b| b == b'\n').unwrap() + 1;
+    assert_eq!(fs::read(&p.0).unwrap(), &bytes[..offset]);
+    assert_eq!(
+        fs::read(p.0.with_file_name("session.jsonl.torn.0")).unwrap(),
+        &bytes[offset..]
+    );
+    assert_eq!(p.open().await, Ok((1, false)));
+}
+
+#[tokio::test]
+async fn a_changed_letter_in_the_middle_is_seen() {
+    let p = Fixture::new("flip");
+    p.write(&["pay 10", "two"]).await;
+    let original = fs::read_to_string(&p.0).unwrap();
+    let changed = original.replacen("pay 10", "pay 90", 1);
+    assert_ne!(changed, original);
+    fs::write(&p.0, &changed).unwrap();
+    assert_eq!(
+        p.open().await,
+        Err(StoreError::Damaged { seq: 1 }),
+        "a changed letter is read as if it were written"
+    );
+    assert_eq!(fs::read_to_string(&p.0).unwrap(), changed);
+}
+
+#[tokio::test]
+async fn whitespace_in_a_complete_last_batch_is_covered() {
+    let p = Fixture::new("space");
+    p.write(&["one", "two"]).await;
+    let mut bytes = fs::read(&p.0).unwrap();
+    let offset = bytes.iter().position(|&b| b == b'\n').unwrap() + 1;
+    bytes.insert(offset + 1, b' ');
+    fs::write(&p.0, &bytes).unwrap();
+    assert_eq!(p.open().await, Ok((1, true)));
+    assert_eq!(
+        fs::read(p.0.with_file_name("session.jsonl.torn.0")).unwrap(),
+        &bytes[offset..]
+    );
+}
+
+#[tokio::test]
+async fn a_missing_line_is_seen() {
+    let p = Fixture::new("miss");
+    p.write(&["1", "2", "3"]).await;
+    let bytes = fs::read_to_string(&p.0).unwrap();
+    let lines: Vec<_> = bytes.lines().collect();
+    for ending in ["\n", ""] {
+        let missing = format!("{}\n{}{ending}", lines[0], lines[2]);
+        fs::write(&p.0, &missing).unwrap();
+        assert_eq!(p.open().await, Err(StoreError::Damaged { seq: 2 }));
+        assert_eq!(fs::read_to_string(&p.0).unwrap(), missing);
+    }
+}
+
+#[tokio::test]
+async fn a_cut_last_line_is_dropped() {
+    let p = Fixture::new("cut");
+    p.write(&["1", "2"]).await;
+    let bytes = fs::read(&p.0).unwrap();
+    for k in 1..40 {
+        fs::write(&p.0, &bytes[..bytes.len() - k]).unwrap();
+        assert_eq!(p.open().await, Ok((1, true)), "{k}");
+    }
+}
+
+#[tokio::test]
+async fn a_second_writer_is_refused() {
+    let p = Fixture::new("two");
+    let gate = Gate::new(Box::new(Yes));
+    let _session = p.session(&gate).await.unwrap();
+    assert_eq!(p.open().await, Err(StoreError::Taken));
+}

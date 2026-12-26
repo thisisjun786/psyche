@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Journal payloads for shortening and child sessions. The enclosing record
+//! supplies the sequence number when reporting damage.
+
+use psyche_outlets::store::StoreError;
+use psyche_types::{
+    Anchors, ChildFirst, ChildGrant, ChildHow, ChildSettled, ChildStarted, Limits, Note, Owner,
+    Seen, SessionKey, Shortened, SourceRef,
+};
+use serde_json::{Value, json};
+
+const DAMAGED: StoreError = StoreError::Damaged { seq: 0 };
+
+fn text(v: &Value) -> Result<&str, StoreError> {
+    v.as_str().ok_or(DAMAGED)
+}
+
+fn string(v: &Value) -> Result<String, StoreError> {
+    text(v).map(String::from)
+}
+
+fn number(v: &Value) -> Result<u64, StoreError> {
+    v.as_u64().ok_or(DAMAGED)
+}
+
+fn list<T>(v: &Value, decode: fn(&Value) -> Result<T, StoreError>) -> Result<Vec<T>, StoreError> {
+    v.as_array().ok_or(DAMAGED)?.iter().map(decode).collect()
+}
+
+pub(super) fn encode_key(x: &SessionKey) -> Value {
+    json!({
+        "product": x.owner.product(),
+        "person": x.owner.person(),
+        "agent": x.owner.agent(),
+        "name": x.name,
+    })
+}
+
+pub(super) fn decode_key(v: &Value) -> Result<SessionKey, StoreError> {
+    Ok(SessionKey {
+        owner: Owner::new(
+            text(&v["product"])?,
+            text(&v["person"])?,
+            text(&v["agent"])?,
+        )
+        .ok_or(DAMAGED)?,
+        name: string(&v["name"])?,
+    })
+}
+
+pub(super) fn encode_limits(x: &Limits) -> Value {
+    json!({
+        "turns": x.turns,
+        "retries": x.retries,
+        "deaths": x.deaths,
+        "all_deaths": x.all_deaths,
+        "ms": x.ms,
+    })
+}
+
+pub(super) fn decode_limits(v: &Value) -> Result<Limits, StoreError> {
+    Ok(Limits {
+        turns: number(&v["turns"])?,
+        retries: number(&v["retries"])?,
+        deaths: number(&v["deaths"])?,
+        all_deaths: number(&v["all_deaths"])?,
+        ms: number(&v["ms"])?,
+    })
+}
+
+fn encode_sources(sources: &[SourceRef]) -> Vec<Value> {
+    sources
+        .iter()
+        .map(|source| json!({"id": source.id, "revision": source.revision}))
+        .collect()
+}
+
+fn decode_source(source: &Value) -> Result<SourceRef, StoreError> {
+    Ok(SourceRef {
+        id: string(&source["id"])?,
+        revision: number(&source["revision"])?,
+    })
+}
+
+pub(super) fn encode_note(x: &Note) -> Value {
+    let seen = match x.seen {
+        Seen::Everyone => "everyone",
+        Seen::ModelOnly => "model_only",
+    };
+    json!({"text": x.text, "from": encode_sources(&x.from), "seen": seen})
+}
+
+pub(super) fn decode_note(v: &Value) -> Result<Note, StoreError> {
+    Ok(Note {
+        text: string(&v["text"])?,
+        from: list(&v["from"], decode_source)?,
+        seen: match text(&v["seen"])? {
+            "everyone" => Seen::Everyone,
+            "model_only" => Seen::ModelOnly,
+            _ => return Err(DAMAGED),
+        },
+    })
+}
+
+pub(super) fn encode_shortened(x: &Shortened) -> Value {
+    json!({
+        "cut": x.cut,
+        "summary": x.summary,
+        "from": encode_sources(&x.from),
+        "notes": x.notes.iter().map(encode_note).collect::<Vec<_>>(),
+        "anchors": {
+            "open_calls": x.anchors.open_calls,
+            "unanswered_questions": x.anchors.unanswered_questions,
+            "unknown_outcomes": x.anchors.unknown_outcomes,
+        },
+        "reason": x.reason,
+    })
+}
+
+pub(super) fn decode_shortened(v: &Value) -> Result<Shortened, StoreError> {
+    let anchors = &v["anchors"];
+    Ok(Shortened {
+        cut: number(&v["cut"])?,
+        summary: string(&v["summary"])?,
+        from: list(&v["from"], decode_source)?,
+        notes: list(&v["notes"], decode_note)?,
+        anchors: Anchors {
+            open_calls: list(&anchors["open_calls"], string)?,
+            unanswered_questions: list(&anchors["unanswered_questions"], number)?,
+            unknown_outcomes: list(&anchors["unknown_outcomes"], string)?,
+        },
+        reason: string(&v["reason"])?,
+    })
+}
+
+pub(super) fn encode_grant(x: &ChildGrant) -> Value {
+    json!({"tools": x.tools, "folder": x.folder, "limits": encode_limits(&x.limits)})
+}
+
+pub(super) fn decode_grant(v: &Value) -> Result<ChildGrant, StoreError> {
+    Ok(ChildGrant {
+        tools: list(&v["tools"], string)?,
+        folder: string(&v["folder"])?,
+        limits: decode_limits(&v["limits"])?,
+    })
+}
+
+pub(super) fn encode_child_started(x: &ChildStarted) -> Value {
+    json!({"call_id": x.call_id, "child": encode_key(&x.child), "grant": encode_grant(&x.grant)})
+}
+
+pub(super) fn decode_child_started(v: &Value) -> Result<ChildStarted, StoreError> {
+    Ok(ChildStarted {
+        call_id: string(&v["call_id"])?,
+        child: decode_key(&v["child"])?,
+        grant: decode_grant(&v["grant"])?,
+    })
+}
+
+pub(super) fn encode_child_first(x: &ChildFirst) -> Value {
+    json!({"call_id": x.call_id, "parent": encode_key(&x.parent), "grant": encode_grant(&x.grant)})
+}
+
+pub(super) fn decode_child_first(v: &Value) -> Result<ChildFirst, StoreError> {
+    Ok(ChildFirst {
+        call_id: string(&v["call_id"])?,
+        parent: decode_key(&v["parent"])?,
+        grant: decode_grant(&v["grant"])?,
+    })
+}
+
+pub(super) fn encode_child_settled(x: &ChildSettled) -> Value {
+    let how = match x.how {
+        ChildHow::Done => "done",
+        ChildHow::Failed => "failed",
+        ChildHow::Blocked => "blocked",
+        ChildHow::Cut => "cut",
+        ChildHow::Unknown => "unknown",
+    };
+    json!({"call_id": x.call_id, "how": how, "result": x.result})
+}
+
+pub(super) fn decode_child_settled(v: &Value) -> Result<ChildSettled, StoreError> {
+    Ok(ChildSettled {
+        call_id: string(&v["call_id"])?,
+        how: match text(&v["how"])? {
+            "done" => ChildHow::Done,
+            "failed" => ChildHow::Failed,
+            "blocked" => ChildHow::Blocked,
+            "cut" => ChildHow::Cut,
+            "unknown" => ChildHow::Unknown,
+            _ => return Err(DAMAGED),
+        },
+        result: string(&v["result"])?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn round_trip<T: PartialEq + std::fmt::Debug>(
+        original: &T,
+        encode: fn(&T) -> Value,
+        decode: fn(&Value) -> Result<T, StoreError>,
+    ) {
+        let line = encode(original).to_string();
+        assert!(!line.contains('\n'));
+        let value = serde_json::from_str(&line).unwrap();
+        assert_eq!(&decode(&value).unwrap(), original);
+        assert_eq!(decode(&Value::Null), Err(DAMAGED));
+    }
+
+    fn started() -> ChildStarted {
+        ChildStarted {
+            call_id: "call\n1".into(),
+            child: SessionKey {
+                owner: Owner::new("desk", "reader", "writer").unwrap(),
+                name: "child \"one\"".into(),
+            },
+            grant: ChildGrant {
+                tools: vec!["read".into(), "search".into()],
+                folder: "/work/notes".into(),
+                limits: Limits {
+                    turns: 0,
+                    retries: 2,
+                    deaths: 3,
+                    all_deaths: 4,
+                    ms: u64::MAX,
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn both_journals_preserve_the_same_grant_and_call() {
+        let start = started();
+        let parent = SessionKey {
+            owner: start.child.owner.clone(),
+            name: "parent".into(),
+        };
+        let first = start.first(&parent);
+        round_trip(&parent, encode_key, decode_key);
+        round_trip(&start.grant.limits, encode_limits, decode_limits);
+        round_trip(&start.grant, encode_grant, decode_grant);
+        round_trip(&start, encode_child_started, decode_child_started);
+        round_trip(&first, encode_child_first, decode_child_first);
+        assert_eq!(
+            encode_child_started(&start)["grant"],
+            encode_child_first(&first)["grant"]
+        );
+    }
+
+    #[test]
+    fn every_outcome_keeps_its_result() {
+        for how in [
+            ChildHow::Done,
+            ChildHow::Failed,
+            ChildHow::Blocked,
+            ChildHow::Cut,
+            ChildHow::Unknown,
+        ] {
+            let settled = ChildSettled {
+                call_id: "call".into(),
+                how,
+                result: " line 1\r\nline 2\t".into(),
+            };
+            round_trip(&settled, encode_child_settled, decode_child_settled);
+        }
+    }
+
+    #[test]
+    fn shortening_keeps_order_visibility_and_exact_text() {
+        let item = Shortened {
+            cut: u64::MAX,
+            summary: " résumé\n\"quoted\" ".into(),
+            from: vec![
+                SourceRef {
+                    id: "summary-b".into(),
+                    revision: u64::MAX,
+                },
+                SourceRef {
+                    id: "summary-a".into(),
+                    revision: 3,
+                },
+            ],
+            notes: vec![
+                Note {
+                    text: "first".into(),
+                    from: vec![],
+                    seen: Seen::Everyone,
+                },
+                Note {
+                    text: "\tprivate\r\n".into(),
+                    from: vec![SourceRef {
+                        id: "note".into(),
+                        revision: u64::MAX,
+                    }],
+                    seen: Seen::ModelOnly,
+                },
+            ],
+            anchors: Anchors {
+                open_calls: vec!["b".into(), "a".into()],
+                unanswered_questions: vec![u64::MAX, 1],
+                unknown_outcomes: vec!["outward".into()],
+            },
+            reason: "context full".into(),
+        };
+        for note in &item.notes {
+            round_trip(note, encode_note, decode_note);
+        }
+        round_trip(&item, encode_shortened, decode_shortened);
+        let mut invalid_source = encode_shortened(&item);
+        invalid_source["from"][1]["revision"] = json!(-1);
+        assert_eq!(decode_shortened(&invalid_source), Err(DAMAGED));
+        let mut damaged = encode_shortened(&item);
+        damaged["notes"][1]["from"][0]["revision"] = json!(-1);
+        assert_eq!(decode_shortened(&damaged), Err(DAMAGED));
+    }
+
+    #[test]
+    fn malformed_fields_never_default_to_a_valid_record() {
+        let mut entry = encode_child_started(&started());
+        entry["grant"]["limits"]["all_deaths"] = Value::Null;
+        assert_eq!(decode_child_started(&entry), Err(DAMAGED));
+        let mut key = encode_key(&started().child);
+        key["person"] = json!(" ");
+        assert_eq!(decode_key(&key), Err(DAMAGED));
+        let note = json!({"text": "hidden", "from": [], "seen": "other"});
+        assert_eq!(decode_note(&note), Err(DAMAGED));
+        let result = json!({"call_id": "call", "how": "other", "result": ""});
+        assert_eq!(decode_child_settled(&result), Err(DAMAGED));
+    }
+}

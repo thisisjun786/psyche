@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use crate::identity;
-use psyche_outlets::{BoxFuture, Store, store::{Opened, StoreError, Writer}};
+use psyche_outlets::{
+    BoxFuture, Store,
+    store::{Opened, StoreError, Writer},
+};
 use psyche_types::{Json, SessionKey};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, Write};
-use std::path::Path;
-use std::sync::{Mutex, atomic::{AtomicU64, Ordering}};
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 #[derive(Deserialize)]
 struct Version {
@@ -27,6 +34,7 @@ pub struct FileStore(Mutex<Journal>);
 
 struct Journal {
     file: File,
+    path: PathBuf,
     locked: bool,
     key: Option<SessionKey>,
     fence: Option<u64>,
@@ -35,6 +43,52 @@ struct Journal {
 
 fn unsure(error: impl ToString) -> StoreError {
     StoreError::Unsure(error.to_string())
+}
+
+fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        File::open(parent)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+// The last member covers the exact original JSON object, including its closing
+// brace. Never parse and reserialize to verify a line.
+const CHECKSUM: &[u8] = b",\"sha256\":\"";
+
+fn checksum(payload: &[u8]) -> [u8; 64] {
+    let digest = Sha256::new()
+        .chain_update(payload)
+        .chain_update(b"}")
+        .finalize();
+    let mut hex = [0; 64];
+    for (pair, byte) in hex.as_chunks_mut::<2>().0.iter_mut().zip(digest) {
+        const DIGITS: &[u8] = b"0123456789abcdef";
+        pair[0] = DIGITS[usize::from(byte >> 4)];
+        pair[1] = DIGITS[usize::from(byte & 15)];
+    }
+    hex
+}
+
+fn verified(line: &[u8]) -> bool {
+    let Some(body) = line.strip_suffix(b"\"}") else {
+        return false;
+    };
+    let Some(end) = body.len().checked_sub(64) else {
+        return false;
+    };
+    let (prefix, hex) = body.split_at(end);
+    let Some(payload) = prefix.strip_suffix(CHECKSUM) else {
+        return false;
+    };
+    hex == checksum(payload)
 }
 
 impl FileStore {
@@ -46,8 +100,13 @@ impl FileStore {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
+        let path = std::path::absolute(path)?;
+        let file = options.open(&path)?;
+        // Another opener may have created the entry without syncing it yet.
+        sync_parent(&path)?;
         Ok(Self(Mutex::new(Journal {
-            file: options.open(path)?,
+            file,
+            path,
             locked: false,
             key: None,
             fence: None,
@@ -56,7 +115,40 @@ impl FileStore {
     }
 }
 
+impl Drop for Journal {
+    fn drop(&mut self) {
+        // Fork can temporarily duplicate the descriptor before exec closes it.
+        // End our lock explicitly so that a normal close permits immediate reopen.
+        if self.locked {
+            let _ = self.file.unlock();
+        }
+    }
+}
+
 impl Journal {
+    fn save_tail(&self, tail: &[u8], offset: u64) -> io::Result<()> {
+        let mut options = File::options();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        for id in 0u64.. {
+            let mut path = self.path.as_os_str().to_owned();
+            path.push(format!(".torn.{id}"));
+            let mut copy = match options.open(&path) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                result => result?,
+            };
+            copy.write_all(tail)?;
+            copy.sync_all()?;
+            sync_parent(&self.path)?;
+            return self.file.set_len(offset);
+        }
+        unreachable!()
+    }
+
     fn open(&mut self, key: SessionKey) -> Result<Opened, StoreError> {
         if self.key.as_ref().is_some_and(|prior| prior != &key) {
             return Err(StoreError::Taken);
@@ -78,50 +170,82 @@ impl Journal {
         let torn = loop {
             buf.clear();
             let len = reader.read_until(b'\n', &mut buf).map_err(unsure)?;
-            if len == 0 { break false; }
+            if len == 0 {
+                break false;
+            }
             let version = serde_json::from_slice::<Version>(&buf);
             if let Ok(Version { v: version @ 2.. }) = version {
                 return Err(StoreError::Newer { version });
             }
-            if !buf.ends_with(b"\n") {
-                self.file.set_len(offset).map_err(unsure)?;
-                break true;
-            }
             let seq = lines.len() as u64 + 1;
             let damaged = StoreError::Damaged { seq };
-            if !matches!(version, Ok(Version { v: 1 })) { return Err(damaged); }
-            let batch: Batch = serde_json::from_slice(&buf).map_err(|_| damaged.clone())?;
+            let line = buf.strip_suffix(b"\n").unwrap_or(&buf);
+            if !verified(line) {
+                if !reader.fill_buf().map_err(unsure)?.is_empty() {
+                    return Err(damaged);
+                }
+                self.save_tail(&buf, offset).map_err(unsure)?;
+                break true;
+            }
+            // A verified batch can expose a missing predecessor even when its
+            // own terminating newline was lost. Check it before any repair.
+            if !matches!(version, Ok(Version { v: 1 })) {
+                return Err(damaged);
+            }
+            let batch: Batch = serde_json::from_slice(line).map_err(|_| damaged.clone())?;
             if batch.seq != seq || batch.lines.is_empty() {
                 return Err(damaged);
             }
             if batch.session != expected {
-                return Err(if lines.is_empty() { StoreError::Taken } else { damaged });
+                return Err(if lines.is_empty() {
+                    StoreError::Taken
+                } else {
+                    damaged
+                });
             }
-            for text in batch.lines {
-                serde_json::from_str::<&RawValue>(&text).map_err(|_| StoreError::Damaged { seq: lines.len() as u64 + 1 })?;
-                lines.push(Json(text));
+            for (index, text) in batch.lines.iter().enumerate() {
+                serde_json::from_str::<&RawValue>(text).map_err(|_| StoreError::Damaged {
+                    seq: seq + index as u64,
+                })?;
             }
+            if !buf.ends_with(b"\n") {
+                self.save_tail(&buf, offset).map_err(unsure)?;
+                break true;
+            }
+            lines.extend(batch.lines.into_iter().map(Json));
             offset += len as u64;
         };
         // Reestablish durability even after a previous sync returned Unsure.
         self.file.sync_all().map_err(unsure)?;
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let fence = NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        let fence = NEXT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| unsure("writer identifiers exhausted"))?;
         self.key = Some(key.clone());
         self.fence = Some(fence);
         self.after = lines.len() as u64;
-        Ok(Opened { writer: Writer::issue(key, fence), lines, torn })
+        Ok(Opened {
+            writer: Writer::issue(key, fence),
+            lines,
+            torn,
+        })
     }
 
     fn append(&mut self, writer: &Writer, after: u64, lines: &[Json]) -> Result<u64, StoreError> {
-        if self.fence != Some(writer.fence()) || self.key.as_ref() != Some(writer.key()) || after != self.after {
+        if self.fence != Some(writer.fence())
+            || self.key.as_ref() != Some(writer.key())
+            || after != self.after
+        {
             return Err(StoreError::Taken);
         }
-        if lines.is_empty() { return Ok(after); }
+        if lines.is_empty() {
+            return Ok(after);
+        }
         // Until the sync succeeds any failure invalidates this writer.
         self.fence = None;
-        let end = after.checked_add(lines.len() as u64).ok_or_else(|| unsure("sequence exhausted"))?;
+        let end = after
+            .checked_add(lines.len() as u64)
+            .ok_or_else(|| unsure("sequence exhausted"))?;
         for line in lines {
             serde_json::from_str::<&RawValue>(&line.0).map_err(unsure)?;
         }
@@ -134,7 +258,11 @@ impl Journal {
             "lines": lines.iter().map(|line| line.0.as_str()).collect::<Vec<_>>(),
         });
         let mut bytes = serde_json::to_vec(&batch).map_err(unsure)?;
-        bytes.push(b'\n');
+        bytes.pop();
+        let digest = checksum(&bytes);
+        bytes.extend_from_slice(CHECKSUM);
+        bytes.extend_from_slice(&digest);
+        bytes.extend_from_slice(b"\"}\n");
         self.file.write_all(&bytes).map_err(unsure)?;
         self.file.sync_all().map_err(unsure)?;
         self.after = end;
@@ -148,7 +276,83 @@ impl Store for FileStore {
         Box::pin(async move { self.0.lock().map_err(unsure)?.open(key) })
     }
 
-    fn append<'a>(&'a self, writer: &'a mut Writer, after: u64, lines: &'a [Json]) -> BoxFuture<'a, Result<u64, StoreError>> {
+    fn append<'a>(
+        &'a self,
+        writer: &'a mut Writer,
+        after: u64,
+        lines: &'a [Json],
+    ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move { self.0.lock().map_err(unsure)?.append(writer, after, lines) })
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::{Refused, Session};
+    use psyche_permission::{Decision, Gate, Rules};
+    use psyche_types::{Act, Call, Kind, Owner, RunId};
+
+    struct Permit;
+    impl Rules for Permit {
+        fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+            Some(true)
+        }
+    }
+
+    #[tokio::test]
+    async fn full_disk_stops_session_until_reopened() {
+        let path = std::env::temp_dir().join(format!("psyche-full-{}.jsonl", std::process::id()));
+        File::create_new(&path).unwrap();
+        let key = SessionKey {
+            owner: Owner::new("app", "p", "a").unwrap(),
+            name: "s".into(),
+        };
+        let gate = Gate::new(Box::new(Permit));
+        let mut session = Session::open(
+            key.clone(),
+            RunId(1),
+            &gate,
+            FileStore::open(&path).unwrap(),
+        )
+        .await
+        .unwrap();
+        session.note("durable").await.unwrap();
+        let before = session.read().to_vec();
+        let allow = |id| {
+            let call = Call {
+                act: Act {
+                    id,
+                    rev: 1,
+                    kind: Kind::Read,
+                },
+                tool: "read".into(),
+                args: "a".into(),
+            };
+            let Decision::Allowed(token) = gate.decide(&key, RunId(1), call, None) else {
+                unreachable!()
+            };
+            token
+        };
+        // Keep the actual journal locked while the write hits a real ENOSPC.
+        let full = File::options().write(true).open("/dev/full").unwrap();
+        let journal = std::mem::replace(&mut session.store.0.lock().unwrap().file, full);
+        assert!(matches!(
+            session.begin(vec![allow(1), allow(2)]).await,
+            Err(Refused::Store(StoreError::Unsure(_)))
+        ));
+        session.store.0.lock().unwrap().file = journal;
+        assert!(matches!(
+            session.note("must stop").await,
+            Err(StoreError::Unsure(_))
+        ));
+        drop(session);
+        let mut reopened = Session::open(key, RunId(1), &gate, FileStore::open(&path).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(reopened.read(), before);
+        reopened.note("resumed").await.unwrap();
+        drop(reopened);
+        std::fs::remove_file(path).unwrap();
     }
 }

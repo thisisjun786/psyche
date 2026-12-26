@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Preserve raw provider fragments as strings inside the versioned envelope.
+use super::{family::*, pieces::*};
+use psyche_outlets::store::StoreError;
+use psyche_types::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+const BAD: StoreError = StoreError::Damaged { seq: 0 };
+fn get<'a, T: Deserialize<'a>>(v: &'a Value, k: &str) -> Result<T, StoreError> {
+    T::deserialize(v.get(k).ok_or(BAD)?).map_err(|_| BAD)
+}
+fn format(v: &Value) -> Result<Format, StoreError> {
+    match get(v, "format")? {
+        "anthropic-messages" => Ok(Format::Messages),
+        "openai-responses" => Ok(Format::Responses),
+        _ => Err(BAD),
+    }
+}
+fn opening(o: &Opening) -> Value {
+    json!({"format":o.format.name(),"model":o.model,"effort":o.effort,"thinking":o.thinking.as_ref().map(|v|&v.0),"max_output":o.max_output,"lane":o.lane.0,"affinity":encode_key(&o.affinity),"fixed":o.fixed,"tail":o.tail,"tools":o.tools.iter().map(encode_tool).collect::<Vec<_>>(),"shape":o.shape.as_ref().map(|s|json!({"name":s.name,"schema":s.schema.0,"tries":s.tries})),"grant":encode_grant(&o.grant),"parent":o.parent.as_ref().map(encode_child_first)})
+}
+fn parse_opening(v: &Value) -> Result<Opening, StoreError> {
+    let shape = match v.get("shape").ok_or(BAD)? {
+        Value::Null => None,
+        s => Some(Shape {
+            name: get(s, "name")?,
+            schema: Json(get(s, "schema")?),
+            tries: get(s, "tries")?,
+        }),
+    };
+    let parent = match v.get("parent").ok_or(BAD)? {
+        Value::Null => None,
+        x => Some(decode_child_first(x)?),
+    };
+    Ok(Opening {
+        format: format(v)?,
+        model: get(v, "model")?,
+        effort: get(v, "effort")?,
+        thinking: get::<Option<String>>(v, "thinking")?.map(Json),
+        max_output: get(v, "max_output")?,
+        lane: Lane(get(v, "lane")?),
+        affinity: decode_key(&v["affinity"])?,
+        fixed: get(v, "fixed")?,
+        tail: get(v, "tail")?,
+        tools: v["tools"]
+            .as_array()
+            .ok_or(BAD)?
+            .iter()
+            .map(decode_tool)
+            .collect::<Result<_, _>>()?,
+        shape,
+        grant: decode_grant(&v["grant"])?,
+        parent,
+    })
+}
+pub(super) fn encode(item: &Item) -> Value {
+    let (kind, data) = match &item.event {
+        Entry::Opened(o) => ("opened", opening(o)),
+        Entry::Words(m) => (
+            "words",
+            json!({"id":m.id.0,"text":m.text,"delivery":match m.delivery {Delivery::Immediate=>"immediate",Delivery::Boundary=>"boundary",Delivery::FollowUp=>"follow_up"}}),
+        ),
+        Entry::Note(n) => ("note", encode_note(n)),
+        Entry::Answer {
+            request,
+            attempt,
+            answer,
+        } => (
+            "answer",
+            json!({"request":request,"attempt":attempt,"answer":encode_answer(answer)}),
+        ),
+        Entry::Used(r) => ("used", encode_receipt(r)),
+        Entry::ToolResult { id, text, error } => {
+            ("tool_result", json!({"id":id,"text":text,"error":error}))
+        }
+        Entry::Question { id, call_id, call } => (
+            "question",
+            json!({"id":id.0,"call_id":call_id,"act":call.act.id,"rev":call.act.rev,"kind":match call.act.kind{Kind::Read=>"read",Kind::Outward=>"outward",Kind::Child=>"child"},"tool":call.tool,"args":call.args}),
+        ),
+        Entry::QuestionClosed { id, yes } => ("question_closed", json!({"id":id.0,"yes":yes})),
+        Entry::Shortened(s) => ("shortened", encode_shortened(s)),
+        Entry::Withdrawn { source } => ("withdrawn", json!({"source":source})),
+        Entry::ModelChanged {
+            model,
+            format,
+            effort,
+            thinking,
+            reason,
+        } => (
+            "model_changed",
+            json!({"model":model,"format":format.name(),"effort":effort,"thinking":thinking.as_ref().map(|t|&t.0),"reason":reason}),
+        ),
+        Entry::ChildStarted(x) => ("child_started", encode_child_started(x)),
+        Entry::ChildSettled(x) => ("child_settled", encode_child_settled(x)),
+        Entry::Retrying { after_ms, reason } => {
+            ("retrying", json!({"after_ms":after_ms,"reason":reason}))
+        }
+        Entry::Ended { why, answer } => ("ended", json!({"why":why,"answer":answer})),
+    };
+    json!({"v":1,"seq":item.seq,"run":item.run.0,"kind":kind,"data":data})
+}
+pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
+    let seq = get(v, "seq")?;
+    let run = RunId(get(v, "run")?);
+    let d = &v["data"];
+    match get::<u32>(v, "v")? {
+        1 => (),
+        0 => return Err(BAD),
+        version => return Err(StoreError::Newer { version }),
+    }
+    let event = match get(v, "kind")? {
+        "opened" => Entry::Opened(Box::new(parse_opening(d)?)),
+        "words" => Entry::Words(Message {
+            id: MessageId(get(d, "id")?),
+            text: get(d, "text")?,
+            delivery: match get(d, "delivery")? {
+                "immediate" => Delivery::Immediate,
+                "boundary" => Delivery::Boundary,
+                "follow_up" => Delivery::FollowUp,
+                _ => return Err(BAD),
+            },
+        }),
+        "note" => Entry::Note(decode_note(d)?),
+        "answer" => Entry::Answer {
+            request: get(d, "request")?,
+            attempt: get(d, "attempt")?,
+            answer: decode_answer(&d["answer"])?,
+        },
+        "used" => Entry::Used(Box::new(decode_receipt(d)?)),
+        "tool_result" => Entry::ToolResult {
+            id: get(d, "id")?,
+            text: get(d, "text")?,
+            error: get(d, "error")?,
+        },
+        "question" => Entry::Question {
+            id: QuestionId(get(d, "id")?),
+            call_id: get(d, "call_id")?,
+            call: Call {
+                act: Act {
+                    id: get(d, "act")?,
+                    rev: get(d, "rev")?,
+                    kind: match get(d, "kind")? {
+                        "read" => Kind::Read,
+                        "outward" => Kind::Outward,
+                        "child" => Kind::Child,
+                        _ => return Err(BAD),
+                    },
+                },
+                tool: get(d, "tool")?,
+                args: get(d, "args")?,
+            },
+        },
+        "question_closed" => Entry::QuestionClosed {
+            id: QuestionId(get(d, "id")?),
+            yes: get(d, "yes")?,
+        },
+        "shortened" => Entry::Shortened(decode_shortened(d)?),
+        "withdrawn" => Entry::Withdrawn {
+            source: get(d, "source")?,
+        },
+        "model_changed" => Entry::ModelChanged {
+            model: get(d, "model")?,
+            format: format(d)?,
+            effort: get(d, "effort")?,
+            thinking: get::<Option<String>>(d, "thinking")?.map(Json),
+            reason: get(d, "reason")?,
+        },
+        "child_started" => Entry::ChildStarted(decode_child_started(d)?),
+        "child_settled" => Entry::ChildSettled(decode_child_settled(d)?),
+        "retrying" => Entry::Retrying {
+            after_ms: get(d, "after_ms")?,
+            reason: get(d, "reason")?,
+        },
+        "ended" => Entry::Ended {
+            why: get(d, "why")?,
+            answer: get(d, "answer")?,
+        },
+        _ => return Err(BAD),
+    };
+    Ok(Item { seq, run, event })
+}

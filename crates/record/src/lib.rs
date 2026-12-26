@@ -2,13 +2,19 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod codec;
+mod entries;
+mod family;
 mod file;
+mod pieces;
+pub mod tools;
 pub use file::FileStore;
 pub use psyche_outlets::Store;
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_permission::{Allowed, Gate, fingerprint};
-use psyche_types::{Call, Json, Kind, SessionKey};
+use psyche_types::{Call, Json, Kind, RunId, SessionKey};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 #[derive(Debug)]
 pub struct Begun {
@@ -16,19 +22,31 @@ pub struct Begun {
 }
 
 impl Begun {
-    pub fn call(&self) -> &Call { self.allowed.call() }
-    pub fn session(&self) -> &SessionKey { self.allowed.session() }
+    pub fn call(&self) -> &Call {
+        self.allowed.call()
+    }
+    pub fn session(&self) -> &SessionKey {
+        self.allowed.session()
+    }
+    pub fn run(&self) -> RunId {
+        self.allowed.run()
+    }
 }
 
 #[derive(Debug)]
 pub enum Refused {
     OtherSession,
+    OtherRun,
+    Duplicate,
     OtherGate,
     Store(StoreError),
 }
 
 pub struct Session<S> {
     writer: Writer,
+    run: RunId,
+    begun: HashSet<(RunId, u64, u64)>,
+    pub(crate) hidden: Vec<String>,
     lines: Vec<Json>,
     torn: bool,
     failed: Option<StoreError>,
@@ -53,40 +71,104 @@ fn recorded_call(allowed: &Allowed) -> Value {
         Kind::Child => "child",
     };
     json!({
+        "run": allowed.run().0,
         "id": call.act.id,
         "rev": call.act.rev,
         "kind": kind,
         "tool": call.tool,
         "args": call.args,
-        "print": fingerprint(call),
+        "print": fingerprint(allowed.run(), call),
     })
 }
 
 impl<S: Store> Session<S> {
-    pub async fn open(key: SessionKey, gate: &Gate, store: S) -> Result<Self, StoreError> {
-        let Opened { writer, lines, torn } = store.open(key.clone()).await?;
-        if writer.key() != &key { return Err(StoreError::Taken); }
-        Ok(Self { writer, lines, torn, failed: None, gate: gate.id(), store })
+    pub async fn open(
+        key: SessionKey,
+        run: RunId,
+        gate: &Gate,
+        store: S,
+    ) -> Result<Self, StoreError> {
+        let Opened {
+            writer,
+            lines,
+            torn,
+        } = store.open(key.clone()).await?;
+        if writer.key() != &key {
+            return Err(StoreError::Taken);
+        }
+        let mut begun = HashSet::new();
+        for (index, line) in lines.iter().enumerate() {
+            let damaged = || StoreError::Damaged {
+                seq: index as u64 + 1,
+            };
+            let entry: Value = serde_json::from_str(&line.0).map_err(|_| damaged())?;
+            let Some(batch) = entry.get("allowed") else {
+                continue;
+            };
+            if entry["session"] != identity(&key) {
+                return Err(damaged());
+            }
+            for act in batch.as_array().ok_or_else(damaged)? {
+                let run = RunId(act["run"].as_u64().ok_or_else(damaged)?);
+                let id = act["id"].as_u64().ok_or_else(damaged)?;
+                let rev = act["rev"].as_u64().ok_or_else(damaged)?;
+                if !begun.insert((run, id, rev)) {
+                    return Err(damaged());
+                }
+            }
+        }
+        Ok(Self {
+            writer,
+            run,
+            begun,
+            hidden: Vec::new(),
+            lines,
+            torn,
+            failed: None,
+            gate: gate.id(),
+            store,
+        })
     }
 
-    pub fn key(&self) -> &SessionKey { self.writer.key() }
-    pub fn torn(&self) -> bool { self.torn }
-    pub fn read(&self) -> &[Json] { &self.lines }
+    pub fn key(&self) -> &SessionKey {
+        self.writer.key()
+    }
+    pub fn run(&self) -> RunId {
+        self.run
+    }
+    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
+        self.hidden = hidden;
+        self
+    }
+    pub fn torn(&self) -> bool {
+        self.torn
+    }
+    pub fn read(&self) -> &[Json] {
+        &self.lines
+    }
 
     async fn append(&mut self, entry: Value) -> Result<(), StoreError> {
-        if let Some(error) = &self.failed { return Err(error.clone()); }
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
         let after = self.lines.len() as u64;
         let line = Json(entry.to_string());
         // Cancellation during the await also requires reopening before continuing.
         self.failed = Some(StoreError::Unsure("append interrupted".into()));
-        match self.store.append(&mut self.writer, after, std::slice::from_ref(&line)).await {
+        match self
+            .store
+            .append(&mut self.writer, after, std::slice::from_ref(&line))
+            .await
+        {
             Ok(seq) if seq == after + 1 => {
                 self.lines.push(line);
                 self.failed = None;
                 Ok(())
             }
             result => {
-                let error = result.err().unwrap_or_else(|| StoreError::Unsure("unexpected sequence".into()));
+                let error = result
+                    .err()
+                    .unwrap_or_else(|| StoreError::Unsure("unexpected sequence".into()));
                 self.failed = Some(error.clone());
                 Err(error)
             }
@@ -94,7 +176,10 @@ impl<S: Store> Session<S> {
     }
 
     pub async fn note(&mut self, line: &str) -> Result<(), StoreError> {
-        self.append(json!({"session": identity(self.key()), "note": line})).await
+        let masked =
+            psyche_masking::file_content(&psyche_masking::exact(&self.hidden, line), false);
+        self.append(json!({"session": identity(self.key()), "run": self.run.0, "note": masked}))
+            .await
     }
 
     /// Validate the entire batch before writing a single durable record.
@@ -105,12 +190,26 @@ impl<S: Store> Session<S> {
         if all.iter().any(|a| a.session() != self.key()) {
             return Err(Refused::OtherSession);
         }
-        let Some(first) = all.first() else { return Ok(Vec::new()); };
+        if all.iter().any(|a| a.run() != self.run) {
+            return Err(Refused::OtherRun);
+        }
+        let mut batch = HashSet::with_capacity(all.len());
+        for allowed in &all {
+            let act = allowed.call().act;
+            let key = (allowed.run(), act.id, act.rev);
+            if self.begun.contains(&key) || !batch.insert(key) {
+                return Err(Refused::Duplicate);
+            }
+        }
+        let Some(first) = all.first() else {
+            return Ok(Vec::new());
+        };
         let entry = json!({
             "session": identity(first.session()),
             "allowed": all.iter().map(recorded_call).collect::<Vec<_>>(),
         });
         self.append(entry).await.map_err(Refused::Store)?;
+        self.begun.extend(batch);
         Ok(all.into_iter().map(|allowed| Begun { allowed }).collect())
     }
 }

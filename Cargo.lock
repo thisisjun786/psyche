@@ -1058,11 +1058,13 @@ dependencies = [
 name = "psyche-record"
 version = "0.1.0-alpha.2"
 dependencies = [
+ "psyche-masking",
  "psyche-outlets",
  "psyche-permission",
  "psyche-types",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 

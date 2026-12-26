@@ -31,6 +31,8 @@ The scripted tests run without gateway credentials.
 Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`
 and `ICARUS_API_KEY` through the environment of the process. Keep both
 out of arguments, project files and session logs.
+Psyche automatically masks gateway keys of eight bytes or more, treats
+shorter gateway keys as ordinary text, and always masks explicitly hidden values.
 
 `PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
 the model name supplied by your gateway. `PSYCHE_FORMAT` selects

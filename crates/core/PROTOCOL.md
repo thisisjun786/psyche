@@ -14,7 +14,8 @@ including LF. A malformed line produces an error without echoing its contents.
 Set `ICARUS_BASE_URL` and `ICARUS_API_KEY` in the environment. Both API
 formats accept the root with or without a final `/v1`. The engine accepts
 no other variable names or default address. If either value is missing, the program
-fails before sending a request. It never prints or records either value.
+fails before sending a request. The app never prints the settings. Gateway
+keys shorter than eight bytes remain ordinary text when they occur in content.
 
 Psyche Core reads `PSYCHE_HOME` (default `$HOME/.psyche`), `PSYCHE_MODEL`
 and `PSYCHE_FORMAT`.

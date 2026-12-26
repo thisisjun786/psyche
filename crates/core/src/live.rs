@@ -190,13 +190,33 @@ impl Backend for App {
         let _engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
-        let hidden = vec![credentials.api_key, credentials.base_url];
+        let mut hidden = vec![credentials.base_url];
+        // A local gateway may accept an ordinary word or a single letter.
+        // Limit only automatic key registration, never caller-supplied masks.
+        if credentials.api_key.len() >= 8 {
+            hidden.push(credentials.api_key);
+        }
         let db = Sessions::at(dir).with_hidden(hidden.clone());
         let name = options
             .session
             .clone()
             .unwrap_or_else(|| format!("s{}-{}", Wall.now().0, std::process::id()));
         let key = index::key(&name);
+        if hidden.iter().any(|value| {
+            [
+                key.name.as_str(),
+                key.owner.product(),
+                key.owner.person(),
+                key.owner.agent(),
+            ]
+            .iter()
+            .any(|part| part.contains(value))
+        }) {
+            return Err(Failure::new(
+                Exit::Session,
+                "sensitive session key: the session name or owner contains a hidden value",
+            ));
+        }
         let store = match db.resume(&key) {
             Ok(store) => store,
             Err(e)

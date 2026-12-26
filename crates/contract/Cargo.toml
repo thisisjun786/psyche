@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "psyche-contract"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+[dependencies]
+semver = { version = "1.0.28", features = ["serde"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_norway = "0.9.42"
+thiserror = "2.0.18"

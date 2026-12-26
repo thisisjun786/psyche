@@ -402,6 +402,7 @@ fn nobody_joins_a_new_talk_before_the_last_one_is_over() {
             from: t,
             busy_until: t + 6 * MINUTE,
             talk_until: t + 6 * MINUTE,
+            plan: None,
         };
         life.stays.insert(id.into(), stay);
     }

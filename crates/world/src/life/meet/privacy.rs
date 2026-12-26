@@ -45,6 +45,7 @@ fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
                 from: AT,
                 busy_until: AT + 12345,
                 talk_until: 0,
+                plan: None,
             },
         );
         l.days.insert(

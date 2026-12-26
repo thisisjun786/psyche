@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! A second process drives the same file. Pipes order the events; only At advances time.
+#[path = "recovery/receipts.rs"]
+mod receipts;
 use psyche_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
     commit::{Commit, Committed, Proposal, Refusal, Step, StepKey},
@@ -142,7 +144,7 @@ impl Worker for Script {
                 urgency: Urgency::Work,
                 limits: Limits {
                     turns: 1,
-                    retries: 0,
+                    retries: 1,
                     deaths: 0,
                     all_deaths: 0,
                     ms: 100,
@@ -170,8 +172,11 @@ impl Worker for Script {
         Ok(proposal("answer", answer.answer.clone()))
     }
 
-    fn shorter(&self, _: &Step, _: &Private) -> Option<Private> {
-        None
+    fn shorter(&self, _: &Step, asked: &Private) -> Option<Private> {
+        checkpoint("receipt");
+        let mut run = asked.clone();
+        run.input.pop()?;
+        Some(run)
     }
 
     fn give_up(&self, _: &Step) -> Proposal {
@@ -219,6 +224,10 @@ fn assert_finished(dir: &Path, expected: Proposal) {
 #[test]
 fn death_at_each_boundary() {
     if let Some(path) = env::var_os(CHILD_PATH) {
+        if env::var(PAUSE).unwrap() == "receipt" {
+            receipts::child(Path::new(&path));
+            panic!("expected process kill");
+        }
         let result = drive(Path::new(&path), 0, "1");
         let expected = if env::var(PAUSE).unwrap() == "restart" {
             Outcome::Committed(Committed::Refused(Refusal::Stopped))

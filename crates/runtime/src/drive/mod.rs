@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Run at most one proposed step per wake.
+pub mod receipts;
 pub mod seat;
 pub mod seat_test;
 use crate::host::private::PrivateHost;
@@ -234,10 +235,12 @@ impl Driver<'_> {
         let step = claim.step();
         let mut remaining = MAX_SHORTENINGS;
         let mut answers = Vec::new();
-        let guarded;
+        let mut guarded;
+        let mut log = None;
         let host = match self.host {
             Runner::Private(host) => {
                 guarded = host.guarded(self.seat.clone(), step.basis.clone());
+                log = guarded.bind_receipts(claim);
                 Runner::Private(&guarded)
             }
             Runner::Other(host) => Runner::Other(host),
@@ -279,6 +282,9 @@ impl Driver<'_> {
                     Runner::Other(host) => host.private(request, looks, cancel).await,
                 };
                 usage.extend(result.usage);
+                if let Some(log) = &log {
+                    log.check().map_err(Outcome::Unsure)?;
+                }
                 if cancel.is_cancelled() {
                     return Err(Outcome::Cancelled);
                 }
@@ -314,6 +320,9 @@ impl Driver<'_> {
                             return Err(Outcome::Refused(Refusal::Stopped));
                         }
                         smaller.limits.ms = smaller.limits.ms.min(asked.limits.ms);
+                        if let Some(log) = &log {
+                            log.shortened();
+                        }
                         remaining -= 1;
                         asked = smaller;
                     }

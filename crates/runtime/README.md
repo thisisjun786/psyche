@@ -89,3 +89,26 @@ problem before explicitly calling `DriverSeat::resume`.
 
 The [file seat](src/drive/seat/README.md) is for tests and proofs. A
 replacement must pass both the outlet seat kit and `drive::seat_test`.
+
+### Engine receipts
+
+To keep engine usage across restarts, give `PrivateHost::recording` a
+shared `Gateway`, the output limit and an `Arc` containing
+`drive::receipts::FileReceipts::at(folder)`. Use that host with
+`Runner::Private`. Pass the same folder to `Sessions::at`. The default
+`PrivateHost::new` continues to return usage without writing receipts.
+
+The driver binds a fresh gateway observer to each claim. Each completed
+transport attempt appends a JSON line under `engine-receipts`, including
+failures, cancellations and retries. The line holds the engine, step key,
+claim fence, attempt number within the claim and the full model receipt.
+The receipt numbers attempts within a request. Unknown counts stay null.
+Request and response bodies stay out of the file. Writes are serialized
+across processes without syncing each line. A write error returns `Unsure`
+and releases the claim. A power loss can lose recent lines.
+
+Offline, `FileReceipts::at(folder).read(&owner)` returns `attempts` in
+append order and the number of `damaged` lines skipped. The reader does
+not open a conversation. `Outcome::Quiet` means idle. After a written
+step, wake again to find further work. Report failures separately.
+Cancellation releases the step for a later wake with a fresh token.

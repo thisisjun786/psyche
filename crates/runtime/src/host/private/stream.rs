@@ -16,17 +16,23 @@ pub(super) async fn answer(
     wire: &mut Option<Wire>,
     control: &Control<'_>,
     usage: &mut Vec<Usage>,
+    log: Option<&super::ClaimLog>,
 ) -> Result<Reply, ModelError> {
     if control.stopped().is_some() {
         return Err(ModelError::Cancelled);
     }
     // A transport retry resends exactly the same bytes.
+    let new_request = wire.is_none();
     let wire = match wire {
         Some(wire) => wire,
         None => wire.insert(model.wire(request)?),
     };
     if control.stopped().is_some() {
         return Err(ModelError::Cancelled);
+    }
+    if let Some(log) = log {
+        log.begin(wire, new_request)
+            .map_err(|_| ModelError::Fatal("engine receipt unavailable".into()))?;
     }
     let index = usage.len();
     usage.push(Usage::default());

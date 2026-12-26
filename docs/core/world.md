@@ -221,7 +221,7 @@ Who leads, who keeps the person's to-dos, who watches progress and which time zo
 
 ## Agent folders and persona injection
 
-- **Folders (`core/src/world/folders.rs`).** `folders::adopt` moves each legacy `profiles/<agent>` folder to `agents/<agent>` under the supplied home directory only if the destination does not exist.
+- **Folders (`core/src/world/folders.rs`).** `folders::adopt` moves each legacy profile to `agents/<agent>` under the supplied home directory only if the destination does not exist.
 - **Prompt placement (`core/src/application/sessions/prompt.rs`).** At session start, the core assembles the frozen system prompt as `BASE` rules, followed by the shared `briefing` (`conduct` rules, owner card, relationship card), followed by the agent's `identity` (`display_name`, `specialty`) and `persona` at the end of the system prompt to preserve cross-agent prefix cache sharing and voice fidelity ([pages.md](pages.md#frozen-session-briefing)).
 
 ## Persona evaluation

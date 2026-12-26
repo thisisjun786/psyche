@@ -2,7 +2,7 @@
 
 > [Storage engine (Mnemosyne)](../../storage-engine/README.md) · [Core status](../development/not-running-yet.md)
 
-The store keeps committed changes in `public.events`. [Migration 0037](../../storage-engine/postgres/migrations/0037_core_events.sql) created the append-only log as `memory.events` with an increasing `seq`, `source`, `kind`, `id` and `at`. [Migration 0206](../../storage-engine/postgres/migrations/0206_domain_schemas.sql) moved it to `public`.
+The store keeps committed changes in `public.events`. [Migration 0037](../../storage-engine/postgres/migrations/0037_core_events.sql) created the append-only log with an increasing `seq`, `source`, `kind`, `id` and `at`. [Migration 0206](../../storage-engine/postgres/migrations/0206_domain_schemas.sql) moved it to `public`.
 
 ## Transaction order
 

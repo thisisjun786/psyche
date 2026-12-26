@@ -1,6 +1,6 @@
-# 0034. Psyche proposes, the core commits, and two foundation engines keep what lasts
+# 0034. Psyche proposes, the core commits, and foundation engines keep what lasts
 
-**Accepted, partly built** · [Decision index](README.md) · Extends [0033](0033-psyche-system.md) · Extended by [0035](0035-lina-is-built-on-psyche.md)
+**Accepted, partly built** · [Decision index](README.md) · Extends [0033](0033-psyche-system.md) · Extended by [0035](0035-lina-is-built-on-psyche.md) and [0036](0036-riya-connects-models.md)
 
 ## The choice
 
@@ -12,17 +12,19 @@ A person asks what changed in a new contract. The agent compares the two version
 2. The engine thinks or acts within them and returns its result to the core.
 3. Only what the core has checked becomes a record. When an engine stops, identity, permissions, records and unfinished work are still there, even where [the product stops until the engine is back](0016-required-module-failure-stops-product.md).
 
-The Psyche System has six engines. Icarus is the runtime. The other five form two groups:
+The Psyche System has seven engines. Icarus is the runtime. The other six form two groups:
 
 | | Agent engines | Foundation engines |
 | --- | --- | --- |
-| Engines | Pieria, Moirai, Cradle | Mnemosyne, Larnax |
-| What they give | What differs between agents: behavior, understanding, a life | What all agents stand on: records and methods |
+| Engines | Pieria, Moirai, Cradle | Mnemosyne, Larnax, RIYA |
+| What they give | What differs between agents: behavior, understanding, a life | What all agents stand on: records, methods and the connection to models |
 | How they decide | With a model, on Icarus | By fixed rules, without a model |
 
 **Mnemosyne is the storage engine** (`psyche/storage-engine`). It keeps the database, the Forge and large files as one record, finds what is missing or damaged, restores all three to the same moment, and makes sure that what a person withdrew does not come back with a backup. Mnemosyne knows whether a record is intact. Moirai knows what it means.
 
 **Larnax is the method engine** (`psyche/method-engine`). It finds the method that fits a request, puts the parts together, fixes their versions for the run, and tests a method before it is used again. The workflows, kits and skills are its material. Larnax never grants a permission, runs a tool or decides that work is done.
+
+**RIYA is the model gateway.** It carries each call to the model and account the core chose. It has [a decision of its own](0036-riya-connects-models.md) and no code yet.
 
 **What happened belongs to Cradle, and what it means to an agent belongs to Moirai.** Each engine decides its part. The core checks and commits both, and keeps no second copy of a World event among its work records. Two agents meet in a cafe: that is Cradle's. They grew closer: that is Moirai's. Affection for the person, friendship between agents, moods and tastes are therefore all Moirai's.
 
@@ -42,7 +44,7 @@ A World event is an original record. It is a fact inside World, nobody rewrites 
 
 The folders `storage/` and `toolbox/` take their new names in Psyche's own repository, [right after the code moves there](https://github.com/lina-system/lina/issues/3052), together with the code packages that carry LINA's name. This replaces the two names in 0033. Stored data and release archives stay as they are.
 
-Much of both foundation engines is still inside the core's code. Backup, restore and removal are there, and so are the code that selects and reads methods and the code that keeps agents' own skills. Psyche [takes these parts out of today's core](0035-lina-is-built-on-psyche.md), and from there they can move to their engine step by step. Checks of permission and completion stay in the core.
+Much of Mnemosyne and Larnax is still inside the core's code. Backup, restore and removal are there, and so are the code that selects and reads methods and the code that keeps agents' own skills. Psyche [takes these parts out of today's core](0035-lina-is-built-on-psyche.md), and from there they can move to their engine step by step. Checks of permission and completion stay in the core.
 
 Larnax does not yet test everything it hands out: a skill that an agent writes is [active at once](https://github.com/lina-system/lina/issues/2606). Official methods still change only [through a reviewed release](0020-library-layers-and-skill-ownership.md), whatever an agent learns.
 

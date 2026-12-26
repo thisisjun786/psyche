@@ -28,7 +28,7 @@ RIYA never picks another model or account by itself. When the chosen one cannot 
 
 ## Consequences
 
-Psyche has six engines today. RIYA becomes the seventh when its first code exists, and its folder is named after its role then, as [for the others](0033-psyche-system.md).
+RIYA is the seventh engine of Psyche. It has no code yet. Its folder is named after its role when the first code exists, as [for the others](0033-psyche-system.md).
 
 Every model call goes through one gateway, now and later. The core records the model and the use of each call, because a fault cannot be traced without them. When the gateway is down, [the product stops and says so](0016-required-module-failure-stops-product.md).
 

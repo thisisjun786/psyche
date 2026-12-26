@@ -39,7 +39,10 @@ depends only on World records.
 
 Before proposing an event, the worker checks every answer string, including
 views and posts, for copied passages. Comparison ignores case and folds
-punctuation and whitespace into word boundaries. Hangul, kana and Han
+punctuation and whitespace into word boundaries. Comparison skips Unicode
+default-ignorable characters, including zero-width joiners and variation
+selectors. Prose containing only whitespace and these characters is refused.
+Accepted text retains its original joiners and selectors. Hangul, kana and Han
 runs can match across spaces. Five consecutive words or ten consecutive
 Hangul, kana or Han characters count across sentence boundaries. A complete sentence
 counts from three words or eight such characters. Two words from the end
@@ -51,8 +54,10 @@ A two-word memory such as 비가 왔다 still blocks 아침부터 비가 왔다.
 
 In a meeting the same check protects each participant's earlier views, day
 entries and last note about the other participant. Only the writer's own
-view, note and post may repeat those passages. The meeting's place, topic
-and observed events are shared. When a request is shortened, the worker
+view, note and post may repeat those passages. When both histories contain
+one passage, either writer may reuse it in their own prose. Shared fields
+still reject it unless it appears in the meeting's place, topic or observed
+events. When a request is shortened, the worker
 keeps one original meeting history and its observations locally for this check.
 **The check cannot detect a paraphrase of private history or recalled memory.**
 On the same worker, a retry of that step gets a brief explanation without

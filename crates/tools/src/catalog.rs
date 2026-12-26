@@ -1,0 +1,407 @@
+//! Fixed session tools and their argument contract. Parsing has no side effects.
+
+use serde::Deserialize;
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde_json::{Value, json};
+
+const DEFAULT_LIMIT: usize = 2_000;
+const MAX_LIMIT: usize = 10_000;
+const DEFAULT_TIMEOUT: u64 = 120;
+const MAX_TIMEOUT: u64 = 30 * 60;
+
+fn tool(name: &str, about: &str, properties: Value, required: &[&str]) -> Value {
+    let mut definition = json!({
+        "name": name,
+        "about": about,
+        "schema": {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false
+        }
+    });
+    // A host may enable serde_json's preserve_order for recorded messages.
+    // Keep generated definitions identical across host feature sets.
+    definition.sort_all_objects();
+    definition
+}
+
+/// Record this list in byte order when opening a session.
+pub fn catalog() -> Vec<Value> {
+    let path = json!({
+        "type": "string", "minLength": 1, "description": "Path relative to the session directory."
+    });
+    let mut root = path.clone();
+    root["default"] = json!(".");
+    let search = json!({"path": root, "pattern": {"type": "string", "minLength": 1}});
+    vec![
+        tool(
+            "edit",
+            "Replace exact text in one file. Each oldText must match once in the original and matches must be disjoint. Use empty newText to delete.",
+            json!({
+                "path": path,
+                "edits": {
+                    "type": "array", "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "oldText": {"type": "string", "minLength": 1},
+                            "newText": {"type": "string"}
+                        },
+                        "required": ["oldText", "newText"],
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            &["path", "edits"],
+        ),
+        tool(
+            "find",
+            "Recursively list sorted relative file paths containing a literal substring.",
+            search.clone(),
+            &["pattern"],
+        ),
+        tool(
+            "grep",
+            "Recursively search UTF-8 lines for literal text. Return path, line number and text in path and line order.",
+            search,
+            &["pattern"],
+        ),
+        tool(
+            "ls",
+            "List immediate entries in byte order, including dotfiles. Directories end in /.",
+            json!({"path": root}),
+            &[],
+        ),
+        tool(
+            "read",
+            "Read UTF-8 text starting at line offset (one-based) for up to limit lines.",
+            json!({
+                "path": path,
+                "offset": {"type": "integer", "minimum": 1, "default": 1},
+                "limit": {
+                    "type": "integer", "minimum": 1,
+                    "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT
+                }
+            }),
+            &["path"],
+        ),
+        tool(
+            "shell",
+            &format!(
+                "Run a shell command in the session directory. Timeout defaults to {DEFAULT_TIMEOUT} seconds, maximum {MAX_TIMEOUT} seconds. Background jobs end with the command."
+            ),
+            json!({
+                "command": {"type": "string", "minLength": 1},
+                "timeout": {
+                    "type": "integer", "minimum": 1,
+                    "maximum": MAX_TIMEOUT, "default": DEFAULT_TIMEOUT
+                }
+            }),
+            &["command"],
+        ),
+        tool(
+            "write",
+            "Create or overwrite a UTF-8 file with the entire content, creating missing parents.",
+            json!({"path": path, "content": {"type": "string"}}),
+            &["path", "content"],
+        ),
+    ]
+}
+
+pub fn is_read(name: &str) -> bool {
+    matches!(name, "find" | "grep" | "ls" | "read")
+}
+
+fn root() -> String {
+    ".".into()
+}
+
+fn first_line() -> usize {
+    1
+}
+
+fn default_limit() -> usize {
+    DEFAULT_LIMIT
+}
+
+fn default_timeout() -> u64 {
+    DEFAULT_TIMEOUT
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+pub enum Action {
+    Read {
+        path: String,
+        #[serde(default = "first_line")]
+        offset: usize,
+        #[serde(default = "default_limit")]
+        limit: usize,
+    },
+    Write {
+        path: String,
+        content: String,
+    },
+    Edit {
+        path: String,
+        edits: Vec<Edit>,
+    },
+    Find {
+        #[serde(default = "root")]
+        path: String,
+        pattern: String,
+    },
+    Grep {
+        #[serde(default = "root")]
+        path: String,
+        pattern: String,
+    },
+    Ls {
+        #[serde(default = "root")]
+        path: String,
+    },
+    Shell {
+        command: String,
+        #[serde(default = "default_timeout")]
+        timeout: u64,
+    },
+}
+
+#[derive(Debug)]
+pub struct Edit {
+    pub old_text: String,
+    pub new_text: String,
+}
+
+// Derived structs also accept positional arrays. Require a map at each edit
+// and pass it straight to the derive so duplicate field names remain visible.
+impl<'de> Deserialize<'de> for Edit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct EditObject;
+
+        impl<'de> Visitor<'de> for EditObject {
+            type Value = Edit;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an object with oldText and newText")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Edit, M::Error> {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase", deny_unknown_fields)]
+                struct Fields {
+                    old_text: String,
+                    new_text: String,
+                }
+
+                let fields = Fields::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(Edit {
+                    old_text: fields.old_text,
+                    new_text: fields.new_text,
+                })
+            }
+        }
+
+        deserializer.deserialize_map(EditObject)
+    }
+}
+
+pub fn parse(name: &str, args: &str) -> Result<Action, String> {
+    if !is_read(name) && !matches!(name, "edit" | "shell" | "write") {
+        return Err("not available now".into());
+    }
+    if !args.trim_start().starts_with('{') {
+        return Err("expected a JSON object of tool arguments".into());
+    }
+    // Only a known name can be the enum tag. Keep the original JSON intact
+    // because converting through Value would discard duplicate keys.
+    let action: Action = serde_json::from_str(&format!(r#"{{"{name}":{args}}}"#))
+        .map_err(|error| format!("invalid {name} arguments: {error}"))?;
+    match &action {
+        Action::Read { path, .. }
+        | Action::Write { path, .. }
+        | Action::Edit { path, .. }
+        | Action::Find { path, .. }
+        | Action::Grep { path, .. }
+        | Action::Ls { path }
+            if path.is_empty() =>
+        {
+            return Err("path must be nonempty".into());
+        }
+        Action::Read { offset, limit, .. } => {
+            if *offset == 0 || offset.checked_add(*limit).is_none() {
+                return Err("use a positive offset with room for the next page".into());
+            }
+            if !(1..=MAX_LIMIT).contains(limit) {
+                return Err(format!("limit must be between 1 and {MAX_LIMIT} lines"));
+            }
+        }
+        Action::Edit { edits, .. } => {
+            if edits.is_empty() {
+                return Err("provide at least one edit".into());
+            }
+            if let Some(index) = edits.iter().position(|edit| edit.old_text.is_empty()) {
+                return Err(format!("edits[{index}].oldText must be nonempty"));
+            }
+        }
+        Action::Find { pattern, .. } | Action::Grep { pattern, .. } if pattern.is_empty() => {
+            return Err("pattern must be nonempty".into());
+        }
+        Action::Shell { command, timeout } => {
+            if command.trim().is_empty() || command.contains('\0') {
+                return Err("provide a nonblank command without NUL".into());
+            }
+            if !(1..=MAX_TIMEOUT).contains(timeout) {
+                return Err(format!(
+                    "timeout must be between 1 and {MAX_TIMEOUT} seconds"
+                ));
+            }
+        }
+        _ => {}
+    }
+    Ok(action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_catalog_and_read_classification() {
+        let tools = catalog();
+        assert_eq!(
+            serde_json::to_vec(&tools).unwrap(),
+            serde_json::to_vec(&catalog()).unwrap()
+        );
+        let names = tools.iter().map(|t| t["name"].as_str().unwrap());
+        assert_eq!(
+            names.collect::<Vec<_>>(),
+            ["edit", "find", "grep", "ls", "read", "shell", "write"]
+        );
+        for tool in &tools {
+            let name = tool["name"].as_str().unwrap();
+            assert_eq!(
+                is_read(name),
+                ["find", "grep", "ls", "read"].contains(&name)
+            );
+            assert!(!tool["about"].as_str().unwrap().is_empty());
+            assert_eq!(tool["schema"]["type"], "object");
+            assert_eq!(tool["schema"]["additionalProperties"], false);
+            assert!(parse(name, r#"{"extra":true}"#).is_err());
+        }
+        assert!(!is_read("other"));
+        assert_eq!(parse("other", "bad").unwrap_err(), "not available now");
+    }
+
+    #[test]
+    fn parses_all_tools_and_preserves_literal_text() {
+        let Action::Edit { path, edits } = parse(
+            "edit",
+            r#"{"path":"f","edits":[{"oldText":" a ","newText":""},{"oldText":"b","newText":"\n"}]}"#,
+        )
+        .unwrap() else {
+            panic!("expected edit")
+        };
+        assert_eq!(path, "f");
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0].old_text, " a ");
+        assert_eq!(edits[0].new_text, "");
+        assert_eq!(edits[1].new_text, "\n");
+        assert!(matches!(
+            parse("find", r#"{"pattern":"*"}"#).unwrap(),
+            Action::Find { path, pattern } if path == "." && pattern == "*"
+        ));
+        assert!(matches!(
+            parse("grep", r#"{"pattern":".*","path":"src"}"#).unwrap(),
+            Action::Grep { path, pattern } if path == "src" && pattern == ".*"
+        ));
+        assert!(matches!(parse("ls", "{}").unwrap(), Action::Ls { path } if path == "."));
+        assert!(matches!(
+            parse("read", r#"{"path":"f"}"#).unwrap(),
+            Action::Read {
+                offset: 1,
+                limit: DEFAULT_LIMIT,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse("shell", r#"{"command":"pwd"}"#).unwrap(),
+            Action::Shell {
+                timeout: DEFAULT_TIMEOUT,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse("write", r#"{"path":"f","content":""}"#).unwrap(),
+            Action::Write { content, .. } if content.is_empty()
+        ));
+    }
+
+    #[test]
+    fn rejects_wrong_shapes_and_duplicate_keys_before_conversion() {
+        for (name, args) in [
+            ("ls", "[]"),
+            ("ls", "{} {}"),
+            ("ls", r#"{"path":null}"#),
+            ("ls", r#"{"path":"a","p\u0061th":"b"}"#),
+            ("read", r#"{"path":"f","limit":"2"}"#),
+            ("read", r#"{"path":"f","offset":1.5}"#),
+            ("write", r#"{"path":"f"}"#),
+            ("write", r#"{"path":"f","content":true}"#),
+            ("find", r#"{"pattern":"x","limit":1}"#),
+            ("grep", r#"{"pattern":""}"#),
+            ("shell", r#"{"command":" "}"#),
+            ("shell", r#"{"command":"pwd","timeout":null}"#),
+        ] {
+            assert!(parse(name, args).is_err(), "{name} {args}");
+        }
+        for edits in [
+            "[]",
+            r#"[["a","b"]]"#,
+            r#"[{"oldText":"","newText":"b"}]"#,
+            r#"[{"oldText":"a","newText":"b","extra":1}]"#,
+            r#"[{"oldText":"a","newText":"b","oldText":"c"}]"#,
+            r#"[{"old_text":"a","new_text":"b"}]"#,
+        ] {
+            let args = format!(r#"{{"path":"f","edits":{edits}}}"#);
+            assert!(parse("edit", &args).is_err(), "{args}");
+        }
+    }
+
+    #[test]
+    fn advertised_bounds_match_parser() {
+        let tools = catalog();
+        let read = &tools[4]["schema"]["properties"];
+        let timeout = &tools[5]["schema"]["properties"]["timeout"];
+        assert_eq!(read["limit"]["default"], DEFAULT_LIMIT);
+        assert_eq!(read["limit"]["maximum"], MAX_LIMIT);
+        assert_eq!(timeout["default"], DEFAULT_TIMEOUT);
+        assert_eq!(timeout["maximum"], MAX_TIMEOUT);
+        let description = tools[5]["about"].as_str().unwrap();
+        assert!(description.contains(&DEFAULT_TIMEOUT.to_string()));
+        assert!(description.contains(&MAX_TIMEOUT.to_string()));
+        assert!(matches!(
+            parse("shell", r#"{"command":"pwd","timeout":121}"#).unwrap(),
+            Action::Shell { timeout: 121, .. }
+        ));
+        for limit in [0, 1, MAX_LIMIT, MAX_LIMIT + 1] {
+            let args = json!({"path":"f", "limit":limit}).to_string();
+            assert_eq!(
+                parse("read", &args).is_ok(),
+                (1..=MAX_LIMIT).contains(&limit)
+            );
+        }
+        for offset in [0, usize::MAX] {
+            let args = json!({"path":"f", "offset":offset}).to_string();
+            assert!(parse("read", &args).is_err());
+        }
+        for seconds in [0, 1, MAX_TIMEOUT, MAX_TIMEOUT + 1] {
+            let args = json!({"command":"pwd", "timeout":seconds}).to_string();
+            assert_eq!(
+                parse("shell", &args).is_ok(),
+                (1..=MAX_TIMEOUT).contains(&seconds)
+            );
+        }
+    }
+}

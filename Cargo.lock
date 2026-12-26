@@ -1476,6 +1476,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "psyche-seat-pg"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "psyche-outlets",
+ "psyche-runtime",
+ "psyche-types",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "psyche-storage"
 version = "0.1.0-alpha.2"
 dependencies = [

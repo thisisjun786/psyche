@@ -130,6 +130,12 @@ fn settings(
         }
         if (options.instructions.is_some() || !options.append_instructions.is_empty())
             && folder.instructions.fixed != saved.fixed
+            && !(options.instructions.is_none()
+                && crate::pieria::matches_additions(
+                    &saved.fixed,
+                    &saved.tools,
+                    &folder.instructions.fixed,
+                ))
         {
             return Err(Failure::new(
                 Exit::Session,
@@ -184,10 +190,10 @@ impl Backend for App {
         dir: &Path,
         options: Options,
         start: Start,
-        folder: Folder,
+        mut folder: Folder,
         events: SyncSender<session::Input>,
     ) -> Result<Bridge, Failure> {
-        let _engines = config::engines(options.engines.as_deref())
+        let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
         let mut hidden = vec![credentials.base_url];
@@ -258,8 +264,18 @@ impl Backend for App {
         parts.hidden = hidden.clone();
         parts.hands = Some(hands::hands(key.clone(), &opening.grant.folder, dir)?);
         parts.classify = hands::classify;
+        let mut plugs = psyche_outlets::outlets::Plugs::default();
+        if !resumed && engines.iter().any(|name| name == "pieria") {
+            crate::pieria::register(
+                &mut plugs,
+                &key.owner,
+                &opening.tools,
+                options.instructions.is_some(),
+                &mut folder.instructions,
+            )?;
+        }
         let plugs = assembly::assemble(
-            Default::default(),
+            plugs,
             folder.instructions,
             input::opening_notes(&folder.guides),
         );

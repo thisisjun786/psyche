@@ -1351,6 +1351,7 @@ name = "psyche-core"
 version = "0.1.0-alpha.2"
 dependencies = [
  "base16ct",
+ "psyche-behavior",
  "psyche-model",
  "psyche-outlets",
  "psyche-permission",

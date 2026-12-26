@@ -20,7 +20,7 @@ These integration tests belong to the [excluded core package](../AGENTS.md). The
 | Task | Path |
 | --- | --- |
 | Test a migration | `store_rules/`, `memory_suite/migrate.rs` |
-| Review correction replay cases | [Fixture format](fixtures/correction_replay/README.md) |
+| Review correction replay cases | [Fixture format](../../crates/cognition/tests/fixtures/correction_replay/README.md) |
 | Script the model's replies | [mock.md](../../docs/core/mock.md) |
 | Test an engine frame | `engine_local/wire.rs` with `fixtures/engine_stand_in.rs` |
 

@@ -1,6 +1,6 @@
 //! Deterministic multi-level summary experiment harness for Issue #1759.
 //!
-//! Compares LINA's current summary-tree mechanics (`core/src/memory/refine/summary.rs`)
+//! Compares LINA's current summary-tree mechanics (`crates/cognition/src/memory/refine/summary.rs`)
 //! against a code-carried, source-linked list of current values and two negative controls
 //! across invented 2-level (`depth 1`, 4 leaves) and 3-level (`depth 2`, 16 leaves)
 //! conversations.
@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-// Constants mirrored verbatim from `core/src/memory/refine/summary.rs` and
+// Constants mirrored verbatim from `crates/cognition/src/memory/refine/summary.rs` and
 // `core/src/adapters/tools/open.rs`.
 const CHUNK: usize = 72_000;
 const AIM: usize = 6_000;

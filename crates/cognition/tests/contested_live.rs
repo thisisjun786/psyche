@@ -4,6 +4,7 @@
 //!     cargo test --locked --package lina-core --features real-model --test contested_live -- --nocapture
 
 #[allow(dead_code)]
+#[path = "../../../core/tests/support/mod.rs"]
 mod support;
 
 use lina_core::memory::briefing;
@@ -12,9 +13,9 @@ use serde_json::{Value, json};
 use tokio_postgres::NoTls;
 
 const BASE_FILES: [&str; 3] = [
-    include_str!("../../behavior-engine/prompts/base/how-lina-works.md"),
-    include_str!("../../behavior-engine/prompts/base/talking-to-the-person.md"),
-    include_str!("../../behavior-engine/prompts/base/cards-and-questions.md"),
+    include_str!("../../../behavior-engine/prompts/base/how-lina-works.md"),
+    include_str!("../../../behavior-engine/prompts/base/talking-to-the-person.md"),
+    include_str!("../../../behavior-engine/prompts/base/cards-and-questions.md"),
 ];
 
 #[tokio::test]

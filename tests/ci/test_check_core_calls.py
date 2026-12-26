@@ -48,7 +48,7 @@ def run(root: Path) -> tuple[int, str]:
 
 
 def test_one_shot_calls_pass(tmp_path: Path) -> None:
-    root = tree(tmp_path, {f"{SRC}/memory/refine/summary.rs": REFINER})
+    root = tree(tmp_path, {"crates/cognition/src/memory/refine/summary.rs": REFINER})
     assert run(root) == (0, "")
 
 
@@ -236,10 +236,10 @@ fn each(model: &Magpie, parts: &[String]) -> Vec<impl Future> {
     parts.iter().map(|part| ask_night(model, part)).collect()
 }
 """
-    code, out = run(tree(tmp_path, {f"{SRC}/memory/refine/chain.rs": looped}))
+    code, out = run(tree(tmp_path, {"crates/cognition/src/memory/refine/chain.rs": looped}))
     assert code == 1
-    assert f"{SRC}/memory/refine/chain.rs:5: loop: fn chain:" in out
-    assert f"{SRC}/memory/refine/chain.rs:11: loop: fn each:" in out
+    assert "crates/cognition/src/memory/refine/chain.rs:5: loop: fn chain:" in out
+    assert "crates/cognition/src/memory/refine/chain.rs:11: loop: fn each:" in out
 
 
 def test_an_allowed_retry_passes_only_in_its_own_function(tmp_path: Path) -> None:

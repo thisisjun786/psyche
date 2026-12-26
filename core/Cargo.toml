@@ -30,6 +30,22 @@ path = "tests/fixtures/engine_stand_in.rs"
 required-features = ["test-tools"]
 
 [[test]]
+name = "cognition_drift_research"
+path = "../crates/cognition/tests/cognition_drift_research.rs"
+
+[[test]]
+name = "correction_replay"
+path = "../crates/cognition/tests/correction_replay.rs"
+
+[[test]]
+name = "figures_in_summaries"
+path = "../crates/cognition/tests/figures_in_summaries.rs"
+
+[[test]]
+name = "interpretation_history_research"
+path = "../crates/cognition/tests/interpretation_history_research.rs"
+
+[[test]]
 name = "kits"
 path = "../crates/method/tests/kits.rs"
 
@@ -75,7 +91,7 @@ required-features = ["real-model"]
 
 [[test]]
 name = "contested_live"
-path = "tests/contested_live.rs"
+path = "../crates/cognition/tests/contested_live.rs"
 required-features = ["real-model"]
 
 [[test]]
@@ -112,7 +128,7 @@ required-features = ["engine"]
 # `cargo bench --locked -p lina-core --bench hybrid_recall`. No test run builds it, so its timings never gate a check.
 [[bench]]
 name = "hybrid_recall"
-path = "benches/hybrid_recall.rs"
+path = "../crates/cognition/benches/hybrid_recall.rs"
 harness = false
 
 [dependencies]

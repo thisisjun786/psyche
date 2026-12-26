@@ -10,7 +10,7 @@ Pure cognition logic owned by the `cognition-engine` product module. This crate 
 - `src/trust.rs`: deterministic trust ranking for contested memory lines (`Evidence`, `Verdict`, `rank`, `rank_group`).
 - `src/recall.rs`: per-session recall deduplication, compaction tracking, and byte/character budget packing (`Sessions`, `Session`, `Search`, `Hit`, `QuotedItem`).
 
-Database-backed memory adapters remain in [`core/src/memory/`](../../core/src/memory/), including `trust.rs`, `recall.rs`, `learn.rs`, `notebook.rs` and [refinement](../../core/src/memory/refine/). The core alone commits memory records and checks permissions.
+Database-backed interpretation and recall in `crates/cognition/src/memory/` and `crates/cognition/src/application/` still depend on the excluded core. The CI crate keeps its original module list. Until the core builds, `autotests = false` and `autobenches = false` keep `tests/` and `benches/` out of the cognition crate. The core manifest and harness own them. The history and person grounding tests still need the missing `confirmation.sql` fixture.
 
 ## License
 

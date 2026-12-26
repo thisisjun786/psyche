@@ -5,6 +5,7 @@
 //! saves versioned findings in Memory, and records library proposals, owner custom-skill offers,
 //! and immediate revertible Brain knowledge refinements.
 
+#[path = "learn/findings.rs"]
 pub mod findings;
 
 use std::collections::{HashMap, HashSet};

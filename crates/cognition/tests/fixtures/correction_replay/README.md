@@ -2,7 +2,7 @@
 
 `cases.json` holds **invented example cases only**. Never commit real user messages or transcripts.
 
-The [runner](../../correction_replay.rs) belongs to the [excluded core package](../../AGENTS.md) and cannot run here yet. Keep private replay sets and reports **outside every Git repository**. The runner's `ensure_outside_repository` guard rejects any private set or output path whose canonical ancestors contain `.git`.
+The [runner](../../correction_replay.rs) belongs to the [excluded core package](../../../../../core/tests/AGENTS.md) and cannot run here yet. Keep private replay sets and reports **outside every Git repository**. The runner's `ensure_outside_repository` guard rejects any private set or output path whose canonical ancestors contain `.git`.
 
 The runner generates `report.json` and `report.md` in the private output directory.
 
@@ -36,7 +36,7 @@ Run records include `run_date`, `build` (`version`, `git_sha`, `profile`), `mode
 
 ## Weekly `corrections per 100 turns`
 
-`WEEKLY_CORRECTIONS_SQL` in `core/tests/correction_replay.rs` uses PG 15-compatible SQL over `memory.corrections` and `talk.turns` (`state = 'complete'`) grouped by ISO UTC week (`date_trunc('week', ... AT TIME ZONE 'UTC')::date`):
+`WEEKLY_CORRECTIONS_SQL` in `crates/cognition/tests/correction_replay.rs` uses PG 15-compatible SQL over `memory.corrections` and `talk.turns` (`state = 'complete'`) grouped by ISO UTC week (`date_trunc('week', ... AT TIME ZONE 'UTC')::date`):
 
 - `corrections` counts all `memory.corrections` rows (`work`, `sorting`, `card`).
 - `corrections_per_100_turns` is `round((corrections * 100.0) / turns, 2)`, or `NULL` when `turns = 0` so weeks with corrections and zero completed turns are never dropped or divided by zero.

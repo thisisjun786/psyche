@@ -220,7 +220,7 @@ ALLOWED = {
     f"{MIGRATIONS}0312_search_width_cast.sql": {"store"},
     f"{MIGRATIONS}0321_forget_source.sql": {"store"},
     f"{MIGRATIONS}0336_summary_tree.sql": {"store"},
-    "core/tests/memory_suite/summaries.rs": {"store"},
+    "crates/cognition/tests/memory_suite/summaries.rs": {"store"},
     # These applied migrations name the channel tables and functions in memory, and 0384 moves them to channels.
     f"{MIGRATIONS}0254_channel_confirmation.sql": {"store"},
     f"{MIGRATIONS}0281_withdrawn_decisions.sql": {"store"},
@@ -252,8 +252,8 @@ ALLOWED = {
     f"{MIGRATIONS}0451_world_misreading_and_counted_silence.sql": {"store"},
     f"{MIGRATIONS}0453_memory_exclusions.sql": {"store"},
     f"{MIGRATIONS}0461_cognition_owns_affection.sql": {"store"},
-    "core/tests/fixtures/affection_before_0461.sql": {"store"},
-    "core/tests/memory_suite/affection_moves.rs": {"store"},
+    "crates/cognition/tests/fixtures/affection_before_0461.sql": {"store"},
+    "crates/cognition/tests/memory_suite/affection_moves.rs": {"store"},
     # Dated research records say where these tables were when they were read.
     "docs/research/2166-long-term-behaviour.md": {"store"},
     "docs/research/2166-seed-and-rubric.md": {"store"},

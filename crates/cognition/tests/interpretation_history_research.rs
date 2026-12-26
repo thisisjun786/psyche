@@ -9,6 +9,7 @@
 //! - Measures and limits: `docs/research/2163-interpretation-history.md`, section 1.
 
 #[allow(dead_code, reason = "standalone test uses a subset of support helpers")]
+#[path = "../../../core/tests/support/mod.rs"]
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +23,7 @@ use lina_core::world::events::{self, EventKind, NewEvent, TrustGrade};
 use tokio_postgres::{Client, NoTls};
 use uuid::Uuid;
 
-/// `MAX_EVIDENCE` in `core/src/memory/ask.rs`.
+/// `MAX_EVIDENCE` in `crates/cognition/src/memory/ask.rs`.
 const WINDOW: usize = 16;
 const ADA: &str = "ada";
 const BEN: &str = "ben";

@@ -13,7 +13,7 @@ use crate::{cli_ok, connect_pg, lina_cli, read_json, support};
 
 const SEED: &str = include_str!("../fixtures/affection_before_0461.sql");
 const MIGRATION: &str =
-    include_str!("../../../crates/storage/postgres/migrations/0461_cognition_owns_affection.sql");
+    include_str!("../../../storage/postgres/migrations/0461_cognition_owns_affection.sql");
 
 /// Every row of the nine tables, whole.
 const BEFORE: &str = "SELECT jsonb_build_object(

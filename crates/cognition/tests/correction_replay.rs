@@ -12,6 +12,7 @@
 //! Local tests drive `lina_mock_magpie` against migrated PostgreSQL (PG 15 SQL, PG 18 local).
 
 #[allow(dead_code, reason = "standalone test uses a subset of support helpers")]
+#[path = "../../../core/tests/support/mod.rs"]
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,7 +39,7 @@ use uuid::Uuid;
 // Mirrors `RULES_CAP` in `core/src/memory/briefing.rs`.
 const BRIEFING_RULES_CAP_CHARS: usize = 4_000;
 const BRIEFING_RULES_HEADING: &str = "## The person's fixed rules";
-const EXAMPLE_FIXTURE: &str = "tests/fixtures/correction_replay/cases.json";
+const EXAMPLE_FIXTURE: &str = "../crates/cognition/tests/fixtures/correction_replay/cases.json";
 const JUDGE_TIMEOUT: Duration = Duration::from_secs(5);
 const SYNTHETIC_KEY: &str = "synthetic-magpie-key";
 
@@ -2250,7 +2251,7 @@ async fn private_replay_driver_refuses_repo_paths_before_creating_output() {
     let uncreated_out = scratch.join("must-not-exist");
 
     let repo_input = PrivateReplayArgs {
-        cases_path: repo_root.join("core/tests/fixtures/correction_replay/cases.json"),
+        cases_path: repo_root.join("crates/cognition/tests/fixtures/correction_replay/cases.json"),
         output_dir: uncreated_out.clone(),
         model: "test-model".into(),
         base_url: "http://127.0.0.1:9".into(),

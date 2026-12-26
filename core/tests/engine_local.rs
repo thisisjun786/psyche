@@ -22,7 +22,7 @@ mod goal;
 mod goal_history;
 #[path = "engine_local/goal_summaries.rs"]
 mod goal_summaries;
-#[path = "engine_local/hybrid_recall.rs"]
+#[path = "../../crates/cognition/tests/engine_local/hybrid_recall.rs"]
 mod hybrid_recall;
 #[path = "engine_local/intake.rs"]
 mod intake;
@@ -34,7 +34,7 @@ mod limits;
 mod precheck;
 #[path = "engine_local/recorded_failure.rs"]
 mod recorded_failure;
-#[path = "engine_local/reembed.rs"]
+#[path = "../../crates/cognition/tests/engine_local/reembed.rs"]
 mod reembed;
 #[path = "engine_local/sweep.rs"]
 mod sweep;

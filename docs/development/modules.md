@@ -8,7 +8,7 @@ Psyche has seven engines. `crates/` holds only code that compiles on its own or 
 | --- | --- | --- |
 | [`agent-runtime/`](../../agent-runtime/) | Runtime (Icarus) | Sessions, model calls and tools. The runtime builds here. Its [checks run by hand](not-running-yet.md). |
 | [`behavior-engine/`](../../behavior-engine/) | Behavior engine (Pieria) | Shared instructions in `behavior-engine/prompts/base/`. A product supplies its own agents and worker roles. |
-| [`crates/cognition/`](../../crates/cognition/) | Cognition engine (Moirai) | Ontology, trust ranking and recall. Database access, relationships and tastes still live in `core/src/memory/`. |
+| [`crates/cognition/`](../../crates/cognition/) | Cognition engine (Moirai) | Ontology, trust ranking and recall. Database-backed interpretation lives in `crates/cognition/src/memory/` outside the crate module list. |
 | [`crates/world/`](../../crates/world/) | World engine (Cradle) | `crates/world/src/world` holds the simulation. `core/src/world` keeps identity access when simulation is off. |
 | [`crates/storage/`](../../crates/storage/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../crates/storage/postgres/server/README.md) under `crates/storage/postgres/`, the store and large files under `crates/storage/src/`. The backup and restore code in `crates/storage/src/cli/` still depends on core. |
 | [`crates/method/`](../../crates/method/) | Method engine (Larnax) | Reviewed workflows, kits, skills and scenarios. The selection and pinning modules in `crates/method/src/` still depend on core. |

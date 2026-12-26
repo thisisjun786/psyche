@@ -19,6 +19,7 @@
 #[path = "store_rules/relationship_cases.rs"]
 mod relationship_cases;
 #[allow(dead_code, reason = "standalone test uses a subset of support helpers")]
+#[path = "../../../core/tests/support/mod.rs"]
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};

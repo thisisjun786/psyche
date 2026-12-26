@@ -11,7 +11,7 @@ The learning review gate prevents an agent from generalizing from a single case.
 Candidate evidence is recorded in `learning.evidence` (scoped per agent via `lina_agent_rows`) from two triggers:
 
 - **Goal end (`goal_end`):** when an open goal in `goals.goals` transitions to `done` or `stopped`, the `learning.on_goal_end` trigger collects the canonical sources cited in that goal's session (`memory.sources` and `memory.reads`) and its normalized subjects (referenced page slugs, goal area, or goal title). Opening a page references it and the passages its shown lines cite; when one of those lines goes, also by an edit of the Brain file, the goal leaves no evidence: none is recorded if it is still open, and what was recorded is removed if it has ended.
-- **Extraction page change (`page_change`):** when background extraction ([`extract.rs`](../../core/src/memory/refine/extract.rs) and [`reads.rs`](../../core/src/memory/refine/reads.rs)) writes lines to a Brain page, it records the source session, canonical source key, changed page slug, and extracted fact summary.
+- **Extraction page change (`page_change`):** when background extraction ([`extract.rs`](../../crates/cognition/src/memory/refine/extract.rs) and [`reads.rs`](../../crates/cognition/src/memory/refine/reads.rs)) writes lines to a Brain page, it records the source session, canonical source key, changed page slug, and extracted fact summary.
 
 A review is queued in `learning.review_queue` (at most one unsettled review per agent) **only** when unshown evidence (`shown_in_review_id IS NULL`), aggregated across all unshown rows belonging to each session, contains two sessions that satisfy all three independence conditions:
 
@@ -81,7 +81,7 @@ The person can ask the agent to drop or reopen an entry in conversation. After a
 
 ### Read an entry
 
-In the [notebook implementation](../../core/src/memory/notebook.rs), `list` returns entries in reverse order of opening. `detail` returns an entry and its tries in time order.
+In the [notebook implementation](../../crates/cognition/src/memory/notebook.rs), `list` returns entries in reverse order of opening. `detail` returns an entry and its tries in time order.
 
 `memory.notebook_evidence` checks ownership, the turn and both source and span digests on each read. The measured line comes from that span. A missing or invalid span removes the try from the response. Forgetting a source also clears the method and retry reason. An entry with no remaining match loses its kept verdict.
 

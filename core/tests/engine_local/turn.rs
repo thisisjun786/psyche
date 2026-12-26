@@ -32,15 +32,15 @@ mod forget_page;
 mod forgotten_reads;
 #[path = "turn/kept_approval.rs"]
 mod kept_approval;
-#[path = "turn/learned_findings.rs"]
+#[path = "../../../crates/cognition/tests/engine_local/turn/learned_findings.rs"]
 mod learned_findings;
-#[path = "turn/line_chain.rs"]
+#[path = "../../../crates/cognition/tests/engine_local/turn/line_chain.rs"]
 mod line_chain;
 #[path = "turn/node_undo.rs"]
 mod node_undo;
-#[path = "notebook.rs"]
+#[path = "../../../crates/cognition/tests/engine_local/notebook.rs"]
 mod notebook;
-#[path = "turn/open_budget.rs"]
+#[path = "../../../crates/cognition/tests/engine_local/turn/open_budget.rs"]
 mod open_budget;
 #[path = "remember.rs"]
 mod remember;

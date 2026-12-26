@@ -1,14 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
 //! Background refine loop: derives summaries, person facts, extracted lines, promotions, consolidations, and vectors.
 
+#[path = "refine/consolidate.rs"]
 pub mod consolidate;
+#[path = "refine/embed.rs"]
 pub mod embed;
+#[path = "refine/episodes.rs"]
 pub(crate) mod episodes;
+#[path = "refine/extract.rs"]
 pub mod extract;
+#[path = "refine/peer.rs"]
 pub mod peer;
+#[path = "refine/person.rs"]
 pub mod person;
+#[path = "refine/promote.rs"]
 pub mod promote;
+#[path = "refine/reads.rs"]
 mod reads;
+#[path = "refine/summary.rs"]
 pub mod summary;
 
 use std::collections::HashSet;

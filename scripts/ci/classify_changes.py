@@ -106,11 +106,11 @@ _PLATFORM_CORE_PATHS = (
     "core/tests/engine_local/precheck.rs",
     # Keep the other inputs from skipped entries narrow, especially under tests/talk/ (#2071).
     "core/src/memory/pages/history.rs",
-    "core/src/memory/reembed.rs",
+    "crates/cognition/src/memory/reembed.rs",
     "core/src/platform/models/model/parts.rs",
     "core/src/adapters/serve/oauth.rs",
     "core/src/adapters/tools/skill_view.rs",
-    "core/tests/engine_local/reembed.rs",
+    "crates/cognition/tests/engine_local/reembed.rs",
     "core/tests/talk/secrets",
 )
 

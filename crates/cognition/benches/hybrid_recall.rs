@@ -26,10 +26,10 @@ use sha2::{Digest as _, Sha256};
 use tokio_postgres::Client;
 
 #[allow(dead_code, reason = "the benchmark uses a subset of the test helpers")]
-#[path = "../tests/server/mod.rs"]
+#[path = "../../../core/tests/server/mod.rs"]
 mod server;
 #[allow(dead_code, reason = "the benchmark uses a subset of the test helpers")]
-#[path = "../tests/support/mod.rs"]
+#[path = "../../../core/tests/support/mod.rs"]
 mod support;
 
 const M1024: &str = "m1024";

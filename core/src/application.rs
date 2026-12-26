@@ -1,11 +1,14 @@
 pub mod affection;
 pub mod context;
+#[path = "../../crates/cognition/src/application/display_rule.rs"]
 pub mod display_rule;
 pub mod evaluation;
 pub mod friendships;
+#[path = "../../crates/cognition/src/application/inner_deriver.rs"]
 pub mod inner_deriver;
 pub mod inner_events;
 pub mod inner_layer;
+#[path = "../../crates/cognition/src/application/inner_life.rs"]
 pub mod inner_life;
 pub mod intake;
 pub mod relationship_line;

@@ -4,17 +4,17 @@
 
 #[path = "../../crates/method/tests/store_rules/agent_skills.rs"]
 mod agent_skills;
-#[path = "store_rules/ask_cache.rs"]
+#[path = "../../crates/cognition/tests/store_rules/ask_cache.rs"]
 mod ask_cache;
 #[path = "store_rules/capture.rs"]
 mod capture;
 #[path = "store_rules/channel_confirmation.rs"]
 mod channel_confirmation;
-#[path = "store_rules/channel_search.rs"]
+#[path = "../../crates/cognition/tests/store_rules/channel_search.rs"]
 mod channel_search;
 #[path = "store_rules/confirm.rs"]
 mod confirm;
-#[path = "store_rules/contested_facts.rs"]
+#[path = "../../crates/cognition/tests/store_rules/contested_facts.rs"]
 mod contested_facts;
 #[path = "store_rules/corrections.rs"]
 mod corrections;
@@ -22,7 +22,7 @@ mod corrections;
 mod dated_checks;
 #[path = "store_rules/decision_feedback.rs"]
 mod decision_feedback;
-#[path = "store_rules/display_rule.rs"]
+#[path = "../../crates/cognition/tests/store_rules/display_rule.rs"]
 mod display_rule;
 #[path = "store_rules/duties.rs"]
 mod duties;
@@ -36,7 +36,7 @@ mod feed_preferences;
 mod figure_checks;
 #[path = "store_rules/grants.rs"]
 mod grants;
-#[path = "store_rules/habits.rs"]
+#[path = "../../crates/cognition/tests/store_rules/habits.rs"]
 mod habits;
 #[path = "store_rules/heart.rs"]
 mod heart;
@@ -44,13 +44,13 @@ mod heart;
 mod holder_isolation;
 #[path = "store_rules/identity.rs"]
 mod identity;
-#[path = "store_rules/inner_deriver.rs"]
+#[path = "../../crates/cognition/tests/store_rules/inner_deriver.rs"]
 mod inner_deriver;
 #[path = "store_rules/inner_events.rs"]
 mod inner_events;
-#[path = "store_rules/inner_notes.rs"]
+#[path = "../../crates/cognition/tests/store_rules/inner_notes.rs"]
 mod inner_notes;
-#[path = "store_rules/learning.rs"]
+#[path = "../../crates/cognition/tests/store_rules/learning.rs"]
 mod learning;
 #[path = "store_rules/line_events.rs"]
 mod line_events;
@@ -66,7 +66,7 @@ mod private_kits;
 mod queued_edit;
 #[path = "store_rules/reads.rs"]
 mod reads;
-#[path = "store_rules/repeated.rs"]
+#[path = "../../crates/cognition/tests/store_rules/repeated.rs"]
 mod repeated;
 #[path = "store_rules/reports.rs"]
 mod reports;
@@ -82,16 +82,16 @@ mod shared_rows;
 mod sources;
 #[path = "store_rules/stored_files.rs"]
 mod stored_files;
-#[path = "store_rules/style_lines.rs"]
+#[path = "../../crates/cognition/tests/store_rules/style_lines.rs"]
 mod style_lines;
 mod support;
-#[path = "store_rules/vectors.rs"]
+#[path = "../../crates/cognition/tests/store_rules/vectors.rs"]
 mod vectors;
 #[path = "store_rules/withdrawn.rs"]
 mod withdrawn;
 #[path = "store_rules/withdrawn_grounds.rs"]
 mod withdrawn_grounds;
-#[path = "store_rules/world_bonds.rs"]
+#[path = "../../crates/cognition/tests/store_rules/world_bonds.rs"]
 mod world_bonds;
 #[path = "store_rules/world_events.rs"]
 mod world_events;

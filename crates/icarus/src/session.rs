@@ -1,0 +1,281 @@
+//! Program-side event pump. Only the runtime adapter can commit or execute.
+use crate::cli::Exit;
+use crate::controller::Controller;
+use crate::lines;
+use crate::protocol::{self, Event, Outcome, QuestionReason, Request};
+use std::collections::{HashSet, VecDeque};
+use std::io::{self, BufRead, Write};
+use std::sync::mpsc::{Receiver, SyncSender};
+
+pub enum Input {
+    Command(Request),
+    Line(String),
+    Live(Box<Event>),
+    Rejected(Box<Event>),
+    Eof,
+    Disconnected,
+}
+
+impl Input {
+    pub fn live(event: Event) -> Self {
+        Self::Live(Box::new(event))
+    }
+}
+
+/// One producer reads the caller. The runtime sends events independently.
+pub fn read_commands(mut reader: impl BufRead, rpc: bool, tx: SyncSender<Input>) {
+    loop {
+        let item = if rpc {
+            match protocol::receive(&mut reader) {
+                Ok(Some(Ok(request))) => Input::Command(request),
+                Ok(Some(Err(error))) => Input::Rejected(error),
+                Ok(None) => Input::Eof,
+                Err(_) => Input::Disconnected,
+            }
+        } else {
+            let mut text = String::new();
+            match reader.read_line(&mut text) {
+                Ok(0) => Input::Eof,
+                Ok(_) => Input::Line(text),
+                Err(_) => Input::Disconnected,
+            }
+        };
+        let last = matches!(item, Input::Eof | Input::Disconnected);
+        if tx.send(item).is_err() || last {
+            break;
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+pub enum Mode {
+    Chat,
+    Rpc,
+    Run { jsonl: bool, allow: Vec<String> },
+}
+
+impl Mode {
+    fn emit(&self, event: &Event, out: &mut impl Write, err: &mut impl Write) -> io::Result<()> {
+        match self {
+            Mode::Rpc | Mode::Run { jsonl: true, .. } => event.send(out),
+            Mode::Chat => lines::display(event, out),
+            Mode::Run { jsonl: false, .. } => match event {
+                Event::Done { answer, .. } => {
+                    lines::write_answer(out, answer)?;
+                    writeln!(out)?;
+                    out.flush()
+                }
+                Event::Ready { .. } | Event::Error { .. } | Event::Stopped { .. } => {
+                    lines::display(event, err)
+                }
+                _ => Ok(()),
+            },
+        }
+    }
+}
+
+fn reject(id: Option<u64>, reason: &'static str) -> Event {
+    Event::Error {
+        id,
+        run: None,
+        code: "invalid".into(),
+        cause: reason.into(),
+    }
+}
+
+/// `send` returns immediate responses only. Later work arrives via `events`.
+/// On return the owner must park the live handle, including on a broken pipe.
+pub fn drive(
+    mode: Mode,
+    opened_at: u64,
+    events: Receiver<Input>,
+    mut send: impl FnMut(Request) -> io::Result<Vec<Event>>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<Exit> {
+    drive_with_diagnostics(
+        mode,
+        opened_at,
+        events,
+        |request, _| send(request),
+        out,
+        err,
+    )
+}
+
+pub(crate) fn drive_with_diagnostics<W: Write>(
+    mode: Mode,
+    opened_at: u64,
+    events: Receiver<Input>,
+    mut send: impl FnMut(Request, &mut W) -> io::Result<Vec<Event>>,
+    out: &mut impl Write,
+    err: &mut W,
+) -> io::Result<Exit> {
+    let mut state = Controller::default();
+    let once = matches!(mode, Mode::Run { .. });
+    let mut ids = HashSet::new();
+    // The dispatcher has already assigned ID 1 to the one-shot prompt.
+    let mut line_id = u64::from(once);
+    let mut eof = false;
+    let mut exit = Exit::Success;
+    let mut refused = HashSet::new();
+    let mut started = None;
+    let mut answered = HashSet::new();
+    let mut unknown = HashSet::new();
+    for input in events {
+        let mut replay = false;
+        let responses = match input {
+            Input::Eof => {
+                eof = true;
+                vec![]
+            }
+            Input::Disconnected => return Err(io::ErrorKind::BrokenPipe.into()),
+            Input::Live(event) | Input::Rejected(event) => vec![*event],
+            command => {
+                let request = match command {
+                    Input::Command(request) => Ok(request),
+                    Input::Line(line) => {
+                        line_id += 1;
+                        while ids.contains(&line_id) {
+                            line_id += 1;
+                        }
+                        match line.trim() {
+                            "/yes" => state.decision(line_id, true),
+                            "/no" => state.decision(line_id, false),
+                            _ => lines::command(&line, line_id, state.active()),
+                        }
+                    }
+                    _ => unreachable!(),
+                };
+                match request {
+                    Err(reason) => vec![reject(None, reason)],
+                    Ok(request) if !ids.insert(request.id()) => {
+                        vec![reject(Some(request.id()), "Duplicate request ID.")]
+                    }
+                    Ok(request) => match state.check(&request) {
+                        Err(reason) => vec![reject(Some(request.id()), reason)],
+                        Ok(()) => {
+                            replay = matches!(request, Request::Replay { .. });
+                            send(request, err)?
+                        }
+                    },
+                }
+            }
+        };
+        let mut queue = VecDeque::from(responses);
+        while let Some(event) = queue.pop_front() {
+            mode.emit(&event, out, err)?;
+            if replay {
+                continue;
+            }
+            state.observe(&event);
+            if let Mode::Run { allow, .. } = &mode {
+                let denied = match &event {
+                    Event::Accepted { run, .. } => {
+                        started = Some(run.clone());
+                        None
+                    }
+                    Event::Permission {
+                        run,
+                        act,
+                        revision,
+                        permission,
+                        proposed,
+                        reason,
+                        tool,
+                        ..
+                    } => {
+                        if !answered.insert((run.clone(), *act, *revision, permission.clone())) {
+                            continue;
+                        }
+                        // A revision does not change the original proposal sequence.
+                        let uncertain = *reason == QuestionReason::Unknown;
+                        let granted = !uncertain
+                            && *proposed > opened_at
+                            && started.as_ref() == Some(run)
+                            && allow.iter().any(|name| name == "all" || name == tool);
+                        line_id += 1;
+                        while !ids.insert(line_id) {
+                            line_id += 1;
+                        }
+                        queue.extend(send(
+                            Request::Decision {
+                                id: line_id,
+                                run: run.clone(),
+                                act: *act,
+                                revision: *revision,
+                                permission: permission.clone(),
+                                allow: granted,
+                            },
+                            err,
+                        )?);
+                        if uncertain && unknown.insert(tool.clone()) {
+                            writeln!(err, "Unknown outcome for tool: {}", tool.escape_debug())?;
+                        }
+                        (!uncertain && !granted).then_some(tool)
+                    }
+                    Event::ToolEnded {
+                        tool,
+                        outcome: Outcome::Blocked,
+                        ..
+                    } => Some(tool),
+                    Event::ToolEnded {
+                        tool,
+                        outcome: Outcome::Unknown,
+                        ..
+                    } => {
+                        if unknown.insert(tool.clone()) {
+                            writeln!(err, "Unknown outcome for tool: {}", tool.escape_debug())?;
+                        }
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(tool) = denied
+                    && refused.insert(tool.clone())
+                {
+                    writeln!(err, "Refused tool: {}", tool.escape_debug())?;
+                }
+            }
+            let completed = if !unknown.is_empty() {
+                Exit::Unknown
+            } else if !refused.is_empty() {
+                Exit::Refused
+            } else {
+                Exit::Success
+            };
+            match event {
+                Event::Closed { .. } => return Ok(completed),
+                Event::Error { ref run, .. } if once || run.is_some() => {
+                    exit = Exit::Failed;
+                    if once {
+                        if matches!(mode, Mode::Run { jsonl: true, .. }) {
+                            lines::display(&event, err)?;
+                        }
+                        return Ok(exit);
+                    }
+                }
+                Event::Done { .. } => {
+                    exit = Exit::Success;
+                    if once {
+                        return Ok(completed);
+                    }
+                }
+                Event::Stopped { .. } => {
+                    exit = Exit::Stopped;
+                    if once {
+                        return Ok(exit);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if eof && !once && state.waiting() {
+            return Ok(Exit::NeedsAnswer);
+        }
+        if eof && state.active().is_none() {
+            return Ok(exit);
+        }
+    }
+    Err(io::ErrorKind::UnexpectedEof.into())
+}

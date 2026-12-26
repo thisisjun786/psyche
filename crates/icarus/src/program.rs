@@ -1,0 +1,206 @@
+//! Dispatch CLI operations without giving read-only commands a live runtime.
+use crate::cli::{self, Command, Exit, Options};
+use crate::guides::{self, Snapshot};
+use crate::listing::{self, Row};
+use crate::protocol::{Event, Request};
+use crate::session::{self, Input, Mode};
+use crate::{config, input};
+use std::io::{self, BufRead, Write};
+use std::path::Path;
+use std::sync::mpsc::{self, SyncSender};
+
+/// The program adapter projects only public messages from the live handle.
+pub trait Connection {
+    /// Last journal sequence before the opening recorded any incoming words.
+    fn opened_at(&self) -> u64;
+    fn send(&mut self, request: Request) -> io::Result<Vec<Event>>;
+    /// Record the suffix and its source snapshot before the next user message.
+    fn add_note(&mut self, note: String, guides: &Snapshot) -> io::Result<()>;
+    fn close(self) -> io::Result<()>;
+}
+
+#[derive(Debug)]
+pub struct Failure(pub Exit, pub &'static str);
+
+impl From<io::Error> for Failure {
+    fn from(_: io::Error) -> Self {
+        Self(Exit::Failed, "I/O failed")
+    }
+}
+
+pub enum Start {
+    Either,
+    Resume,
+    /// Under the session lock, validate settings and record this text before
+    /// revival. An unfinished run consumes it at the next safe boundary.
+    Run(String),
+}
+
+/// The adapter owns all record access, including opening and resuming atomically.
+pub trait Backend {
+    type Live: Connection;
+    fn list(&self, dir: &Path) -> Result<Vec<Row>, Failure>;
+    fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<psyche_types::Item>, Failure>;
+    fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure>;
+    /// Queue Ready, then Accepted (ID 1) for Run after settling survivors.
+    fn open(
+        &self,
+        dir: &Path,
+        options: Options,
+        start: Start,
+        guides: Snapshot,
+        events: SyncSender<Input>,
+    ) -> Result<Self::Live, Failure>;
+}
+
+fn scan_guides(cwd: &Path, err: &mut impl Write) -> io::Result<Snapshot> {
+    let mut warnings = Vec::new();
+    let result = guides::snapshot_with_warnings(cwd, |warning| warnings.push(warning));
+    for warning in warnings {
+        writeln!(err, "icarus: {}", warning.escape_debug())?;
+    }
+    result
+}
+
+pub fn execute(
+    backend: &impl Backend,
+    command: Command,
+    cwd: &Path,
+    mut stdin: impl BufRead + Send + 'static,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<Exit, Failure> {
+    let folder = |value: Option<std::path::PathBuf>| match value {
+        Some(dir) => Ok(dir),
+        None => config::home()
+            .map(|dir| dir.join("sessions"))
+            .map_err(|e| Failure(Exit::Config, e)),
+    };
+    let (mode, mut options, parts, resume_only) = match command {
+        Command::Help => {
+            write!(out, "{}", cli::HELP)?;
+            return Ok(Exit::Success);
+        }
+        Command::Version => {
+            write!(out, "{}", cli::VERSION)?;
+            return Ok(Exit::Success);
+        }
+        Command::Sessions { sessions } => {
+            listing::sessions(out, &backend.list(&folder(sessions)?)?)?;
+            return Ok(Exit::Success);
+        }
+        Command::Cache {
+            sessions,
+            session,
+            jsonl,
+        } => {
+            let items = backend.receipts(&folder(sessions)?, &session)?;
+            let events = items.iter().filter_map(crate::protocol::usage);
+            if jsonl {
+                listing::cache(out, events)?;
+            } else {
+                listing::table(out, events)?;
+            }
+            return Ok(Exit::Success);
+        }
+        Command::Fork {
+            sessions,
+            session,
+            new_id,
+        } => {
+            let dir = folder(sessions)?;
+            let rows = backend.list(&dir)?;
+            let from =
+                listing::resolve(&rows, Some(&session)).map_err(|e| Failure(Exit::Session, e))?;
+            backend.fork(&dir, from, &new_id)?;
+            writeln!(out, "{new_id}")?;
+            return Ok(Exit::Success);
+        }
+        Command::Resume { sessions, selector } => {
+            let dir = folder(sessions)?;
+            let rows = backend.list(&dir)?;
+            let id = listing::resolve(&rows, selector.as_deref())
+                .map_err(|e| Failure(Exit::Session, e))?;
+            let options = Options {
+                session: Some(id.into()),
+                sessions: Some(dir),
+                ..Options::default()
+            };
+            (Mode::Chat, options, vec![], true)
+        }
+        Command::Chat { options, input } => (Mode::Chat, options, input, false),
+        Command::Rpc { options } => (Mode::Rpc, options, vec![], false),
+        Command::Run {
+            options,
+            input,
+            jsonl,
+            allow,
+        } => (Mode::Run { jsonl, allow }, options, input, false),
+    };
+    let dir = folder(options.sessions.take())?;
+    let mut first = match input::first_message(&parts, cwd, &mut stdin) {
+        Ok(first) => first,
+        Err(error) => {
+            writeln!(err, "icarus: {error}")?;
+            return Err(Failure(Exit::Usage, "cannot read first message"));
+        }
+    };
+    let mut guides = match scan_guides(cwd, err) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            writeln!(err, "icarus: {error}")?;
+            return Err(Failure(Exit::Config, "cannot read folder instructions"));
+        }
+    };
+    let (tx, rx) = mpsc::sync_channel(64);
+    let start = if matches!(mode, Mode::Run { .. }) {
+        Start::Run(
+            first
+                .take()
+                .ok_or(Failure(Exit::Usage, "missing instruction"))?,
+        )
+    } else if resume_only {
+        Start::Resume
+    } else {
+        Start::Either
+    };
+    let mut live = backend.open(&dir, options, start, guides.clone(), tx.clone())?;
+    let drive = || -> Result<Exit, Failure> {
+        if let Some(text) = first {
+            tx.send(Input::Command(Request::Prompt { id: 1, text }))
+                .map_err(|_| Failure(Exit::Session, "session disconnected"))?;
+        }
+        if !matches!(mode, Mode::Run { .. }) {
+            let rpc = mode == Mode::Rpc;
+            std::thread::Builder::new()
+                .name("input".into())
+                .spawn(move || session::read_commands(stdin, rpc, tx))?;
+        }
+        Ok(session::drive_with_diagnostics(
+            mode,
+            live.opened_at(),
+            rx,
+            |request, err| {
+                if matches!(request, Request::Prompt { .. } | Request::Words { .. }) {
+                    match scan_guides(cwd, err) {
+                        Ok(current) => {
+                            if let Some(note) = guides::change_note(&guides, &current) {
+                                live.add_note(note, &current)?;
+                                guides = current;
+                            }
+                        }
+                        Err(error) => {
+                            writeln!(err, "icarus: keeping previous folder instructions: {error}")?
+                        }
+                    }
+                }
+                live.send(request)
+            },
+            out,
+            err,
+        )?)
+    };
+    let result = drive();
+    live.close()?;
+    result
+}

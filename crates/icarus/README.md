@@ -1,0 +1,137 @@
+# Icarus
+
+This crate provides command dispatch, plug assembly and the [JSONL protocol](PROTOCOL.md).
+From the repository root, use the pinned Rust toolchain to install and
+start the command interface. Put Cargo's install directory on your `PATH`.
+
+```sh
+cargo install --locked --path crates/icarus && icarus --help
+```
+
+`icarus --version` works without settings. In this build, live commands
+check `ICARUS_BASE_URL` and `ICARUS_API_KEY` and exit 3 if either is
+missing. With both set they exit 1 and report that the live runtime is
+missing. `sessions`, `cache` and `fork` report the missing session index
+without requiring credentials. No command sends a request or creates a
+session yet.
+
+Run the library and integration tests from the repository root.
+
+```sh
+cargo test --locked -p psyche-icarus
+```
+
+The integration tests use the file journal and both request encoders.
+The runtime handle is scripted in tests while the shared runtime is being
+built. The commands below describe the planned live interface.
+
+## First conversation with the live runtime
+
+Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`
+and `ICARUS_API_KEY` through the environment of the process. Keep both
+out of arguments, project files and session logs. Set `ICARUS_MODEL` to
+the model name supplied by your gateway. `ICARUS_FORMAT` selects
+`anthropic-messages` for Opus or `openai-responses` for Astra.
+
+Start a named session.
+
+```sh
+icarus chat --session first
+```
+
+Type a question. While the agent works, use `/interrupt TEXT` to steer at
+the next safe boundary or `/follow TEXT` to queue a follow-up. Inspect the
+exact arguments before entering the displayed `/yes` or `/no` command.
+With one open question, `/yes` or `/no` alone answers it. With several,
+include the displayed run, act, revision and permission ID.
+An approval belongs to one run, act and revision. `/stop` requests a stop.
+Wait for confirmation. Use `/close` when idle.
+
+```sh
+icarus sessions
+icarus resume first
+icarus run --session first "Summarize the last answer."
+icarus cache --session first --jsonl
+```
+
+`resume` alone chooses the most recent session. An ID, title or list number
+must resolve unambiguously. `--session` opens or creates an ID. `--name`
+sets a title. `--sessions DIR` selects the record directory. Use a fresh
+directory for experiments. `fork first second` copies recorded context to
+a new session with the same account affinity.
+
+`run` prints the final answer once. `--file`, `--stdin` and text contribute
+in argument order, separated by newlines. Use `--jsonl` for streamed events.
+`--file` accepts absolute paths and paths relative to the working directory.
+
+Reads need no approval. `--allow write,shell` permits those tools to pass
+the caller's permission check. `--allow all` covers every tool. Both grants
+apply only to new acts in this invocation and expire when it ends. Policy
+and plug refusals still hold. `run` immediately denies other permission
+requests and tells the model so it can finish its answer.
+
+## Continuing after a forced end
+
+Use `icarus run --session first "Report what finished."` with the same
+session ID and record directory. If another live process has the session
+open, `run` exits with code 4 and records nothing. An unfinished run keeps
+its recorded tools, instructions, model and effort. Until it finishes,
+specifying a different `--model` or `--effort` gives code 2.
+
+`run` records the new text first, then resumes the unfinished run. It uses
+the launch receipt to find and stop any surviving shell and its descendants
+before starting new work. The model reads the new text at the next safe
+boundary, after pending work settles and before the next model request.
+One invocation waits for the run to finish and all input to be read.
+
+If an act's outcome is unknown, a person must decide whether to repeat it.
+`run` never retries it, even with `--allow all`. It tells the model that
+the outcome is unknown so the model can continue.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Execution or I/O failure |
+| 2 | Bad input |
+| 3 | Configuration error |
+| 4 | Session error |
+| 5 | Chat input ended with an unanswered question |
+| 6 | A tool act was refused |
+| 7 | A tool act has an unknown outcome |
+| 130 | Confirmed stop |
+
+If several apply, the first of 1, 7, 6 wins. `run` reports all problems on
+stderr, naming refused tools and tools with unknown outcomes. A complete
+answer still goes to stdout with exit code 6 or 7.
+
+## Context and privacy
+
+Only the caller supplies permission policy. Folder guides cannot grant
+permissions. At opening, applicable AGENTS.md files become notes in order
+from the repository root to the current directory. Links within the checkout
+work. Links outside it are skipped with a warning. If a guide becomes
+unreadable during chat, the previous snapshot stays in effect and the
+message still goes through. Later changes append
+new notes. Changing a file never edits earlier instructions. Use
+`--instructions` and repeated `--append-instructions` at creation.
+
+History excludes model-only notes and withdrawn notes. Withdrawal cannot
+erase a detail already quoted in a reply or tool result. Start a fresh
+session to leave those messages behind.
+
+## Library example
+
+Read one command without invoking a model.
+
+```rust
+use psyche_icarus::protocol::{Request, receive};
+
+let mut line = &b"{\"type\":\"status\",\"id\":7}\n"[..];
+assert_eq!(receive(&mut line).unwrap(), Some(Ok(Request::Status { id: 7 })));
+```
+
+To register engine plugs before the caller and folder contributions, pass
+the ordered collection to [`assemble`](src/assembly.rs). See the
+[plug examples](tests/assembly.rs) for both opening outlets.

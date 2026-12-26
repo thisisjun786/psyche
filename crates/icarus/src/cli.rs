@@ -1,0 +1,764 @@
+use std::{path::PathBuf, process::ExitCode};
+
+pub const VERSION: &str = concat!("icarus ", env!("CARGO_PKG_VERSION"), "\n");
+
+pub const HELP: &str = "\
+Usage:
+  icarus [chat] [OPTIONS] [INPUT]       Chat, optionally with an initial message
+  icarus run [OPTIONS] [--jsonl] [--allow NAME[,NAME]] INPUT
+                                       Run one instruction and exit
+  icarus rpc [OPTIONS]                  Exchange JSON lines over stdin and stdout
+  icarus sessions [--sessions DIR]      List sessions with numbers, IDs and names
+  icarus resume [--sessions DIR] [SESSION]
+                                       Continue a session (default: latest)
+  icarus fork [--sessions DIR] SESSION NEW_ID
+                                       Copy a session to a fresh ID
+  icarus cache [--sessions DIR] [--session] ID [--jsonl]
+                                       Show cache use and misses by request
+  icarus -h, --help                     Show this help
+  icarus -V, --version                  Show the version
+
+This build includes the command interface. The live runtime and session
+index are not linked yet. Live commands check ICARUS_BASE_URL and
+ICARUS_API_KEY before reporting the missing runtime.
+
+Run and inspect a session:
+  icarus run --model M --effort E --sessions DIR [--session NAME] TEXT
+  icarus cache --sessions DIR --session NAME --jsonl
+  NAME here is the same session ID in both commands.
+
+Use --sessions DIR to select the session directory for all session operations.
+
+OPTIONS for chat, run and rpc:
+  --model M                    Select the model
+  --effort E                   Select reasoning effort
+  --session ID                 Open or create this ID (default: new session)
+  --name NAME                  Set the session name
+  --instructions TEXT          Replace the default instructions
+  --append-instructions TEXT   Append instructions in order (repeatable)
+
+INPUT for chat and run combines these parts in command-line order:
+  --file PATH                  Include file contents (repeatable)
+  --stdin                      Include standard input once
+  [--] TEXT                    Include one quoted argument. Use -- before a
+                               leading dash and put that argument last.
+
+Run only:
+  --jsonl                      Stream events instead of printing the answer text
+  --allow NAME[,NAME]          Allow listed tools for new acts this invocation
+  --allow all                  Allow all tools for new acts this invocation
+Reading tools need no permission. Policy and plug restrictions still apply.
+Run never prompts. It refuses acts that lack permission.
+
+After a forced end, use icarus run --session ID TEXT with the same ID.
+If another live process has the session open, run records nothing and exits 4.
+An unfinished run keeps its recorded tools, instructions, model and effort.
+A different --model or --effort exits 2 while that run is unfinished.
+Run records TEXT first, then resumes. It uses the launch receipt to stop any
+surviving shell and descendants before starting new work. It reads TEXT after
+pending work settles, before the next model request. The same invocation waits
+until the run ends and all input has been read.
+Only a person can authorize repeating an act with an unknown outcome. Run
+never retries it, even with --allow all. It tells the model, which continues.
+
+Exit codes:
+  0 success     1 failure         2 bad input     3 configuration error
+  4 session error                 5 chat input ended with an open question
+  6 refused act                   7 unknown act outcome     130 stopped
+If several apply, the first of 1, 7, 6 wins. Run reports all problems on
+stderr, naming refused tools and tools with unknown outcomes. A complete
+answer still goes to stdout with exit code 6 or 7.
+
+Use --jsonl with cache for one JSON object per request.
+RPC reserves stdin for protocol requests.
+SESSION is an existing ID, name or list number.
+IDs use 1 to 128 ASCII letters, digits, hyphens or underscores.
+Names may contain spaces but no controls or path separators.
+";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Command {
+    Chat {
+        options: Options,
+        input: Vec<Input>,
+    },
+    Run {
+        options: Options,
+        input: Vec<Input>,
+        jsonl: bool,
+        /// No grants by default. "all" grants every tool for new acts only.
+        allow: Vec<String>,
+    },
+    Rpc {
+        options: Options,
+    },
+    Sessions {
+        sessions: Option<PathBuf>,
+    },
+    Resume {
+        sessions: Option<PathBuf>,
+        /// None selects the latest session. Resolve IDs, names and list numbers
+        /// against the session index before using a result as a file name.
+        selector: Option<String>,
+    },
+    Fork {
+        sessions: Option<PathBuf>,
+        session: String,
+        new_id: String,
+    },
+    Cache {
+        sessions: Option<PathBuf>,
+        session: String,
+        jsonl: bool,
+    },
+    Help,
+    Version,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub sessions: Option<PathBuf>,
+    /// Open or create this ID, or generate a new ID if absent.
+    pub session: Option<String>,
+    pub name: Option<String>,
+    pub instructions: Option<String>,
+    pub append_instructions: Vec<String>,
+}
+
+/// Parts of the first user message, in command-line order.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Input {
+    Text(String),
+    File(PathBuf),
+    Stdin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Exit {
+    Success = 0,
+    Failed = 1,
+    Usage = 2,
+    Config = 3,
+    Session = 4,
+    /// Interactive input ended with an unanswered question.
+    NeedsAnswer = 5,
+    /// At least one tool action was refused during a run.
+    Refused = 6,
+    /// At least one tool action had an unknown outcome.
+    Unknown = 7,
+    Stopped = 130,
+}
+
+impl From<Exit> for ExitCode {
+    fn from(exit: Exit) -> Self {
+        Self::from(exit as u8)
+    }
+}
+
+pub fn valid_session(s: &str) -> bool {
+    (1..=128).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn session_id(value: String) -> Result<String, &'static str> {
+    valid_session(&value)
+        .then_some(value)
+        .ok_or("expected a valid session ID")
+}
+
+fn session_name(s: String) -> Result<String, &'static str> {
+    if s.trim().is_empty() || s.contains(char::is_control) || s.contains(['/', '\\']) {
+        return Err("expected a nonblank session name without controls or path separators");
+    }
+    Ok(s)
+}
+
+/// Parse arguments after the executable name. Diagnostics never include input.
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, &'static str> {
+    let mut args = args.into_iter();
+    let first = args.next();
+    let command = match first.as_deref() {
+        None | Some("chat") => return conversation(Mode::Chat, args),
+        Some("run") => return conversation(Mode::Run, args),
+        Some("rpc") => return conversation(Mode::Rpc, args),
+        Some(action @ ("sessions" | "resume" | "fork" | "cache")) => {
+            return session_command(action, args);
+        }
+        Some("-h" | "--help") => Command::Help,
+        Some("-V" | "--version") => Command::Version,
+        Some(flag) if flag.starts_with('-') => {
+            return conversation(Mode::Chat, first.into_iter().chain(args));
+        }
+        _ => return Err("unknown command or option"),
+    };
+    if args.next().is_some() {
+        return Err("unexpected extra argument");
+    }
+    Ok(command)
+}
+
+fn session_command(
+    action: &str,
+    mut args: impl Iterator<Item = String>,
+) -> Result<Command, &'static str> {
+    let mut sessions = None;
+    let mut session = None;
+    let mut new_id = None;
+    let mut jsonl = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--sessions" if sessions.is_none() => {
+                sessions = Some(option_value(args.next())?.into());
+            }
+            "--session" if action == "cache" && session.is_none() => {
+                session = Some(option_value(args.next())?);
+            }
+            "--jsonl" if action == "cache" && !jsonl => jsonl = true,
+            flag if flag.starts_with("--") => return Err("unexpected or repeated option"),
+            _ if action != "sessions" && session.is_none() => session = Some(arg),
+            _ if action == "fork" && new_id.is_none() => new_id = Some(arg),
+            _ => return Err("unexpected extra argument"),
+        }
+    }
+    match action {
+        "sessions" => Ok(Command::Sessions { sessions }),
+        "resume" => Ok(Command::Resume {
+            sessions,
+            selector: session.map(session_name).transpose()?,
+        }),
+        "fork" => Ok(Command::Fork {
+            sessions,
+            session: session_name(session.ok_or("fork requires a source session")?)?,
+            new_id: session_id(new_id.ok_or("fork requires a new ID")?)?,
+        }),
+        "cache" => Ok(Command::Cache {
+            sessions,
+            session: session_id(session.ok_or("cache requires a session ID")?)?,
+            jsonl,
+        }),
+        _ => Err("unknown session command"),
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum Mode {
+    Chat,
+    Run,
+    Rpc,
+}
+
+fn nonblank(value: Option<String>) -> Result<String, &'static str> {
+    value
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("expected a nonblank argument")
+}
+
+fn option_value(value: Option<String>) -> Result<String, &'static str> {
+    nonblank(value.filter(|s| !s.starts_with("--") && !s.contains(char::is_control)))
+}
+
+fn allowed_tools(value: &str) -> Result<Vec<String>, &'static str> {
+    let mut seen = std::collections::HashSet::new();
+    value
+        .split(',')
+        .map(|name| {
+            if name.is_empty() || name.starts_with('-') || name.contains(char::is_whitespace) {
+                return Err("expected a tool name in --allow");
+            }
+            if name == "all" && value != "all" {
+                return Err("use --allow all without other names");
+            }
+            if !seen.insert(name) {
+                return Err("duplicate tool in --allow");
+            }
+            Ok(name.to_owned())
+        })
+        .collect()
+}
+
+fn conversation(
+    mode: Mode,
+    mut args: impl Iterator<Item = String>,
+) -> Result<Command, &'static str> {
+    let mut options = Options::default();
+    let mut input = Vec::new();
+    let mut allow = Vec::new();
+    let mut jsonl = false;
+    let mut has_text = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--model" if options.model.is_none() => {
+                options.model = Some(option_value(args.next())?);
+            }
+            "--effort" if options.effort.is_none() => {
+                options.effort = Some(option_value(args.next())?);
+            }
+            "--sessions" if options.sessions.is_none() => {
+                options.sessions = Some(option_value(args.next())?.into());
+            }
+            "--session" if options.session.is_none() => {
+                options.session = Some(session_id(option_value(args.next())?)?);
+            }
+            "--name" if options.name.is_none() => {
+                options.name = Some(session_name(nonblank(args.next())?)?);
+            }
+            "--instructions" if options.instructions.is_none() => {
+                options.instructions = Some(nonblank(args.next())?);
+            }
+            "--append-instructions" => options.append_instructions.push(nonblank(args.next())?),
+            "--file" if mode != Mode::Rpc => {
+                input.push(Input::File(nonblank(args.next())?.into()));
+            }
+            "--stdin" if mode != Mode::Rpc && !input.contains(&Input::Stdin) => {
+                input.push(Input::Stdin);
+            }
+            "--jsonl" if mode == Mode::Run && !jsonl => jsonl = true,
+            "--allow" if mode == Mode::Run && allow.is_empty() => {
+                allow = allowed_tools(&option_value(args.next())?)?;
+            }
+            "--" if mode != Mode::Rpc && !has_text => {
+                input.push(Input::Text(nonblank(args.next())?));
+                if args.next().is_some() {
+                    return Err("expected one argument after --");
+                }
+                break;
+            }
+            text if mode != Mode::Rpc && !has_text && !text.starts_with('-') => {
+                input.push(Input::Text(nonblank(Some(arg))?));
+                has_text = true;
+            }
+            _ => return Err("unexpected or repeated argument"),
+        }
+    }
+    match mode {
+        Mode::Chat => Ok(Command::Chat { options, input }),
+        Mode::Run if input.is_empty() => Err("run requires TEXT, --file or --stdin"),
+        Mode::Run => Ok(Command::Run {
+            options,
+            input,
+            jsonl,
+            allow,
+        }),
+        Mode::Rpc => Ok(Command::Rpc { options }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_words(words: &[&str]) -> Result<Command, &'static str> {
+        parse(words.iter().copied().map(String::from))
+    }
+
+    #[test]
+    fn chat_sessions_resume_and_cache() {
+        assert_eq!(
+            parse_words(&[]),
+            Ok(Command::Chat {
+                options: Options::default(),
+                input: vec![],
+            })
+        );
+        assert_eq!(parse_words(&["chat"]), parse_words(&[]));
+        assert_eq!(
+            parse_words(&["sessions"]),
+            Ok(Command::Sessions { sessions: None })
+        );
+        assert_eq!(
+            parse_words(&["resume"]),
+            Ok(Command::Resume {
+                sessions: None,
+                selector: None,
+            })
+        );
+        for selector in ["A-2_b", "Project notes", "1", "035"] {
+            assert_eq!(
+                parse_words(&["resume", selector]),
+                Ok(Command::Resume {
+                    sessions: None,
+                    selector: Some(selector.into()),
+                })
+            );
+        }
+        assert_eq!(
+            parse_words(&["fork", "Project notes", "next-1"]),
+            Ok(Command::Fork {
+                sessions: None,
+                session: "Project notes".into(),
+                new_id: "next-1".into(),
+            })
+        );
+        assert_eq!(
+            parse_words(&["cache", "A-2_b"]),
+            Ok(Command::Cache {
+                sessions: None,
+                session: "A-2_b".into(),
+                jsonl: false,
+            })
+        );
+    }
+
+    #[test]
+    fn run_and_cache_share_an_explicit_directory_and_id() {
+        for session in [None, Some("job-1")] {
+            let mut words = vec!["run", "--model", "M", "--effort", "E", "--sessions", "DIR"];
+            if let Some(id) = session {
+                words.extend(["--session", id]);
+            }
+            words.push("TEXT");
+            assert_eq!(
+                parse_words(&words),
+                Ok(Command::Run {
+                    options: Options {
+                        model: Some("M".into()),
+                        effort: Some("E".into()),
+                        sessions: Some("DIR".into()),
+                        session: session.map(String::from),
+                        ..Options::default()
+                    },
+                    input: vec![Input::Text("TEXT".into())],
+                    jsonl: false,
+                    allow: vec![],
+                })
+            );
+        }
+        assert_eq!(
+            parse_words(&[
+                "cache",
+                "--sessions",
+                "DIR",
+                "--session",
+                "job-1",
+                "--jsonl"
+            ]),
+            Ok(Command::Cache {
+                sessions: Some("DIR".into()),
+                session: "job-1".into(),
+                jsonl: true,
+            })
+        );
+    }
+
+    #[test]
+    fn chat_and_rpc_accept_conversation_overrides() {
+        let options = || Options {
+            model: Some("M".into()),
+            effort: Some("high".into()),
+            sessions: Some("my sessions".into()),
+            ..Options::default()
+        };
+        let mut words = [
+            "chat",
+            "--model",
+            "M",
+            "--sessions",
+            "my sessions",
+            "--effort",
+            "high",
+        ];
+        assert_eq!(
+            parse_words(&words),
+            Ok(Command::Chat {
+                options: options(),
+                input: vec![],
+            })
+        );
+        words[0] = "rpc";
+        assert_eq!(parse_words(&words), Ok(Command::Rpc { options: options() }));
+    }
+
+    #[test]
+    fn session_commands_accept_a_directory_before_or_after_operands() {
+        let sessions = Some(PathBuf::from("DIR"));
+        assert_eq!(
+            parse_words(&["sessions", "--sessions", "DIR"]),
+            Ok(Command::Sessions {
+                sessions: sessions.clone(),
+            })
+        );
+        assert_eq!(
+            parse_words(&["resume", "--sessions", "DIR"]),
+            Ok(Command::Resume {
+                sessions: sessions.clone(),
+                selector: None,
+            })
+        );
+        assert_eq!(
+            parse_words(&["resume", "2", "--sessions", "DIR"]),
+            Ok(Command::Resume {
+                sessions: sessions.clone(),
+                selector: Some("2".into()),
+            })
+        );
+        assert_eq!(
+            parse_words(&["fork", "--sessions", "DIR", "old", "new"]),
+            Ok(Command::Fork {
+                sessions: sessions.clone(),
+                session: "old".into(),
+                new_id: "new".into(),
+            })
+        );
+        assert_eq!(
+            parse_words(&["cache", "old", "--jsonl", "--sessions", "DIR"]),
+            Ok(Command::Cache {
+                sessions,
+                session: "old".into(),
+                jsonl: true,
+            })
+        );
+    }
+
+    #[test]
+    fn run_preserves_text_and_obeys_option_boundary() {
+        let text = "  two words\n☃  ";
+        assert_eq!(
+            parse_words(&["run", text]),
+            Ok(Command::Run {
+                options: Options::default(),
+                input: vec![Input::Text(text.into())],
+                jsonl: false,
+                allow: vec![],
+            })
+        );
+        assert_eq!(
+            parse_words(&["run", "--session", "s", "--", "--session"]),
+            Ok(Command::Run {
+                options: Options {
+                    session: Some("s".into()),
+                    ..Options::default()
+                },
+                input: vec![Input::Text("--session".into())],
+                jsonl: false,
+                allow: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn run_accepts_one_explicit_tool_list_or_all() {
+        for (value, names) in [
+            ("write", vec!["write"]),
+            ("write,edit", vec!["write", "edit"]),
+            ("all", vec!["all"]),
+        ] {
+            assert_eq!(
+                parse_words(&["run", "--allow", value, "--jsonl", "--stdin"]),
+                Ok(Command::Run {
+                    options: Options::default(),
+                    input: vec![Input::Stdin],
+                    jsonl: true,
+                    allow: names.into_iter().map(String::from).collect(),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_tool_lists_are_rejected() {
+        for value in [
+            "",
+            ",write",
+            "write,",
+            "write,,edit",
+            "write, edit",
+            "write, ",
+            "write\n",
+            "write,--jsonl",
+            "write,edit,write",
+            "all,edit",
+            "write,all",
+            "all,all",
+        ] {
+            assert!(parse_words(&["run", "--allow", value, "go"]).is_err());
+        }
+    }
+
+    #[test]
+    fn session_options_are_independent_of_prompt_input() {
+        assert_eq!(
+            parse_words(&["rpc"]),
+            Ok(Command::Rpc {
+                options: Options::default(),
+            })
+        );
+        assert_eq!(
+            parse_words(&[
+                "rpc",
+                "--session",
+                "s",
+                "--name",
+                "Project notes",
+                "--append-instructions",
+                "first",
+                "--instructions",
+                "base",
+                "--append-instructions",
+                " second\n",
+            ]),
+            Ok(Command::Rpc {
+                options: Options {
+                    session: Some("s".into()),
+                    name: Some("Project notes".into()),
+                    instructions: Some("base".into()),
+                    append_instructions: vec!["first".into(), " second\n".into()],
+                    ..Options::default()
+                },
+            })
+        );
+        assert_eq!(
+            parse_words(&["--session", "s"]),
+            parse_words(&["chat", "--session", "s"])
+        );
+    }
+
+    #[test]
+    fn prompt_sources_keep_argument_order() {
+        assert_eq!(
+            parse_words(&[
+                "run", "--jsonl", "--file", "a", "compare", "--stdin", "--file", "b",
+            ]),
+            Ok(Command::Run {
+                options: Options::default(),
+                input: vec![
+                    Input::File("a".into()),
+                    Input::Text("compare".into()),
+                    Input::Stdin,
+                    Input::File("b".into()),
+                ],
+                jsonl: true,
+                allow: vec![],
+            })
+        );
+        assert_eq!(
+            parse_words(&["chat", "--stdin", "--file", "notes"]),
+            Ok(Command::Chat {
+                options: Options::default(),
+                input: vec![Input::Stdin, Input::File("notes".into())],
+            })
+        );
+        assert!(parse_words(&["run", "--stdin"]).is_ok());
+        assert!(parse_words(&["run", "--file", "notes"]).is_ok());
+    }
+
+    #[test]
+    fn global_flags() {
+        for flag in ["-h", "--help"] {
+            assert_eq!(parse_words(&[flag]), Ok(Command::Help));
+        }
+        for flag in ["-V", "--version"] {
+            assert_eq!(parse_words(&[flag]), Ok(Command::Version));
+        }
+    }
+
+    #[test]
+    fn session_ids_are_bounded_ascii() {
+        assert!(valid_session("-"));
+        assert!(valid_session(&"_".repeat(128)));
+        assert!(!valid_session(&"a".repeat(129)));
+        for id in ["", ".", "../s", "a\\b", "s s", "s\n", "é", "s\0"] {
+            assert!(!valid_session(id));
+            assert!(parse_words(&["fork", "source", id]).is_err());
+            assert!(parse_words(&["cache", id]).is_err());
+            assert!(parse_words(&["run", "--session", id, "go"]).is_err());
+            assert!(parse_words(&["rpc", "--session", id]).is_err());
+        }
+    }
+
+    #[test]
+    fn malformed_commands_return_static_diagnostics() {
+        let cases: &[&[&str]] = &[
+            &["private-input"],
+            &["run", "--api-key", "private-input"],
+            &["run", "go", "--allow"],
+            &["run", "--allow", "--jsonl", "go"],
+            &["run", "--allow", "write", "--allow", "edit", "go"],
+            &["run", "--allow", "private-input,private-input", "go"],
+            &["--allow", "all"],
+            &["chat", "--allow", "all"],
+            &["rpc", "--allow", "all"],
+            &["sessions", "--allow", "all"],
+            &["resume", "--allow", "all"],
+            &["fork", "s", "t", "--allow", "all"],
+            &["cache", "s", "--allow", "all"],
+            &["rpc", "--model"],
+            &["rpc", "--model", "M", "--model", "N"],
+            &["chat", "--effort", " "],
+            &["chat", "--effort", "E", "--effort", "F"],
+            &["run", "--sessions", "--session", "s", "go"],
+            &["run", "--sessions", "a", "--sessions", "b", "go"],
+            &["sessions", "--sessions"],
+            &["resume", "--sessions", "a", "--sessions", "b"],
+            &["fork", "--sessions", "", "s", "t"],
+            &["cache", "--session", "--jsonl"],
+            &["cache", "--session", "s", "--session", "t"],
+            &["cache", "s", "--session", "t"],
+            &["cache", "--session", "s", "t"],
+            &["cache", "--jsonl", "s", "--jsonl"],
+            &["cache", "--model", "M"],
+            &["chat", "private-input", "extra"],
+            &["chat", "--jsonl"],
+            &["chat", "--name", " "],
+            &["chat", "--name", "private-input\n"],
+            &["chat", "--name", "a", "--name", "b"],
+            &["chat", "--instructions", "a", "--instructions", "b"],
+            &["chat", "--append-instructions"],
+            &["sessions", "extra"],
+            &["resume", " "],
+            &["resume", "a", "b"],
+            &["fork"],
+            &["fork", "s"],
+            &["fork", "s", "new", "extra"],
+            &["cache"],
+            &["cache", "s", "private-input"],
+            &["resume", "private-input/"],
+            &["rpc", "--session"],
+            &["rpc", "--session", "s", "--session", "t"],
+            &["rpc", "--"],
+            &["rpc", "private-input"],
+            &["rpc", "--stdin"],
+            &["rpc", "--file", "private-input"],
+            &["rpc", "--jsonl"],
+            &["run"],
+            &["run", "--jsonl"],
+            &["run", "--jsonl", "--jsonl", "go"],
+            &["run", "--file"],
+            &["run", "--stdin", "--stdin"],
+            &["run", "--"],
+            &["run", "--", "a", "b"],
+            &["run", "--session"],
+            &["run", "--session", "s"],
+            &["run", "--session", "s", "--session", "t", "go"],
+            &["run", "--private-input"],
+            &["run", " \t\n"],
+            &["run", "go", "private-input"],
+            &["--help", "private-input"],
+            &["--version", "private-input"],
+        ];
+        for words in cases {
+            let error = parse_words(words).unwrap_err();
+            assert!(!error.contains("private-input"));
+        }
+    }
+
+    #[test]
+    fn exit_codes_are_stable() {
+        for (exit, code) in [
+            (Exit::Success, 0u8),
+            (Exit::Failed, 1),
+            (Exit::Usage, 2),
+            (Exit::Config, 3),
+            (Exit::Session, 4),
+            (Exit::NeedsAnswer, 5),
+            (Exit::Refused, 6),
+            (Exit::Unknown, 7),
+            (Exit::Stopped, 130),
+        ] {
+            assert_eq!(ExitCode::from(exit), ExitCode::from(code));
+        }
+    }
+}

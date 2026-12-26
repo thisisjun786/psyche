@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+use super::{State, Unsure};
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+pub(super) struct Snapshot(PathBuf);
+
+fn unsure(error: impl std::fmt::Display) -> Unsure {
+    Unsure(error.to_string())
+}
+
+impl Snapshot {
+    pub(super) fn open(path: &Path) -> Result<Self, Unsure> {
+        let file = Self(std::path::absolute(path).map_err(unsure)?);
+        let _lock = file.lock()?;
+        match fs::read(&file.0) {
+            Ok(bytes) => {
+                serde_json::from_slice::<State>(&bytes).map_err(unsure)?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => file.publish(&State::default())?,
+            Err(e) => return Err(unsure(e)),
+        }
+        Ok(file)
+    }
+
+    // Keep the lock inode stable across replacement of the data inode.
+    fn lock(&self) -> Result<File, Unsure> {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.0.with_added_extension("lock"))
+            .map_err(unsure)?;
+        file.lock().map_err(unsure)?;
+        Ok(file)
+    }
+
+    fn load(&self) -> Result<State, Unsure> {
+        serde_json::from_slice(&fs::read(&self.0).map_err(unsure)?).map_err(unsure)
+    }
+
+    pub(super) fn read(&self) -> Result<State, Unsure> {
+        let _lock = self.lock()?;
+        self.load()
+    }
+
+    pub(super) fn update<T>(
+        &self,
+        change: impl FnOnce(&mut State) -> Result<T, Unsure>,
+    ) -> Result<T, Unsure> {
+        let _lock = self.lock()?;
+        let mut state = self.load()?;
+        let result = change(&mut state)?;
+        self.publish(&state)?;
+        Ok(result)
+    }
+
+    fn publish(&self, state: &State) -> Result<(), Unsure> {
+        let stage = self.0.with_added_extension("pending");
+        let bytes = serde_json::to_vec(state).map_err(unsure)?;
+        // A crash may leave a partial stage. Never read or promote it on open.
+        let mut file = File::create(&stage).map_err(unsure)?;
+        file.write_all(&bytes).map_err(unsure)?;
+        file.sync_all().map_err(unsure)?;
+        fs::rename(stage, &self.0).map_err(unsure)?;
+        #[cfg(unix)]
+        File::open(self.0.parent().ok_or_else(|| unsure("missing parent"))?)
+            .and_then(|dir| dir.sync_all())
+            .map_err(unsure)?;
+        Ok(())
+    }
+}

@@ -54,7 +54,7 @@ fn says(body: &str, from: &[SourceRef]) -> Proposal {
     }
 }
 
-/// Run 22 rules, each on a fresh bench. One fault can break several rules.
+/// Run 26 rules, each on a fresh bench. One fault can break several rules.
 pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
     const HOLD: u64 = 100;
     let claim = |b: &B, s: Step, now: u64| b.block(b.seat().claim(s, At(now), HOLD, 3)).unwrap();
@@ -74,6 +74,57 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
         }
     };
     let s1 = [src("s", 1)];
+    rule("a first claim registers an outside source", &|b| {
+        let fresh = [src("stretch", 3)];
+        let c = yours(b, step("first", &fresh), 0)?;
+        b.reopen();
+        Some(
+            claim(b, step("older", &[src("stretch", 2)]), 1) == Claimed::No(Refusal::Changed)
+                && matches!(commit(b, c, says("x", &fresh)), Committed::Written(_)),
+        )
+    });
+    rule("a higher revision fences an earlier claim", &|b| {
+        let old = yours(b, step("old", &s1), 0)?;
+        b.reopen();
+        let raised = [src("s", 2)];
+        let new = yours(b, step("new", &raised), 1)?;
+        b.reopen();
+        Some(
+            commit(b, old, says("x", &s1)) == Committed::Refused(Refusal::Changed)
+                && matches!(commit(b, new, says("y", &raised)), Committed::Written(_)),
+        )
+    });
+    rule("a lower revision after commit is changed", &|b| {
+        let c = yours(b, step("first", &s1), 0)?;
+        if !matches!(
+            commit(b, c, says("x", &[src("line", 7)])),
+            Committed::Written(_)
+        ) {
+            return None;
+        }
+        b.reopen();
+        let stale = [src("line", 6)];
+        let c = yours(b, step("second", &s1), 1)?;
+        Some(
+            claim(b, step("stale", &stale), 1) == Claimed::No(Refusal::Changed)
+                && commit(b, c, says("y", &stale)) == Committed::Refused(Refusal::Changed),
+        )
+    });
+    rule("withdrawal before first sight is permanent", &|b| {
+        b.withdraw("gone");
+        b.reopen();
+        let gone = src("gone", 9);
+        let asked = [gone.clone(), src("unseen", 9), src("record:99", 1)];
+        let denied = claim(b, step("gone", &asked[..1]), 0);
+        let c = yours(b, step("other", &s1), 1)?;
+        Some(
+            denied == Claimed::No(Refusal::Withdrawn)
+                && commit(b, c, says("x", &[src("gone", 10)]))
+                    == Committed::Refused(Refusal::Withdrawn)
+                && b.block(b.seat().fallen(&asked)).unwrap() == [gone, asked[2].clone()]
+                && claim(b, step("fake", &asked[2..]), 2) == Claimed::No(Refusal::Withdrawn),
+        )
+    });
     rule("a step is committed and read back", &|b| {
         let c = yours(b, step("1", &s1), 0)?;
         let w = commit(b, c, says("x", &s1));

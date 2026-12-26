@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use serde_json::{Value, json};
+use std::sync::Mutex;
+
+const HIDDEN: &str = "invented private-782";
+const MASKED: &str = r#"{"_psyche_masked":true}"#;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Case {
+    Alone,
+    Mixed,
+    HiddenId,
+    Thinking,
+    Repeated,
+}
+
+struct Replies {
+    format: Format,
+    case: Case,
+    requests: Mutex<Vec<Wire>>,
+}
+
+impl Model for Replies {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        self.wire_after(request, None)
+    }
+
+    fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
+        psyche_model::wire::wire_after(request, self.format, "stable", prior)
+    }
+
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        Box::pin(async move {
+            let mut requests = self.requests.lock().unwrap();
+            let turn = requests.len();
+            requests.push(wire.clone());
+            let call = |id: &str, args: &str| {
+                Piece::Block(Block::Call {
+                    item_id: (self.format == Format::Responses).then(|| {
+                        if id == HIDDEN {
+                            "fc_safe".into()
+                        } else {
+                            format!("fc_{id}")
+                        }
+                    }),
+                    id: id.into(),
+                    tool: "read".into(),
+                    args: Json(args.into()),
+                })
+            };
+            let done = Piece::End(Stop::Calls);
+            let reply: Box<dyn Answering> = if std::str::from_utf8(&wire.bytes)
+                .unwrap()
+                .contains("next input")
+                || (turn > 0 && matches!(self.case, Case::Alone | Case::Mixed))
+            {
+                Box::new(Pieces(
+                    [Piece::Text("finished".into()), Piece::End(Stop::Done)].into_iter(),
+                ))
+            } else if self.case == Case::HiddenId {
+                Box::new(Pieces([call(HIDDEN, ARGS), done].into_iter()))
+            } else if self.case == Case::Thinking {
+                let raw = match self.format {
+                    Format::Messages => json!({
+                        "type":"thinking", "thinking":HIDDEN, "signature":"signed"
+                    }),
+                    Format::Responses => json!({
+                        "type":"reasoning", "id":"rs_1", "encrypted_content":HIDDEN, "summary":[]
+                    }),
+                };
+                let thinking = Piece::Block(Block::Opaque {
+                    provider: self.format.name().into(),
+                    model: "script".into(),
+                    raw: Json(raw.to_string()),
+                });
+                Box::new(Pieces([thinking, call("discard", ARGS), done].into_iter()))
+            } else {
+                let value = if self.case == Case::Mixed {
+                    json!({"inner":"invented \t  private-782"}).to_string()
+                } else {
+                    format!("before {HIDDEN} after")
+                };
+                let args = json!({"name":"sample", "nested":[{"value":value}]});
+                let raw = if self.case == Case::Mixed || turn % 2 == 1 {
+                    serde_json::to_string_pretty(&args).unwrap()
+                } else {
+                    args.to_string()
+                };
+                let blocked = call(&format!("bad_{turn}"), &raw);
+                if self.case == Case::Mixed {
+                    Box::new(Pieces([blocked, call("clean", ARGS), done].into_iter()))
+                } else {
+                    Box::new(Pieces([blocked, done].into_iter()))
+                }
+            };
+            Ok(reply)
+        })
+    }
+}
+
+fn check_reason(text: &str) {
+    let reason = text.to_lowercase();
+    assert!(
+        reason.contains("hidden") && reason.contains("not run"),
+        "{text}"
+    );
+}
+
+async fn exercise(format: Format, case: Case) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let script = Replies {
+        format,
+        case,
+        requests: Mutex::default(),
+    };
+    let (mut parts, model, counts) = fixture(&path, script, false);
+    parts.hidden.push(HIDDEN.into());
+    let app = Icarus::new(parts);
+    let mut settings = opening("read");
+    settings.format = format;
+    settings.grant.limits.turns = 3;
+    settings.grant.limits.retries = 1;
+    let immutable = matches!(case, Case::HiddenId | Case::Thinking);
+    let mixed = case == Case::Mixed;
+    let (why, answer, blocked, sends) = match case {
+        Case::Alone | Case::Mixed => ("Answer", Some("finished"), 1, 2),
+        Case::HiddenId | Case::Thinking => ("ModelFailed", None, 0, 2),
+        Case::Repeated => ("Limit", None, 3, 3),
+    };
+    let first = Some(("go".into(), Delivery::Immediate));
+    let live = app
+        .open(key(), settings.clone(), How::Create, first)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    let mut failures = 0;
+    let mut retries = 0;
+    let mut outcomes = Vec::new();
+    loop {
+        let event = events.recv().await.unwrap().kind;
+        assert!(!format!("{event:?}").contains(HIDDEN));
+        match event {
+            EventKind::ToolStarted { call_id, .. } if mixed => assert_eq!(call_id, "clean"),
+            EventKind::ToolOutput { call_id, text } if call_id == "clean" && mixed => {
+                assert_eq!(text, "sample data");
+            }
+            EventKind::ToolOutput { text, .. } => check_reason(&text),
+            EventKind::ToolEnded { call_id, how } => outcomes.push((call_id, how)),
+            EventKind::Retrying { .. } if immutable => retries += 1,
+            EventKind::Failure(message) if immutable => {
+                assert!(!message.trim().is_empty());
+                failures += 1;
+            }
+            EventKind::Used(_) | EventKind::Text(_) => {}
+            EventKind::Unread { .. } if immutable => {}
+            EventKind::Ended {
+                why: reason,
+                answer: actual,
+            } => {
+                assert_eq!(reason, why);
+                assert_eq!(actual.as_deref(), answer);
+                break;
+            }
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+    live.close().await.unwrap();
+    assert_eq!(retries, usize::from(immutable));
+    assert_eq!(failures > 0, immutable);
+    let mut expected: Vec<_> = (0..blocked)
+        .map(|i| (format!("bad_{i}"), Outcome::Blocked))
+        .collect();
+    if mixed {
+        expected.push(("clean".into(), Outcome::Done));
+    }
+    assert_eq!(outcomes, expected);
+    assert!(!fs::read_to_string(&path).unwrap().contains("private-782"));
+    if case == Case::Alone {
+        // Restore exactly after Called, without the original masking configuration.
+        let journal = fs::read_to_string(&path).unwrap();
+        let mut prefix = String::new();
+        for line in journal.split_inclusive('\n') {
+            prefix.push_str(line);
+            if line.contains("_psyche_masked") {
+                break;
+            }
+        }
+        assert!(prefix.contains("_psyche_masked"));
+        assert!(!prefix.contains("tool_result"));
+        let cut = dir.path().join("before-judge");
+        fs::write(&cut, prefix).unwrap();
+        let script = Replies {
+            format,
+            case,
+            requests: Mutex::new(vec![model.requests.lock().unwrap()[0].clone()]),
+        };
+        let (parts, resumed, launches) = fixture(&cut, script, false);
+        let restored = Icarus::new(parts)
+            .open(key(), settings.clone(), How::Resume, None)
+            .await
+            .unwrap();
+        let mut stream = restored.events();
+        assert_eq!(
+            next_action(&mut stream).await,
+            EventKind::ToolEnded {
+                call_id: "bad_0".into(),
+                how: Outcome::Blocked,
+            }
+        );
+        assert_eq!(
+            next_action(&mut stream).await,
+            EventKind::Ended {
+                why: "Answer".into(),
+                answer: Some("finished".into()),
+            }
+        );
+        restored.close().await.unwrap();
+        assert_eq!(launches.launches.load(SeqCst), 0);
+        assert_eq!(launches.releases.load(SeqCst), 0);
+        let requests = resumed.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].is_continued_by(&requests[1]));
+        check_pair(format, &requests[1], 0, false);
+    }
+    {
+        let gate = Gate::new(Box::new(Policy { ask: false }));
+        let store = FileStore::open(&path).unwrap();
+        let journal = psyche_record::Session::open(key(), RunId(1), &gate, store)
+            .await
+            .unwrap();
+        let mut masked = 0;
+        for item in journal.items().unwrap() {
+            if let Entry::Answer { answer, .. } = item.event {
+                if immutable {
+                    assert!(answer.blocks.is_empty() && answer.end.is_none());
+                }
+                for block in answer.blocks {
+                    if let Block::Call { id, args, .. } = block {
+                        if id == "clean" {
+                            assert_eq!(args.0, ARGS);
+                        } else {
+                            assert_eq!(id, format!("bad_{masked}"));
+                            assert_eq!(args.0, MASKED);
+                            let value: Value = serde_json::from_str(&args.0).unwrap();
+                            assert_eq!(value, json!({"_psyche_masked":true}));
+                            masked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(masked, blocked);
+    }
+
+    let next = Some(("next input".into(), Delivery::Immediate));
+    let resumed = app.open(key(), settings, How::Resume, next).await.unwrap();
+    assert_eq!(
+        next_action(&mut resumed.events()).await,
+        EventKind::Ended {
+            why: "Answer".into(),
+            answer: Some("finished".into())
+        }
+    );
+    resumed.close().await.unwrap();
+    assert_eq!(counts.launches.load(SeqCst), usize::from(mixed));
+    assert_eq!(counts.releases.load(SeqCst), usize::from(mixed));
+    assert!(!fs::read_to_string(&path).unwrap().contains("private-782"));
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), sends + 1);
+    for wire in requests.iter() {
+        let body = std::str::from_utf8(&wire.bytes).unwrap();
+        assert!(!body.contains("private-782"));
+        assert!(!body.contains("discard"));
+    }
+    assert!(
+        std::str::from_utf8(&requests[sends].bytes)
+            .unwrap()
+            .contains("next input")
+    );
+    if immutable {
+        assert_eq!(requests[0], requests[1]);
+    } else {
+        for (i, pair) in requests[..sends].windows(2).enumerate() {
+            assert!(pair[0].is_continued_by(&pair[1]));
+            check_pair(format, &pair[1], i, mixed);
+        }
+    }
+}
+
+macro_rules! scenario {
+    ($name:ident, $format:ident, $case:ident) => {
+        #[tokio::test]
+        async fn $name() {
+            timeout(
+                Duration::from_secs(5),
+                exercise(Format::$format, Case::$case),
+            )
+            .await
+            .expect("masked answer stalled");
+        }
+    };
+}
+
+scenario!(messages_blocked, Messages, Alone);
+scenario!(responses_blocked, Responses, Alone);
+scenario!(messages_clean_sibling, Messages, Mixed);
+scenario!(responses_clean_sibling, Responses, Mixed);
+scenario!(messages_immutable_id, Messages, HiddenId);
+scenario!(responses_immutable_id, Responses, HiddenId);
+scenario!(messages_immutable_thinking, Messages, Thinking);
+scenario!(responses_immutable_thinking, Responses, Thinking);
+scenario!(messages_turn_limit, Messages, Repeated);
+scenario!(responses_turn_limit, Responses, Repeated);
+
+fn check_pair(format: Format, request: &Wire, index: usize, mixed: bool) {
+    let body: Value = serde_json::from_slice(&request.bytes).unwrap();
+    let id = format!("bad_{index}");
+    let count = if mixed { 2 } else { 1 };
+    match format {
+        Format::Messages => {
+            let messages = body["messages"].as_array().unwrap();
+            assert_eq!(messages.len(), 3 + 2 * index);
+            let calls = &messages[1 + 2 * index];
+            let results = &messages[2 + 2 * index];
+            assert_eq!(calls["role"], "assistant");
+            assert_eq!(results["role"], "user");
+            let calls = calls["content"].as_array().unwrap();
+            let results = results["content"].as_array().unwrap();
+            assert_eq!((calls.len(), results.len()), (count, count));
+            assert_eq!(calls[0]["type"], "tool_use");
+            assert_eq!(calls[0]["id"], id);
+            assert_eq!(calls[0]["input"], json!({"_psyche_masked":true}));
+            assert_eq!(results[0]["type"], "tool_result");
+            assert_eq!(results[0]["tool_use_id"], id);
+            assert_eq!(results[0]["is_error"], true);
+            check_reason(results[0]["content"].as_str().unwrap());
+            if mixed {
+                assert_eq!(calls[1]["id"], "clean");
+                assert_eq!(results[1]["tool_use_id"], "clean");
+                assert_eq!(results[1]["is_error"], false);
+                assert_eq!(results[1]["content"], "sample data");
+            }
+        }
+        Format::Responses => {
+            let input = body["input"].as_array().unwrap();
+            let start = 1 + 2 * index;
+            assert_eq!(input.len(), start + 2 * count);
+            let call = &input[start];
+            let result = &input[start + count];
+            assert_eq!(call["type"], "function_call");
+            assert_eq!(call["call_id"], id);
+            assert_eq!(call["id"], format!("fc_{id}"));
+            assert_eq!(call["arguments"], MASKED);
+            assert_eq!(result["type"], "function_call_output");
+            assert_eq!(result["call_id"], id);
+            check_reason(result["output"].as_str().unwrap());
+            if mixed {
+                assert_eq!(input[start + 1]["call_id"], "clean");
+                assert_eq!(input[start + 3]["call_id"], "clean");
+                assert_eq!(input[start + 3]["output"], "sample data");
+            }
+        }
+    }
+}

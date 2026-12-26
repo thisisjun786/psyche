@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use psyche_loop::Found;
+use psyche_outlets::outlets::Narrow;
+use psyche_permission::{Answer, Decision as Judgment};
+use psyche_record::tools::{Effect, LaunchError};
+
+impl Driver {
+    pub(in crate::live) async fn decide(
+        &mut self,
+        q: QuestionId,
+        decision: Decision,
+    ) -> Result<Status, Error> {
+        let items = self.session.items()?;
+        let Some((call, why)) = items.iter().find_map(|i| match &i.event {
+            Entry::Question { id, call, why, .. } if *id == q && i.run == self.session.run() => {
+                Some((call, why))
+            }
+            _ => None,
+        }) else {
+            return Ok(Status::Late);
+        };
+        let Act { id, rev, .. } = call.act;
+        if self.run.acts.get(id as usize) != Some(&(call.act, Mark::Waiting))
+            || items
+                .iter()
+                .any(|i| matches!(i.event, Entry::QuestionClosed { id, .. } if id == q))
+        {
+            return Ok(Status::Late);
+        }
+        let (yes, event) = match decision {
+            Decision::Yes => (true, Input::Yes { id, rev }),
+            Decision::No => (false, Input::No { id, rev }),
+        };
+        let mut entries = vec![Entry::QuestionClosed { id: q, yes }];
+        if !yes {
+            let (how, text) = match why {
+                QuestionWhy::Unknown => (Outcome::Unknown, "The earlier outcome is unknown."),
+                QuestionWhy::Permission => (Outcome::Blocked, "Permission denied."),
+            };
+            entries.extend(self.ordered_slots(vec![], Some((call.act, how, text)))?);
+        }
+        self.transition(event, entries).await?;
+        Ok(Status::Taken)
+    }
+    pub(in crate::live) async fn action(&mut self, effect: Do) -> Result<(), Error> {
+        match effect {
+            Do::Judge(a) => {
+                self.settled().await?;
+                let (_, call) = self.call(a)?;
+                if call.args == psyche_record::MASKED_ARGUMENTS {
+                    let entries =
+                        self.ordered_slots(vec![], Some((a, Outcome::Blocked, HIDDEN_CALL)))?;
+                    return self
+                        .transition(
+                            Input::Denied {
+                                id: a.id,
+                                rev: a.rev,
+                            },
+                            entries,
+                        )
+                        .await;
+                }
+                let approved = self.run.acts[a.id as usize].1 == Mark::Answered;
+                let answer =
+                    approved.then(|| Answer::new(self.session.key(), self.session.run(), &call));
+                let objection = self.outlets().before(&call).await?;
+                let items = self.session.items()?;
+                let available = self.workers.is_some()
+                    && items.first().is_some_and(|i| {
+                        let Entry::Opened(o) = &i.event else {
+                            return false;
+                        };
+                        o.tools.iter().any(|t| t.name == call.tool)
+                            && o.grant.tools.contains(&call.tool)
+                    });
+                let old_outward = a.kind == Kind::Outward
+                    && self
+                        .session
+                        .proposed(self.session.run(), a.id)
+                        .is_none_or(|seq| seq <= self.opened);
+                let risk = a.kind == Kind::Outward
+                    && !self.run.accepted_risk(a)
+                    && risk::uncertain(&items, &call);
+                let decision = if !available
+                    || a.kind == Kind::Child
+                    || matches!(objection, Narrow::Deny(_))
+                {
+                    Judgment::Denied
+                } else {
+                    self.app.parts.gate.decide(
+                        self.session.key(),
+                        self.session.run(),
+                        call,
+                        answer.as_ref(),
+                    )
+                };
+                let (id, rev) = (a.id, a.rev);
+                let event = match decision {
+                    Judgment::Denied => {
+                        let text = if available {
+                            "Blocked by policy."
+                        } else {
+                            "Not available now."
+                        };
+                        let entries =
+                            self.ordered_slots(vec![], Some((a, Outcome::Blocked, text)))?;
+                        return self.transition(Input::Denied { id, rev }, entries).await;
+                    }
+                    _ if risk => Input::Unsure { id, rev },
+                    Judgment::Ask => Input::Ask { id, rev },
+                    Judgment::Allowed(_)
+                        if !approved && (old_outward || matches!(objection, Narrow::Ask(_))) =>
+                    {
+                        Input::Ask { id, rev }
+                    }
+                    Judgment::Allowed(grant) => {
+                        self.allowed.insert(id, grant);
+                        Input::Allowed { id, rev }
+                    }
+                };
+                self.input(event).await?;
+            }
+            Do::AskPerson(a) => {
+                let (call_id, call) = self.call(a)?;
+                let items = self.session.items()?;
+                let open = items.iter().any(|i| {
+                    let Entry::Question { call: old, id, .. } = &i.event else {
+                        return false;
+                    };
+                    i.run == self.session.run()
+                        && old == &call
+                        && !items.iter().any(|x| {
+                            x.run == i.run
+                                && matches!(&x.event,Entry::QuestionClosed{id:q,..} if id==q)
+                        })
+                });
+                if !open {
+                    let id = QuestionId(self.session.read().len() as u64 + 1);
+                    self.session
+                        .record(Entry::Question {
+                            id,
+                            call_id,
+                            call,
+                            why: if items
+                                .iter()
+                                .rev()
+                                .filter(|i| i.run == self.session.run())
+                                .find_map(|i| match i.event {
+                                    Entry::Loop(Input::Checked { id, found }) if id == a.id => {
+                                        Some(found == Found::CannotTell)
+                                    }
+                                    Entry::Loop(Input::Ask { id, .. }) if id == a.id => Some(false),
+                                    _ => None,
+                                })
+                                .unwrap_or(false)
+                            {
+                                QuestionWhy::Unknown
+                            } else {
+                                QuestionWhy::Permission
+                            },
+                        })
+                        .await?;
+                }
+                self.settled().await?;
+            }
+            Do::Spawn(a) => {
+                // On revival the reducer reissues Spawn for every handed
+                // child. An existing start stays pending until the parent
+                // collects it or ends. Never launch that child a second time.
+                let (id, _) = self.call(a)?;
+                let run = self.session.run();
+                let proposal = self
+                    .session
+                    .proposed(run, a.id)
+                    .ok_or(Error::Invalid("missing child proposal"))?;
+                let items = self.session.items()?;
+                let latest = items
+                    .iter()
+                    .rev()
+                    .filter(|i| i.run == run && i.seq > proposal)
+                    .find_map(|i| match &i.event {
+                        Entry::ChildStarted(c) if c.call_id == id => Some(false),
+                        Entry::ChildSettled(c) if c.call_id == id => Some(true),
+                        _ => None,
+                    });
+                match latest {
+                    Some(true) => self.input(Input::ChildDone { id: a.id }).await?,
+                    Some(false) => {}
+                    None => return Err(Error::Invalid("missing child start")),
+                }
+            }
+            Do::Run(a) => {
+                let grant = self
+                    .allowed
+                    .remove(&a.id)
+                    .ok_or(Error::Invalid("missing authorization"))?;
+                let begun = self
+                    .session
+                    .begin(vec![grant])
+                    .await
+                    .map_err(|_| Error::Invalid("authorization rejected"))?
+                    .pop()
+                    .ok_or(Error::Invalid("missing begin"))?;
+                let w = self
+                    .workers
+                    .as_mut()
+                    .ok_or(Error::Invalid("tools unavailable"))?;
+                match w.launch(&mut self.session, begun).await {
+                    Ok(()) => {}
+                    Err(LaunchError::Spawn(reason)) => {
+                        w.enqueue_failure(a, ActResult::Failed(reason))
+                    }
+                    Err(LaunchError::Unknown(_)) => w.enqueue_failure(a, ActResult::Unknown),
+                    Err(LaunchError::Refused(_)) => return Err(Error::Invalid("launch refused")),
+                }
+            }
+            Do::CheckEarlier(a) => {
+                // The current act has no receipt. An earlier Unknown remains
+                // uncertain until the person explicitly accepts this risk.
+                self.input(Input::Checked {
+                    id: a.id,
+                    found: Found::CannotTell,
+                })
+                .await?;
+            }
+            Do::Check(a) => {
+                self.settled().await?;
+                let outcome = self
+                    .workers
+                    .as_ref()
+                    .ok_or(Error::Invalid("missing recovery adapter"))?
+                    .check(&mut self.session, a)
+                    .await?;
+                let (found, entries) = match outcome {
+                    Effect::Happened => (
+                        Found::Happened,
+                        vec![
+                            ActResult::Completed("Completed before restart.".into())
+                                .into_entry(self.call(a)?.0),
+                        ],
+                    ),
+                    Effect::DidNotHappen => (Found::Not, vec![]),
+                    Effect::Unknown => (
+                        Found::CannotTell,
+                        vec![Entry::ToolResult {
+                            id: self.call(a)?.0,
+                            how: Outcome::Unknown,
+                            text: "The outcome is unknown. Do not repeat this action.".into(),
+                            view: 0..usize::MAX,
+                        }],
+                    ),
+                };
+                self.transition(Input::Checked { id: a.id, found }, entries)
+                    .await?;
+            }
+            _ => return Err(Error::Invalid("unsupported action")),
+        }
+        Ok(())
+    }
+}

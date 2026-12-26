@@ -11,6 +11,7 @@ members = [
     "crates/model",
     "crates/record",
     "crates/behavior",
+    "crates/runtime",
     "crates/world",
     "crates/tools",
 ]

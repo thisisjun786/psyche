@@ -41,6 +41,10 @@ pub enum Claimed {
     /// The engine is stopped, or a source was withdrawn or changed.
     No(Refusal),
 }
+/// Unseen outside sources stand. Claims and commits register their revisions
+/// atomically and advance them on a higher revision. Lower revisions are
+/// `Changed`. Withdrawal is permanent even before first sight. Only the
+/// seat creates `record:<seq>` sources, at revision 1.
 pub trait Commit: Send + Sync {
     /// Counts the try before any model is called, so an input that kills the process ends after `max_tries`.
     fn claim<'a>(

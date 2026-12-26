@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: MIT
+use super::{driver::Driver, workers::Workers, *};
+use crate::host::session::opening_batch;
+use psyche_record::Session;
+use psyche_types::{Cancel, Entry, Item};
+
+#[path = "recovery.rs"]
+mod recovery;
+
+fn settings(original: &Opening, items: &[Item], mut supplied: Opening) -> Result<(), Error> {
+    let mut actual = original.clone();
+    supplied.tools.sort_by(|a, b| a.name.cmp(&b.name));
+    for item in items {
+        if let Entry::ModelChanged {
+            model,
+            format,
+            effort,
+            thinking,
+            ..
+        } = &item.event
+        {
+            actual.model.clone_from(model);
+            actual.format = *format;
+            actual.effort.clone_from(effort);
+            actual.thinking.clone_from(thinking);
+        }
+    }
+    macro_rules! compare {($($f:ident),*)=>{$(if actual.$f!=supplied.$f{return Err(Error::Setting(stringify!($f)))} )*};}
+    compare!(
+        format, model, effort, thinking, max_output, tools, lane, shape, grant, parent
+    );
+    if actual.fixed != supplied.fixed || actual.tail != supplied.tail {
+        return Err(Error::Setting("instructions"));
+    }
+    Ok(())
+}
+
+impl Driver {
+    pub(super) async fn open(
+        app: Icarus,
+        key: SessionKey,
+        opening: Opening,
+        how: How,
+        first: Option<(String, Delivery)>,
+        feed: Feed,
+    ) -> Result<Self, Error> {
+        let parts = &app.parts;
+        let cancel = Cancel::default();
+        // A required plug can fail. Resolve explicit creation before an
+        // exclusive store factory reserves the session name.
+        let creation = if how == How::Create {
+            Some(opening_batch(&key, &parts.plugs, &cancel, opening.clone()).await?)
+        } else {
+            None
+        };
+        let journal = (parts.sessions)(&key)?;
+        let mut session = Session::open(key.clone(), RunId(1), &parts.gate, journal.clone())
+            .await?
+            .with_hidden(parts.hidden.clone());
+        crate::host::session::SessionOutlets {
+            session: &mut session,
+            plugs: &parts.plugs,
+            cancel: &cancel,
+        }
+        .validate_names()?;
+        let opened = session.read().len() as u64;
+        let items = session.items()?;
+        let limits = opening.grant.limits.clone();
+        let mut run_id = RunId(1);
+        let mut active = false;
+        if let Some(first) = items.first() {
+            if how == How::Create {
+                return Err(Error::Exists);
+            }
+            let Entry::Opened(saved) = &first.event else {
+                return Err(Error::Invalid("missing opening"));
+            };
+            settings(saved, &items, opening)?;
+            run_id = items.last().map_or(first.run, |item| item.run);
+            active = items
+                .iter()
+                .rev()
+                .take_while(|i| i.run == run_id)
+                .any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)));
+            if items
+                .iter()
+                .any(|i| i.run == run_id && matches!(i.event, Entry::Ended { .. }))
+            {
+                run_id = RunId(
+                    run_id
+                        .0
+                        .checked_add(1)
+                        .ok_or(Error::Invalid("run id exhausted"))?,
+                );
+                active = false;
+            }
+            if run_id != session.run() {
+                session = Session::open(key, run_id, &parts.gate, journal.clone())
+                    .await?
+                    .with_hidden(parts.hidden.clone());
+            }
+        } else {
+            if how == How::Resume {
+                return Err(Error::Missing);
+            }
+            let batch = match creation {
+                Some(entries) => entries,
+                None => opening_batch(&key, &parts.plugs, &cancel, opening).await?,
+            };
+            session.record_batch(batch).await?;
+        }
+        let bounds = psyche_loop::Limits {
+            turns: limits.turns,
+            retries: limits.retries,
+            deaths: limits.deaths,
+            all_deaths: limits.all_deaths,
+        };
+        let (run, clean) = recovery::restore(bounds, &session, &items)?;
+        let workers = parts.hands.clone().map(Workers::new);
+        let mut d = Self {
+            app,
+            session,
+            journal,
+            run,
+            opened,
+            feed,
+            active,
+            workers,
+            timeout: std::time::Duration::from_millis(limits.ms),
+            cancel,
+            queue: Default::default(),
+            flight: None,
+            wake: None,
+            answer: items.iter().rev().find_map(|i| match &i.event {
+                Entry::Answer { answer, .. }
+                    if i.run == run_id && answer.end == Some(psyche_types::Stop::Done) =>
+                {
+                    Some(super::stream::visible(
+                        &mut answer.blocks.clone(),
+                        String::new(),
+                    ))
+                }
+                _ => None,
+            }),
+            allowed: Default::default(),
+            // Opening publishes the entire history once, including any stop
+            // completed below. Suppress incremental publication until then.
+            published: u64::MAX,
+            delay: items
+                .iter()
+                .rev()
+                .filter(|i| i.run == run_id)
+                .take_while(|i| !matches!(i.event, Entry::Loop(psyche_loop::Event::Failed { .. })))
+                .find_map(|i| match i.event {
+                    Entry::Retrying { after_ms, .. } => Some(after_ms),
+                    _ => None,
+                })
+                .unwrap_or(100),
+            closing: false,
+            notifications: None,
+        };
+        d.resume(&items, first, clean).await?;
+        if opened > 0 {
+            d.sync_withdrawals(None).await?;
+        }
+        d.journal.commit_open(opened).await?;
+        Ok(d)
+    }
+    pub(super) fn publish_open(&mut self) -> Result<usize, Error> {
+        let items = self.session.items()?;
+        let history = events::project(&items, self.session.read());
+        let start = history
+            .iter()
+            .take_while(|e| e.seq.is_some_and(|n| n <= self.opened))
+            .count();
+        for e in history {
+            self.feed.push(e)
+        }
+        self.published = items.last().map_or(0, |i| i.seq);
+        for item in items.iter().filter(|i| i.run == self.session.run()) {
+            if let Entry::Question { id, .. } = item.event
+                && !items.iter().any(|i| {
+                    i.run == item.run && matches!(i.event,Entry::QuestionClosed{id:q,..} if q==id)
+                })
+            {
+                let event = self
+                    .feed
+                    .entries
+                    .lock()
+                    .expect("event log")
+                    .iter()
+                    .find(|e| e.seq == Some(item.seq))
+                    .cloned();
+                if let Some(e) = event {
+                    self.feed.push(e)
+                }
+            }
+        }
+        Ok(start)
+    }
+}

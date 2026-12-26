@@ -11,6 +11,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 ALLOWED = {
+    "psyche-runtime": {"psyche-types", "psyche-outlets", "psyche-loop", "psyche-permission", "psyche-record", "psyche-model", "psyche-compact", "psyche-children"},
     "psyche-types": set(),
     "psyche-loop": {"psyche-types"},
     "psyche-outlets": {"psyche-types"},
@@ -24,7 +25,7 @@ ALLOWED = {
     "psyche-record": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-masking"},
     "psyche-tools": {"psyche-types", "psyche-outlets", "psyche-record"},
 }
-OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-cognition", "psyche-tools", "psyche-world"}
+OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-runtime", "psyche-cognition", "psyche-tools", "psyche-world"}
 
 
 def packages(root: Path) -> list[dict]:

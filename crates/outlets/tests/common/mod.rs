@@ -35,7 +35,11 @@ fn standing(d: &Data, id: &str, off: &str) -> Option<u64> {
         .strip_prefix("record:")
         .and_then(|s| s.parse::<u64>().ok())
     else {
-        return d.sources.get(id).copied().flatten();
+        return match d.sources.get(id) {
+            Some(revision) => *revision,
+            None if off == "unseen" || id.starts_with("record:") => None,
+            None => Some(0),
+        };
     };
     let r = d.records.iter().find(|r| r.seq == seq)?;
     if off == "basis-chain"
@@ -56,7 +60,16 @@ fn sound(d: &Data, all: &[SourceRef], off: &str) -> Result<(), Refusal> {
     for s in all {
         match standing(d, &s.id, off) {
             None if off != "withdrawn" => return Err(Refusal::Withdrawn),
-            Some(r) if r != s.revision && off != "changed" => return Err(Refusal::Changed),
+            Some(r) if r > s.revision && !matches!(off, "changed" | "lower") => {
+                return Err(Refusal::Changed);
+            }
+            Some(r)
+                if r < s.revision
+                    && (s.id.starts_with("record:")
+                        || off == "higher" && d.sources.contains_key(&s.id)) =>
+            {
+                return Err(Refusal::Changed);
+            }
             _ => {}
         }
     }
@@ -91,6 +104,9 @@ impl Commit for Seat {
                 return Ok(Claimed::Held(At(*until)));
             }
             d.fence += 1;
+            for source in &step.basis {
+                d.sources.insert(source.id.clone(), Some(source.revision));
+            }
             let t = d.tries.entry(step.key.clone()).or_default();
             let spent = *t >= max;
             if self.off != "tries" {
@@ -149,6 +165,9 @@ impl Commit for Seat {
                 return Ok(Committed::Refused(r));
             }
             let seq = d.records.len() as u64 + 1;
+            for source in &p.made_from {
+                d.sources.insert(source.id.clone(), Some(source.revision));
+            }
             if matches!(self.off, "basis-read" | "basis-chain") {
                 d.basis.insert(seq, s.basis.clone());
             }
@@ -278,12 +297,10 @@ impl Bench for Mem {
             .insert(s.id.clone(), Some(s.revision));
     }
     fn withdraw(&self, id: &str) {
-        self.seat
-            .data
-            .lock()
-            .unwrap()
-            .sources
-            .insert(id.into(), None);
+        let mut d = self.seat.data.lock().unwrap();
+        if self.seat.off != "forget-early" || d.sources.contains_key(id) {
+            d.sources.insert(id.into(), None);
+        }
     }
 }
 pub fn seat(off: &'static str) -> impl Fn() -> Mem {

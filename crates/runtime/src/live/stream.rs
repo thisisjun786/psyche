@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: MIT
+//! One model send. Only a matching terminal piece makes its blocks replayable.
+use psyche_model::usage;
+use psyche_outlets::model::Model;
+use psyche_types::{
+    Answer, Block, Cancel, Format, ModelError, Piece, Receipt, Request, Reset, Stop, Usage,
+};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::time::sleep;
+
+pub(super) struct Attempt {
+    pub model: Arc<dyn Model>,
+    pub request: Request,
+    pub format: Format,
+    pub reset: Option<Reset>,
+    pub number: u64,
+    pub attempt: u64,
+    pub previous: Option<Receipt>,
+    pub breakpoint: Option<Receipt>,
+    pub timeout: Duration,
+}
+
+pub(super) struct Report {
+    pub receipt: Option<Receipt>,
+    pub answer: Answer,
+    pub text: String,
+    pub error: Option<ModelError>,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+// Cancel is an atomic flag. Also observe it while send or next is pending.
+async fn cancelled(cancel: &Cancel) {
+    while !cancel.is_cancelled() {
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
+impl Attempt {
+    pub async fn send(self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
+        let mut report = Report {
+            receipt: None,
+            answer: Answer {
+                blocks: vec![],
+                end: None,
+                native_stop: None,
+            },
+            text: String::new(),
+            error: None,
+        };
+        if cancel.is_cancelled() {
+            report.error = Some(ModelError::Cancelled);
+            return report;
+        }
+        let wire = match self
+            .model
+            .wire_after(&self.request, self.breakpoint.as_ref())
+        {
+            Ok(wire) => wire,
+            Err(error) => {
+                report.error = Some(error);
+                return report;
+            }
+        };
+        if cancel.is_cancelled() {
+            report.error = Some(ModelError::Cancelled);
+            return report;
+        }
+
+        // Keep observations outside the future so a timeout retains them too.
+        let mut counts = Usage::default();
+        let mut first_piece_ms = None;
+        let mut deltas = String::new();
+        let sent_ms = now_ms();
+        let send = self.model.send(&wire, &cancel);
+        let receive = async {
+            let mut stream = send.await?;
+            loop {
+                tokio::task::consume_budget().await;
+                if cancel.is_cancelled() {
+                    return Err(ModelError::Cancelled);
+                }
+                let piece = stream
+                    .next()
+                    .await
+                    .ok_or(ModelError::Later { after_ms: None })??;
+                first_piece_ms.get_or_insert_with(now_ms);
+                match piece {
+                    Piece::Usage(update) => merge(&mut counts, update),
+                    Piece::Text(delta) => {
+                        deltas.push_str(&delta);
+                        preview(delta);
+                    }
+                    Piece::Block(block) => report.answer.blocks.push(block),
+                    Piece::End(stop) => return Ok(stop),
+                }
+            }
+        };
+        let result = tokio::select! {
+            biased;
+            _ = cancelled(&cancel) => Err(ModelError::Cancelled),
+            _ = sleep(self.timeout) => {
+                cancel.cancel();
+                Err(ModelError::Later { after_ms: None })
+            }
+            result = receive => result,
+        };
+        report.receipt = Some(usage::receipt_after(
+            usage::Attempt {
+                request: self.number,
+                attempt: self.attempt,
+                model: &self.request.model,
+                format: self.format,
+                sent_ms,
+                first_piece_ms,
+                ended_ms: now_ms(),
+                reset: self.reset,
+            },
+            &wire,
+            counts,
+            self.previous.as_ref(),
+        ));
+        report.text = visible(&mut report.answer.blocks, deltas);
+        let calls = report
+            .answer
+            .blocks
+            .iter()
+            .any(|b| matches!(b, Block::Call { .. }));
+        report.error = match result {
+            Err(error) => Some(error),
+            Ok(_) if cancel.is_cancelled() => Some(ModelError::Cancelled),
+            Ok(Stop::CutOff) => {
+                report.answer.end = Some(Stop::CutOff);
+                Some(ModelError::Later { after_ms: None })
+            }
+            Ok(Stop::Refused) => {
+                report.answer.end = Some(Stop::Refused);
+                Some(ModelError::Refused("provider refused answer".into()))
+            }
+            Ok(Stop::Calls) if !calls => Some(ModelError::Later { after_ms: None }),
+            Ok(Stop::Done) if calls => Some(ModelError::Later { after_ms: None }),
+            Ok(stop) => {
+                report.answer.end = Some(stop);
+                None
+            }
+        };
+        report
+    }
+}
+
+// A provider can replace one cumulative count without repeating the others.
+fn merge(total: &mut Usage, update: Usage) {
+    total.input = update.input.or(total.input);
+    total.cache_read = update.cache_read.or(total.cache_read);
+    total.cache_write = update.cache_write.or(total.cache_write);
+    total.output = update.output.or(total.output);
+    total.model = update.model.or_else(|| total.model.take());
+    total.account = update.account.or_else(|| total.account.take());
+}
+
+// Responses may carry the finished text inside a signed item. Preserve that
+// item verbatim and avoid sending a second copy of the preview on replay.
+pub(super) fn visible(blocks: &mut Vec<Block>, deltas: String) -> String {
+    let mut text = String::new();
+    let mut finished = false;
+    for block in blocks.iter() {
+        match block {
+            Block::Text(value) => {
+                finished = true;
+                text.push_str(value);
+            }
+            Block::Opaque { provider, raw, .. } if provider == Format::Responses.name() => {
+                if let Ok(item) = serde_json::from_str::<serde_json::Value>(&raw.0)
+                    && item["type"] == "message"
+                    && item["role"] == "assistant"
+                {
+                    for part in item["content"].as_array().into_iter().flatten() {
+                        if part["type"] == "output_text"
+                            && let Some(value) = part["text"].as_str()
+                        {
+                            finished = true;
+                            text.push_str(value);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if finished {
+        return text;
+    }
+    if !deltas.is_empty() {
+        blocks.push(Block::Text(deltas.clone()));
+    }
+    deltas
+}

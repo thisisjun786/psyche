@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: MIT
+//! Concurrent handles to a single journal writer per session.
+mod actions;
+mod commands;
+mod compact;
+mod driver;
+mod events;
+mod forget;
+mod journal;
+pub use forget::SessionSeat;
+use journal::Journal;
+mod model;
+mod opening;
+mod replay;
+mod risk;
+mod stream;
+mod workers;
+use crate::host::{dispatch::Dispatcher, private::PrivateHost};
+pub use events::{Event, EventKind, Reason};
+use psyche_outlets::{
+    BoxFuture, Store,
+    commit::Commit,
+    model::Model,
+    store::{Opened, StoreError, Writer},
+};
+use psyche_permission::Gate;
+use psyche_record::tools::Tools;
+use psyche_types::{
+    Act, Delivery, Format, Json, Kind, MessageId, Note, Opening, QuestionId, RunId, SessionKey,
+};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{mpsc, oneshot, watch};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    Create,
+    Resume,
+    Either,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    Yes,
+    No,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Taken,
+    Late,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stopped {
+    Stopped,
+    StillRunning(Vec<Act>),
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    Exists,
+    Missing,
+    Setting(&'static str),
+    Store(StoreError),
+    Closed,
+    Busy,
+    Invalid(&'static str),
+    Failure(String),
+}
+impl From<StoreError> for Error {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+impl From<crate::host::session::Error> for Error {
+    fn from(e: crate::host::session::Error) -> Self {
+        Self::Failure(format!("{e:?}"))
+    }
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for Error {}
+
+type Sessions = dyn Fn(&SessionKey) -> Result<Journal, StoreError> + Send + Sync;
+pub struct Parts {
+    pub model: Arc<dyn Model>,
+    pub gate: Gate,
+    pub hands: Option<Arc<dyn Tools>>,
+    pub plugs: Dispatcher,
+    pub seat: Option<Arc<dyn SessionSeat>>,
+    pub classify: fn(&str) -> Kind,
+    pub hidden: Vec<String>,
+    sessions: Box<Sessions>,
+}
+impl Parts {
+    pub fn new<S: Store + 'static>(
+        model: Arc<dyn Model>,
+        gate: Gate,
+        sessions: impl Fn(&SessionKey) -> Result<S, StoreError> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            model,
+            gate,
+            hands: None,
+            plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
+            seat: None,
+            classify: |_| Kind::Outward,
+            hidden: vec![],
+            sessions: Box::new(move |key| sessions(key).map(Journal::new)),
+        }
+    }
+}
+#[derive(Clone)]
+pub struct Icarus {
+    parts: Arc<Parts>,
+    private: Arc<PrivateHost>,
+}
+impl Icarus {
+    pub fn new(parts: Parts) -> Self {
+        let private = Arc::new(PrivateHost::new(parts.model.clone(), 4096));
+        Self {
+            parts: Arc::new(parts),
+            private,
+        }
+    }
+    pub fn private_host(&self) -> &PrivateHost {
+        &self.private
+    }
+    pub async fn open(
+        &self,
+        key: SessionKey,
+        opening: Opening,
+        how: How,
+        first: Option<(String, Delivery)>,
+    ) -> Result<Live, Error> {
+        let (tx, rx) = mpsc::channel(64);
+        let feed = Feed::new();
+        let mut driver =
+            driver::Driver::open(self.clone(), key, opening, how, first, feed.clone()).await?;
+        let opened = driver.opened;
+        let start = driver.publish_open()?;
+        let (done, closed) = watch::channel(None);
+        tokio::spawn(async move {
+            let result = driver.run(rx).await;
+            if let Err(err) = &result {
+                driver.failure(err.to_string());
+            }
+            drop(driver);
+            done.send_replace(Some(result));
+        });
+        Ok(Live {
+            tx,
+            feed,
+            opened,
+            start,
+            closed,
+        })
+    }
+}
+
+#[derive(Clone)]
+struct Feed {
+    entries: Arc<Mutex<Vec<Event>>>,
+    version: watch::Sender<usize>,
+}
+impl Feed {
+    fn new() -> Self {
+        Self {
+            entries: Arc::default(),
+            version: watch::channel(0).0,
+        }
+    }
+    fn push(&self, e: Event) {
+        let mut log = self.entries.lock().expect("event log");
+        log.push(e);
+        self.version.send_replace(log.len());
+    }
+    fn transient(&self, run: RunId, kind: EventKind) {
+        self.push(Event {
+            run,
+            seq: None,
+            kind,
+        })
+    }
+}
+pub struct Events {
+    entries: Arc<Mutex<Vec<Event>>>,
+    index: usize,
+    skip: std::ops::Range<usize>,
+    version: watch::Receiver<usize>,
+    closed: watch::Receiver<Option<Result<(), Error>>>,
+}
+impl Events {
+    pub async fn recv(&mut self) -> Option<Event> {
+        loop {
+            self.version.borrow_and_update();
+            if self.skip.contains(&self.index) {
+                self.index = self.skip.end;
+            }
+            if let Some(e) = self
+                .entries
+                .lock()
+                .expect("event log")
+                .get(self.index)
+                .cloned()
+            {
+                self.index += 1;
+                return Some(e);
+            }
+            if self.closed.borrow().is_some() {
+                return None;
+            }
+            tokio::select! {_ = self.version.changed()=>{}, result=self.closed.changed()=>{if result.is_err(){return None}}}
+        }
+    }
+}
+
+type Reply<T> = oneshot::Sender<Result<T, Error>>;
+enum Command {
+    Say(String, Delivery, Reply<MessageId>),
+    Answer(QuestionId, Decision, Reply<Status>),
+    Stop(Reply<Stopped>),
+    Close,
+    TakeBack(MessageId, Reply<Status>),
+    Forget(psyche_types::SourceRef, Reply<()>),
+    Note(String, Note, Reply<()>),
+    Shorten(String, Reply<()>),
+    Model(Format, String, String, Option<Json>, Reply<()>),
+}
+#[derive(Clone)]
+pub struct Live {
+    tx: mpsc::Sender<Command>,
+    feed: Feed,
+    opened: u64,
+    start: usize,
+    closed: watch::Receiver<Option<Result<(), Error>>>,
+}
+impl Live {
+    pub fn opened_at(&self) -> u64 {
+        self.opened
+    }
+    fn subscribe(&self, index: usize) -> Events {
+        Events {
+            entries: self.feed.entries.clone(),
+            index,
+            skip: 0..0,
+            version: self.feed.version.subscribe(),
+            closed: self.closed.clone(),
+        }
+    }
+    pub fn events(&self) -> Events {
+        self.subscribe(self.start)
+    }
+    pub fn events_after(&self, seq: u64) -> Events {
+        let log = self.feed.entries.lock().expect("event log");
+        // publish_open appends outstanding questions after the history for
+        // events(). Their original journal positions already cover replay.
+        let mut reminders = log
+            .iter()
+            .enumerate()
+            .skip(self.start)
+            .filter(|(_, e)| e.seq.is_some_and(|n| n <= self.opened))
+            .map(|(i, _)| i);
+        let skip = match reminders.next() {
+            Some(first) => first..reminders.next_back().unwrap_or(first) + 1,
+            None => 0..0,
+        };
+        let index = log
+            .iter()
+            .enumerate()
+            .rposition(|(i, e)| !skip.contains(&i) && e.seq.is_some_and(|n| n <= seq))
+            .map_or(0, |i| i + 1);
+        let mut events = self.subscribe(index);
+        events.skip = skip;
+        events
+    }
+    async fn request<T>(&self, build: impl FnOnce(Reply<T>) -> Command) -> Result<T, Error> {
+        let (send, recv) = oneshot::channel();
+        self.tx.send(build(send)).await.map_err(|_| Error::Closed)?;
+        recv.await.map_err(|_| Error::Closed)?
+    }
+    pub async fn say(
+        &self,
+        text: impl Into<String>,
+        delivery: Delivery,
+    ) -> Result<MessageId, Error> {
+        self.request(|reply| Command::Say(text.into(), delivery, reply))
+            .await
+    }
+    pub async fn answer(&self, id: QuestionId, decision: Decision) -> Result<Status, Error> {
+        self.request(|reply| Command::Answer(id, decision, reply))
+            .await
+    }
+    /// Withdraw at the seat first, then record the source revision in this session.
+    /// Repeat on reopen if completion was uncertain.
+    pub async fn forget(&self, source: psyche_types::SourceRef) -> Result<(), Error> {
+        self.request(|r| Command::Forget(source, r)).await
+    }
+    pub async fn take_back(&self, id: MessageId) -> Result<Status, Error> {
+        self.request(|reply| Command::TakeBack(id, reply)).await
+    }
+    pub async fn stop(&self) -> Result<Stopped, Error> {
+        self.request(Command::Stop).await
+    }
+    pub async fn add_note(&self, plug: String, note: Note) -> Result<(), Error> {
+        self.request(|reply| Command::Note(plug, note, reply)).await
+    }
+    pub async fn shorten(&self, words: String) -> Result<(), Error> {
+        self.request(|reply| Command::Shorten(words, reply)).await
+    }
+    pub async fn change_model(
+        &self,
+        format: Format,
+        model: String,
+        effort: String,
+        thinking: Option<Json>,
+    ) -> Result<(), Error> {
+        self.request(|reply| Command::Model(format, model, effort, thinking, reply))
+            .await
+    }
+    pub async fn close(&self) -> Result<(), Error> {
+        let mut closed = self.closed.clone();
+        let _ = self.tx.send(Command::Close).await;
+        let end = closed
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| Error::Closed)?;
+        end.clone().unwrap_or(Err(Error::Closed))
+    }
+}

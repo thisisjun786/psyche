@@ -9,7 +9,11 @@ fn a_sound_seat_breaks_no_rule() {
 }
 #[test]
 fn each_missing_rule_is_caught() {
-    let cases: [(&str, &str); 22] = [
+    let cases: [(&str, &str); 26] = [
+        ("unseen", "a first claim registers an outside source"),
+        ("higher", "a higher revision fences an earlier claim"),
+        ("lower", "a lower revision after commit is changed"),
+        ("forget-early", "withdrawal before first sight is permanent"),
         ("owner", "a step is committed and read back"),
         (
             "already",

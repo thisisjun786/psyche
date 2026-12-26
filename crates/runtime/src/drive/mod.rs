@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: MIT
+//! Run at most one proposed step per wake.
+pub mod seat;
+pub mod seat_test;
+use crate::host::private::PrivateHost;
+use psyche_outlets::{
+    At, BoxFuture, Cancel, Owner,
+    commit::{Claim, Claimed, Commit, Committed, Proposal, Refusal, Step, StepKey, Unsure},
+    model::Usage,
+    run::{Asked, Host, PrivateEnd, Runs, Todo, Worker, WorkerError},
+};
+use std::sync::Arc;
+
+/// A caller chooses when to wake again. No work is queued here.
+pub struct Driver<'a> {
+    pub seat: Arc<dyn DriverSeat>,
+    pub host: Runner<'a>,
+    pub owner: &'a Owner,
+    pub hold_ms: u64,
+    pub max_tries: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disposition {
+    Answer,
+    GiveUp,
+    Ready,
+}
+
+/// Commit and update the consecutive give-up count under the same fence.
+/// Only newly written steps count. The third give-up still commits.
+pub trait DriverSeat: Commit {
+    fn halted<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+    ) -> BoxFuture<'a, Result<Option<[StepKey; 3]>, Unsure>>;
+    fn resume<'a>(&'a self, engine: &'a str, owner: &'a Owner)
+    -> BoxFuture<'a, Result<(), Unsure>>;
+    fn finish_step(
+        &self,
+        claim: Claim,
+        proposal: Proposal,
+        disposition: Disposition,
+    ) -> BoxFuture<'_, Result<Committed, Unsure>>;
+}
+
+fn lease(todo: &Todo, minimum: u64) -> u64 {
+    let Todo::Ask(_, runs) = todo else {
+        return minimum.max(1);
+    };
+    // A run's wall limit includes its transport retries, waits and shape repairs.
+    // Only one run can be shortened. Reserve the longest run a second time.
+    let mut total = 0u64;
+    let mut longest = 0u64;
+    for run in runs.iter() {
+        longest = longest.max(run.limits.ms);
+        total = total.saturating_add(run.limits.ms);
+    }
+    minimum.max(total.saturating_add(longest).saturating_add(1))
+}
+
+pub enum Runner<'a> {
+    Private(&'a PrivateHost),
+    /// Alternative extraction strategies must check sources on internal retries.
+    Other(&'a dyn Host),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Quiet,
+    Already,
+    Held(At),
+    Refused(Refusal),
+    Committed(Committed),
+    Unreadable,
+    ModelRefused(String),
+    Halted([StepKey; 3]),
+    Cancelled,
+    Yielded,
+    ModelFailed(String),
+    Worker(WorkerError),
+    Unsure(Unsure),
+}
+
+/// A receipt survives even if the seat failed after the model answered.
+#[derive(Debug)]
+pub struct Work {
+    pub outcome: Outcome,
+    pub usage: Vec<Usage>,
+}
+
+impl Driver<'_> {
+    pub async fn work(&self, worker: &dyn Worker, now: At, cancel: &Cancel) -> Work {
+        let mut usage = Vec::new();
+        let outcome = self
+            .step(worker, now, cancel, &mut usage)
+            .await
+            .unwrap_or_else(Outcome::Unsure);
+        Work { outcome, usage }
+    }
+
+    async fn step(
+        &self,
+        worker: &dyn Worker,
+        now: At,
+        cancel: &Cancel,
+        usage: &mut Vec<Usage>,
+    ) -> Result<Outcome, Unsure> {
+        if cancel.is_cancelled() {
+            return Ok(Outcome::Cancelled);
+        }
+        if let Some(keys) = self.seat.halted(worker.name(), self.owner).await? {
+            return Ok(Outcome::Halted(keys));
+        }
+        let todo = match worker.next(self.owner, now).await {
+            Ok(Some(todo)) => todo,
+            Ok(None) => return Ok(Outcome::Quiet),
+            Err(e) => return Ok(Outcome::Worker(e)),
+        };
+        let step = match &todo {
+            Todo::Ask(step, _) | Todo::Ready(step, _) => step,
+        };
+        if step.owner != *self.owner
+            || step.engine != worker.name()
+            || matches!(&todo, Todo::Ask(_, runs) if runs.iter().any(|run| run.owner != *self.owner))
+        {
+            return Ok(Outcome::Refused(Refusal::NotAllowed));
+        }
+        if cancel.is_cancelled() {
+            return Ok(Outcome::Cancelled);
+        }
+        let claim = match self
+            .seat
+            .claim(
+                step.clone(),
+                now,
+                lease(&todo, self.hold_ms),
+                self.max_tries,
+            )
+            .await?
+        {
+            Claimed::Already => return Ok(Outcome::Already),
+            Claimed::Held(until) => return Ok(Outcome::Held(until)),
+            Claimed::No(reason) => return Ok(Outcome::Refused(reason)),
+            Claimed::GiveUp(c) => {
+                return self
+                    .finish(c, (worker.give_up(step), Disposition::GiveUp), cancel)
+                    .await;
+            }
+            Claimed::Yours(c) => c,
+        };
+        let proposal = match todo {
+            Todo::Ready(_, p) => (p, Disposition::Ready),
+            Todo::Ask(_, run) => {
+                match self.draw(worker, claim.step(), run, cancel, usage).await {
+                    Ok(p) => p,
+                    // Leave the counted attempt in place until the lease expires.
+                    Err(reason @ (Outcome::Unreadable | Outcome::ModelRefused(_)))
+                        if !cancel.is_cancelled() =>
+                    {
+                        return Ok(reason);
+                    }
+                    Err(reason) => {
+                        self.seat.release(claim).await?;
+                        return Ok(if cancel.is_cancelled() {
+                            Outcome::Cancelled
+                        } else {
+                            reason
+                        });
+                    }
+                }
+            }
+        };
+        self.finish(claim, proposal, cancel).await
+    }
+
+    async fn finish(
+        &self,
+        claim: Claim,
+        (proposal, disposition): (Proposal, Disposition),
+        cancel: &Cancel,
+    ) -> Result<Outcome, Unsure> {
+        if cancel.is_cancelled() {
+            self.seat.release(claim).await?;
+            return Ok(Outcome::Cancelled);
+        }
+        // Never replay a write after Unsure. The next wake claims by the same stable key.
+        self.seat
+            .finish_step(claim, proposal, disposition)
+            .await
+            .map(Outcome::Committed)
+    }
+
+    async fn draw(
+        &self,
+        worker: &dyn Worker,
+        step: &Step,
+        runs: Runs,
+        cancel: &Cancel,
+        usage: &mut Vec<Usage>,
+    ) -> Result<(Proposal, Disposition), Outcome> {
+        let mut shortened = false;
+        let mut answers = Vec::new();
+        let guarded;
+        let host: &dyn Host = match self.host {
+            Runner::Private(host) => {
+                guarded = host.guarded(self.seat.clone(), step.basis.clone());
+                &guarded
+            }
+            Runner::Other(host) => host,
+        };
+        for mut asked in std::iter::once(*runs.first).chain(runs.others) {
+            loop {
+                if asked.owner != *self.owner {
+                    return Err(Outcome::Refused(Refusal::NotAllowed));
+                }
+                if cancel.is_cancelled() {
+                    return Err(Outcome::Cancelled);
+                }
+                if matches!(self.host, Runner::Other(_))
+                    && !crate::host::fallen(self.seat.as_ref(), &step.basis)
+                        .await
+                        .map_err(Outcome::Unsure)?
+                        .is_empty()
+                {
+                    return Err(Outcome::Refused(Refusal::Withdrawn));
+                }
+                if cancel.is_cancelled() {
+                    return Err(Outcome::Cancelled);
+                }
+                let looks = worker.looks().map(|reader| (step, reader));
+                if !asked.looks.is_empty() && looks.is_none() {
+                    return Err(Outcome::ModelRefused("missing look handler".into()));
+                }
+                let result = host.private(asked.clone(), looks, cancel).await;
+                usage.extend(result.usage);
+                if cancel.is_cancelled() {
+                    return Err(Outcome::Cancelled);
+                }
+                match result.end {
+                    PrivateEnd::Answer(json) => {
+                        answers.push((asked, json));
+                        break;
+                    }
+                    PrivateEnd::Unreadable => return Err(Outcome::Unreadable),
+                    PrivateEnd::Refused(reason) => return Err(Outcome::ModelRefused(reason)),
+                    PrivateEnd::Cancelled => return Err(Outcome::Cancelled),
+                    PrivateEnd::Yielded => return Err(Outcome::Yielded),
+                    PrivateEnd::ModelFailed(reason) => return Err(Outcome::ModelFailed(reason)),
+                    PrivateEnd::TooLong => {
+                        if shortened {
+                            return Ok((worker.give_up(step), Disposition::GiveUp));
+                        }
+                        let Some(mut smaller) = worker.shorter(step, &asked) else {
+                            return Ok((worker.give_up(step), Disposition::GiveUp));
+                        };
+                        smaller.limits.ms = smaller.limits.ms.min(asked.limits.ms);
+                        shortened = true;
+                        asked = smaller;
+                    }
+                }
+            }
+        }
+        let asked: Vec<_> = answers
+            .iter()
+            .map(|(run, answer)| Asked { run, answer })
+            .collect();
+        worker
+            .read(step, &asked)
+            .map(|p| (p, Disposition::Answer))
+            .map_err(|_| Outcome::Unreadable)
+    }
+}

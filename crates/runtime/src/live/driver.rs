@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: MIT
+use super::{stream::Report, workers::Workers, *};
+use crate::host::session::SessionOutlets;
+use psyche_loop::{Do, Event as Input, Run, State, Why};
+use psyche_record::Session;
+use psyche_types::{ActResult, Cancel, ChildHow, ChildSettled, Entry, QuestionWhy};
+use std::{
+    collections::{HashMap, VecDeque},
+    future::pending,
+    time::Duration,
+};
+use tokio::{
+    task::JoinHandle,
+    time::{Instant, sleep_until},
+};
+
+pub(super) struct Driver {
+    pub(super) app: Icarus,
+    pub(super) session: Session<Journal>,
+    pub(super) journal: Journal,
+    pub(super) run: Run,
+    pub(super) opened: u64,
+    pub(super) feed: Feed,
+    pub(super) active: bool,
+    pub(super) workers: Option<Workers>,
+    pub(super) timeout: Duration,
+    pub(super) cancel: Cancel,
+    pub(super) queue: VecDeque<Do>,
+    pub(super) flight: Option<JoinHandle<Report>>,
+    pub(super) wake: Option<(Instant, u64)>,
+    pub(super) answer: Option<String>,
+    pub(super) allowed: HashMap<u64, psyche_permission::Allowed>,
+    pub(super) published: u64,
+    pub(super) delay: u64,
+    pub(super) closing: bool,
+    pub(super) notifications: Option<(Vec<psyche_types::ChildStarted>, String)>,
+}
+impl Driver {
+    pub(super) fn outlets(&mut self) -> SessionOutlets<'_, Journal> {
+        SessionOutlets {
+            session: &mut self.session,
+            plugs: &self.app.parts.plugs,
+            cancel: &self.cancel,
+        }
+    }
+    pub(super) fn failure(&self, text: String) {
+        self.feed
+            .transient(self.session.run(), EventKind::Failure(text))
+    }
+    fn publish(&mut self) -> Result<(), Error> {
+        let items = self.session.items()?;
+        let latest = items.last().map_or(0, |i| i.seq);
+        if latest > self.published {
+            for event in events::project(&items, self.session.read()) {
+                if event.seq.is_some_and(|n| n > self.published) {
+                    self.feed.push(event)
+                }
+            }
+            self.published = latest;
+        }
+        Ok(())
+    }
+    pub(super) async fn input(&mut self, e: Input) -> Result<(), Error> {
+        self.transition(e, Vec::new()).await
+    }
+
+    // A reply without its reducer input would be replayed as unfinished work.
+    pub(super) async fn transition(
+        &mut self,
+        e: Input,
+        mut entries: Vec<Entry>,
+    ) -> Result<(), Error> {
+        let mut next = self.run.clone();
+        if matches!(e, Input::Answered { .. } | Input::Called { .. }) {
+            let items = self.session.items()?;
+            replay::acknowledge(
+                &mut next,
+                &e,
+                items.iter().filter_map(|i| match i.event {
+                    Entry::Placed(id) if i.run == self.session.run() => Some(id),
+                    _ => None,
+                }),
+            );
+        }
+        let effects = next.on(e.clone());
+        // Stop signals precede the write. A checkpoint instead persists its
+        // crash count before attempting another cancellation.
+        if matches!(effects.first(), Some(Do::Cut(_))) {
+            self.cancel.cancel();
+            if let Some(w) = &mut self.workers {
+                w.signal()
+            }
+        }
+        if effects
+            .iter()
+            .any(|d| matches!(d, Do::Write | Do::Checkpoint(_)))
+            && !matches!(e, Input::Said { .. })
+        {
+            let question = match e {
+                Input::Ask { .. } => Some(QuestionWhy::Permission),
+                Input::Checked {
+                    found: psyche_loop::Found::CannotTell,
+                    ..
+                } => Some(QuestionWhy::Unknown),
+                _ => None,
+            };
+            let retry = matches!(e, Input::Failed { .. })
+                && effects.iter().any(|d| matches!(d, Do::WakeLater { .. }));
+            entries.push(Entry::Loop(e));
+            // Revival re-arms the timer from the marker following Failed.
+            if retry {
+                entries.push(Entry::Retrying {
+                    after_ms: self.delay,
+                    reason: "temporary model failure".into(),
+                });
+            }
+            // PowerOn reissues previously recorded questions. Only a new
+            // decision creates a question, with the revision chosen by on().
+            if let Some(why) = question
+                && let Some(Do::AskPerson(act)) =
+                    effects.iter().find(|d| matches!(d, Do::AskPerson(_)))
+            {
+                let prior = self.run.acts[act.id as usize].0;
+                let (call_id, mut call) = self.call(prior)?;
+                call.act = *act;
+                entries.push(Entry::Question {
+                    id: QuestionId((self.session.read().len() + entries.len()) as u64 + 1),
+                    call_id,
+                    call,
+                    why,
+                });
+            }
+        }
+        if let Err(err) = self.session.record_batch(entries).await {
+            if effects
+                .iter()
+                .any(|d| matches!(d, Do::Cut(_) | Do::Checkpoint(_)))
+            {
+                self.cut().await?;
+            }
+            return Err(err.into());
+        }
+        self.run = next;
+        self.queue.extend(effects);
+        Ok(())
+    }
+    pub(super) async fn cut(&mut self) -> Result<bool, Error> {
+        self.cancel.cancel();
+        let sure = match &mut self.workers {
+            Some(w) => w.cut().await,
+            None => true,
+        };
+        self.cancel = Cancel::default();
+        if let Some(task) = self.flight.take() {
+            let mut report = task
+                .await
+                .map_err(|_| Error::Invalid("model worker failed"))?;
+            self.receipt(&mut report).await?;
+        }
+        Ok(sure)
+    }
+    pub(super) async fn effects(&mut self) -> Result<(), Error> {
+        while let Some(effect) = self.queue.pop_front() {
+            match effect {
+                Do::Write | Do::TellStopped | Do::ReturnUnread { .. } => {}
+                Do::Prepare { attempt } => self.prepare(attempt).await?,
+                Do::CallModel { attempt } => self.send(attempt).await?,
+                Do::Cut(_) | Do::Checkpoint(_) => {
+                    let cut = match effect {
+                        Do::Cut(n) => n,
+                        Do::Checkpoint(s) => s.cut(),
+                        _ => unreachable!(),
+                    };
+                    let sure = self.cut().await?;
+                    if !sure
+                        && !matches!(self.run.state, State::Stopping | State::Reviving)
+                        && self.run.why != Why::StillRunning
+                    {
+                        return Err(Error::Failure("worker termination unconfirmed".into()));
+                    }
+                    let stopped = self
+                        .workers
+                        .as_mut()
+                        .map(Workers::drain_stopped)
+                        .unwrap_or_default();
+                    let entries = self.complete_slots(stopped)?;
+                    self.transition(Input::Gone { cut, sure }, entries).await?;
+                }
+                Do::WakeLater { attempt } => {
+                    self.wake = Some((Instant::now() + Duration::from_millis(self.delay), attempt));
+                }
+                Do::ReportFailure { .. } => self.failure("model call failed while waiting".into()),
+                Do::Compact { attempt } => {
+                    let success = self.compact(attempt).await?;
+                    if !success {
+                        self.failure("The current request exceeds the model context and no earlier exchange can be shortened safely.".into());
+                    }
+                    self.input(Input::Compacted { attempt, success }).await?
+                }
+                other => self.action(other).await?,
+            }
+        }
+        if self.active && self.run.state == State::Ended {
+            let mut entries = self.complete_slots(vec![])?;
+            // A child settlement is itself the parent's result. Keep the
+            // start order and consume only settlements in this run, even
+            // when a provider reuses a call ID in a later answer.
+            let mut children = Vec::new();
+            for item in self
+                .session
+                .items()?
+                .into_iter()
+                .filter(|i| i.run == self.session.run())
+            {
+                match item.event {
+                    Entry::ChildStarted(start) => children.push(start),
+                    Entry::ChildSettled(end) => children.retain(|c| c.call_id != end.call_id),
+                    _ => {}
+                }
+            }
+            entries.extend(children.iter().map(|child| {
+                Entry::ChildSettled(ChildSettled {
+                    call_id: child.call_id.clone(),
+                    how: ChildHow::Unknown,
+                    result: "The child outcome is unknown.".into(),
+                })
+            }));
+            let why = format!("{:?}", self.run.why);
+            let answer = if self.run.why == Why::Answer {
+                self.answer.take()
+            } else {
+                None
+            };
+            entries.push(Entry::Ended {
+                why: why.clone(),
+                answer,
+            });
+            self.session.record_batch(entries).await?;
+            self.active = false;
+            self.wake = None;
+            self.publish()?;
+            self.notifications = Some((children, why));
+            if self.published != u64::MAX {
+                self.notify_end().await?;
+            }
+        }
+        self.publish()
+    }
+    async fn notify_end(&mut self) -> Result<(), Error> {
+        if let Some((children, why)) = self.notifications.take() {
+            for child in children {
+                self.outlets()
+                    .child_ended(child.child.name, psyche_types::How::Unknown)
+                    .await?;
+            }
+            self.outlets().ended(why).await?;
+        }
+        Ok(())
+    }
+    pub(super) async fn run(&mut self, mut rx: mpsc::Receiver<Command>) -> Result<(), Error> {
+        self.notify_end().await?;
+        loop {
+            self.effects().await?;
+            if self.closing {
+                return Ok(());
+            }
+            tokio::select! {
+                command=rx.recv()=>self.command(command.unwrap_or(Command::Close)).await?,
+                report=async{match &mut self.flight{Some(task)=>task.await,None=>pending().await}}=>{
+                    self.flight=None;
+                    self.returned(report.map_err(|_|Error::Invalid("model worker failed"))?).await?;
+                },
+                (act,result)=async{match &mut self.workers{Some(w)=>w.finished().await,None=>pending::<(Act,ActResult)>().await}}=>self.finished(act,result).await?,
+                attempt=async{match self.wake{Some((at,n))=>{sleep_until(at).await;n},None=>pending().await}}=>{
+                    self.wake=None;
+                    self.input(Input::Wake{attempt}).await?;
+                }
+            }
+        }
+    }
+}

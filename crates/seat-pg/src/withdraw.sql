@@ -21,6 +21,8 @@ ordered AS (
     ) live
 ),
 marked AS (
+    -- Migration 003 clears each newly fallen record body on this update,
+    -- including the root (whose ordering position uses a synthetic seq).
     UPDATE psyche_seat.sources s
     SET fallen = (SELECT last_fall FROM psyche_seat.seats WHERE id = $1) + o.position
     FROM ordered o WHERE s.ctid = o.ctid

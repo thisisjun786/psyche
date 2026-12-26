@@ -114,6 +114,7 @@ async fn begin(client: &mut Client) -> Result<Transaction<'_>> {
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001.sql"),
     include_str!("../migrations/002.sql"),
+    include_str!("../migrations/003.sql"),
 ];
 
 async fn migrate(tx: &Transaction<'_>) -> Result<()> {

@@ -192,7 +192,7 @@ impl Worker for Scene {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn shortened_input_and_all_answers_go_to_one_commit() {
     let scene = Scene::new().await;
     let script = Script {
@@ -226,7 +226,7 @@ async fn shortened_input_and_all_answers_go_to_one_commit() {
     assert_eq!(scene.run(2, vec![]).await, Outcome::Quiet);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn no_partial_commit_and_no_penalty_for_interruption() {
     let s = Scene::new().await;
     for (end, expected) in [
@@ -260,7 +260,7 @@ async fn no_partial_commit_and_no_penalty_for_interruption() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn unchanged_shortening_gives_up_and_one_gap_after_a_week() {
     let s = Scene::new().await;
     s.run(0, vec![PrivateEnd::TooLong, PrivateEnd::TooLong])
@@ -279,7 +279,7 @@ async fn unchanged_shortening_gives_up_and_one_gap_after_a_week() {
     assert_eq!(s.run(604_800_000, vec![]).await, Outcome::Quiet);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancel_during_read_releases_and_withdrawal_prevents_next_send() {
     let mut s = Scene::new().await;
     s.on_read = true;

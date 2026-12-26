@@ -10,6 +10,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 ALLOWED = {
+    "psyche-runtime": {"psyche-types", "psyche-outlets", "psyche-loop", "psyche-permission", "psyche-record", "psyche-model", "psyche-compact", "psyche-children"},
     "psyche-types": set(),
     "psyche-loop": {"psyche-types"},
     "psyche-outlets": {"psyche-types"},
@@ -19,7 +20,7 @@ ALLOWED = {
     "psyche-children": {"psyche-types", "psyche-outlets"},
     "psyche-record": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-masking"},
 }
-OPTIONAL = {"psyche-compact", "psyche-children"}
+OPTIONAL = {"psyche-compact", "psyche-children", "psyche-runtime"}
 
 
 def check_repo(root: Path) -> list[str]:

@@ -1,0 +1,32 @@
+# FileSeat
+
+For tests and engine proofs only. This is no database. Each operation blocks
+its thread and reads a complete JSON snapshot. Use a trusted local directory
+with file locks and atomic rename. Reserve the `.lock` and `.pending` siblings
+for this seat. On Unix the writer also syncs the directory after the rename.
+Withdrawal hides records from reads but leaves their bytes on disk.
+
+Open a file in an existing directory, call `start` on the engine and `put`
+its external sources. The `record:` prefix belongs to the seat. Withdrawal
+is permanent for that ID. A revision change invalidates pending proposals
+but leaves earlier records visible until withdrawal.
+
+`Step.basis` must stand at claim and again at commit. Withdrawing only that
+basis later leaves the committed record readable. After commit, withdrawal
+propagates through `Proposal.made_from` and its descendants. The proposing
+engine must include every contributing source there. For example, a step
+can check a whole stretch while a record depends on just one quoted line.
+
+Keys and retry counts are scoped by engine and owner. Expiry permits takeover
+at the next `claim`. The commit contract supplies no clock, so takeover fences
+the previous holder. `Proposal.at` is event time. By default the seat accepts
+any nonblank kind and preserves body text verbatim. Apply `with_kind_policy`
+on each opened handle to restrict kinds by engine and owner.
+
+A later database seat also needs `drive::DriverSeat`. Run both the public
+outlet kit and `drive::seat_test::check`. Store the last consecutive give-up
+keys per engine and owner in the commit transaction. The third key halts
+that owner. A committed answer clears the count. A ready proposal, rejected
+answer, withdrawal or restart leaves it alone. Only the caller's explicit
+`DriverSeat::resume` lifts a halt. A hold more than twice its original
+duration ahead of the supplied time can be reclaimed after clock rollback.

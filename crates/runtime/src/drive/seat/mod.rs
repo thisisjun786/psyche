@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Small synchronous file seat for proof runs. See README.md for storage assumptions.
+mod finish;
+mod snapshot;
+
+use psyche_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::Path};
+
+use super::{Disposition, DriverSeat};
+use snapshot::Snapshot;
+
+type Policy = dyn Fn(&str, &Owner, &str) -> bool + Send + Sync;
+
+pub struct FileSeat {
+    file: Snapshot,
+    allows: Box<Policy>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct State {
+    engines: BTreeMap<String, Engine>,
+    sources: BTreeMap<String, Option<u64>>,
+    fence: u64,
+    pending: Vec<Attempt>,
+    records: Vec<Row>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Engine {
+    running: bool,
+    generation: u64,
+    #[serde(default)]
+    consecutive: Vec<Streak>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Streak {
+    owner: [String; 3],
+    keys: Vec<String>,
+}
+
+impl Engine {
+    fn halted(&self, owner: &Owner) -> Option<[StepKey; 3]> {
+        let streak = self
+            .consecutive
+            .iter()
+            .find(|s| s.owner == owner_parts(owner))?;
+        let [a, b, c] = streak.keys.as_slice() else {
+            return None;
+        };
+        Some([a, b, c].map(|key| StepKey(key.clone())))
+    }
+    fn clear(&mut self, owner: &Owner) {
+        self.consecutive.retain(|s| s.owner != owner_parts(owner));
+    }
+}
+
+type Sources = Vec<(String, u64)>;
+
+fn sources(list: &[SourceRef]) -> Sources {
+    list.iter().map(|s| (s.id.clone(), s.revision)).collect()
+}
+
+#[derive(PartialEq, Serialize, Deserialize)]
+struct Work {
+    engine: String,
+    owner: [String; 3],
+    key: String,
+    basis: Sources,
+    seen: Option<u64>,
+}
+
+impl Work {
+    fn from_step(step: &Step) -> Self {
+        Self {
+            engine: step.engine.clone(),
+            owner: owner_parts(&step.owner).map(String::from),
+            key: step.key.0.clone(),
+            basis: sources(&step.basis),
+            seen: step.seen,
+        }
+    }
+
+    fn belongs_to(&self, engine: &str, owner: &Owner) -> bool {
+        self.engine == engine && self.owner == owner_parts(owner)
+    }
+
+    fn matches(&self, step: &Step) -> bool {
+        self.key == step.key.0 && self.belongs_to(&step.engine, &step.owner)
+    }
+}
+
+fn owner_parts(owner: &Owner) -> [&str; 3] {
+    [owner.product(), owner.person(), owner.agent()]
+}
+
+#[derive(Serialize, Deserialize)]
+struct Attempt {
+    work: Work,
+    generation: u64,
+    fence: u64,
+    until: u64,
+    #[serde(default)]
+    hold_ms: u64,
+    tries: u64,
+}
+
+impl Attempt {
+    fn holds(&self, claim: &Claim) -> bool {
+        self.fence != 0
+            && self.fence == claim.fence()
+            && self.generation == claim.generation()
+            && self.work == Work::from_step(claim.step())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Row {
+    seq: u64,
+    work: Work,
+    kind: String,
+    at: u64,
+    body: String,
+    made_from: Sources,
+}
+
+impl Row {
+    fn source(&self) -> String {
+        format!("record:{}", self.seq)
+    }
+
+    fn record(&self, owner: &Owner) -> Record {
+        Record {
+            seq: self.seq,
+            engine: self.work.engine.clone(),
+            owner: owner.clone(),
+            key: StepKey(self.work.key.clone()),
+            proposal: Proposal {
+                kind: self.kind.clone(),
+                at: At(self.at),
+                body: psyche_outlets::Json(self.body.clone()),
+                made_from: self
+                    .made_from
+                    .iter()
+                    .map(|(id, revision)| SourceRef {
+                        id: id.clone(),
+                        revision: *revision,
+                    })
+                    .collect(),
+            },
+        }
+    }
+}
+
+impl State {
+    fn revision(&self, id: &str) -> Option<u64> {
+        self.sources.get(id).copied().flatten()
+    }
+
+    fn check(&self, refs: &[SourceRef]) -> Result<(), Refusal> {
+        for source in refs {
+            if self.revision(&source.id).ok_or(Refusal::Withdrawn)? != source.revision {
+                return Err(Refusal::Changed);
+            }
+        }
+        Ok(())
+    }
+
+    fn finished(&self, step: &Step) -> Option<u64> {
+        self.records
+            .iter()
+            .find(|r| r.work.matches(step))
+            .map(|r| r.seq)
+    }
+
+    fn authorize(&self, claim: &Claim, proposal: &Proposal) -> Result<usize, Refusal> {
+        let step = claim.step();
+        let engine = self.engines.get(&step.engine).ok_or(Refusal::Stopped)?;
+        if !engine.running || engine.generation != claim.generation() {
+            return Err(Refusal::Stopped);
+        }
+        let index = self
+            .pending
+            .iter()
+            .position(|a| a.holds(claim))
+            .ok_or(Refusal::NotHeld)?;
+        self.check(&step.basis)?;
+        self.check(&proposal.made_from)?;
+        if let Some(seen) = step.seen {
+            let latest = self
+                .records
+                .iter()
+                .rev()
+                .find(|r| r.work.belongs_to(&step.engine, &step.owner))
+                .map_or(0, |r| r.seq);
+            if latest != seen {
+                return Err(Refusal::Changed);
+            }
+        }
+        Ok(index)
+    }
+}
+
+fn increment(n: u64) -> Result<u64, Unsure> {
+    n.checked_add(1)
+        .ok_or_else(|| Unsure("seat counter exhausted".into()))
+}
+
+impl FileSeat {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, Unsure> {
+        Ok(Self {
+            file: Snapshot::open(path.as_ref())?,
+            allows: Box::new(|_, _, _| true),
+        })
+    }
+
+    /// Apply a policy to (engine, owner, proposal kind) on this handle.
+    pub fn with_kind_policy(
+        mut self,
+        allows: impl Fn(&str, &Owner, &str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.allows = Box::new(allows);
+        self
+    }
+
+    pub fn put(&self, source: &SourceRef) -> Result<(), Unsure> {
+        self.file.update(|state| {
+            if source.id.starts_with("record:") || state.sources.get(&source.id) == Some(&None) {
+                return Err(Unsure("reserved or withdrawn source".into()));
+            }
+            state
+                .sources
+                .insert(source.id.clone(), Some(source.revision));
+            Ok(())
+        })
+    }
+
+    pub fn withdraw(&self, id: &str) -> Result<(), Unsure> {
+        self.file.update(|state| {
+            if id.starts_with("record:") && !state.sources.contains_key(id) {
+                return Err(Unsure("unknown record".into()));
+            }
+            state.sources.insert(id.into(), None);
+            // Every edge points backwards in commit order. One forward pass
+            // marks the entire provenance chain. Basis guards only pending work.
+            for row in &state.records {
+                if row
+                    .made_from
+                    .iter()
+                    .any(|(id, _)| state.revision(id).is_none())
+                {
+                    state.sources.insert(row.source(), None);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn switch(&self, engine: &str, running: bool) -> Result<u64, Unsure> {
+        self.file.update(|state| {
+            let e = state.engines.entry(engine.into()).or_default();
+            if running && e.running {
+                return Ok(e.generation);
+            }
+            e.generation = increment(e.generation)?;
+            e.running = running;
+            Ok(e.generation)
+        })
+    }
+}
+
+impl Commit for FileSeat {
+    fn claim<'a>(
+        &'a self,
+        step: Step,
+        now: At,
+        hold_ms: u64,
+        max_tries: u8,
+    ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
+        Box::pin(async move {
+            self.file.update(|state| {
+                if state.finished(&step).is_some() {
+                    return Ok(Claimed::Already);
+                }
+                let Some(e) = state.engines.get(&step.engine).filter(|e| e.running) else {
+                    return Ok(Claimed::No(Refusal::Stopped));
+                };
+                if e.halted(&step.owner).is_some() {
+                    return Ok(Claimed::No(Refusal::Stopped));
+                }
+                if let Err(reason) = state.check(&step.basis) {
+                    return Ok(Claimed::No(reason));
+                }
+                let mut tries = 0;
+                if let Some(i) = state.pending.iter().position(|a| a.work.matches(&step)) {
+                    let prior = &state.pending[i];
+                    tries = prior.tries;
+                    let duration = if prior.hold_ms == 0 {
+                        hold_ms
+                    } else {
+                        prior.hold_ms
+                    };
+                    if prior.until > now.0 && prior.until - now.0 <= duration.saturating_mul(2) {
+                        if prior.generation == e.generation {
+                            return Ok(Claimed::Held(At(prior.until)));
+                        }
+                        // A stop cancelled a live lease. Its late release cannot
+                        // reach this replacement, so refund it on takeover.
+                        tries -= 1;
+                    }
+                    state.pending.swap_remove(i);
+                }
+                state.fence = increment(state.fence)?;
+                state.pending.push(Attempt {
+                    work: Work::from_step(&step),
+                    generation: e.generation,
+                    fence: state.fence,
+                    until: now.0.saturating_add(hold_ms),
+                    hold_ms,
+                    tries: increment(tries)?,
+                });
+                let claim = Claim::issue(step, e.generation, state.fence);
+                Ok(if tries >= u64::from(max_tries) {
+                    Claimed::GiveUp(claim)
+                } else {
+                    Claimed::Yours(claim)
+                })
+            })
+        })
+    }
+
+    fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move {
+            self.file.update(|state| {
+                if let Some(a) = state.pending.iter_mut().find(|a| a.holds(&claim)) {
+                    a.tries -= 1;
+                    a.until = 0;
+                    a.fence = 0;
+                }
+                Ok(())
+            })
+        })
+    }
+
+    fn commit<'a>(
+        &'a self,
+        claim: Claim,
+        proposal: Proposal,
+    ) -> BoxFuture<'a, Result<Committed, Unsure>> {
+        self.finish_step(claim, proposal, Disposition::Ready)
+    }
+
+    fn read<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
+        Box::pin(async move {
+            let state = self.file.read()?;
+            Ok(state
+                .records
+                .iter()
+                .filter(|r| r.seq > after && r.work.belongs_to(engine, owner))
+                .filter(|r| state.revision(&r.source()).is_some())
+                .take(limit)
+                .map(|r| r.record(owner))
+                .collect())
+        })
+    }
+
+    fn done<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+        Box::pin(async move {
+            Ok(self
+                .file
+                .read()?
+                .records
+                .into_iter()
+                .filter(|r| r.seq > after && r.work.belongs_to(engine, owner))
+                .take(limit)
+                .map(|r| (r.seq, StepKey(r.work.key)))
+                .collect())
+        })
+    }
+
+    fn fallen<'a>(
+        &'a self,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        Box::pin(async move {
+            let state = self.file.read()?;
+            Ok(sources
+                .iter()
+                .filter(|s| state.revision(&s.id).is_none())
+                .cloned()
+                .collect())
+        })
+    }
+
+    fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
+        Box::pin(async move { self.switch(engine, false) })
+    }
+
+    fn start<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
+        Box::pin(async move { self.switch(engine, true) })
+    }
+}

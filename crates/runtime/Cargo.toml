@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+[package]
+name = "psyche-runtime"
+version.workspace = true
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+psyche-types = { path = "../types" }
+psyche-record = { path = "../record" }
+psyche-model = { path = "../model" }
+psyche-outlets = { path = "../outlets" }
+psyche-loop = { path = "../loop" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jsonschema = { version = "0.66", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+
+[dev-dependencies]
+psyche-permission = { path = "../permission" }
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }

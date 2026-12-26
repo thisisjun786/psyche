@@ -1,0 +1,80 @@
+# Runtime host and driver
+
+Run `cargo test -p psyche-runtime` to exercise scripted plugs, private model
+streams, replay, retries, two concurrent drivers and process death. No model
+account is needed for these tests.
+
+## Session integration
+
+Build one `host::dispatch::Dispatcher` per assembly. Names are stable,
+lowercase and unique throughout the assembly. Keep the dispatcher across
+turns so blocked plugs remain quarantined. Each call takes one input and a
+`Cancel`. `host::session::SessionOutlets` records failures before returning
+contributions. A synchronous plug that blocks its own thread can outlive
+the deadline. Its answers are discarded and that slot stays unavailable.
+
+| Method | Input | Output | Missing answer | Deadline |
+| --- | --- | --- | --- | --- |
+| `instructing` | owner, session | fixed and session parts | refuse opening | 5 s |
+| `opening` | owner, session | notes | omit | 3 s |
+| `heard` | owner, session, words | notes | omit | 1.5 s |
+| `act_before` | owner, session, tool, arguments, outward flag | strictest objection | deny | 2 s |
+| `acts_after` | owner, session, settled acts | notes | omit | 1.5 s |
+| `shortening` | owner, session | notes beside summary | omit | 3 s |
+| `child_ended` | owner, parent, child, outcome | none | continue | 0.5 s |
+| `ended` | owner, optional session, label | wake hint | continue | 0.5 s |
+
+An error, panic, oversized response, deadline or cancellation discards the
+whole contribution. An empty `act_before` returns `NoObjection`. The
+permission gate still decides and the caller must journal authorization
+before executing. Run `host::dispatch::plug_test::check::<O>` with a fresh
+boxed plug, input and expected output in a Tokio test. See `tests/matrix.rs`.
+
+Borrow the current `psyche_record::Session`, dispatcher and cancellation
+flag in `SessionOutlets`. For creation resolve `session::opening_batch`
+before creating a file and pass the result to `Session::record_batch`.
+A required failure returns the list to the caller. On resume
+compare settings in the session owner and reuse the recorded opening.
+Record `Entry::Words` before acknowledging arrival. Call `place` by ID
+after pending result slots have been filled. A repeated answer from one
+heard plug is omitted while that entire answer remains in the request.
+Equality includes note order, visibility and source revisions. Use `before` with the exact
+call before policy evaluation. Record each result in call order, including
+`Pending` where a child or question is parked. Call `after` once when all
+acts from the answer have settled. Supply `shorten` a complete `Shortened`
+with its source revisions and anchors. Key each view by the result entry's
+journal sequence and supply a byte range within its masked text. Runs can
+reuse provider call IDs. Withdrawal preserves the recorded views.
+Notify `ended` and `child_ended`
+after the outcome is durable. Reopen after an uncertain write.
+Optional failures use `PlugFailed`. Each opening or placement and its notes
+share one durable batch, as do withdrawal and replacement.
+
+Call `host::history::prepare` before **every** send. Supply an async
+compactor that accepts surviving originals and returns a completed summary.
+The compactor owns chunk boundaries and progress. A failed rebuild leaves
+the original record intact. A changed source set invalidates the result.
+Two failed source checks stop the request. An absent seat is
+valid when there are no sources to check. `visible` omits hidden and withdrawn
+notes. Withdrawal leaves original model, tool and user text intact, including
+anything repeated there. Start a new session to avoid that context.
+
+## Private work
+
+Share one `host::private::PrivateHost` per runtime. Hold its `person()`
+guard during interactive work. Use a stable lane for each kind of work.
+`Host::private` uses the lane for both prefix and account, validates the
+schema and retains only receipts and the final outcome. A declared read
+requires a `Looks` handler. Use `Runs::one` with empty looks for normal work.
+
+Give a `drive::Driver` an `Arc<dyn DriverSeat>`, `Runner::Private`, owner,
+minimum hold in milliseconds and maximum attempts. Call `work` once per
+wake. The hold covers all run limits and a shortened retry. A failed model
+connection, cancellation or yield releases the claim. Unusable answers and
+permanent refusals consume attempts. Wait until `Held` expires and recheck
+`Unsure` by key. Use `done` to find the next step even after withdrawal.
+`Halted` reports three keys for one engine and owner. Correct the underlying
+problem before explicitly calling `DriverSeat::resume`.
+
+The [file seat](src/drive/seat/README.md) is for tests and proofs. A
+replacement must pass both the outlet seat kit and `drive::seat_test`.

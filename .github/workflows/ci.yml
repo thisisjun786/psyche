@@ -1,20 +1,31 @@
 name: CI
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.only == 'all' && !inputs.target && format('Full CI {0}', github.sha) || github.event_name }}
 
 # Only what runs today. docs/development/not-running-yet.md names every check and test that is missing here, with its reason.
 
 on:
   pull_request:
     branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      only:
+        type: choice
+        options: [all, checks, rust, toolbox]
+        default: all
+      target:
+        description: Commit to inspect in an isolated job
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  # A running push ends, so a newer merge cannot hide its failure. Of the waiting ones only the newest stays.
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Every push, including every migration and every retry, keeps its own run.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -23,18 +34,30 @@ env:
 jobs:
   checks:
     name: Checks
+    if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'checks'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
+          ref: ${{ inputs.target || github.sha }}
           fetch-depth: 2 # HEAD^1 is the newest main
           persist-credentials: false
+      - name: Require a green base or an authorized repair
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.ci.main_gate
       - name: Psyche points to nothing of LINA beyond the known crossings
         run: python3 scripts/ci/check_psyche_alone.py --base HEAD^1
       - name: No secret and no personal data
         env:
-          PERSONAL_DATA_NAMES: ${{ secrets.PERSONAL_DATA_NAMES }}
+          PERSONAL_DATA_NAMES: ${{ !inputs.target && secrets.PERSONAL_DATA_NAMES || '' }}
         run: python3 scripts/ci/check_personal_data.py --base HEAD^1
       - name: Licences and notices
         run: python3 scripts/ci/check_ported_notices.py
@@ -64,13 +87,15 @@ jobs:
         run: python3 scripts/ci/check_core_calls.py
       - name: Frames keep their form
         run: python3 scripts/ci/check_frame_drift.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
       - name: Tests of the scripts
         # The files and tests named here cannot run yet. A new test file runs by itself.
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest==9.1.1 ruamel.yaml==0.18.16
           "$RUNNER_TEMP/venv/bin/python" -m pytest tests/ci -q \
-            --ignore=tests/ci/test_auto_revert.py \
             --ignore=tests/ci/test_ci_stages.py \
             --ignore=tests/ci/test_codex_review_gate.py \
             --deselect=tests/ci/test_cargo_test_parallel.py::test_engine_jobs_cover_full_targets_and_feature_gated_cases \
@@ -82,6 +107,7 @@ jobs:
 
   rust:
     name: Rust
+    if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -90,6 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
+          ref: ${{ inputs.target || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -102,11 +129,13 @@ jobs:
 
   toolbox:
     name: Toolbox
+    if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'toolbox'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
+          ref: ${{ inputs.target || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -117,7 +146,7 @@ jobs:
       - name: Tests of the skills
         # The two tests named here cannot run yet. A new test file runs by itself.
         run: |
-          git ls-files -z 'method-engine/skills/*/scripts/*.test.mjs' | xargs -0 node --test \
+          git ls-files -z 'method-engine/skills/*/scripts/*.test.mjs' | xargs -0 node --test --test-reporter=tap \
             --test-skip-pattern='the base slot image recipe holds the base contract' \
             --test-skip-pattern='the word list is the app'
       - run: bun test watch-pr

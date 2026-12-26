@@ -1,0 +1,174 @@
+name: Investigate a failed merge
+# scripts/ci/main_gate.py finds the run by this name.
+run-name: Failed main CI ${{ github.event.workflow_run.id }}
+
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  baseline:
+    if: &failed >-
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      sha: ${{ steps.select.outputs.sha }}
+    steps:
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.workflow_run.run_number }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          for page in {1..10}; do
+            data=$(gh api "$runs?event=push&branch=$BRANCH&status=success&per_page=100&page=$page")
+            sha=$(jq -r --arg branch "$BRANCH" --argjson before "$BEFORE" '
+              [.workflow_runs[] | select(.event == "push" and .head_branch == $branch
+                and .conclusion == "success" and .run_number < $before)]
+              | max_by(.run_number).head_sha // empty' <<< "$data")
+            if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "sha=$sha" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ $(jq '.workflow_runs | length' <<< "$data") -lt 100 ]]; then break; fi
+          done
+          echo "::error::No earlier green push found. Inspect the failed run manually."
+          exit 1
+
+  investigate:
+    needs: [baseline]
+    if: *failed
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    outputs:
+      culprit: ${{ steps.search.outputs.culprit }}
+      issue: ${{ steps.search.outputs.issue }}
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ needs.baseline.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require an earlier first-parent revision before loading any scripts
+        env:
+          FAILED: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          git rev-list --first-parent "$FAILED^1" |
+            awk -v head="$(git rev-parse HEAD)" '$0 == head { found=1 } END { exit !found }'
+          test -f scripts/ci/device.py
+      - id: search
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.ci.device investigate
+
+  publish:
+    needs: [baseline, investigate]
+    if: needs.investigate.outputs.culprit != ''
+    runs-on: ubuntu-24.04
+    outputs:
+      pull: ${{ steps.open.outputs.pull }}
+      sha: ${{ steps.open.outputs.sha }}
+      run: ${{ steps.open.outputs.run }}
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ needs.baseline.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ needs.investigate.outputs.issue }}
+          CULPRIT: ${{ needs.investigate.outputs.culprit }}
+        run: python3 -m scripts.ci.device publish
+
+  mirror:
+    needs: [baseline, investigate, publish]
+    if: needs.publish.outputs.run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      verified: ${{ steps.results.outputs.verified }}
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ needs.baseline.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: results
+        env: &repair
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ needs.investigate.outputs.issue }}
+          CULPRIT: ${{ needs.investigate.outputs.culprit }}
+          PULL: ${{ needs.publish.outputs.pull }}
+          SHA: ${{ needs.publish.outputs.sha }}
+          RUN_ID: ${{ needs.publish.outputs.run }}
+        run: python3 -m scripts.ci.device mirror
+
+  merge:
+    needs: [baseline, investigate, publish, mirror]
+    if: needs.mirror.outputs.verified == 'yes'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ needs.baseline.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - env: *repair
+        run: python3 -m scripts.ci.device merge
+
+  report:
+    needs: [baseline, investigate, publish, mirror, merge]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      # Uses nothing from the repository, so a merge that breaks the device cannot silence it.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ needs.investigate.outputs.issue }}
+          FAILED: ${{ github.event.workflow_run.html_url }}
+          HEAD: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          device="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          text="CI failed at $HEAD ($FAILED), and the job that takes a bad merge back stopped before it was done ($device). Repair main by hand."
+          if [[ -n "$ISSUE" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -f body="$text"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="CI: main failed at ${HEAD:0:12} and was not repaired" -f body="$text"
+          fi

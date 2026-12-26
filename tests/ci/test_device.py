@@ -1,0 +1,217 @@
+"""Run the retry, search and handoff against real merges and a recording API."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from ruamel.yaml import YAML
+
+from scripts.ci import device, revert_run
+from tests.ci.test_revert_search import git, green, merge  # noqa: F401
+
+
+class Actions:
+    def __init__(self, base, tip):
+        self.run = {"head_sha": tip, "head_branch": "main", "event": "push", "id": 19,
+                    "html_url": "https://example.org/19", "run_number": 7,
+                    "run_attempt": 1, "conclusion": "failure", "path": ".github/workflows/ci.yml"}
+        self.previous = dict(self.run, head_sha=base, run_number=4, conclusion="success")
+        self.current = self.run
+        self.outcome = "failure"
+        self.retries = 0
+        self.comments = []
+
+    def __call__(self, path, method="GET", body=None):
+        route = path.removeprefix("repos/o/r/").split("?")[0]
+        if method == "POST":
+            if route == "issues":
+                return {"number": 9}
+            if route == "issues/9/comments":
+                self.comments.append(body["body"])
+                return
+            assert route == "actions/runs/19/rerun-failed-jobs"
+            self.retries += 1
+            self.current = dict(self.run, run_attempt=2, status="completed", conclusion=self.outcome)
+            return
+        if route.endswith("/jobs"):
+            return {"jobs": [{"name": "Checks", "conclusion": "failure"}]}
+        if route == "actions/runs/19":
+            return self.current
+        if route == "git/ref/heads/main":
+            return {"object": {"sha": self.run["head_sha"]}}
+        assert route == "actions/workflows/ci.yml/runs"
+        return {"workflow_runs": [dict(self.previous, run_number=8), self.previous]}
+
+
+@pytest.mark.parametrize("case", ["bad-first", "bad-second", "once", "migration", "changed", "unstable"])
+def test_retry_to_output(green, tmp_path, monkeypatch, case):
+    first = merge(green, "one", "migrations/001.sql" if case == "migration" else "one")[0]
+    tip = merge(green, "two")[0]
+    culprit = tip if case == "bad-second" else first
+    api = Actions(green, tip)
+    if case == "once":
+        api.outcome = "success"
+    output = tmp_path / "result"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(revert_run.time, "sleep", lambda _: None)
+    monkeypatch.setattr(device.revert_probe, "signature",
+                        lambda repo, run, attempt, job: "other" if case == "changed" and attempt == 2 else "bad")
+    seen = []
+
+    def probe(repo, branch, sha, job):
+        assert (repo, branch, job) == ("o/r", "main", "checks")
+        seen.append(sha)
+        if case == "unstable" and seen.count(culprit) == 2:
+            return ""
+        return "bad" if git("show", f"{sha}:" + ("two" if culprit == tip else
+                        "migrations/001.sql" if case == "migration" else "one")) else ""
+
+    def check(*args):
+        try:
+            return probe(*args)
+        except subprocess.CalledProcessError:
+            return ""
+
+    monkeypatch.setattr(device.revert_probe, "probe", check)
+    device.handle(api, "o/r", api.run, "investigate")
+    assert api.retries == 1
+    if case.startswith("bad-"):
+        assert output.read_text().splitlines() == ["issue=9", f"culprit={culprit}"]
+        assert seen.count(culprit) == 2
+    else:
+        assert not output.exists()
+        message = {"once": "flaky", "changed": "Different", "migration": "migration", "unstable": "repeat"}
+        assert message[case] in api.comments[-1]
+        if case in ("once", "changed"):
+            assert not seen
+
+
+def test_publish_refusal_reaches_issue(monkeypatch):
+    api = Actions("a" * 40, "b" * 40)
+    monkeypatch.setenv("ISSUE", "9")
+    monkeypatch.setenv("CULPRIT", "invalid")
+    device.handle(api, "o/r", api.run, "publish")
+    assert "Manual investigation" in api.comments[-1]
+    assert api.retries == 0
+
+
+@pytest.mark.parametrize("probes, repair", [(100, True), (100, False), (1200, False)])
+def test_probes_do_not_hide_a_green_base(probes, repair):
+    from tests.ci.test_revert_status import Api, RUN, SHA
+
+    api = Api()
+    api.responses[RUN].update(head_branch="main", run_number=5)
+    for job in api.jobs:
+        job["head_branch"] = "main"
+    history = Actions("a" * 40, "b" * 40)
+    history.run["run_number"] = 2000
+    runs = [dict(history.previous, event="workflow_dispatch", run_number=1500-i)
+            for i in range(probes)]
+    if repair:
+        runs.append(api.responses[RUN])
+    runs.append(history.previous)
+    pages = []
+
+    def request(path):
+        if "/workflows/ci.yml/runs?" not in path:
+            return api(path)
+        query = parse_qs(urlsplit(path).query)
+        page = int(query.get("page", ["1"])[0])
+        pages.append(page)
+        assert 1 <= page <= 10 and len(pages) <= 20
+        selected = [r for r in runs if "event" not in query or r["event"] in query["event"]]
+        return {"workflow_runs": selected[100 * (page - 1):100 * page]}
+
+    expected = SHA if repair else history.previous["head_sha"]
+    assert device.last_green(request, "o/r", history.run) == expected
+
+
+def test_dispatch_cannot_investigate(tmp_path, monkeypatch):
+    event = tmp_path / "event"
+    event.write_text(json.dumps({"workflow_run": dict(Actions("a", "b").run, event="workflow_dispatch")}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setattr(device, "handle", lambda *args: pytest.fail("Unexpected investigation"))
+    device.main()
+
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
+
+
+def test_device_revision_precedes_the_suspect(green, tmp_path):
+    script = Path("scripts/ci/device.py")
+    script.parent.mkdir(parents=True)
+    script.write_text("print('green')\n")
+    git("add", str(script))
+    git("commit", "-qm", "install device")
+    green = git("rev-parse", "HEAD")
+    tip, side = merge(green, "broken", "scripts/ci/device.py")
+    jobs = YAML(typ="safe").load(WORKFLOWS / "auto-revert.yml")["jobs"]
+    select = jobs["baseline"]["steps"][0]
+    assert select["env"]["BEFORE"] == "${{ github.event.workflow_run.run_number }}"
+    assert select["env"]["BRANCH"] == "${{ github.event.repository.default_branch }}"
+    output = tmp_path / "output"
+    env = dict(os.environ, GITHUB_OUTPUT=str(output), BEFORE="7", BRANCH="main",
+               GITHUB_REPOSITORY="o/r", FAILED=tip)
+    api = Actions(green, tip)
+    runs = [dict(api.previous, run_number=8, head_sha=tip),
+            dict(api.previous, event="workflow_dispatch", head_sha=side), api.previous]
+    # Run the workflow's actual selector with the network call replaced.
+    stub = 'gh() { printf "%s\\n" "$RESPONSE"; }\n'
+    subprocess.run(["bash", "-eo", "pipefail", "-c", stub + select["run"]],
+                   env=dict(env, RESPONSE=json.dumps({"workflow_runs": runs})), check=True)
+    assert output.read_text().strip() == f"sha={green}"
+    verify = jobs["investigate"]["steps"][1]
+    assert verify["env"]["FAILED"] == "${{ github.event.workflow_run.head_sha }}"
+    for revision in (tip, side, green):
+        git("switch", "-q", "--detach", revision)
+        result = subprocess.run(["bash", "-eo", "pipefail", "-c", verify["run"]], env=env)
+        assert (result.returncode == 0) == (revision == green)
+
+
+@pytest.mark.parametrize("issue, path", [("", "repos/o/r/issues"), ("9", "repos/o/r/issues/9/comments")])
+def test_a_broken_device_still_reaches_an_issue(tmp_path, issue, path):
+    jobs = YAML(typ="safe").load(WORKFLOWS / "auto-revert.yml")["jobs"]
+    report = jobs["report"]
+    assert set(report["needs"]) == set(jobs) - {"report"}
+    [step] = report["steps"]
+    assert "uses" not in step
+    sent = tmp_path / "sent"
+    env = dict(os.environ, SENT=str(sent), ISSUE=issue, HEAD="a" * 40, FAILED="https://example.com/failed",
+               GITHUB_REPOSITORY="o/r", GITHUB_SERVER_URL="https://example.com", GITHUB_RUN_ID="7")
+    stub = 'gh() { printf "%s\\n" "$@" > "$SENT"; }\n'
+    subprocess.run(["bash", "-eo", "pipefail", "-c", stub + step["run"]], cwd=tmp_path, env=env, check=True)
+    call = sent.read_text()
+    assert call.splitlines()[:2] == ["api", path]
+    assert "https://example.com/failed" in call and "https://example.com/o/r/actions/runs/7" in call
+
+
+def test_only_trusted_code_receives_write_permissions():
+    loader = YAML(typ="safe")
+    workflow = loader.load(WORKFLOWS / "auto-revert.yml")
+    assert workflow["permissions"] == {}
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"baseline", "investigate", "publish", "mirror", "merge", "report"}
+    baseline = jobs.pop("baseline")
+    assert jobs.pop("report")["permissions"] == {"issues": "write"}
+    assert baseline["permissions"] == {"actions": "read"}
+    assert baseline["outputs"]["sha"] == "${{ steps.select.outputs.sha }}"
+    assert len(baseline["steps"]) == 1 and baseline["steps"][0]["id"] == "select"
+    for name, job in jobs.items():
+        assert "baseline" in job["needs"]
+        assert job["steps"][0]["uses"].startswith("actions/checkout@")
+        assert job["steps"][0]["with"] == {
+            "ref": "${{ needs.baseline.outputs.sha }}", "fetch-depth": 0, "persist-credentials": False,
+        }
+        assert "write" == job["permissions"]["issues"]
+        assert (job["permissions"]["contents"] == "write") == (name in ("publish", "merge"))
+        assert (job["permissions"].get("actions") == "write") == (name in ("investigate", "publish", "merge"))
+        assert (job["permissions"].get("statuses") == "write") == (name == "mirror")
+    ci = loader.load(WORKFLOWS / "ci.yml")
+    for job in ci["jobs"].values():
+        assert "write" not in job.get("permissions", ci["permissions"]).values()
+        checkout = job["steps"][0]["with"]
+        assert checkout["persist-credentials"] is False
+        assert checkout["ref"] == "${{ inputs.target || github.sha }}"

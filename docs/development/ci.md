@@ -1,6 +1,6 @@
 # CI
 
-One workflow, `.github/workflows/ci.yml`, on every pull request and every push to `main`. What it leaves out, and why, is in [not-running-yet.md](not-running-yet.md).
+`.github/workflows/ci.yml` runs on every pull request to `main` and every push there. What it leaves out, and why, is in [not-running-yet.md](not-running-yet.md).
 
 | Job | What it does |
 | --- | --- |
@@ -8,7 +8,27 @@ One workflow, `.github/workflows/ci.yml`, on every pull request and every push t
 | **Rust** | Format, Clippy and tests of the crates named in `Cargo.toml` |
 | **Toolbox** | Tests of the skills |
 
-A running push ends, and of the waiting ones only the newest stays.
+Every push has its own run. A newer commit to a pull request replaces its previous run.
+
+## When main fails
+
+Require merge commits, resolved conversations and the three checks above from GitHub Actions, with no bypass. Enable **Allow GitHub Actions to create and approve pull requests**. The device creates PRs and never approves them.
+
+`Checks` uses the newest completed result on `main`. A running push leaves the previous result in effect, and so does a first failure while the device is still working on it. If the device has stopped or never started without a retry, the first failure counts. A failed retry or cancellation blocks ordinary PRs. A verified full Actions bot dispatch on a newer commit can supply the result after a token merge. Probes never count. If GitHub cannot provide a result, the gate stops.
+
+An ordinary PR can finish its checks once even if `main` advances or its branch falls behind. A PR that passed before `main` turned red can still merge. The device investigates from the newest tip of `main`. An investigation stops if the branch has moved, and the new push gets its own run.
+
+For a manual repair, a maintainer first reviews a same-repository PR based on the current tip and then applies `main-red-fix`. Create that label before rollout. Only the labeling event by a user with write access or higher authorizes the exception. Reapply after any change. All three jobs still have to pass. Repair a migration with a new migration.
+
+GitHub loads `auto-revert.yml` itself from the current default branch. A merge that changes the workflow can still disable or alter the repair. Review workflow edits separately. A read-only job selects the most recent successful push before the failed run, looking back at most ten pages of 100 successful pushes. All four jobs with write access check out that same SHA. Before importing any repository code, the investigation verifies that the checkout precedes the failure on the first-parent chain. The full history supplies Git objects for inspection only. If selection or verification fails, or the earlier checkout predates the device, inspect the failed run manually.
+
+If any of these jobs fails or is cancelled, `report` says so in an issue. It uses nothing from the repository, so it also works when a merge broke the device itself. It cannot help when a merge broke `auto-revert.yml`.
+
+The device opens an issue and retries failed jobs once. A successful retry is recorded as likely flaky. After a repeated failure, read-only jobs check the last green commit, every subsequent merge and the suspect change in isolation. The suspect merge must fail again. Unknown diagnostics, joint failures, dependent changes, migrations, workflow edits and conflicts require human intervention.
+
+The device opens a draft that restores only the affected files. It dispatches full CI on the draft head. Only the `mirror` job can post the three commit statuses, after checking the run, job outcomes, repository, PR and both live refs. It marks a green draft ready and requests a normal merge at the verified head. A second full dispatch checks the resulting `main` commit before the issue closes. If any step fails, inspect the issue and run before intervening.
+
+For a future review gate, require the same repository, PR author `github-actions[bot]` (ID `41898282`), head `revert/<culprit SHA>-<base SHA>`, matching parent and the verified device run for that exact head. A branch name or commit author alone is insufficient.
 
 ## The crates
 

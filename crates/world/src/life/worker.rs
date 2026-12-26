@@ -117,10 +117,19 @@ impl Living {
     }
 
     async fn outside(&self, now: At) -> Result<Vec<Outside>, WorkerError> {
-        match &self.news {
-            Some(news) => news.items(now).await,
-            None => Ok(Vec::new()),
-        }
+        let Some(news) = &self.news else {
+            return Ok(Vec::new());
+        };
+        let mut items = news.items(now).await?;
+        let sources: Vec<_> = items.iter().map(|item| item.source().clone()).collect();
+        // The step of a withdrawn item is done but left no record, so it would be chosen for ever.
+        let fallen = self
+            .seat
+            .fallen(&sources)
+            .await
+            .map_err(|e| WorkerError(e.0))?;
+        items.retain(|item| !fallen.contains(item.source()));
+        Ok(items)
     }
 
     /// Prepared memories only. One that is late, empty or withdrawn is left out.

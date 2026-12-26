@@ -108,6 +108,14 @@ pub enum Outside {
     },
 }
 
+impl Outside {
+    pub(crate) fn source(&self) -> &SourceRef {
+        match self {
+            Self::Words { source, .. } | Self::Talked { source, .. } => source,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Rules {
     /// An attempt that ended longer ago than this is not judged any more.

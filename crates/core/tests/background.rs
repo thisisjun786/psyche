@@ -20,12 +20,16 @@ use std::{
 const LIMIT: Duration = Duration::from_secs(10);
 const SEED: &str = "My orchard is in Bristol.";
 
-fn event(text: &str) -> String {
+fn completed(text: &str) -> String {
     let message = json!({"type":"message","role":"assistant",
         "content":[{"type":"output_text","text":text}]});
     let done = json!({"type":"response.completed","response":{"output":[message]}});
+    format!("data: {done}\n\n")
+}
+
+fn event(text: &str) -> String {
     let delta = json!({"type":"response.output_text.delta","delta":text});
-    format!("data: {delta}\n\ndata: {done}\n\n")
+    format!("data: {delta}\n\n{}", completed(text))
 }
 
 struct Run {
@@ -170,6 +174,15 @@ fn concurrent(root: &Path, session: &str, wait: bool) -> (Run, TcpListener, Requ
 
 #[tokio::test]
 async fn default_exits_with_draw_in_flight_and_wait_resumes_it() {
+    resume_draw(event).await;
+}
+
+#[tokio::test]
+async fn completed_message_without_deltas_reaches_verification_and_commit() {
+    resume_draw(completed).await;
+}
+
+async fn resume_draw(private_response: fn(&str) -> String) {
     let dir = seed();
     let root = dir.path();
     let sessions = root.join("sessions");
@@ -201,15 +214,18 @@ async fn default_exits_with_draw_in_flight_and_wait_resumes_it() {
     assert_eq!(line["text"], SEED);
     let fact = json!({"message":line["id"],"date":line["date"],"quote":SEED,
         "text":SEED,"standing":false,"how":null,"replaces":null});
-    draw.answer(&json!({"facts":[fact]}).to_string());
+    let answer = |request: Request, text: &str| {
+        request.reply("200 OK", "text/event-stream", &private_response(text));
+    };
+    answer(draw, &json!({"facts":[fact]}).to_string());
     let verify = Request::accept(&server);
     let input = verify.input("moirai_verify");
     assert_eq!(input["draft"]["facts"][0]["quote"], SEED);
-    verify.answer(r#"{"keep":[0]}"#);
+    answer(verify, r#"{"keep":[0]}"#);
     for session in ["second", "third"] {
         let draw = Request::accept(&server);
         assert_eq!(draw.input("moirai_draw")["session"], session);
-        draw.answer(r#"{"facts":[]}"#);
+        answer(draw, r#"{"facts":[]}"#);
     }
     run.success(LIMIT);
 

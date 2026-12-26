@@ -11,8 +11,7 @@ Cradle is [MIT licensed](../../LICENSE). The [licence policy](../../docs/license
 
 1. Give `Schedule::new` the product and person with agent `world`. Supply the same
    slots on restart and append future slots in order. Times are epoch milliseconds.
-   A day key uses the UTC day number and milliseconds within that day. The caller
-   supplies the participants' character, place, availability and prior stance.
+   The caller supplies the participants' character, place, availability and prior stance.
 2. Start the seat once. Pass `World::new(schedule, seat, model)` to the runtime
    driver on each wake. The driver claims one step, runs it at idle priority and
    commits the proposal. When interrupted it releases the claim. `done` includes
@@ -23,6 +22,29 @@ Cradle is [MIT licensed](../../LICENSE). The [licence policy](../../docs/license
    work. Each character keeps up to three distinct waiting times less than a
    day old. A single `gap/<character>/<from>/<to>` closes that character's
    older slots, including meetings with them. Other entries stay due.
+
+## Naming a day
+
+Set `Day.name` to a stable identifier for one waking period and `Day.close`
+to the time the character falls asleep. The caller converts local times to
+instants. A day can cross midnight or last longer than 24 hours. Each slot
+must be distinct and strictly before `close`. A day with no slots still
+has a close.
+
+Use a different name for each day of the same character. Different characters
+may use the same name. As with agent IDs, names must be nonempty, have no
+leading or trailing whitespace and contain no control characters, `/` or `+`.
+Keep the name and slot instants unchanged on restart. Entry keys are
+`day/<agent>/named/<name>/<epoch-ms>` and the close key is
+`day/<agent>/named/<name>/close`.
+
+Older `day/<agent>/<UTC-day>/<ms-within-day>` and corresponding `/close`
+records stay readable as history. They cannot complete a named step, even
+when its name is numeric. Cradle does not rewrite old keys. To avoid replaying
+work during an upgrade, finish any open day with the old worker and start
+the named schedule with the next waking period.
+
+## Events and memory
 
 Each optional timeline post belongs to its event and shares its commit. It has
 an author and text. The worker assigns the event time as posting time. The product decides

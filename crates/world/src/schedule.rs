@@ -45,6 +45,8 @@ pub struct Meeting {
 
 #[derive(Clone, Debug)]
 pub struct Day {
+    /// Stable across restarts and unique per character in this world.
+    pub name: String,
     pub agent: Participant,
     pub slots: Vec<At>,
     pub close: At,
@@ -128,14 +130,11 @@ impl Schedule {
                     }
                 }
                 Activity::Journal(d) => {
-                    let date = d.close.0 / DAY;
-                    if !valid_id(&d.agent.agent_id)
-                        || d.slots.is_empty()
-                        || d.slots
-                            .iter()
-                            .any(|at| at.0 / DAY != date || *at >= d.close)
-                    {
-                        return Err(WorkerError("invalid day slots or owner".into()));
+                    if !valid_id(&d.agent.agent_id) || !valid_id(&d.name) {
+                        return Err(WorkerError("invalid day name or owner".into()));
+                    }
+                    if d.slots.iter().any(|at| *at >= d.close) {
+                        return Err(WorkerError("day slot must precede close".into()));
                     }
                     d.observations
                         .retain(|o| o.agent_id == d.agent.agent_id && !o.detail.trim().is_empty());
@@ -143,10 +142,11 @@ impl Schedule {
                     if d.observations.iter().any(|o| o.occurred_at > o.learned_at) {
                         return Err(WorkerError("observation predates event".into()));
                     }
-                    let id = format!("day/{}/{date}", d.agent.agent_id);
+                    let id = format!("day/{}/named/{}", d.agent.agent_id, d.name);
                     for &at in &d.slots {
-                        add(format!("{id}/{}", at.0 % DAY), at, Phase::Entry);
+                        add(format!("{id}/{}", at.0), at, Phase::Entry);
                     }
+                    // The close key also detects repeated day names, even with disjoint slots.
                     add(format!("{id}/close"), d.close, Phase::Summary);
                 }
             }

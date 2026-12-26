@@ -29,9 +29,11 @@ pub(super) fn bundle(
             return Err(invalid());
         }
         let mut item = match line.what {
-            What::Said { by, text } => {
-                json!({"by":if by==By::Person {"person"} else {"agent"},"text":text})
-            }
+            What::Said { by, text } => match by {
+                By::Person => json!({"by":"person","text":text}),
+                By::Agent => json!({"by":"agent","text":text}),
+                By::Other(name) => json!({"by":"other","speaker":name,"text":text}),
+            },
             What::Did {
                 tool,
                 args,

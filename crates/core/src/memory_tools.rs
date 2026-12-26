@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Route Moirai actions through the same durable launch gate as worker tools.
-use crate::{evidence, memory};
+use crate::{evidence, memory, seat::MemorySeat};
 #[cfg(test)]
 mod restart;
 use psyche_outlets::{BoxFuture, past::Line};
@@ -10,7 +10,6 @@ use psyche_record::{
         Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Tools,
     },
 };
-use psyche_runtime::drive::seat::FileSeat;
 use psyche_types::{Act, ActResult, Call, Kind, Owner, RunId, SessionKey};
 use std::{
     collections::BTreeSet,
@@ -23,7 +22,7 @@ pub(crate) fn wrap(
     worker: Arc<dyn Tools>,
     sessions: Sessions,
     key: SessionKey,
-    seat: Arc<FileSeat>,
+    seat: Arc<dyn MemorySeat>,
     enabled: bool,
 ) -> Arc<dyn Tools> {
     Arc::new(MemoryTools {
@@ -39,7 +38,7 @@ struct MemoryTools {
     worker: Arc<dyn Tools>,
     sessions: Sessions,
     key: SessionKey,
-    seat: Arc<FileSeat>,
+    seat: Arc<dyn MemorySeat>,
     enabled: bool,
 }
 
@@ -189,7 +188,7 @@ impl Tools for MemoryTools {
             let Ok((call, line)) = self.recorded(receipt.run, &act) else {
                 return Effect::Unknown;
             };
-            memory::effect(&self.seat, &self.key.owner, &call, &line).await
+            memory::effect(self.seat.clone(), &self.key.owner, &call, &line).await
         })
     }
 }
@@ -214,7 +213,7 @@ impl Pending for Waiting {
 }
 
 struct Save {
-    seat: Arc<FileSeat>,
+    seat: Arc<dyn MemorySeat>,
     owner: Owner,
     call: Call,
     line: Line,
@@ -230,7 +229,7 @@ impl Running for Released {
             let Some((_local, save)) = self.0.take() else {
                 return ActResult::Unknown;
             };
-            match memory::save(&save.seat, &save.owner, &save.call, &save.line).await {
+            match memory::save(save.seat, &save.owner, &save.call, &save.line).await {
                 Ok(()) => ActResult::Completed("saved".into()),
                 Err(error) => ActResult::Failed(error),
             }
@@ -256,7 +255,7 @@ mod tests {
     use psyche_record::{Session, tools::LaunchError};
     use psyche_types::{At, SourceRef};
 
-    struct Worker(Arc<FileSeat>);
+    struct Worker(Arc<dyn MemorySeat>);
 
     impl Rules for Worker {
         fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
@@ -326,7 +325,7 @@ mod tests {
             owner: Owner::new("app", "person", "agent").unwrap(),
             name: "session".into(),
         };
-        let seat = Arc::new(FileSeat::open(dir.join("seat")).unwrap());
+        let seat = Arc::new(crate::seat::open(dir.join("seat")).unwrap());
         let gate = Gate::new(Box::new(Worker(seat.clone())));
         let store = sessions.create(&key).unwrap();
         let mut session = Session::open(key.clone(), RunId(1), &gate, store)

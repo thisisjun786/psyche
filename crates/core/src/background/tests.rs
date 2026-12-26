@@ -6,7 +6,7 @@ use psyche_outlets::{
     model::{Answering, Model},
     run::{Asked, Private, Todo, WorkerError},
 };
-use psyche_types::{At, Json, ModelError, Proposal, Request, Step, StepKey, Wire};
+use psyche_types::{At, Json, ModelError, Piece, Proposal, Request, Step, StepKey, Wire};
 use std::{
     io::{BufRead, BufReader, Write},
     process::{Command, Stdio},
@@ -14,6 +14,36 @@ use std::{
     time::Duration,
 };
 use tokio::{runtime::Handle, time::Instant};
+
+mod retry;
+
+#[test]
+fn stderr_reports_only_the_first_failure_of_each_streak() {
+    let line = "psyche: world could not finish its step (model unavailable). Will ask again.";
+    for (test, count) in [
+        (
+            "one_failed_model_call_does_not_end_the_world_until_a_restart",
+            1,
+        ),
+        ("wakes_cannot_shorten_backoff_and_a_commit_resets_it", 2),
+    ] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("background::tests::retry::{test}"),
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            stderr.lines().collect::<Vec<_>>(),
+            vec![line; count],
+            "{test}"
+        );
+    }
+}
 
 const CHILD: &str = "PSYCHE_TEST_HELD_STEP";
 const ENGINE: &str = "test";
@@ -52,6 +82,42 @@ impl Model for Offline {
         _: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         panic!("unexpected send")
+    }
+}
+
+struct Reply(std::array::IntoIter<Piece, 2>);
+
+impl Answering for Reply {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        Box::pin(async { self.0.next().map(Ok) })
+    }
+}
+
+struct Script {
+    calls: AtomicU64,
+    answer: fn(u64) -> Result<Piece, ModelError>,
+}
+
+impl Model for Script {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        use psyche_model::wire::{affinity, wire};
+        wire(
+            request,
+            psyche_outlets::model::Format::Messages,
+            &affinity(request, b"asks"),
+        )
+    }
+
+    fn send<'a>(
+        &'a self,
+        _: &'a Wire,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        Box::pin(async {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            let pieces = [(self.answer)(call)?, Piece::End(psyche_types::Stop::Done)];
+            Ok(Box::new(Reply(pieces.into_iter())) as Box<dyn Answering>)
+        })
     }
 }
 

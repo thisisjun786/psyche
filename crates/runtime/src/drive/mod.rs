@@ -80,6 +80,7 @@ fn lease(todo: &Todo, minimum: u64) -> u64 {
 struct Budget {
     started: Instant,
     hold: Duration,
+    until: At,
 }
 
 impl Budget {
@@ -106,7 +107,8 @@ pub enum Outcome {
     /// No time left to start a call. The attempt counts until the next claim.
     TimedOut,
     Unreadable,
-    ModelRefused(String),
+    /// The counted claim stays held until this wall time.
+    ModelRefused(String, At),
     Halted([StepKey; 3]),
     Cancelled,
     Yielded,
@@ -178,9 +180,11 @@ impl Driver<'_> {
             return Ok(Outcome::Cancelled);
         }
         let hold = lease(&todo, self.hold_ms);
+        let until = At(now.0.saturating_add(hold));
         let budget = Budget {
             started,
-            hold: Duration::from_millis(hold.min(u64::MAX - now.0)),
+            hold: Duration::from_millis(until.0 - now.0),
+            until,
         };
         let claim = match self
             .seat
@@ -206,7 +210,7 @@ impl Driver<'_> {
                     Err(
                         reason @ (Outcome::TimedOut
                         | Outcome::Unreadable
-                        | Outcome::ModelRefused(_)),
+                        | Outcome::ModelRefused(..)),
                     ) if !cancel.is_cancelled() => {
                         return Ok(reason);
                     }
@@ -285,7 +289,10 @@ impl Driver<'_> {
                 }
                 let looks = worker.looks().map(|reader| (step, reader));
                 if !asked.looks.is_empty() && looks.is_none() {
-                    return Err(Outcome::ModelRefused("missing look handler".into()));
+                    return Err(Outcome::ModelRefused(
+                        "missing look handler".into(),
+                        budget.until,
+                    ));
                 }
                 let mut request = asked.clone();
                 let at = Instant::now();
@@ -310,7 +317,9 @@ impl Driver<'_> {
                         break;
                     }
                     PrivateEnd::Unreadable => return Err(Outcome::Unreadable),
-                    PrivateEnd::Refused(reason) => return Err(Outcome::ModelRefused(reason)),
+                    PrivateEnd::Refused(reason) => {
+                        return Err(Outcome::ModelRefused(reason, budget.until));
+                    }
                     PrivateEnd::Cancelled => return Err(Outcome::Cancelled),
                     PrivateEnd::Yielded => return Err(Outcome::Yielded),
                     PrivateEnd::ModelFailed(reason) => return Err(Outcome::ModelFailed(reason)),

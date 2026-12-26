@@ -8,7 +8,6 @@ use psyche_outlets::commit::Commit;
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
-use psyche_runtime::drive::seat::FileSeat;
 use psyche_runtime::{How, Icarus, Parts, host::dispatch::Dispatcher};
 use psyche_types::{
     At, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Opening, RunId, SessionKey,
@@ -347,7 +346,7 @@ impl Backend for App {
         parts.classify = hands::classify;
         let mut plugs = psyche_outlets::outlets::Plugs::default();
         let seat = Arc::new(
-            FileSeat::open(dir.join("engines.json"))
+            crate::seat::open(dir.join("engines.json"))
                 .map_err(|_| Failure::new(Exit::Session, "cannot open engine storage"))?,
         );
         parts.seat = Some(seat.clone());
@@ -451,10 +450,16 @@ impl Backend for App {
             background.start(&rt, host.clone(), seat.clone(), key.owner.clone(), memory);
         }
         if engines.iter().any(|name| name == "cradle") {
+            use crate::cradle::Engine;
             match config::home().and_then(|home| {
                 crate::cradle::worker(true, &home, &key.owner, seat.clone(), &model)
             }) {
-                Ok(Some((owner, world))) => background.start(&rt, host, seat, owner, world),
+                Ok(Some((owner, Engine::Planned(world)))) => {
+                    background.start(&rt, host, seat, owner, *world);
+                }
+                Ok(Some((owner, Engine::Living(world)))) => {
+                    background.start(&rt, host, seat, owner, *world);
+                }
                 Ok(None) => {}
                 Err(message) => eprintln!("psyche: Cradle disabled: {message}"),
             }

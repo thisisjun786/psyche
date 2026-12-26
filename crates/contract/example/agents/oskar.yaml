@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+name: Oskar
+specialty: Runs the market and helps with the berths.
+domains:
+  - area: market
+    label: Market
+    default: true
+  - area: berths
+    label: Berths

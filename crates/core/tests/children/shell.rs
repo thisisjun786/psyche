@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+#[path = "../support/process.rs"]
+mod process;
+
 use crate::support::{self, Gateway};
+use process::parent;
 use psyche_record::Sessions;
 use psyche_types::{ChildHow, Entry, Format, Owner, SessionKey};
 use serde_json::{Value, json};
@@ -110,19 +114,6 @@ impl App {
         let argv = fs::read(format!("/proc/{worker}/cmdline")).unwrap();
         assert!(argv.split(|b| *b == 0).any(|arg| arg == b"--confined"));
         (line, [worker, shell, sleep])
-    }
-}
-
-fn parent(pid: u32) -> Option<u32> {
-    let stat = match fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => stat,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => panic!("cannot inspect {pid}: {e}"),
-    };
-    let mut fields = stat.rsplit_once(") ").unwrap().1.split_whitespace();
-    match fields.next().unwrap() {
-        "Z" | "X" => None,
-        _ => Some(fields.next().unwrap().parse().unwrap()),
     }
 }
 

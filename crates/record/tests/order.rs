@@ -306,3 +306,95 @@ async fn shortening_keeps_unknown_child_and_tool_outcomes_at_the_cut() {
     }
     s.record(Entry::Shortened(summary)).await.unwrap();
 }
+
+fn asked(id: u64, call: &str) -> Entry {
+    Entry::Question {
+        id: QuestionId(id),
+        call_id: call.into(),
+        call: Call {
+            act: Act {
+                id: 0,
+                rev: 0,
+                kind: Kind::Outward,
+            },
+            tool: "t".into(),
+            args: "{}".into(),
+        },
+    }
+}
+fn yes(id: u64) -> Entry {
+    Entry::QuestionClosed {
+        id: QuestionId(id),
+        yes: true,
+    }
+}
+async fn record_all(s: &mut Session<Memory>, entries: Vec<Entry>) {
+    for entry in entries {
+        let shown = format!("{entry:?}");
+        s.record(entry)
+            .await
+            .unwrap_or_else(|e| panic!("{shown}: {e:?}"));
+    }
+}
+
+#[tokio::test]
+async fn words_after_the_yes_and_before_the_act_find_their_place() {
+    let mut s = session().await;
+    record_all(
+        &mut s,
+        vec![
+            words(1),
+            Entry::Placed(MessageId(1)),
+            calls(&["c1"]),
+            asked(1, "c1"),
+            yes(1),
+            words(2),
+            Entry::Pending { id: "c1".into() },
+            Entry::Placed(MessageId(2)),
+            done(),
+            result("c1", "sent"),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_outward_result_does_not_wait_for_an_approved_call_before_it() {
+    let mut s = session().await;
+    record_all(
+        &mut s,
+        vec![
+            words(1),
+            Entry::Placed(MessageId(1)),
+            calls(&["c1", "c2"]),
+            asked(1, "c1"),
+            yes(1),
+            result("c2", "sent"),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_finished_or_unasked_call_cannot_be_put_off() {
+    let mut s = session().await;
+    record_all(
+        &mut s,
+        vec![
+            words(1),
+            Entry::Placed(MessageId(1)),
+            calls(&["c1", "c2"]),
+            asked(1, "c1"),
+            yes(1),
+            result("c1", "sent"),
+        ],
+    )
+    .await;
+    for id in ["c1", "c2"] {
+        assert!(
+            s.record(Entry::Pending { id: id.into() }).await.is_err(),
+            "{id}"
+        );
+    }
+    record_all(&mut s, vec![result("c2", "read")]).await;
+}

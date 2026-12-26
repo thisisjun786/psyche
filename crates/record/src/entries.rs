@@ -14,6 +14,8 @@ pub(super) struct State {
     questions: HashMap<(RunId, QuestionId), String>,
     closed: HashSet<(RunId, QuestionId)>,
     asking: HashSet<String>,
+    /// A person said yes and the call has no outcome yet. It may start much later.
+    approved: HashSet<String>,
     pending: VecDeque<String>,
     next_act: HashMap<RunId, u64>,
     calls: HashMap<String, (RunId, u64)>,
@@ -29,7 +31,7 @@ impl State {
     }
 
     fn can_defer(&self, id: &str) -> bool {
-        self.running.contains(id) || self.asking.contains(id)
+        self.running.contains(id) || self.asking.contains(id) || self.approved.contains(id)
     }
 
     // A rejected item must leave the order intact for the next attempt.
@@ -61,7 +63,7 @@ impl State {
                 self.asking.insert(call_id.clone());
                 true
             }
-            Entry::QuestionClosed { id, .. } => {
+            Entry::QuestionClosed { id, yes } => {
                 let Some(call) = self.questions.get(&(item.run, *id)) else {
                     return false;
                 };
@@ -69,6 +71,9 @@ impl State {
                     return false;
                 }
                 self.asking.remove(call);
+                if *yes {
+                    self.approved.insert(call.clone());
+                }
                 true
             }
             Entry::ChildStarted(start) => {
@@ -82,6 +87,7 @@ impl State {
                     return false;
                 }
                 self.running.remove(id);
+                self.approved.remove(id);
                 self.calls.remove(id);
                 if !self.deferred.remove(id) {
                     self.pending.pop_front();
@@ -122,6 +128,7 @@ impl State {
                 } else {
                     return false;
                 }
+                self.approved.remove(id);
                 if *how == How::Unknown {
                     self.unknown.push((item.seq, id.clone()));
                 }

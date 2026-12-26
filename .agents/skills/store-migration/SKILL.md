@@ -43,22 +43,22 @@ cargo test --locked --package lina-core --test store_rules
 3. For schema or table moves, include an invariant test that seeds a store stopped before the new
    migration, runs `migrate`, and verifies existing rows survive intact.
 
-## Before the last push and before enqueueing
+## Before the last push and before merging
 
-Fetch `main` fresh, run the numbering check against it, then list migration files of queue entries ahead of you. Your number must be above both:
+Fetch `main` fresh, run the numbering check against it, then list the migration files of the other open pull requests. There is no merge queue, so two of them can hold the same number:
 
 ```sh
 git fetch origin main
 python3 scripts/ci/check_migration_numbers.py --base origin/main
-gh api graphql -F owner=lina-system -F name=lina -f query='
+gh api graphql -F owner=thisisjun786 -F name=psyche -f query='
   query($owner: String!, $name: String!) {
     repository(owner: $owner, name: $name) {
-      mergeQueue(branch: "main") { entries(first: 50) { nodes { position pullRequest { number
-        files(first: 100) { nodes { path } } } } } }
+      pullRequests(states: OPEN, baseRefName: "main", first: 100) { nodes { number
+        files(first: 100) { nodes { path } } } }
     }
-  }' --jq '.data.repository.mergeQueue.entries.nodes[]
-    | {pr: .pullRequest.number, migrations: [.pullRequest.files.nodes[].path | select(startswith("storage/postgres/migrations/"))]}
+  }' --jq '.data.repository.pullRequests.nodes[]
+    | {pr: .number, migrations: [.files.nodes[].path | select(startswith("storage-engine/postgres/migrations/"))]}
     | select(.migrations | length > 0)'
 ```
 
-If an entry ahead already uses your number or a higher one, renumber and push again, then repeat.
+If another pull request uses your number, agree which one goes first. The other renumbers above it, pushes again and repeats this check.

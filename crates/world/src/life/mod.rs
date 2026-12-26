@@ -22,6 +22,9 @@ mod reach;
 mod support;
 #[cfg(test)]
 mod tests;
+mod worker;
+
+pub use worker::{Living, News};
 
 use contracts::{commit::Record, run::WorkerError};
 use ledger::{Body, Life, Seq, Setting, VERSION};

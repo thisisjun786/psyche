@@ -3,12 +3,12 @@ use super::*;
 use crate::life::support::*;
 use contracts::{At, BoxFuture, Owner, commit::*, seat_test::block};
 
-#[derive(Default)]
-struct Pages {
-    rows: Vec<Record>,
-    done: Vec<Seq>,
-    withdrawn: Option<SourceRef>,
-    fail_after: Option<Seq>,
+#[derive(Clone, Default)]
+pub(in crate::life) struct Pages {
+    pub rows: Vec<Record>,
+    pub done: Vec<Seq>,
+    pub withdrawn: Option<SourceRef>,
+    pub fail_after: Option<Seq>,
 }
 
 impl Commit for Pages {

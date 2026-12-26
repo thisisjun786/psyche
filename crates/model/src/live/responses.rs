@@ -134,9 +134,6 @@ impl Responses {
             }
             if item["type"] == "function_call" {
                 call_count += 1;
-                if call_count > super::MAX_CALLS {
-                    return Err(super::failure::later());
-                }
             }
             if item["type"] == "message" {
                 for part in item["content"].as_array().ok_or_else(malformed)? {
@@ -151,6 +148,9 @@ impl Responses {
                 }
             }
             items.push((raw, item));
+        }
+        if !refused && call_count > super::MAX_CALLS {
+            return Err(super::failure::later());
         }
 
         let mut pieces = Vec::new();

@@ -170,6 +170,8 @@ impl Anthropic {
                         Open::Text(text.into())
                     }
                     "tool_use" => {
+                        // Messages streams calls before the stop reason, so bound them
+                        // as they arrive. Responses can inspect the entire output first.
                         if self.calls >= super::MAX_CALLS {
                             return None;
                         }

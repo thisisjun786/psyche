@@ -57,42 +57,55 @@ impl Endpoints {
     }
 
     pub(super) fn held_by(self, pid: u32) -> bool {
-        let mut fds = vec![
-            libc::proc_fdinfo {
-                proc_fd: -1,
-                proc_fdtype: 0
-            };
-            64
-        ];
-        loop {
-            let Ok(bytes) = i32::try_from(size_of_val(fds.as_slice())) else {
-                return false;
-            };
-            // SAFETY: fds contains bytes of writable proc_fdinfo storage.
-            let n = unsafe {
-                libc::proc_pidinfo(
-                    pid as i32,
-                    libc::PROC_PIDLISTFDS,
-                    0,
-                    fds.as_mut_ptr().cast(),
-                    bytes,
-                )
-            };
-            if n <= 0 || n > bytes || n % libc::PROC_PIDLISTFD_SIZE != 0 {
-                return false;
-            }
-            let count = (n / libc::PROC_PIDLISTFD_SIZE) as usize;
-            if fds[..count].iter().any(|fd| {
-                fd.proc_fdtype == libc::PROX_FDTYPE_PIPE as u32
-                    && Self::get(pid, fd.proc_fd).is_ok_and(|pair| pair == self)
-            }) {
-                return true;
-            }
-            if n < bytes || fds.len() >= 65536 {
-                return false;
-            }
-            fds.resize(fds.len() * 2, fds[0]);
+        any_pipe(pid, |fd| Self::get(pid, fd).is_ok_and(|pair| pair == self)).unwrap_or(false)
+    }
+}
+
+// Only the worker can read its cleanup pipe to EOF. An external stop
+// must leave it alive while it has any pipe beyond the standard streams.
+pub(super) fn supervising(pid: u32) -> io::Result<bool> {
+    any_pipe(pid, |fd| fd > libc::STDERR_FILENO)
+}
+
+fn any_pipe(pid: u32, matches: impl Fn(i32) -> bool) -> io::Result<bool> {
+    let mut fds = vec![
+        libc::proc_fdinfo {
+            proc_fd: -1,
+            proc_fdtype: 0
+        };
+        64
+    ];
+    loop {
+        let Ok(bytes) = i32::try_from(size_of_val(fds.as_slice())) else {
+            return Err(invalid());
+        };
+        // SAFETY: fds contains bytes of writable proc_fdinfo storage.
+        let n = unsafe {
+            libc::proc_pidinfo(
+                pid as i32,
+                libc::PROC_PIDLISTFDS,
+                0,
+                fds.as_mut_ptr().cast(),
+                bytes,
+            )
+        };
+        if n <= 0 || n > bytes || n % libc::PROC_PIDLISTFD_SIZE != 0 {
+            return Err(super::raced());
         }
+        let count = (n / libc::PROC_PIDLISTFD_SIZE) as usize;
+        if fds[..count]
+            .iter()
+            .any(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_PIPE as u32 && matches(fd.proc_fd))
+        {
+            return Ok(true);
+        }
+        if n < bytes {
+            return Ok(false);
+        }
+        if fds.len() >= 65536 {
+            return Err(invalid());
+        }
+        fds.resize(fds.len() * 2, fds[0]);
     }
 }
 

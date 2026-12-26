@@ -10,7 +10,7 @@ mod tree;
 mod detached;
 
 use process::Process;
-use psyche_tools::{TOOL_FAILED, catalog, output};
+use psyche_tools::{CLEANUP_UNCONFIRMED, TOOL_FAILED, catalog, output};
 use serde_json::json;
 use std::fs;
 use std::io::Write;

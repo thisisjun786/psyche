@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 #[path = "apple_pipe.rs"]
 mod pipe;
 
+#[cfg(test)]
+#[path = "apple_ownership.rs"]
+mod ownership;
+
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid macOS process listing")
 }
@@ -97,6 +101,17 @@ fn marked(pid: u32, marker: &[u8], data: &mut [u8]) -> io::Result<bool> {
     parse_marker(data.get(..len).ok_or_else(invalid)?, marker)
 }
 
+#[derive(Debug)]
+struct AmbiguousMarker;
+
+impl std::fmt::Display for AmbiguousMarker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("launch marker may be an argument")
+    }
+}
+
+impl std::error::Error for AmbiguousMarker {}
+
 fn parse_marker(bytes: &[u8], marker: &[u8]) -> io::Result<bool> {
     // KERN_PROCARGS2 returns argc, executable path, NUL padding, argv,
     // then envp. Never accept an argument containing an assignment.
@@ -106,12 +121,18 @@ fn parse_marker(bytes: &[u8], marker: &[u8]) -> io::Result<bool> {
         return Err(invalid());
     }
     let path_end = rest.iter().position(|&b| b == 0).ok_or_else(invalid)?;
-    let rest = &rest[path_end..];
+    let rest = &rest[path_end + 1..];
     let argv = rest.iter().position(|&b| b != 0).ok_or_else(invalid)?;
     let mut fields = rest[argv..].split_inclusive(|&b| b == 0);
-    for _ in 0..argc {
-        if !fields.next().is_some_and(|arg| arg.ends_with(&[0])) {
-            return Err(invalid());
+    // The leading NULs may include empty arguments. Only fields beyond
+    // the latest possible argv boundary can authenticate a launch.
+    for remaining in (1..=argc as usize).rev() {
+        let arg = fields
+            .next()
+            .and_then(|a| a.strip_suffix(&[0]))
+            .ok_or_else(invalid)?;
+        if arg == marker && remaining <= argv {
+            return Err(io::Error::other(AmbiguousMarker));
         }
     }
     for field in fields {
@@ -201,6 +222,7 @@ struct Launch {
     marker: String,
     deadline: Instant,
     writer: Option<pipe::Endpoints>,
+    stop: bool,
 }
 
 impl Launch {
@@ -289,16 +311,27 @@ impl Launch {
             children.entry(task.parent).or_default().push(task);
             let original = task.session == self.pid;
             let remembered = known.get(&task.pid) == Some(&task.start);
+            let holds_pipe =
+                !original && !remembered && self.writer.is_some_and(|w| w.held_by(task.pid));
             // Only inspect possible detached roots, the leader, or surviving
             // session members needed to authenticate a leaderless recovery.
             let inspect = task.pid == self.pid
                 || (original && !leader && !authenticated)
-                || (!original && task.uid == uid && !tasks.contains_key(&task.parent));
-            let marked = if inspect && !remembered {
+                // A verified live leader suffices for recovery inspection,
+                // even while it reports an unresolved detached marker.
+                || (!original
+                    && (self.stop || !leader)
+                    && task.uid == uid
+                    && !tasks.contains_key(&task.parent));
+            let marked = if inspect && !remembered && !holds_pipe {
                 // A positive match is verified with all the other members
                 // below. A failed probe of an unrelated root proves nothing.
                 match marker(task) {
-                    Err(_) if !original => false,
+                    Err(e)
+                        if !original && !e.get_ref().is_some_and(|e| e.is::<AmbiguousMarker>()) =>
+                    {
+                        false
+                    }
                     Err(error) => {
                         // An exiting leader can lose its arguments before
                         // disappearing. Retry only if its identity raced.
@@ -314,10 +347,14 @@ impl Launch {
                 return Err(io::Error::other("cannot verify worker launch marker"));
             }
             authenticated |= original && (marked || remembered);
-            if original || marked || remembered || self.writer.is_some_and(|w| w.held_by(task.pid))
-            {
+            if original || remembered || holds_pipe {
                 members.push(task);
                 included.insert(task.pid);
+            } else if marked {
+                // An application launched via another service can inherit
+                // the environment without ever belonging to our tree.
+                task.verify()?;
+                return Err(io::Error::other("unverified detached marker holder"));
             }
         }
         if !authenticated && members.iter().any(|t| t.session == self.pid) {
@@ -366,6 +403,9 @@ impl Launch {
                 remaining(self.deadline)?;
                 if task.pid == std::process::id() {
                     return Err(invalid());
+                }
+                if task.pid == self.pid && pipe::supervising(task.pid)? {
+                    continue;
                 }
                 let current = info(task.pid)?;
                 if current.pbi_status == libc::SZOMB {
@@ -423,6 +463,7 @@ fn walk(
         marker: format!("PSYCHE_LAUNCH={nonce}"),
         deadline: Instant::now() + Duration::from_secs(1),
         writer: None,
+        stop,
     };
     // SAFETY: sysconf takes only a scalar query selector.
     let max = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
@@ -435,6 +476,12 @@ fn walk(
     let mut ended = false;
     loop {
         remaining(launch.deadline)?;
+        if let Some(reader) = &mut reader
+            && launch.writer.is_none()
+            && !pipe::eof(reader, launch.deadline)?
+        {
+            launch.writer = Some(pipe::Endpoints::writer(reader)?);
+        }
         let mut members = match launch.snapshot(&mut data, &known) {
             Err(e) if e.raw_os_error() == Some(libc::ESRCH) => {
                 empty = false;
@@ -453,14 +500,7 @@ fn walk(
             if let Some(reader) = &mut reader
                 && !pipe::eof(reader, launch.deadline)?
             {
-                // Only pay for descriptor discovery when ordinary cleanup
-                // missed a writer. Never infer closure from a failed lookup.
-                if launch.writer.is_some() {
-                    return Err(io::Error::other("unidentified shell pipe writer"));
-                }
-                launch.writer = Some(pipe::Endpoints::writer(reader)?);
-                empty = false;
-                continue;
+                return Err(io::Error::other("unidentified shell pipe writer"));
             }
             // A process can fork and exit during a walk.
             if empty {
@@ -468,7 +508,7 @@ fn walk(
             }
             empty = true;
         } else {
-            if !stop || Instant::now() + Duration::from_millis(50) >= launch.deadline {
+            if !launch.stop || Instant::now() + Duration::from_millis(50) >= launch.deadline {
                 if inside {
                     return Err(io::ErrorKind::TimedOut.into());
                 }
@@ -496,6 +536,7 @@ mod tests {
             marker: String::from("PSYCHE_LAUNCH=test"),
             deadline: Instant::now() + Duration::from_secs(1),
             writer: None,
+            stop: true,
         }
     }
 

@@ -110,6 +110,12 @@ impl Running for Handle {
     }
 
     fn stop(mut self: Box<Self>) -> BoxFuture<'static, Stopped> {
+        // Cancellation belongs to the call. The receiver only waits for
+        // the process thread, which must finish even if nobody polls it.
+        self.cancel.store(true, Ordering::Release);
+        if !self.gone && self.done.is_none() {
+            return stop_recorded(self.identity);
+        }
         Box::pin(async move {
             if self.gone {
                 return Stopped {
@@ -118,7 +124,6 @@ impl Running for Handle {
                 };
             }
             if let Some(rx) = self.done.take() {
-                self.cancel.store(true, Ordering::Release);
                 match rx.await {
                     Ok((ActResult::Stopped { gone, text }, _)) => return Stopped { gone, text },
                     Ok((ActResult::Completed(mut text) | ActResult::Failed(mut text), raw_len)) => {
@@ -129,18 +134,22 @@ impl Running for Handle {
                     Ok((ActResult::Unknown | ActResult::Interrupted, _)) | Err(_) => {}
                 }
             }
-            let id = self.identity;
-            let (tx, rx) = oneshot::channel();
-            let _ = std::thread::Builder::new().spawn(move || {
-                let _ = tx.send(tree::stop(id.pid, id.start_time, &marker(&id)).unwrap_or(false));
-            });
-            let gone = rx.await.unwrap_or(false);
-            Stopped {
-                gone,
-                text: String::new(),
-            }
+            stop_recorded(self.identity).await
         })
     }
+}
+
+fn stop_recorded(id: Identity) -> BoxFuture<'static, Stopped> {
+    let (tx, rx) = oneshot::channel();
+    let _ = std::thread::Builder::new().spawn(move || {
+        let _ = tx.send(tree::stop(id.pid, id.start_time, &marker(&id)).unwrap_or(false));
+    });
+    Box::pin(async move {
+        Stopped {
+            gone: rx.await.unwrap_or(false),
+            text: String::new(),
+        }
+    })
 }
 
 fn drive(process: &mut Process, cancel: &AtomicBool) -> std::io::Result<String> {
@@ -202,6 +211,7 @@ impl Tools for Hands {
                 .spawn(move || {
                     if wait.recv().is_err() {
                         let _ = process.interrupt("Launch cancelled");
+                        let _ = process.child.wait();
                         return;
                     }
                     let result = match drive(&mut process, &cancel) {
@@ -217,6 +227,9 @@ impl Tools for Hands {
                         },
                     };
                     let _ = tx.send((result, process.raw_len));
+                    // The receipt remains live on unconfirmed cleanup. Report
+                    // immediately, then reap on this thread whenever it exits.
+                    let _ = process.child.wait();
                 })
                 .map_err(|e| e.to_string())?;
             Ok(Box::new(Waiting {

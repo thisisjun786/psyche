@@ -1,5 +1,6 @@
 //! Private process transport. The journal-facing adapter owns the only
-//! production call site. Neither a command nor its arguments go in argv.
+//! production call site. The request travels over stdin to the worker.
+use crate::CLEANUP_UNCONFIRMED;
 use crate::catalog::{Action, parse};
 use crate::output::MAX_BYTES;
 use crate::tree;
@@ -12,12 +13,14 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub(crate) struct Process {
-    child: Child,
+    pub(super) child: Child,
     pub start: u64,
     pub nonce: String,
     request: Vec<u8>,
     output: PipeReader,
     bytes: Vec<u8>,
+    metadata: Vec<u8>,
+    diagnosis: Option<String>,
     exceeded: bool,
     failed: bool,
     pub interrupted: bool,
@@ -28,7 +31,12 @@ pub(crate) struct Process {
 
 impl Process {
     pub fn partial(&self) -> String {
-        String::from_utf8_lossy(&self.bytes).into_owned()
+        let raw = String::from_utf8_lossy(&self.bytes);
+        match &self.diagnosis {
+            // Record masks partial hidden values at the very end of this text.
+            Some(reason) => format!("[stopped: {reason}; effects may be partial]\n{raw}"),
+            None => raw.into_owned(),
+        }
     }
 
     pub fn gated(worker: &Path, root: &Path, name: &str, args: &str) -> io::Result<Self> {
@@ -93,7 +101,14 @@ impl Process {
             });
         }
         let mut child = command.spawn()?;
-        let start = match tree::started(child.id()) {
+        let start = match tree::started(child.id()).and_then(|start| {
+            let stderr = child.stderr.as_ref().ok_or(io::ErrorKind::BrokenPipe)?;
+            // SAFETY: this is the parent's live, private metadata read end.
+            if unsafe { libc::fcntl(stderr.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(start)
+        }) {
             Ok(start) => start,
             Err(e) => {
                 drop(child.stdin.take());
@@ -108,6 +123,8 @@ impl Process {
             request,
             output,
             bytes: Vec::new(),
+            metadata: Vec::new(),
+            diagnosis: None,
             exceeded: false,
             failed: false,
             interrupted: false,
@@ -151,15 +168,57 @@ impl Process {
         }
     }
 
+    fn read_metadata(&mut self) -> io::Result<()> {
+        let stderr = self
+            .child
+            .stderr
+            .as_mut()
+            .ok_or(io::ErrorKind::BrokenPipe)?;
+        let mut chunk = [0; 4096];
+        while self.metadata.len() < chunk.len() {
+            match stderr.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => self
+                    .metadata
+                    .extend_from_slice(&chunk[..n.min(4096 - self.metadata.len())]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        if self
+            .metadata
+            .windows(CLEANUP_UNCONFIRMED.len())
+            .any(|line| line == CLEANUP_UNCONFIRMED.as_bytes())
+        {
+            self.diagnosis = Some("cleanup unconfirmed".into());
+            // Collect output already in the pipe without waiting for EOF.
+            while !self.exceeded {
+                let before = self.bytes.len();
+                if self.drain()? || self.bytes.len() == before {
+                    break;
+                }
+            }
+            return Err(io::Error::other("worker cleanup unconfirmed"));
+        }
+        Ok(())
+    }
+
     pub fn poll(&mut self) -> io::Result<Option<String>> {
-        if self.deadline.is_some_and(|end| Instant::now() >= end) {
+        self.read_metadata()?;
+        if let (Some(end), Some(limit)) = (self.deadline, self.limit)
+            && Instant::now() >= end
+        {
+            self.diagnosis = Some(format!("time limit of {} s", limit.as_secs()));
             return self.interrupt("Time limit exceeded").map(Some);
         }
         let eof = self.drain()?;
         if self.exceeded {
+            self.diagnosis = Some(format!("output limit of {MAX_BYTES} bytes"));
             return self.interrupt("Output limit exceeded").map(Some);
         }
         if let Some(status) = self.child.try_wait()? {
+            self.read_metadata()?;
             self.failed = status.code() == Some(crate::TOOL_FAILED.into());
             if !status.success() && !self.failed() {
                 return Err(io::Error::other("worker exit unconfirmed"));
@@ -167,9 +226,7 @@ impl Process {
             if eof {
                 let mut text = self.partial();
                 self.raw_len = text.len();
-                if let Some(metadata) = self.child.stderr.take() {
-                    metadata.take(4096).read_to_string(&mut text)?;
-                }
+                text.push_str(std::str::from_utf8(&self.metadata).map_err(io::Error::other)?);
                 if self.raw_len == 0 && status.success() && !text.is_empty() {
                     text = if text == "\n[exit status: 0]" {
                         "(no output)".into()

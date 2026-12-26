@@ -42,6 +42,9 @@ This trusted view includes the original notes given to the model. It pairs
 actual results with recorded calls. A withdrawal changes the stretch revision
 without changing the source of surviving words. Ask again for `ended` when
 `stretch` returns `None`.
+An ended run is offered even while a tool result is pending. Later evidence
+raises the same stretch's revision. Its end time and earlier line IDs stay
+unchanged. Both history and `Past` include visible Responses refusals.
 
 `Past` and `history` collect withdrawals from the owner's readable journals.
 `Past` skips damaged files individually. Check `list` for those files.
@@ -87,6 +90,8 @@ Only the run that started a child can record `ChildSettled`. Settle every
 child before `Ended`, including when the run keeps dying. Use `Unknown`
 when recovery cannot establish an outcome. On reopen, a premature end
 from an older writer keeps its raw sequence but is omitted from `items()`.
+If an older writer settled a child from a recovery run, `items()` attributes
+the settlement to the originating run and `read()` keeps the recorded bytes.
 Resume the original run to record the missing settlements and a valid end.
 
 Opening rebuilds the validator once. Each subsequent append validates only

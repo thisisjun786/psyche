@@ -109,6 +109,7 @@ pub(super) fn encode_receipt(x: &Receipt) -> Value {
         Reset::Withdrawn => "withdrawn",
     });
     json!({
+        "rejected": x.rejected,
         "request": x.request,
         "attempt": x.attempt,
         "model": x.model,
@@ -136,6 +137,11 @@ pub(super) fn decode_receipt(v: &Value) -> Result<Receipt, StoreError> {
         .find(|format| format.name() == name)
         .ok_or(DAMAGED)?;
     Ok(Receipt {
+        // Receipts written before rejection accounting lack this field.
+        rejected: match v.get("rejected") {
+            None => false,
+            Some(value) => value.as_bool().ok_or(DAMAGED)?,
+        },
         request: field(v, "request")?,
         attempt: field(v, "attempt")?,
         model: field(v, "model")?,
@@ -257,8 +263,23 @@ mod tests {
             front_len: 1025,
             front: std::array::from_fn(|i| 255 - i as u8),
             reset: None,
+            rejected: false,
             miss_reason: Some("unknown".into()),
         }
+    }
+
+    #[test]
+    fn old_receipts_default_to_not_rejected() {
+        let mut line = encode_receipt(&receipt());
+        line.as_object_mut().unwrap().remove("rejected");
+        let old = decode_receipt(&stored(line)).unwrap();
+        assert!(!old.rejected);
+        let mut rejected = old;
+        rejected.rejected = true;
+        assert_eq!(
+            decode_receipt(&stored(encode_receipt(&rejected))).unwrap(),
+            rejected
+        );
     }
 
     #[test]
@@ -297,6 +318,7 @@ mod tests {
             Err(DAMAGED)
         );
         for (key, bad) in [
+            ("rejected", Value::Null),
             ("attempt", json!(-1)),
             ("sent_ms", Value::Null),
             ("first_piece_ms", json!(-1)),

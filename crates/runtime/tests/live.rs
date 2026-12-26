@@ -517,7 +517,13 @@ async fn provider_backoff_survives_a_cut_at_the_failed_reply() {
 async fn unshortenable_request_fails_once_and_keeps_the_handle_open() {
     let dir = tempfile::tempdir().unwrap();
     let model = automatic(|turn| match turn {
-        1 => vec![Err(ModelError::TooLong)],
+        1 => vec![
+            Ok(Piece::Usage(Usage {
+                input: Some(1920000),
+                ..Usage::default()
+            })),
+            Err(ModelError::TooLong),
+        ],
         _ => reply(turn),
     });
     let app = runtime(&dir, model.clone());
@@ -543,6 +549,12 @@ async fn unshortenable_request_fails_once_and_keeps_the_handle_open() {
             ..
         }
     ));
+    assert!(
+        failed.iter().any(
+            |e| matches!(&e.kind, EventKind::Used(r) if r.rejected && r.plain == Some(1920000))
+        )
+    );
+    assert!(reply.iter().any(|e| matches!(&e.kind, EventKind::Used(r) if !r.rejected && r.miss_reason.as_deref() == Some("first"))));
     live.close().await.unwrap();
     assert_eq!(model.sent.lock().unwrap().len(), 2);
 }

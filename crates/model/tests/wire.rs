@@ -77,6 +77,7 @@ fn previous_tail_walks_back_over_thinking_only_on_an_exact_prefix() {
     let before = encode(&r, Format::Messages);
     let mut prior = receipt(
         Attempt {
+            rejected: false,
             request: 1,
             attempt: 1,
             model: &r.model,

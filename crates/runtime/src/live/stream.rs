@@ -90,9 +90,11 @@ impl Attempt {
                     .next()
                     .await
                     .ok_or(ModelError::Later { after_ms: None })??;
-                first_piece_ms.get_or_insert_with(now_ms);
+                if matches!(piece, Piece::Text(_) | Piece::Block(_)) {
+                    first_piece_ms.get_or_insert_with(now_ms);
+                }
                 match piece {
-                    Piece::Usage(update) => merge(&mut counts, update),
+                    Piece::Usage(update) => usage::merge(&mut counts, update),
                     Piece::Text(delta) => {
                         deltas.push_str(&delta);
                         preview(delta);
@@ -113,6 +115,12 @@ impl Attempt {
         };
         report.receipt = Some(usage::receipt_after(
             usage::Attempt {
+                rejected: first_piece_ms.is_none()
+                    && !cancel.is_cancelled()
+                    && matches!(
+                        result,
+                        Err(ModelError::TooLong | ModelError::Refused(_)) | Ok(Stop::Refused)
+                    ),
                 request: self.number,
                 attempt: self.attempt,
                 model: &self.request.model,
@@ -152,16 +160,6 @@ impl Attempt {
         };
         report
     }
-}
-
-// A provider can replace one cumulative count without repeating the others.
-fn merge(total: &mut Usage, update: Usage) {
-    total.input = update.input.or(total.input);
-    total.cache_read = update.cache_read.or(total.cache_read);
-    total.cache_write = update.cache_write.or(total.cache_write);
-    total.output = update.output.or(total.output);
-    total.model = update.model.or_else(|| total.model.take());
-    total.account = update.account.or_else(|| total.account.take());
 }
 
 // Responses may carry the finished text inside a signed item. Preserve that

@@ -248,6 +248,8 @@ impl Gateway {
         let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
         let mut attempt = self.recorder.start(asked, self.format);
         let mut response = interruptible(cancel, request.send(), &mut attempt.retry_reason).await?;
+        let mut pending_error = None;
+        let mut pieces = VecDeque::new();
         if !response.status().is_success() {
             let mut bytes = Vec::new();
             while let Some(chunk) =
@@ -262,15 +264,16 @@ impl Gateway {
                 .headers()
                 .get(RETRY_AFTER)
                 .and_then(|s| s.to_str().ok());
-            let error = classify(
-                response.status().as_u16(),
-                &serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-                retry,
-            );
-            if matches!(error, ModelError::Later { .. }) {
-                attempt.retry_reason = Some(GATEWAY);
+            let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            let error = classify(response.status().as_u16(), &body, retry);
+            // The journal also consumes the model through the streaming outlet.
+            // Give it reported counts before returning the same provider error.
+            if let Some(usage) = attempt.provider_error(&body, &error) {
+                pieces.push_back(usage);
+                pending_error = Some(error);
+            } else {
+                return Err(error);
             }
-            return Err(error);
         }
         Ok(Box::new(Answer {
             deadline,
@@ -279,7 +282,8 @@ impl Gateway {
             cancel,
             decoder,
             frames: Frames::default(),
-            pieces: VecDeque::new(),
+            pieces,
+            pending_error,
         }))
     }
 }
@@ -335,6 +339,29 @@ fn transport_error(error: reqwest::Error, reason: &mut Option<&'static str>) -> 
     later()
 }
 
+impl SendGuard<'_> {
+    fn provider_error(&mut self, body: &Value, error: &ModelError) -> Option<Piece> {
+        self.rejected = self.first_piece.is_none()
+            && matches!(error, ModelError::TooLong | ModelError::Refused(_));
+        if matches!(error, ModelError::Later { .. }) {
+            self.retry_reason = Some(GATEWAY);
+        }
+        let response = body.get("response").unwrap_or(body);
+        let mut counts = crate::usage::Observations::new(self.format);
+        counts.observe(&response["usage"]);
+        counts.observe(&response["error"]["usage"]);
+        let update = counts.usage(
+            response["model"].as_str().map(String::from),
+            response["account"].as_str().map(String::from),
+        );
+        if update == psyche_types::Usage::default() {
+            return None;
+        }
+        crate::usage::merge(&mut self.usage, update);
+        self.rejected.then(|| Piece::Usage(self.usage.clone()))
+    }
+}
+
 enum Decoder {
     Messages(Box<Anthropic>),
     Responses(Responses),
@@ -348,6 +375,7 @@ struct Answer<'a> {
     decoder: Decoder,
     frames: Frames,
     pieces: VecDeque<Piece>,
+    pending_error: Option<ModelError>,
 }
 
 impl Answer<'_> {
@@ -358,6 +386,11 @@ impl Answer<'_> {
             }
             if let Some(piece) = self.pieces.pop_front() {
                 return Ok(piece);
+            }
+            // Usage and its pending error came from the same decoded response.
+            // A deadline between reads must not turn a refusal into a retry.
+            if let Some(error) = self.pending_error.take() {
+                return Err(error);
             }
             // HTTP timeouts cover pending reads. Check buffered events too,
             // after draining any pieces from an already validated terminal event.
@@ -375,22 +408,12 @@ impl Answer<'_> {
                 let event: Event = serde_json::from_str(&raw).map_err(|_| malformed())?;
                 if matches!(event.r#type, "error" | "response.failed") {
                     let failure: Value = serde_json::from_str(&raw).map_err(|_| malformed())?;
-                    if event.r#type == "response.failed"
-                        && let Some(attempt) = &mut self.attempt
-                    {
-                        let response = &failure["response"];
-                        let mut counts = crate::usage::Observations::new(Format::Responses);
-                        counts.observe(&response["usage"]);
-                        attempt.usage = counts.usage(
-                            response["model"].as_str().map(String::from),
-                            response["account"].as_str().map(String::from),
-                        );
-                    }
                     let error = classify(200, &failure, None);
-                    if matches!(error, ModelError::Later { .. })
-                        && let Some(attempt) = &mut self.attempt
+                    if let Some(attempt) = &mut self.attempt
+                        && let Some(usage) = attempt.provider_error(&failure, &error)
                     {
-                        attempt.retry_reason = Some(GATEWAY);
+                        self.pending_error = Some(error);
+                        return Ok(usage);
                     }
                     return Err(error);
                 }
@@ -429,6 +452,15 @@ impl Answering for Answer<'_> {
         Box::pin(async {
             self.response.as_ref()?;
             let result = self.read().await;
+            if let Some(attempt) = &mut self.attempt {
+                match result {
+                    Ok(Piece::End(psyche_types::Stop::Refused)) => {
+                        attempt.rejected = attempt.first_piece.is_none()
+                    }
+                    Err(ModelError::Cancelled) => attempt.rejected = false,
+                    _ => {}
+                }
+            }
             if matches!(
                 result,
                 Err(ModelError::Later { .. }) | Ok(Piece::End(psyche_types::Stop::CutOff))

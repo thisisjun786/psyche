@@ -264,14 +264,16 @@ impl Driver {
         sure: bool,
     ) -> Result<(), Error> {
         if let Some(index) = stopped.iter().position(|(a, _)| a.kind == Kind::Outward) {
-            let (act, result) = stopped.remove(index);
-            let text = match result {
-                ActResult::Stopped { text, .. }
-                | ActResult::Completed(text)
-                | ActResult::Failed(text)
-                | ActResult::Truncated { text, .. } => text,
+            let text = match &mut stopped[index].1 {
+                // finish won the race. Let complete_slots record the original
+                // result (including its truncation boundary) alongside Gone.
+                ActResult::Completed(_) | ActResult::Failed(_) | ActResult::Truncated { .. } => {
+                    return Ok(());
+                }
+                ActResult::Stopped { text, .. } => std::mem::take(text),
                 ActResult::Unknown | ActResult::Interrupted => String::new(),
             };
+            let (act, _) = stopped.remove(index);
             if sure {
                 workers::save_output(&mut self.session, act.id, &text).await?;
             } else {

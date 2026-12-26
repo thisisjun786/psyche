@@ -635,6 +635,102 @@ fn private_input_is_separate_from_both_lane_keys() {
 }
 
 #[test]
+fn replacing_a_withdrawn_summary_reports_the_cause_once() {
+    let mut items = journal();
+    words(&mut items, "original");
+    push(&mut items, Entry::Shortened(shorten(3)));
+    push(&mut items, used());
+    push(&mut items, withdraw("memory"));
+    let mut replacement = shorten(3);
+    replacement.from.clear();
+    replacement.summary = "safe replacement".into();
+    push(&mut items, Entry::Shortened(replacement.clone()));
+    let (request, reset) = projected(&items);
+    assert_eq!(reset, Some(Reset::Withdrawn));
+    assert_eq!(request.messages[0].blocks[0], text("safe replacement"));
+    push(&mut items, used());
+    assert_eq!(projected(&items), (request, None));
+    push(&mut items, withdraw("unrelated"));
+    push(&mut items, Entry::Shortened(replacement));
+    assert_eq!(projected(&items).1, Some(Reset::Shortened));
+}
+
+#[test]
+fn unseen_outcomes_follow_the_answer_and_its_result_group() {
+    let mut items = journal();
+    words(&mut items, "start");
+    push(
+        &mut items,
+        answer(vec![call("child"), call("permission")], Some(Stop::Calls)),
+    );
+    for id in ["child", "permission"] {
+        push(&mut items, Entry::Pending { id: id.into() });
+    }
+    words(&mut items, "another question");
+    let sent = projected(&items).0;
+    push(&mut items, Entry::Loop(events::Event::Ready { attempt: 2 }));
+    push(
+        &mut items,
+        Entry::ChildSettled(ChildSettled {
+            call_id: "child".into(),
+            how: ChildHow::Done,
+            result: "finished".into(),
+        }),
+    );
+    push(
+        &mut items,
+        Entry::LateTool {
+            id: "permission".into(),
+            how: How::Blocked,
+            text: "refused".into(),
+            view: 0..7,
+        },
+    );
+    push(&mut items, used());
+    for stop in [Stop::Done, Stop::Calls] {
+        let mut completed = items.clone();
+        let mut blocks = vec![text("answer")];
+        if stop == Stop::Calls {
+            blocks.push(call("next"));
+        }
+        push(&mut completed, answer(blocks.clone(), Some(stop.clone())));
+        if stop == Stop::Calls {
+            push(&mut completed, result("next"));
+        }
+        let next = projected(&completed).0;
+        let tail = &next.messages[sent.messages.len()..];
+        assert_eq!(tail[0].role, Role::Assistant);
+        assert_eq!(tail[0].blocks, blocks);
+        let late = &tail[1 + usize::from(stop == Stop::Calls)..];
+        assert_eq!(late.len(), 2);
+        assert_eq!(late[0].blocks, [text("read (child) Done\nfinished")]);
+        assert_eq!(late[1].blocks, [text("read (permission) Blocked\nrefused")]);
+        for format in [Format::Messages, Format::Responses] {
+            let encode = |r: &Request| wire(r, format, &affinity(r, b"salt")).unwrap();
+            assert!(encode(&sent).is_continued_by(&encode(&next)));
+        }
+    }
+    for event in [
+        events::Event::PowerOn,
+        events::Event::Failed {
+            attempt: 2,
+            error: events::ModelError::Later,
+        },
+    ] {
+        let mut retry = items.clone();
+        push(&mut retry, Entry::Loop(event));
+        let retried = projected(&retry).0;
+        assert_eq!(retried.messages.len(), sent.messages.len() + 2);
+        push(&mut retry, Entry::Loop(events::Event::Ready { attempt: 3 }));
+        push(&mut retry, answer(vec![text("retry")], Some(Stop::Done)));
+        assert_eq!(
+            &projected(&retry).0.messages[..retried.messages.len()],
+            retried.messages
+        );
+    }
+}
+
+#[test]
 fn deferred_child_can_finish_during_a_new_tool_batch() {
     let mut items = journal();
     words(&mut items, "go");

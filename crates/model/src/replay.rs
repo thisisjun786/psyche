@@ -61,6 +61,13 @@ impl Conversation {
         self.has_words = false;
     }
 
+    fn deliver(&mut self, late: &mut Vec<String>) {
+        for message in late.drain(..) {
+            self.flush();
+            self.words(&message);
+        }
+    }
+
     fn words(&mut self, text: &str) {
         if self.has_words || matches!(self.user.first(), Some(Block::Result { .. })) {
             self.flush();
@@ -219,6 +226,7 @@ fn conversation(
     let mut deferred = HashMap::new();
     let mut arrivals = HashMap::new();
     let mut late_messages = Vec::new();
+    let mut answering = false;
     let mut keep = HashSet::new();
     if let Some(s) = summary {
         keep = retained(items, s)?;
@@ -229,6 +237,34 @@ fn conversation(
         c.flush();
     }
     for item in items {
+        // Ready seals the input. A receipt may precede the answer, so it
+        // cannot release outcomes that arrived while the model was working.
+        use events::Event;
+        match &item.event {
+            Entry::Loop(Event::Ready { .. }) => {
+                if pending.is_empty() {
+                    c.deliver(&mut late_messages);
+                }
+                answering = true;
+            }
+            Entry::Answer { .. }
+            | Entry::Ended { .. }
+            | Entry::Loop(
+                Event::PowerOn
+                | Event::Stop
+                | Event::Failed { .. }
+                | Event::CutOff { .. }
+                | Event::Said {
+                    delivery: Delivery::Immediate,
+                    ..
+                },
+            )
+            | Entry::Words(Message {
+                delivery: Delivery::Immediate,
+                ..
+            }) => answering = false,
+            _ => {}
+        }
         let include = summary.is_none_or(|s| item.seq > s.cut || keep.contains(&item.seq));
         match &item.event {
             Entry::Answer { answer, .. } if complete(answer) => {
@@ -339,16 +375,15 @@ fn conversation(
             Entry::Used(_) | Entry::Ended { .. } => c.flush(),
             _ => {}
         }
-        if pending.is_empty() {
-            for message in late_messages.drain(..) {
-                c.flush();
-                c.words(&message);
-            }
+        if !answering && pending.is_empty() {
+            c.deliver(&mut late_messages);
         }
     }
     if !pending.is_empty() {
         return Err(ModelError::Later { after_ms: None });
     }
+    // A journal ending mid-attempt has no answer to place ahead of these.
+    c.deliver(&mut late_messages);
     c.flush();
     Ok(c.messages)
 }
@@ -423,7 +458,11 @@ pub fn replay(
                 }
                 if !withdrawn(&s.from, &fallen) {
                     summary = Some(s);
-                    reset = Some(Reset::Shortened);
+                    // Replacing a withdrawn summary is part of the same reset
+                    // until a receipt seals the rebuilt request.
+                    if reset != Some(Reset::Withdrawn) {
+                        reset = Some(Reset::Shortened);
+                    }
                 }
             }
             Entry::Withdrawn { source } if !fallen.contains(source.as_str()) => {

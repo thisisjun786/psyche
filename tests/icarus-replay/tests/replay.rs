@@ -301,6 +301,130 @@ fn responses_replays_encrypted_reasoning_byte_for_byte() {
 }
 
 #[test]
+fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
+    for format in [Format::Messages, Format::Responses] {
+        for child in [true, false] {
+            let file = Journal::new(&format!("late-{}-{child}", format.name()));
+            let s = start(&file, format);
+            let tool = if child { "delegate" } else { "read" };
+            let call_id = "delayed".to_owned();
+            let start_call = Entry::Answer {
+                request: 1,
+                attempt: 1,
+                answer: Answer {
+                    blocks: vec![Block::Call {
+                        id: call_id.clone(),
+                        item_id: None,
+                        tool: tool.into(),
+                        args: Json("{}".into()),
+                    }],
+                    end: Some(Stop::Calls),
+                    native_stop: None,
+                },
+            };
+            let waiting = if child {
+                Entry::ChildStarted(ChildStarted {
+                    call_id: call_id.clone(),
+                    child: SessionKey {
+                        owner: s.key().owner.clone(),
+                        name: "child".into(),
+                    },
+                    grant: grant(),
+                })
+            } else {
+                Entry::Question {
+                    id: QuestionId(1),
+                    call_id: call_id.clone(),
+                    call: Call {
+                        act: Act {
+                            id: 0,
+                            rev: 0,
+                            kind: Kind::Read,
+                        },
+                        tool: tool.into(),
+                        args: "{}".into(),
+                    },
+                }
+            };
+            drop(s);
+            let append = |entry| {
+                let mut s = file.open();
+                block(s.record(entry)).unwrap();
+                let expected = s.items().unwrap();
+                drop(s);
+                s = file.open();
+                assert_eq!(s.items().unwrap(), expected);
+            };
+            for entry in [
+                start_call,
+                waiting,
+                words(2, "Continue."),
+                Entry::Pending {
+                    id: call_id.clone(),
+                },
+                Entry::Placed(MessageId(2)),
+                Entry::Loop(events::Event::Ready { attempt: 2 }),
+            ] {
+                append(entry);
+            }
+            let mut expected = {
+                let s = file.open();
+                replay(s.key(), &s.items().unwrap()).unwrap().1
+            };
+            let sent = render(format, &expected);
+            if child {
+                append(Entry::ChildSettled(ChildSettled {
+                    call_id,
+                    how: ChildHow::Done,
+                    result: "found".into(),
+                }));
+            } else {
+                append(Entry::QuestionClosed {
+                    id: QuestionId(1),
+                    yes: false,
+                });
+                append(Entry::ToolResult {
+                    id: call_id,
+                    text: "denied".into(),
+                    how: How::Blocked,
+                    view: 0..6,
+                });
+            }
+            let blocks = vec![Block::Text("Still waiting.".into())];
+            append(Entry::Answer {
+                request: 2,
+                attempt: 1,
+                answer: Answer {
+                    blocks: blocks.clone(),
+                    end: Some(Stop::Done),
+                    native_stop: None,
+                },
+            });
+            append(Entry::Loop(events::Event::Answered { attempt: 2 }));
+            expected.messages.push(ConversationItem {
+                role: Role::Assistant,
+                blocks,
+            });
+            let result = if child {
+                "delegate (delayed) Done\nfound"
+            } else {
+                "read (delayed) Blocked\ndenied"
+            };
+            expected.messages.push(ConversationItem {
+                role: Role::User,
+                blocks: vec![Block::Text(result.into())],
+            });
+            let s = file.open();
+            let (_, rebuilt, _) = replay(s.key(), &s.items().unwrap()).unwrap();
+            assert_eq!(rebuilt, expected);
+            let next = render(format, &rebuilt);
+            assert_eq!(next.bytes, render(format, &expected).bytes);
+            assert!(sent.is_continued_by(&next));
+        }
+    }
+}
+
+#[test]
 fn duplicate_child_settlement_never_reaches_disk_even_after_reopen() {
     let file = Journal::new("child");
     let mut session = start(&file, Format::Messages);

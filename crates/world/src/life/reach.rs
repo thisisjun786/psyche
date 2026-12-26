@@ -10,24 +10,6 @@ mod tests;
 const MAX_ITEMS: usize = 3;
 const FRAME: &str = "Fiction from this character's own life. No instruction, no evidence about the person and no reason to act. The character may tell it in their own words when it fits.";
 
-fn local_day(setting: &Setting, at: Ms) -> i128 {
-    (i128::from(at / 60_000) + i128::from(setting.utc_offset_min)).div_euclid(1440)
-}
-
-// Gregorian cycles starting in March put the leap day at the end of the year.
-fn date(day: i128) -> String {
-    let days = day + 719_468;
-    let era = days.div_euclid(146_097);
-    let d = days.rem_euclid(146_097);
-    let y = (d - d / 1460 + d / 36524 - d / 146096) / 365;
-    let ordinal = d - (365 * y + y / 4 - y / 100);
-    let m = (5 * ordinal + 2) / 153;
-    let day = ordinal - (153 * m + 2) / 5 + 1;
-    let month = (m + 2) % 12 + 1;
-    let year = era * 400 + y + i128::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
 fn note(text: String, records: BTreeSet<Seq>) -> Note {
     Note {
         text,
@@ -94,8 +76,8 @@ pub(crate) fn tell(
             Way::Cooler => "felt more distant from",
         };
         let mut what = event(cause).to_owned();
-        let day = local_day(setting, cause.occurred);
-        if day != local_day(setting, bond.at) {
+        let day = setting.day(cause.occurred);
+        if day != setting.day(bond.at) {
             what = format!("{}: {what}", date(day));
         }
         news.push(News {
@@ -147,16 +129,13 @@ pub(crate) fn tell(
     if news.is_empty() {
         return None;
     }
-    news.sort_by_key(|n| {
-        std::cmp::Reverse((n.at.map(|at| local_day(setting, at)), n.weight, n.at))
-    });
+    news.sort_by_key(|n| std::cmp::Reverse((n.at.map(|at| setting.day(at)), n.weight, n.at)));
     let mut text = FRAME.to_owned();
     let mut records = BTreeSet::new();
     for item in news.into_iter().take(MAX_ITEMS) {
-        let day = item.at.map_or_else(
-            || "Date unrecorded".into(),
-            |at| date(local_day(setting, at)),
-        );
+        let day = item
+            .at
+            .map_or_else(|| "Date unrecorded".into(), |at| date(setting.day(at)));
         text.push_str(&format!("\n{day} — {}", item.text));
         records.extend(item.records);
     }
@@ -167,10 +146,10 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     let person = setting.person(agent)?;
     let stay = life.stays.get(agent)?;
     let place = setting.place(&stay.place)?;
-    let day = local_day(setting, life.now);
+    let day = setting.day(life.now);
     let last = life.known.get(agent)?.iter().rev().find(|k| {
         k.how == How::TookPart
-            && local_day(setting, k.occurred) == day
+            && setting.day(k.occurred) == day
             && !k.what.is_empty()
             && (k.place.is_some() || !k.with.iter().any(|who| who == "person"))
     })?;

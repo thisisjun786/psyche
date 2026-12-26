@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use crate::{
     draw::draft::parse,
-    life::{bond, known, ledger::*},
+    life::{ask, bond, known, ledger::*},
 };
 use contracts::run::{Asked, WorkerError};
 use serde_json::Value;
@@ -28,17 +28,16 @@ pub(super) fn what(one: &Asked<'_>) -> Result<String, WorkerError> {
 fn offer(setting: &Setting, at: Ms, v: &Value) -> Option<Offer> {
     let next = &v["next"];
     let step = || {
-        let time = next["at"].as_u64()?;
         let place = setting.place(next["place"].as_str()?)?;
         Some(Next {
-            at: time,
+            at: ask::when(setting, at, next)?,
             place: place.id.clone(),
             what: text(&next["what"])?,
         })
     };
     Some(Offer {
         aim: text(&v["aim"])?,
-        next: step().filter(|n| n.at > at),
+        next: step(),
     })
 }
 

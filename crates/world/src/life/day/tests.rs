@@ -18,11 +18,8 @@ fn wake_shows_local_context_and_held_plans() {
         },
     );
     let input: Value = parse(&request(&s, &life, &wake()).input).unwrap();
-    assert_eq!(
-        input["now"],
-        json!({"at":at(0,7,30),"date":"2026-03-02","weekday":"Monday","time":"07:30"})
-    );
-    assert_eq!(input["bedtime"]["time"], "23:30");
+    assert_eq!(input["now"], "2026-03-02 Monday 07:30");
+    assert_eq!(input["bedtime"], "2026-03-02 Monday 23:30");
     assert_eq!(input["plans"]["seed#0"]["aim"], s.seeds[0].aim);
     assert_eq!(input["places"][0]["open"], json!([["09:00", "22:00"]]));
     assert_eq!(input["places"][0]["travel_minutes"], 20);
@@ -288,7 +285,10 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
     // Before the first waking there is no state, only the usual hour.
     for life in [Life::start(&s), asleep] {
         let input: Value = parse(&request(&s, &life, &wake()).input).unwrap();
-        assert_eq!(input["plans"]["promise#0"]["not_before"]["time"], "08:00");
+        assert_eq!(
+            input["plans"]["promise#0"]["not_before"],
+            "2026-03-02 Monday 08:00"
+        );
         assert!(input["plans"]["seed#0"]["not_before"].is_null());
         for (time, moved) in [("07:45", false), ("08:00", true)] {
             let Body::Wake(w) = answer(

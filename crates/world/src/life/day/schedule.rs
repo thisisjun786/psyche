@@ -3,18 +3,6 @@ use super::*;
 
 const MINUTE: Ms = 60_000;
 
-fn minute(value: &Value) -> Option<u32> {
-    let [h, i, b':', m, n] = *value.as_str()?.as_bytes() else {
-        return None;
-    };
-    if ![h, i, m, n].iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let hour = (h - b'0') * 10 + i - b'0';
-    let min = (m - b'0') * 10 + n - b'0';
-    (hour < 24 && min < 60).then(|| u32::from(hour) * 60 + u32::from(min))
-}
-
 fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
     let i = tries.partition_point(|a| a.until <= attempt.at);
     if attempt.at < attempt.until && tries.get(i).is_none_or(|a| attempt.until <= a.at) {
@@ -24,8 +12,8 @@ fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
 
 impl Day<'_> {
     fn ordinary(&self, v: &Value, people: &BTreeSet<&str>) -> Option<Attempt> {
-        let at = self.setting.upcoming(self.at, minute(&v["at"])?);
-        let until = self.setting.upcoming(self.at, minute(&v["until"])?);
+        let at = self.setting.upcoming(self.at, ask::minute(&v["at"])?);
+        let until = self.setting.upcoming(self.at, ask::minute(&v["until"])?);
         let with: Vec<AgentId> = serde_json::from_value(v["with"].clone()).ok()?;
         if until > self.until() || at >= until || with.iter().any(|a| !people.contains(a.as_str()))
         {
@@ -42,17 +30,8 @@ impl Day<'_> {
     }
 
     fn next(&self, v: &Value) -> Option<Next> {
-        let days = v["days"].as_u64()?;
-        let target = days
-            .checked_mul(1440)?
-            .checked_add(u64::from(minute(&v["at"])?))?;
-        let delta = target.checked_sub(u64::from(self.setting.minute(self.at)))?;
-        let at = (self.at / MINUTE).checked_add(delta)?.checked_mul(MINUTE)?;
-        if at <= self.at {
-            return None;
-        }
         Some(Next {
-            at,
+            at: ask::when(self.setting, self.at, v)?,
             place: self.setting.place(v["place"].as_str()?)?.id.clone(),
             what: text(&v["what"])?,
         })

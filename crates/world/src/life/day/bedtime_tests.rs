@@ -132,7 +132,7 @@ fn bedtime_distinguishes_failed_visits_present_and_missed_people() {
     assert_eq!(input["ticks"][0]["result"], "closed");
     assert_eq!(
         input["ticks"][1],
-        json!({"tick":4,"at":at(0,10,0),"place":"pier","what":"Wait by the rail.",
+        json!({"tick":4,"at":"2026-03-02 Monday 10:00","place":"pier","what":"Wait by the rail.",
         "result":"went","present":["fern"],"missed":["kite"]})
     );
 }

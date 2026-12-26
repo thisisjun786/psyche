@@ -12,31 +12,6 @@ fn clock(min: u32) -> String {
     format!("{:02}:{:02}", min / 60, min % 60)
 }
 
-fn local(setting: &Setting, at: Ms) -> Value {
-    let minutes = i128::from(at / 60_000) + i128::from(setting.utc_offset_min);
-    let days = minutes.div_euclid(1440);
-    let weekdays = [
-        "Thursday",
-        "Friday",
-        "Saturday",
-        "Sunday",
-        "Monday",
-        "Tuesday",
-        "Wednesday",
-    ];
-    // Count March-based years in a Gregorian 400-year cycle from 0000-03-01.
-    let z = days + 719_468;
-    let d = z.rem_euclid(146_097);
-    let y = (d - d / 1460 + d / 36524 - d / 146096) / 365;
-    let ordinal = d - (365 * y + y / 4 - y / 100);
-    let m = (5 * ordinal + 2) / 153;
-    let date = ordinal - (153 * m + 2) / 5 + 1;
-    let month = if m < 10 { m + 3 } else { m - 9 };
-    let year = z.div_euclid(146_097) * 400 + y + i128::from(month <= 2);
-    json!({"at":at, "date":format!("{year:04}-{month:02}-{date:02}"),
-        "weekday":weekdays[days.rem_euclid(7) as usize], "time":clock(setting.minute(at))})
-}
-
 impl Day<'_> {
     pub(super) fn today(&self) -> Vec<Attempt> {
         if matches!(self.due, Due::Wake { .. }) {
@@ -150,22 +125,13 @@ impl Day<'_> {
                 let mut item = json!(p);
                 let awake = self.all_awake(p);
                 if awake > self.at {
-                    item["not_before"] = local(self.setting, awake);
+                    item["not_before"] = json!(self.setting.stamp(awake));
                 }
                 (id, item)
             })
             .collect();
-        let today: Vec<_> = agenda
-            .today
-            .iter()
-            .map(|a| {
-                let mut item = json!(a);
-                item["start"] = local(self.setting, a.at);
-                item["end"] = local(self.setting, a.until);
-                item
-            })
-            .collect();
-        let mut input = json!({"now":local(self.setting,self.at),"bedtime":local(self.setting,self.until()),
+        let today: Vec<_> = agenda.today.iter().map(|a| json!(a)).collect();
+        let mut input = json!({"now":self.setting.stamp(self.at),"bedtime":self.setting.stamp(self.until()),
             "here":here,"places":places,"people":people,"plans":plans,"today":today,"unanswered":agenda.unanswered});
         if let Due::Rethink { about, .. } = self.due {
             input["words"] = json!(

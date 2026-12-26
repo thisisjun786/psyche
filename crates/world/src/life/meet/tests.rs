@@ -188,7 +188,9 @@ fn replay_resumes_each_number_and_stops_at_limit() {
 
 fn offer(at: Ms, place: &str) -> Value {
     let mut v = say("Meet later?");
-    v["offer"] = json!({"aim":"check tide","next":{"what":"read scale","place":place,"at":at}});
+    v["offer"] = json!({"aim":"check tide","next":{"what":"read scale","place":place,
+        "days":(at - MIDNIGHT) / (24 * HOUR),
+        "at":format!("{:02}:{:02}", (at - MIDNIGHT) / HOUR % 24, (at - MIDNIGHT) / MINUTE % 60)}});
     v
 }
 

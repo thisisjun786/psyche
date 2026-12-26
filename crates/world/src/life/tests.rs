@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{ledger::*, support::*};
+use super::{ask, ledger::*, support::*};
 use contracts::Json;
 use serde_json::{Value, json};
 
@@ -95,4 +95,22 @@ fn local_minutes_follow_the_offset_and_the_next_one_is_always_ahead() {
     assert_eq!(setting.minute(at(3, 23, 59)), 1439);
     assert_eq!(setting.upcoming(at(0, 7, 0), 7 * 60), at(1, 7, 0));
     assert_eq!(setting.upcoming(at(0, 23, 30), 30), at(1, 0, 30));
+    assert_eq!(setting.stamp(at(0, 0, 0)), "2026-03-02 Monday 00:00");
+    assert_eq!(setting.stamp(at(0, 0, 0) - 1), "2026-03-01 Sunday 23:59");
+    // A leap day and a turn of the year, around local midnight.
+    assert_eq!(date(11_016), "2000-02-29");
+    assert_eq!(date(20_453), "2025-12-31");
+}
+
+#[test]
+fn a_step_is_named_by_days_and_a_local_time_still_ahead() {
+    let setting = setting();
+    let now = at(0, 23, 30);
+    let when = |days: u64, time: &str| ask::when(&setting, now, &json!({"days":days,"at":time}));
+    assert_eq!(when(0, "23:45"), Some(at(0, 23, 45)));
+    assert_eq!(when(1, "00:15"), Some(at(1, 0, 15)));
+    assert_eq!(when(0, "23:30"), None);
+    assert_eq!(when(0, "09:00"), None);
+    assert_eq!(when(1, "24:00"), None);
+    assert_eq!(when(u64::MAX, "10:00"), None);
 }

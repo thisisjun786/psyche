@@ -24,6 +24,17 @@ struct State {
     fence: u64,
     pending: Vec<Attempt>,
     records: Vec<Row>,
+    #[serde(default)]
+    completed: Vec<Completion>,
+    #[serde(default)]
+    withdrawals: Sources,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Completion {
+    last: u64,
+    work: Work,
+    records: Vec<u64>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -62,7 +73,7 @@ fn sources(list: &[SourceRef]) -> Sources {
     list.iter().map(|s| (s.id.clone(), s.revision)).collect()
 }
 
-#[derive(PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Work {
     engine: String,
     owner: [String; 3],
@@ -154,6 +165,31 @@ impl Row {
 }
 
 impl State {
+    fn upgrade(&mut self) {
+        if self.completed.is_empty() {
+            self.completed
+                .extend(self.records.iter().map(|row| Completion {
+                    last: row.seq,
+                    work: row.work.clone(),
+                    records: vec![row.seq],
+                }));
+        }
+        if self.withdrawals.is_empty() {
+            // Old tombstones kept neither the order nor the outside revision.
+            for (id, revision) in &self.sources {
+                if revision.is_none() && !id.starts_with("record:") {
+                    self.withdrawals.push((id.clone(), 0));
+                }
+            }
+            for row in &self.records {
+                let id = row.source();
+                if self.sources.get(&id) == Some(&None) {
+                    self.withdrawals.push((id, 1));
+                }
+            }
+        }
+    }
+
     // An outside journal can introduce a source without first calling put.
     // Only this seat can introduce a record, and a tombstone always wins.
     fn revision(&self, id: &str) -> Result<Option<u64>, Refusal> {
@@ -181,14 +217,11 @@ impl State {
         Ok(())
     }
 
-    fn finished(&self, step: &Step) -> Option<u64> {
-        self.records
-            .iter()
-            .find(|r| r.work.matches(step))
-            .map(|r| r.seq)
+    fn finished(&self, step: &Step) -> Option<&Completion> {
+        self.completed.iter().find(|r| r.work.matches(step))
     }
 
-    fn authorize(&self, claim: &Claim, proposal: &Proposal) -> Result<usize, Refusal> {
+    fn authorize(&self, claim: &Claim, proposals: &[Proposal]) -> Result<usize, Refusal> {
         let step = claim.step();
         let engine = self.engines.get(&step.engine).ok_or(Refusal::Stopped)?;
         if !engine.running || engine.generation != claim.generation() {
@@ -199,14 +232,18 @@ impl State {
             .iter()
             .position(|a| a.holds(claim))
             .ok_or(Refusal::NotHeld)?;
-        self.check(step.basis.iter().chain(&proposal.made_from))?;
+        self.check(
+            step.basis
+                .iter()
+                .chain(proposals.iter().flat_map(|p| &p.made_from)),
+        )?;
         if let Some(seen) = step.seen {
             let latest = self
-                .records
+                .completed
                 .iter()
                 .rev()
                 .find(|r| r.work.belongs_to(&step.engine, &step.owner))
-                .map_or(0, |r| r.seq);
+                .map_or(0, |r| r.last);
             if latest != seen {
                 return Err(Refusal::Changed);
             }
@@ -254,7 +291,13 @@ impl FileSeat {
             if id.starts_with("record:") && !state.sources.contains_key(id) {
                 return Err(Unsure("unknown record".into()));
             }
-            state.sources.insert(id.into(), None);
+            let previous = state.sources.insert(id.into(), None);
+            if previous == Some(None) {
+                return Ok(());
+            }
+            state
+                .withdrawals
+                .push((id.into(), previous.flatten().unwrap_or(0)));
             // Every edge points backwards in commit order. One forward pass
             // marks the entire provenance chain. Basis guards only pending work.
             for row in &state.records {
@@ -263,7 +306,10 @@ impl FileSeat {
                     .iter()
                     .any(|(id, _)| state.revision(id).is_err())
                 {
-                    state.sources.insert(row.source(), None);
+                    let source = row.source();
+                    if let Some(Some(revision)) = state.sources.insert(source.clone(), None) {
+                        state.withdrawals.push((source, revision));
+                    }
                 }
             }
             Ok(())
@@ -364,9 +410,9 @@ impl Commit for FileSeat {
     fn commit<'a>(
         &'a self,
         claim: Claim,
-        proposal: Proposal,
+        proposals: Vec<Proposal>,
     ) -> BoxFuture<'a, Result<Committed, Unsure>> {
-        self.finish_step(claim, proposal, Disposition::Ready)
+        self.finish_step(claim, proposals, Disposition::Ready)
     }
 
     fn read<'a>(
@@ -400,11 +446,11 @@ impl Commit for FileSeat {
             Ok(self
                 .file
                 .read()?
-                .records
+                .completed
                 .into_iter()
-                .filter(|r| r.seq > after && r.work.belongs_to(engine, owner))
+                .filter(|r| r.last > after && r.work.belongs_to(engine, owner))
                 .take(limit)
-                .map(|r| (r.seq, StepKey(r.work.key)))
+                .map(|r| (r.last, StepKey(r.work.key)))
                 .collect())
         })
     }
@@ -419,6 +465,25 @@ impl Commit for FileSeat {
                 .iter()
                 .filter(|s| state.revision(&s.id).is_err())
                 .cloned()
+                .collect())
+        })
+    }
+
+    fn fallen_since<'a>(
+        &'a self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        Box::pin(async move {
+            Ok(self
+                .file
+                .read()?
+                .withdrawals
+                .into_iter()
+                .enumerate()
+                .skip(usize::try_from(after).unwrap_or(usize::MAX))
+                .take(limit)
+                .map(|(index, (id, revision))| (index as u64 + 1, SourceRef { id, revision }))
                 .collect())
         })
     }

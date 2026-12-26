@@ -35,8 +35,12 @@ impl<S: Commit> Commit for Alternate<S> {
         self.0.release(claim)
     }
 
-    fn commit(&self, claim: Claim, proposal: Proposal) -> BoxFuture<'_, Result<Committed, Unsure>> {
-        self.0.commit(claim, proposal)
+    fn commit(
+        &self,
+        claim: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'_, Result<Committed, Unsure>> {
+        self.0.commit(claim, proposals)
     }
 
     fn read<'a>(
@@ -64,6 +68,14 @@ impl<S: Commit> Commit for Alternate<S> {
         sources: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
         self.0.fallen(sources)
+    }
+
+    fn fallen_since(
+        &self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        self.0.fallen_since(after, limit)
     }
 
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
@@ -99,9 +111,9 @@ impl<S: DriverSeat> DriverSeat for Alternate<S> {
     fn finish_step(
         &self,
         claim: Claim,
-        proposal: Proposal,
+        proposals: Vec<Proposal>,
         disposition: Disposition,
     ) -> BoxFuture<'_, Result<Committed, Unsure>> {
-        self.0.finish_step(claim, proposal, disposition)
+        self.0.finish_step(claim, proposals, disposition)
     }
 }

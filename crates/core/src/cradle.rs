@@ -165,14 +165,17 @@ mod tests {
         assert_eq!(owner.agent(), "world");
         seat.start(world.name()).await.unwrap();
         assert!(world.next(&owner, At(9)).await.unwrap().is_none());
-        let Some(Todo::Ready(step, proposal)) = world.next(&owner, At(10)).await.unwrap() else {
+        let Some(Todo::Ready(step, proposals)) = world.next(&owner, At(10)).await.unwrap() else {
             panic!("expected a meeting opening");
+        };
+        let [proposal] = proposals.as_slice() else {
+            panic!("expected one meeting opening");
         };
         assert_eq!(proposal.kind, "world_open");
         let Claimed::Yours(claim) = seat.claim(step, At(10), 100, 3).await.unwrap() else {
             panic!("expected a claim");
         };
-        seat.commit(claim, proposal).await.unwrap();
+        seat.commit(claim, proposals).await.unwrap();
         let (owner, resumed) = load();
         let Some(Todo::Ask(step, runs)) = resumed.next(&owner, At(10)).await.unwrap() else {
             panic!("expected a private run");

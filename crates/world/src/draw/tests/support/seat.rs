@@ -43,6 +43,8 @@ struct State {
     // Missing means unseen. A stored None is a permanent withdrawal.
     sources: BTreeMap<String, Option<u64>>,
     rows: Vec<Row>,
+    done: Vec<(u64, String, String)>, // Last sequence, scope, step key.
+    withdrawals: Refs,
     fence: u64,
 }
 fn scope(engine: &str, owner: &Owner) -> String {
@@ -53,7 +55,8 @@ fn id(s: &Step) -> String {
 }
 impl State {
     fn record(&self, number: &str) -> Option<&Row> {
-        let index = number.parse::<usize>().ok()?.checked_sub(1)?;
+        let seq = number.parse::<u64>().ok()?;
+        let index = self.rows.binary_search_by_key(&seq, |r| r.seq).ok()?;
         let row = self.rows.get(index)?;
         (row.seq.to_string() == number).then_some(row)
     }
@@ -91,68 +94,99 @@ impl State {
                 && h.basis == refs(&c.step().basis)
         })
     }
-    fn accept(&mut self, c: Claim, p: Proposal) -> Committed {
+    fn accept(&mut self, c: Claim, proposals: Vec<Proposal>) -> Committed {
         let s = c.step();
         let scope = scope(&s.engine, &s.owner);
         if self.engines.get(&s.engine) != Some(&(true, c.generation())) {
             return Committed::Refused(Refusal::Stopped);
         }
+        if self
+            .done
+            .iter()
+            .any(|(_, owner, key)| *owner == scope && *key == s.key.0)
+        {
+            return Committed::Already(
+                self.rows
+                    .iter()
+                    .filter(|row| row.scope == scope && row.key == s.key.0)
+                    .map(|row| row.seq)
+                    .collect(),
+            );
+        }
         if !self.live(&c) {
             return Committed::Refused(Refusal::NotHeld);
         }
         if s.engine == "world"
-            && !matches!(
-                p.kind.as_str(),
-                "world_open"
-                    | "world_event"
-                    | "world_views"
-                    | "world_day"
-                    | "world_day_close"
-                    | "world_gap"
-                    | "world_absent"
-                    | "world_skipped"
-                    | "world_give_up"
-            )
+            && proposals.iter().any(|p| {
+                !matches!(
+                    p.kind.as_str(),
+                    "world_open"
+                        | "world_event"
+                        | "world_views"
+                        | "world_day"
+                        | "world_day_close"
+                        | "world_gap"
+                        | "world_absent"
+                        | "world_skipped"
+                        | "world_give_up"
+                )
+            })
         {
             return Committed::Refused(Refusal::NotAllowed);
         }
         let last = self
-            .rows
+            .done
             .iter()
             .rev()
-            .find(|r| r.scope == scope)
-            .map_or(0, |r| r.seq);
+            .find(|(_, owner, _)| *owner == scope)
+            .map_or(0, |(seq, ..)| *seq);
         if s.seen.is_some_and(|seq| seq != last) {
             return Committed::Refused(Refusal::Changed);
         }
-        let mut sources = refs(&p.made_from);
-        sources.sort();
-        sources.dedup();
-        for (key, rev) in &sources {
-            self.observe(key, *rev);
+        let prior = self.sources.clone();
+        let sources = || proposals.iter().flat_map(|p| &p.made_from);
+        for source in sources() {
+            self.observe(&source.id, source.revision);
         }
-        for (key, rev) in sources.iter().chain(refs(&s.basis).iter()) {
-            if let Err(r) = self.check(key, *rev) {
+        for source in sources().chain(&s.basis) {
+            if let Err(r) = self.check(&source.id, source.revision) {
+                self.sources = prior;
                 return Committed::Refused(r);
             }
-            if let Some(n) = key.strip_prefix("record:")
+            if let Some(n) = source.id.strip_prefix("record:")
                 && self.record(n).is_none_or(|row| row.scope != scope)
             {
+                self.sources = prior;
                 return Committed::Refused(Refusal::NotAllowed);
             }
         }
-        let seq = u64::try_from(self.rows.len()).unwrap() + 1;
+        let mut seq = self.done.last().map_or(0, |(seq, ..)| *seq);
         self.held.remove(&id(s));
-        self.rows.push(Row {
-            seq,
-            scope,
-            key: s.key.0.clone(),
-            kind: p.kind,
-            at: p.at.0,
-            body: p.body.0,
-            sources,
-        });
-        Committed::Written(seq)
+        let mut numbers = Vec::with_capacity(proposals.len());
+        if proposals.is_empty() {
+            seq = seq.checked_add(1).unwrap();
+        }
+        for p in proposals {
+            seq = seq.checked_add(1).unwrap();
+            numbers.push(seq);
+            let mut sources = refs(&p.made_from);
+            sources.sort();
+            sources.dedup();
+            self.rows.push(Row {
+                seq,
+                scope: scope.clone(),
+                key: s.key.0.clone(),
+                kind: p.kind,
+                at: p.at.0,
+                body: p.body.0,
+                sources,
+            });
+            self.sources
+                .entry(format!("record:{seq}"))
+                .or_insert(Some(1));
+        }
+        self.done.push((seq, scope, s.key.0.clone()));
+        Committed::Written(numbers)
     }
 }
 
@@ -215,7 +249,25 @@ impl Bench for Place {
     fn withdraw(&self, id: &str) {
         self.1
             .locked(|d| {
-                d.sources.insert(id.into(), None);
+                let revision = match d.sources.insert(id.into(), None) {
+                    Some(None) => return,
+                    Some(Some(revision)) => revision,
+                    None => 0,
+                };
+                d.withdrawals.push((id.into(), revision));
+                // Parents precede their descendants in the journal.
+                for row in &d.rows {
+                    if row
+                        .sources
+                        .iter()
+                        .any(|(key, _)| d.sources.get(key) == Some(&None))
+                    {
+                        let record = format!("record:{}", row.seq);
+                        if d.sources.insert(record.clone(), None) != Some(None) {
+                            d.withdrawals.push((record, 1));
+                        }
+                    }
+                }
             })
             .unwrap();
     }

@@ -148,14 +148,14 @@ impl Worker for Two {
             )))
         })
     }
-    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
-        Ok(says("memory"))
+    fn read(&self, _: &Step, _: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
+        Ok(vec![says("memory")])
     }
     fn shorter(&self, _: &Step, _: &Private) -> Option<Private> {
         None
     }
-    fn give_up(&self, _: &Step) -> Proposal {
-        says("none")
+    fn give_up(&self, _: &Step) -> Vec<Proposal> {
+        vec![says("none")]
     }
 }
 async fn both_get_done(bad: Bad) {

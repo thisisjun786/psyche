@@ -97,20 +97,20 @@ fn policy_and_exact_claim_are_checked() {
     changed.seen = Some(0);
     let forged = Claim::issue(changed, c.generation(), c.fence());
     assert_eq!(
-        block(seat.commit(forged, proposal())).unwrap(),
+        block(seat.commit(forged, vec![proposal()])).unwrap(),
         Committed::Refused(Refusal::NotHeld)
     );
     let mut denied = proposal();
     denied.kind = "other".into();
     assert_eq!(
-        block(seat.commit(c, denied)).unwrap(),
+        block(seat.commit(c, vec![proposal(), denied])).unwrap(),
         Committed::Refused(Refusal::NotAllowed)
     );
     let c = claim(&seat, step("two"));
     let released = Claim::issue(c.step().clone(), c.generation(), 0);
     block(seat.release(c)).unwrap();
     assert_eq!(
-        block(seat.commit(released, proposal())).unwrap(),
+        block(seat.commit(released, vec![proposal()])).unwrap(),
         Committed::Refused(Refusal::NotHeld)
     );
     assert!(
@@ -136,10 +136,10 @@ fn only_accepted_proposals_advance_outside_revisions() {
         let c = claim(seat, step(key));
         block(seat.commit(
             c,
-            Proposal {
+            vec![Proposal {
                 made_from,
                 ..proposal()
-            },
+            }],
         ))
         .unwrap()
     };
@@ -150,11 +150,11 @@ fn only_accepted_proposals_advance_outside_revisions() {
     p.reopen();
     assert_eq!(
         write(&p.seat, "first", vec![line(1)]),
-        Committed::Written(1)
+        Committed::Written(vec![1])
     );
     assert_eq!(
         write(&p.seat, "raise", vec![line(4)]),
-        Committed::Written(2)
+        Committed::Written(vec![2])
     );
     p.reopen();
     assert!(p.seat.put(&line(2)).is_err());
@@ -193,7 +193,7 @@ fn withdrawal_of_basis_before_commit_refuses_the_claim() {
     let c = claim(&p.seat, s.clone());
     p.withdraw("stretch");
     assert_eq!(
-        block(p.seat.commit(c, proposal())).unwrap(),
+        block(p.seat.commit(c, vec![proposal()])).unwrap(),
         Committed::Refused(Refusal::Withdrawn)
     );
     assert!(
@@ -216,8 +216,8 @@ fn withdrawal_of_basis_after_commit_preserves_independent_records() {
     s.basis.push(source.clone());
     let c = claim(&p.seat, s.clone());
     assert_eq!(
-        block(p.seat.commit(c, proposal())).unwrap(),
-        Committed::Written(1)
+        block(p.seat.commit(c, vec![proposal()])).unwrap(),
+        Committed::Written(vec![1])
     );
     let other = FileSeat::open(p.dir.path().join("seat")).unwrap();
     other.withdraw("s").unwrap();
@@ -262,15 +262,18 @@ fn killed_during_commit() {
         let c = claim(&seat, step("interrupted"));
         let mut large = proposal();
         large.body = Json(format!("\"{}\"", "x".repeat(65536)));
-        panic!("writer survived: {:?}", block(seat.commit(c, large)));
+        panic!(
+            "writer survived: {:?}",
+            block(seat.commit(c, vec![proposal(), large]))
+        );
     }
 
     let mut p = fresh();
     block(p.seat.start("proof")).unwrap();
     let c = claim(&p.seat, step("first"));
     assert_eq!(
-        block(p.seat.commit(c, proposal())).unwrap(),
-        Committed::Written(1)
+        block(p.seat.commit(c, vec![proposal()])).unwrap(),
+        Committed::Written(vec![1])
     );
     let path = p.dir.path().join("seat");
     // The kernel delivers SIGXFSZ on the next write after a partial write.
@@ -308,8 +311,8 @@ fn killed_during_commit() {
         panic!("lost the counted try");
     };
     assert_eq!(
-        block(p.seat.commit(c, proposal())).unwrap(),
-        Committed::Written(2)
+        block(p.seat.commit(c, vec![proposal()])).unwrap(),
+        Committed::Written(vec![2])
     );
     p.reopen();
     assert_eq!(
@@ -320,4 +323,126 @@ fn killed_during_commit() {
         block(p.seat.done("proof", &s.owner, 1, 1)).unwrap(),
         [(2, s.key)]
     );
+}
+
+#[test]
+fn upgrades_c68cdbc7e_without_losing_claims_records_or_tombstones() {
+    let mut p = fresh();
+    std::fs::write(
+        p.dir.path().join("seat"),
+        include_bytes!("legacy-seat.json"),
+    )
+    .unwrap();
+    p.reopen();
+    let owner = step("").owner;
+    let old = block(p.seat.fallen_since(0, 9)).unwrap();
+    assert_eq!(old, [(1, source("hidden", 0)), (2, source("record:2", 1))]);
+    assert_eq!(
+        block(p.seat.claim(step("pending"), At(1), 10, 1)).unwrap(),
+        Claimed::Held(At(10))
+    );
+    assert_eq!(
+        block(p.seat.claim(step("hidden"), At(1), 10, 1)).unwrap(),
+        Claimed::Already
+    );
+    assert!(p.seat.put(&source("kept", 3)).is_err());
+    let c = claim(&p.seat, step("next"));
+    assert_eq!(
+        block(p.seat.commit(c, vec![proposal()])).unwrap(),
+        Committed::Written(vec![3])
+    );
+    p.reopen();
+    let rows = block(p.seat.read("proof", &owner, 0, 9)).unwrap();
+    assert_eq!(rows.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(
+        rows[0].proposal,
+        Proposal {
+            kind: "note".into(),
+            at: At(7),
+            body: Json("\"kept\"".into()),
+            made_from: vec![source("kept", 4)]
+        }
+    );
+    assert_eq!(
+        block(p.seat.done("proof", &owner, 0, 9)).unwrap(),
+        [
+            (1, step("kept").key),
+            (2, step("hidden").key),
+            (3, step("next").key)
+        ]
+    );
+    assert_eq!(block(p.seat.fallen_since(0, 9)).unwrap(), old);
+}
+
+fn source(id: &str, revision: u64) -> SourceRef {
+    SourceRef {
+        id: id.into(),
+        revision,
+    }
+}
+
+#[test]
+fn conflicting_revisions_refuse_without_opening_a_write() {
+    let p = fresh();
+    block(p.seat.start("proof")).unwrap();
+    let c = claim(&p.seat, step("conflict"));
+    let pending = p.dir.path().join("seat.pending");
+    std::fs::create_dir(&pending).unwrap();
+    let pair = [7, 8].map(|revision| Proposal {
+        made_from: vec![source("line", revision)],
+        ..proposal()
+    });
+    assert_eq!(
+        block(p.seat.commit(c, pair.into())).unwrap(),
+        Committed::Refused(Refusal::Changed)
+    );
+    std::fs::remove_dir(pending).unwrap();
+    p.seat.put(&source("line", 1)).unwrap();
+    assert!(
+        block(p.seat.done("proof", &step("").owner, 0, 1))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn withdrawal_pages_survive_repeats_and_restart() {
+    let mut p = fresh();
+    block(p.seat.start("proof")).unwrap();
+    let from = |s| Proposal {
+        made_from: vec![s],
+        ..proposal()
+    };
+    let c = claim(&p.seat, step("pair"));
+    let pair = vec![from(source("z", 7)), from(source("a", 4))];
+    assert_eq!(
+        block(p.seat.commit(c, pair)).unwrap(),
+        Committed::Written(vec![1, 2])
+    );
+    let c = claim(&p.seat, step("child"));
+    assert_eq!(
+        block(p.seat.commit(c, vec![from(source("record:1", 1))])).unwrap(),
+        Committed::Written(vec![3])
+    );
+    p.withdraw("z");
+    let page = block(p.seat.fallen_since(0, 2)).unwrap();
+    assert_eq!(page, [(1, source("z", 7)), (2, source("record:1", 1))]);
+    p.reopen();
+    p.withdraw("z");
+    p.withdraw("record:3");
+    p.withdraw("unknown");
+    p.withdraw("a");
+    p.reopen();
+    assert_eq!(block(p.seat.fallen_since(0, 2)).unwrap(), page);
+    assert_eq!(
+        block(p.seat.fallen_since(2, 9)).unwrap(),
+        [
+            (3, source("record:3", 1)),
+            (4, source("unknown", 0)),
+            (5, source("a", 4)),
+            (6, source("record:2", 1))
+        ]
+    );
+    assert!(block(p.seat.fallen_since(0, 0)).unwrap().is_empty());
+    assert!(block(p.seat.fallen_since(u64::MAX, 1)).unwrap().is_empty());
 }

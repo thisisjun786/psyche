@@ -183,16 +183,19 @@ fn next(worker: &Moirai, owner: &Owner, now: At) -> (Step, Runs) {
     (step, runs)
 }
 
-fn scripted_proposal(worker: &Moirai, step: &Step, runs: &Runs, verify: bool) -> Proposal {
+fn scripted_proposal(worker: &Moirai, step: &Step, runs: &Runs, verify: bool) -> Vec<Proposal> {
     assert!(runs.others.is_empty(), "expected one run per Moirai step");
     let asked = Asked {
         run: &runs.first,
         answer: &answer(verify),
     };
-    let proposal = worker.read(step, &[asked]).unwrap();
+    let proposals = worker.read(step, &[asked]).unwrap();
+    let [proposal] = proposals.as_slice() else {
+        panic!("expected one proposal")
+    };
     assert_eq!(proposal.kind, if verify { "memory" } else { "draft" });
     assert_eq!(proposal.made_from, citations(step.basis[0].revision));
-    proposal
+    proposals
 }
 
 fn run_child(dir: &Path) {
@@ -431,7 +434,7 @@ fn successive_process_deaths_exhaust_the_source() {
         panic!("expected GiveUp after {TRIES} deaths");
     };
     let proposal = worker.give_up(&step);
-    assert_eq!(proposal.kind, "give_up");
+    assert_eq!(proposal[0].kind, "give_up");
     assert!(matches!(
         block(seat.commit(claim, proposal.clone())).unwrap(),
         Committed::Written(_)
@@ -444,7 +447,7 @@ fn successive_process_deaths_exhaust_the_source() {
     assert!(block(worker.next(&owner, now)).unwrap().is_none());
     let rows = records(&seat, &owner);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].proposal, proposal);
+    assert_eq!(rows[0].proposal, proposal[0]);
 }
 
 #[test]
@@ -520,7 +523,7 @@ mod corrections {
         block(Plug::<Heard>::at(&Recall::new(seat.clone()), &input, &cx)).unwrap()
     }
 
-    fn write(seat: &Seat, step: Step, proposal: Proposal, now: At) {
+    fn write(seat: &Seat, step: Step, proposal: Vec<Proposal>, now: At) {
         let Claimed::Yours(claim) = block(seat.claim(step, now, HOLD, TRIES)).unwrap() else {
             panic!("expected a fresh claim");
         };

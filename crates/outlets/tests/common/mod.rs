@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! A small seat in memory. `off` leaves one rule out.
+mod write;
 
 use psyche_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
 use std::{
-    cell::Cell,
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
@@ -21,7 +21,10 @@ pub struct Data {
     pub fence: u64,
     pub records: Vec<Record>,
     pub sources: BTreeMap<String, Option<u64>>,
-    // Only the two faulty seats retain the step's basis after commit.
+    finished: Vec<(u64, Step)>,
+    falls: Vec<(u64, SourceRef)>,
+    interrupt: bool,
+    // Only the two faulty seats consult the step's basis after commit.
     basis: BTreeMap<u64, Vec<SourceRef>>,
 }
 /// `off` names the rule this seat leaves out.
@@ -31,6 +34,9 @@ pub struct Seat {
 }
 /// The revision that stands now. A record is a source too, named `record:<seq>`, and falls with what it was made from.
 fn standing(d: &Data, id: &str, off: &str) -> Option<u64> {
+    if d.sources.get(id) == Some(&None) {
+        return None;
+    }
     let Some(seq) = id
         .strip_prefix("record:")
         .and_then(|s| s.parse::<u64>().ok())
@@ -42,6 +48,18 @@ fn standing(d: &Data, id: &str, off: &str) -> Option<u64> {
         };
     };
     let r = d.records.iter().find(|r| r.seq == seq)?;
+    if off == "shared-sources"
+        && d.records.iter().any(|other| {
+            other.key == r.key
+                && other
+                    .proposal
+                    .made_from
+                    .iter()
+                    .any(|s| standing(d, &s.id, off).is_none())
+        })
+    {
+        return None;
+    }
     if off == "basis-chain"
         && d.basis[&seq]
             .iter()
@@ -85,7 +103,7 @@ impl Commit for Seat {
     ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
         Box::pin(async move {
             let d = &mut *self.data.lock().unwrap();
-            if self.off != "already" && d.records.iter().any(|r| r.key == step.key) {
+            if self.off != "already" && d.finished(&step) {
                 return Ok(Claimed::Already);
             }
             let e = &d.engines[&step.engine];
@@ -136,50 +154,12 @@ impl Commit for Seat {
             Ok(())
         })
     }
-    fn commit<'a>(&'a self, claim: Claim, p: Proposal) -> BoxFuture<'a, Result<Committed, Unsure>> {
-        Box::pin(async move {
-            let d = &mut *self.data.lock().unwrap();
-            let s = claim.step();
-            let e = &d.engines[&s.engine];
-            if (!e.on || e.generation != claim.generation()) && self.off != "generation" {
-                return Ok(Committed::Refused(Refusal::Stopped));
-            }
-            if d.held.get(&s.key).map(|h| h.0) != Some(claim.fence()) && self.off != "fence" {
-                return Ok(Committed::Refused(Refusal::NotHeld));
-            }
-            if let Err(r) = sound(d, &s.basis, self.off) {
-                return Ok(Committed::Refused(r));
-            }
-            if self.off != "seen"
-                && s.seen.is_some_and(|n| {
-                    d.records
-                        .iter()
-                        .any(|r| r.engine == s.engine && r.owner == s.owner && r.seq > n)
-                })
-            {
-                return Ok(Committed::Refused(Refusal::Changed));
-            }
-            if self.off != "made_from"
-                && let Err(r) = sound(d, &p.made_from, self.off)
-            {
-                return Ok(Committed::Refused(r));
-            }
-            let seq = d.records.len() as u64 + 1;
-            for source in &p.made_from {
-                d.sources.insert(source.id.clone(), Some(source.revision));
-            }
-            if matches!(self.off, "basis-read" | "basis-chain") {
-                d.basis.insert(seq, s.basis.clone());
-            }
-            d.records.push(Record {
-                seq,
-                engine: s.engine.clone(),
-                owner: s.owner.clone(),
-                key: s.key.clone(),
-                proposal: p,
-            });
-            Ok(Committed::Written(seq))
-        })
+    fn commit<'a>(
+        &'a self,
+        claim: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'a, Result<Committed, Unsure>> {
+        Box::pin(async move { self.write(claim, proposals) })
     }
     fn read<'a>(
         &'a self,
@@ -203,12 +183,14 @@ impl Commit for Seat {
                             .iter()
                             .all(|s| standing(&d, &s.id, self.off).is_some())
                 })
-                .filter(|r| {
-                    self.off == "read-withdrawn"
-                        || r.proposal
-                            .made_from
-                            .iter()
-                            .all(|s| standing(&d, &s.id, self.off).is_some())
+                .filter(|r| match self.off {
+                    "read-withdrawn" => true,
+                    "chain" => r
+                        .proposal
+                        .made_from
+                        .iter()
+                        .all(|s| standing(&d, &s.id, self.off).is_some()),
+                    _ => standing(&d, &format!("record:{}", r.seq), self.off).is_some(),
                 })
                 .take(limit)
                 .cloned()
@@ -224,15 +206,15 @@ impl Commit for Seat {
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
         Box::pin(async move {
             let d = self.data.lock().unwrap();
-            Ok(d.records
+            Ok(d.finished
                 .iter()
-                .filter(|r| r.engine == engine && r.owner == *owner && r.seq > after)
-                .filter(|r| {
+                .filter(|(seq, s)| s.engine == engine && s.owner == *owner && *seq > after)
+                .filter(|(seq, _)| {
                     self.off != "done-withdrawn"
-                        || standing(&d, &format!("record:{}", r.seq), "").is_some()
+                        || standing(&d, &format!("record:{seq}"), "").is_some()
                 })
                 .take(limit)
-                .map(|r| (r.seq, r.key.clone()))
+                .map(|(seq, s)| (*seq, s.key.clone()))
                 .collect())
         })
     }
@@ -245,6 +227,21 @@ impl Commit for Seat {
             Ok(sources
                 .iter()
                 .filter(|s| self.off != "fallen" && standing(&d, &s.id, self.off).is_none())
+                .cloned()
+                .collect())
+        })
+    }
+    fn fallen_since<'a>(
+        &'a self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        Box::pin(async move {
+            let d = self.data.lock().unwrap();
+            Ok(d.falls
+                .iter()
+                .filter(|(seq, _)| *seq > after)
+                .take(limit)
                 .cloned()
                 .collect())
         })
@@ -271,14 +268,12 @@ impl Seat {
 }
 pub struct Mem {
     seat: Seat,
-    opened: Cell<u32>,
 }
 impl Bench for Mem {
     fn seat(&self) -> &dyn Commit {
         &self.seat
     }
     fn reopen(&mut self) {
-        self.opened.set(self.opened.get() + 1);
         if self.seat.off == "restart-stop" {
             for e in self.seat.data.lock().unwrap().engines.values_mut() {
                 e.on = true
@@ -287,6 +282,10 @@ impl Bench for Mem {
         if self.seat.off == "restart-tries" {
             self.seat.data.lock().unwrap().tries.clear()
         }
+    }
+    fn interrupt(&mut self, claim: Claim, proposals: Vec<Proposal>) -> Result<Committed, Unsure> {
+        self.seat.data.lock().unwrap().interrupt = true;
+        self.block(self.seat.commit(claim, proposals))
     }
     fn put(&self, s: &SourceRef) {
         self.seat
@@ -298,9 +297,10 @@ impl Bench for Mem {
     }
     fn withdraw(&self, id: &str) {
         let mut d = self.seat.data.lock().unwrap();
-        if self.seat.off != "forget-early" || d.sources.contains_key(id) {
-            d.sources.insert(id.into(), None);
+        if self.seat.off == "forget-early" && !d.sources.contains_key(id) {
+            return;
         }
+        d.withdraw(id, self.seat.off);
     }
 }
 pub fn seat(off: &'static str) -> impl Fn() -> Mem {
@@ -309,6 +309,5 @@ pub fn seat(off: &'static str) -> impl Fn() -> Mem {
             data: Arc::default(),
             off,
         },
-        opened: Cell::new(0),
     }
 }

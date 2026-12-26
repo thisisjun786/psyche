@@ -19,9 +19,9 @@ impl Commit for Seat {
             let Some(&(true, generation)) = d.engines.get(&s.engine) else {
                 return Claimed::No(Refusal::Stopped);
             };
-            if d.rows
+            if d.done
                 .iter()
-                .any(|r| r.key == s.key.0 && r.scope == scope(&s.engine, &s.owner))
+                .any(|(_, owner, key)| *key == s.key.0 && *owner == scope(&s.engine, &s.owner))
             {
                 return Claimed::Already;
             }
@@ -71,8 +71,12 @@ impl Commit for Seat {
             }
         })
     }
-    fn commit<'a>(&'a self, c: Claim, p: Proposal) -> BoxFuture<'a, Result<Committed, Unsure>> {
-        self.apply(move |d| d.accept(c, p))
+    fn commit<'a>(
+        &'a self,
+        c: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'a, Result<Committed, Unsure>> {
+        self.apply(move |d| d.accept(c, proposals))
     }
     fn read<'a>(
         &'a self,
@@ -123,11 +127,11 @@ impl Commit for Seat {
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
         self.apply(move |d| {
             let scope = scope(e, w);
-            d.rows
+            d.done
                 .iter()
-                .filter(|r| r.seq > after && r.scope == scope)
+                .filter(|(seq, owner, _)| *seq > after && *owner == scope)
                 .take(limit)
-                .map(|r| (r.seq, StepKey(r.key.clone())))
+                .map(|(seq, _, key)| (*seq, StepKey(key.clone())))
                 .collect()
         })
     }
@@ -136,6 +140,28 @@ impl Commit for Seat {
             all.iter()
                 .filter(|r| d.check(&r.id, r.revision).is_err())
                 .cloned()
+                .collect()
+        })
+    }
+    fn fallen_since<'a>(
+        &'a self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        self.apply(move |d| {
+            (1u64..)
+                .zip(&d.withdrawals)
+                .filter(|(seq, _)| *seq > after)
+                .take(limit)
+                .map(|(seq, (id, revision))| {
+                    (
+                        seq,
+                        SourceRef {
+                            id: id.clone(),
+                            revision: *revision,
+                        },
+                    )
+                })
                 .collect()
         })
     }

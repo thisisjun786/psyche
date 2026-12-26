@@ -60,24 +60,25 @@ impl Worker for Queue {
             Ok(Some(Todo::Ask(step, Runs::one(run))))
         })
     }
-    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
+    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
         assert_eq!(asked[0].run.input, step.key.0);
         if self.1 {
             return Err(WorkerError("valid shape but no matching quote".into()));
         }
-        Ok(Proposal {
+        Ok(vec![Proposal {
             kind: "answer".into(),
             body: asked[0].answer.clone(),
-            ..self.give_up(step)
-        })
+            at: At(0),
+            made_from: vec![],
+        }])
     }
-    fn give_up(&self, _: &Step) -> Proposal {
-        Proposal {
+    fn give_up(&self, _: &Step) -> Vec<Proposal> {
+        vec![Proposal {
             kind: "gave-up".into(),
             at: At(0),
             body: Json("null".into()),
             made_from: vec![],
-        }
+        }]
     }
     fn shorter(&self, _: &Step, _: &Private) -> Option<Private> {
         None
@@ -216,7 +217,7 @@ async fn three_distinct_give_ups_stop_across_reopens_and_answer_resets_count() {
             if n == third {
                 assert_eq!(
                     result.outcome,
-                    Outcome::Committed(Committed::Written(if reset { 6 } else { 3 }))
+                    Outcome::Committed(Committed::Written(vec![if reset { 6 } else { 3 }]))
                 );
             } else if n > third {
                 let keys = if reset {

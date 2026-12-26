@@ -284,7 +284,7 @@ impl Remember {
                 };
                 if let Committed::Refused(reason) = self
                     .seat
-                    .commit(claim, failure)
+                    .commit(claim, vec![failure])
                     .await
                     .map_err(|_| WorkerError("memory settlement uncertain".into()))?
                 {
@@ -294,12 +294,17 @@ impl Remember {
             }
             Claimed::Yours(claim) => match self
                 .seat
-                .commit(claim, proposal)
+                .commit(claim, vec![proposal])
                 .await
                 .map_err(|_| WorkerError("memory commit uncertain".into()))?
             {
                 Committed::Written(_) => return Ok(key),
-                Committed::Already(seq) => seq,
+                Committed::Already(seqs) => {
+                    let [seq] = seqs.as_slice() else {
+                        return Err(WorkerError("expected one recorded memory".into()));
+                    };
+                    *seq
+                }
                 Committed::Refused(reason) => {
                     return Err(WorkerError(format!("memory refused: {reason:?}")));
                 }

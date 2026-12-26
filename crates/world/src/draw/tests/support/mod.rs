@@ -78,7 +78,7 @@ pub fn answer(s: &Step) -> Json {
         k=>panic!("unexpected key {k}")
     }.into())
 }
-pub fn propose(seat: &Seat, todo: Todo) -> Proposal {
+pub fn propose(seat: &Seat, todo: Todo) -> Vec<Proposal> {
     match todo {
         Todo::Ready(_, p) => p,
         Todo::Ask(s, q) => world(seat)
@@ -99,5 +99,6 @@ pub fn advance(seat: &Seat, now: u64) -> u64 {
     let Committed::Written(seq) = block(seat.commit(c, p)).unwrap() else {
         panic!("commit failed")
     };
+    let [seq]: [u64; 1] = seq.try_into().unwrap();
     seq
 }

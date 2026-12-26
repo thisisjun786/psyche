@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The public test of a commit seat. Run this against each implementation.
+mod batch;
 use crate::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef};
 use std::{
     future::Future,
@@ -25,6 +26,17 @@ pub trait Bench {
     fn withdraw(&self, id: &str);
     fn block<T>(&self, f: BoxFuture<'_, T>) -> T {
         block(f)
+    }
+    /// Drop the write at its first suspension. Synchronous seats finish on the
+    /// first poll. Override to interrupt inside storage before `reopen`.
+    fn interrupt(&mut self, claim: Claim, proposals: Vec<Proposal>) -> Result<Committed, Unsure> {
+        let mut write = self.seat().commit(claim, proposals);
+        self.block(Box::pin(std::future::poll_fn(move |cx| {
+            Poll::Ready(match write.as_mut().poll(cx) {
+                Poll::Pending => Err(Unsure("interrupted".into())),
+                Poll::Ready(result) => result,
+            })
+        })))
     }
 }
 fn src(id: &str, revision: u64) -> SourceRef {
@@ -54,16 +66,34 @@ fn says(body: &str, from: &[SourceRef]) -> Proposal {
     }
 }
 
-/// Run 26 rules, each on a fresh bench. One fault can break several rules.
-pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
-    const HOLD: u64 = 100;
-    let claim = |b: &B, s: Step, now: u64| b.block(b.seat().claim(s, At(now), HOLD, 3)).unwrap();
-    let yours = |b: &B, s: Step, now: u64| match claim(b, s, now) {
+const HOLD: u64 = 100;
+fn claim(b: &impl Bench, s: Step, now: u64) -> Claimed {
+    b.block(b.seat().claim(s, At(now), HOLD, 3)).unwrap()
+}
+fn yours(b: &impl Bench, s: Step, now: u64) -> Option<Claim> {
+    match claim(b, s, now) {
         Claimed::Yours(c) => Some(c),
-        _ => None,
+        Claimed::Already | Claimed::Held(_) | Claimed::GiveUp(_) | Claimed::No(_) => None,
+    }
+}
+fn commit(b: &impl Bench, c: Claim, p: Proposal) -> Committed {
+    b.block(b.seat().commit(c, vec![p])).unwrap()
+}
+fn single(result: Committed) -> Option<u64> {
+    let Committed::Written(numbers) = result else {
+        return None;
     };
-    let commit = |b: &B, c: Claim, p: Proposal| b.block(b.seat().commit(c, p)).unwrap();
-    let all = |b: &B, w: &Owner| b.block(b.seat().read("e", w, 0, 99)).unwrap();
+    let [seq] = numbers.as_slice() else {
+        return None;
+    };
+    Some(*seq)
+}
+fn all(b: &impl Bench, w: &Owner) -> Vec<Record> {
+    b.block(b.seat().read("e", w, 0, 99)).unwrap()
+}
+
+/// Run 30 rules, each on a fresh bench. One fault can break several rules.
+pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
     let mut out = vec![];
     let mut rule = |name: &'static str, f: &dyn Fn(&mut B) -> Option<bool>| {
         let mut b = fresh();
@@ -242,9 +272,7 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
     let withdraw_hint = |b: &mut B| {
         b.put(&src("hint", 1));
         let c = yours(b, step("1", &[src("hint", 1)]), 0)?;
-        let Committed::Written(n) = commit(b, c, says("x", &s1)) else {
-            return None;
-        };
+        let n = single(commit(b, c, says("x", &s1)))?;
         b.withdraw("hint");
         b.reopen();
         Some(src(&format!("record:{n}"), 1))
@@ -276,9 +304,7 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
         "a session can ask what has fallen, also after a restart",
         &|b| {
             let c = yours(b, step("1", &s1), 0)?;
-            let Committed::Written(n) = commit(b, c, says("x", &s1)) else {
-                return None;
-            };
+            let n = single(commit(b, c, says("x", &s1)))?;
             b.put(&src("t", 1));
             let asked = [src("t", 1), src(&format!("record:{n}"), 1)];
             let ask = |b: &B| b.block(b.seat().fallen(&asked)).unwrap();
@@ -296,9 +322,7 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
                 ..step(k, &s1)
             };
             let (x, y) = (yours(b, at("gap", 0), 0)?, yours(b, at("meet", 0), 0)?);
-            let Committed::Written(n) = commit(b, x, says("x", &s1)) else {
-                return None;
-            };
+            let n = single(commit(b, x, says("x", &s1)))?;
             let second = commit(b, y, says("y", &s1));
             let z = yours(b, at("next", n), 0)?;
             Some(
@@ -311,14 +335,10 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
         "a withdrawal reaches what was made from a record, through every step",
         &|b| {
             let c = yours(b, step("1", &s1), 0)?;
-            let Committed::Written(one) = commit(b, c, says("x", &s1)) else {
-                return None;
-            };
+            let one = single(commit(b, c, says("x", &s1)))?;
             let two = [src(&format!("record:{one}"), 1)];
             let c = yours(b, step("2", &two), 0)?;
-            let Committed::Written(n) = commit(b, c, says("y", &two)) else {
-                return None;
-            };
+            let n = single(commit(b, c, says("y", &two)))?;
             let three = [src(&format!("record:{n}"), 1)];
             let c = yours(b, step("3", &three), 0)?;
             let before = all(b, &who("p")).len();
@@ -356,5 +376,15 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
         }
         Some(yours(b, step("1", &s1), 10).is_some())
     });
+    rule(
+        "only the dependent record falls in a batch",
+        &batch::withdraw,
+    );
+    rule("one refused proposal leaves no batch", &batch::refuse);
+    rule("an interrupted batch is all or nothing", &batch::interrupt);
+    rule(
+        "an empty step finishes once and advances seen",
+        &batch::empty,
+    );
     out
 }

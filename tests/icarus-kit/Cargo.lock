@@ -508,8 +508,12 @@ version = "0.0.0"
 dependencies = [
  "psyche-behavior",
  "psyche-cognition",
+ "psyche-model",
  "psyche-outlets",
+ "psyche-permission",
+ "psyche-record",
  "psyche-runtime",
+ "psyche-types",
  "psyche-world",
  "serde_json",
  "tempfile",

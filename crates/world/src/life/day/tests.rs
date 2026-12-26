@@ -310,6 +310,45 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
 }
 
 #[test]
+fn two_who_wake_together_can_move_their_step_on_the_first_day() {
+    let mut s = promise();
+    s.cast.iter_mut().for_each(|c| c.wakes = 450);
+    let Body::Wake(w) = answer(
+        &s,
+        &Life::start(&s),
+        &wake(),
+        json!({"tries":[],"comments":[],"plans":[{"move":"next","plan":"promise#0",
+            "next":{"days":0,"at":"10:30","what":"Walk.","place":"pier"}}]}),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(w.plans.len(), 1, "the other is awake at the same instant");
+    assert_eq!(w.tries[0].at, at(0, 10, 30));
+}
+
+#[test]
+fn a_step_due_at_the_moment_of_waking_is_kept() {
+    let mut s = promise();
+    s.promises[0].next.at = at(0, 7, 30);
+    s.promises[0].next.place = "reed-home".into();
+    let Body::Wake(w) = answer(
+        &s,
+        &Life::start(&s),
+        &wake(),
+        json!({"tries":[attempt("12:00","13:00")],"plans":[],"comments":[]}),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    let kept: Vec<_> = w.tries.iter().map(|a| (a.at, a.plan.as_deref())).collect();
+    assert_eq!(
+        kept,
+        [(at(0, 7, 30), Some("promise#0")), (at(0, 12, 0), None)]
+    );
+}
+
+#[test]
 fn new_steps_use_visible_actions_and_count_only_new_plans() {
     let s = setting();
     let Body::Wake(w) = answer(&s,&Life::start(&s),&wake(),json!({"tries":[],"comments":[],"plans":[

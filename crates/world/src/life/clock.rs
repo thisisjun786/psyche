@@ -7,7 +7,7 @@ mod tests;
 
 const HOUR: Ms = 3_600_000;
 
-fn first_wake(setting: &Setting, person: &Character) -> Ms {
+pub(super) fn first_wake(setting: &Setting, person: &Character) -> Ms {
     if setting.begin.is_multiple_of(60_000) && setting.minute(setting.begin) == person.wakes {
         setting.begin
     } else {

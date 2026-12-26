@@ -638,6 +638,8 @@ pub struct Plan {
     pub ended: Option<String>,
     /// Every record that made, moved, met, missed or ended it.
     pub trail: Vec<Seq>,
+    /// World time of the last of them.
+    pub changed: Ms,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

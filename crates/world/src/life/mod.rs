@@ -91,6 +91,11 @@ impl Life {
         }
         self.seq = record.seq;
         self.now = self.now.max(record.proposal.at.0);
+        for plan in self.plans.values_mut() {
+            if plan.trail.last() == Some(&record.seq) {
+                plan.changed = self.now;
+            }
+        }
         Ok(())
     }
 }

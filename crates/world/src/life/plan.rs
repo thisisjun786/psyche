@@ -16,6 +16,7 @@ impl Plan {
             unanswered: None,
             ended: None,
             trail: origin.into_iter().collect(),
+            changed: 0,
         }
     }
 

@@ -25,7 +25,7 @@ fn note(text: String, records: BTreeSet<Seq>) -> Note {
 }
 
 struct News {
-    at: Option<Ms>,
+    at: Ms,
     weight: u8,
     records: BTreeSet<Seq>,
     text: String,
@@ -36,6 +36,13 @@ fn event(item: &Known) -> &str {
         How::Read { .. } => "Read a post.",
         How::Told { .. } => "Received a message.",
         How::TookPart | How::Saw | How::Heard { .. } => &item.what,
+    }
+}
+
+fn change(way: Way) -> &'static str {
+    match way {
+        Way::Closer => "closer to",
+        Way::Cooler => "more distant from",
     }
 }
 
@@ -56,8 +63,14 @@ pub(crate) fn tell(
         }
     }
     let mut news = vec![];
-    for bond in &life.bonds {
-        if bond.from != agent || told.contains(&bond.seq) {
+    // Only the latest change toward each other person is news. Older ones are its past.
+    let mut settled = BTreeSet::new();
+    for (i, bond) in life.bonds.iter().enumerate().rev() {
+        if bond.from != agent || settled.contains(&bond.toward) {
+            continue;
+        }
+        if told.contains(&bond.seq) {
+            settled.insert(&bond.toward);
             continue;
         }
         let Some(other) = setting.person(&bond.toward) else {
@@ -71,23 +84,39 @@ pub(crate) fn tell(
         else {
             continue;
         };
-        let change = match bond.way {
-            Way::Closer => "felt closer to",
-            Way::Cooler => "felt more distant from",
-        };
-        let mut what = event(cause).to_owned();
-        let day = setting.day(cause.occurred);
-        if day != setting.day(bond.at) {
-            what = format!("{}: {what}", date(day));
+        settled.insert(&bond.toward);
+        let mut records = BTreeSet::from([bond.seq, cause.seq, cause.event]);
+        let mut text = format!(
+            "{} felt {} {}: {}",
+            person.name,
+            change(bond.way),
+            other.name,
+            bond.note
+        );
+        let turned = life.bonds[..i].iter().rev().find(|b| {
+            b.from == agent
+                && b.toward == bond.toward
+                && b.way != bond.way
+                && !told.contains(&b.seq)
+        });
+        if let Some(earlier) = turned {
+            records.insert(earlier.seq);
+            text.push_str(&format!(
+                " Before that, {}: {}",
+                change(earlier.way),
+                earlier.note
+            ));
         }
+        text.push_str(&format!(
+            " What happened on {}: {}",
+            date(setting.day(cause.occurred)),
+            event(cause)
+        ));
         news.push(News {
-            at: Some(bond.at),
+            at: bond.at,
             weight: 3,
-            records: [bond.seq, cause.seq, cause.event].into(),
-            text: format!(
-                "{} {change} {} after this event. {what}",
-                person.name, other.name
-            ),
+            records,
+            text,
         });
     }
     for plan in life
@@ -107,35 +136,31 @@ pub(crate) fn tell(
             PlanState::Dropped => (2, "Dropped"),
         };
         let mut records = BTreeSet::from([seq]);
-        let at = match known.get(&seq) {
-            Some(k) if k.event == seq => {
-                if told.contains(&k.seq) {
-                    continue;
-                }
-                records.insert(k.seq);
-                Some(k.occurred)
+        if let Some(k) = known.get(&seq).filter(|k| k.event == seq) {
+            if told.contains(&k.seq) {
+                continue;
             }
-            Some(k) => Some(k.learned),
-            // Older plan moves and gaps may have no timestamp in this view.
-            None => (seq == life.seq).then_some(life.now),
+            records.insert(k.seq);
+        }
+        let why = match (plan.state, &plan.ended) {
+            (PlanState::Dropped, Some(why)) => format!(" {why}"),
+            _ => String::new(),
         };
         news.push(News {
-            at,
+            at: plan.changed,
             weight,
             records,
-            text: format!("{status}: {}", plan.aim),
+            text: format!("{status}: {}{why}", plan.aim),
         });
     }
     if news.is_empty() {
         return None;
     }
-    news.sort_by_key(|n| std::cmp::Reverse((n.at.map(|at| setting.day(at)), n.weight, n.at)));
+    news.sort_by_key(|n| std::cmp::Reverse((setting.day(n.at), n.weight, n.at)));
     let mut text = FRAME.to_owned();
     let mut records = BTreeSet::new();
     for item in news.into_iter().take(MAX_ITEMS) {
-        let day = item
-            .at
-            .map_or_else(|| "Date unrecorded".into(), |at| date(setting.day(at)));
+        let day = date(setting.day(item.at));
         text.push_str(&format!("\n{day} — {}", item.text));
         records.extend(item.records);
     }

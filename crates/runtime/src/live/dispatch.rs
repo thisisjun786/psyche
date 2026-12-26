@@ -178,8 +178,19 @@ impl Driver {
                 self.settled().await?;
             }
             Do::Spawn(a) if self.call(a)?.1.tool == delegation::NAME => {
-                if let Some(job) = self.child_job(a)? {
+                if let Some(mut job) = self.child_job(a)? {
+                    // Reconcile an old launch before accepting another prompt.
+                    // A live child signals readiness and keeps running in parallel.
+                    let (ready, opened) = oneshot::channel();
+                    let reopening = job.reopening;
+                    job.ready = reopening.then_some(ready);
                     self.children.launch(self.app.clone(), job);
+                    if reopening && opened.await == Ok(true) {
+                        while self.children.running.contains(&a.id) {
+                            let done = self.children.next().await?;
+                            self.collect_child(done, false).await?;
+                        }
+                    }
                 } else {
                     self.input(Input::ChildDone { id: a.id }).await?;
                 }

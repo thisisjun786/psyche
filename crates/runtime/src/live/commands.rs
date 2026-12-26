@@ -9,6 +9,11 @@ impl Driver {
         text: String,
         delivery: Delivery,
     ) -> Result<MessageId, Error> {
+        if !self.children.unconfirmed.is_empty() {
+            self.children.unconfirmed.clear();
+            self.active = true;
+            self.effects().await?;
+        }
         if self.run.state == State::Stopping || !self.children.unconfirmed.is_empty() {
             return Err(Error::Busy);
         }

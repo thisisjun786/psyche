@@ -24,12 +24,12 @@ impl Driver {
         let mut start = None;
         for item in items.iter().filter(|i| i.run == run && i.seq > proposal) {
             match &item.event {
-                Entry::ChildStarted(c) if c.call_id == id => start = Some((c, item.at)),
+                Entry::ChildStarted(c) if c.call_id == id => start = Some((c, item.at, item.seq)),
                 Entry::ChildSettled(c) if c.call_id == id => return Ok(None),
                 _ => {}
             }
         }
-        let (start, at) = start.ok_or(Error::Invalid("missing child start"))?;
+        let (start, at, seq) = start.ok_or(Error::Invalid("missing child start"))?;
         let task = Task::parse(&call.args).ok_or(Error::Invalid("invalid child arguments"))?;
         // Recompute on revival as well. A child can outlive withdrawal of
         // a line copied into its task. Only pass source IDs across sessions.
@@ -54,6 +54,8 @@ impl Driver {
             .retain(|t| opening.grant.tools.contains(&t.name) && t.name != NAME);
         opening.shape = None;
         Ok(Some(Job {
+            reopening: seq <= self.opened && !start.grant.tools.is_empty(),
+            ready: None,
             act,
             start: start.clone(),
             opening,
@@ -107,23 +109,30 @@ impl Driver {
         let delivered = match items {
             // A child whose worker is still outstanding has no terminal
             // receipt. Its original launch must be checked on the next stop.
-            Ok(items) if !items.iter().any(|i| matches!(i.event, Entry::Ended { .. })) => {
+            Ok(Some(items)) if !items.iter().any(|i| matches!(i.event, Entry::Ended { .. })) => {
                 self.children.unconfirmed.push(act);
                 if !stopping {
                     self.input(Input::Stop).await?;
                 }
                 return Ok(());
             }
-            Ok(items) => self.deliver_child(act, &start, items, stopping).await?,
+            Ok(Some(items)) => self.deliver_child(act, &start, items, stopping).await?,
             Err(_) if stopping && !start.grant.tools.is_empty() => {
                 self.children.unconfirmed.push(act);
                 return Ok(());
             }
-            Err(_) => {
+            Ok(None) | Err(_) => {
+                let unresolved = items.is_ok();
+                if unresolved && stopping && self.run.why == psyche_loop::Why::Stopped {
+                    self.run.why = psyche_loop::Why::StillRunning;
+                }
                 let end = ChildSettled {
                     call_id: start.call_id.clone(),
                     how: ChildHow::Unknown,
-                    result: if stopping {
+                    result: if unresolved {
+                        "The child outcome is unknown. The child's command may still be running."
+                            .into()
+                    } else if stopping {
                         String::new()
                     } else {
                         "The child outcome is unknown.".into()

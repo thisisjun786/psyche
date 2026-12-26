@@ -14,6 +14,8 @@ mod interruptions;
 mod masking;
 #[path = "live_tools/storage.rs"]
 mod storage;
+#[path = "live_tools/survivors.rs"]
+mod survivors;
 
 use psyche_outlets::{
     BoxFuture, Store,

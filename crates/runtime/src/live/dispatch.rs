@@ -48,9 +48,18 @@ impl Driver {
             Do::Judge(a) => {
                 self.settled().await?;
                 let (_, call) = self.call(a)?;
-                if call.args == psyche_record::MASKED_ARGUMENTS {
+                let refusal = if call.args == psyche_record::MASKED_ARGUMENTS {
+                    Some(HIDDEN_CALL.to_owned())
+                } else if a.kind == Kind::Outward
+                    && let Some(workers) = &mut self.workers
+                {
+                    workers.objection().await
+                } else {
+                    None
+                };
+                if let Some(reason) = refusal {
                     let entries =
-                        self.ordered_slots(vec![], Some((a, Outcome::Blocked, HIDDEN_CALL)))?;
+                        self.ordered_slots(vec![], Some((a, Outcome::Blocked, &reason)))?;
                     return self
                         .transition(
                             Input::Denied {

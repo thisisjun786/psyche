@@ -180,6 +180,28 @@ be strictly earlier than `close`. All times are Unix milliseconds.
 A missing or repeated day name disables Cradle for that start. Psyche
 prints a warning and continues the conversation.
 
+Use an object instead of an array for characters who choose their own
+days. They wake, make plans, meet and sleep while Psyche is open. A long
+absence closes as one gap. `begin` is a Unix time in milliseconds, and no
+day starts before it. `wakes`, `sleeps` and `open` count local minutes
+from midnight, and `utc_offset_min` says how far local time is from UTC.
+
+```json
+{
+  "begin":1893456000000,"utc_offset_min":540,
+  "cast":[
+    {"id":"a","name":"Ari","character":"Gardener","voice":"brief","home":"cottage","wakes":420,"sleeps":1380},
+    {"id":"b","name":"Bo","character":"Botanist","voice":"warm","home":"cottage","wakes":480,"sleeps":1410}
+  ],
+  "places":[{"id":"cottage","name":"Cottage"},{"id":"garden","name":"Garden","open":[[360,1200]]}],
+  "ties":[{"from":"a","toward":"b","stance":"trusts them","unsettled":null}]
+}
+```
+
+`travel_min`, `ties`, `seeds`, `promises` and a character's `knows` are
+optional. Keep the file unchanged once the first day has begun. A name or
+place that does not exist disables Cradle for that start.
+
 `psyche cache` separates conversation, child and engine usage. When there
 are child journals, the total includes all three. `psyche cache --session first`
 shows that conversation and its children. Add `--jsonl` to inspect each attempt. Rejected attempts

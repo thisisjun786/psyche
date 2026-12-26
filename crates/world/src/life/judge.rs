@@ -71,18 +71,13 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         v.agent.clone(),
                         Stay {
                             place: v.attempt.place.clone(),
-                            what: Some(v.attempt.what.clone()),
+                            what: v.missed.is_empty().then(|| v.attempt.what.clone()),
                             from: tick.at,
                             busy_until: v.attempt.until,
                             talk_until: tick.at,
                             plan: v.attempt.plan.clone(),
                         },
                     );
-                }
-            }
-            for sight in &tick.sights {
-                for (a, b) in pairs(&sight.agents) {
-                    life.met.insert((a.clone(), b.clone()));
                 }
             }
         }
@@ -116,24 +111,39 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
     }
 }
 
-fn open(setting: &Setting, place: &Place, attempt: &Attempt) -> bool {
+/// The first minute of the attempt at which the doors are closed.
+fn closed_at(setting: &Setting, place: &Place, attempt: &Attempt) -> Option<Ms> {
     if place.open.is_empty() {
-        return true;
+        return None;
     }
     // Check every touched local minute, at most one complete repeating day.
-    let start = setting.minute(attempt.at);
-    let last = (attempt.until - 1) / 60_000 - attempt.at / 60_000;
-    (0..=last.min(1439)).all(|offset| {
-        let minute = (u64::from(start) + offset) % 1440;
-        place.open.iter().any(|&(from, to)| {
-            let (from, to) = (u64::from(from), u64::from(to));
-            if from > to {
-                minute >= from || minute < to
-            } else {
-                (from..to).contains(&minute)
-            }
+    let start = attempt.at / 60_000;
+    let last = (attempt.until - 1) / 60_000 - start;
+    (0..=last.min(1439))
+        .map(|offset| (start + offset) * 60_000)
+        .find(|&at| {
+            let minute = setting.minute(at);
+            !place.open.iter().any(|&(from, to)| {
+                if from > to {
+                    minute >= from || minute < to
+                } else {
+                    (from..to).contains(&minute)
+                }
+            })
         })
-    })
+}
+
+/// The hour of a dated step is ours, not the character's: closing time ends it.
+fn clipped(setting: &Setting, attempt: &Attempt) -> Attempt {
+    let mut attempt = attempt.clone();
+    if attempt.plan.is_some()
+        && attempt.until > attempt.at
+        && let Some(place) = setting.place(&attempt.place)
+        && let Some(end) = closed_at(setting, place, &attempt).filter(|t| *t > attempt.at)
+    {
+        attempt.until = end;
+    }
+    attempt
 }
 
 fn outcome(setting: &Setting, (origin, free): (&str, Ms), attempt: &Attempt) -> Outcome {
@@ -143,7 +153,7 @@ fn outcome(setting: &Setting, (origin, free): (&str, Ms), attempt: &Attempt) -> 
     let Some(place) = setting.place(&attempt.place) else {
         return Outcome::UnknownPlace;
     };
-    if !open(setting, place, attempt) {
+    if closed_at(setting, place, attempt).is_some() {
         Outcome::Closed
     } else if attempt.at - free < setting.travel(origin, &place.id) {
         Outcome::TooFar
@@ -177,14 +187,14 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
         }
         let mut free = day.awake && running.is_none() && at >= life.now;
         for attempt in day.tries.iter().filter(|t| t.at == at) {
+            let step = clipped(setting, attempt);
             let result = if free {
-                // A promise ends an own activity early.
-                let leaves = if attempt.plan.is_some() {
-                    available.min(talk)
-                } else {
-                    available
-                };
-                outcome(setting, (place, leaves), attempt)
+                // A promise ends an own activity early, but not before it was made.
+                let leaves = attempt.plan.as_ref().map_or(available, |id| {
+                    let set = life.plans.get(id).map_or(0, |p| p.set);
+                    available.min(talk).max(set)
+                });
+                outcome(setting, (place, leaves), &step)
             } else {
                 Outcome::NotFree
             };
@@ -201,7 +211,7 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
             }
             verdicts.push(Verdict {
                 agent: agent.clone(),
-                attempt: attempt.clone(),
+                attempt: step,
                 result,
                 missed: vec![],
             });
@@ -273,8 +283,7 @@ fn encounters(
     sought: &BTreeMap<(&AgentId, &AgentId), &AgentId>,
     promised: &BTreeSet<(&AgentId, &AgentId)>,
 ) -> Vec<Encounter> {
-    // A step fixed on the spot carries on the talk that has just ended: a light
-    // exchange shows it done.
+    // A step fixed on the spot carries on the talk that has just ended.
     const APART: Ms = 30 * 60_000;
     let mut candidates = Vec::new();
     for sight in sights {
@@ -290,7 +299,8 @@ fn encounters(
                 (&tie.from == a && &tie.toward == b) || (&tie.from == b && &tie.toward == a)
             });
             // Within one local day only a deliberate visit starts another talk, and nobody
-            // visits a person they are already beside. A promise made earlier still counts.
+            // visits a person they are already beside. A promise made earlier still counts,
+            // and whatever else one brings to the other gets a light exchange.
             let last = life.chatted.get(&format!("{a}+{b}")).copied();
             let talked = last.is_some_and(|last| setting.day(last) == setting.day(at));
             let kept = promised.contains(&(a, b))
@@ -311,7 +321,7 @@ fn encounters(
                 (1, Meaning::Unsettled)
             } else if sought.contains_key(&(a, b)) && (kept || !(talked && beside)) {
                 (2, Meaning::Sought)
-            } else if talked && !promised.contains(&(a, b)) {
+            } else if talked && !sought.contains_key(&(a, b)) {
                 continue;
             } else {
                 (3, Meaning::Everyday)

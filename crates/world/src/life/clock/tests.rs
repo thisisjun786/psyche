@@ -317,6 +317,23 @@ fn offset_keeps_recorded_times() {
 }
 
 #[test]
+fn nobody_falls_asleep_in_the_middle_of_a_talk() {
+    let mut sim = Sim::new(1);
+    sim.step(at(0, 7, 0)).unwrap();
+    let day = sim.life.days.get_mut("fern").unwrap();
+    day.tries.clear();
+    let bed = day.until;
+    let over = bed + 2 * MINUTE;
+    sim.life.stays.get_mut("fern").unwrap().talk_until = over;
+    assert_eq!(sim.due(over - 1), None);
+    assert_eq!(sim.timer(bed), over);
+    let Some(Due::Sleep { at, .. }) = sim.due(over) else {
+        panic!("expected sleep");
+    };
+    assert_eq!(at, over);
+}
+
+#[test]
 fn outside_waits_and_counts_once() {
     let mut sim = Sim::new(1);
     let later = words("ferry", at(0, 7, 0));
@@ -335,6 +352,35 @@ fn outside_waits_and_counts_once() {
     assert_eq!(sim.step(t), Some(Due::Outside(first)));
     assert_eq!(sim.step(t), Some(Due::Outside(later)));
     assert!(matches!(sim.step(t), Some(Due::Wake { .. })));
+    assert_eq!(sim.step(t), None);
+}
+
+#[test]
+fn a_talk_already_told_does_not_count_again_under_another_name() {
+    let mut sim = Sim::new(2);
+    let talked = |agent: &str, id: &str, until| Outside::Talked {
+        agent: agent.into(),
+        source: SourceRef {
+            id: id.into(),
+            revision: 1,
+        },
+        until,
+    };
+    let told = talked("fern", "noon", at(0, 6, 30));
+    sim.outside = vec![told.clone()];
+    let t = at(0, 6, 50);
+    assert_eq!(sim.step(t), Some(Due::Outside(told)));
+    // The first exchange cannot be read any more, or the wall clock went back.
+    let other = talked("kite", "tea", at(0, 6, 20));
+    let later = talked("fern", "evening", at(0, 6, 40));
+    sim.outside = vec![
+        talked("fern", "noon-2", at(0, 6, 30)),
+        talked("fern", "earlier", at(0, 6, 10)),
+        other.clone(),
+        later.clone(),
+    ];
+    assert_eq!(sim.step(t), Some(Due::Outside(other)));
+    assert_eq!(sim.step(t), Some(Due::Outside(later)));
     assert_eq!(sim.step(t), None);
 }
 
@@ -629,6 +675,7 @@ fn moving_then_dropping_changes_the_other_schedule() {
             ended: None,
             trail: vec![sim.life.seq],
             changed: 0,
+            set: 0,
         },
     );
     let moved = at(0, 17, 0);

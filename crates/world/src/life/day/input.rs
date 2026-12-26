@@ -96,7 +96,7 @@ impl Day<'_> {
             ids.extend(plan.agents.iter().map(String::as_str));
         }
         for k in self.life.known.get(id).into_iter().flatten() {
-            ids.extend(k.with.iter().map(String::as_str));
+            // Seeing someone does not tell who they are.
             match &k.how {
                 How::Heard { from, .. } | How::Read { author: from } => {
                     ids.insert(from);
@@ -127,7 +127,9 @@ impl Day<'_> {
             .filter_map(|a| self.setting.person(a))
             .map(|p| {
                 let toward = bond::toward(self.setting, self.life, id, &p.id);
-                json!({"id":p.id,"name":p.name,"toward":toward})
+                let seen = known::seen(self.life, id, &p.id)
+                    .map(|(at, place)| json!({"at":at,"place":place}));
+                json!({"id":p.id,"name":p.name,"toward":toward,"seen":seen})
             })
             .collect();
         let plans: BTreeMap<_, _> = self

@@ -292,7 +292,8 @@ impl Living {
         };
         let notes: Vec<_> = remembered.iter().map(|(_, text)| text.as_str()).collect();
         let written = serde_json::to_value(&body).map_err(|e| WorkerError(e.to_string()))?;
-        if memory::copied(&written, &notes, &[]) {
+        // A fallback holds nothing a model wrote, and without a record its step would come back for ever.
+        if asked.is_some() && memory::copied(&written, &notes, &[]) {
             return Err(WorkerError(memory::REASON.into()));
         }
         self.proposal(&body, *at, vec![])

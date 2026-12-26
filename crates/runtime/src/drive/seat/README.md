@@ -6,10 +6,14 @@ with file locks and atomic rename. Reserve the `.lock` and `.pending` siblings
 for this seat. On Unix the writer also syncs the directory after the rename.
 Withdrawal hides records from reads but leaves their bytes on disk.
 
-Open a file in an existing directory, call `start` on the engine and `put`
-its external sources. The `record:` prefix belongs to the seat. Withdrawal
-is permanent for that ID. A revision change invalidates pending proposals
-but leaves earlier records visible until withdrawal.
+Open a file in an existing directory and call `start` on the engine. Outside
+sources stand on first sight. Successful claims and commits register their
+revisions atomically, so journal readers need no preliminary `put`. Higher
+revisions advance the stored revision. A lower one is `Changed`. The optional
+`put` also rejects stale revisions. The seat alone creates `record:` sources
+at revision 1. Withdrawal is permanent even before the first sight of an
+outside ID. A revision change invalidates pending proposals but leaves
+earlier records visible until withdrawal.
 
 `Step.basis` must stand at claim and again at commit. Withdrawing only that
 basis later leaves the committed record readable. After commit, withdrawal

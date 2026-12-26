@@ -121,6 +121,65 @@ fn policy_and_exact_claim_are_checked() {
 }
 
 #[test]
+fn only_accepted_proposals_advance_outside_revisions() {
+    let mut p = fresh();
+    block(p.seat.start("proof")).unwrap();
+    let line = |revision| SourceRef {
+        id: "line".into(),
+        revision,
+    };
+    let record = |revision| SourceRef {
+        id: "record:1".into(),
+        revision,
+    };
+    let write = |seat: &FileSeat, key, made_from| {
+        let c = claim(seat, step(key));
+        block(seat.commit(
+            c,
+            Proposal {
+                made_from,
+                ..proposal()
+            },
+        ))
+        .unwrap()
+    };
+    assert_eq!(
+        write(&p.seat, "fake", vec![line(8), record(1)]),
+        Committed::Refused(Refusal::Withdrawn)
+    );
+    p.reopen();
+    assert_eq!(
+        write(&p.seat, "first", vec![line(1)]),
+        Committed::Written(1)
+    );
+    assert_eq!(
+        write(&p.seat, "raise", vec![line(4)]),
+        Committed::Written(2)
+    );
+    p.reopen();
+    assert!(p.seat.put(&line(2)).is_err());
+    assert_eq!(
+        write(&p.seat, "stale", vec![line(3)]),
+        Committed::Refused(Refusal::Changed)
+    );
+    assert_eq!(
+        write(&p.seat, "invalid", vec![record(2)]),
+        Committed::Refused(Refusal::Changed)
+    );
+    assert!(
+        block(p.seat.fallen(&[line(1), record(1)]))
+            .unwrap()
+            .is_empty()
+    );
+    p.withdraw("line");
+    p.reopen();
+    assert_eq!(
+        block(p.seat.fallen(&[line(5), record(1)])).unwrap(),
+        [line(5), record(1)]
+    );
+}
+
+#[test]
 fn withdrawal_of_basis_before_commit_refuses_the_claim() {
     let p = fresh();
     block(p.seat.start("proof")).unwrap();

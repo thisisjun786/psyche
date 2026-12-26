@@ -71,6 +71,9 @@ impl DriverSeat for FileSeat {
                     body: proposal.body.0,
                     made_from: sources(&proposal.made_from),
                 };
+                for (id, revision) in &row.made_from {
+                    state.sources.insert(id.clone(), Some(*revision));
+                }
                 state.sources.insert(row.source(), Some(1));
                 state.records.push(row);
                 match disposition {

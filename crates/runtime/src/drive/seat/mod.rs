@@ -154,13 +154,27 @@ impl Row {
 }
 
 impl State {
-    fn revision(&self, id: &str) -> Option<u64> {
-        self.sources.get(id).copied().flatten()
+    // An outside journal can introduce a source without first calling put.
+    // Only this seat can introduce a record, and a tombstone always wins.
+    fn revision(&self, id: &str) -> Result<Option<u64>, Refusal> {
+        match self.sources.get(id) {
+            Some(Some(revision)) => Ok(Some(*revision)),
+            None if !id.starts_with("record:") => Ok(None),
+            _ => Err(Refusal::Withdrawn),
+        }
     }
 
-    fn check(&self, refs: &[SourceRef]) -> Result<(), Refusal> {
+    fn check<'a>(&self, refs: impl IntoIterator<Item = &'a SourceRef>) -> Result<(), Refusal> {
+        let mut seen = BTreeMap::new();
         for source in refs {
-            if self.revision(&source.id).ok_or(Refusal::Withdrawn)? != source.revision {
+            let id = source.id.as_str();
+            let revision = source.revision;
+            if self.revision(id)?.is_some_and(|known| {
+                revision < known || (id.starts_with("record:") && revision != known)
+            }) || seen
+                .insert(id, revision)
+                .is_some_and(|other| other != revision)
+            {
                 return Err(Refusal::Changed);
             }
         }
@@ -185,8 +199,7 @@ impl State {
             .iter()
             .position(|a| a.holds(claim))
             .ok_or(Refusal::NotHeld)?;
-        self.check(&step.basis)?;
-        self.check(&proposal.made_from)?;
+        self.check(step.basis.iter().chain(&proposal.made_from))?;
         if let Some(seen) = step.seen {
             let latest = self
                 .records
@@ -226,8 +239,8 @@ impl FileSeat {
 
     pub fn put(&self, source: &SourceRef) -> Result<(), Unsure> {
         self.file.update(|state| {
-            if source.id.starts_with("record:") || state.sources.get(&source.id) == Some(&None) {
-                return Err(Unsure("reserved or withdrawn source".into()));
+            if source.id.starts_with("record:") || state.check([source]).is_err() {
+                return Err(Unsure("reserved, withdrawn or stale source".into()));
             }
             state
                 .sources
@@ -248,7 +261,7 @@ impl FileSeat {
                 if row
                     .made_from
                     .iter()
-                    .any(|(id, _)| state.revision(id).is_none())
+                    .any(|(id, _)| state.revision(id).is_err())
                 {
                     state.sources.insert(row.source(), None);
                 }
@@ -312,6 +325,11 @@ impl Commit for FileSeat {
                     state.pending.swap_remove(i);
                 }
                 state.fence = increment(state.fence)?;
+                for source in &step.basis {
+                    state
+                        .sources
+                        .insert(source.id.clone(), Some(source.revision));
+                }
                 state.pending.push(Attempt {
                     work: Work::from_step(&step),
                     generation: e.generation,
@@ -364,7 +382,7 @@ impl Commit for FileSeat {
                 .records
                 .iter()
                 .filter(|r| r.seq > after && r.work.belongs_to(engine, owner))
-                .filter(|r| state.revision(&r.source()).is_some())
+                .filter(|r| state.revision(&r.source()).is_ok())
                 .take(limit)
                 .map(|r| r.record(owner))
                 .collect())
@@ -399,7 +417,7 @@ impl Commit for FileSeat {
             let state = self.file.read()?;
             Ok(sources
                 .iter()
-                .filter(|s| state.revision(&s.id).is_none())
+                .filter(|s| state.revision(&s.id).is_err())
                 .cloned()
                 .collect())
         })

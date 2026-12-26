@@ -59,10 +59,11 @@ impl PostgresSeat {
             .map(|s| (s.id.as_str(), bits(s.revision)))
             .unzip();
         tx.execute(
-            "INSERT INTO psyche_seat.sources AS s (seat,id,revision)
-             SELECT DISTINCT $1::bigint,id,revision FROM unnest($2::text[], $3::bigint[]) x(id,revision)
-             ON CONFLICT(seat,id) DO UPDATE SET revision=excluded.revision
-             WHERE s.revision <> excluded.revision",
+            "MERGE INTO psyche_seat.sources s USING
+             (SELECT DISTINCT id,revision FROM unnest($2::text[], $3::bigint[]) x(id,revision)) v
+             ON s.seat=$1 AND s.id=v.id
+             WHEN MATCHED AND s.revision<>v.revision THEN UPDATE SET revision=v.revision
+             WHEN NOT MATCHED THEN INSERT (seat,id,revision) VALUES ($1,v.id,v.revision)",
             &[&self.id, &ids, &revisions],
         ).await.map_err(db)?;
         Ok(())
@@ -97,8 +98,8 @@ impl PostgresSeat {
             }
         } else {
             tx.execute(
-                "INSERT INTO psyche_seat.sources(seat,id,revision) VALUES($1,$2,0)
-                        ON CONFLICT DO NOTHING",
+                "INSERT INTO psyche_seat.sources(seat,id,revision) SELECT $1::bigint,$2::text,0
+                 WHERE NOT EXISTS (SELECT FROM psyche_seat.sources WHERE seat=$1 AND id=$2)",
                 &[&self.id, &id],
             )
             .await

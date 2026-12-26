@@ -7,10 +7,12 @@ impl PostgresSeat {
         let tx = self.writer(&mut client).await?;
         let row = tx
             .query_one(
-                "INSERT INTO psyche_seat.engines AS e VALUES ($1,$2,1,$3)
-             ON CONFLICT (seat,engine) DO UPDATE SET running=excluded.running,
-             generation=e.generation + CASE WHEN e.running AND excluded.running THEN 0 ELSE 1 END
-             RETURNING generation",
+                "MERGE INTO psyche_seat.engines e USING (VALUES ($1::bigint,$2::text,$3::boolean)) v(s,k,r)
+                 ON e.seat=v.s AND e.engine=v.k
+                 WHEN MATCHED THEN UPDATE SET running=v.r,
+                    generation=e.generation + CASE WHEN e.running AND v.r THEN 0 ELSE 1 END
+                 WHEN NOT MATCHED THEN INSERT VALUES (v.s,v.k,1,v.r)
+                 RETURNING e.generation",
                 &[&self.id, &engine, &running],
             )
             .await
@@ -46,6 +48,9 @@ impl PostgresSeat {
     }
 
     pub(super) async fn acquire(&self, step: Step, now: At, hold: u64, max: u8) -> Result<Claimed> {
+        if invalid(&step) {
+            return Ok(Claimed::No(Refusal::Invalid));
+        }
         let mut client = self.connection().await?;
         let tx = self.writer(&mut client).await?;
         if self.receipt(&tx, &step).await?.is_some() {
@@ -62,8 +67,9 @@ impl PostgresSeat {
         let mut tries = 0_i64;
         if let Some(old) = tx
             .query_opt(
-                "SELECT generation,until_ms,hold_ms,tries FROM psyche_seat.attempts
-             WHERE seat=$1 AND engine=$2 AND owner=$3 AND key=$4",
+                "DELETE FROM psyche_seat.attempts
+             WHERE seat=$1 AND engine=$2 AND owner=$3 AND key=$4
+             RETURNING generation,until_ms,hold_ms,tries",
                 &[&self.id, &step.engine, &&who[..], &step.key.0],
             )
             .await
@@ -77,6 +83,7 @@ impl PostgresSeat {
             tries = old.get(3);
             if until > now.0 && until - now.0 <= duration.saturating_mul(2) {
                 if old.get::<_, i64>(0) == generation {
+                    tx.rollback().await.map_err(db)?;
                     return Ok(Claimed::Held(At(until)));
                 }
                 // A stop cancelled the live attempt. Refund it once.
@@ -96,11 +103,7 @@ impl PostgresSeat {
         tx.execute(
             "INSERT INTO psyche_seat.attempts
              (seat,engine,owner,key,generation,fence,until_ms,hold_ms,tries,basis,revisions,seen)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::bigint+1,$10,$11,$12)
-             ON CONFLICT (seat,engine,owner,key) DO UPDATE SET
-             (generation,fence,until_ms,hold_ms,tries,basis,revisions,seen)=
-             (excluded.generation,excluded.fence,excluded.until_ms,excluded.hold_ms,
-              excluded.tries,excluded.basis,excluded.revisions,excluded.seen)",
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::bigint+1,$10,$11,$12)",
             &[
                 &self.id,
                 &step.engine,

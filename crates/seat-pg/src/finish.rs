@@ -9,6 +9,9 @@ impl PostgresSeat {
         how: Disposition,
     ) -> Result<Committed> {
         let step = claim.step();
+        if invalid(step) {
+            return Ok(Committed::Refused(Refusal::Invalid));
+        }
         let who = owner(&step.owner);
         let allowed = proposals
             .iter()
@@ -17,6 +20,13 @@ impl PostgresSeat {
         let tx = self.writer(&mut client).await?;
         if let Some(receipt) = self.receipt(&tx, step).await? {
             return Ok(Committed::Already(receipt));
+        }
+        if proposals.iter().any(|p| {
+            p.kind.contains('\0')
+                || p.body.0.contains('\0')
+                || p.made_from.iter().any(|s| s.id.contains('\0'))
+        }) {
+            return Ok(Committed::Refused(Refusal::Invalid));
         }
         let Some((generation, halted)) = self.generation(&tx, step).await? else {
             return Ok(Committed::Refused(Refusal::Stopped));
@@ -128,7 +138,7 @@ impl PostgresSeat {
         if !ids.is_empty() {
             tx.execute(
                 "INSERT INTO psyche_seat.edges(seat,parent,child)
-                 SELECT $1,id,$2 FROM unnest($3::text[]) AS p(id) ON CONFLICT DO NOTHING",
+                 SELECT DISTINCT $1::bigint,id,$2::bigint FROM unnest($3::text[]) AS p(id)",
                 &[&self.id, &seq, &ids],
             )
             .await
@@ -145,10 +155,12 @@ impl PostgresSeat {
             Disposition::GiveUp => {
                 let row = tx
                     .query_one(
-                        "INSERT INTO psyche_seat.streaks AS t(seat,engine,owner,keys)
-                     VALUES($1,$2,$3,ARRAY[$4::text])
-                     ON CONFLICT(seat,engine,owner) DO UPDATE SET keys=t.keys||excluded.keys
-                     RETURNING cardinality(keys)",
+                        "MERGE INTO psyche_seat.streaks t
+                         USING (VALUES ($1::bigint,$2::text,$3::text[],ARRAY[$4::text])) v(s,e,o,k)
+                         ON t.seat=v.s AND t.engine=v.e AND t.owner=v.o
+                         WHEN MATCHED THEN UPDATE SET keys=t.keys||v.k
+                         WHEN NOT MATCHED THEN INSERT VALUES (v.s,v.e,v.o,v.k)
+                         RETURNING cardinality(t.keys)",
                         &[&self.id, &s.engine, &&who[..], &s.key.0],
                     )
                     .await

@@ -35,6 +35,13 @@ fn owner(who: &Owner) -> [&str; 3] {
     [who.product(), who.person(), who.agent()]
 }
 
+fn invalid(step: &Step) -> bool {
+    step.key.0.contains('\0')
+        || step.engine.contains('\0')
+        || owner(&step.owner).iter().any(|s| s.contains('\0'))
+        || step.basis.iter().any(|s| s.id.contains('\0'))
+}
+
 fn bits(n: u64) -> i64 {
     i64::from_be_bytes(n.to_be_bytes())
 }
@@ -109,7 +116,8 @@ impl PostgresSeat {
         let tx = client.transaction().await.map_err(db)?;
         migrate(&tx).await?;
         tx.execute(
-            "INSERT INTO psyche_seat.seats(name) VALUES($1) ON CONFLICT DO NOTHING",
+            "INSERT INTO psyche_seat.seats(name) SELECT $1::text
+             WHERE NOT EXISTS (SELECT FROM psyche_seat.seats WHERE name=$1)",
             &[&name],
         )
         .await

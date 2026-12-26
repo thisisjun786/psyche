@@ -47,6 +47,9 @@ without changing the source of surviving words. Ask again for `ended` when
 through that line. In a nested fork, each segment has its own origin.
 If an origin is missing or damaged, words added after that fork and
 segments from other readable origins remain available.
+A withdrawal stored only in an unreadable file is unavailable until recovery.
+For example, the withdrawal may have been recorded only in a damaged fork.
+A reader that needs certainty must ask the seat, which is told first.
 
 Each physical line is a v1 JSON object with `v`, `session`, the first
 logical sequence number `seq` (starting at 1), and `lines`, an array of

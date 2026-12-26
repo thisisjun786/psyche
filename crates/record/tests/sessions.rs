@@ -276,6 +276,107 @@ fn sensitive_immutable_answer_fields_require_dropping_the_answer() {
 }
 
 #[tokio::test]
+async fn escaped_json_is_checked_before_masking_and_again_before_append() {
+    use psyche_record::{MASKED_ARGUMENTS, mask_answer};
+    let folder = Folder::new("escaped-json");
+    let db = Sessions::at(&folder.0);
+    let hidden = vec!["violet meadow".into()];
+    let mut session = start(&db).await.with_hidden(hidden.clone());
+    let path = folder.journal();
+    let before = fs::read(&path).unwrap();
+    let duplicate = r#"{"a":"vio\u006cet meadow","a":"ok"}"#;
+    let nested = serde_json::to_string(duplicate).unwrap();
+    let mut layers = "clean".to_owned();
+    for _ in 0..12 {
+        layers = serde_json::to_string(&layers).unwrap();
+    }
+    let call = |args: &str| Block::Call {
+        id: "second".into(),
+        item_id: None,
+        tool: "read".into(),
+        args: Json(args.into()),
+    };
+    for raw in [
+        duplicate.to_owned(),
+        r#"{"vio\u006cet meadow":1,"vio\u006cet meadow":2}"#.into(),
+        format!(
+            r#"{{"a":{}"vio\u006cet meadow"{}}}"#,
+            "[".repeat(200),
+            "]".repeat(200)
+        ),
+        format!(r#"{{"a":{nested}}}"#),
+        format!(r#"{{{nested}:true}}"#),
+        format!(r#"{{"a":{layers}}}"#),
+        r#"{"a":1"#.into(),
+        r#"{"a":1} trailing"#.into(),
+        r#"{"a":"{\"x\":1"}"#.into(),
+        r#"{"a":"\uD800"}"#.into(),
+    ] {
+        for block in [
+            call(&raw),
+            Block::Opaque {
+                provider: "provider".into(),
+                model: "model".into(),
+                raw: Json(raw.clone()),
+            },
+        ] {
+            let is_call = matches!(block, Block::Call { .. });
+            let answer = Answer {
+                blocks: vec![block],
+                end: Some(if is_call { Stop::Calls } else { Stop::Done }),
+                native_stop: None,
+            };
+            let masked = mask_answer(&answer, &hidden);
+            if is_call {
+                let (safe, blocked) = masked.unwrap();
+                assert_eq!(blocked, [0], "{raw}");
+                assert_eq!(safe.blocks, [call(MASKED_ARGUMENTS)]);
+            } else {
+                assert_eq!(masked, None, "{raw}");
+            }
+            let entry = Entry::Answer {
+                request: 9,
+                attempt: 1,
+                answer,
+            };
+            assert_eq!(
+                session.record(entry).await,
+                Err(StoreError::Damaged { seq: 12 })
+            );
+        }
+    }
+    assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn bracketed_prose_and_deep_clean_json_survive_but_unreadable_json_does_not() {
+    let folder = Folder::new("json-prose");
+    let db = Sessions::at(&folder.0);
+    let mut session = start(&db).await.with_hidden(vec!["violet meadow".into()]);
+    for text in [
+        "[tool stopped]",
+        "[note] text after a label",
+        "[plain text",
+        "{example} words",
+    ] {
+        let item = session.record(note(text, 3, Seen::Everyone)).await.unwrap();
+        assert_eq!(item.event, note(text, 3, Seen::Everyone));
+    }
+    let deep = format!("{}\"clean\"{}", "[".repeat(2000), "]".repeat(2000));
+    session.note(&deep).await.unwrap();
+    for raw in [
+        r#"{"x":1"#,
+        r#"["clean"] more"#,
+        r#"{"a":"vio\u006cet meadow","a":0}"#,
+    ] {
+        assert!(
+            matches!(session.note(raw).await, Err(StoreError::Damaged { .. })),
+            "{raw}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn heard_note_comparison_matches_the_reopened_journal() {
     let folder = Folder::new("heard");
     let db = Sessions::at(&folder.0);

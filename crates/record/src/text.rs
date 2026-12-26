@@ -3,6 +3,8 @@
 use crate::{Session, Store, StoreError};
 use psyche_types::*;
 use serde_json::Value;
+mod inspect;
+use inspect::Inspect;
 
 fn folded(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -83,36 +85,17 @@ pub(super) fn stored(text: &str, hidden: &[String], cut: Option<usize>) -> Strin
 // acquire a different meaning. Check nested JSON strings without rewriting
 // any provider bytes or changing the permission fingerprint.
 pub(super) fn check(value: &Value, hidden: &[String], seq: u64) -> Result<(), StoreError> {
-    if hidden.is_empty() {
-        return Ok(());
-    }
-    match value {
-        Value::String(s) => {
-            if configured(s, hidden, None) != *s {
-                return Err(StoreError::Damaged { seq });
-            }
-            if s.trim_start().starts_with(['{', '[', '"'])
-                && let Ok(json) = serde_json::from_str::<Value>(s)
-            {
-                check(&json, hidden, seq)?;
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                check(item, hidden, seq)?
-            }
-        }
-        Value::Object(map) => {
-            for (name, field) in map {
-                if configured(name, hidden, None) != *name {
-                    return Err(StoreError::Damaged { seq });
-                }
-                check(field, hidden, seq)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
+    Inspect(hidden)
+        .entry(value)
+        .then_some(())
+        .ok_or(StoreError::Damaged { seq })
+}
+
+pub(super) fn check_copy(line: &str, hidden: &[String], seq: u64) -> Result<(), StoreError> {
+    Inspect(hidden)
+        .copied_entry(line)
+        .then_some(())
+        .ok_or(StoreError::Damaged { seq })
 }
 
 /// Reserved journal representation of a blocked call. Never dispatch it,
@@ -144,7 +127,7 @@ pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<us
         let Block::Call { args, .. } = block else {
             continue;
         };
-        if args.0 == MASKED_ARGUMENTS || check(&Value::String(args.0.clone()), hidden, 0).is_err() {
+        if args.0 == MASKED_ARGUMENTS || !Inspect(hidden).json(&args.0) {
             args.0 = MASKED_ARGUMENTS.into();
             blocked.push(index);
         }

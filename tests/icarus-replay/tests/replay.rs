@@ -333,6 +333,7 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
                 })
             } else {
                 Entry::Question {
+                    why: QuestionWhy::Permission,
                     id: QuestionId(1),
                     call_id: call_id.clone(),
                     call: Call {
@@ -421,6 +422,75 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
             assert_eq!(next.bytes, render(format, &expected).bytes);
             assert!(sent.is_continued_by(&next));
         }
+    }
+}
+
+#[test]
+fn protected_result_view_survives_restart_on_both_wires() {
+    for format in [Format::Messages, Format::Responses] {
+        let file = Journal::new("protected");
+        let mut session = start(&file, format);
+        let result = Entry::ToolResult {
+            id: "a".into(),
+            text: "αkeep tail".into(),
+            view: 0..11,
+            how: How::Unknown,
+        };
+        block(session.record_batch(vec![
+            Entry::Answer {
+                request: 1,
+                attempt: 1,
+                answer: Answer {
+                    blocks: vec![Block::Call {
+                        id: "a".into(),
+                        item_id: None,
+                        tool: "read".into(),
+                        args: Json("{}".into()),
+                    }],
+                    end: Some(Stop::Calls),
+                    native_stop: None,
+                },
+            },
+            result.clone(),
+        ]))
+        .unwrap();
+        let summary = |id: &str, range| {
+            Entry::Shortened(Shortened {
+                cut: 5,
+                summary: "prior".into(),
+                from: vec![],
+                notes: vec![],
+                anchors: Anchors {
+                    unknown_outcomes: vec!["a".into()],
+                    ..Anchors::default()
+                },
+                views: vec![(id.to_owned(), range)],
+                reason: "limit".into(),
+            })
+        };
+        for bad in [
+            summary("missing", 0..1),
+            summary("a", 1..2),
+            summary("a", 0..12),
+        ] {
+            assert_eq!(
+                block(session.record(bad)),
+                Err(StoreError::Damaged { seq: 6 })
+            );
+        }
+        block(session.record(summary("a", 2..6))).unwrap();
+        let project = |s: &Session<FileStore>| {
+            let items = s.items().unwrap();
+            assert_eq!(items[4].event, result);
+            let (_, request, _) = replay(s.key(), &items).unwrap();
+            assert!(
+                matches!(&request.messages[2].blocks[..],[Block::Result{text,..}] if text=="keep")
+            );
+            render(format, &request).bytes
+        };
+        let original = project(&session);
+        drop(session);
+        assert_eq!(project(&file.open()), original);
     }
 }
 

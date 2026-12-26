@@ -91,7 +91,7 @@ fn note(s: &str) -> Note {
     }
 }
 fn withdraw(s: &str) -> Entry {
-    Entry::Withdrawn { source: s.into() }
+    Entry::Withdrawn { source: source(s) }
 }
 fn text(s: &str) -> Block {
     Block::Text(s.into())
@@ -125,6 +125,7 @@ fn result(id: &str) -> Entry {
 }
 fn question(call_id: &str) -> Entry {
     Entry::Question {
+        why: QuestionWhy::Permission,
         id: QuestionId(42),
         call_id: call_id.into(),
         call: Call {
@@ -161,6 +162,7 @@ fn used() -> Entry {
 }
 fn shorten(cut: u64) -> Shortened {
     Shortened {
+        views: vec![],
         cut,
         summary: "  recorded summary\n".into(),
         from: vec![source("memory")],
@@ -172,6 +174,43 @@ fn shorten(cut: u64) -> Shortened {
 fn projected(items: &[Item]) -> (Request, Option<Reset>) {
     let (_, request, reset) = replay(&key("fork"), items).unwrap();
     (request, reset)
+}
+
+#[test]
+fn checkpoints_failures_and_other_revisions_leave_the_request_unchanged() {
+    let mut items = journal();
+    words(&mut items, "first");
+    push(&mut items, Entry::Note("fixture".into(), note("memory")));
+    let before = projected(&items);
+    push(
+        &mut items,
+        Entry::RebuildProgress {
+            target: 4,
+            upto: 3,
+            summary: "private".into(),
+            from: vec![source("memory")],
+        },
+    );
+    push(
+        &mut items,
+        Entry::PlugFailed {
+            plug: "fixture".into(),
+            outlet: "before".into(),
+            why: "private".into(),
+        },
+    );
+    push(
+        &mut items,
+        Entry::Withdrawn {
+            source: SourceRef {
+                revision: 1,
+                ..source("memory")
+            },
+        },
+    );
+    assert_eq!(projected(&items), before);
+    push(&mut items, withdraw("memory"));
+    assert_eq!(projected(&items).0.messages[0].blocks, [text("first")]);
 }
 
 #[test]

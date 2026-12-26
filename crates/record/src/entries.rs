@@ -6,7 +6,7 @@ use psyche_types::*;
 use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct State {
     visits: usize,
     children: Option<ChildHistory>,
@@ -18,8 +18,11 @@ pub(super) struct State {
     approved: HashSet<String>,
     pending: VecDeque<String>,
     next_act: HashMap<RunId, u64>,
+    proposed: HashMap<(RunId, u64), u64>,
+    fallen: HashSet<SourceRef>,
     calls: HashMap<String, (RunId, u64)>,
     results: HashSet<(RunId, u64)>,
+    outputs: HashMap<String, usize>,
     deferred: HashSet<String>,
     arrived: HashSet<MessageId>,
     placed: HashSet<MessageId>,
@@ -35,7 +38,13 @@ impl State {
     }
 
     // A rejected item must leave the order intact for the next attempt.
-    pub(super) fn check(&mut self, key: &SessionKey, item: &Item) -> bool {
+    pub(super) fn check(
+        &mut self,
+        key: &SessionKey,
+        item: &Item,
+        prior: &[Item],
+        staged: &[Item],
+    ) -> bool {
         self.visits += 1;
         let Some(children) = &mut self.children else {
             let Entry::Opened(o) = &item.event else {
@@ -135,6 +144,7 @@ impl State {
                 if let Some(act) = self.calls.remove(id) {
                     self.results.insert(act);
                 }
+                self.outputs.insert(id.clone(), prior.len() + staged.len());
                 true
             }
             Entry::Words(m) => self.arrived.insert(m.id),
@@ -160,6 +170,7 @@ impl State {
                     // The loop numbers calls across answers, starting at zero per run.
                     let next = self.next_act.entry(item.run).or_default();
                     for id in &calls {
+                        self.proposed.insert((item.run, *next), item.seq);
                         self.calls.insert(id.clone(), (item.run, *next));
                         *next += 1;
                     }
@@ -169,6 +180,24 @@ impl State {
                 true
             }
             Entry::Shortened(s) => {
+                let mut seen = HashSet::new();
+                for (id, range) in &s.views {
+                    let Some(&index) = self.outputs.get(id) else {
+                        return false;
+                    };
+                    let Some(output) = prior.get(index).or_else(|| staged.get(index - prior.len()))
+                    else {
+                        return false;
+                    };
+                    let (Entry::ToolResult { text, .. } | Entry::LateTool { text, .. }) =
+                        &output.event
+                    else {
+                        return false;
+                    };
+                    if !seen.insert(id) || text.get(range.clone()).is_none() {
+                        return false;
+                    }
+                }
                 s.cut < item.seq
                     && !s.reason.is_empty()
                     && self
@@ -182,15 +211,29 @@ impl State {
                 self.results.insert((item.run, *id));
                 true
             }
-            Entry::Loop(_)
-            | Entry::Withdrawn { .. }
-            | Entry::Ended { .. }
-            | Entry::Used(_)
-            | Entry::Retrying { .. } => true,
+            Entry::Withdrawn { source } => {
+                self.fallen.insert(source.clone());
+                true
+            }
+            Entry::RebuildProgress { target, upto, .. } => upto <= target && *target < item.seq,
+            Entry::PlugFailed { plug, outlet, why } => [plug, outlet, why]
+                .iter()
+                .all(|s| !s.trim().is_empty() && !s.contains(['\n', '\r'])),
+            Entry::Loop(_) | Entry::Ended { .. } | Entry::Used(_) | Entry::Retrying { .. } => true,
         }
     }
 }
 impl<S: Store> Session<S> {
+    pub fn proposed(&self, run: RunId, id: u64) -> Option<u64> {
+        self.checked.proposed.get(&(run, id)).copied()
+    }
+
+    pub fn rebuild_progress(&self, target: u64) -> Option<&Item> {
+        self.items.iter().rev().find(|item| {
+            matches!(&item.event, Entry::RebuildProgress{target:t,from,..}
+                if *t==target && from.iter().all(|s| !self.checked.fallen.contains(s)))
+        })
+    }
     pub fn items(&self) -> Result<Vec<Item>, StoreError> {
         Ok(self.items.clone())
     }
@@ -202,22 +245,105 @@ impl<S: Store> Session<S> {
 
     /// Return the requested item, including any conversion to a late result.
     pub async fn record(&mut self, event: Entry) -> Result<Item, StoreError> {
-        let elapsed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| StoreError::Unsure("invalid clock".into()))?;
-        self.record_at(
-            At(elapsed
-                .as_millis()
-                .try_into()
-                .map_err(|_| StoreError::Unsure("time overflow".into()))?),
-            event,
-        )
-        .await
+        self.record_at(now()?, event).await
     }
-    pub async fn record_at(&mut self, at: At, mut event: Entry) -> Result<Item, StoreError> {
+
+    /// One durable append, including any generated pending results.
+    pub async fn record_batch(&mut self, events: Vec<Entry>) -> Result<Vec<Item>, StoreError> {
+        self.record_batch_at(now()?, events).await
+    }
+
+    pub async fn record_at(&mut self, at: At, event: Entry) -> Result<Item, StoreError> {
+        self.record_batch_at(at, vec![event])
+            .await?
+            .pop()
+            .ok_or(codec::BAD)
+    }
+
+    pub async fn record_batch_at(
+        &mut self,
+        at: At,
+        events: Vec<Entry>,
+    ) -> Result<Vec<Item>, StoreError> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Placements and withdrawals with notes need only a small undo log.
+        // Keep a snapshot of validator indexes for arbitrary compound changes.
+        let simple = events.iter().all(|e| {
+            matches!(
+                e,
+                Entry::Words(_)
+                    | Entry::Placed(_)
+                    | Entry::Withdrawn { .. }
+                    | Entry::Note(..)
+                    | Entry::Shortened(_)
+                    | Entry::RebuildProgress { .. }
+                    | Entry::PlugFailed { .. }
+                    | Entry::Ended { .. }
+                    | Entry::Used(_)
+                    | Entry::Retrying { .. }
+            )
+        });
+        let saved = (events.len() > 1 && !simple).then(|| self.checked.clone());
+        let mut added = Vec::new();
+        let mut batch = Vec::new();
+        let mut lines = Vec::new();
+        for event in events {
+            if let Entry::Withdrawn { source } = &event
+                && !self.checked.fallen.contains(source)
+            {
+                added.push(source.clone());
+            }
+            if let Err(error) = self.prepare(at, event, &mut batch, &mut lines) {
+                if let Some(state) = saved {
+                    self.checked = state;
+                } else if simple {
+                    for item in &batch[..lines.len()] {
+                        match &item.event {
+                            Entry::Words(m) => {
+                                self.checked.arrived.remove(&m.id);
+                            }
+                            Entry::Placed(id) => {
+                                self.checked.placed.remove(id);
+                            }
+                            _ => {}
+                        }
+                    }
+                    for source in added {
+                        self.checked.fallen.remove(&source);
+                    }
+                }
+                return Err(error);
+            }
+        }
+        self.append_batch(lines).await?;
+        self.items.extend_from_slice(&batch);
+        Ok(batch)
+    }
+}
+
+fn now() -> Result<At, StoreError> {
+    let elapsed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StoreError::Unsure("invalid clock".into()))?;
+    Ok(At(elapsed
+        .as_millis()
+        .try_into()
+        .map_err(|_| StoreError::Unsure("time overflow".into()))?))
+}
+
+impl<S: Store> Session<S> {
+    fn prepare(
+        &mut self,
+        at: At,
+        mut event: Entry,
+        batch: &mut Vec<Item>,
+        lines: &mut Vec<Json>,
+    ) -> Result<(), StoreError> {
         event = match event {
             Entry::ToolResult {
                 id,
@@ -238,6 +364,13 @@ impl<S: Store> Session<S> {
         match &mut event {
             Entry::Opened(o) => o.tools.sort_by(|a, b| a.name.cmp(&b.name)),
             Entry::Note(_, n) => mask(&mut n.text),
+            Entry::PlugFailed { plug, outlet, why } => {
+                for field in [plug, outlet, why] {
+                    mask(field);
+                    *field = field.split_whitespace().collect::<Vec<_>>().join(" ");
+                }
+            }
+            Entry::RebuildProgress { summary, .. } => mask(summary),
             Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. } => {
                 mask(text);
                 view.start = text.ceil_char_boundary(view.start);
@@ -266,13 +399,14 @@ impl<S: Store> Session<S> {
             | Entry::Retrying { .. }
             | Entry::Ended { .. } => {}
         }
-        let first = self.lines.len() as u64 + 1;
-        let mut batch = Vec::new();
+        let base = self.lines.len() as u64 + 1;
+        let start = batch.len();
+        let first = base + start as u64;
         let mut push = |event| {
             batch.push(Item {
                 at,
                 revision: 1,
-                seq: first + batch.len() as u64,
+                seq: base + batch.len() as u64,
                 run: self.run,
                 event,
             })
@@ -296,14 +430,15 @@ impl<S: Store> Session<S> {
             }
         }
         push(event);
-        let mut lines = Vec::with_capacity(batch.len());
-        for (index, item) in batch.iter().enumerate() {
+        for (index, item) in batch.iter().enumerate().skip(start) {
             let data = codec::encode(item);
             if codec::decode(&data).as_ref() != Ok(item)
-                || !self.checked.check(self.writer.key(), item)
+                || !self
+                    .checked
+                    .check(self.writer.key(), item, &self.items, &batch[..index])
             {
                 // Only generated placeholders can precede a rejected item.
-                for previous in batch[..index].iter().rev() {
+                for previous in batch[start..index].iter().rev() {
                     if let Entry::Pending { id } = &previous.event {
                         self.checked.deferred.remove(id);
                         self.checked.pending.push_front(id.clone());
@@ -313,10 +448,6 @@ impl<S: Store> Session<S> {
             }
             lines.push(Json(json!({"item":data}).to_string()));
         }
-        // Failed or cancelled writes fence this validator until reopen.
-        self.append_batch(lines).await?;
-        let item = batch.last().expect("requested item").clone();
-        self.items.extend(batch);
-        Ok(item)
+        Ok(())
     }
 }

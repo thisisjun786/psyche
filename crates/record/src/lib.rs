@@ -115,7 +115,7 @@ impl<S: Store> Session<S> {
                     StoreError::Damaged { .. } => damaged(),
                     other => other,
                 })?;
-                if item.seq != index as u64 + 1 || !checked.check(&key, &item) {
+                if item.seq != index as u64 + 1 || !checked.check(&key, &item, &items, &[]) {
                     return Err(damaged());
                 }
                 items.push(item);

@@ -149,6 +149,7 @@ async fn words_can_be_read_while_a_person_is_asked() {
     s.record(words(1)).await.unwrap();
     s.record(calls(&["c1"])).await.unwrap();
     s.record(Entry::Question {
+        why: QuestionWhy::Permission,
         id: QuestionId(1),
         call_id: "c1".into(),
         call: Call {
@@ -235,6 +236,7 @@ async fn a_question_gets_one_placeholder_and_one_masked_late_message() {
     let mut s = session().await.with_hidden(vec!["private-value".into()]);
     s.record(calls(&["a", "b"])).await.unwrap();
     s.record(Entry::Question {
+        why: QuestionWhy::Permission,
         id: QuestionId(1),
         call_id: "a".into(),
         call: Call {
@@ -293,6 +295,7 @@ async fn shortening_keeps_unknown_child_and_tool_outcomes_at_the_cut() {
     let cut = s.record(end.clone()).await.unwrap().seq;
     assert!(s.record(end).await.is_err());
     let mut summary = Shortened {
+        views: vec![],
         cut,
         summary: "summary".into(),
         from: vec![],
@@ -304,11 +307,15 @@ async fn shortening_keeps_unknown_child_and_tool_outcomes_at_the_cut() {
         assert!(s.record(Entry::Shortened(summary.clone())).await.is_err());
         summary.anchors.unknown_outcomes.push(id.into());
     }
+    summary.views.push(("absent".into(), 0..1));
+    assert!(s.record(Entry::Shortened(summary.clone())).await.is_err());
+    summary.views.clear();
     s.record(Entry::Shortened(summary)).await.unwrap();
 }
 
 fn asked(id: u64, call: &str) -> Entry {
     Entry::Question {
+        why: QuestionWhy::Permission,
         id: QuestionId(id),
         call_id: call.into(),
         call: Call {
@@ -419,5 +426,44 @@ async fn a_view_outside_the_output_is_cut_to_it() {
         };
         assert_eq!((text.as_str(), view), ("sent", kept));
         record_all(&mut s, vec![done()]).await;
+    }
+}
+
+#[tokio::test]
+async fn rejected_batch_leaves_arrival_and_placement_retryable() {
+    let mut s = session().await;
+    let placed = Entry::Placed(MessageId(7));
+    assert!(
+        s.record_batch(vec![words(7), placed.clone(), placed.clone()])
+            .await
+            .is_err()
+    );
+    assert_eq!(s.read().len(), 1);
+    let before = s.validation_visits();
+    let batch = s.record_batch(vec![words(7), placed]).await.unwrap();
+    assert_eq!(s.validation_visits() - before, 2);
+    assert_eq!(batch[1].seq, 3);
+}
+
+#[tokio::test]
+async fn partial_output_is_masked_even_for_a_surviving_worker() {
+    use psyche_record::tools::Stopped;
+    let mut s = session().await.with_hidden(vec!["hidden phrase".into()]);
+    s.record(calls(&["a", "b"])).await.unwrap();
+    for (id, gone, want) in [("a", true, How::Cut), ("b", false, How::Unknown)] {
+        let result = Stopped {
+            gone,
+            text: "before hidden phrase".into(),
+        }
+        .into_result();
+        let item = s.record(result.into_entry(id.into())).await.unwrap();
+        let Entry::ToolResult {
+            text, how, view, ..
+        } = item.event
+        else {
+            panic!()
+        };
+        assert_eq!(how, want);
+        assert_eq!(&text[view], format!("before {}", psyche_masking::SECRET));
     }
 }

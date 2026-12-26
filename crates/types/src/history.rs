@@ -15,6 +15,8 @@ pub struct Anchors {
 /// An appended replacement for the request prefix. Original items stay in the journal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shortened {
+    /// Replacement byte ranges into masked tool output, keyed by call ID.
+    pub views: Vec<(String, core::ops::Range<usize>)>,
     /// ID of the last item covered by the summary.
     pub cut: u64,
     /// Exact text sent to the model, including any formatting.
@@ -146,7 +148,7 @@ pub enum ChildRevival<'a> {
 
 /// Rebuilt from one parent's entries in append order. Settled calls keep their
 /// identities reserved for the lifetime of the session.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ChildHistory {
     parent: SessionKey,
     grant: ChildGrant,
@@ -271,6 +273,7 @@ mod tests {
             seen: Seen::ModelOnly,
         }];
         let mut item = Shortened {
+            views: vec![],
             cut: 42,
             summary: " résumé\r\n".into(),
             from: vec![SourceRef {

@@ -37,8 +37,8 @@ pub fn private_request(run: &Private, max_output: u32) -> Request {
     }
 }
 
-fn withdrawn(sources: &[SourceRef], fallen: &HashSet<&str>) -> bool {
-    sources.iter().any(|s| fallen.contains(s.id.as_str()))
+fn withdrawn(sources: &[SourceRef], fallen: &HashSet<&SourceRef>) -> bool {
+    sources.iter().any(|s| fallen.contains(s))
 }
 
 // A receipt seals the current message even when the attempt produced no answer.
@@ -76,7 +76,7 @@ impl Conversation {
         self.has_words = true;
     }
 
-    fn note(&mut self, note: &Note, fallen: &HashSet<&str>) {
+    fn note(&mut self, note: &Note, fallen: &HashSet<&SourceRef>) {
         if !withdrawn(&note.from, fallen) {
             self.user.push(Block::Text(note.text.clone()));
         }
@@ -217,8 +217,8 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
 
 fn conversation(
     items: &[Item],
-    summary: Option<&Shortened>,
-    fallen: &HashSet<&str>,
+    summary: Option<(&Shortened, usize)>,
+    fallen: &HashSet<&SourceRef>,
     changed: Option<u64>,
 ) -> Result<Vec<ConversationItem>, ModelError> {
     let mut c = Conversation::default();
@@ -228,7 +228,24 @@ fn conversation(
     let mut late_messages = Vec::new();
     let mut answering = false;
     let mut keep = HashSet::new();
-    if let Some(s) = summary {
+    let mut views = HashMap::new();
+    if let Some((s, index)) = summary {
+        // Bind the view to the last recorded occurrence before this cut.
+        // A later run can reuse a provider call ID.
+        let mut wanted: HashMap<_, _> = s.views.iter().map(|(id, r)| (id, r)).collect();
+        for item in items[..index].iter().rev() {
+            if wanted.is_empty() {
+                break;
+            }
+            if let Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } = &item.event
+                && let Some(range) = wanted.remove(id)
+            {
+                views.insert(item.seq, range);
+            }
+        }
+        if !wanted.is_empty() {
+            return Err(invalid("missing protected result"));
+        }
         keep = retained(items, s)?;
         c.user.push(Block::Text(s.summary.clone()));
         for note in &s.notes {
@@ -265,7 +282,7 @@ fn conversation(
             }) => answering = false,
             _ => {}
         }
-        let include = summary.is_none_or(|s| item.seq > s.cut || keep.contains(&item.seq));
+        let include = summary.is_none_or(|(s, _)| item.seq > s.cut || keep.contains(&item.seq));
         match &item.event {
             Entry::Answer { answer, .. } if complete(answer) => {
                 if !pending.is_empty() {
@@ -305,7 +322,7 @@ fn conversation(
                             text, how, view, ..
                         } => {
                             let shown = text
-                                .get(view.clone())
+                                .get(views.get(&item.seq).copied().unwrap_or(view).clone())
                                 .ok_or_else(|| invalid("invalid tool view"))?;
                             format!("{tool} ({id}) {how:?}\n{shown}")
                         }
@@ -338,7 +355,7 @@ fn conversation(
                         Entry::ToolResult {
                             text, how, view, ..
                         } => (
-                            text.get(view.clone())
+                            text.get(views.get(&item.seq).copied().unwrap_or(view).clone())
                                 .ok_or_else(|| invalid("invalid tool view"))?,
                             *how != How::Done,
                         ),
@@ -425,6 +442,7 @@ pub fn replay(
     let mut reset = None;
     let mut changed = None;
     let mut summary: Option<&Shortened> = None;
+    let mut summary_index = 0;
     let mut fallen = HashSet::new();
     let mut previous = items[0].seq;
     for (index, item) in rest.iter().enumerate() {
@@ -458,6 +476,7 @@ pub fn replay(
                 }
                 if !withdrawn(&s.from, &fallen) {
                     summary = Some(s);
+                    summary_index = index;
                     // Replacing a withdrawn summary is part of the same reset
                     // until a receipt seals the rebuilt request.
                     if reset != Some(Reset::Withdrawn) {
@@ -465,10 +484,9 @@ pub fn replay(
                     }
                 }
             }
-            Entry::Withdrawn { source } if !fallen.contains(source.as_str()) => {
-                let affected = |refs: &[SourceRef]| {
-                    !withdrawn(refs, &fallen) && refs.iter().any(|s| s.id == *source)
-                };
+            Entry::Withdrawn { source } if !fallen.contains(source) => {
+                let affected =
+                    |refs: &[SourceRef]| !withdrawn(refs, &fallen) && refs.contains(source);
                 let invalidated = summary.is_some_and(|s| affected(&s.from));
                 let removed = summary.is_some_and(|s| s.notes.iter().any(|n| affected(&n.from)))
                     || rest[..index].iter().any(|i| {
@@ -481,11 +499,11 @@ pub fn replay(
                 if removed || invalidated {
                     reset = Some(Reset::Withdrawn);
                 }
-                fallen.insert(source.as_str());
+                fallen.insert(source);
             }
             _ => {}
         }
     }
-    request.messages = conversation(rest, summary, &fallen, changed)?;
+    request.messages = conversation(rest, summary.map(|s| (s, summary_index)), &fallen, changed)?;
     Ok((format, request, reset))
 }

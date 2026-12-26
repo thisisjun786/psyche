@@ -122,11 +122,25 @@ pub fn act(input: &Value) -> Value {
                 Some(json!({"move": "done", "plan": id}))
             } else if unanswered.contains(&json!(id)) {
                 Some(json!({"move": "drop", "plan": id, "why": "The day passed."}))
+            } else if plan["next"].is_object() && plan["agents"].as_array().unwrap().len() > 1 {
+                // One of the two wants another day for what both agreed on.
+                let next =
+                    json!({"days": 2, "at": "16:00", "place": "pier", "what": "Reads the gauge."});
+                Some(json!({"move": "next", "plan": id, "next": next}))
             } else {
                 None
             }
         })
         .collect();
+    let mut plans = plans;
+    if step.contains("/again/") {
+        // It takes a quarter of an hour to get anywhere else.
+        let (_, now) = input["now"].as_str().unwrap().rsplit_once(' ').unwrap();
+        let (hour, minute) = now.split_once(':').unwrap();
+        let soon = format!("{hour}:{:02}", minute.parse::<u32>().unwrap() + 3);
+        let next = json!({"days": 0, "at": soon, "place": format!("{agent}-home"), "what": "Fetches a pencil."});
+        plans.push(json!({"move": "new", "aim": "Draw.", "next": next}));
+    }
     let walk = |at: &str, until: &str| json!({"at": at, "until": until, "place": "pier", "what": "Reads the gauge.", "with": []});
     // One of them comes while the others are already talking.
     let start = if agent == VILLAGERS[3] {
@@ -341,6 +355,7 @@ fn sound(records: &[Record], life: &Life) {
     let mut visits: BTreeMap<String, Vec<(u64, u64, String)>> = BTreeMap::new();
     let mut opened = BTreeMap::new();
     let mut talking: BTreeMap<String, u64> = BTreeMap::new();
+    let mut agreed: BTreeMap<String, u64> = BTreeMap::new();
     for (record, body) in records.iter().zip(bodies(records)) {
         if record.proposal.kind == "life_wake" {
             let (who, at) = (
@@ -357,6 +372,39 @@ fn sound(records: &[Record], life: &Life) {
             let last = past.last_mut().unwrap();
             last.1 = last.1.min(body["at"].as_u64().unwrap()).max(last.0);
         }
+        for (n, offer) in body["agreed"].as_array().into_iter().flatten().enumerate() {
+            let new = || format!("{}#{n}", record.key.0);
+            let id = offer["plan"].as_str().map_or_else(new, str::to_owned);
+            if let Some(at) = offer["next"]["at"].as_u64() {
+                agreed.insert(id, at);
+            }
+        }
+        for change in body["plans"].as_array().into_iter().flatten() {
+            let (who, at) = (
+                body["agent"].as_str().unwrap(),
+                body["at"].as_u64().unwrap(),
+            );
+            if change["move"] == "new" {
+                let (_, _, here) = visits[who].last().unwrap();
+                let free = at.max(talking.get(who).copied().unwrap_or(0));
+                let way = if change["next"]["place"] == json!(here) {
+                    0
+                } else {
+                    WAY
+                };
+                let next = change["next"]["at"].as_u64();
+                assert!(
+                    next.is_none_or(|next| free + way <= next),
+                    "{who} set out before deciding to: {body}"
+                );
+            } else if change["move"] != "drop" {
+                let step = change["plan"].as_str().and_then(|id| agreed.get(id));
+                assert!(
+                    step.is_none_or(|step| *step < at),
+                    "{who} alone changed what two agreed on: {body}"
+                );
+            }
+        }
         if record.proposal.kind == "life_sleep" {
             let (who, at) = (
                 body["agent"].as_str().unwrap(),
@@ -368,6 +416,10 @@ fn sound(records: &[Record], life: &Life) {
             );
         }
         for v in body["verdicts"].as_array().into_iter().flatten() {
+            // Its time has come, so nothing is left to change.
+            if let Some(plan) = v["attempt"]["plan"].as_str() {
+                agreed.remove(plan);
+            }
             if v["result"] != "went" {
                 continue;
             }
@@ -512,11 +564,10 @@ async fn days_follow_each_other_in_one_sound_world() {
     let done: Vec<_> = life
         .plans
         .values()
-        .filter(|p| p.state == PlanState::Done)
+        .filter(|p| p.state == PlanState::Done && p.agents.len() == 2)
         .collect();
     assert!(!done.is_empty());
     for plan in done {
-        assert_eq!(plan.agents.len(), 2);
         assert!(!plan.kept.is_empty() && plan.trail.len() >= 3);
     }
     // What came between two of them at one meeting ended at a later one, and
@@ -533,6 +584,14 @@ async fn days_follow_each_other_in_one_sound_world() {
         went.any(|v| v["attempt"]["at"].as_u64().unwrap() % DAY == 8 * HOUR + WAY)
     };
     assert!(bodies(&records).iter().any(hurried), "nobody hurried");
+    let undated = |b: &Value| {
+        let mut plans = b["plans"].as_array().into_iter().flatten();
+        plans.any(|p| p["move"] == "new" && p["next"].is_null())
+    };
+    assert!(
+        bodies(&records).iter().any(undated),
+        "nobody decided too late"
+    );
     let bedtime = |b: &Value| {
         let until = b["until"].as_u64().filter(|_| b["meeting"].is_string());
         until.is_some_and(|until| (until - START) % DAY == 22 * HOUR + 60_000)

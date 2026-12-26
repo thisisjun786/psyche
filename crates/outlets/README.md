@@ -43,7 +43,11 @@ On resume, use the recorded instructions and notes.
 * [Worker](src/run.rs) selects a step. The driver claims it before asking
   `Host::private` to run any requests. `Worker::read` turns the answers into
   a batch of proposals. `Todo::Ready` supplies a batch without a model call.
-  `wake_at` optionally names the next time to check when no other event wakes the worker.
+  When the worker is quiet, the application's background loop calls
+  `Worker::wake_at` with the owner and the time used for the last scan.
+  Return `Ok(Some(at))` to check again at that wall-clock time, or leave
+  the default `Ok(None)` to wait for a wake signal. An earlier signal
+  interrupts the wait and starts a fresh scan.
 * [Commit](src/commit.rs) lets the core recheck the claim and source revisions
   as it writes all proposals and marks the step complete. Use `done` to find
   finished steps even after withdrawal. Use `read` for content that remains

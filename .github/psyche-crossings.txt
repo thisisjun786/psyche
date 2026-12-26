@@ -5,7 +5,6 @@
 .github/actions/linux-rust-tests/action.yml deploy/server/lina-node.apparmor
 .github/domain-boundary-allowlist.txt core/src/main.rs 2
 agent-runtime/packages/coding-agent/src/tools/browser.ts services/browser/src/protocol.ts
-core/build.rs docs/releases 2
 core/src/adapters/tools.rs contracts/openapi/talk.yaml
 core/src/application/upkeep/backup.rs deploy/server/install.sh
 core/src/permissions/policy.rs apps/web/index.html

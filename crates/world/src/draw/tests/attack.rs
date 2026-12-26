@@ -15,7 +15,7 @@ fn a_gap_leaves_the_latest_three_waiting_times() {
     for h in 8..=10 {
         let (s, kind, _) = go(&p.1, &w, now, h, &reply).unwrap();
         assert_eq!(kind, "world_day");
-        assert_eq!(s.key.0, format!("day/ada/0/{}", h * HOUR));
+        assert_eq!(s.key.0, format!("day/ada/named/watch/{}", h * HOUR));
     }
     assert!(block(w.next(&owner(), now)).unwrap().is_none());
 }
@@ -42,6 +42,7 @@ fn day(
     basis: Vec<SourceRef>,
 ) -> Activity {
     Activity::Journal(Day {
+        name: "watch".into(),
         agent: someone(id),
         slots,
         close: END,
@@ -317,7 +318,7 @@ fn either_character_gap_closes_the_meeting_but_keeps_the_other_entry_after_resta
         {
             let (s, kind, _) = go(&p.1, &w, now, t as u64 + 1, &reply).unwrap();
             assert_eq!(kind, "world_day");
-            assert_eq!(s.key.0, format!("day/{id}/0/{}", h * HOUR));
+            assert_eq!(s.key.0, format!("day/{id}/named/watch/{}", h * HOUR));
         }
         assert!(block(w.next(&owner(), now)).unwrap().is_none());
     }

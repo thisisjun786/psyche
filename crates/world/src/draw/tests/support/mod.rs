@@ -27,6 +27,7 @@ pub fn plan() -> Vec<Activity> {
     };
     vec![
         Activity::Journal(Day {
+            name: "watch".into(),
             agent: reed.clone(),
             slots: vec![At(15 * HOUR)],
             close: END,
@@ -72,8 +73,8 @@ pub fn answer(s: &Step) -> Json {
         "meet/kite+reed@32400000/1"=>r#"{"event":"Reed laid the tide chart on the blue table."}"#,
         "meet/kite+reed@32400000/2"=>r#"{"event":"Kite traced the shifted coast along the edge."}"#,
         "meet/kite+reed@32400000/close"=>r#"{"summary":"The agents compared charts.","participant_views":[{"agent_id":"reed","view":"A tide mark was missing."},{"agent_id":"kite","view":"The coast had shifted."}],"peer_updates":[{"agent_id":"reed","peer_agent_id":"kite","effect":"closer","note":"Careful eye."},{"agent_id":"kite","peer_agent_id":"reed","effect":"neutral","note":"Quiet precision."}],"agreement":null,"mood_shift":"reflective","tags":["chart"]}"#,
-        "day/reed/0/54000000"=>r#"{"cause":"chart","summary":"Reed marked the gap.","detail":"The faded ink was clear in the afternoon.","made_from":["record:4@1"],"post":{"who":"reed","text":"A recovered tide mark."}}"#,
-        "day/reed/0/close"=>r#"{"cause":"day","summary":"Reed finished the tide record.","detail":"A missing mark surfaced.","made_from":["record:5@1"]}"#,
+        "day/reed/named/watch/54000000"=>r#"{"cause":"chart","summary":"Reed marked the gap.","detail":"The faded ink was clear in the afternoon.","made_from":["record:4@1"],"post":{"who":"reed","text":"A recovered tide mark."}}"#,
+        "day/reed/named/watch/close"=>r#"{"cause":"day","summary":"Reed finished the tide record.","detail":"A missing mark surfaced.","made_from":["record:5@1"]}"#,
         k=>panic!("unexpected key {k}")
     }.into())
 }

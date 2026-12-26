@@ -660,7 +660,8 @@ fn no_step_is_set_over_another_date_or_into_sleep() {
         let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
             panic!()
         };
-        assert!(w.tries.iter().any(|a| a.at == at(0, 12, 0)) || w.plans.len() > 1);
+        let dropped = w.plans.iter().any(|m| matches!(m, PlanMove::Drop { .. }));
+        assert!(w.tries.iter().any(|a| a.at == at(0, 12, 0)) || dropped);
         w.plans
     };
     let step = |time: &str| json!({"days":0,"at":time,"what":"Fold paper.","place":"pier"});
@@ -680,6 +681,13 @@ fn no_step_is_set_over_another_date_or_into_sleep() {
         );
     }
     assert!(moves(json!([{"move":"next","plan":"promise#1","next":step("23:30")}])).is_empty());
+    // A step that cannot be does not take the new plan with it.
+    let mut nowhere = step("15:00");
+    nowhere["place"] = json!("atlantis");
+    for bad in [step("07:30"), nowhere] {
+        let new = moves(json!([{"move":"new","purpose":"Fold.","next":bad}]));
+        assert!(matches!(&new[..], [PlanMove::New { next: None, .. }]));
+    }
     // Two new steps in one answer keep apart as well.
     let two = moves(json!([
         {"move":"new","purpose":"Fold.","next":step("15:00")},

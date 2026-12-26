@@ -305,14 +305,23 @@ fn a_time_at_which_one_of_them_sleeps_is_no_time() {
         assert_eq!(c.agreed[0].next.is_some(), dated, "{}", s.stamp(time));
     }
     // A plan that had a date keeps it.
+    let old = Next {
+        at: at(0, 15, 0),
+        place: "pier".into(),
+        what: "Reads the gauge.".into(),
+    };
     l.plans.insert("old".into(), l.plans["seed#0"].clone());
     let plan = l.plans.get_mut("old").unwrap();
     plan.agents = vec!["kite".into(), "reed".into()];
+    plan.next = Some(old.clone());
     let mut late = offer(at(0, 23, 45), "pier");
     late["offer"]["plan"] = json!("old");
     speak(&s, &mut l, late);
     speak(&s, &mut l, answer(1, true));
-    assert!(finish(&s, &l).agreed.is_empty());
+    let c = finish(&s, &l);
+    assert!(c.agreed.is_empty());
+    push(&s, &mut l, &Body::Close(c));
+    assert_eq!(l.plans["old"].next, Some(old));
 }
 
 #[test]

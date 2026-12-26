@@ -24,14 +24,27 @@ fn usually_up(setting: &Setting, person: &Character, at: Ms) -> bool {
     }
 }
 
+/// When someone who falls asleep at `at` gets up again.
+pub(super) fn wakes_after(setting: &Setting, person: &Character, at: Ms) -> Ms {
+    let earliest = at.saturating_add(setting.rules.min_sleep_ms.max(1));
+    setting.upcoming(earliest - 1, person.wakes)
+}
+
 /// Whether they will be up then. A step set for their sleep would never be judged.
 pub(super) fn up_at(setting: &Setting, life: &Life, agent: &str, at: Ms) -> bool {
-    match life.days.get(agent) {
-        Some(d) if at < d.until => d.awake,
-        _ => setting
-            .person(agent)
-            .is_some_and(|p| usually_up(setting, p, at)),
-    }
+    let Some(person) = setting.person(agent) else {
+        return false;
+    };
+    let (bed, wakes) = match life.days.get(agent) {
+        Some(d) if d.awake => {
+            let talk = life.stays.get(agent).map_or(0, |s| s.talk_until);
+            let bed = d.until.max(talk);
+            (bed, wakes_after(setting, person, bed))
+        }
+        Some(d) => (0, d.until),
+        None => (0, first_wake(setting, person)),
+    };
+    at < bed || at >= wakes && usually_up(setting, person, at)
 }
 
 fn resume(setting: &Setting, person: &Character, old: Option<&DayState>, to: Ms) -> DayState {
@@ -246,11 +259,16 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
             first = Some((at, order, due));
         }
     };
-    let stale = |end| now.saturating_sub(end) > setting.rules.grace_ms;
+    // A gap sends everyone home, so none opens while two are still talking.
+    let talking = life
+        .days
+        .iter()
+        .any(|(id, d)| d.awake && life.stays.get(id).is_some_and(|s| s.talk_until > now));
+    let stale = |end| !talking && now.saturating_sub(end) > setting.rules.grace_ms;
     for person in &setting.cast {
         let agent = &person.id;
         let state = life.days.get(agent);
-        // Nobody falls asleep in the middle of a talk, and no gap opens there.
+        // Nobody falls asleep in the middle of a talk.
         let until = state.map_or_else(
             || first_wake(setting, person),
             |d| match life.stays.get(agent) {

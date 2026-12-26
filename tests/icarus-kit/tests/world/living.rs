@@ -64,9 +64,9 @@ pub fn act(input: &Value) -> Value {
     if let Some(you) = input["you"].as_str() {
         let at = input["scene"]["at"].as_str().unwrap();
         let Some(turn) = input["turn"].as_u64() else {
-            let private = format!("secret-{you}-{at}");
-            return json!({"felt": private, "told": [], "heard": [], "matters": [],
-                "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private}]});
+            let private = |what: &str| format!("secret-{you}-{what}-{at}");
+            return json!({"felt": private("felt"), "told": [], "heard": [], "matters": [],
+                "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private("note")}]});
         };
         let (_, time) = at.rsplit_once(' ').unwrap();
         let next = json!({"days": 1, "at": time, "place": "cafe", "what": "Lays out a chart."});

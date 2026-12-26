@@ -615,7 +615,9 @@ async fn what_a_character_lived_reaches_the_talk_once_and_keeps_its_prefix() {
     assert!(notes.len() > 1, "nothing to tell: {notes:?}");
     assert!(notes[0].contains("kite felt closer to"), "{}", notes[0]);
     for note in &notes {
-        assert!(!note.contains("secret-"), "a private text was told: {note}");
+        // A character may tell why they changed, but not what they felt, summed up or keep hidden.
+        let rest = note.replace("secret-kite-note-", "");
+        assert!(!rest.contains("secret-"), "a private text was told: {note}");
     }
     let told = told.lock().unwrap();
     let once: BTreeSet<_> = told.iter().map(|s| &s.id).collect();

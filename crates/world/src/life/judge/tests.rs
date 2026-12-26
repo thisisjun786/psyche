@@ -94,6 +94,40 @@ fn every_cast_order_gives_the_same_two_pairs() {
 }
 
 #[test]
+fn nobody_sets_out_for_a_promise_before_it_was_made() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    // Fern has been free at home since eight.
+    let way = s.travel("fern-home", "cafe");
+    assert!(way > 0);
+    for (set, result) in [
+        (t - way, Outcome::Went),
+        (t - way + MINUTE, Outcome::TooFar),
+    ] {
+        let mut life = awake(&s, t - 2 * HOUR);
+        let mut step = visit("cafe", t, &[]);
+        step.plan = Some("map".into());
+        plan(&mut life, "fern", step);
+        life.plans.insert(
+            "map".into(),
+            Plan {
+                agents: vec!["fern".into()],
+                aim: "Draw a map.".into(),
+                next: None,
+                state: PlanState::Open,
+                kept: vec![],
+                unanswered: None,
+                ended: None,
+                trail: vec![],
+                changed: 0,
+                set,
+            },
+        );
+        assert_eq!(tick(&s, &life, t).verdicts[0].result, result);
+    }
+}
+
+#[test]
 fn a_dated_step_lasts_until_the_doors_close() {
     let mut s = setting();
     let (from, to) = (at(0, 10, 0), at(0, 10, 20));
@@ -243,7 +277,7 @@ fn three_share_a_sight_but_only_one_pair_meets() {
     assert_eq!(result.encounters[0].agents, ["fern", "kite"]);
     life.apply(&s, &record(5, "tick", t, &Body::Tick(result)))
         .unwrap();
-    assert_eq!(life.met.len(), 3);
+    assert!(life.met.is_empty(), "a sight is no introduction");
     plan(&mut life, "reed", visit("pier", t + HOUR, &[]));
     assert!(tick(&s, &life, t + HOUR).sights.is_empty());
 }

@@ -2,6 +2,7 @@
 //! Run at most one proposed step per wake.
 pub mod seat;
 pub mod seat_test;
+pub mod worker_test;
 use crate::host::private::PrivateHost;
 use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,

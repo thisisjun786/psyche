@@ -103,13 +103,20 @@ directory in the background. This can include earlier runs made with
 engines off. Use a separate `--sessions DIR` to keep experiments apart.
 By default `run` cancels pending work once the answer is recorded.
 The next start with that engine enabled resumes unfinished work.
-`--wait-engines` gives workers time to finish. A failed step does not
-change the conversation's exit code.
+`--wait-engines` gives workers time to finish. If a previous process died
+during a step, this option reports the lease deadline on stderr and waits
+to retry. An open chat also retries without another message. A failed step
+does not change the conversation's exit code.
 
 Cradle is off by default. Select `--engines pieria,moirai,cradle` to
 include it. It stays idle without a plan. For a meeting, put a JSON
-array like this in `$PSYCHE_HOME/cradle.json`. Use an epoch time in
-milliseconds and keep it stable across restarts.
+array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
+2030. Before trying them, replace `at` or the first `slots` value with
+the current Unix time in milliseconds. In a macOS or Linux shell, run
+`echo $(( $(date +%s) * 1000 ))` and copy the number into the JSON.
+For `close`, add 3600000 to that number for one hour later. Keep the
+chosen times stable across restarts. Future slots wait until they are
+due. Cradle can close work a day or more overdue as a gap.
 
 ```json
 [

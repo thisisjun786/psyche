@@ -105,7 +105,7 @@ pub(super) fn decode_note(v: &Value) -> Result<Note, StoreError> {
 pub(super) fn encode_shortened(x: &Shortened) -> Value {
     json!({
         "cut": x.cut,
-        "views":x.views.iter().map(|(id,r)|json!({"id":id,"start":r.start,"end":r.end})).collect::<Vec<_>>(),
+        "views":x.views.iter().map(|(seq,r)|json!({"seq":seq,"start":r.start,"end":r.end})).collect::<Vec<_>>(),
         "summary": x.summary,
         "from": encode_sources(&x.from),
         "notes": x.notes.iter().map(encode_note).collect::<Vec<_>>(),
@@ -123,7 +123,7 @@ pub(super) fn decode_shortened(v: &Value) -> Result<Shortened, StoreError> {
     Ok(Shortened {
         views: list(&v["views"], |v| {
             Ok((
-                string(&v["id"])?,
+                number(&v["seq"])?,
                 crate::codec::get(v, "start")?..crate::codec::get(v, "end")?,
             ))
         })?,
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn shortening_keeps_order_visibility_and_exact_text() {
         let item = Shortened {
-            views: vec![("call".into(), 1..4)],
+            views: vec![(7, 1..4)],
             cut: u64::MAX,
             summary: " résumé\n\"quoted\" ".into(),
             from: vec![

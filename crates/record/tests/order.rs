@@ -309,7 +309,7 @@ async fn shortening_keeps_unknown_child_and_tool_outcomes_at_the_cut() {
         assert!(s.record(Entry::Shortened(summary.clone())).await.is_err());
         summary.anchors.unknown_outcomes.push(id.into());
     }
-    summary.views.push(("absent".into(), 0..1));
+    summary.views.push((u64::MAX, 0..1));
     assert!(s.record(Entry::Shortened(summary.clone())).await.is_err());
     summary.views.clear();
     s.record(Entry::Shortened(summary)).await.unwrap();

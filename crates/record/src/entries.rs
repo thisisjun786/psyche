@@ -22,7 +22,6 @@ pub(super) struct State {
     fallen: HashSet<SourceRef>,
     calls: HashMap<String, (RunId, u64)>,
     results: HashSet<(RunId, u64)>,
-    outputs: HashMap<String, usize>,
     deferred: HashSet<String>,
     arrived: HashSet<MessageId>,
     placed: HashSet<MessageId>,
@@ -144,7 +143,6 @@ impl State {
                 if let Some(act) = self.calls.remove(id) {
                     self.results.insert(act);
                 }
-                self.outputs.insert(id.clone(), prior.len() + staged.len());
                 true
             }
             Entry::Words(m) => self.arrived.insert(m.id),
@@ -180,25 +178,8 @@ impl State {
                 true
             }
             Entry::Shortened(s) => {
-                let mut seen = HashSet::new();
-                for (id, range) in &s.views {
-                    let Some(&index) = self.outputs.get(id) else {
-                        return false;
-                    };
-                    let Some(output) = prior.get(index).or_else(|| staged.get(index - prior.len()))
-                    else {
-                        return false;
-                    };
-                    let (Entry::ToolResult { text, .. } | Entry::LateTool { text, .. }) =
-                        &output.event
-                    else {
-                        return false;
-                    };
-                    if !seen.insert(id) || text.get(range.clone()).is_none() {
-                        return false;
-                    }
-                }
                 s.cut < item.seq
+                    && s.valid_views(prior, staged)
                     && !s.reason.is_empty()
                     && self
                         .unknown

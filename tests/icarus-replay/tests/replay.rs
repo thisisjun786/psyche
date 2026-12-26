@@ -25,6 +25,10 @@ impl Journal {
     }
 
     fn open(&self) -> Session<FileStore> {
+        self.open_run(RunId(1))
+    }
+
+    fn open_run(&self, run: RunId) -> Session<FileStore> {
         let key = SessionKey {
             owner: Owner::new("desk", "reader", "scribe").unwrap(),
             name: "parent".into(),
@@ -32,7 +36,7 @@ impl Journal {
         let gate = Gate::new(Box::new(Deny));
         let session = block(Session::open(
             key,
-            RunId(1),
+            run,
             &gate,
             FileStore::open(&self.0).unwrap(),
         ))
@@ -499,6 +503,89 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
 }
 
 #[test]
+fn reused_id_shortens_only_the_named_result() {
+    for format in [Format::Messages, Format::Responses] {
+        for (older, expected) in [
+            (true, ["old", "new result"]),
+            (false, ["old result", "new"]),
+        ] {
+            let file = Journal::new("reuse");
+            let (mut s, summary) = two_runs(&file, format, older);
+            block(s.record(Entry::Shortened(summary))).unwrap();
+            let project = |session: &Session<FileStore>| {
+                let (_, request, _) = replay(session.key(), &session.items().unwrap()).unwrap();
+                let results: Vec<_> = request
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.blocks)
+                    .filter_map(|b| match b {
+                        Block::Result { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(results, expected);
+                render(format, &request).bytes
+            };
+            let bytes = project(&s);
+            drop(s);
+            assert_eq!(project(&file.open_run(RunId(2))), bytes);
+        }
+    }
+}
+
+fn two_runs(file: &Journal, format: Format, older: bool) -> (Session<FileStore>, Shortened) {
+    let call = |id: &str| Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![Block::Call {
+                id: id.into(),
+                item_id: None,
+                tool: "read".into(),
+                args: Json("{}".into()),
+            }],
+            end: Some(Stop::Calls),
+            native_stop: None,
+        },
+    };
+    let mut s = start(file, format);
+    block(s.record(call("c1"))).unwrap();
+    let cut = block(s.record(Entry::ToolResult {
+        id: "c1".into(),
+        text: "old result".into(),
+        how: How::Unknown,
+        view: 0..10,
+    }))
+    .unwrap()
+    .seq;
+    block(s.record(Entry::Ended {
+        why: "done".into(),
+        answer: None,
+    }))
+    .unwrap();
+    drop(s);
+    let mut s = file.open_run(RunId(2));
+    let new = block(s.record_batch(vec![
+        call("c1"),
+        ActResult::Completed("new result".into()).into_entry("c1".into()),
+    ]))
+    .unwrap();
+    let summary = Shortened {
+        cut,
+        views: vec![(if older { cut } else { new[1].seq }, 0..3)],
+        summary: "prior".into(),
+        from: vec![],
+        notes: vec![],
+        anchors: Anchors {
+            unknown_outcomes: vec!["c1".into()],
+            ..Anchors::default()
+        },
+        reason: "limit".into(),
+    };
+    (s, summary)
+}
+
+#[test]
 fn protected_result_view_survives_restart_on_both_wires() {
     for format in [Format::Messages, Format::Responses] {
         let file = Journal::new("protected");
@@ -527,7 +614,7 @@ fn protected_result_view_survives_restart_on_both_wires() {
             result.clone(),
         ]))
         .unwrap();
-        let summary = |id: &str, range| {
+        let summary = |views| {
             Entry::Shortened(Shortened {
                 cut: 5,
                 summary: "prior".into(),
@@ -537,21 +624,27 @@ fn protected_result_view_survives_restart_on_both_wires() {
                     unknown_outcomes: vec!["a".into()],
                     ..Anchors::default()
                 },
-                views: vec![(id.to_owned(), range)],
+                views,
                 reason: "limit".into(),
             })
         };
+        let before = fs::read(&file.0).unwrap();
         for bad in [
-            summary("missing", 0..1),
-            summary("a", 1..2),
-            summary("a", 0..usize::MAX),
+            summary(vec![(0, 0..1)]),
+            summary(vec![(4, 0..1)]),
+            summary(vec![(6, 0..1)]),
+            summary(vec![(7, 0..1)]),
+            summary(vec![(5, 2..6), (5, 0..2)]),
+            summary(vec![(5, 1..2)]),
+            summary(vec![(5, 0..usize::MAX)]),
         ] {
             assert_eq!(
                 block(session.record(bad)),
                 Err(StoreError::Damaged { seq: 6 })
             );
         }
-        block(session.record(summary("a", 2..6))).unwrap();
+        assert_eq!(fs::read(&file.0).unwrap(), before);
+        block(session.record(summary(vec![(5, 2..6)]))).unwrap();
         let project = |s: &Session<FileStore>| {
             let items = s.items().unwrap();
             assert!(

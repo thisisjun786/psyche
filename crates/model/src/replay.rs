@@ -230,22 +230,10 @@ fn conversation(
     let mut keep = HashSet::new();
     let mut views = HashMap::new();
     if let Some((s, index)) = summary {
-        // Bind the view to the last recorded occurrence before this cut.
-        // A later run can reuse a provider call ID.
-        let mut wanted: HashMap<_, _> = s.views.iter().map(|(id, r)| (id, r)).collect();
-        for item in items[..index].iter().rev() {
-            if wanted.is_empty() {
-                break;
-            }
-            if let Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } = &item.event
-                && let Some(range) = wanted.remove(id)
-            {
-                views.insert(item.seq, range);
-            }
+        if !s.valid_views(&items[..index], &[]) {
+            return Err(invalid("invalid protected result view"));
         }
-        if !wanted.is_empty() {
-            return Err(invalid("missing protected result"));
-        }
+        views.extend(s.views.iter().map(|(seq, range)| (*seq, range)));
         keep = retained(items, s)?;
         c.user.push(Block::Text(s.summary.clone()));
         for note in &s.notes {

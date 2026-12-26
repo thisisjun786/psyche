@@ -9,13 +9,45 @@ on:
 permissions: {}
 
 jobs:
-  investigate:
-    if: >-
+  baseline:
+    if: &failed >-
       github.event.workflow_run.head_branch == github.event.repository.default_branch &&
       github.event.workflow_run.path == '.github/workflows/ci.yml' &&
       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') &&
       github.event.workflow_run.run_attempt == 1 &&
       github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      sha: ${{ steps.select.outputs.sha }}
+    steps:
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.workflow_run.run_number }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          for page in {1..10}; do
+            data=$(gh api "$runs?event=push&branch=$BRANCH&status=success&per_page=100&page=$page")
+            sha=$(jq -r --arg branch "$BRANCH" --argjson before "$BEFORE" '
+              [.workflow_runs[] | select(.event == "push" and .head_branch == $branch
+                and .conclusion == "success" and .run_number < $before)]
+              | max_by(.run_number).head_sha // empty' <<< "$data")
+            if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "sha=$sha" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ $(jq '.workflow_runs | length' <<< "$data") -lt 100 ]]; then break; fi
+          done
+          echo "::error::No earlier green push found. Inspect the failed run manually."
+          exit 1
+
+  investigate:
+    needs: [baseline]
+    if: *failed
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -25,19 +57,26 @@ jobs:
       culprit: ${{ steps.search.outputs.culprit }}
       issue: ${{ steps.search.outputs.issue }}
     steps:
-      # Only trusted default-branch code runs with a write token. Probes use CI's read-only runners.
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.baseline.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Require an earlier first-parent revision before loading any scripts
+        env:
+          FAILED: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          git rev-list --first-parent "$FAILED^1" |
+            awk -v head="$(git rev-parse HEAD)" '$0 == head { found=1 } END { exit !found }'
+          test -f scripts/ci/device.py
       - id: search
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.ci.device investigate
 
   publish:
-    needs: investigate
+    needs: [baseline, investigate]
     if: needs.investigate.outputs.culprit != ''
     runs-on: ubuntu-24.04
     outputs:
@@ -52,7 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.baseline.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: open
@@ -63,7 +102,7 @@ jobs:
         run: python3 -m scripts.ci.device publish
 
   mirror:
-    needs: [investigate, publish]
+    needs: [baseline, investigate, publish]
     if: needs.publish.outputs.run != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -78,7 +117,7 @@ jobs:
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.baseline.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: results
@@ -92,7 +131,7 @@ jobs:
         run: python3 -m scripts.ci.device mirror
 
   merge:
-    needs: [investigate, publish, mirror]
+    needs: [baseline, investigate, publish, mirror]
     if: needs.mirror.outputs.verified == 'yes'
     runs-on: ubuntu-24.04
     permissions:
@@ -103,7 +142,7 @@ jobs:
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.baseline.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - env: *repair

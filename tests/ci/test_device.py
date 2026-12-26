@@ -1,7 +1,9 @@
 """Run the retry, search and handoff against real merges and a recording API."""
 
 import json
+import os
 import subprocess
+from pathlib import Path
 
 import pytest
 from ruamel.yaml import YAML
@@ -103,22 +105,61 @@ def test_dispatch_cannot_investigate(tmp_path, monkeypatch):
     device.main()
 
 
-def test_only_trusted_code_receives_write_permissions():
-    from pathlib import Path
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
-    workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+
+def test_device_revision_precedes_the_suspect(green, tmp_path):
+    script = Path("scripts/ci/device.py")
+    script.parent.mkdir(parents=True)
+    script.write_text("print('green')\n")
+    git("add", str(script))
+    git("commit", "-qm", "install device")
+    green = git("rev-parse", "HEAD")
+    tip, side = merge(green, "broken", "scripts/ci/device.py")
+    jobs = YAML(typ="safe").load(WORKFLOWS / "auto-revert.yml")["jobs"]
+    select = jobs["baseline"]["steps"][0]
+    assert select["env"]["BEFORE"] == "${{ github.event.workflow_run.run_number }}"
+    assert select["env"]["BRANCH"] == "${{ github.event.repository.default_branch }}"
+    output = tmp_path / "output"
+    env = dict(os.environ, GITHUB_OUTPUT=str(output), BEFORE="7", BRANCH="main",
+               GITHUB_REPOSITORY="o/r", FAILED=tip)
+    api = Actions(green, tip)
+    runs = [dict(api.previous, run_number=8, head_sha=tip),
+            dict(api.previous, event="workflow_dispatch", head_sha=side), api.previous]
+    # Run the workflow's actual selector with the network call replaced.
+    stub = 'gh() { printf "%s\\n" "$RESPONSE"; }\n'
+    subprocess.run(["bash", "-eo", "pipefail", "-c", stub + select["run"]],
+                   env=dict(env, RESPONSE=json.dumps({"workflow_runs": runs})), check=True)
+    assert output.read_text().strip() == f"sha={green}"
+    verify = jobs["investigate"]["steps"][1]
+    assert verify["env"]["FAILED"] == "${{ github.event.workflow_run.head_sha }}"
+    for revision in (tip, side, green):
+        git("switch", "-q", "--detach", revision)
+        result = subprocess.run(["bash", "-eo", "pipefail", "-c", verify["run"]], env=env)
+        assert (result.returncode == 0) == (revision == green)
+
+
+def test_only_trusted_code_receives_write_permissions():
     loader = YAML(typ="safe")
-    workflow = loader.load(workflows / "auto-revert.yml")
+    workflow = loader.load(WORKFLOWS / "auto-revert.yml")
     assert workflow["permissions"] == {}
-    for name, job in workflow["jobs"].items():
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"baseline", "investigate", "publish", "mirror", "merge"}
+    baseline = jobs.pop("baseline")
+    assert baseline["permissions"] == {"actions": "read"}
+    assert baseline["outputs"]["sha"] == "${{ steps.select.outputs.sha }}"
+    assert len(baseline["steps"]) == 1 and baseline["steps"][0]["id"] == "select"
+    for name, job in jobs.items():
+        assert "baseline" in job["needs"]
+        assert job["steps"][0]["uses"].startswith("actions/checkout@")
         assert job["steps"][0]["with"] == {
-            "ref": "${{ github.sha }}", "fetch-depth": 0, "persist-credentials": False,
+            "ref": "${{ needs.baseline.outputs.sha }}", "fetch-depth": 0, "persist-credentials": False,
         }
         assert "write" == job["permissions"]["issues"]
         assert (job["permissions"]["contents"] == "write") == (name in ("publish", "merge"))
         assert (job["permissions"].get("actions") == "write") == (name in ("investigate", "publish", "merge"))
         assert (job["permissions"].get("statuses") == "write") == (name == "mirror")
-    ci = loader.load(workflows / "ci.yml")
+    ci = loader.load(WORKFLOWS / "ci.yml")
     for job in ci["jobs"].values():
         assert "write" not in job.get("permissions", ci["permissions"]).values()
         checkout = job["steps"][0]["with"]

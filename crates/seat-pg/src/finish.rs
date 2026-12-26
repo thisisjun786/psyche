@@ -46,7 +46,11 @@ impl PostgresSeat {
             let last = tx
                 .query_one(
                     "SELECT coalesce(max(cursor),0) FROM psyche_seat.completions
-                 WHERE seat=$1 AND engine=$2 AND owner=$3",
+                 WHERE seat=$1 AND engine=$2 AND owner=$3
+                   AND hashtext(engine)=hashtext($2)
+                   AND hashtext(owner[1])=hashtext(($3::text[])[1])
+                   AND hashtext(owner[2])=hashtext(($3::text[])[2])
+                   AND hashtext(owner[3])=hashtext(($3::text[])[3])",
                     &[&self.id, &step.engine, &&who[..]],
                 )
                 .await

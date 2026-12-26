@@ -33,11 +33,7 @@ impl Commit for PostgresSeat {
                 .connection()
                 .await?
                 .query(
-                    "SELECT r.seq,r.key,r.kind,r.at_ms,r.body,r.parents,r.revisions
-                 FROM psyche_seat.records r JOIN psyche_seat.sources s
-                   ON s.seat=r.seat AND s.id='record:'||r.seq
-                 WHERE r.seat=$1 AND r.engine=$2 AND r.owner=$3 AND r.seq>$4
-                   AND s.fallen IS NULL ORDER BY r.seq LIMIT $5",
+                    include_str!("read.sql"),
                     &[
                         &self.id,
                         &engine,
@@ -89,8 +85,7 @@ impl Commit for PostgresSeat {
                 .connection()
                 .await?
                 .query(
-                    "SELECT cursor,key FROM psyche_seat.completions
-                 WHERE seat=$1 AND engine=$2 AND owner=$3 AND cursor>$4 ORDER BY cursor LIMIT $5",
+                    include_str!("done.sql"),
                     &[
                         &self.id,
                         &engine,

@@ -111,7 +111,10 @@ async fn begin(client: &mut Client) -> Result<Transaction<'_>> {
     Ok(tx)
 }
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001.sql"),
+    include_str!("../migrations/002.sql"),
+];
 
 async fn migrate(tx: &Transaction<'_>) -> Result<()> {
     tx.batch_execute("SELECT pg_advisory_xact_lock(1886615909, 1936023924)")

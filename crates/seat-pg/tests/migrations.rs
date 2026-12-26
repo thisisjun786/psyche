@@ -66,13 +66,12 @@ async fn concurrent_first_open_and_future_version() {
     tokio::spawn(driver);
     let row = db
         .query_one(
-            "SELECT count(*), min(version) FROM psyche_seat.migrations",
+            "SELECT array_agg(version ORDER BY version) FROM psyche_seat.migrations",
             &[],
         )
         .await
         .unwrap();
-    assert_eq!(row.get::<_, i64>(0), 1);
-    assert_eq!(row.get::<_, i32>(1), 1);
+    assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2]);
     db.execute("INSERT INTO psyche_seat.migrations VALUES (999)", &[])
         .await
         .unwrap();

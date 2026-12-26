@@ -157,6 +157,8 @@ fn agreement() -> Step {
             what: None,
             sides: vec![],
             agreed: vec![Offer {
+                plan: None,
+                over: false,
                 aim: "Copy the marks.".into(),
                 next: Some(next(1)),
             }],

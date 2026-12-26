@@ -19,6 +19,8 @@ fn a_body_reads_back_as_it_was_recorded() {
         ending: Ending::Left,
         what: Some("Kite admitted the loss.".into()),
         agreed: vec![Offer {
+            plan: None,
+            over: false,
             aim: "Copy the lost pages.".into(),
             next: Some(Next {
                 at: at(1, 10, 0),

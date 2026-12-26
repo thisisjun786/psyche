@@ -25,7 +25,19 @@ pub(super) fn what(one: &Asked<'_>) -> Result<String, WorkerError> {
     required(&value["what"])
 }
 
-fn offer(setting: &Setting, at: Ms, v: &Value) -> Option<Offer> {
+fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer> {
+    let at = r.open.at;
+    let shared = v["plan"].as_str().and_then(|id| {
+        let plan = life.plans.get(id)?;
+        let pair = &r.open.encounter.agents;
+        let theirs = plan.agents.len() == 2 && pair.iter().all(|a| plan.agents.contains(a));
+        let open = matches!(plan.state, PlanState::Open | PlanState::Held);
+        (theirs && open).then(|| (id.to_owned(), plan.aim.clone()))
+    });
+    let over = v["over"] == true;
+    if over && shared.is_none() {
+        return None;
+    }
     let next = &v["next"];
     let step = || {
         let place = setting.place(next["place"].as_str()?)?;
@@ -35,9 +47,15 @@ fn offer(setting: &Setting, at: Ms, v: &Value) -> Option<Offer> {
             what: text(&next["what"])?,
         })
     };
+    let (plan, aim) = match shared {
+        Some((id, aim)) => (Some(id), aim),
+        None => (None, text(&v["aim"])?),
+    };
     Some(Offer {
-        aim: text(&v["aim"])?,
-        next: step(),
+        plan,
+        aim,
+        next: if over { None } else { step() },
+        over,
     })
 }
 
@@ -89,7 +107,7 @@ pub(super) fn words(
     Ok(Words {
         say: required(&v["say"])?,
         does: text(&v["does"]),
-        offer: offer(setting, r.open.at, &v["offer"]),
+        offer: offer(setting, life, r, &v["offer"]),
         answer,
         mentions,
         leaves: v["leaves"] == true,

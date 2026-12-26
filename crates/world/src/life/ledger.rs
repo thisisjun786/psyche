@@ -419,8 +419,14 @@ pub struct Words {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Offer {
+    /// A plan the two already share, to be moved or ended. None starts a new one.
+    #[serde(default)]
+    pub plan: Option<PlanId>,
     pub aim: String,
     pub next: Option<Next>,
+    /// Let go of `plan` together.
+    #[serde(default)]
+    pub over: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

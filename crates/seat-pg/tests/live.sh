@@ -126,6 +126,7 @@ if [[ ${1:-} == plans ]]; then
     exit 0
 fi
 run migrations cargo test --locked -p psyche-seat-pg --test migrations -- --ignored --nocapture
+run selection cargo test --locked -p psyche-core --lib seat::selection::tests::local_journal_identity_and_kind_policy -- --exact --ignored
 run erasure cargo test --locked -p psyche-seat-pg --test erase -- --ignored --nocapture --test-threads=1
 run contracts cargo test --locked -p psyche-seat-pg --test conformance -- --ignored --nocapture --test-threads=1
 run inputs cargo test --locked -p psyche-seat-pg --test inputs -- --ignored --nocapture --test-threads=1

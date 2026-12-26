@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use super::{AppSeat, FileSeat, PostgresSeat, allows};
+use crate::{cli::Exit, program::Failure};
+use psyche_seat_pg::{Journal, local_config};
+use std::{
+    ffi::OsStr,
+    fs::{self, File},
+    io::{self, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+
+const MARKER: &str = "engines.postgres";
+const INVALID: &str = "PSYCHE_SEAT_POSTGRES must specify a running local PostgreSQL server";
+
+fn unavailable(_: impl Sized) -> Failure {
+    Failure::new(Exit::Session, "cannot open engine storage for this folder")
+}
+
+fn binding(path: &Path) -> Result<Option<Journal>, Failure> {
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Ok(metadata) if metadata.is_file() => {}
+        _ => return Err(unavailable(())),
+    }
+    let bytes = fs::read(path).map_err(unavailable)?;
+    let [id, token]: [String; 2] = serde_json::from_slice(&bytes).map_err(unavailable)?;
+    Ok(Some(Journal { id, token }))
+}
+
+fn publish(dir: &Path, journal: &Journal) -> io::Result<()> {
+    let stage = dir.join("engines.postgres.new");
+    match fs::remove_file(&stage) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut file = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&stage)?;
+    let bytes = serde_json::to_vec(&[&journal.id, &journal.token])?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    fs::rename(stage, dir.join(MARKER))?;
+    File::open(dir)?.sync_all()
+}
+
+/// Call before opening a session, even with all background engines disabled.
+pub(crate) async fn select(
+    dir: &Path,
+    value: Option<&OsStr>,
+    hidden: &mut Vec<String>,
+) -> Result<Arc<dyn AppSeat>, Failure> {
+    let config = value
+        .map(|value| {
+            value
+                .to_str()
+                .and_then(|text| local_config(text).ok())
+                .ok_or_else(|| Failure::new(Exit::Config, INVALID))
+        })
+        .transpose()?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(unavailable)?;
+    let gate = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(dir.join("engines.backend.lock"))
+        .map_err(unavailable)?;
+    let marker = dir.join(MARKER);
+    let path = dir.join("engines.json");
+    let Some((config, secrets)) = config else {
+        gate.try_lock_shared().map_err(unavailable)?;
+        if binding(&marker)?.is_some() {
+            return Err(Failure::new(
+                Exit::Config,
+                "this folder uses PostgreSQL engine storage; set PSYCHE_SEAT_POSTGRES",
+            ));
+        }
+        let file = FileSeat::open(path).map_err(unavailable)?;
+        // Keep the shared lock until the last consumer drops the file seat.
+        return Ok(Arc::new(file.with_kind_policy(
+            move |engine, owner, kind| {
+                let _guard = &gate;
+                allows(engine, owner, kind)
+            },
+        )));
+    };
+    hidden.extend(secrets);
+    // Only first publication requires exclusivity. A live file handle can
+    // start writing at any moment, even if its snapshot is currently empty.
+    let mut saved = binding(&marker)?;
+    if saved.is_none() {
+        gate.try_lock().map_err(|_| {
+            Failure::new(
+                Exit::Session,
+                "engine storage is in use; close other sessions first",
+            )
+        })?;
+        saved = binding(&marker)?;
+    }
+    if FileSeat::has_state(path).map_err(unavailable)? {
+        return Err(Failure::new(
+            Exit::Session,
+            "engines.json already contains engine state; use a new sessions folder for PostgreSQL",
+        ));
+    }
+    let fresh = saved.is_none();
+    let seat = tokio::time::timeout(
+        Duration::from_secs(8),
+        PostgresSeat::open_journal(config, saved),
+    )
+    .await
+    .map_err(|_| Failure::new(Exit::Session, "engine storage connection timed out"))?
+    .map_err(|_| {
+        Failure::new(
+            Exit::Session,
+            "cannot open PostgreSQL engine storage; check the local server and folder binding",
+        )
+    })?;
+    if fresh {
+        // A crash before publication can leave only an unused, empty seat.
+        publish(dir, seat.journal().ok_or_else(|| unavailable(()))?).map_err(unavailable)?;
+    }
+    Ok(Arc::new(seat.with_kind_policy(allows)))
+}
+
+#[cfg(test)]
+mod tests;

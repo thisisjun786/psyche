@@ -28,6 +28,8 @@ The device opens an issue and retries failed jobs once. A successful retry is re
 
 The device opens a draft that restores only the affected files. It dispatches full CI on the draft head. Only the `mirror` job can post the three commit statuses, after checking the run, job outcomes, repository, PR and both live refs. It marks a green draft ready and requests a normal merge at the verified head. A second full dispatch checks the resulting `main` commit before the issue closes. If any step fails, inspect the issue and run before intervening.
 
+What the device has not shown yet: a first failure on `main` itself, where GitHub wakes it through `workflow_run` (seen only for a green run, which it skips), two merges that fail together, and a merge with a migration. The cases it has shown ran on a protected branch: #155 was taken back by #157, and #158, which failed once, stayed. Watch the first real failure on `main`.
+
 For a future review gate, require the same repository, PR author `github-actions[bot]` (ID `41898282`), head `revert/<culprit SHA>-<base SHA>`, matching parent and the verified device run for that exact head. A branch name or commit author alone is insufficient.
 
 ## The crates

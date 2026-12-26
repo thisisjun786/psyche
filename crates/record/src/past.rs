@@ -49,6 +49,13 @@ pub(super) fn visible(answer: &mut Answer) {
     answer.blocks = blocks;
 }
 
+pub(super) fn line_source(session: &str, seq: u64, part: usize, revision: u64) -> SourceRef {
+    SourceRef {
+        id: format!("line/{session}/{seq}/{part}"),
+        revision,
+    }
+}
+
 fn stretches(
     key: &SessionKey,
     journal: crate::Validated,
@@ -101,10 +108,7 @@ fn stretches(
             if ends.contains_key(&run) {
                 stretch.source.revision += 1;
             }
-            let source = SourceRef {
-                id: format!("line/{}/{}/{part}", origin.unwrap_or(&session), item.seq),
-                revision: item.revision,
-            };
+            let source = line_source(origin.unwrap_or(&session), item.seq, part, item.revision);
             let dependencies = match &what {
                 What::Noted { from, .. } => from.as_slice(),
                 _ => &[],

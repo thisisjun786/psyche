@@ -5,6 +5,7 @@ use crate::{
     validate,
 };
 use psyche_types::*;
+mod whole;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -12,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
+pub use whole::{Entries, Launch};
 
 #[derive(Clone)]
 pub struct Sessions {
@@ -209,14 +211,7 @@ impl Sessions {
     }
     pub fn history(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
         let items = self.items(key)?;
-        let mut fallen = crate::past::withdrawals(&items);
-        for other in self.keys(&key.owner)? {
-            if other != *key
-                && let Ok(other_items) = self.items(&other)
-            {
-                fallen.extend(crate::past::withdrawals(&other_items));
-            }
-        }
+        let (fallen, _) = self.related(key, &items)?;
         Ok(items
             .into_iter()
             .filter_map(|mut item| {

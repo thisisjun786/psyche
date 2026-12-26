@@ -83,6 +83,8 @@ fn receipt() -> Receipt {
         miss_reason: Some("unknown".into()),
     }
 }
+#[path = "support/entries.rs"]
+mod entries;
 #[path = "support/free_text.rs"]
 mod free_text;
 #[path = "support/review.rs"]
@@ -513,6 +515,16 @@ async fn unlocked_reader_observes_only_complete_batches() {
         assert_eq!(rows[0].ended.as_deref(), Some("done"));
         assert_eq!(rows[0].started, Some(At(10)));
         assert_eq!(db.receipts(&key()).unwrap(), [receipt()]);
+        let all = db.entries(&key()).unwrap();
+        assert_eq!(all.items.len(), 11);
+        assert!(
+            all.items
+                .iter()
+                .enumerate()
+                .all(|(i, item)| item.seq == i as u64 + 1
+                    && item.run == RunId(3)
+                    && item.at == At(10))
+        );
         let history = db.history(&key()).unwrap();
         assert_eq!(
             history.iter().map(|i| i.seq).collect::<Vec<_>>(),
@@ -548,6 +560,7 @@ async fn unlocked_reader_observes_only_complete_batches() {
     fs::write(&path, b"bad\nmore\n").unwrap();
     assert!(db.list(&key().owner).unwrap()[0].damaged);
     assert!(db.history(&key()).is_err());
+    assert!(db.entries(&key()).is_err());
     assert!(
         db.list(&Owner::new("desk", "other", "agent").unwrap())
             .unwrap()

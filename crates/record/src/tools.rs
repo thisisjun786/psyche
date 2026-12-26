@@ -156,7 +156,8 @@ impl<S: Store> Session<S> {
             revision: act.rev,
             identity: pending.identity(),
         };
-        self.append(json!({"session": identity(self.key()), "launched": receipt}))
+        let at = crate::entries::now().map_err(|e| LaunchError::Refused(Refused::Store(e)))?;
+        self.append(json!({"session": identity(self.key()), "launched": receipt,"at":at.0}))
             .await
             .map_err(|error| LaunchError::Refused(Refused::Store(error)))?;
         match pending.release(Release(&receipt)) {
@@ -290,6 +291,7 @@ mod tests {
                     self.event("allowed");
                 } else {
                     let line: serde_json::Value = serde_json::from_str(&lines[0].0).unwrap();
+                    assert!(line["at"].is_u64());
                     assert_eq!(
                         line["launched"],
                         json!({

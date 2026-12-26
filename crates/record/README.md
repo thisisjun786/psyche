@@ -31,6 +31,13 @@ returns attempts unchanged, including missing counts and times.
 Readers take no lock, read up to the initial file length and leave an
 unterminated batch untouched. A damaged complete line fails the read.
 
+`entries(&key)` is for trusted application code. It returns typed items in
+journal order, inclusive fork boundaries with original session keys, and
+launch receipts with sequence and time (absent on older launches). Merge
+by sequence. Withdrawn text is cleared in place and `withdrawn` lists the
+affected sequences. This view includes private items. Use `history` for
+display and the writer's original journal for recovery.
+
 `fork(&key, seq, name).await` publishes a complete prefix under a new key.
 Choose a settled point. The fork retains the original affinity and sequence
 positions, omits private recovery state and carries later withdrawals forward.

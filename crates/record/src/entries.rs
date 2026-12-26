@@ -364,7 +364,7 @@ impl<S: Store> Session<S> {
     }
 }
 
-fn now() -> Result<At, StoreError> {
+pub(super) fn now() -> Result<At, StoreError> {
     let elapsed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| StoreError::Unsure("invalid clock".into()))?;

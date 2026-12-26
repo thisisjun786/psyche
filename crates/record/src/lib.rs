@@ -11,7 +11,7 @@ mod past;
 mod pieces;
 mod sessions;
 mod text;
-pub use sessions::{SessionInfo, Sessions};
+pub use sessions::{Entries, Launch, SessionInfo, Sessions};
 pub use text::{MASKED_ARGUMENTS, mask_answer};
 pub mod tools;
 pub use file::FileStore;
@@ -133,6 +133,7 @@ impl<S: Store> Session<S> {
 }
 
 struct Validated {
+    launches: Vec<Launch>,
     settled_tail: Option<u64>,
     begun: HashMap<Start, Option<[u8; 32]>>,
     checked: entries::State,
@@ -146,6 +147,7 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
     let mut items = Vec::new();
     let mut origins = Vec::new();
     let mut settled_tail = None;
+    let mut launches = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let damaged = || StoreError::Damaged {
             seq: index as u64 + 1,
@@ -186,10 +188,16 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
                 return Err(damaged());
             }
             settled_tail = Some(number);
-        } else if !["allowed", "launched", "note"]
-            .iter()
-            .any(|k| entry.get(k).is_some())
-        {
+        } else if let Some(raw) = entry.get("launched") {
+            launches.push(Launch {
+                seq: index as u64 + 1,
+                at: entry
+                    .get("at")
+                    .map(|v| v.as_u64().map(psyche_types::At).ok_or_else(damaged))
+                    .transpose()?,
+                receipt: serde_json::from_value(raw.clone()).map_err(|_| damaged())?,
+            });
+        } else if !["allowed", "note"].iter().any(|k| entry.get(k).is_some()) {
             return Err(damaged());
         }
         let Some(batch) = entry.get("allowed") else {
@@ -233,6 +241,7 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
         }
     }
     Ok(Validated {
+        launches,
         settled_tail,
         begun,
         checked,

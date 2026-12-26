@@ -4,7 +4,8 @@ use super::{body, ledger::*};
 use contracts::{commit::Commit, outlets::SourceRef, run::WorkerError};
 use std::sync::Arc;
 
-const PAGE: usize = 128;
+// A file seat reads its whole file for every page.
+const PAGE: usize = 4096;
 
 pub(super) struct Book {
     setting: Arc<Setting>,

@@ -5,6 +5,13 @@ This crate rebuilds model requests from a session journal, encodes them for
 Anthropic Messages or OpenAI Responses, collects streamed replies and accounts
 for usage. `Gateway` implements the [model outlet](../outlets/src/model.rs).
 
+## Gateway security
+
+Use HTTPS for a gateway on another computer. Plain HTTP is allowed and sends
+both the API key and the entire request unencrypted. Loopback addresses and
+`localhost` bypass proxies. Other hosts follow system proxy settings, including
+`NO_PROXY`. The client never follows redirects.
+
 ## Prepare a request
 
 1. Pass the session key and ordered journal items to
@@ -55,7 +62,13 @@ nonblocking callback per attempt with `with_observer`. Use `Measurement::receipt
 with the request and attempt numbers, wire, reset and previous wire and receipt.
 Keep this receipt even when the attempt failed. The caller schedules retries
 on `Later` using the same wire and account, respecting `after_ms`. The HTTP
-client never retries internally. Five minutes of silence ends the attempt.
+client never retries internally. A `Retry-After` delay above five minutes
+is reduced to five minutes, whether given in seconds or as an HTTP date.
+
+Five minutes of silence or two hours total ends the attempt. The event stream
+allows up to 64 MiB including comments, 16 MiB per buffered event or line,
+and 256 tool calls per answer. Exceeding a limit returns `Later` without
+releasing calls or reporting a completed answer.
 
 Copy `Measurement::retry_reason` before consuming the measurement for a
 receipt. When the retry budget runs out, show the last attempt's reason.

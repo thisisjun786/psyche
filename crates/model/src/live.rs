@@ -10,6 +10,10 @@ use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
 use std::sync::Arc;
 pub use transport::Gateway;
 
+// Leave room for large parallel batches while bounding pending tool work
+// and duplicate-ID checks before the caller can dispatch anything.
+const MAX_CALLS: usize = 256;
+
 pub trait Clock: Send + Sync {
     fn now(&self) -> At;
 }

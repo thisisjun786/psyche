@@ -248,6 +248,92 @@ fn memory_can_share_places_names_and_short_phrases() {
 }
 
 #[test]
+fn name_only_memory_allows_the_diary_and_close_to_reach_quiet() {
+    let p = start();
+    let schedule = Schedule::new(owner(), vec![plan().remove(0)]).unwrap();
+    let worker = World::new(schedule, Arc::new(p.1.clone()), "script".into())
+        .with_memories(Arc::new(Notes("리드", KITE)));
+    for (i, kind) in ["world_day", "world_day_close"].into_iter().enumerate() {
+        let todo = block(worker.next(&owner(), END)).unwrap().unwrap();
+        let c = claim(&p.1, &todo, i as u64);
+        let Todo::Ask(s, runs) = todo else { panic!() };
+        let run = &runs.first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        assert_eq!(input["remembers"][0]["detail"], "리드");
+        let answer = Json(
+            json!({
+                "summary": "리드는 물높이를 적었다.",
+                "cause": "tide",
+                "detail": "리드의 장부에 물금이 남았다.",
+                "post": null,
+                "made_from": []
+            })
+            .to_string(),
+        );
+        let proposal = worker
+            .read(
+                &s,
+                &[Asked {
+                    run,
+                    answer: &answer,
+                }],
+            )
+            .unwrap();
+        assert_eq!(proposal.kind, kind);
+        assert_eq!(
+            block(p.1.commit(c, proposal)).unwrap(),
+            Committed::Written(i as u64 + 1)
+        );
+    }
+    assert!(block(worker.next(&owner(), END)).unwrap().is_none());
+}
+
+#[test]
+fn short_memories_respect_word_boundaries() {
+    let mut refused = vec![];
+    for (note, text) in [
+        ("Rain.", "The train was late."),
+        ("Yes.", "Yesterday was calm."),
+        ("It was so. He had to go.", "It was sold out."),
+        ("Rain fell.", "A train fell behind."),
+        ("Yes indeed.", "Eyes indeed."),
+        ("리드 It was so.", "리드 It was sold out."),
+        ("Reed", "Reed wrote the tide down."),
+        ("下雨了。", "下雨了。"),
+        ("はい。", "はい、と答えた。"),
+    ] {
+        if check(1, "/event", text, Notes(note, KITE)).is_err() {
+            refused.push(text);
+        }
+    }
+    assert!(refused.is_empty(), "{refused:?}");
+}
+
+#[test]
+fn short_copies_and_splices_still_count() {
+    for (note, text) in [
+        ("It was so. He had to go.", "They knew it was SO."),
+        ("Rain fell.", "Rain, fell on the pier."),
+        ("비가 왔다.", "아침부터 비가 왔다."),
+        ("어제부터비가내렸다", "어제부터비가내렸다"),
+        ("비밀이다. Nobody knew.", "Nobody knew. Kite waited."),
+        (REED, "Nobody knew. Kite waited."),
+    ] {
+        assert!(
+            check(1, "/event", text, Notes(note, KITE)).is_err(),
+            "{text}"
+        );
+    }
+    check(
+        1,
+        "/event",
+        "Nobody knew. Kite sold maps.",
+        Notes(REED, "Kite so enjoyed the rain."),
+    )
+    .unwrap();
+}
+
+#[test]
 fn memory_retry_explains_the_refusal_then_the_seat_exhausts_the_step() {
     let p = start();
     advance(&p.1, 0);

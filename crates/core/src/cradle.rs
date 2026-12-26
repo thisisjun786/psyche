@@ -172,16 +172,33 @@ pub(crate) trait Talks: Send + Sync {
     fn talking(&self) -> bool;
 }
 
+/// One conversation is many exchanges. Those less than half an hour apart count
+/// as one, named by the first. It is over once the quiet has lasted that long,
+/// so a later exchange can never change one already told.
+fn conversations(mut ended: Vec<(SourceRef, At)>, now: At) -> Vec<(SourceRef, At)> {
+    const QUIET: u64 = 30 * 60_000;
+    ended.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
+    let mut talks: Vec<(SourceRef, At)> = vec![];
+    for (source, until) in ended {
+        match talks.last_mut() {
+            Some((_, last)) if until.0 - last.0 < QUIET => *last = until,
+            _ => talks.push((source, until)),
+        }
+    }
+    talks.retain(|(_, until)| until.0.saturating_add(QUIET) <= now.0);
+    talks
+}
+
 struct Outlook {
     agent: String,
     talks: Arc<dyn Talks>,
 }
 
 impl News for Outlook {
-    fn items<'a>(&'a self, _: At) -> BoxFuture<'a, Result<Vec<Outside>, WorkerError>> {
-        Box::pin(async {
+    fn items<'a>(&'a self, now: At) -> BoxFuture<'a, Result<Vec<Outside>, WorkerError>> {
+        Box::pin(async move {
             let ended = self.talks.ended().map_err(WorkerError)?;
-            Ok(ended
+            Ok(conversations(ended, now)
                 .into_iter()
                 .map(|(source, until)| Outside::Talked {
                     agent: self.agent.clone(),
@@ -491,6 +508,29 @@ mod tests {
         // Nobody else knows of a private aim.
         let b = Plug::<Heard>::at(&talk("b").unwrap(), &heard, &cx).await;
         assert_eq!(b.unwrap(), []);
+    }
+
+    #[test]
+    fn exchanges_make_one_conversation_once_it_has_been_quiet() {
+        let minute = |n: u64| At(n * 60_000);
+        let run = |n: u64| {
+            let id = format!("talk/{n}");
+            (SourceRef { id, revision: 1 }, minute(n))
+        };
+        let told = |ended: &[u64], now| {
+            conversations(ended.iter().map(|n| run(*n)).collect(), minute(now))
+                .into_iter()
+                .map(|(source, until)| (source.id, until.0 / 60_000))
+                .collect::<Vec<_>>()
+        };
+        let runs = [40, 0, 20, 100];
+        assert_eq!(told(&runs[..3], 69), []);
+        let first = ("talk/0".to_owned(), 40);
+        assert_eq!(told(&runs[..3], 70), [first.clone()]);
+        assert_eq!(told(&runs, 129), [first.clone()]);
+        assert_eq!(told(&runs, 130), [first, ("talk/100".to_owned(), 100)]);
+        // Half an hour apart is already the next one.
+        assert_eq!(told(&[0, 30], 60).len(), 2);
     }
 
     #[test]

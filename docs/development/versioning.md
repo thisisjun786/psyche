@@ -14,6 +14,7 @@ A release has three parts, and its tag is `v1.4.27`. What happened to the contra
 | Got something new | The second part | `1.5.0` |
 | Lost something, or something changed its meaning | The first part | `2.0.0` |
 
+- The first release is `0.0.1`. It comes when every issue of the milestone [First release](https://github.com/thisisjun786/psyche/milestones) is done. Until then there is no release, and a product that tries Psyche fixes a commit.
 - `0.x` means that no contract is published. The second part rises with every change to the contract, and such a change may break a product.
 - `2.x` also speaks contract 1 for a time.
 - There is no other way to number a release: no alpha and no candidate.

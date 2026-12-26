@@ -36,7 +36,10 @@ Pass the original person line to `keep` or `replace`. For `replace`, select
 the old fact with `FactPlace::from_fact(record, fact)` using the note's record
 number and the corresponding fact. `start` and `end` are UTF-8 byte offsets
 in the original line, with `end` excluded. Wait for settlement
-before acknowledging it. After a crash, check the exact key with `done`.
+before acknowledging it. Compute the key without a seat using
+`Remember::keep_key(line, quote)` or `Remember::replace_key(&old, line, quote)`.
+After a crash, pass that key to `done` with the same owner, even if the
+write never returned. Only `replace` checks the old record's visibility.
 The next recall can use the new fact without waiting for the session to end.
 Background extraction drops overlapping quotes. A replacement receipt
 names the old line and byte range and the new line. Overlapping quotes stay

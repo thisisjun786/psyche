@@ -107,7 +107,7 @@ impl Process {
     }
 }
 
-fn pause(dir: &Path) -> ! {
+pub(super) fn pause(dir: &Path) -> ! {
     fs::File::create(dir.join("paused")).unwrap();
     thread::sleep(TIMEOUT * 2);
     panic!("parent failed to kill the child");
@@ -153,6 +153,10 @@ fn run_child(dir: &Path) {
     if mode == "corrections" {
         corrections::commit_and_pause(dir, now);
     }
+    if matches!(mode.as_str(), "keep" | "replace") {
+        immediate(dir, &mode, true);
+        panic!("the immediate write returned before the kill");
+    }
     let (seat, worker, owner) = open(dir, mode == "publishing");
     let verify = !records(&seat, &owner).is_empty();
     let (step, runs) = next(&worker, &owner, now);
@@ -191,6 +195,76 @@ fn run_child(dir: &Path) {
     });
     assert_eq!(mode, "race");
     assert!(matches!(receipt, Committed::Written(_)));
+}
+
+fn immediate(dir: &Path, mode: &str, child: bool) {
+    use super::{FactPlace, Remember};
+    use psyche_outlets::{
+        outlets::SourceRef,
+        past::{By, Line, What},
+    };
+
+    let mut seat = Seat::open(dir);
+    seat.pause_after_commit = child;
+    let seat = Arc::new(seat);
+    block(seat.start("moirai")).unwrap();
+    let owner = Owner::new("app", "person", "agent").unwrap();
+    let tool = Remember::new(seat.clone());
+    let old = FactPlace {
+        record: 1,
+        line: "one".into(),
+        start: 3,
+        end: 9,
+    };
+    let (id, quote) = if mode == "keep" {
+        ("one", "Monday")
+    } else {
+        ("two", "Tuesday")
+    };
+    let line = Line {
+        source: SourceRef {
+            id: id.into(),
+            revision: 1,
+        },
+        at: At(0),
+        what: What::Said {
+            by: By::Person,
+            text: format!("é {quote}"),
+        },
+    };
+    let write = |tool: &Remember| {
+        if mode == "keep" {
+            block(tool.keep(&owner, &line, quote, At(1))).unwrap()
+        } else {
+            block(tool.replace(&owner, old.clone(), &line, quote, At(1))).unwrap()
+        }
+    };
+    if child {
+        write(&tool);
+        return;
+    }
+    let key = if mode == "keep" {
+        Remember::keep_key(&line, quote).unwrap()
+    } else {
+        Remember::replace_key(&old, &line, quote).unwrap()
+    };
+    assert!(!block(tool.done(&owner, &key)).unwrap());
+    Process::kill_at(dir, mode, At(1));
+    let reopened = Arc::new(Seat::open(dir));
+    let resumed = Remember::new(reopened.clone());
+    assert!(block(resumed.done(&owner, &key)).unwrap());
+    let before = records(&reopened, &owner);
+    assert_eq!(before.len(), if mode == "keep" { 1 } else { 2 });
+    assert_eq!(before.last().unwrap().key, key);
+    assert_eq!(write(&resumed), key);
+    assert_eq!(records(&reopened, &owner), before);
+}
+
+#[test]
+fn immediate_keys_recover_after_commit_before_return() {
+    let scratch = Scratch::new();
+    immediate(&scratch.0, "keep", false);
+    immediate(&scratch.0, "replace", false);
 }
 
 fn write_step(dir: &Path, now: At, verify: bool) {

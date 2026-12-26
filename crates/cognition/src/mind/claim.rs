@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: MIT
+//! One shape for everything the mind keeps: who holds it, on what evidence, about when, and known since when.
+use psyche_outlets::outlets::SourceRef;
+use serde::{Deserialize, Serialize};
+
+/// Milliseconds since 1970, negative before it. People talk about years before the epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Moment(pub i64);
+
+/// When something held. `from` is included and `to` is not. `None` is unknown or still open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Span {
+    pub from: Option<Moment>,
+    pub to: Option<Moment>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Ref {
+    pub id: String,
+    pub revision: u64,
+}
+
+impl From<&SourceRef> for Ref {
+    fn from(s: &SourceRef) -> Self {
+        Self {
+            id: s.id.clone(),
+            revision: s.revision,
+        }
+    }
+}
+
+impl From<&Ref> for SourceRef {
+    fn from(r: &Ref) -> Self {
+        Self {
+            id: r.id.clone(),
+            revision: r.revision,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// The speaker said it about their own world, or the host saw the outcome.
+    Fact,
+    /// Something that happened at a time.
+    Event,
+    /// Told by the holder about someone else's words or affairs. `origin` names who it comes from.
+    Hearsay,
+    /// What the holder thinks, likes or wants.
+    Opinion,
+    /// How an agent understands something, guesses included. It never stands in for a fact.
+    Reading,
+    /// The present account of one subject, made from other claims.
+    Page,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// The world changed: the old claim was true until the new one began.
+    Changed,
+    /// The old claim was never true. It stays as what was once believed.
+    Corrected,
+    /// Understood differently. Only for `Reading` and `Page`.
+    Reread,
+}
+
+/// The exact words, as UTF-8 byte offsets in the original line. `end` is excluded.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Quote {
+    pub line: Ref,
+    pub start: u32,
+    pub end: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Relation {
+    pub subject: String,
+    pub predicate: String,
+    pub object: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Replaces {
+    pub claim: Ref,
+    pub why: Why,
+}
+
+/// One claim is one record, so that withdrawing one line takes only what rests on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claim {
+    pub kind: Kind,
+    /// Whose claim this is: a speaker's label or an agent.
+    pub holder: String,
+    pub origin: Option<String>,
+    /// One sentence that can be understood alone.
+    pub text: String,
+    /// Only where the sentence really is a relation. The text always comes first.
+    pub relation: Option<Relation>,
+    /// Names of everyone and everything it is about, as written in the source.
+    pub about: Vec<String>,
+    pub held: Span,
+    pub said_at: Option<Moment>,
+    pub learned_at: Moment,
+    /// Useful at the start of any talk, whatever its subject.
+    pub always: bool,
+    pub evidence: Vec<Quote>,
+    /// Claims it was made from. Empty for what rests directly on words.
+    pub derived_from: Vec<Ref>,
+    pub replaces: Option<Replaces>,
+}
+
+impl Claim {
+    /// Everything it rests on. If any of the claims it was made from falls, it falls and is made again from the rest.
+    pub fn rests_on(&self) -> Vec<SourceRef> {
+        let mut all: Vec<SourceRef> = self
+            .evidence
+            .iter()
+            .map(|q| (&q.line).into())
+            .chain(self.derived_from.iter().map(Into::into))
+            .collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+}

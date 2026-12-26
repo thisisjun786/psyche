@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+[workspace]
+resolver = "3"
+
+[package]
+name = "seat-kit"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+psyche-outlets = { path = "../../crates/outlets" }
+tempfile = "3"
+
+[dev-dependencies]
+psyche-runtime = { path = "../../crates/runtime" }
+serde_json = "1"

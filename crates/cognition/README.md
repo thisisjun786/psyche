@@ -40,8 +40,13 @@ For a background correction, verification commits a `selection` containing
 the old ranges and approved draft positions without the words. If the new
 line is withdrawn before verification commits, the draft ceases to stand.
 After approval, withdrawing the correcting words removes those words but
-does not restore the error. The replacement step publishes the selected
-facts only while the source draft is still available.
+does not restore the error. Each selection publishes the verified facts
+under its own `publish` key derived from the verification step. The key
+includes the stretch revision and any shortened range. The draft and
+selection must still stand at commit. Only the quoted sources remain
+dependencies of the memory. The following `replace` steps carry no words.
+An earlier correction of the same range cannot prevent publication.
+If the draft is gone, only the replacement receipts are needed.
 
 Construct `moirai::Moirai::new(seat, model, effort).with_past(past)` using
 the host's `Commit` and `Past` implementations. Without a reader the worker

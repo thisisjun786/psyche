@@ -150,7 +150,7 @@ impl Worker for Moirai {
         Box::pin(async move {
             let done = super::finished(self.seat.as_ref(), owner).await?;
             let memories = super::records(self.seat.as_ref(), owner).await?;
-            if let Some(todo) = journal::replacement(&memories, &done)? {
+            if let Some(todo) = journal::settle_corrections(&memories, &done)? {
                 return Ok(Some(todo));
             }
             let mut replaced = approved_ranges(&memories)?;

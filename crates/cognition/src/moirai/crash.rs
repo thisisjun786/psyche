@@ -63,8 +63,13 @@ impl Process {
     fn spawn(dir: &Path, mode: &str, now: At) -> Self {
         // libtest omits the crate name, but includes any enclosing test modules.
         let (_, module) = module_path!().split_once("::").unwrap();
+        let mut command = Command::new(env::current_exe().unwrap());
+        if mode == "corrections" {
+            // The pair harness scripts only the ordinary two-line conversation.
+            command.env_remove("MOIRAI_TEST_PAIR");
+        }
         Self(
-            Command::new(env::current_exe().unwrap())
+            command
                 .args(["--exact", "--nocapture"])
                 .arg(format!("{module}::restart_at_each_boundary"))
                 .env("MOIRAI_CRASH_DIR", dir)
@@ -145,6 +150,9 @@ fn scripted_proposal(worker: &Moirai, step: &Step, runs: &Runs, verify: bool) ->
 fn run_child(dir: &Path) {
     let mode = env::var("MOIRAI_CRASH_MODE").unwrap();
     let now = At(env::var("MOIRAI_CRASH_TIME").unwrap().parse().unwrap());
+    if mode == "corrections" {
+        corrections::commit_and_pause(dir, now);
+    }
     let (seat, worker, owner) = open(dir, mode == "publishing");
     let verify = !records(&seat, &owner).is_empty();
     let (step, runs) = next(&worker, &owner, now);
@@ -301,4 +309,189 @@ fn two_processes_contend_for_one_source() {
     assert!(dir.join("held").exists());
     write_step(dir, At(1), true);
     check_complete(dir, step, At(2));
+}
+
+mod corrections {
+    use super::*;
+    use crate::moirai::{Recall, Remember};
+    use psyche_outlets::{
+        BoxFuture, Cancel, Json,
+        commit::Unsure,
+        outlets::{Cx, Heard, HeardIn, Note, Plug, SourceRef},
+        past::{By, Line, Past, Stretch, What},
+    };
+    use serde_json::{Value, json};
+
+    const OLD: [(&str, &str); 2] = [("a", "Ferry Monday."), ("b", "Train Friday.")];
+    const NEW: [(&str, &str); 3] = [
+        ("c", "Ferry Tuesday."),
+        ("d", "Train Saturday."),
+        ("e", "I play chess."),
+    ];
+
+    struct Trip(Stretch);
+
+    impl Past for Trip {
+        fn ended<'a>(
+            &'a self,
+            _: &'a Owner,
+        ) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+            Box::pin(async move { Ok(vec![(self.0.source.clone(), At(1))]) })
+        }
+
+        fn stretch<'a>(
+            &'a self,
+            _: &'a Owner,
+            source: &'a SourceRef,
+        ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+            assert_eq!(source, &self.0.source);
+            Box::pin(async move { Ok(Some(self.0.clone())) })
+        }
+    }
+
+    fn open_trip(dir: &Path) -> (Arc<Seat>, Owner) {
+        let seat = Arc::new(Seat::open(dir));
+        block(seat.start("moirai")).unwrap();
+        (seat, Owner::new("app", "person", "agent").unwrap())
+    }
+
+    fn heard(seat: &Arc<Seat>, owner: &Owner, words: &str) -> Vec<Note> {
+        let input = HeardIn {
+            owner: owner.clone(),
+            session: "trip".into(),
+            words: words.into(),
+        };
+        let cx = Cx {
+            now: At(1),
+            deadline: At(1000),
+            cancel: Cancel::default(),
+        };
+        block(Plug::<Heard>::at(&Recall::new(seat.clone()), &input, &cx)).unwrap()
+    }
+
+    fn write(seat: &Seat, step: Step, proposal: Proposal, now: At) {
+        let Claimed::Yours(claim) = block(seat.claim(step, now, HOLD, TRIES)).unwrap() else {
+            panic!("expected a fresh claim");
+        };
+        assert!(matches!(
+            block(seat.commit(claim, proposal)).unwrap(),
+            Committed::Written(_)
+        ));
+    }
+
+    pub(super) fn commit_and_pause(dir: &Path, now: At) -> ! {
+        let (seat, owner) = open_trip(dir);
+        let worker = Moirai::new(seat.clone(), "model".into(), "low".into());
+        if records(&seat, &owner).is_empty() {
+            let source = |id: &str| {
+                let source = SourceRef {
+                    id: id.into(),
+                    revision: 1,
+                };
+                seat.put(&source);
+                source
+            };
+            let said = |(id, text): (&str, &str)| Line {
+                source: source(id),
+                at: At(0),
+                what: What::Said {
+                    by: By::Person,
+                    text: text.into(),
+                },
+            };
+            let remember = Remember::new(seat.clone());
+            for old in OLD {
+                block(remember.keep(&owner, &said(old), old.1, At(0))).unwrap();
+            }
+            let previous = heard(&seat, &owner, "Monday Friday").remove(0);
+            let mut lines = vec![Line {
+                source: source("given"),
+                at: At(0),
+                what: What::Noted {
+                    plug: "moirai.heard".into(),
+                    text: previous.text,
+                    from: previous.from,
+                },
+            }];
+            lines.extend(NEW.map(said));
+            let worker = worker.with_past(Arc::new(Trip(Stretch {
+                source: source("trip"),
+                session: "trip".into(),
+                lines,
+            })));
+            let mut facts = NEW.map(|(id, text)| {
+                json!({"message":id,"date":"1970-01-01","text":text,"quote":text,"standing":false})
+            });
+            facts[0]["replaces"] = json!([1, 0]);
+            facts[1]["replaces"] = json!([2, 0]);
+            for reply in [json!({"facts":facts}), json!({"keep":[0,1,2]})] {
+                let (step, runs) = next(&worker, &owner, now);
+                let asked = Asked {
+                    run: &runs.first,
+                    answer: &Json(reply.to_string()),
+                };
+                let proposal = worker.read(&step, &[asked]).unwrap();
+                write(&seat, step, proposal, now);
+            }
+        } else {
+            let Some(Todo::Ready(step, proposal)) = block(worker.next(&owner, now)).unwrap() else {
+                panic!("expected pending work after restart");
+            };
+            write(&seat, step, proposal, now);
+        }
+        pause(dir);
+    }
+
+    #[test]
+    fn restart_after_selection_publish_and_each_replacement() {
+        let scratch = Scratch::new();
+        let keys = [
+            "told/a/0-13",
+            "told/b/0-13",
+            "draw/1/trip/1",
+            "verify/1/trip/1",
+            "publish/1/trip/1",
+            "replace/a/0-13/c",
+            "replace/b/0-13/d",
+        ];
+        for count in 4..=keys.len() {
+            Process::kill_at(&scratch.0, "corrections", At(count as u64));
+            let (seat, owner) = open_trip(&scratch.0);
+            let done = block(seat.done("moirai", &owner, 0, usize::MAX)).unwrap();
+            assert_eq!(
+                done.iter().map(|(_, k)| k.0.as_str()).collect::<Vec<_>>(),
+                keys[..count]
+            );
+            let rows = records(&seat, &owner);
+            assert_eq!(rows.len(), count);
+            assert_eq!(rows[3].proposal.kind, "selection");
+            assert!(heard(&seat, &owner, "Monday Friday").is_empty());
+            for row in rows.iter().skip(3).filter(|r| r.key.0 != keys[4]) {
+                assert!(row.proposal.made_from.is_empty());
+                for (_, text) in OLD.into_iter().chain(NEW) {
+                    assert!(!row.proposal.body.0.contains(text));
+                }
+            }
+            if count == 4 {
+                assert!(heard(&seat, &owner, "Tuesday Saturday chess").is_empty());
+                continue;
+            }
+            assert_eq!(rows[4].proposal.kind, "memory");
+            for row in &rows[5..] {
+                assert_eq!(row.proposal.kind, "replace");
+            }
+            let notes = heard(&seat, &owner, "Ferry Train chess");
+            assert_eq!(notes.len(), 1);
+            let note: Value = serde_json::from_str(&notes[0].text).unwrap();
+            let expected = NEW.map(|(id, text)| {
+                json!({"message":id,"date":"1970-01-01","text":text,"quote":text,
+                    "standing":false,"start":0,"end":text.len()})
+            });
+            assert_eq!(note["facts"], json!(expected));
+            if count == keys.len() {
+                let worker = Moirai::new(seat, "model".into(), "low".into());
+                assert!(block(worker.next(&owner, At(10))).unwrap().is_none());
+            }
+        }
+    }
 }

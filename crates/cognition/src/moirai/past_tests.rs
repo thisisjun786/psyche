@@ -471,9 +471,25 @@ fn verify_correction(withdraw_before_replacement: bool) {
         assert!(block(resumed.next(&owner, END)).unwrap().is_none());
         return;
     }
+    let Some(Todo::Ready(publish, memory)) = block(worker.next(&owner, END)).unwrap() else {
+        panic!("missing publication")
+    };
+    assert_eq!(publish.key.0, "publish/1/trip/1");
+    assert_eq!(memory.kind, "memory");
+    assert_eq!(memory.made_from, std::slice::from_ref(&change.source));
+    let Claimed::Yours(claim) = block(seat.claim(publish, END, 100, 3)).unwrap() else {
+        panic!("missing publication claim")
+    };
+    assert!(matches!(
+        block(seat.commit(claim, memory)).unwrap(),
+        Committed::Written(_)
+    ));
     let Some(Todo::Ready(step, p)) = block(worker.next(&owner, END)).unwrap() else {
         panic!("missing replacement")
     };
+    assert_eq!(p.kind, "replace");
+    assert!(p.made_from.is_empty());
+    assert!(!p.body.0.contains("Tuesday"));
     assert_eq!(step.key.0, "replace/first/0-24/update");
     let Claimed::Yours(claim) = block(seat.claim(step, END, 100, 3)).unwrap() else {
         panic!("missing claim")
@@ -556,6 +572,170 @@ fn put_all(seat: &Arc<Seat>, s: &Stretch) {
     seat.put(&s.source);
     for l in &s.lines {
         seat.put(&l.source);
+    }
+}
+
+fn supplied_fact(seat: &Arc<Seat>, owner: &Owner, id: &str, words: &str, query: &str) -> Line {
+    let original = said(id, By::Person, words);
+    seat.put(&original.source);
+    block(Remember::new(seat.clone()).keep(owner, &original, words, SPOKEN)).unwrap();
+    let note = heard(&Recall::new(seat.clone()), owner, "previous", query).remove(0);
+    Line {
+        source: source(&format!("note-{id}")),
+        at: SPOKEN,
+        what: What::Noted {
+            plug: "moirai.heard".into(),
+            text: note.text,
+            from: note.from,
+        },
+    }
+}
+
+fn settle_selection(
+    seat: &Arc<Seat>,
+    owner: &Owner,
+    stretch: Stretch,
+    facts: Vec<Value>,
+) -> Vec<String> {
+    let w = worker_on(seat, vec![(stretch.source.clone(), Some(stretch))]);
+    let keep: Vec<_> = (0..facts.len()).collect();
+    settle_with(seat, &w, owner, json!({"facts":facts}), false);
+    let selection = settle_with(seat, &w, owner, json!({"keep":keep}), false);
+    assert_eq!(selection["approved"], json!(keep));
+    let mut keys = Vec::new();
+    while let Some(todo) = block(w.next(owner, END)).unwrap() {
+        let Todo::Ready(step, p) = todo else {
+            panic!("repeated model call")
+        };
+        keys.push(step.key.0.clone());
+        let Claimed::Yours(claim) = block(seat.claim(step, END, 100, 3)).unwrap() else {
+            panic!("repeated settlement")
+        };
+        assert!(matches!(
+            block(seat.commit(claim, p)).unwrap(),
+            Committed::Written(_)
+        ));
+    }
+    keys
+}
+
+fn recalled_once(seat: Arc<Seat>, owner: &Owner, expected: &[&str]) {
+    let notes = heard(
+        &Recall::new(seat.clone()),
+        owner,
+        "fresh",
+        "meeting sail library train",
+    );
+    let mut actual = Vec::new();
+    for note in notes {
+        let data: Value = serde_json::from_str(&note.text).unwrap();
+        for fact in data["facts"].as_array().unwrap() {
+            actual.push(fact["text"].as_str().unwrap().to_owned());
+        }
+    }
+    actual.sort();
+    let mut wanted = expected.to_vec();
+    wanted.sort();
+    assert_eq!(actual, wanted);
+    let rows = block(seat.read("moirai", owner, 0, 100)).unwrap();
+    for words in expected {
+        let count = rows
+            .iter()
+            .filter(|row| row.proposal.kind == "memory")
+            .map(|row| {
+                let body: Value = serde_json::from_str(&row.proposal.body.0).unwrap();
+                body["facts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|f| f["text"] == *words)
+                    .count()
+            })
+            .sum::<usize>();
+        assert_eq!(count, 1, "{words}");
+    }
+}
+
+#[test]
+fn publication_reissues_tuesday_after_an_unrelated_withdrawal() {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "p", "a").unwrap();
+    let note = supplied_fact(&seat, &owner, "first", "My meeting is Monday.", "meeting");
+    let tuesday = "My meeting is Tuesday.";
+    let line = said("l", By::Person, tuesday);
+    let other = said("o", By::Person, "I sail.");
+    let mut stretch = stretch_of("talk", vec![note, line.clone(), other.clone()]);
+    put_all(&seat, &stretch);
+    let mut correction = fact(&line, tuesday);
+    correction["replaces"] = json!([1, 0]);
+    let first = settle_selection(
+        &seat,
+        &owner,
+        stretch.clone(),
+        vec![correction.clone(), fact(&other, "I sail.")],
+    );
+    recalled_once(dir.open(), &owner, &[tuesday, "I sail."]);
+    seat.withdraw("o");
+    stretch.lines.pop();
+    stretch.source.revision += 1;
+    seat.put(&stretch.source);
+    let second = settle_selection(&dir.open(), &owner, stretch, vec![correction]);
+    recalled_once(dir.open(), &owner, &[tuesday]);
+    assert_eq!(first, ["publish/1/talk/1", "replace/first/0-21/l"]);
+    assert_eq!(second, ["publish/1/talk/2"]);
+}
+
+#[test]
+fn publication_after_immediate_correction_keeps_unrelated_facts() {
+    publish_after_tool(false);
+}
+
+#[test]
+fn publication_with_first_of_several_corrections_already_done() {
+    publish_after_tool(true);
+}
+
+fn publish_after_tool(multiple: bool) {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "p", "a").unwrap();
+    let note = supplied_fact(&seat, &owner, "first", "My meeting is Monday.", "meeting");
+    let tuesday = "My meeting is Tuesday.";
+    let library = "The meeting moved to the library.";
+    let line = said("l", By::Person, &format!("{tuesday} {library}"));
+    let other = said("o", By::Person, "I sail.");
+    let mut lines = vec![note, line.clone(), other.clone()];
+    let mut correction = fact(&line, library);
+    correction["replaces"] = json!([1, 0]);
+    let mut facts = vec![correction, fact(&other, "I sail.")];
+    let mut expected = vec![tuesday, library, "I sail."];
+    if multiple {
+        lines.push(supplied_fact(
+            &seat,
+            &owner,
+            "train",
+            "My train is late.",
+            "train",
+        ));
+        let update = said("arrival", By::Person, "My train is early.");
+        let mut change = fact(&update, "My train is early.");
+        change["replaces"] = json!([2, 0]);
+        lines.push(update);
+        facts.push(change);
+        expected.push("My train is early.");
+    }
+    let stretch = stretch_of("talk", lines);
+    put_all(&seat, &stretch);
+    let old = block(seat.read("moirai", &owner, 0, 1)).unwrap().remove(0);
+    block(Remember::new(seat.clone()).replace(&owner, selected(&old, 0), &line, tuesday, END))
+        .unwrap();
+    let keys = settle_selection(&seat, &owner, stretch, facts);
+    recalled_once(dir.open(), &owner, &expected);
+    if multiple {
+        assert_eq!(keys, ["publish/1/talk/1", "replace/train/0-17/arrival"]);
+    } else {
+        assert_eq!(keys, ["publish/1/talk/1"]);
     }
 }
 

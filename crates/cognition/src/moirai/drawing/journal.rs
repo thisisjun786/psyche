@@ -263,7 +263,7 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
     if !corrections.is_empty() {
         // The approved ranges are final at verification. Keep only indices
         // and source IDs here. The draft is the only copy of the words until
-        // the replacement can be published under their original dependencies.
+        // publication under the original dependencies.
         let draft = step.key.0.replacen("verify", "draw", 1);
         p.kind = "selection".into();
         p.body =
@@ -371,20 +371,29 @@ pub(in super::super) fn approved_ranges(
     Ok(ranges)
 }
 
-fn selected_memory(
+fn publication(
     records: &[Record],
+    decision: &Record,
     selection: &Value,
-    p: &mut Proposal,
-) -> Result<(), WorkerError> {
+    done: &HashSet<StepKey>,
+) -> Result<Option<Todo>, WorkerError> {
+    // Preserve the stretch revision and any shortened range. A correction
+    // receipt can already exist for a different selection or an immediate tool.
+    let suffix = decision.key.0.strip_prefix("verify").ok_or_else(invalid)?;
+    let key = StepKey(format!("publish{suffix}"));
+    if done.contains(&key) || records.iter().any(|r| r.key == key) {
+        return Ok(None);
+    }
     let Some(draft) = records
         .iter()
         .find(|r| r.key.0 == selection["draft"] && r.proposal.kind == "draft")
     else {
         // Withdrawal hid the draft. Only the supersession survives.
-        return Ok(());
+        return Ok(None);
     };
     let body: Value = serde_json::from_str(&draft.proposal.body.0).map_err(|_| invalid())?;
     let mut facts = Vec::new();
+    let mut made_from = Vec::new();
     for index in selection["approved"].as_array().ok_or_else(invalid)? {
         let mut fact = body["facts"][index.as_u64().ok_or_else(invalid)? as usize].clone();
         let fields = fact.as_object_mut().ok_or_else(invalid)?;
@@ -396,17 +405,33 @@ fn selected_memory(
             .iter()
             .find(|s| s.id == fact["message"])
             .ok_or_else(invalid)?;
-        if !p.made_from.contains(source) {
-            p.made_from.push(source.clone());
+        if !made_from.contains(source) {
+            made_from.push(source.clone());
         }
         facts.push(fact);
     }
-    p.kind = "memory".into();
-    p.body = Json(json!({"facts":facts}).to_string());
-    Ok(())
+    let step = Step {
+        key,
+        owner: decision.owner.clone(),
+        engine: decision.engine.clone(),
+        basis: [decision.seq, draft.seq]
+            .map(|seq| SourceRef {
+                id: format!("record:{seq}"),
+                revision: 1,
+            })
+            .into(),
+        seen: None,
+    };
+    let memory = Proposal {
+        kind: "memory".into(),
+        at: decision.proposal.at,
+        body: Json(json!({"facts":facts}).to_string()),
+        made_from,
+    };
+    Ok(Some(Todo::Ready(step, memory)))
 }
 
-pub(super) fn replacement(
+pub(super) fn settle_corrections(
     records: &[Record],
     done: &HashSet<StepKey>,
 ) -> Result<Option<Todo>, WorkerError> {
@@ -418,7 +443,12 @@ pub(super) fn replacement(
         let Some(changes) = body["corrections"].as_array() else {
             continue;
         };
-        for (i, change) in changes.iter().enumerate() {
+        if r.proposal.kind == "selection"
+            && let Some(todo) = publication(records, r, &body, done)?
+        {
+            return Ok(Some(todo));
+        }
+        for change in changes {
             let old = change["old"].as_str().ok_or_else(invalid)?;
             let start = change["start"].as_u64().ok_or_else(invalid)? as usize;
             let end = change["end"].as_u64().ok_or_else(invalid)? as usize;
@@ -434,10 +464,7 @@ pub(super) fn replacement(
                 basis: Vec::new(),
                 seen: None,
             };
-            let mut p = proposal(&step, r.proposal.at, "replace", json!({"old":old}));
-            if i == 0 && r.proposal.kind == "selection" {
-                selected_memory(records, &body, &mut p)?;
-            }
+            let p = proposal(&step, r.proposal.at, "replace", json!({"old":old}));
             return Ok(Some(Todo::Ready(step, p)));
         }
     }

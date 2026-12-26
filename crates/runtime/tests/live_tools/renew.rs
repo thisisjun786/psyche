@@ -190,3 +190,82 @@ async fn unattended_grant_cannot_restore_masked_arguments() {
     assert!(called.contains("_psyche_masked"));
     resume(&called, true, Narrow::NoObjection, Expected::Block).await;
 }
+
+#[tokio::test]
+async fn a_deferred_send_does_not_hold_back_its_approved_sibling_after_recovery() {
+    timeout(Duration::from_secs(5), async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat");
+        let (parts, counts) = scenario(&path, &[&["send_slow", "send", "send"]], true);
+        let mut settings = settings();
+        settings.tools.push(opening("send_slow").tools.remove(0));
+        settings.grant.tools.push("send_slow".into());
+        let live = Icarus::new(parts)
+            .open(
+                key(),
+                settings.clone(),
+                How::Create,
+                Some(("go".into(), Delivery::Immediate)),
+            )
+            .await
+            .unwrap();
+        let mut events = live.events();
+        let mut questions = vec![];
+        while questions.len() < 3 {
+            if let EventKind::Question { id, .. } = next_action(&mut events).await {
+                questions.push(id);
+            }
+        }
+        // A new request leaves a placeholder for every open question.
+        live.say("continue", Delivery::Immediate).await.unwrap();
+        while !matches!(events.recv().await.unwrap().kind, EventKind::Text(_)) {}
+        assert_eq!(
+            live.answer(questions[0], Decision::Yes).await,
+            Ok(Status::Taken)
+        );
+        counts.first_started.notified().await;
+        for id in &questions[1..] {
+            assert_eq!(live.answer(*id, Decision::Yes).await, Ok(Status::Taken));
+        }
+        counts.last_finished.notify_one();
+        while !matches!(next_action(&mut events).await, EventKind::Ended { .. }) {}
+        live.close().await.unwrap();
+
+        // The first remaining send was allowed but has no launch receipt.
+        let journal = fs::read_to_string(&path).unwrap();
+        let allowed = r#"\"event\":\"allowed\",\"id\":1"#;
+        let end = journal.find(allowed).unwrap();
+        let end = end + journal[end..].find('\n').unwrap() + 1;
+        let path = dir.path().join("resume");
+        fs::write(&path, &journal[..end]).unwrap();
+        let (mut parts, counts) = scenario(&path, &[], false);
+        parts.gate = Gate::new(Box::new(Unattended));
+        let live = Icarus::new(parts)
+            .open(key(), settings, How::Resume, None)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        let mut started = vec![];
+        let answer = loop {
+            match next_action(&mut events).await {
+                EventKind::ToolStarted { call, .. } => started.push((call.act.id, call.act.rev)),
+                EventKind::ToolEnded { how, .. } => assert_eq!(how, Outcome::Done),
+                EventKind::Ended { answer, .. } => break answer.unwrap(),
+                _ => {}
+            }
+        };
+        live.close().await.unwrap();
+        started.sort();
+        assert_eq!(started, [(1, 1), (2, 0)]);
+        assert_eq!(counts.launches.load(SeqCst), 2);
+        assert_eq!(counts.releases.load(SeqCst), 2);
+        let journal = fs::read_to_string(&path).unwrap();
+        for id in ["a_0", "b_0", "c_0"] {
+            let result = format!(r#"\"kind\":\"late_tool\",\"data\":{{\"id\":\"{id}\""#);
+            assert_eq!(journal.matches(&result).count(), 1, "{id}");
+            assert_eq!(answer.matches(&format!("({id}) Done")).count(), 1, "{id}");
+        }
+    })
+    .await
+    .unwrap();
+}

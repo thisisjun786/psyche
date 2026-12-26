@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Keep the signal reader independent of the runtime's worker shutdown.
+use crate::{cli::Exit, session::Input};
+use psyche_runtime::{Error, Stopped};
+use std::io::{self, Write};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::SyncSender,
+};
+use std::time::Duration;
+use tokio::{
+    runtime::Runtime,
+    signal::unix::{SignalKind, signal},
+};
+
+pub(crate) type Interrupted = Arc<AtomicBool>;
+
+fn warn() {
+    let _ = writeln!(io::stderr(), "psyche: a tool may still be running");
+}
+
+pub(crate) fn listen(rt: &Runtime, events: SyncSender<Input>) -> io::Result<Interrupted> {
+    let _entered = rt.enter();
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let flag = Interrupted::default();
+    let pending = flag.clone();
+    rt.spawn(async move {
+        loop {
+            let exit = tokio::select! {
+                Some(()) = interrupt.recv() => Exit::Stopped,
+                Some(()) = terminate.recv() => Exit::Terminated,
+                else => return,
+            };
+            if pending.swap(true, Ordering::AcqRel) {
+                warn();
+                std::process::exit(1);
+            }
+            // A full synchronous queue must not prevent a second signal.
+            let tx = events.clone();
+            tokio::task::spawn_blocking(move || tx.send(Input::Signal(exit)));
+        }
+    });
+    Ok(flag)
+}
+
+pub(crate) async fn confirm<F: Future<Output = Result<Stopped, Error>>>(
+    mut stop: impl FnMut() -> F,
+) -> io::Result<()> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    for attempt in 1..=4 {
+        match tokio::time::timeout_at(deadline, stop()).await {
+            Ok(Ok(Stopped::Stopped)) => return Ok(()),
+            Ok(Ok(Stopped::StillRunning(_))) if attempt < 4 => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            _ => break,
+        }
+    }
+    warn();
+    Err(io::Error::other("worker shutdown unconfirmed"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_signal_does_not_wait_for_a_pending_stop() {
+        use std::process::Command;
+        const CHILD: &str = "PSYCHE_SIGNAL_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let runtime = Runtime::new().unwrap();
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let _flag = listen(&runtime, tx).unwrap();
+            let send = |name: &str| {
+                assert!(
+                    Command::new("kill")
+                        .arg(name)
+                        .arg(std::process::id().to_string())
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            };
+            send("-INT");
+            assert!(matches!(
+                rx.recv_timeout(Duration::from_secs(3)),
+                Ok(Input::Signal(Exit::Stopped))
+            ));
+            runtime
+                .block_on(confirm(|| {
+                    send("-TERM");
+                    std::future::pending()
+                }))
+                .expect("second signal must exit before timeout");
+            panic!("unexpected confirmation");
+        }
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "signals::tests::second_signal_does_not_wait_for_a_pending_stop",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("a tool may still be running"));
+    }
+
+    #[tokio::test]
+    async fn only_a_confirmed_stop_succeeds() {
+        let mut n = 0;
+        confirm(|| {
+            n += 1;
+            std::future::ready(Ok(if n == 2 {
+                Stopped::Stopped
+            } else {
+                Stopped::StillRunning(vec![])
+            }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 2);
+        let mut attempts = 0;
+        assert!(
+            confirm(|| {
+                attempts += 1;
+                std::future::ready(Ok(Stopped::StillRunning(vec![])))
+            })
+            .await
+            .is_err()
+        );
+        assert_eq!(attempts, 4);
+        assert!(
+            confirm(|| std::future::ready(Err(Error::Closed)))
+                .await
+                .is_err()
+        );
+    }
+}

@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use psyche_core::controller::Controller;
+use psyche_core::protocol::{Event, QuestionReason, Request, When};
+
+fn ready(resumed: bool) -> Controller {
+    let mut controller = Controller::default();
+    controller.observe(&Event::Ready {
+        version: 1,
+        session: "s1".into(),
+        resumed,
+    });
+    controller
+}
+
+fn accepted(id: u64, run: &str) -> Event {
+    Event::Accepted {
+        id,
+        run: run.into(),
+        message: format!("m{id}"),
+    }
+}
+
+fn prompt(id: u64) -> Request {
+    Request::Prompt {
+        id,
+        text: "Read the guide.".into(),
+    }
+}
+
+fn words(id: u64, run: &str, when: When) -> Request {
+    Request::Words {
+        id,
+        run: run.into(),
+        when,
+        text: "Focus on setup.".into(),
+    }
+}
+
+fn stop(id: u64, run: &str) -> Request {
+    Request::Stop {
+        id,
+        run: run.into(),
+    }
+}
+
+#[test]
+fn only_the_live_run_accepts_words_and_stop() {
+    let mut controller = ready(false);
+    controller.check(&Request::Close { id: 1 }).unwrap();
+    assert!(controller.check(&words(2, "r1", When::Follow)).is_err());
+    controller.check(&prompt(3)).unwrap();
+    controller.observe(&accepted(3, "r1"));
+
+    assert!(controller.check(&prompt(4)).is_err());
+    assert!(controller.check(&Request::Close { id: 5 }).is_err());
+    assert!(controller.check(&words(6, "r2", When::Interrupt)).is_err());
+    assert!(controller.check(&stop(7, "r2")).is_err());
+    controller.check(&words(8, "r1", When::Interrupt)).unwrap();
+    controller.check(&words(9, "r1", When::Follow)).unwrap();
+    controller.check(&stop(10, "r1")).unwrap();
+    controller.observe(&Event::StillRunning {
+        id: 10,
+        run: "r1".into(),
+        calls: vec!["c1".into()],
+    });
+    assert!(controller.check(&prompt(11)).is_err());
+    assert!(controller.check(&Request::Close { id: 12 }).is_err());
+
+    controller.observe(&Event::Done {
+        seq: 1,
+        run: "r1".into(),
+        answer: "Finished.".into(),
+    });
+    assert!(controller.check(&words(13, "r1", When::Interrupt)).is_err());
+    controller.check(&Request::Close { id: 14 }).unwrap();
+}
+
+#[derive(Clone, Copy)]
+struct Question {
+    run: &'static str,
+    act: u64,
+    revision: u64,
+    permission: &'static str,
+}
+
+const FIRST: Question = Question {
+    run: "r1",
+    act: 2,
+    revision: 1,
+    permission: "p1",
+};
+
+impl Question {
+    fn open(self, seq: u64) -> Event {
+        Event::Permission {
+            seq,
+            reason: QuestionReason::Permission,
+            proposed: seq,
+            run: self.run.into(),
+            act: self.act,
+            revision: self.revision,
+            permission: self.permission.into(),
+            call: format!("c{}", self.act),
+            tool: "write".into(),
+            arguments: r#"{"file":"notes.txt"}"#.into(),
+        }
+    }
+
+    fn close(self, seq: u64) -> Event {
+        Event::PermissionClosed {
+            seq,
+            run: self.run.into(),
+            act: self.act,
+            revision: self.revision,
+            permission: self.permission.into(),
+        }
+    }
+
+    fn decision(self, id: u64, allow: bool) -> Request {
+        Request::Decision {
+            id,
+            run: self.run.into(),
+            act: self.act,
+            revision: self.revision,
+            permission: self.permission.into(),
+            allow,
+        }
+    }
+}
+
+#[test]
+fn a_decision_requires_an_exact_open_question() {
+    let mut controller = ready(false);
+    controller.observe(&accepted(1, "r1"));
+    assert!(controller.check(&FIRST.decision(2, true)).is_err());
+    controller.observe(&FIRST.open(1));
+    let other = Question {
+        act: 3,
+        permission: "p2",
+        ..FIRST
+    };
+    controller.observe(&other.open(2));
+    for request in [
+        Question { run: "r2", ..FIRST }.decision(3, true),
+        Question { act: 3, ..FIRST }.decision(4, true),
+        Question {
+            revision: 2,
+            ..FIRST
+        }
+        .decision(5, true),
+        Question {
+            permission: "forged",
+            ..FIRST
+        }
+        .decision(6, false),
+        Question {
+            permission: "p2",
+            ..FIRST
+        }
+        .decision(7, true),
+    ] {
+        assert!(controller.check(&request).is_err(), "{request:?}");
+    }
+
+    controller.check(&FIRST.decision(8, true)).unwrap();
+    controller.observe(&Event::Decision { id: 8, taken: true });
+    controller.observe(&FIRST.close(3));
+    assert!(controller.check(&FIRST.decision(9, true)).is_err());
+    controller.check(&other.decision(10, false)).unwrap();
+    assert!(controller.check(&prompt(11)).is_err());
+}
+
+#[test]
+fn resumed_permission_restores_the_run_without_accepted() {
+    let mut controller = ready(true);
+    controller.observe(&FIRST.open(20));
+    assert!(controller.check(&prompt(1)).is_err());
+    assert!(controller.check(&Request::Close { id: 2 }).is_err());
+    controller.check(&FIRST.decision(3, false)).unwrap();
+    controller.observe(&FIRST.close(21));
+    assert!(controller.check(&FIRST.decision(4, true)).is_err());
+    controller.check(&words(5, "r1", When::Follow)).unwrap();
+}
+
+#[test]
+fn late_events_from_a_stopped_run_cannot_affect_reused_numbers() {
+    let mut controller = ready(false);
+    controller.observe(&accepted(1, "r1"));
+    controller.observe(&FIRST.open(1));
+    controller.check(&stop(2, "r1")).unwrap();
+    controller.observe(&Event::Stopped {
+        seq: 2,
+        run: "r1".into(),
+    });
+    assert!(controller.check(&FIRST.decision(3, true)).is_err());
+
+    controller.check(&prompt(4)).unwrap();
+    controller.observe(&accepted(4, "r2"));
+    let current = Question { run: "r2", ..FIRST };
+    assert!(controller.check(&current.decision(5, true)).is_err());
+    controller.observe(&current.open(3));
+    assert!(controller.check(&FIRST.decision(6, true)).is_err());
+    controller.check(&current.decision(7, true)).unwrap();
+
+    controller.observe(&FIRST.close(4));
+    controller.check(&current.decision(8, true)).unwrap();
+    let late = Question {
+        act: 4,
+        permission: "p4",
+        ..FIRST
+    };
+    controller.observe(&late.open(5));
+    assert!(controller.check(&late.decision(9, true)).is_err());
+    controller.check(&current.decision(10, true)).unwrap();
+    controller.observe(&Event::Stopped {
+        seq: 6,
+        run: "r1".into(),
+    });
+    assert!(controller.check(&prompt(11)).is_err());
+    controller.check(&current.decision(12, true)).unwrap();
+}

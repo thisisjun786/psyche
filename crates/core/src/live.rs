@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Assemble the installed command around one exclusive session writer.
+use crate::cli::{Exit, Options};
+use crate::program::{Backend, Failure, Folder, Start};
+use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
+use psyche_model::{Clock, Gateway};
+use psyche_outlets::store::{Opened, StoreError, Writer};
+use psyche_outlets::{BoxFuture, Store};
+use psyche_record::{FileStore, Session, Sessions};
+use psyche_runtime::{How, Icarus, Parts, host::dispatch::Dispatcher};
+use psyche_types::{
+    At, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Opening, RunId, SessionKey,
+};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::sync::{Arc, mpsc::SyncSender};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Default)]
+pub struct App {
+    signals: bool,
+}
+
+impl App {
+    /// Only the executable owns process-wide signal handling.
+    #[must_use]
+    pub fn command() -> Self {
+        Self { signals: true }
+    }
+}
+
+struct Wall;
+impl Clock for Wall {
+    fn now(&self) -> At {
+        At(SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64)
+    }
+}
+
+// Reading the opening and passing the same descriptor to Icarus keeps the
+// exclusive lock across selection, validation and revival.
+#[derive(Clone)]
+struct Locked(Arc<FileStore>);
+impl Store for Locked {
+    fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
+        self.0.open(key)
+    }
+    fn append<'a>(
+        &'a self,
+        writer: &'a mut Writer,
+        after: u64,
+        lines: &'a [Json],
+    ) -> BoxFuture<'a, Result<u64, StoreError>> {
+        self.0.append(writer, after, lines)
+    }
+}
+
+fn storage(error: StoreError) -> Failure {
+    Failure::new(
+        Exit::Session,
+        match error {
+            StoreError::Taken => "session is already open",
+            StoreError::Damaged { .. } => "damaged session",
+            StoreError::Newer { .. } => "session requires a newer version",
+            StoreError::Unsure(_) => "session storage unavailable",
+        },
+    )
+}
+
+fn runtime_failure(mut error: psyche_runtime::Error, hidden: &[String]) -> Failure {
+    // Display uses Debug, so redact credentials before they are escaped.
+    if let psyche_runtime::Error::Failure(text) = &mut error {
+        for value in hidden {
+            *text = text.replace(value, "[redacted]");
+        }
+    }
+    match error {
+        psyche_runtime::Error::Store(e) => storage(e),
+        psyche_runtime::Error::Setting(field) => Failure::new(Exit::Session, field),
+        cause => Failure(Exit::Session, cause.to_string()),
+    }
+}
+
+fn settings(
+    key: &SessionKey,
+    options: &Options,
+    folder: &Folder,
+    items: &[Item],
+) -> Result<Opening, Failure> {
+    if let Some(item) = items.first() {
+        let Entry::Opened(saved) = &item.event else {
+            return Err(Failure::new(Exit::Session, "missing session opening"));
+        };
+        let mut saved = (**saved).clone();
+        for item in items {
+            if let Entry::ModelChanged {
+                model,
+                format,
+                effort,
+                thinking,
+                ..
+            } = &item.event
+            {
+                saved.model.clone_from(model);
+                saved.format = *format;
+                saved.effort.clone_from(effort);
+                saved.thinking.clone_from(thinking);
+            }
+        }
+        let ended = items.last().is_some_and(|last| {
+            items
+                .iter()
+                .rev()
+                .any(|i| i.run == last.run && matches!(i.event, Entry::Ended { .. }))
+        });
+        let code = if ended { Exit::Session } else { Exit::Usage };
+        if options.model.as_ref().is_some_and(|v| v != &saved.model) {
+            return Err(Failure::new(
+                code,
+                "model differs from the recorded session",
+            ));
+        }
+        if options.effort.as_ref().is_some_and(|v| v != &saved.effort) {
+            return Err(Failure::new(
+                code,
+                "effort differs from the recorded session",
+            ));
+        }
+        if (options.instructions.is_some() || !options.append_instructions.is_empty())
+            && folder.instructions.fixed != saved.fixed
+        {
+            return Err(Failure::new(
+                Exit::Session,
+                "instructions differ from the recorded session",
+            ));
+        }
+        return Ok(saved);
+    }
+    let model =
+        config::model(options.model.as_deref()).map_err(|e| Failure::new(Exit::Config, e))?;
+    let tools = hands::tools();
+    Ok(Opening {
+        affinity: key.clone(),
+        format: model.format,
+        model: model.model,
+        effort: options.effort.clone().unwrap_or_default(),
+        thinking: None,
+        max_output: 8192,
+        lane: Lane("chat".into()),
+        fixed: String::new(),
+        tail: String::new(),
+        grant: ChildGrant {
+            tools: tools.iter().map(|t| t.name.clone()).collect(),
+            folder: folder.path.clone(),
+            limits: Limits {
+                turns: 128,
+                retries: 3,
+                deaths: 3,
+                all_deaths: 10,
+                ms: 300_000,
+            },
+        },
+        tools,
+        shape: None,
+        parent: None,
+    })
+}
+
+impl Backend for App {
+    type Live = Bridge;
+    fn list(&self, dir: &Path) -> Result<Vec<listing::Row>, Failure> {
+        index::list(dir)
+    }
+    fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<listing::CacheReceipt>, Failure> {
+        index::receipts(dir, session)
+    }
+    fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
+        index::fork(dir, from, to)
+    }
+    fn open(
+        &self,
+        dir: &Path,
+        options: Options,
+        start: Start,
+        folder: Folder,
+        events: SyncSender<session::Input>,
+    ) -> Result<Bridge, Failure> {
+        let _engines = config::engines(options.engines.as_deref())
+            .map_err(|e| Failure::new(Exit::Config, e))?;
+        let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
+        let mut hidden = vec![credentials.base_url];
+        // A local gateway may accept an ordinary word or a single letter.
+        // Limit only automatic key registration, never caller-supplied masks.
+        if credentials.api_key.len() >= 8 {
+            hidden.push(credentials.api_key);
+        }
+        let db = Sessions::at(dir).with_hidden(hidden.clone());
+        let name = options
+            .session
+            .clone()
+            .unwrap_or_else(|| format!("s{}-{}", Wall.now().0, std::process::id()));
+        let key = index::key(&name);
+        if hidden.iter().any(|value| {
+            [
+                key.name.as_str(),
+                key.owner.product(),
+                key.owner.person(),
+                key.owner.agent(),
+            ]
+            .iter()
+            .any(|part| part.contains(value))
+        }) {
+            return Err(Failure::new(
+                Exit::Session,
+                "sensitive session key: the session name or owner contains a hidden value",
+            ));
+        }
+        let store = match db.resume(&key) {
+            Ok(store) => store,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound && !matches!(start, Start::Resume) =>
+            {
+                config::model(options.model.as_deref())
+                    .map_err(|e| Failure::new(Exit::Config, e))?;
+                db.create(&key)
+                    .map_err(|e| Failure(Exit::Session, e.to_string()))?
+            }
+            Err(e) => return Err(Failure(Exit::Session, e.to_string())),
+        };
+        let store = Locked(Arc::new(store));
+        let gate = hands::gate();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let journal = rt
+            .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
+            .map_err(storage)?;
+        let items = journal.items().map_err(storage)?;
+        drop(journal);
+        let resumed = !items.is_empty();
+        let opening = settings(&key, &options, &folder, &items)?;
+        let affinity = Sha256::new()
+            .chain_update(dir.canonicalize()?.as_os_str().as_encoded_bytes())
+            .chain_update([0])
+            .chain_update(opening.affinity.name.as_bytes())
+            .finalize();
+        let gateway = Gateway::from_env(
+            opening.format,
+            base16ct::lower::encode_string(&affinity),
+            Arc::new(Wall),
+            |_| {},
+        )
+        .map_err(|_| Failure::new(Exit::Config, "invalid gateway configuration"))?;
+        let mut parts = Parts::new(Arc::new(gateway), gate, move |_| Ok(store.clone()));
+        parts.hidden = hidden.clone();
+        parts.hands = Some(hands::hands(key.clone(), &opening.grant.folder, dir)?);
+        parts.classify = hands::classify;
+        let plugs = assembly::assemble(
+            Default::default(),
+            folder.instructions,
+            input::opening_notes(&folder.guides),
+        );
+        parts.plugs = Dispatcher::new(plugs)
+            .map_err(|_| Failure::new(Exit::Config, "invalid plug registration"))?;
+        let how = if resumed || matches!(start, Start::Resume) {
+            How::Resume
+        } else {
+            How::Create
+        };
+        let first = if let Start::Run(text) = start {
+            Some((text, Delivery::Immediate))
+        } else {
+            None
+        };
+        let with_words = first.is_some();
+        let interrupted = if self.signals {
+            Some(crate::signals::listen(&rt, events.clone())?)
+        } else {
+            None
+        };
+        let live = rt
+            .block_on(Icarus::new(parts).open(key.clone(), opening, how, first))
+            .map_err(|e| runtime_failure(e, &hidden))?;
+        if let Some(name) = options.name {
+            db.set_title(&key, &name)?;
+        }
+        Bridge::new(
+            rt,
+            live,
+            db,
+            key,
+            events,
+            (resumed, with_words),
+            interrupted,
+        )
+    }
+}
+
+#[test]
+fn runtime_open_reports_the_host_cause_and_redacts_credentials() {
+    let error =
+        psyche_runtime::Error::from(psyche_runtime::host::session::Error::AmbiguousNoteNames);
+    let Failure(code, message) = runtime_failure(error.clone(), &[]);
+    assert_eq!(code, Exit::Session);
+    assert_eq!(message, error.to_string());
+    assert!(message.contains("AmbiguousNoteNames"));
+
+    let error = psyche_runtime::Error::Failure("rejected private-marker".into());
+    let Failure(_, message) = runtime_failure(error, &["private-marker".into()]);
+    assert!(message.contains("rejected"));
+    assert!(!message.contains("private-marker"));
+}

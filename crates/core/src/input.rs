@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Assemble the first message, fixed instructions and opening notes separately.
+
+use crate::cli::{Input, Options};
+use crate::guides::Snapshot;
+use psyche_types::{Instructions, Note, Seen};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::Path;
+
+const MAX_BYTES: usize = 1024 * 1024;
+const TOO_LARGE: &str = "first message exceeds 1 MiB";
+
+fn invalid(reason: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, reason)
+}
+
+fn file_error(path: &Path, cause: io::Error) -> io::Error {
+    // Debug formatting quotes the supplied path and escapes terminal controls.
+    io::Error::new(cause.kind(), format!("--file {path:?}: {cause}"))
+}
+
+fn open_input(cwd: &Path, path: &Path) -> io::Result<File> {
+    let path = cwd.join(path);
+    // Check before opening so a named pipe cannot stall an ordinary file read.
+    if !fs::symlink_metadata(&path)?.is_file() {
+        return Err(invalid("expected a regular file"));
+    }
+    let file = File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(invalid("expected a regular file"));
+    }
+    Ok(file)
+}
+
+fn append(message: &mut String, source: impl Read) -> io::Result<()> {
+    let remaining = MAX_BYTES - message.len();
+    let mut limited = source.take(remaining as u64 + 1);
+    let result = limited.read_to_string(message);
+    // The last excess byte may be only the start of a UTF-8 character.
+    if limited.limit() == 0 {
+        return Err(invalid(TOO_LARGE));
+    }
+    result.map(|_| ())
+}
+
+/// `None` means chat started without any input arguments. Preserve the exact
+/// contents of each part, counting the inserted newlines against the limit.
+pub fn first_message(
+    parts: &[Input],
+    cwd: &Path,
+    mut stdin: impl Read,
+) -> io::Result<Option<String>> {
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    let mut message = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        if index != 0 {
+            if message.len() == MAX_BYTES {
+                let cause = invalid(TOO_LARGE);
+                return Err(match part {
+                    Input::File(path) => file_error(path, cause),
+                    _ => cause,
+                });
+            }
+            message.push('\n');
+        }
+        match part {
+            Input::File(path) => open_input(cwd, path)
+                .and_then(|file| append(&mut message, file))
+                .map_err(|cause| file_error(path, cause))?,
+            Input::Stdin => append(&mut message, &mut stdin)?,
+            Input::Text(text) => append(&mut message, text.as_bytes())?,
+        }
+    }
+    if message.trim().is_empty() {
+        let cause = invalid("first message cannot be blank");
+        for part in parts {
+            if let Input::File(path) = part {
+                return Err(file_error(path, cause));
+            }
+        }
+        return Err(cause);
+    }
+    Ok(Some(message))
+}
+
+/// Only CLI options can replace or extend the default fixed instructions.
+/// Use once at creation. Resumes reuse the recorded fixed text and tail.
+pub fn instructions(options: &Options, default: &str, folder: &str) -> Instructions {
+    let mut text = options
+        .instructions
+        .as_deref()
+        .unwrap_or(default)
+        .to_owned();
+    for addition in &options.append_instructions {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(addition);
+    }
+    Instructions {
+        fixed: text,
+        session: if folder.contains(char::is_control) {
+            format!("Working directory: {folder:?}")
+        } else {
+            format!("Working directory: {folder}")
+        },
+    }
+}
+
+/// Folder guides have no revisioned source in the store. Keep their snapshot
+/// local and use the same visibility for opening text and later changes.
+pub fn guide_note(text: String) -> Note {
+    Note {
+        text,
+        from: Vec::new(),
+        seen: Seen::Everyone,
+    }
+}
+
+/// Supply `assembly::assemble` with one guide per note, outermost first.
+/// Keep paths in the snapshot. On resume use `guides::change_note` instead.
+pub fn opening_notes(initial: &Snapshot) -> Vec<String> {
+    initial.iter().map(|(_, text)| text.clone()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_order_and_whitespace_across_sources() {
+        let parts = [
+            Input::File("cli.rs".into()),
+            Input::Text("  compare ☃\n".into()),
+            Input::Stdin,
+            Input::File("cli.rs".into()),
+        ];
+        let file = include_str!("cli.rs");
+        let result = first_message(&parts, Path::new("src"), &b"\tlast\r\n"[..]).unwrap();
+        assert_eq!(
+            result,
+            Some(format!("{file}\n  compare ☃\n\n\tlast\r\n\n{file}"))
+        );
+    }
+
+    #[test]
+    fn absolute_files_ignore_the_supplied_working_directory() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli.rs");
+        let parts = [Input::File(path)];
+        let message = first_message(&parts, Path::new("unused"), io::empty()).unwrap();
+        assert_eq!(message.as_deref(), Some(include_str!("cli.rs")));
+    }
+
+    #[test]
+    fn missing_file_reports_the_escaped_argument_and_system_error() {
+        let path = Path::new("missing\n\x1b[31m\u{202e}.txt");
+        let cwd = Path::new("src");
+        let cause = fs::symlink_metadata(cwd.join(path)).unwrap_err();
+        let parts = [Input::File(path.into())];
+        let error = first_message(&parts, cwd, io::empty()).unwrap_err();
+        assert_eq!(error.kind(), cause.kind());
+        let report = error.to_string();
+        assert!(report.contains("missing\\n"));
+        assert!(report.contains(&cause.to_string()));
+        assert!(!report.contains(char::is_control));
+        assert!(!report.contains('\u{202e}'));
+    }
+
+    #[test]
+    fn file_errors_identify_invalid_utf8_blank_content_and_excess_bytes() {
+        let path = std::env::temp_dir().join(format!("psyche-core-input-{}", std::process::id()));
+        File::create_new(&path).unwrap();
+        let file = Input::File(path.clone());
+        let read_error = |parts: &[Input]| {
+            let error = first_message(parts, Path::new("."), io::empty()).unwrap_err();
+            assert!(error.to_string().contains(&format!("{path:?}")));
+            error
+        };
+        fs::write(&path, [0xff]).unwrap();
+        let error = read_error(std::slice::from_ref(&file));
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("UTF-8"));
+
+        fs::write(&path, " \n").unwrap();
+        let error = read_error(std::slice::from_ref(&file));
+        assert!(error.to_string().contains("cannot be blank"));
+
+        fs::write(&path, "é").unwrap();
+        for length in [MAX_BYTES - 1, MAX_BYTES] {
+            let parts = [Input::Text("x".repeat(length)), Input::File(path.clone())];
+            assert!(read_error(&parts).to_string().contains(TOO_LARGE));
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn absent_input_leaves_stdin_available_and_blank_input_fails() {
+        let cwd = Path::new(".");
+        let mut stdin = " \t\u{2003}\n".as_bytes();
+        assert_eq!(first_message(&[], cwd, &mut stdin).unwrap(), None);
+        assert!(!stdin.is_empty());
+        assert!(first_message(&[Input::Stdin], cwd, stdin).is_err());
+        assert!(first_message(&[Input::Stdin], cwd, io::empty()).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_utf8_and_nonregular_files() {
+        let cwd = Path::new(".");
+        let error = first_message(&[Input::Stdin], cwd, &[0xff][..]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let directory = [Input::File("src".into())];
+        let error = first_message(&directory, cwd, io::empty()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("src"));
+        assert!(error.to_string().contains("regular file"));
+    }
+
+    #[test]
+    fn counts_bytes_and_separator_and_stops_after_one_excess_byte() {
+        let cwd = Path::new(".");
+        let parts = [Input::Text("é".into()), Input::Stdin];
+        let remaining = MAX_BYTES - 3;
+        let exact = io::repeat(b'x').take(remaining as u64);
+        let message = first_message(&parts, cwd, exact).unwrap().unwrap();
+        assert_eq!(message.len(), MAX_BYTES);
+
+        let mut excess = io::repeat(b'x').take(MAX_BYTES as u64);
+        let error = first_message(&parts, cwd, &mut excess).unwrap_err();
+        assert_eq!(error.to_string(), TOO_LARGE);
+        assert_eq!(excess.limit(), 2);
+        let full = [Input::Text(message), Input::Stdin];
+        assert!(first_message(&full, cwd, io::empty()).is_err());
+    }
+
+    #[test]
+    fn fixed_instructions_keep_only_the_override_and_ordered_cli_additions() {
+        let initial = instructions(&Options::default(), "default", "project");
+        assert_eq!(initial.fixed, "default");
+        assert_eq!(initial.session, "Working directory: project");
+        let options = Options {
+            instructions: Some("base".into()),
+            append_instructions: vec!["first".into(), " second ".into()],
+            ..Options::default()
+        };
+        let front = instructions(&options, "default", "project");
+        assert_eq!(front.fixed, "base\nfirst\n second ");
+        assert_eq!(front.session, initial.session);
+    }
+
+    #[test]
+    fn guides_become_separate_opening_notes_in_snapshot_order() {
+        let guides = vec![
+            ("AGENTS.md".into(), "outer\n".into()),
+            ("child/AGENTS.md".into(), "inner".into()),
+        ];
+        assert_eq!(opening_notes(&guides), ["outer\n", "inner"]);
+    }
+
+    #[test]
+    fn changed_guides_leave_opening_text_intact_and_add_only_a_public_suffix() {
+        let recorded = vec![("AGENTS.md".into(), "original\r\n".into())];
+        let current = vec![("AGENTS.md".into(), "updated\n".into())];
+        let opening = opening_notes(&recorded);
+        let changes = crate::guides::change_note(&recorded, &current).map(guide_note);
+        let suffix = changes.unwrap();
+        assert_eq!(suffix.seen, Seen::Everyone);
+        assert!(suffix.from.is_empty());
+        assert!(suffix.text.ends_with("updated\n"));
+        assert_eq!(opening[0], "original\r\n");
+        assert_eq!(crate::guides::change_note(&current, &current), None);
+    }
+
+    #[test]
+    fn guide_conversion_preserves_empty_files_and_the_full_snapshot_budget() {
+        let guides = vec![
+            ("AGENTS.md".into(), String::new()),
+            ("child/AGENTS.md".into(), "é".repeat(128 * 1024)),
+        ];
+        let notes = opening_notes(&guides);
+        assert_eq!(notes.len(), 2);
+        assert!(notes[0].is_empty());
+        assert_eq!(notes[1], guides[1].1);
+    }
+}

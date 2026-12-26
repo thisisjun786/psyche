@@ -1,0 +1,158 @@
+<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+
+# Psyche Core JSONL v1
+
+See the [Psyche Core license](LICENSE).
+
+Follow the [installation guide](README.md).
+Launch `psyche rpc` for a new session or `psyche rpc --session SESSION` to
+open or create a known ID. One process serves one session. Wait for `ready`. Write one UTF-8
+JSON object per line to stdin and read flushed lines from stdout continuously.
+Diagnostics go to stderr. End each request with LF. The limit is 1 MiB
+including LF. A malformed line produces an error without echoing its contents.
+
+Set `ICARUS_BASE_URL` and `ICARUS_API_KEY` in the environment. Both API
+formats accept the root with or without a final `/v1`. The engine accepts
+no other variable names or default address. If either value is missing, the program
+fails before sending a request. The app never prints the settings. Gateway
+keys shorter than eight bytes remain ordinary text when they occur in content.
+
+Psyche Core reads `PSYCHE_HOME` (default `$HOME/.psyche`), `PSYCHE_MODEL`
+and `PSYCHE_FORMAT`.
+
+For measurements run these commands. The second `run` with the same
+name continues the session. Effort is fixed at creation. `run` prints
+the final answer. Add `--jsonl` to stream events. `cache` is read-only.
+
+```sh
+psyche run --model M --effort E --sessions DIR --session NAME "Explain this file"
+psyche cache --sessions DIR --session NAME --jsonl
+```
+
+`psyche run` never waits for permission. Reading tools need no permission.
+Use `--allow NAME[,NAME]` for a comma-separated list of tools or `--allow all`
+for every tool. This applies only to the current run and is never saved in
+the session. Policies and plugs can still refuse an action. The model learns
+of each refusal and can finish its answer. If any action was refused, `run`
+names the refused tools on stderr and exits with code 6.
+With an unfinished session, `run` records the new words before revival.
+The same run reads them after earlier work settles and before the next
+request. Only acts first proposed after this invocation opened the session
+can use its grant. `run` refuses older permission requests (code 6).
+It always answers `unknown` questions with No, even with `--allow all`,
+and reports the unknown outcome to the model and stderr (code 7). A complete
+answer still prints. Failure (1) takes precedence over unknown outcome (7),
+which takes precedence over refusal (6).
+
+## Requests
+
+Each line below is a separate example of the indicated `Request` variant
+in [protocol.rs](src/protocol.rs). Choose a new positive integer `id` for
+each request. The runtime supplies `run`, `message` and `permission` identifiers.
+
+```jsonl
+{"type":"prompt","id":1,"text":"Read the guide."}
+{"type":"take_back","id":2,"message":"m1"}
+{"type":"words","id":3,"run":"r1","when":"interrupt","text":"Focus on setup."}
+{"type":"words","id":4,"run":"r1","when":"follow","text":"Then summarize."}
+{"type":"stop","id":5,"run":"r1"}
+{"type":"decision","id":6,"run":"r1","act":2,"revision":1,"permission":"p1","allow":false}
+{"type":"status","id":7}
+{"type":"history","id":8}
+{"type":"shorten","id":9,"words":"Keep the build steps."}
+{"type":"close","id":10}
+{"type":"replay","id":11,"after":32}
+{"type":"change_model","id":12,"model":"example"}
+```
+
+`Prompt` starts work while idle. `TakeBack` retracts only unsent input.
+`Words` uses `When::Interrupt` at the next safe boundary or
+`When::Follow` after the current work. Words received during tools follow
+their recorded results. `Stop` requests cancellation. Keep reading until
+`stopped` or another terminal event. Never infer cancellation from silence.
+`Decision` must echo `run`, `act`, `revision` and `permission` in the
+same session. Act numbers restart in each run. Only the
+recorded action can run. The question contains the exact JSON arguments
+as a string. The reply carries no replacement arguments. `taken:false`
+means the answer arrived late. Resume reissues unanswered questions.
+`Status` and `History` return snapshots. `Shorten` and `Close` require idle.
+`Replay` returns journal events with `seq` greater than `after` and then
+`replayed`. `ChangeModel` records a reset. A fork retains account affinity.
+
+## Events
+
+The following are examples of the `Event` variants, including alternative
+endings. `Prompt` and `Words` get `accepted` with the request `id`. Multiple
+requests can refer to one run. Join text chunks without adding spaces.
+Match concurrent tool starts and ends by `call`. Each `tool_ended` names
+the `tool` even when policy blocks it before `tool_started`.
+The stream never shows raw tool progress. The journal masks the entire
+final result before shortening it and stores the full masked text with
+the bounds of the view sent to the model. Paging reads the masked text.
+
+Every `permission` question includes `reason` and `proposed`. The question's
+`seq` identifies its journal entry. `proposed` is the journal sequence of the
+act's first proposal and stays the same across revisions and questions.
+
+- `reason: "permission"` asks whether the tool may perform the action.
+- `reason: "unknown"` means the earlier attempt may already have succeeded.
+  Warn the user that `allow: true` could repeat the effects. Use `allow: false`
+  to skip the retry.
+
+History omits model-only and withdrawn notes. Earlier answers
+may still quote a withdrawn fact. Start fresh to exclude those answers.
+
+```jsonl
+{"type":"ready","version":1,"session":"s1","resumed":false}
+{"type":"accepted","id":1,"run":"r1","message":"m1"}
+{"type":"taken_back","id":2}
+{"type":"text","run":"r1","text":"Reading…\n"}
+{"type":"tool_started","seq":20,"run":"r1","call":"c1","tool":"read"}
+{"type":"tool_ended","seq":21,"run":"r1","call":"c1","tool":"read","outcome":"done"}
+{"type":"permission","seq":22,"reason":"permission","proposed":19,"run":"r1","act":2,"revision":1,"permission":"p1","call":"c2","tool":"write","arguments":"{\"file\":\"notes.txt\"}"}
+{"type":"permission","seq":42,"reason":"unknown","proposed":34,"run":"r2","act":1,"revision":1,"permission":"p2","call":"c3","tool":"write","arguments":"{\"file\":\"notes.txt\"}"}
+{"type":"decision","id":6,"taken":true}
+{"type":"permission_closed","seq":23,"run":"r1","act":2,"revision":1,"permission":"p1"}
+{"type":"tool_ended","seq":24,"run":"r1","call":"c2","tool":"write","outcome":"blocked"}
+{"type":"retrying","run":"r1","after_ms":500,"reason":"unavailable"}
+{"type":"status","id":7,"run":"r1"}
+{"type":"history","id":8,"messages":[{"role":"user","text":"Read the guide."}]}
+{"type":"shortened","seq":25,"reason":"requested"}
+{"type":"still_running","id":5,"run":"r1","calls":["c3"]}
+{"type":"replayed","id":11}
+{"type":"model_changed","id":12}
+{"type":"closed","id":10}
+{"type":"usage","seq":26,"run":"r1","request":1,"attempt":1,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
+{"type":"done","seq":27,"run":"r1","answer":"Build steps follow."}
+{"type":"stopped","seq":27,"run":"r1"}
+{"type":"error","id":2,"run":null,"code":"invalid","cause":"No matching question."}
+```
+
+`done`, `stopped` or an error with a `run` ends that run exactly once.
+An error without a run rejects a request. `id` is null when unreadable.
+On EOF let accepted work finish. A pending question stays unanswered.
+
+`cache --jsonl` emits one `usage` object per conversation attempt with
+`session` set to the session ID and `engine` set to null. Without a session
+selector it lists all local conversations. The offline receipt reader
+returns null for `seq` and `run` when it lacks the journal positions.
+`sent_ms`, `first_ms`
+and `ended_ms` are Unix milliseconds. `first_ms` is null when no piece came. Only a gap
+over one hour permits `expired`. A five-to-sixty minute gap alone leaves
+the reason `unknown`. `front` is the fingerprint of the request prefix.
+`front_length` counts bytes without cache marks. `model` was requested,
+`used` actually answered. `plain`, `read`, `written` and `output` count
+tokens. Missing measurements are null. `miss` preserves the recorded string
+or null. The current model encoder reports
+`first`, `compaction`, `model_changed`, `withdrawn`, `account_changed`,
+`expired`, `prefix_changed`, `unknown`.
+`reset` is null or `shortened`, `model_changed`, `withdrawn`.
+Tool outcomes are `done`, `failed`, `blocked`, `cut` and `unknown`.
+
+## Sources
+
+The [pi RPC types](https://github.com/earendil-works/pi/blob/99807607b652a36197568751315ed14405b5c9d4/packages/coding-agent/src/modes/rpc/rpc-types.ts)
+informed request correlation and the two midway choices. The inherited
+[frames](../../agent-runtime/lina/frames.ts) informed stream boundaries,
+usage and stop confirmation. Psyche Core adds explicit permission decisions.
+No code was copied.

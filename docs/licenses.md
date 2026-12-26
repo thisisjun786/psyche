@@ -107,6 +107,7 @@ Origin or licence not fully confirmed:
 | --- | --- |
 | `LICENSE` | The MIT licence text. |
 | `core/LICENSE` | The Sustainable Use License 1.0 and the core exceptions. |
+| `crates/core/LICENSE` | Sustainable Use License 1.0 for Psyche Core. |
 | `LICENSES/` | The licence texts the slices above name, and the release list. |
 | `README.md` | Names the inherited sources for a reader of the repository. |
 | `docs/licenses.md` | This page. |

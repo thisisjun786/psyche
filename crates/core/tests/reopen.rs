@@ -78,6 +78,146 @@ impl Fixture {
 }
 
 #[test]
+fn delegation_requires_approval() {
+    delegate(false, false);
+}
+
+#[test]
+fn delegation_returns_one_result_from_a_dedicated_session() {
+    delegate(true, false);
+}
+
+#[test]
+fn interrupted_delegation_reopens_the_same_child() {
+    delegate(true, true);
+}
+
+fn delegate(allow: bool, kill: bool) {
+    use psyche_record::Sessions;
+    use psyche_types::Entry;
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let proposal = json!({"type":"response.completed","response":{"output":[{
+        "type":"function_call","id":"fc1","call_id":"review","name":"delegate",
+        "arguments":json!({"name":"critic","task":"Review this sentence","tools":[]}).to_string()
+    }]}});
+    let replies = 2 + usize::from(allow) + usize::from(kill);
+    let (seen, held) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let mut count = 0;
+    let gateway = Gateway::routed(replies, move |body| {
+        count += 1;
+        if count == 1 {
+            return Some(format!("data: {proposal}\n\n"));
+        }
+        if kill && count == 2 {
+            seen.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(15)).unwrap();
+            return None;
+        }
+        // A new prompt can reach the parent while the child is still running.
+        // The two requests may arrive in either order.
+        let body: serde_json::Value = serde_json::from_slice(body).unwrap();
+        let answer = if body["tools"].as_array().is_none_or(Vec::is_empty) {
+            "child-verdict"
+        } else if kill && !body.to_string().contains("child-verdict") {
+            "waiting-for-review"
+        } else {
+            "parent-finished"
+        };
+        Some(reply(Format::Responses, answer))
+    });
+    let command = || {
+        let mut cmd = binary();
+        cmd.current_dir(&work)
+            .env("PSYCHE_HOME", root.path())
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .env("PSYCHE_FORMAT", Format::Responses.name())
+            .args(["run", "--model", "fixture", "--session", "parent"])
+            .args(["--engines", "none"]);
+        if allow {
+            cmd.args(["--allow", "delegate"]);
+        }
+        cmd
+    };
+    if kill {
+        let mut process = command().arg("initial").spawn().unwrap();
+        held.recv_timeout(Duration::from_secs(15)).unwrap();
+        process.kill().unwrap();
+        process.wait().unwrap();
+        release.send(()).unwrap();
+    }
+    let output = command().arg("continue").output().unwrap();
+    let requests = gateway.requests();
+    assert!(
+        requests[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "delegate")
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(if allow { 0 } else { 6 }),
+        "{output:?}"
+    );
+    let db = Sessions::at(root.path().join("sessions"));
+    let parent = psyche_types::SessionKey {
+        owner: psyche_types::Owner::new("psyche", "local", "core").unwrap(),
+        name: "parent".into(),
+    };
+    let entries = db.entries(&parent).unwrap();
+    let children: Vec<_> = entries
+        .items
+        .iter()
+        .filter_map(|i| match &i.event {
+            Entry::ChildStarted(start) => Some(&start.child),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(children.len(), usize::from(allow));
+    if !allow {
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].to_string().contains("Permission denied"));
+        return;
+    }
+    assert_eq!(requests.len(), replies + usize::from(kill));
+    if kill {
+        assert_eq!(requests.iter().filter(|r| **r == requests[1]).count(), 2);
+        assert!(requests.last().unwrap().to_string().contains("continue"));
+    }
+    assert!(requests[1]["tools"].as_array().is_none_or(Vec::is_empty));
+    let child = db.entries(children[0]).unwrap();
+    assert!(
+        matches!(&child.items[0].event, Entry::Opened(o) if o.parent.is_some() && o.grant.tools.is_empty())
+    );
+    assert_eq!(
+        entries
+            .items
+            .iter()
+            .filter(|i| matches!(i.event, Entry::ChildSettled(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .last()
+            .unwrap()
+            .to_string()
+            .matches("child-verdict")
+            .count(),
+        1
+    );
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("parent-finished")
+    );
+}
+
+#[test]
 fn fork_missing_source_is_a_session_error() {
     Fixture::new(0).fork("copy", 4);
 }

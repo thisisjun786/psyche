@@ -9,12 +9,18 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-pub use psyche_tools::tools;
+pub(crate) fn tools() -> Vec<psyche_types::Tool> {
+    let mut tools = psyche_tools::tools();
+    tools.push(psyche_runtime::delegate_tool());
+    tools
+}
 
 /// Use the same read set as the worker when recording model proposals.
 #[must_use]
 pub fn classify(name: &str) -> Kind {
-    if catalog::is_read(name) {
+    if name == "delegate" {
+        Kind::Child
+    } else if catalog::is_read(name) {
         Kind::Read
     } else {
         Kind::Outward
@@ -25,10 +31,12 @@ struct Policy;
 
 impl Rules for Policy {
     fn may(&self, _: &SessionKey, call: &Call, said_yes: bool) -> Option<bool> {
-        match (call.act.kind, catalog::is_read(&call.tool)) {
-            (Kind::Read, true) => Some(true),
-            (Kind::Outward, false) => said_yes.then_some(true),
-            (Kind::Read, false) | (Kind::Outward, true) | (Kind::Child, _) => Some(false),
+        if call.act.kind != classify(&call.tool) {
+            return Some(false);
+        }
+        match call.act.kind {
+            Kind::Read => Some(true),
+            Kind::Outward | Kind::Child => said_yes.then_some(true),
         }
     }
 }

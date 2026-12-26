@@ -65,6 +65,12 @@ psyche run --session first "Summarize the last answer."
 psyche cache --session first --jsonl
 ```
 
+In a new session the model can ask to `delegate` a named task. Approve
+the request in chat or use `--allow delegate` for one `run`. Each child
+uses the parent's model and its own journal. It can answer from the task
+and inherited instructions. It has no tools and cannot delegate further.
+Resume the parent to collect an interrupted child's answer.
+
 `resume` alone chooses the most recent session. An ID, title or list number
 must resolve unambiguously. `--session` opens or creates an ID. `--name`
 sets a title. `--sessions DIR` selects the record directory. Use a fresh

@@ -306,7 +306,25 @@ impl Backend for App {
             4096,
             Arc::new(psyche_runtime::drive::receipts::FileReceipts::at(dir)),
         ));
-        let mut parts = Parts::new(gateway, gate, move |_| Ok(store.clone()));
+        let parent = key.clone();
+        let sessions = db.clone();
+        let mut parts = Parts::new(gateway, gate, move |requested| {
+            if requested == &parent {
+                return Ok(store.clone());
+            }
+            if requested.owner != parent.owner {
+                return Err(StoreError::Unsure("child owner differs from parent".into()));
+            }
+            // The runtime supplies the recorded child key again on recovery.
+            // Only a missing file permits creation. Never replace a busy journal.
+            let child = match sessions.resume(requested) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => sessions.create(requested),
+                other => other,
+            };
+            child
+                .map(|file| Locked(Arc::new(file)))
+                .map_err(|e| StoreError::Unsure(e.to_string()))
+        });
         parts.context_window = context_window;
         parts.hidden = hidden.clone();
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir)?;

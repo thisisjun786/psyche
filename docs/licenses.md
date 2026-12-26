@@ -1,7 +1,10 @@
 # Licences and notices of inherited sources
 
-The slot where a product plugs in its core is MIT licensed. Psyche Core, the built-in example core
-and terminal app, is source-available under the Sustainable Use License 1.0.
+The [MIT licence](../LICENSE) covers all of LINA's work, including the slot where a product plugs
+in its core, except for `core/` and the planned `crates/core/` directory for Psyche Core.
+The [Sustainable Use License 1.0](../core/LICENSE) covers both directories except for ten
+MIT-marked engine files in `core/`. Third-party material keeps its own terms and notices.
+
 Some parts of the tree came from another project. This page
 has one row for each such part (a slice): where it is, where it came from, its licence, the notice files LINA keeps
 for it, and which release archive must carry them. `scripts/ci/check_ported_notices.py` reads this page and
@@ -102,7 +105,7 @@ Origin or licence not fully confirmed:
 
 | Path | What it is |
 | --- | --- |
-| `LICENSE` | The MIT licence and its scope. |
+| `LICENSE` | The MIT licence text. |
 | `core/LICENSE` | The Sustainable Use License 1.0 and the core exceptions. |
 | `LICENSES/` | The licence texts the slices above name, and the release list. |
 | `README.md` | Names the inherited sources for a reader of the repository. |

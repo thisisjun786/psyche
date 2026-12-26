@@ -1,11 +1,3 @@
-The MIT License below covers LINA's work in Psyche, including the slot
-where a product plugs in its own core, Icarus, Moirai, Cradle and the
-published SQL migrations. Psyche Core, the built-in example core and
-terminal app planned for crates/core/, is under the Sustainable Use
-License 1.0 in core/LICENSE. That license also covers today's core/ except
-for its ten MIT-marked engine files. Third-party material keeps its own
-terms and notices. See docs/licenses.md for data outside this MIT grant.
-
 MIT License
 
 Copyright (c) 2026 LINA

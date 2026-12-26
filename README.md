@@ -82,8 +82,8 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 ## Licence
 
-The [MIT licence](LICENSE) covers the engines, including Icarus, Moirai and Cradle, and the slot where you plug in your own core. **Psyche Core**, the built-in example core and terminal app, is source-available under the [Sustainable Use License 1.0](core/LICENSE).
+The [MIT licence](LICENSE) covers all of LINA's work except `core/` and the planned crates/core/ directory for **Psyche Core**. Both directories fall under the [Sustainable Use License 1.0](core/LICENSE), except for ten MIT-marked engine files in `core/`. Third-party material keeps its own terms.
 
-Companies may use Psyche Core internally. Nobody may sell it or offer it as a paid service. The same terms apply to the inherited `core/` directory except for ten MIT engine files.
+Icarus, Moirai, Cradle, the published SQL migrations and the slot where you plug in your own core are MIT licensed. Companies may use Psyche Core, the built-in example and terminal app, internally. Nobody may sell it or offer it as a paid service.
 
-Third-party material keeps its own terms. The Gemma and Kimi vocabularies and data of unconfirmed origin are outside the MIT grant. See [licences and notices](docs/licenses.md).
+The Gemma and Kimi vocabularies and data of unconfirmed origin are outside the MIT grant. See [licences and notices](docs/licenses.md).

@@ -180,8 +180,8 @@ fn being_stood_up_can_change_a_bond_but_an_unknown_cause_cannot() {
     let sleep = reflect(json!({"went":[],"summary":"Long day.","post":null,
         "shifts":[{"toward":"kite","way":"cooler","because":[4],"note":"No sign of Kite."},
             {"toward":"kite","way":"closer","because":[999],"note":"Rumor."}],
-        "matters":[{"move":"open","toward":"kite","text":"Why the silence?"},
-            {"move":"settle","matter":"unknown"}]
+        "matters":{"held":[{"matter":"unknown","over":true}],
+            "new":[{"toward":"kite","text":"Why the silence?"}]}
     }));
     assert_eq!(
         sleep.shifts,

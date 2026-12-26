@@ -233,7 +233,17 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
         })
         .collect();
 
-    let encounters = encounters(setting, life, at, &sights, &sought);
+    // Pairs who both came for the step of a plan they share.
+    let went = |v: &&Verdict| v.result == Outcome::Went && v.attempt.plan.is_some();
+    let mut promised = BTreeSet::new();
+    for v in verdicts.iter().filter(went) {
+        for other in verdicts.iter().filter(went) {
+            if v.attempt.plan == other.attempt.plan && v.attempt.with.contains(&other.agent) {
+                promised.insert(((&v.agent).min(&other.agent), (&v.agent).max(&other.agent)));
+            }
+        }
+    }
+    let encounters = encounters(setting, life, at, &sights, &sought, &promised);
     Tick {
         at,
         verdicts,
@@ -248,7 +258,10 @@ fn encounters(
     at: Ms,
     sights: &[Sight],
     sought: &BTreeMap<(&AgentId, &AgentId), &AgentId>,
+    promised: &BTreeSet<(&AgentId, &AgentId)>,
 ) -> Vec<Encounter> {
+    // A step fixed on the spot only carries on the talk that has just ended.
+    const APART: Ms = 30 * 60_000;
     let mut candidates = Vec::new();
     for sight in sights {
         for (a, b) in pairs(&sight.agents) {
@@ -256,11 +269,11 @@ fn encounters(
                 (&tie.from == a && &tie.toward == b) || (&tie.from == b && &tie.toward == a)
             });
             // Within one local day only a deliberate visit starts another talk, and nobody
-            // visits a person they are already beside.
-            let talked = life
-                .chatted
-                .get(&format!("{a}+{b}"))
-                .is_some_and(|&last| setting.day(last) == setting.day(at));
+            // visits a person they are already beside. A promise made earlier still counts.
+            let last = life.chatted.get(&format!("{a}+{b}")).copied();
+            let talked = last.is_some_and(|last| setting.day(last) == setting.day(at));
+            let kept = promised.contains(&(a, b))
+                && last.is_some_and(|last| at.saturating_sub(last) >= APART);
             let beside = [a, b].into_iter().all(|id| {
                 life.stays
                     .get(id)
@@ -275,7 +288,7 @@ fn encounters(
                 })
             {
                 (1, Meaning::Unsettled)
-            } else if sought.contains_key(&(a, b)) && !(talked && beside) {
+            } else if sought.contains_key(&(a, b)) && (kept || !(talked && beside)) {
                 (2, Meaning::Sought)
             } else if talked {
                 continue;

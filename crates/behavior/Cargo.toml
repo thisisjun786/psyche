@@ -1,0 +1,9 @@
+[package]
+name = "psyche-behavior"
+version.workspace = true
+edition = "2024"
+publish = false
+license-file = "../../LICENSE"
+
+[dependencies]
+psyche-outlets = { path = "../outlets" }

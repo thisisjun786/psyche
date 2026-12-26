@@ -13,7 +13,7 @@ The original decision grouped six engines under `psyche/` in LINA. Psyche now ha
 | Folder | Alias | What it does |
 | --- | --- | --- |
 | `agent-runtime/` | Icarus | Runs sessions, model calls and tools |
-| `behavior-engine/` | Pieria | Shapes voice, character, roles and delegation |
+| `crates/behavior/` | Pieria | Shapes voice, character, roles and delegation |
 | `crates/cognition/` | Moirai | Remembers and understands |
 | `crates/world/` | Cradle | Moves the world the agents live in |
 | `crates/storage/` | Mnemosyne | Keeps and recovers what the core commits |

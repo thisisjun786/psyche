@@ -27,6 +27,17 @@ regular file while opening it.
 
 ## File tool limits
 
+Large batches of long edits share one scan of the original file. Each
+matching eight-byte prefix charges the full candidate length against a
+256 MiB comparison budget. If many candidates share a prefix and exhaust
+the budget, the worker refuses the batch before staging any changes.
+
+Byte-limit notices precede the retained data. If `grep` emits an incomplete
+matching line it stops there, so the cut stays at the end of the result.
+The journal needs the actual cut offset for a completed, truncated result
+to mask a partial configured value. An ordinary completed result has no
+cut offset. The worker never receives the configured values.
+
 `write` and `edit` require write access to an existing destination. Before
 renaming the staged file, both tools check the original device, inode,
 link count, size, modification time and change time, including nanoseconds.
@@ -36,7 +47,14 @@ timestamps can also miss a same-size save within one clock tick.
 
 Replacement preserves the ordinary permission bits. An edit or overwrite
 loses the original ACLs and extended attributes and can change ownership.
-File tools have no time limit.
+
+Each file operation has a 120-second budget starting at dispatch in the
+worker, after the session lock. `find` and `grep` return collected rows
+with a time-limit notice. `read` and `ls` report a timeout. `write` and
+`edit` check before publication and discard staged output on timeout.
+New parent directories can remain. A rename already in progress can finish.
+Checks run between chunks, directory entries and matching steps. A blocked
+system call or waiting for the session lock requires host cancellation.
 
 ## Shell execution
 

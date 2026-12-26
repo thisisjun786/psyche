@@ -6,6 +6,18 @@ use std::fs;
 thread_local! {
     static SAVE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     static BEFORE_OPEN: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    static AFTER_ROW: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    pub(super) static ELAPSED: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(super) fn after_row() {
+    if let Some(change) = AFTER_ROW.take() {
+        change();
+    }
+}
+
+fn expire() {
+    ELAPSED.set(120);
 }
 
 pub(super) fn before_open() {
@@ -38,8 +50,124 @@ impl Drop for Folder {
     fn drop(&mut self) {
         SAVE.take();
         BEFORE_OPEN.take();
+        AFTER_ROW.take();
+        ELAPSED.set(0);
         fs::remove_dir_all(&self.0).unwrap();
     }
+}
+
+#[test]
+fn deadline_stops_find_and_grep_with_the_completed_row() {
+    for names in [true, false] {
+        let folder = Folder::new();
+        let first = folder.path("a.log");
+        fs::write(&first, "hit\nhit again").unwrap();
+        fs::write(folder.path("b.log"), "hit").unwrap();
+        AFTER_ROW.set(Some(Box::new(expire)));
+        let output = search(&folder.0, if names { ".log" } else { "hit" }, names).unwrap();
+        let row = if names {
+            first
+        } else {
+            format!("{first}:1:hit")
+        };
+        assert_eq!(
+            output,
+            format!("[Partial output: 120 s time limit reached]\n{row}")
+        );
+    }
+}
+
+#[test]
+fn deadline_before_rename_preserves_existing_and_absent_destinations() {
+    for action in ["edit", "overwrite", "create"] {
+        let folder = Folder::new();
+        let path = folder.path("notes");
+        if action != "create" {
+            fs::write(&path, "original").unwrap();
+        }
+        SAVE.set(Some(Box::new(expire)));
+        let outcome = if action == "edit" {
+            edit(&path, &[("original", "replacement")])
+        } else {
+            write(&path, "replacement")
+        };
+        assert!(outcome.unwrap_err().contains("120 s time limit"));
+        if action == "create" {
+            assert!(!std::path::Path::new(&path).exists());
+        } else {
+            assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+        }
+        assert_eq!(
+            fs::read_dir(&folder.0).unwrap().count(),
+            usize::from(action != "create")
+        );
+    }
+}
+
+#[test]
+fn deadline_expiring_at_open_stops_read_and_edit() {
+    for editing in [false, true] {
+        let folder = Folder::new();
+        let path = folder.path("file");
+        fs::write(&path, "first\nsecond").unwrap();
+        BEFORE_OPEN.set(Some(Box::new(expire)));
+        let outcome = if editing {
+            edit(&path, &[("first", "new")])
+        } else {
+            read(&path, 2, 1)
+        };
+        assert!(outcome.unwrap_err().contains("120 s time limit"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "first\nsecond");
+    }
+}
+
+#[test]
+fn capped_read_keeps_the_cut_at_the_end() {
+    let folder = Folder::new();
+    let path = folder.path("long");
+    let source = format!(
+        "ordinary words {}",
+        "synthetic-hidden-value-0123456789 ".repeat(MAX_BYTES / 30)
+    );
+    fs::write(&path, &source).unwrap();
+    let result = read(&path, 1, 1).unwrap();
+    assert!(result.starts_with("[Partial output:"));
+    let (header, payload) = result.split_once('\n').unwrap();
+    assert!(header.contains("[next offset: 2]"));
+    assert!(payload.len() > MAX_BYTES - 256 && source.starts_with(payload));
+    assert!(result.len() <= MAX_BYTES);
+}
+
+#[test]
+fn capped_grep_keeps_the_cut_at_the_end() {
+    let folder = Folder::new();
+    let path = folder.path("log");
+    let source = format!(
+        "hit {}",
+        "synthetic-hidden-value-0123456789 ".repeat(MAX_BYTES / 30)
+    );
+    fs::write(&path, &source).unwrap();
+    let result = search(&path, "hit", false).unwrap();
+    assert!(result.starts_with("[Partial output:"));
+    let (_, row) = result.split_once('\n').unwrap();
+    let payload = row.strip_prefix(&format!("{path}:1:")).unwrap();
+    assert!(payload.len() > MAX_BYTES - 256 && source.starts_with(payload));
+    assert!(result.len() <= MAX_BYTES);
+}
+
+#[test]
+fn a_later_file_cannot_bury_an_incomplete_matching_line() {
+    let folder = Folder::new();
+    let first = folder.path("a");
+    let mut source = "x".repeat(MAX_BYTES - 12);
+    source.push_str("\nhit partial-value\n");
+    fs::write(&first, &source).unwrap();
+    fs::write(folder.path("b"), "hit later").unwrap();
+    let result = search(&folder.0, "hit", false).unwrap();
+    assert!(
+        result.ends_with(&format!("{first}:2:hit partial")),
+        "{result}"
+    );
 }
 
 fn append_on_open(path: &str) {
@@ -238,11 +366,15 @@ fn skipped_count_and_partial_notice_fit_in_one_utf8_result() {
     fs::write(folder.path("z"), "é".repeat(MAX_BYTES / 2)).unwrap();
     let text = search(&folder.0, "é", false).unwrap();
     assert!(text.len() <= MAX_BYTES);
-    assert!(text.starts_with(&format!("{}:1:é", folder.path("z"))));
+    assert!(text.ends_with('é'));
     if permission_denied(File::open(denied)) {
-        assert!(text.ends_with(&format!("{}\n[Skipped 1 unreadable path]", notice())));
+        assert!(text.starts_with(&format!(
+            "{}\n[Skipped 1 unreadable path]\n{}:1:é",
+            notice(),
+            folder.path("z")
+        )));
     } else {
-        assert!(text.ends_with(&notice()));
+        assert!(text.starts_with(&format!("{}\n{}:1:é", notice(), folder.path("z"))));
     }
 }
 

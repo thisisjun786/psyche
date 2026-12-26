@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT
+//! What a product tells a core. The README beside this crate shows the folder a product writes.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use semver::Version;
+use serde::Deserialize;
+
+mod read;
+
+pub use read::{Fault, Unreadable};
+
+/// The contract format this version reads.
+pub const FORMAT: &str = "unstable-1";
+
+/// A product's whole contract, read and checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Contract {
+    /// The product's name, as a person and a model read it.
+    pub name: String,
+    /// The version the product was made for.
+    pub made_for: Version,
+    /// What the product may use. A switch the person has still decides.
+    pub features: BTreeSet<Feature>,
+    /// Sorted by id.
+    pub agents: Vec<AgentEntry>,
+    pub world: Option<Setting>,
+    pub texts: Texts,
+    pub methods: Methods,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Feature {
+    /// Agents have feelings toward the person and each other.
+    Feelings,
+    /// Agents live in a simulated world.
+    World,
+}
+
+/// One agent. A field left out keeps the core's default.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentEntry {
+    /// The name of its file.
+    #[serde(skip)]
+    pub id: String,
+    pub name: String,
+    /// What it is good at, in a line.
+    #[serde(default)]
+    pub specialty: String,
+    /// Its character and way of speaking. It adds no rules.
+    #[serde(default)]
+    pub voice: String,
+    pub model: Option<String>,
+    /// How hard the model thinks, in a word the model takes.
+    pub effort: Option<String>,
+    pub timezone: Option<String>,
+    /// `#` and six hexadecimal digits.
+    pub color: Option<String>,
+    #[serde(default)]
+    pub domains: Vec<Domain>,
+}
+
+/// An area an agent handles.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Domain {
+    pub area: String,
+    pub label: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    /// At most one agent can be the product's default for an area.
+    #[serde(default)]
+    pub default: bool,
+}
+
+/// The product's description of its world in `world.yaml`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Setting {
+    pub setting: String,
+    #[serde(default)]
+    pub places: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Texts {
+    /// Instructions every agent of the product gets, after those of the core.
+    pub every_agent: Option<String>,
+    /// The words the product's screen uses for its places, as part of one sentence. The core's rule on naming them takes
+    /// it as an example, and has none without it.
+    pub app_words: Option<String>,
+}
+
+/// Folders with the product's own methods. The method engine reads and checks what is inside.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Methods {
+    pub skills: Option<PathBuf>,
+    pub kits: Option<PathBuf>,
+    pub scenarios: Option<PathBuf>,
+}

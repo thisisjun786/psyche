@@ -45,7 +45,7 @@ cargo test --locked --package lina-core --test store_rules
 
 ## Before the last push and before merging
 
-Fetch `main` fresh, run the numbering check against it, then list the migration files of the other open pull requests. There is no merge queue, so two of them can hold the same number:
+Fetch `main` fresh, run the numbering check against it, then list the migration files of the open pull requests. Pull requests from before the folder change still name `storage/`:
 
 ```sh
 git fetch origin main
@@ -57,8 +57,8 @@ gh api graphql -F owner=thisisjun786 -F name=psyche -f query='
         files(first: 100) { nodes { path } } } }
     }
   }' --jq '.data.repository.pullRequests.nodes[]
-    | {pr: .number, migrations: [.files.nodes[].path | select(startswith("storage-engine/postgres/migrations/"))]}
+    | {pr: .number, migrations: [.files.nodes[].path | select(test("^storage(-engine)?/postgres/migrations/"))]}
     | select(.migrations | length > 0)'
 ```
 
-If another pull request uses your number, agree which one goes first. The other renumbers above it, pushes again and repeats this check.
+Leave out your own pull request. A migration has to be above every number on `main`. If another pull request holds your number or a higher one, agree which goes first. The later one renumbers above it, pushes again and repeats this check.

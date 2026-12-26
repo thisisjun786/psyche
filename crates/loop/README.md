@@ -11,6 +11,9 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
 * A person's answer triggers another judgment. A fresh question or uncertainty
   invalidates that approval and advances the revision. While parked, wait for
   an answer, child result, message or wake without holding a worker.
+  When checking an earlier unknown outcome, consult `Run::accepted_risk`
+  for this act and revision. A yes to that specific risk suppresses the
+  repeated warning. Always apply the permission policy and plug vetoes.
 * Give each `Said` a stable `MessageId`. `Immediate` interrupts a stream or
   reads and lets a running outward action finish. `Boundary` preserves all
   calls in the current answer. `FollowUp` waits for an otherwise final answer.
@@ -33,6 +36,9 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
   uncertain outcomes across runs. `Stop` issues `Cut` before any write, even
   when the disk is full. `TellStopped` requires confirmed termination. Exhausting
   the crash budget during cancellation ends with `StillRunning`.
+  On a stopping restart dispatch `Checkpoint` using `Shutdown::execute`.
+  It saves the death count or terminal state before cutting and still cuts
+  if saving fails. A restarted read needs a new revision and permission.
 
 ## Checks
 

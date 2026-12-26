@@ -30,7 +30,10 @@ pub struct Opening {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
+    /// Stable line identity within the owning session.
     pub seq: u64,
+    pub revision: u64,
+    pub at: crate::At,
     pub run: RunId,
     pub event: Entry,
 }
@@ -38,8 +41,9 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
     Opened(Box<Opening>),
+    Loop(crate::events::Event),
     Words(Message),
-    Note(Note),
+    Note(String, Note),
     Answer {
         request: u64,
         attempt: u64,
@@ -49,7 +53,9 @@ pub enum Entry {
     ToolResult {
         id: String,
         text: String,
-        error: bool,
+        how: How,
+        /// Half-open UTF-8 byte range within the full masked text.
+        view: core::ops::Range<usize>,
     },
     Question {
         id: QuestionId,
@@ -81,4 +87,13 @@ pub enum Entry {
         why: String,
         answer: Option<String>,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum How {
+    Done,
+    Failed,
+    Blocked,
+    Cut,
+    Unknown,
 }

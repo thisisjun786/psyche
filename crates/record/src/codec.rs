@@ -5,8 +5,8 @@ use psyche_outlets::store::StoreError;
 use psyche_types::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
-const BAD: StoreError = StoreError::Damaged { seq: 0 };
-fn get<'a, T: Deserialize<'a>>(v: &'a Value, k: &str) -> Result<T, StoreError> {
+pub(super) const BAD: StoreError = StoreError::Damaged { seq: 0 };
+pub(super) fn get<'a, T: Deserialize<'a>>(v: &'a Value, k: &str) -> Result<T, StoreError> {
     T::deserialize(v.get(k).ok_or(BAD)?).map_err(|_| BAD)
 }
 fn format(v: &Value) -> Result<Format, StoreError> {
@@ -56,11 +56,12 @@ fn parse_opening(v: &Value) -> Result<Opening, StoreError> {
 pub(super) fn encode(item: &Item) -> Value {
     let (kind, data) = match &item.event {
         Entry::Opened(o) => ("opened", opening(o)),
+        Entry::Loop(event) => ("loop", crate::events::encode(event)),
         Entry::Words(m) => (
             "words",
             json!({"id":m.id.0,"text":m.text,"delivery":match m.delivery {Delivery::Immediate=>"immediate",Delivery::Boundary=>"boundary",Delivery::FollowUp=>"follow_up"}}),
         ),
-        Entry::Note(n) => ("note", encode_note(n)),
+        Entry::Note(plug, n) => ("note", json!({"plug":plug,"note":encode_note(n)})),
         Entry::Answer {
             request,
             attempt,
@@ -70,9 +71,15 @@ pub(super) fn encode(item: &Item) -> Value {
             json!({"request":request,"attempt":attempt,"answer":encode_answer(answer)}),
         ),
         Entry::Used(r) => ("used", encode_receipt(r)),
-        Entry::ToolResult { id, text, error } => {
-            ("tool_result", json!({"id":id,"text":text,"error":error}))
-        }
+        Entry::ToolResult {
+            id,
+            text,
+            how,
+            view,
+        } => (
+            "tool_result",
+            json!({"id":id,"text":text,"how":match how { How::Done=>"done",How::Failed=>"failed",How::Blocked=>"blocked",How::Cut=>"cut",How::Unknown=>"unknown" },"start":view.start,"end":view.end}),
+        ),
         Entry::Question { id, call_id, call } => (
             "question",
             json!({"id":id.0,"call_id":call_id,"act":call.act.id,"rev":call.act.rev,"kind":match call.act.kind{Kind::Read=>"read",Kind::Outward=>"outward",Kind::Child=>"child"},"tool":call.tool,"args":call.args}),
@@ -97,7 +104,7 @@ pub(super) fn encode(item: &Item) -> Value {
         }
         Entry::Ended { why, answer } => ("ended", json!({"why":why,"answer":answer})),
     };
-    json!({"v":1,"seq":item.seq,"run":item.run.0,"kind":kind,"data":data})
+    json!({"v":1,"seq":item.seq,"revision":item.revision,"at":item.at.0,"run":item.run.0,"kind":kind,"data":data})
 }
 pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
     let seq = get(v, "seq")?;
@@ -110,6 +117,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
     }
     let event = match get(v, "kind")? {
         "opened" => Entry::Opened(Box::new(parse_opening(d)?)),
+        "loop" => Entry::Loop(crate::events::decode(d)?),
         "words" => Entry::Words(Message {
             id: MessageId(get(d, "id")?),
             text: get(d, "text")?,
@@ -120,7 +128,7 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                 _ => return Err(BAD),
             },
         }),
-        "note" => Entry::Note(decode_note(d)?),
+        "note" => Entry::Note(get(d, "plug")?, decode_note(&d["note"])?),
         "answer" => Entry::Answer {
             request: get(d, "request")?,
             attempt: get(d, "attempt")?,
@@ -130,7 +138,15 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
         "tool_result" => Entry::ToolResult {
             id: get(d, "id")?,
             text: get(d, "text")?,
-            error: get(d, "error")?,
+            how: match get(d, "how")? {
+                "done" => How::Done,
+                "failed" => How::Failed,
+                "blocked" => How::Blocked,
+                "cut" => How::Cut,
+                "unknown" => How::Unknown,
+                _ => return Err(BAD),
+            },
+            view: get(d, "start")?..get(d, "end")?,
         },
         "question" => Entry::Question {
             id: QuestionId(get(d, "id")?),
@@ -177,5 +193,11 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
         },
         _ => return Err(BAD),
     };
-    Ok(Item { seq, run, event })
+    Ok(Item {
+        seq,
+        revision: get(v, "revision")?,
+        at: At(get(v, "at")?),
+        run,
+        event,
+    })
 }

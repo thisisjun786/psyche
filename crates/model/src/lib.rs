@@ -2,6 +2,7 @@
 //! Only a complete model response can supply executable calls.
 #![forbid(unsafe_code)]
 pub mod replay;
+pub mod usage;
 pub mod wire;
 use psyche_outlets::model::{Answering, ModelError, Piece, Stop};
 use psyche_types::Cancel;

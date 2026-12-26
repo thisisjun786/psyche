@@ -22,6 +22,8 @@ fn limits() -> Limits {
 
 fn push(items: &mut Vec<Item>, event: Entry) {
     items.push(Item {
+        revision: 1,
+        at: At(10),
         seq: items.len() as u64 + 1,
         run: RunId(3),
         event,
@@ -108,7 +110,8 @@ fn result(id: &str) -> Entry {
     Entry::ToolResult {
         id: id.into(),
         text: "output".into(),
-        error: false,
+        how: How::Done,
+        view: 0..6,
     }
 }
 fn used() -> Entry {
@@ -150,9 +153,9 @@ fn projected(items: &[Item]) -> (Request, Option<Reset>) {
 #[test]
 fn fork_replays_exact_opening_and_receipts_seal_messages() {
     let mut items = journal();
-    push(&mut items, Entry::Note(note("opening")));
+    push(&mut items, Entry::Note("fixture".into(), note("opening")));
     push(&mut items, words("question"));
-    push(&mut items, Entry::Note(note("heard")));
+    push(&mut items, Entry::Note("fixture".into(), note("heard")));
     let (before, reset) = projected(&items);
     assert_eq!(reset, None);
     assert_eq!(before.affinity, Affinity::Session(key("parent")));
@@ -174,7 +177,7 @@ fn fork_replays_exact_opening_and_receipts_seal_messages() {
         push(&mut items, used());
         assert_eq!(projected(&items).0, before);
     }
-    push(&mut items, Entry::Note(note("new")));
+    push(&mut items, Entry::Note("fixture".into(), note("new")));
     let after = projected(&items).0;
     for format in [Format::Messages, Format::Responses] {
         let encode = |r: &Request| wire(r, format, &affinity(r, b"salt")).unwrap();
@@ -198,7 +201,7 @@ fn results_must_finish_in_call_order_before_notes_and_words() {
         result("a"),
         result("unknown"),
         words("too soon"),
-        Entry::Note(note("too soon")),
+        Entry::Note("fixture".into(), note("too soon")),
     ] {
         let mut broken = items.clone();
         push(&mut broken, invalid);
@@ -209,7 +212,7 @@ fn results_must_finish_in_call_order_before_notes_and_words() {
     }
     push(&mut items, result("z"));
     push(&mut items, result("a"));
-    push(&mut items, Entry::Note(note("after")));
+    push(&mut items, Entry::Note("fixture".into(), note("after")));
     push(&mut items, words("queued"));
     let (r, _) = projected(&items);
     assert_eq!(r.messages[1].blocks, [call("z"), call("a")]);
@@ -224,7 +227,7 @@ fn results_must_finish_in_call_order_before_notes_and_words() {
 #[test]
 fn cut_replaces_only_the_recorded_prefix_and_withdrawal_restores_originals() {
     let mut items = journal();
-    push(&mut items, Entry::Note(note("memory")));
+    push(&mut items, Entry::Note("fixture".into(), note("memory")));
     push(&mut items, words("original"));
     push(
         &mut items,
@@ -256,7 +259,7 @@ fn cut_replaces_only_the_recorded_prefix_and_withdrawal_restores_originals() {
     assert_eq!(r.messages[2].blocks, [text("tail")]);
     push(&mut items, used());
     push(&mut items, withdraw("memory"));
-    push(&mut items, Entry::Note(note("memory")));
+    push(&mut items, Entry::Note("fixture".into(), note("memory")));
     assert_eq!(projected(&items), (r, None));
 }
 
@@ -420,6 +423,7 @@ fn changing_models_and_back_cannot_restore_private_items() {
 #[test]
 fn private_input_is_separate_from_both_lane_keys() {
     let mut run = Private {
+        looks: vec![],
         owner: key("parent").owner,
         label: "job".into(),
         lane: Lane("summaries".into()),

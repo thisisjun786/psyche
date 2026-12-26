@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Durable inputs to the run reducer, distinct from provider responses.
+use crate::{Delivery, Entry, Item, Kind, MessageId, RunId};
+use alloc::vec::Vec;
+
+/// `Not` requires proof the request cannot arrive later.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Found {
+    Happened,
+    Not,
+    CannotTell,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ModelError {
+    TooLong,
+    Later,
+    Fatal,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum Event {
+    Go,
+    Ready {
+        attempt: u64,
+    },
+    Called {
+        attempt: u64,
+        kinds: Vec<Kind>,
+    },
+    /// A truncated answer is never eligible for tool execution.
+    CutOff {
+        attempt: u64,
+        kinds: Vec<Kind>,
+    },
+    Answered {
+        attempt: u64,
+    },
+    Failed {
+        attempt: u64,
+        error: ModelError,
+    },
+    Compacted {
+        attempt: u64,
+        success: bool,
+    },
+    Wake {
+        attempt: u64,
+    },
+    Allowed {
+        id: u64,
+        rev: u64,
+    },
+    Denied {
+        id: u64,
+        rev: u64,
+    },
+    Ask {
+        id: u64,
+        rev: u64,
+    },
+    Unsure {
+        id: u64,
+        rev: u64,
+    },
+    Result {
+        id: u64,
+    },
+    ChildDone {
+        id: u64,
+    },
+    Yes {
+        id: u64,
+        rev: u64,
+    },
+    No {
+        id: u64,
+        rev: u64,
+    },
+    Said {
+        id: MessageId,
+        delivery: Delivery,
+    },
+    Stop,
+    Gone {
+        sure: bool,
+    },
+    PowerOn,
+    Checked {
+        id: u64,
+        found: Found,
+    },
+}
+
+/// Select one run's inputs from validated session items in journal order.
+pub fn for_run(run: RunId, items: &[Item]) -> impl Iterator<Item = Event> + '_ {
+    items.iter().filter_map(move |item| match &item.event {
+        Entry::Loop(event) if item.run == run => Some(event.clone()),
+        _ => None,
+    })
+}

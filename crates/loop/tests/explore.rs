@@ -7,6 +7,7 @@ use psyche_types::{
     MessageId,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Pending {
@@ -188,7 +189,9 @@ impl World {
                 if run.state == State::Judging
                     && run.cur == id
                     && run.acts[id as usize].0.rev == rev
-                    && run.acts[id as usize].1 == Mark::Answered =>
+                    && run.acts[id as usize].1 == Mark::Answered
+                    && !(matches!(event, Event::Unsure { .. })
+                        && run.accepted_risk(run.acts[id as usize].0)) =>
             {
                 Some((id as usize, rev, matches!(event, Event::Unsure { .. })))
             }
@@ -253,7 +256,13 @@ impl World {
             Some("retried unknown outcome")
         } else if self.halt && !run.stop {
             Some("forgot durable stop")
-        } else if was_live && run.state == State::Ended && !self.queue.contains(&Do::Cut) {
+        } else if was_live
+            && run.state == State::Ended
+            && !self
+                .queue
+                .iter()
+                .any(|d| matches!(d, Do::Cut | Do::Checkpoint(_)))
+        {
             Some("ended without cancellation")
         } else if self.unheard && run.state == State::Thinking && run.unread.is_empty() {
             Some("cleared input before answer")
@@ -280,6 +289,18 @@ impl World {
         n.queue.pop_front();
         let mut bad = None;
         match effect {
+            Do::Checkpoint(shutdown) => {
+                shutdown
+                    .execute(
+                        || {
+                            n.disk = run.clone();
+                            Ok::<_, ()>(())
+                        },
+                        || n.queue.push_front(Do::Cut),
+                    )
+                    .unwrap();
+                n.halt = true;
+            }
             Do::Write => {
                 for (i, (a, m)) in run.acts.iter().enumerate() {
                     let was = self.disk.acts.get(i).map(|x| x.1);
@@ -437,12 +458,13 @@ impl World {
             Pending::Judge(a) => {
                 let (id, rev) = (a.id, a.rev);
                 let approved = run.acts[id as usize].1 == Mark::Answered;
+                let risk_accepted = run.accepted_risk(a);
                 // Bound changed policy to one revision so another yes cannot grow the graph forever.
                 if case.name == "changed policy" && approved && rev == 0 {
                     send(Event::Ask { id, rev });
                     send(Event::Unsure { id, rev });
                 }
-                if self.open.is_some() && a.kind == O && !approved {
+                if self.open.is_some() && a.kind == O && !risk_accepted {
                     send(Event::Unsure { id, rev });
                 } else {
                     send(Event::Allowed { id, rev });
@@ -677,8 +699,11 @@ fn path(parents: &[(usize, String)], mut index: usize, last: String) -> String {
 }
 
 fn explore(case: Case) -> Result<usize, String> {
-    let mut seen = HashMap::from([(World::new(), 0)]);
-    let mut queue = VecDeque::from([(0, World::new())]);
+    // Share each complete state with the frontier. Growing the hash table
+    // then copies only pointers, while equality still checks every field.
+    let initial = Rc::new(World::new());
+    let mut seen = HashMap::from([(initial.clone(), 0)]);
+    let mut queue = VecDeque::from([(0, initial)]);
     let mut parents = vec![(0, String::new())];
     let mut predecessors = vec![vec![]];
     let mut ends = vec![];
@@ -706,6 +731,7 @@ fn explore(case: Case) -> Result<usize, String> {
                 known
             } else {
                 let j = parents.len();
+                let next = Rc::new(next);
                 seen.insert(next.clone(), j);
                 parents.push((i, label));
                 predecessors.push(vec![]);
@@ -882,7 +908,10 @@ fn words_survive_each_write_and_are_acknowledged_once() {
                         assert_eq!(returned, pending);
                     }
                     let mut log = journal.clone();
-                    if effects.contains(&Do::Write) {
+                    if effects
+                        .iter()
+                        .any(|d| matches!(d, Do::Write | Do::Checkpoint(_)))
+                    {
                         log.push(event.clone());
                     }
                     queue.push_back((

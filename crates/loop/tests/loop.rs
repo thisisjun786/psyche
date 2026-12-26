@@ -81,6 +81,55 @@ fn new_words_end_the_old_model_call() {
     });
     assert!(d.contains(&Do::Cut), "the old call goes on: {d:?}");
 }
+
+#[test]
+fn deferred_words_keep_the_model_running() {
+    for delivery in [Delivery::Boundary, Delivery::FollowUp] {
+        let mut r = run();
+        r.on(Event::Go);
+        r.on(Event::Ready { attempt: 1 });
+        assert_eq!(
+            r.on(Event::Said {
+                id: MessageId(2),
+                delivery
+            }),
+            [Do::Write]
+        );
+        assert_eq!(r.state, State::Thinking);
+        assert_eq!(
+            r.on(Event::Answered { attempt: 1 }),
+            [Do::Write, Do::Prepare { attempt: 2 }]
+        );
+    }
+}
+
+#[test]
+fn restarted_read_cannot_reuse_a_durable_begin() {
+    let mut r = to_judge(vec![Kind::Read]);
+    r.on(Event::Allowed { id: 0, rev: 0 });
+    assert_eq!(r.acts[0].1, Mark::Started(false));
+    r.on(Event::PowerOn);
+    assert_eq!(r.acts[0].0.rev, 1);
+    assert!(r.on(Event::Allowed { id: 0, rev: 0 }).is_empty());
+}
+
+#[test]
+fn no_check_before_confirmed_termination() {
+    let mut r = to_judge(vec![Kind::Outward]);
+    r.on(Event::Allowed { id: 0, rev: 0 });
+    r.on(Event::PowerOn);
+    assert!(
+        r.on(Event::Checked {
+            id: 0,
+            found: Found::Not
+        })
+        .is_empty()
+    );
+    assert_eq!(
+        r.on(Event::Gone { sure: true }),
+        [Do::Write, Do::Check(r.acts[0].0)]
+    );
+}
 #[test]
 fn a_failed_side_talk_keeps_the_question() {
     let mut r = to_judge(vec![Kind::Outward]);
@@ -103,4 +152,66 @@ fn a_failed_side_talk_keeps_the_question() {
     assert!(effects.contains(&Do::ReportFailure { attempt: 2 }));
     assert_eq!(r.unread, [(MessageId(1), Delivery::Immediate)]);
     assert_eq!(r.on(Event::PowerOn), [Do::AskPerson(r.acts[0].0)]);
+}
+
+#[test]
+fn consent_to_risk_survives_recovery_but_never_overrides_a_veto() {
+    let mut r = answered();
+    assert!(!r.accepted_risk(r.acts[0].0));
+    r.on(Event::Unsure { id: 0, rev: 0 });
+    r.on(Event::Checked {
+        id: 0,
+        found: Found::CannotTell,
+    });
+    let act = r.acts[0].0;
+    assert!(!r.accepted_risk(act));
+    r.on(Event::Yes { id: 0, rev: 1 });
+    r.on(Event::PowerOn);
+    assert!(r.accepted_risk(act));
+    assert_eq!(r.on(Event::Unsure { id: 0, rev: 1 }), [Do::Judge(act)]);
+    let mut denied = r.clone();
+    denied.on(Event::Denied { id: 0, rev: 1 });
+    assert_eq!(denied.acts[0].1, Mark::Blocked);
+    assert_eq!(
+        r.on(Event::Allowed { id: 0, rev: 1 }),
+        [Do::Write, Do::Run(act)]
+    );
+}
+
+#[test]
+fn cancellation_crashes_preserve_progress_and_write_errors_still_cut() {
+    let mut disk = run();
+    disk.on(Event::Stop);
+    for death in 1..=6 {
+        let mut live = disk.clone();
+        let effects = live.on(Event::PowerOn);
+        let [Do::Checkpoint(shutdown)] = effects.as_slice() else {
+            panic!("{effects:?}")
+        };
+        let mut cut = false;
+        assert_eq!(shutdown.execute(|| Err("full"), || cut = true), Err("full"));
+        assert!(cut);
+        let persisted = std::cell::RefCell::new(&mut disk);
+        shutdown
+            .execute(
+                || {
+                    **persisted.borrow_mut() = live;
+                    Ok::<_, ()>(())
+                },
+                || {
+                    assert_eq!(persisted.borrow().deaths, death);
+                    assert_eq!(
+                        persisted.borrow().state,
+                        if death == 6 {
+                            State::Ended
+                        } else {
+                            State::Stopping
+                        }
+                    );
+                },
+            )
+            .unwrap();
+    }
+    assert_eq!(disk.why, Why::StillRunning);
+    assert!(disk.on(Event::PowerOn).is_empty());
 }

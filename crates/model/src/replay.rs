@@ -228,24 +228,30 @@ fn conversation(
                 if include {
                     let error = !matches!(
                         &item.event,
-                        Entry::ToolResult { error: false, .. }
+                        Entry::ToolResult { how: How::Done, .. }
                             | Entry::ChildSettled(ChildSettled {
                                 how: ChildHow::Done,
                                 ..
                             })
                     );
+                    let text = match &item.event {
+                        Entry::ToolResult { view, .. } => text
+                            .get(view.clone())
+                            .ok_or_else(|| invalid("invalid tool view"))?,
+                        _ => text.as_str(),
+                    };
                     c.user.push(Block::Result {
                         id: id.clone(),
-                        text: text.clone(),
+                        text: text.to_owned(),
                         error,
                     });
                 }
             }
-            Entry::Words(_) | Entry::Note(_) if !pending.is_empty() => {
+            Entry::Words(_) | Entry::Note(_, _) if !pending.is_empty() => {
                 return Err(invalid("words or notes before all tool results"));
             }
             Entry::Words(words) if include => c.words(&words.text),
-            Entry::Note(note) if include => c.note(note, fallen),
+            Entry::Note(_, note) if include => c.note(note, fallen),
             Entry::Used(_) | Entry::Ended { .. } => c.flush(),
             _ => {}
         }
@@ -338,7 +344,7 @@ pub fn replay(
                 let removed = summary.is_some_and(|s| s.notes.iter().any(|n| affected(&n.from)))
                     || rest[..index].iter().any(|i| {
                         summary.is_none_or(|s| i.seq > s.cut)
-                            && matches!(&i.event, Entry::Note(n) if affected(&n.from))
+                            && matches!(&i.event, Entry::Note(_, n) if affected(&n.from))
                     });
                 if invalidated {
                     summary = None;

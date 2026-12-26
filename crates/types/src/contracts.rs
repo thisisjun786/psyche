@@ -122,6 +122,7 @@ pub struct Lane(pub String);
 /// can do nothing outward. Dying in it loses only the answer: the step is done again from its start.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Private {
+    pub looks: Vec<Look>,
     pub owner: Owner,
     pub label: String,
     pub lane: Lane,
@@ -322,4 +323,38 @@ pub struct Receipt {
     pub front: [u8; 32],
     pub reset: Option<Reset>,
     pub miss_reason: Option<String>,
+}
+
+/// HYPOTHESIS. A tool that only looks. It has no kind to set: the host runs it as a read and nothing else, so an outward
+/// act or a child cannot be put here. What it may reach is decided by `Looks`, which belongs to the engine, and an
+/// engine's crate knows neither tools nor a network.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Look {
+    pub name: String,
+    pub about: String,
+    pub schema: Json,
+}
+/// One or more. A step with several runs is for people who must not know each other's thoughts: no run sees the input or
+/// the answer of another. All answers are needed, and they become one proposal.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Runs {
+    pub first: alloc::boxed::Box<Private>,
+    /// HYPOTHESIS: more than one.
+    pub others: Vec<Private>,
+}
+impl Runs {
+    pub fn one(run: Private) -> Self {
+        Self {
+            first: alloc::boxed::Box::new(run),
+            others: Vec::new(),
+        }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &Private> {
+        core::iter::once(self.first.as_ref()).chain(&self.others)
+    }
+}
+/// A run that was really sent, and its answer.
+pub struct Asked<'a> {
+    pub run: &'a Private,
+    pub answer: &'a Json,
 }

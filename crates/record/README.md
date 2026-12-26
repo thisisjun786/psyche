@@ -8,11 +8,27 @@ Only trusted host code should select the store, policy and session identity.
 Each physical line is a v1 JSON object with `v`, `session`, the first
 logical sequence number `seq` (starting at 1), and `lines`, an array of
 JSON texts preserved byte for byte. A newline completes the whole batch.
-Opening removes an unterminated suffix and reports `torn`. Damage to a
-complete line stops recovery. A newer version is left untouched.
+The final `sha256` member checks the original object before the member was
+added. Opening syncs a damaged or unterminated final batch to a new
+`.torn.N` file before truncating and reporting `torn`. Damage before the
+last batch stops recovery. A newer version is left untouched.
 `append` checks the current writer and sequence, then syncs before success.
 This file adapter does synchronous file I/O when polled. After `Unsure`,
 reopen and read the journal before reconciling any uncertain action.
+
+`Session::items` returns typed entries in journal order. The session key
+and sequence identify an immutable line. Its revision starts at one.
+`record_at` takes the time in Unix milliseconds and `record` uses the clock.
+`Words` identifies the person's text and `Answer` holds the agent's blocks.
+`Note` records the plug name and the note's sources. Match `ToolResult`
+to its call in the preceding answer by ID to recover the tool and arguments.
+Use `How` for the actual outcome and `Ended` for the time and reason a run
+finished. `events::for_run` selects the inputs for `Run::restore`.
+
+Pass the full tool output to `record`. It masks the whole string before
+clamping the requested byte range inward to UTF-8 boundaries. Use
+`0..usize::MAX` for the whole string. Paging uses the full masked text.
+Replay uses only the recorded range. Keep unmasked progress private.
 
 `Session::read` returns the JSON payloads in order. `Session::note` masks
 recognized secrets and exact values configured with `with_hidden`.

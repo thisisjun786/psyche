@@ -4,6 +4,7 @@
 
 mod codec;
 mod entries;
+mod events;
 mod family;
 mod file;
 mod pieces;

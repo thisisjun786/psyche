@@ -283,7 +283,7 @@ fn replay_every_prefix_then_reconcile_before_retry() {
     assert_eq!(run.on(Event::PowerOn), [Do::Write, Do::Cut]);
     assert_eq!(
         run.on(Event::Gone { sure: true }),
-        [Do::Check(run.acts[0].0)]
+        [Do::Write, Do::Check(run.acts[0].0)]
     );
     run.on(Event::Checked {
         id: 0,

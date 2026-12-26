@@ -8,7 +8,7 @@ license-file = "../../LICENSE"
 
 [dependencies]
 sha2 = "0.11"
-psyche-masking = { path = "../../contracts/masking" }
+psyche-masking = { path = "../masking" }
 psyche-outlets = { path = "../outlets" }
 psyche-permission = { path = "../permission" }
 psyche-types = { path = "../types" }

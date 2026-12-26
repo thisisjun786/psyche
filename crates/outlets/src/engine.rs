@@ -109,14 +109,7 @@ pub struct Settled {
     pub tool: String,
     pub how: How,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum How {
-    Done,
-    Failed,
-    Blocked,
-    Cut,
-    Unknown,
-}
+pub use psyche_types::How;
 impl Outlet for ActsAfter {
     type In = ActsIn;
     type Out = Vec<Note>;

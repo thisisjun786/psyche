@@ -7,6 +7,7 @@
 
 extern crate alloc;
 mod contracts;
+pub mod events;
 mod journal;
 pub use journal::*;
 mod history;

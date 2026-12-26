@@ -36,13 +36,7 @@ pub enum Mark {
     Unknown,
 }
 
-/// `Not` requires proof the request cannot arrive later.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Found {
-    Happened,
-    Not,
-    CannotTell,
-}
+pub use psyche_types::events::{Event, Found, ModelError};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Why {
@@ -54,87 +48,6 @@ pub enum Why {
     ModelFailed,
     CutOff,
     KeepsDying,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ModelError {
-    TooLong,
-    Later,
-    Fatal,
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum Event {
-    Go,
-    Ready {
-        attempt: u64,
-    },
-    Called {
-        attempt: u64,
-        kinds: Vec<Kind>,
-    },
-    /// A truncated answer is never eligible for tool execution.
-    CutOff {
-        attempt: u64,
-        kinds: Vec<Kind>,
-    },
-    Answered {
-        attempt: u64,
-    },
-    Failed {
-        attempt: u64,
-        error: ModelError,
-    },
-    Compacted {
-        attempt: u64,
-        success: bool,
-    },
-    Wake {
-        attempt: u64,
-    },
-    Allowed {
-        id: u64,
-        rev: u64,
-    },
-    Denied {
-        id: u64,
-        rev: u64,
-    },
-    Ask {
-        id: u64,
-        rev: u64,
-    },
-    Unsure {
-        id: u64,
-        rev: u64,
-    },
-    Result {
-        id: u64,
-    },
-    ChildDone {
-        id: u64,
-    },
-    Yes {
-        id: u64,
-        rev: u64,
-    },
-    No {
-        id: u64,
-        rev: u64,
-    },
-    Said {
-        id: MessageId,
-        delivery: Delivery,
-    },
-    Stop,
-    Gone {
-        sure: bool,
-    },
-    PowerOn,
-    Checked {
-        id: u64,
-        found: Found,
-    },
 }
 
 /// Write is a durability barrier. Dispatch consecutive Run effects concurrently.
@@ -152,9 +65,27 @@ pub enum Do {
     Run(Act),
     Spawn(Act),
     Cut,
+    Checkpoint(Shutdown),
     Check(Act),
     CheckEarlier(Act),
     TellStopped,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Shutdown(());
+
+impl Shutdown {
+    /// Persist the crash count (or final outcome) before attempting another
+    /// potentially fatal cancellation. A failed write must still cancel.
+    pub fn execute<E>(
+        self,
+        persist: impl FnOnce() -> Result<(), E>,
+        cut: impl FnOnce(),
+    ) -> Result<(), E> {
+        let result = persist();
+        cut();
+        result
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -189,6 +120,8 @@ pub struct Run {
     pub consumed: Vec<MessageId>,
     pub why: Why,
     pub cleared: u64,
+    confirmed_gone: bool,
+    risk_questions: Vec<Act>,
 }
 
 impl Run {
@@ -223,6 +156,8 @@ impl Run {
             consumed: vec![],
             why: Why::Open,
             cleared: 0,
+            confirmed_gone: false,
+            risk_questions: vec![],
         }
     }
 
@@ -231,6 +166,12 @@ impl Run {
             .get(usize::try_from(id).ok()?)
             .copied()
             .filter(|(a, _)| a.id == id)
+    }
+
+    /// Suppress the earlier-outcome prompt only for this explicitly accepted
+    /// risk. The normal gate and all vetoes still apply.
+    pub fn accepted_risk(&self, act: Act) -> bool {
+        self.get(act.id) == Some((act, Mark::Answered)) && self.risk_questions.contains(&act)
     }
 
     fn waiting(&self, id: u64, rev: u64) -> bool {
@@ -393,6 +334,7 @@ impl Run {
     }
 
     fn power_on(&mut self) -> Vec<Do> {
+        self.confirmed_gone = false;
         let mut effects = match self.state {
             State::Ended => return vec![],
             State::Parked => vec![],
@@ -411,22 +353,31 @@ impl Run {
                     || self.deaths > self.limits.deaths
                     || self.all_deaths > self.limits.all_deaths
                 {
-                    return self.end(if self.state == State::Stopping {
-                        Why::StillRunning
-                    } else {
-                        Why::KeepsDying
-                    });
+                    if self.state != State::Stopping {
+                        return self.end(Why::KeepsDying);
+                    }
+                    let mut final_effects = self.end(Why::StillRunning);
+                    final_effects.splice(..2, [Do::Checkpoint(Shutdown(()))]);
+                    return final_effects;
                 }
                 if self.state == State::Stopping {
-                    return vec![Do::Cut, Do::Write];
+                    return vec![Do::Checkpoint(Shutdown(()))];
                 }
                 let mut cut = false;
                 for (a, m) in &mut self.acts {
                     if let Mark::Ready(said) | Mark::Started(said) = *m
                         && (a.kind == Kind::Read || matches!(m, Mark::Ready(_)))
                     {
-                        cut |= matches!(m, Mark::Started(_));
-                        *m = if said { Mark::Answered } else { Mark::Proposed };
+                        if matches!(m, Mark::Started(_)) {
+                            cut = true;
+                            let Some(next) = a.rev.checked_add(1) else {
+                                return self.end(Why::Limit);
+                            };
+                            a.rev = next;
+                            *m = Mark::Proposed;
+                        } else {
+                            *m = if said { Mark::Answered } else { Mark::Proposed };
+                        }
                     }
                 }
                 if self.state == State::Compacting {
@@ -646,6 +597,11 @@ impl Run {
             (State::Judging, decision @ (Event::Ask { id, rev } | Event::Unsure { id, rev }))
                 if judged(id, rev).is_some() =>
             {
+                if matches!(decision, Event::Unsure { .. })
+                    && self.accepted_risk(self.acts[id as usize].0)
+                {
+                    return vec![Do::Judge(self.acts[id as usize].0)];
+                }
                 let (act, mark) = &mut self.acts[id as usize];
                 if *mark == Mark::Answered {
                     let Some(next) = rev.checked_add(1) else {
@@ -677,14 +633,20 @@ impl Run {
                 vec![Do::Write]
             }
             (State::Reviving, Event::Gone { sure }) => match self.started() {
-                Some(a) if sure => vec![Do::Check(a)],
+                Some(a) if sure => {
+                    self.confirmed_gone = true;
+                    vec![Do::Write, Do::Check(a)]
+                }
                 Some(a) => {
                     self.mark(a.id, Mark::Unknown);
                     self.settle()
                 }
                 None => vec![],
             },
-            (State::Reviving, Event::Checked { id, found }) if running(id) => {
+            (State::Reviving, Event::Checked { id, found })
+                if running(id) && self.confirmed_gone =>
+            {
+                self.confirmed_gone = false;
                 match found {
                     Found::Happened => self.mark(id, Mark::Done),
                     Found::CannotTell => self.mark(id, Mark::Unknown),
@@ -714,6 +676,7 @@ impl Run {
                         self.settle()
                     }
                     Found::CannotTell => {
+                        self.risk_questions.push(self.acts[id as usize].0);
                         self.mark(id, Mark::Waiting);
                         self.settle_with(Do::AskPerson(self.acts[id as usize].0))
                     }

@@ -24,8 +24,10 @@ impl State {
                 self.children.settle(end.clone()).is_ok()
                     && self.pending.pop_front().as_ref() == Some(&end.call_id)
             }
-            Entry::ToolResult { id, .. } => self.pending.pop_front().as_ref() == Some(id),
-            Entry::Words(_) | Entry::Note(_) => self.pending.is_empty(),
+            Entry::ToolResult { id, text, view, .. } => {
+                text.get(view.clone()).is_some() && self.pending.pop_front().as_ref() == Some(id)
+            }
+            Entry::Words(_) | Entry::Note(_, _) => self.pending.is_empty(),
             Entry::Answer { answer, .. } => {
                 if !self.pending.is_empty() {
                     return false;
@@ -45,7 +47,8 @@ impl State {
             }
             Entry::Shortened(s) => s.cut < item.seq && !s.reason.is_empty(),
             Entry::ModelChanged { reason, .. } => !reason.is_empty(),
-            Entry::Withdrawn { .. }
+            Entry::Loop(_)
+            | Entry::Withdrawn { .. }
             | Entry::Ended { .. }
             | Entry::Used(_)
             | Entry::Retrying { .. } => true,
@@ -110,21 +113,42 @@ impl<S: Store> Session<S> {
     }
     /// Callers group parallel results by call order before appending. Refuse a
     /// misplaced result or intervening text instead of moving it during replay.
-    pub async fn record(&mut self, mut event: Entry) -> Result<Item, StoreError> {
+    pub async fn record(&mut self, event: Entry) -> Result<Item, StoreError> {
+        let elapsed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| StoreError::Unsure("invalid clock".into()))?;
+        self.record_at(
+            At(elapsed
+                .as_millis()
+                .try_into()
+                .map_err(|_| StoreError::Unsure("time overflow".into()))?),
+            event,
+        )
+        .await
+    }
+    pub async fn record_at(&mut self, at: At, mut event: Entry) -> Result<Item, StoreError> {
         let mask = |s: &mut String| {
             *s = psyche_masking::file_content(&psyche_masking::exact(&self.hidden, s), false)
         };
         match &mut event {
             Entry::Opened(o) => o.tools.sort_by(|a, b| a.name.cmp(&b.name)),
-            Entry::Note(n) => mask(&mut n.text),
-            Entry::ToolResult { text, .. } => mask(text),
+            Entry::Note(_, n) => mask(&mut n.text),
+            Entry::ToolResult { text, view, .. } => {
+                mask(text);
+                view.start = text.ceil_char_boundary(view.start);
+                view.end = text.floor_char_boundary(view.end);
+                if view.start > view.end {
+                    view.start = view.end;
+                }
+            }
             Entry::ChildSettled(c) => mask(&mut c.result),
             Entry::Shortened(s) => {
                 for n in &mut s.notes {
                     mask(&mut n.text)
                 }
             }
-            Entry::Words(_)
+            Entry::Loop(_)
+            | Entry::Words(_)
             | Entry::Answer { .. }
             | Entry::Used(_)
             | Entry::Question { .. }
@@ -136,6 +160,8 @@ impl<S: Store> Session<S> {
             | Entry::Ended { .. } => {}
         }
         let item = Item {
+            at,
+            revision: 1,
             seq: self.read().len() as u64 + 1,
             run: self.run,
             event,

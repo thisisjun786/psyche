@@ -178,7 +178,7 @@ const MUTATIONS: [(&str, &str, usize, &str); 18] = [
         "prepared while waiting",
     ),
     (
-        "if self.open.is_some() && a.kind == O && !approved {",
+        "if self.open.is_some() && a.kind == O && !risk_accepted {",
         "if false {",
         UNKNOWN,
         "repeated an unresolved request",
@@ -203,7 +203,7 @@ const MUTATIONS: [(&str, &str, usize, &str); 18] = [
     ),
     (
         "vec![Do::Write, Do::Cut]\n                } else",
-        "vec![Do::Write, Do::Check(self.started().unwrap())]\n                } else",
+        "self.confirmed_gone = true; vec![Do::Write, Do::Check(self.started().unwrap())]\n                } else",
         OUTWARD,
         "checked a surviving tool",
     ),
@@ -232,7 +232,7 @@ const MUTATIONS: [(&str, &str, usize, &str); 18] = [
         "ran before writing",
     ),
     (
-        "if self.state == State::Stopping {\n                    return vec![Do::Cut, Do::Write];",
+        "if self.state == State::Stopping {\n                    return vec![Do::Checkpoint(Shutdown(()))];",
         "if self.state == State::Stopping { self.stop = false; self.state = State::Preparing; return self.settle();",
         OUTWARD,
         "forgot durable stop",

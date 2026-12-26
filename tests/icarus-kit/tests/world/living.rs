@@ -20,6 +20,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// Minutes between any two places, in milliseconds.
+const WAY: u64 = 15 * 60_000;
+
 /// Nobody has met. Everyone wakes at eight and sleeps at ten in the evening.
 fn setting() -> Setting {
     let place = |id: &str, open: &[(u32, u32)]| Place {
@@ -139,6 +142,10 @@ pub fn act(input: &Value) -> Value {
     // The one sought is never at this door.
     if agent == VILLAGERS[2] {
         tries.insert(0, call);
+        // A minute is not enough to get there.
+        let mut hurry = walk("11:01", "11:30");
+        hurry["place"] = json!("cafe");
+        tries.insert(1, hurry);
     }
     let mut answer = json!({"tries": tries, "plans": plans});
     if step.ends_with("/wake") {
@@ -348,6 +355,19 @@ fn sound(records: &[Record], life: &Life) {
                 .entry(v["agent"].as_str().unwrap().into())
                 .or_default();
             if let Some(last) = past.last() {
+                // Only a promise ends an activity early, and nothing ends a talk early.
+                let who = v["agent"].as_str().unwrap();
+                let done = if v["attempt"]["plan"].is_null() {
+                    last.1
+                } else {
+                    last.0
+                };
+                let free = done.max(talking.get(who).copied().unwrap_or(0));
+                let way = if last.2 == visit.2 { 0 } else { WAY };
+                assert!(
+                    free + way <= visit.0,
+                    "{who} got there too fast: {last:?}, free at {free}, {visit:?}"
+                );
                 assert!(
                     last.1 <= visit.0,
                     "{} is in two places: {last:?}, {visit:?}",
@@ -482,6 +502,12 @@ async fn days_follow_each_other_in_one_sound_world() {
     }
     let missed = |b: &Value| b["verdicts"].to_string().contains(r#""missed":[""#);
     assert!(bodies(&records).iter().any(missed), "nobody was missed");
+    let hurried = |b: &Value| {
+        let mut went = b["verdicts"].as_array().into_iter().flatten();
+        let at = json!(START + DAY + 11 * HOUR + WAY);
+        went.any(|v| v["attempt"]["place"] == "cafe" && v["attempt"]["at"] == at)
+    };
+    assert!(bodies(&records).iter().any(hurried), "nobody hurried");
     let bond = &life.bonds[0];
     let why = town
         .worker(town.seat())
@@ -726,9 +752,9 @@ async fn the_person_posts_and_everyone_answers_once_until_it_is_taken_back() {
     town.seat().withdraw("post").unwrap();
     assert_eq!(posted(&town.life().await), None);
     let asked = model.sent.lock().unwrap().len();
-    town.live(START + 3 * DAY, START + 4 * DAY).await;
     // The worker that read the post before it was taken back goes on.
-    town.stay(&running, START + 4 * DAY, START + 5 * DAY).await;
+    town.stay(&running, START + 3 * DAY, START + 4 * DAY).await;
+    town.live(START + 4 * DAY, START + 5 * DAY).await;
     sound(&town.records().await, &town.life().await);
     let sent = model.sent.lock().unwrap();
     assert!(sent.len() > asked);

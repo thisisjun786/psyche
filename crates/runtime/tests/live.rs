@@ -408,6 +408,52 @@ async fn a_broken_tool_stream_retries_without_replaying_or_running_the_call() {
 }
 
 #[tokio::test]
+async fn live_previews_protect_values_split_between_deltas() {
+    for format in [Format::Messages, Format::Responses] {
+        let dir = tempfile::tempdir().unwrap();
+        let model = automatic(|_| {
+            vec![
+                Ok(Piece::Text("start orchid".into())),
+                Ok(Piece::Text(" \t 794 end".into())),
+                Ok(Piece::End(Stop::Done)),
+            ]
+        });
+        let mut parts = parts(&dir, model);
+        parts.hidden.push("orchid 794".into());
+        let mut settings = opening();
+        settings.format = format;
+        let live = Icarus::new(parts)
+            .open(key(), settings, How::Create, None)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        live.say("first", Delivery::Immediate).await.unwrap();
+        let mut preview = String::new();
+        let answer = timeout(Duration::from_secs(5), async {
+            loop {
+                match events.recv().await.unwrap().kind {
+                    EventKind::Text(s) => preview.push_str(&s),
+                    EventKind::Ended { answer, .. } => break answer.unwrap(),
+                    EventKind::Used(_) => {}
+                    other => panic!("unexpected event {other:?}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        live.close().await.unwrap();
+        assert!(preview.starts_with("start ") && preview.ends_with(" end"));
+        assert!(!preview.contains("orchid") && !preview.contains("794"));
+        assert_eq!(preview, answer);
+        assert!(
+            !std::fs::read_to_string(dir.path().join(key().name))
+                .unwrap()
+                .contains("orchid")
+        );
+    }
+}
+
+#[tokio::test]
 async fn provider_backoff_survives_a_cut_at_the_failed_reply() {
     let dir = tempfile::tempdir().unwrap();
     let model = automatic(|turn| match turn {

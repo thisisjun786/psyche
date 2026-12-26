@@ -60,13 +60,19 @@ impl Driver {
             timeout: self.timeout,
         };
         let feed = self.feed.clone();
+        // A configured value can span any number of provider deltas.
+        let stream_text = self.app.parts.hidden.is_empty();
         let id = self.session.run();
         let cancel = self.cancel.clone();
         let host = self.app.private.clone();
         self.flight = Some(tokio::spawn(async move {
             let _person = host.person();
-            send.send(cancel, |s| feed.transient(id, EventKind::Text(s)))
-                .await
+            send.send(cancel, |s| {
+                if stream_text {
+                    feed.transient(id, EventKind::Text(s));
+                }
+            })
+            .await
         }));
         debug_assert_eq!(self.run.attempt, attempt);
         Ok(())
@@ -114,6 +120,10 @@ impl Driver {
             })
             .collect();
         let end = report.answer.end.clone();
+        let preview = (!self.app.parts.hidden.is_empty()
+            && report.error.is_none()
+            && !report.text.is_empty())
+        .then(|| self.session.stored_text(&report.text));
         entries.push(Entry::Answer {
             request: number,
             attempt: try_no,
@@ -148,6 +158,11 @@ impl Driver {
             self.answer = Some(report.text);
             Input::Answered { attempt }
         };
-        self.transition(event, entries).await
+        self.transition(event, entries).await?;
+        if let Some(text) = preview {
+            self.feed
+                .transient(self.session.run(), EventKind::Text(text));
+        }
+        Ok(())
     }
 }

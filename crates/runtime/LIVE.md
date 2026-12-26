@@ -89,6 +89,11 @@ Original conversation text stays in the journal.
 Opening validates plug names after applying the session's masking rules.
 Two names that would be stored alike prevent creation or resume.
 
+With `parts.hidden` configured, a value may span several provider deltas.
+Live emits the checked text together after a successful reply is recorded.
+Failed or interrupted replies emit no preview in this mode. With an empty
+list, subscribers receive text deltas as they arrive.
+
 An answer containing hidden arguments keeps the call ID and replaces the
 arguments with `psyche_record::MASKED_ARGUMENTS`. This JSON value is reserved.
 The writer returns a blocked result before permission checks, even on resume

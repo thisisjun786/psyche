@@ -88,6 +88,43 @@ mod free_text;
 #[path = "support/review.rs"]
 mod review;
 
+#[tokio::test]
+async fn new_names_leave_room_for_recovery_but_whole_legacy_files_still_open() {
+    let folder = Folder::new("name-limit");
+    let db = Sessions::at(&folder.0);
+    let _writer = start(&db).await;
+    let parent = folder.journal().parent().unwrap().to_owned();
+    let mut target = key();
+    target.name = "日".repeat(37);
+    db.create(&target).unwrap();
+    db.fork(&key(), 11, &"x".repeat(111)).await.unwrap();
+    target.name.push('x');
+    assert!(db.create(&target).is_err());
+    assert!(db.fork(&key(), 11, &target.name).await.is_err());
+    target.name = "n".repeat(124);
+    let path = parent.join(format!("s{}.jsonl", "6e".repeat(124)));
+    let gate = Gate::new(Box::new(Deny));
+    let mut old = Session::open(
+        target.clone(),
+        RunId(1),
+        &gate,
+        FileStore::open(path).unwrap(),
+    )
+    .await
+    .unwrap();
+    old.note("old file").await.unwrap();
+    drop(old);
+    let file = db.resume(&target).unwrap();
+    assert_eq!(
+        Session::open(target, RunId(1), &gate, file)
+            .await
+            .unwrap()
+            .read()
+            .len(),
+        1
+    );
+}
+
 async fn start(db: &Sessions) -> Session<FileStore> {
     start_format(db, Format::Messages).await
 }

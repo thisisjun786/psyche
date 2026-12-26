@@ -37,6 +37,9 @@ pub struct SessionInfo {
     pub damaged: bool,
 }
 
+// One prefix byte, two hex digits per byte, and a full u64 recovery suffix.
+const MAX_NAME: usize = (255 - "s.jsonl.torn.".len() - 20) / 2;
+
 fn name(key: &SessionKey) -> String {
     use std::fmt::Write;
     let mut name = String::from("s");
@@ -93,6 +96,12 @@ impl Sessions {
             .with_extension("jsonl")
     }
     pub fn create(&self, key: &SessionKey) -> io::Result<FileStore> {
+        if key.name.len() > MAX_NAME {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "session name exceeds 111 bytes",
+            ));
+        }
         self.check_key(key)?;
         let path = self.path(key);
         let dir = self.root.join(owner_id(&key.owner));
@@ -237,6 +246,9 @@ impl Sessions {
         let journal = validate(from, &lines)?;
         let all = journal.items;
         let bad = StoreError::Damaged { seq };
+        if new_name.len() > MAX_NAME {
+            return Err(unsure("session name exceeds 111 bytes"));
+        }
         if !all.iter().any(|i| i.seq == seq) {
             return Err(bad);
         }

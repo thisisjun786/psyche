@@ -14,7 +14,9 @@ Use `create(&key)` for a new file or `resume(&key)` for an existing one,
 then pass that `FileStore` to `Session::open` with the run and gate.
 The host checks required opening hooks first. Use a private directory.
 Each owner has a separate directory. Session names are hex-encoded UTF-8
-and must fit in a filename with the extension and recovery suffix.
+and limited to 111 UTF-8 bytes for creation and forks. This reserves
+room for `.jsonl.torn.` and a 20-digit number within 255 filename bytes.
+Longer existing names still open when their journals are intact.
 
 `set_title(&key, title)` replaces a title separately from the conversation.
 Use `Sessions::with_hidden` for titles, session keys and fork publication.

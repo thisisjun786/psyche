@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::support::*;
+use super::{living, support::*};
 use psyche_behavior::Context;
 use psyche_outlets::{
     BoxFuture, commit::*, model::*, outlets::Plugs, run::WorkerError, store::StoreError,
@@ -84,8 +84,28 @@ enum State {
     Broken,
 }
 
+enum Neighbour {
+    Planned(Village),
+    Living(living::Town),
+}
+
+impl Neighbour {
+    async fn wake(&self, now: At) -> Outcome {
+        match self {
+            Self::Planned(v) => v.wake(now).await,
+            Self::Living(t) => t.wake(now.0).await,
+        }
+    }
+    fn seat(&self) -> Arc<FileSeat> {
+        match self {
+            Self::Planned(v) => v.seat(),
+            Self::Living(t) => t.seat(),
+        }
+    }
+}
+
 #[derive(Clone)]
-struct Stamp(State, Option<Arc<Village>>, Arc<Mutex<Vec<String>>>);
+struct Stamp(State, Option<Arc<Neighbour>>, Arc<Mutex<Vec<String>>>);
 
 impl Tools for Stamp {
     fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
@@ -239,19 +259,33 @@ async fn session(
 
 #[tokio::test]
 async fn world_cannot_change_a_work_turn() {
+    use State::*;
     let mut baseline = None;
-    for state in [State::Absent, State::Running, State::Stopped, State::Broken] {
+    let worlds = [Running, Stopped, Broken].map(|s| [(s, false), (s, true)]);
+    for (state, alive) in [(Absent, false)]
+        .into_iter()
+        .chain(worlds.into_iter().flatten())
+    {
         let home = tempfile::tempdir().unwrap();
-        let village = if state == State::Absent {
-            None
-        } else {
-            let script = if state == State::Broken {
-                Script::Broken
-            } else {
-                Script::Village
-            };
-            let model = Arc::new(Recorder(script, Mutex::default()));
-            Some(Arc::new(Village::open(home.path(), plan(1), model).await))
+        let broken = || Arc::new(Recorder(Script::Broken, Mutex::default())) as Arc<dyn Model>;
+        let village = match (state, alive) {
+            (Absent, _) => None,
+            (_, false) => {
+                let model = match state {
+                    Broken => broken(),
+                    _ => Arc::new(Storyteller),
+                };
+                let village = Village::open(home.path(), plan(1), model).await;
+                Some(Arc::new(Neighbour::Planned(village)))
+            }
+            (_, true) => {
+                let model = match state {
+                    Broken => broken(),
+                    _ => Arc::new(living::Players::default()),
+                };
+                let town = living::Town::open(home.path(), model, vec![]).await;
+                Some(Arc::new(Neighbour::Living(town)))
+            }
         };
         let effects = Arc::new(Mutex::new(Vec::new()));
         let tool = Stamp(state, village, effects.clone());
@@ -265,7 +299,7 @@ async fn world_cannot_change_a_work_turn() {
         if let Some((requests, results)) = &baseline {
             assert!(
                 requests == &trace.0,
-                "work request changed with World {state:?}"
+                "work request changed with World {state:?}, living: {alive}"
             );
             assert_eq!(results, &trace.1);
         } else {
@@ -546,4 +580,49 @@ async fn changed_hint_only_extends_the_request_tail() {
             .collect();
         assert_eq!(actual, texts);
     }
+}
+
+#[tokio::test]
+async fn what_a_character_lived_reaches_the_talk_once_and_keeps_its_prefix() {
+    let [home, away] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let players = Arc::new(living::Players::default());
+    let town = living::Town::open(away.path(), players, vec![]).await;
+    town.live(START, START + 2 * DAY).await;
+    let life = town.life().await;
+    let worker = town.worker(town.seat());
+    let told = Arc::new(Mutex::new(Vec::<SourceRef>::new()));
+    let given = told.clone();
+    let context = Context::new(clerk(), move |_, _| {
+        let mut told = given.lock().unwrap();
+        let note = worker.tell(&life, "kite", &told);
+        if let Some(note) = &note {
+            told.extend(note.from.clone());
+        }
+        Ok(note.into_iter().collect())
+    });
+    let plugs = Plugs {
+        heard: vec![Box::new(context)],
+        ..Default::default()
+    };
+    let (sent, saved) = session(home.path(), None, plugs).await;
+    let notes: Vec<_> = saved
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Note(_, note) => Some(&note.text),
+            _ => None,
+        })
+        .collect();
+    assert!(notes.len() > 1, "nothing to tell: {notes:?}");
+    assert!(notes[0].contains("kite felt closer to"), "{}", notes[0]);
+    for note in &notes {
+        assert!(!note.contains("secret-"), "a private text was told: {note}");
+    }
+    let told = told.lock().unwrap();
+    let once: BTreeSet<_> = told.iter().map(|s| &s.id).collect();
+    assert_eq!(once.len(), told.len(), "told twice: {told:?}");
+    assert_eq!(sent.len(), 3);
+    assert!(
+        sent.windows(2)
+            .all(|pair| pair[0].is_continued_by(&pair[1]))
+    );
 }

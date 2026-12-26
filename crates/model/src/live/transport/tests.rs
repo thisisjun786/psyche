@@ -6,6 +6,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 mod broken;
 mod classification;
 mod recovery;
+mod retry;
 
 struct Ticks(AtomicU64);
 impl Clock for Ticks {
@@ -17,7 +18,8 @@ impl Clock for Ticks {
 #[tokio::test(start_paused = true)]
 async fn silent_read_closes_at_five_minutes_and_cancel_wins_over_ready_data() {
     let cancel = Cancel::default();
-    let pending = interruptible::<()>(&cancel, std::future::pending());
+    let mut reason = None;
+    let pending = interruptible::<()>(&cancel, std::future::pending(), &mut reason);
     tokio::pin!(pending);
     assert!(
         tokio::time::timeout(Duration::from_secs(299), &mut pending)
@@ -28,7 +30,7 @@ async fn silent_read_closes_at_five_minutes_and_cancel_wins_over_ready_data() {
     assert!(matches!(pending.await, Err(ModelError::Later { .. })));
     cancel.cancel();
     assert_eq!(
-        interruptible(&cancel, async { Ok(()) }).await,
+        interruptible(&cancel, async { Ok(()) }, &mut None).await,
         Err(ModelError::Cancelled)
     );
 }

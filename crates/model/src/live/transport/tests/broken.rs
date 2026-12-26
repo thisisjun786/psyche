@@ -49,7 +49,14 @@ pub(super) async fn receive(socket: &TcpListener) -> (TcpStream, Vec<u8>) {
     (stream.into_inner(), body)
 }
 
-async fn scripted(format: Format, error: bool) {
+#[derive(Clone, Copy)]
+enum Failure {
+    Server,
+    Eof,
+    Arguments,
+}
+
+async fn scripted(format: Format, failure: Failure) {
     let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
@@ -86,11 +93,23 @@ async fn scripted(format: Format, error: bool) {
         first.write_all(head.as_bytes()).await.unwrap();
         first.write_all(start.as_bytes()).await.unwrap();
         clock.0.store(216_100, Ordering::SeqCst);
-        if error {
-            first.write_all(fail.as_bytes()).await.unwrap();
-            // Stay connected. The error itself must release the reader.
-        } else {
-            first.shutdown().await.unwrap()
+        match failure {
+            Failure::Server => first.write_all(fail.as_bytes()).await.unwrap(),
+            Failure::Eof => first.shutdown().await.unwrap(),
+            Failure::Arguments => {
+                let end = match format {
+                    Format::Messages => concat!(
+                        "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":4}}\n\n",
+                        "data: {\"type\":\"message_stop\"}\n\n"
+                    ),
+                    Format::Responses => concat!(
+                        r#"data: {"type":"response.completed","response":{"usage":{"output_tokens":4},"output":[{"type":"function_call","id":"unfinished","call_id":"broken","name":"read","arguments":"{\"path\":\"aaaaaaaa"}]}}"#,
+                        "\n\n"
+                    ),
+                };
+                first.write_all(end.as_bytes()).await.unwrap();
+            }
         }
         let (mut second, b) = receive(&socket).await;
         second.write_all(head.as_bytes()).await.unwrap();
@@ -108,7 +127,22 @@ async fn scripted(format: Format, error: bool) {
     }
     assert_eq!(broken.next().await, None);
     let measurement = rx.try_recv().unwrap();
-    assert_eq!(measurement.usage, Usage::default());
+    let output = matches!(failure, Failure::Arguments).then_some(4);
+    assert_eq!(
+        measurement.usage,
+        Usage {
+            output,
+            ..Usage::default()
+        }
+    );
+    assert_eq!(
+        measurement.retry_reason,
+        Some(match failure {
+            Failure::Server => "The model gateway reported a temporary failure.",
+            Failure::Arguments | Failure::Eof =>
+                "The model returned an invalid or incomplete answer.",
+        })
+    );
     let first = measurement.receipt((1, 1), &wire, None, None);
     assert_eq!(first.miss_reason.as_deref(), Some("first"));
     assert_eq!(first.first_piece_ms, None);
@@ -116,7 +150,7 @@ async fn scripted(format: Format, error: bool) {
     assert_eq!(first.ended_ms, 216_100);
     assert_eq!(
         (first.plain, first.read, first.written, first.output),
-        (None, None, None, None)
+        (None, None, None, output)
     );
     let next = gateway.wire(&request).unwrap();
     let mut second = gateway.send(&next, &cancel).await.unwrap();
@@ -146,8 +180,8 @@ async fn scripted(format: Format, error: bool) {
     assert_eq!(b, a);
 }
 
-async fn bounded(format: Format, error: bool) {
-    tokio::time::timeout(Duration::from_secs(10), scripted(format, error))
+async fn bounded(format: Format, failure: Failure) {
+    tokio::time::timeout(Duration::from_secs(10), scripted(format, failure))
         .await
         .unwrap()
 }
@@ -198,17 +232,26 @@ async fn failed_response_preserves_reported_usage_without_releasing_a_call() {
 
 #[tokio::test]
 async fn messages_half_call_then_server_error() {
-    bounded(Format::Messages, true).await
+    bounded(Format::Messages, Failure::Server).await
 }
 #[tokio::test]
 async fn responses_half_call_then_server_error() {
-    bounded(Format::Responses, true).await
+    bounded(Format::Responses, Failure::Server).await
 }
 #[tokio::test]
 async fn messages_half_call_then_eof() {
-    bounded(Format::Messages, false).await
+    bounded(Format::Messages, Failure::Eof).await
 }
 #[tokio::test]
 async fn responses_half_call_then_eof() {
-    bounded(Format::Responses, false).await
+    bounded(Format::Responses, Failure::Eof).await
+}
+
+#[tokio::test]
+async fn messages_retries_broken_arguments() {
+    bounded(Format::Messages, Failure::Arguments).await
+}
+#[tokio::test]
+async fn responses_retries_broken_arguments() {
+    bounded(Format::Responses, Failure::Arguments).await
 }

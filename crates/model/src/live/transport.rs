@@ -11,6 +11,7 @@ use psyche_outlets::{
 };
 use reqwest::{
     Client, ClientBuilder, Response,
+    dns::{Addrs, Name, Resolve, Resolving},
     header::{HeaderValue, RETRY_AFTER},
 };
 use serde_json::Value;
@@ -21,6 +22,39 @@ use super::{
     responses::Responses,
     sse::Frames,
 };
+
+const CONNECTION: &str = "The connection to the model failed.";
+const LOOKUP: &str = "Name lookup for the model gateway failed.";
+const ANSWER: &str = "The model returned an invalid or incomplete answer.";
+const GATEWAY: &str = "The model gateway reported a temporary failure.";
+
+// Tag lookup errors before the HTTP client wraps them. OS error codes and
+// localized resolver messages vary across platforms.
+#[derive(Debug)]
+struct LookupFailed;
+impl std::fmt::Display for LookupFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(LOOKUP)
+    }
+}
+impl std::error::Error for LookupFailed {}
+
+struct Resolver<F>(F);
+impl<F, T> Resolve for Resolver<F>
+where
+    F: Fn(Name) -> T + Send + Sync,
+    T: Future<Output = std::io::Result<Addrs>> + Send + 'static,
+{
+    fn resolve(&self, name: Name) -> Resolving {
+        let lookup = (self.0)(name);
+        Box::pin(async move { lookup.await.map_err(|_| LookupFailed.into()) })
+    }
+}
+
+async fn lookup(name: Name) -> std::io::Result<Addrs> {
+    let addresses = tokio::net::lookup_host((name.as_str().to_owned(), 0)).await?;
+    Ok(Box::new(addresses))
+}
 
 const SILENCE: Duration = Duration::from_secs(300);
 #[cfg(test)]
@@ -130,6 +164,7 @@ impl Gateway {
             return Err(invalid());
         }
         let client = ClientBuilder::default()
+            .dns_resolver(Arc::new(Resolver(lookup)))
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(30))
@@ -185,11 +220,13 @@ impl Gateway {
                 Decoder::Responses(Responses::new(model)),
             ),
         };
-        let attempt = self.recorder.start(asked, self.format);
-        let mut response = interruptible(cancel, request.send()).await?;
+        let mut attempt = self.recorder.start(asked, self.format);
+        let mut response = interruptible(cancel, request.send(), &mut attempt.retry_reason).await?;
         if !response.status().is_success() {
             let mut bytes = Vec::new();
-            while let Some(chunk) = interruptible(cancel, response.chunk()).await? {
+            while let Some(chunk) =
+                interruptible(cancel, response.chunk(), &mut attempt.retry_reason).await?
+            {
                 if bytes.len() + chunk.len() > 65536 {
                     break;
                 }
@@ -199,11 +236,15 @@ impl Gateway {
                 .headers()
                 .get(RETRY_AFTER)
                 .and_then(|s| s.to_str().ok());
-            return Err(classify(
+            let error = classify(
                 response.status().as_u16(),
                 &serde_json::from_slice(&bytes).unwrap_or(Value::Null),
                 retry,
-            ));
+            );
+            if matches!(error, ModelError::Later { .. }) {
+                attempt.retry_reason = Some(GATEWAY);
+            }
+            return Err(error);
         }
         Ok(Box::new(Answer {
             attempt: Some(attempt),
@@ -219,6 +260,7 @@ impl Gateway {
 async fn interruptible<T>(
     cancel: &Cancel,
     op: impl Future<Output = reqwest::Result<T>>,
+    reason: &mut Option<&'static str>,
 ) -> Result<T, ModelError> {
     let cancelled = async {
         while !cancel.is_cancelled() {
@@ -228,42 +270,42 @@ async fn interruptible<T>(
     tokio::select! {
         biased;
         ()=cancelled=>Err(ModelError::Cancelled),
-        result = tokio::time::timeout(SILENCE, op) => result.map_err(|_| later())?.map_err(transport_error),
+        result = tokio::time::timeout(SILENCE, op) => match result {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => Err(transport_error(error, reason)),
+            Err(_) => { *reason = Some(CONNECTION); Err(later()) }
+        },
     }
 }
 
-fn transport_error(error: reqwest::Error) -> ModelError {
-    use std::{error::Error, io::ErrorKind};
+fn transport_error(error: reqwest::Error, reason: &mut Option<&'static str>) -> ModelError {
+    use std::error::Error;
     if error.is_builder() {
         return ModelError::Fatal("Invalid model configuration".into());
     }
-    if error.is_timeout() || error.is_body() || error.is_decode() {
-        return later();
-    }
-    // Connect errors also include permanent TLS failures. Look for the
-    // underlying socket error both at connect time and while awaiting headers.
     let mut cause = error.source();
     while let Some(source) = cause {
-        if let Some(io) = source.downcast_ref::<std::io::Error>()
-            && matches!(
-                io.kind(),
-                ErrorKind::ConnectionRefused
-                    | ErrorKind::ConnectionReset
-                    | ErrorKind::ConnectionAborted
-                    | ErrorKind::BrokenPipe
-                    | ErrorKind::UnexpectedEof
-                    | ErrorKind::NotConnected
-                    | ErrorKind::NetworkDown
-                    | ErrorKind::NetworkUnreachable
-                    | ErrorKind::HostUnreachable
-                    | ErrorKind::TimedOut
-            )
-        {
+        if source.is::<LookupFailed>() {
+            *reason = Some(LOOKUP);
             return later();
         }
-        cause = source.source();
+        if matches!(
+            source.downcast_ref::<rustls::Error>(),
+            Some(rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented)
+        ) {
+            return ModelError::Fatal("Model certificate was not accepted".into());
+        }
+        // io::Error::source skips the inner error itself.
+        cause = match source
+            .downcast_ref::<std::io::Error>()
+            .and_then(|e| e.get_ref())
+        {
+            Some(inner) => Some(inner),
+            None => source.source(),
+        };
     }
-    ModelError::Fatal("Model connection failed".into())
+    *reason = Some(CONNECTION);
+    later()
 }
 
 enum Decoder {
@@ -311,11 +353,21 @@ impl Answer<'_> {
                             response["account"].as_str().map(String::from),
                         );
                     }
-                    return Err(classify(200, &failure, None));
+                    let error = classify(200, &failure, None);
+                    if matches!(error, ModelError::Later { .. })
+                        && let Some(attempt) = &mut self.attempt
+                    {
+                        attempt.retry_reason = Some(GATEWAY);
+                    }
+                    return Err(error);
                 }
                 self.pieces = match &mut self.decoder {
                     Decoder::Messages(d) => d.event(&raw)?,
-                    Decoder::Responses(d) => d.event(&raw)?,
+                    Decoder::Responses(d) => d.event(&raw).inspect_err(|_| {
+                        if let Some(attempt) = &mut self.attempt {
+                            attempt.usage = std::mem::take(&mut d.usage);
+                        }
+                    })?,
                 }
                 .into();
                 if let Some(attempt) = &mut self.attempt {
@@ -330,7 +382,8 @@ impl Answer<'_> {
                 continue;
             }
             let response = self.response.as_mut().ok_or_else(later)?;
-            let bytes = interruptible(self.cancel, response.chunk())
+            let attempt = self.attempt.as_mut().ok_or_else(later)?;
+            let bytes = interruptible(self.cancel, response.chunk(), &mut attempt.retry_reason)
                 .await?
                 .ok_or_else(later)?;
             self.frames.feed(&bytes)?;
@@ -343,6 +396,13 @@ impl Answering for Answer<'_> {
         Box::pin(async {
             self.response.as_ref()?;
             let result = self.read().await;
+            if matches!(
+                result,
+                Err(ModelError::Later { .. }) | Ok(Piece::End(psyche_types::Stop::CutOff))
+            ) && let Some(attempt) = &mut self.attempt
+            {
+                attempt.retry_reason.get_or_insert(ANSWER);
+            }
             if matches!(result, Err(_) | Ok(Piece::End(_))) {
                 self.response = None;
                 self.attempt = None

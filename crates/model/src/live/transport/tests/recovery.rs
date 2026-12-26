@@ -3,11 +3,11 @@ use super::*;
 use psyche_types::{Block, Stop};
 use tokio::net::TcpListener;
 
-const START: &str = concat!(
+pub(super) const START: &str = concat!(
     "HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
     "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7}}}\n\n"
 );
-const END: &str = concat!(
+pub(super) const END: &str = concat!(
     "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"ok\"}}\n\n",
     "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
     "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
@@ -75,6 +75,10 @@ async fn recover(loss: Loss) -> std::io::Result<()> {
     };
     let failed = rx.try_recv().unwrap();
     assert_eq!(failed.first_piece, None);
+    assert_eq!(
+        failed.retry_reason,
+        Some("The connection to the model failed.")
+    );
     if matches!(loss, Loss::AfterUsage) {
         assert_eq!(failed.usage.input, Some(7));
     }

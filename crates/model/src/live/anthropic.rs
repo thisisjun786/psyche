@@ -129,10 +129,7 @@ impl Anthropic {
                     }
                     for block in &self.blocks {
                         if let Block::Call { args, .. } = block {
-                            serde_json::from_str::<&RawValue>(&args.0).ok()?;
-                            if !args.0.trim_start().starts_with('{') {
-                                return None;
-                            }
+                            super::validate_arguments(&args.0).ok()?;
                         }
                     }
                 }

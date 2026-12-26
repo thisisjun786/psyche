@@ -167,7 +167,10 @@ fn failed_or_malformed_answer_cannot_release_an_earlier_call() {
     for args in ["false", "[]", "{", "{} {}"] {
         let invalid =
             format!(r#"{{"type":"function_call","call_id":"x","name":"t","arguments":"{args}"}}"#);
-        assert!(complete(&format!("{CALL},{invalid}")).is_err());
+        assert_eq!(
+            complete(&format!("{CALL},{invalid}")),
+            Err(ModelError::Later { after_ms: None })
+        );
     }
     assert!(complete(&format!("{CALL},{{\"type\":\"function_call\"}}")).is_err());
     let failed = format!(

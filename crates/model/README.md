@@ -44,8 +44,10 @@ callback. Only `Stop::Done` and `Stop::Calls` return the collected pieces
 successfully. A stream that ends early or reports `CutOff` returns
 `ModelError::Later`. An explicit `Stop::Refused` returns `ModelError::Refused`.
 The transport should report `Refused` only when the provider would reject
-the same request again. Use `ModelError::Fatal` for an unavailable model or
-when the cause is unclear. `collect` preserves errors from the transport.
+the same request again. Connection, send and read failures default to `Later`.
+An invalid address, a rejected certificate or a permanent access problem
+returns `Fatal`. Both formats reject malformed tool arguments with `Later`
+before releasing any calls. `collect` preserves errors from the transport.
 Never dispatch calls from the recording callback.
 
 `Gateway` emits a `Measurement` on completion, error or drop. Bind a
@@ -54,6 +56,11 @@ with the request and attempt numbers, wire, reset and previous wire and receipt.
 Keep this receipt even when the attempt failed. The caller schedules retries
 on `Later` using the same wire and account, respecting `after_ms`. The HTTP
 client never retries internally. Five minutes of silence ends the attempt.
+
+Copy `Measurement::retry_reason` before consuming the measurement for a
+receipt. When the retry budget runs out, show the last attempt's reason.
+These fixed messages distinguish name lookup, connection, gateway and answer
+failures without exposing request data, credentials or the gateway address.
 
 The decoders use [`usage::Observations`](src/usage.rs) for each attempt.
 Later counts replace earlier readings. Responses includes

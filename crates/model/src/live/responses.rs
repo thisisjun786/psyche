@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 
 use crate::usage::Observations;
-use psyche_types::{Block, Format, Json, ModelError, Piece, Stop};
+use psyche_types::{Block, Format, Json, ModelError, Piece, Stop, Usage};
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
 use std::collections::BTreeSet;
@@ -11,6 +11,7 @@ mod tests;
 
 pub(crate) struct Responses {
     model: String,
+    pub(super) usage: Usage,
 }
 
 #[derive(Deserialize)]
@@ -46,11 +47,10 @@ fn string(value: &Value) -> Result<String, ModelError> {
 }
 
 fn call(item: &Value, calls: &mut BTreeSet<String>) -> Result<Block, ModelError> {
-    let args = string(&item["arguments"])?;
-    let raw: &RawValue = serde_json::from_str(&args).map_err(|_| malformed())?;
-    if !raw.get().starts_with('{') {
-        return Err(malformed());
-    }
+    let args = item["arguments"]
+        .as_str()
+        .ok_or_else(super::failure::later)?;
+    super::validate_arguments(args)?;
     let id = string(&item["call_id"])?;
     let tool = string(&item["name"])?;
     if id.trim().is_empty() || tool.trim().is_empty() || !calls.insert(id.clone()) {
@@ -63,13 +63,16 @@ fn call(item: &Value, calls: &mut BTreeSet<String>) -> Result<Block, ModelError>
         },
         id,
         tool,
-        args: Json(args),
+        args: Json(args.to_owned()),
     })
 }
 
 impl Responses {
     pub(crate) fn new(model: String) -> Self {
-        Self { model }
+        Self {
+            model,
+            usage: Usage::default(),
+        }
     }
 
     pub(crate) fn event(&mut self, raw: &str) -> Result<Vec<Piece>, ModelError> {
@@ -91,10 +94,16 @@ impl Responses {
         }
     }
 
-    fn finish(&self, response: Response<'_>, incomplete: bool) -> Result<Vec<Piece>, ModelError> {
+    fn finish(
+        &mut self,
+        response: Response<'_>,
+        incomplete: bool,
+    ) -> Result<Vec<Piece>, ModelError> {
         let mut observations = Observations::new(Format::Responses);
         observations.observe(&response.usage);
-        let counts = Piece::Usage(observations.usage(response.model, response.account));
+        // A completed response can report usage even when its calls are invalid.
+        self.usage = observations.usage(response.model, response.account);
+        let counts = Piece::Usage(self.usage.clone());
         if incomplete || response.status.as_deref() == Some("incomplete") {
             let stop = if response.incomplete_details["reason"] == "content_filter" {
                 Stop::Refused

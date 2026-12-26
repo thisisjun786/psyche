@@ -22,6 +22,8 @@ pub struct Measurement {
     pub first_piece: Option<At>,
     pub ended: At,
     pub usage: Usage,
+    /// Safe to show after the caller has exhausted its retry budget.
+    pub retry_reason: Option<&'static str>,
 }
 
 impl Measurement {
@@ -62,6 +64,7 @@ struct SendGuard<'a> {
     sent: At,
     first_piece: Option<At>,
     usage: Usage,
+    retry_reason: Option<&'static str>,
 }
 
 impl Recorder {
@@ -73,6 +76,7 @@ impl Recorder {
             sent: self.clock.now(),
             first_piece: None,
             usage: Usage::default(),
+            retry_reason: None,
         }
     }
 }
@@ -93,6 +97,17 @@ impl Drop for SendGuard<'_> {
             first_piece: self.first_piece,
             ended: self.recorder.clock.now(),
             usage: std::mem::take(&mut self.usage),
+            retry_reason: self.retry_reason,
         });
     }
+}
+
+/// Both decoders validate the complete argument string before releasing any calls.
+fn validate_arguments(args: &str) -> Result<(), psyche_types::ModelError> {
+    let raw: &serde_json::value::RawValue =
+        serde_json::from_str(args).map_err(|_| failure::later())?;
+    if !raw.get().starts_with('{') {
+        return Err(failure::later());
+    }
+    Ok(())
 }

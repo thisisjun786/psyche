@@ -47,6 +47,8 @@ pub struct Character {
     pub character: String,
     pub voice: String,
     pub home: PlaceId,
+    /// What they know before the first day. Nobody else is assumed to know it.
+    pub knows: Vec<String>,
     /// Usual local minutes of the day. A bedtime below the waking time is after midnight.
     pub wakes: u32,
     pub sleeps: u32,
@@ -83,6 +85,7 @@ pub struct Promise {
     pub agents: Vec<AgentId>,
     pub aim: String,
     pub next: Next,
+    pub since: Ms,
 }
 
 /// What reaches World from outside. The caller supplies all of it on every wake,

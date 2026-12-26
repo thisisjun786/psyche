@@ -26,6 +26,7 @@ pub fn setting() -> Setting {
         character: character.into(),
         voice: voice.into(),
         home: format!("{id}-home"),
+        knows: vec![format!("The spare key of {id}-home hangs behind the door.")],
         wakes,
         sleeps,
     };

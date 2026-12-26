@@ -3,5 +3,6 @@
 //! real driver and a seat on disk. Only the model is scripted.
 mod downtime;
 mod ledger;
+mod plugs;
 mod support;
 mod yielding;

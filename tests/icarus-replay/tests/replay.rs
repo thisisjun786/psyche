@@ -1,0 +1,482 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use psyche_model::{
+    replay::replay,
+    wire::{affinity, front, wire},
+};
+use psyche_outlets::{seat_test::block, store::StoreError};
+use psyche_permission::{Gate, Rules};
+use psyche_record::{FileStore, Session};
+use psyche_types::*;
+use std::{fs, path::PathBuf};
+
+struct Deny;
+impl Rules for Deny {
+    fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+        Some(false)
+    }
+}
+
+struct Journal(PathBuf);
+impl Journal {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("icarus-{}-{name}.jsonl", std::process::id()));
+        fs::File::create_new(&path).unwrap();
+        Self(path)
+    }
+
+    fn open(&self) -> Session<FileStore> {
+        let key = SessionKey {
+            owner: Owner::new("desk", "reader", "scribe").unwrap(),
+            name: "parent".into(),
+        };
+        let gate = Gate::new(Box::new(Deny));
+        let session = block(Session::open(
+            key,
+            RunId(1),
+            &gate,
+            FileStore::open(&self.0).unwrap(),
+        ))
+        .unwrap();
+        assert!(!session.torn());
+        session
+    }
+}
+impl Drop for Journal {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn grant() -> ChildGrant {
+    ChildGrant {
+        tools: vec!["read".into(), "delegate".into()],
+        folder: "/work".into(),
+        limits: Limits {
+            turns: 4,
+            retries: 1,
+            deaths: 1,
+            all_deaths: 2,
+            ms: 5000,
+        },
+    }
+}
+
+fn words(id: u64, text: &str) -> Entry {
+    Entry::Words(Message {
+        id: MessageId(id),
+        delivery: Delivery::Boundary,
+        text: text.into(),
+    })
+}
+
+fn start(file: &Journal, format: Format) -> Session<FileStore> {
+    let mut session = file.open();
+    let opening = Opening {
+        affinity: session.key().clone(),
+        format,
+        model: "model-a".into(),
+        effort: "high".into(),
+        thinking: (format == Format::Messages).then(|| Json(r#"{"type":"adaptive"}"#.into())),
+        max_output: 4096,
+        lane: Lane("review".into()),
+        fixed: "Review files.".into(),
+        tail: "Use short sentences.".into(),
+        tools: grant()
+            .tools
+            .into_iter()
+            .map(|name| Tool {
+                about: format!("Run {name}"),
+                name,
+                schema: Json(r#"{ "type": "object" }"#.into()),
+            })
+            .collect(),
+        shape: None,
+        grant: grant(),
+        parent: None,
+    };
+    block(session.record(Entry::Opened(Box::new(opening)))).unwrap();
+    block(session.record(words(1, "Compare the two files."))).unwrap();
+    block(session.record(Entry::Placed(MessageId(1)))).unwrap();
+    session
+}
+
+fn render(format: Format, request: &Request) -> Wire {
+    wire(request, format, &affinity(request, b"installation")).unwrap()
+}
+
+fn rebuild(file: &Journal) -> Wire {
+    let session = file.open();
+    let items = session.items().unwrap();
+    let (format, request, reset) = replay(session.key(), &items).unwrap();
+    assert_eq!(reset, None);
+    let Entry::Used(receipt) = &items[3].event else {
+        panic!("missing receipt")
+    };
+    let (_, original, _) = replay(session.key(), &items[..3]).unwrap();
+    assert_eq!(receipt.format, format);
+    assert_eq!(
+        (receipt.front_len, receipt.front),
+        front(&render(format, &original))
+    );
+    render(format, &request)
+}
+
+fn round_trip(format: Format) {
+    let file = Journal::new(format.name());
+    let hidden = "private-fixture-value-long-enough";
+    let mut session = start(&file, format).with_hidden(vec![hidden.into()]);
+    let (actual, mut request, reset) = replay(session.key(), &session.items().unwrap()).unwrap();
+    assert_eq!(actual, format);
+    let first = render(format, &request);
+    let (front_len, front) = front(&first);
+    let receipt = Receipt {
+        request: 1,
+        attempt: 1,
+        model: request.model.clone(),
+        format,
+        sent_ms: 10,
+        first_piece_ms: Some(12),
+        ended_ms: 18,
+        plain: Some(20),
+        read: Some(0),
+        written: None,
+        output: Some(14),
+        actual_model: Some(request.model.clone()),
+        account: Some("local".into()),
+        front_len,
+        front,
+        reset,
+        miss_reason: None,
+    };
+    block(session.record(Entry::Used(Box::new(receipt)))).unwrap();
+    let (raw, stop) = match format {
+        Format::Messages => (
+            r#"{"type":"thinking", "thinking":"compare","signature":"sig+/="}"#,
+            "tool_use",
+        ),
+        Format::Responses => (
+            r#"{"type":"reasoning", "id":"rs_1","encrypted_content":"abc+/=","summary":[]}"#,
+            "completed",
+        ),
+    };
+    let args = r#" { "z":1.00e+2, "a":"\u0061" } "#;
+    let call = |id: &str, item: &str, input: &str| Block::Call {
+        id: id.into(),
+        item_id: (format == Format::Responses).then(|| item.to_owned()),
+        tool: "read".into(),
+        args: Json(input.into()),
+    };
+    let blocks = vec![
+        Block::Opaque {
+            provider: format.name().into(),
+            model: request.model.clone(),
+            raw: Json(raw.into()),
+        },
+        call("call_z", "fc_91", args),
+        call("call_a", "fc_72", r#"{"a":"b"}"#),
+    ];
+    block(session.record(Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: Answer {
+            blocks: blocks.clone(),
+            end: Some(Stop::Calls),
+            native_stop: Some(stop.into()),
+        },
+    }))
+    .unwrap();
+
+    // The second read finishes first. It must wait for the first result.
+    let second = Entry::ToolResult {
+        id: "call_a".into(),
+        text: "missing".into(),
+        how: How::Failed,
+        view: 0..usize::MAX,
+    };
+    assert_eq!(
+        block(session.record(second.clone())),
+        Err(StoreError::Damaged { seq: 6 })
+    );
+    let follow_up = words(2, "Include the dates.");
+    block(session.record(Entry::ToolResult {
+        id: "call_z".into(),
+        text: format!("found {hidden} end-of-page"),
+        how: How::Done,
+        view: 0.."found «redacted-secret»".len(),
+    }))
+    .unwrap();
+    block(session.record(follow_up.clone())).unwrap();
+    drop(session);
+    let mut session = file.open();
+    assert_eq!(session.items().unwrap()[6].event, follow_up);
+    assert_eq!(
+        block(session.record(Entry::Placed(MessageId(2)))),
+        Err(StoreError::Damaged { seq: 8 })
+    );
+    block(session.record(second)).unwrap();
+    block(session.record(Entry::Note(
+        "recall".into(),
+        Note {
+            text: "Use UTC.".into(),
+            from: vec![SourceRef {
+                id: "preferences".into(),
+                revision: 3,
+            }],
+            seen: Seen::ModelOnly,
+        },
+    )))
+    .unwrap();
+    block(session.record(Entry::Placed(MessageId(2)))).unwrap();
+
+    // Continue the original request independently of the journal decoder.
+    request.messages.extend([
+        ConversationItem {
+            role: Role::Assistant,
+            blocks,
+        },
+        ConversationItem {
+            role: Role::User,
+            blocks: vec![
+                Block::Result {
+                    id: "call_z".into(),
+                    text: "found «redacted-secret»".into(),
+                    error: false,
+                },
+                Block::Result {
+                    id: "call_a".into(),
+                    text: "missing".into(),
+                    error: true,
+                },
+                Block::Text("Use UTC.".into()),
+            ],
+        },
+        ConversationItem {
+            role: Role::User,
+            blocks: vec![Block::Text("Include the dates.".into())],
+        },
+    ]);
+    let uninterrupted = render(format, &request);
+    drop(session);
+    assert!(!fs::read_to_string(&file.0).unwrap().contains(hidden));
+    let cutoff = "found «redacted-secret»".len();
+    let fragment = &hidden[..cutoff - 6];
+    let journal = file.open().items().unwrap();
+    let Entry::ToolResult {
+        text, view, how, ..
+    } = &journal[5].event
+    else {
+        panic!("missing first result")
+    };
+    assert_eq!(text, "found «redacted-secret» end-of-page");
+    assert_eq!(view, &(0..cutoff));
+    assert_eq!(*how, How::Done);
+    assert_eq!(journal[5].revision, 1);
+    assert!(journal[5].at.0 > 0);
+    assert!(!fs::read_to_string(&file.0).unwrap().contains(fragment));
+    let next = rebuild(&file);
+    assert_eq!(next.bytes, uninterrupted.bytes);
+    assert!(first.is_continued_by(&next));
+    let body = std::str::from_utf8(&next.bytes).unwrap();
+    assert!(body.contains(raw));
+    assert!(!body.contains(fragment));
+    assert!(!body.contains("end-of-page"));
+    match format {
+        Format::Messages => assert!(body.contains(args)),
+        Format::Responses => {
+            assert!(body.contains(r#""arguments":" { \"z\":1.00e+2, \"a\":\"\\u0061\" } ""#));
+            assert!(body.contains(r#""call_id":"call_z""#));
+            assert!(body.contains(r#""id":"fc_91""#));
+        }
+    }
+}
+
+#[test]
+fn messages_replays_signed_thinking_byte_for_byte() {
+    round_trip(Format::Messages);
+}
+
+#[test]
+fn responses_replays_encrypted_reasoning_byte_for_byte() {
+    round_trip(Format::Responses);
+}
+
+#[test]
+fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
+    for format in [Format::Messages, Format::Responses] {
+        for child in [true, false] {
+            let file = Journal::new(&format!("late-{}-{child}", format.name()));
+            let s = start(&file, format);
+            let tool = if child { "delegate" } else { "read" };
+            let call_id = "delayed".to_owned();
+            let start_call = Entry::Answer {
+                request: 1,
+                attempt: 1,
+                answer: Answer {
+                    blocks: vec![Block::Call {
+                        id: call_id.clone(),
+                        item_id: None,
+                        tool: tool.into(),
+                        args: Json("{}".into()),
+                    }],
+                    end: Some(Stop::Calls),
+                    native_stop: None,
+                },
+            };
+            let waiting = if child {
+                Entry::ChildStarted(ChildStarted {
+                    call_id: call_id.clone(),
+                    child: SessionKey {
+                        owner: s.key().owner.clone(),
+                        name: "child".into(),
+                    },
+                    grant: grant(),
+                })
+            } else {
+                Entry::Question {
+                    id: QuestionId(1),
+                    call_id: call_id.clone(),
+                    call: Call {
+                        act: Act {
+                            id: 0,
+                            rev: 0,
+                            kind: Kind::Read,
+                        },
+                        tool: tool.into(),
+                        args: "{}".into(),
+                    },
+                }
+            };
+            drop(s);
+            let append = |entry| {
+                let mut s = file.open();
+                block(s.record(entry)).unwrap();
+                let expected = s.items().unwrap();
+                drop(s);
+                s = file.open();
+                assert_eq!(s.items().unwrap(), expected);
+            };
+            for entry in [
+                start_call,
+                waiting,
+                words(2, "Continue."),
+                Entry::Pending {
+                    id: call_id.clone(),
+                },
+                Entry::Placed(MessageId(2)),
+                Entry::Loop(events::Event::Ready { attempt: 2 }),
+            ] {
+                append(entry);
+            }
+            let mut expected = {
+                let s = file.open();
+                replay(s.key(), &s.items().unwrap()).unwrap().1
+            };
+            let sent = render(format, &expected);
+            if child {
+                append(Entry::ChildSettled(ChildSettled {
+                    call_id,
+                    how: ChildHow::Done,
+                    result: "found".into(),
+                }));
+            } else {
+                append(Entry::QuestionClosed {
+                    id: QuestionId(1),
+                    yes: false,
+                });
+                append(Entry::ToolResult {
+                    id: call_id,
+                    text: "denied".into(),
+                    how: How::Blocked,
+                    view: 0..6,
+                });
+            }
+            let blocks = vec![Block::Text("Still waiting.".into())];
+            append(Entry::Answer {
+                request: 2,
+                attempt: 1,
+                answer: Answer {
+                    blocks: blocks.clone(),
+                    end: Some(Stop::Done),
+                    native_stop: None,
+                },
+            });
+            append(Entry::Loop(events::Event::Answered { attempt: 2 }));
+            expected.messages.push(ConversationItem {
+                role: Role::Assistant,
+                blocks,
+            });
+            let result = if child {
+                "delegate (delayed) Done\nfound"
+            } else {
+                "read (delayed) Blocked\ndenied"
+            };
+            expected.messages.push(ConversationItem {
+                role: Role::User,
+                blocks: vec![Block::Text(result.into())],
+            });
+            let s = file.open();
+            let (_, rebuilt, _) = replay(s.key(), &s.items().unwrap()).unwrap();
+            assert_eq!(rebuilt, expected);
+            let next = render(format, &rebuilt);
+            assert_eq!(next.bytes, render(format, &expected).bytes);
+            assert!(sent.is_continued_by(&next));
+        }
+    }
+}
+
+#[test]
+fn duplicate_child_settlement_never_reaches_disk_even_after_reopen() {
+    let file = Journal::new("child");
+    let mut session = start(&file, Format::Messages);
+    let call_id = "child-call".to_owned();
+    let child = SessionKey {
+        owner: session.key().owner.clone(),
+        name: "child".into(),
+    };
+    block(session.record(Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![Block::Call {
+                id: call_id.clone(),
+                item_id: None,
+                tool: "delegate".into(),
+                args: Json("{}".into()),
+            }],
+            end: Some(Stop::Calls),
+            native_stop: Some("tool_use".into()),
+        },
+    }))
+    .unwrap();
+    block(session.record(Entry::ChildStarted(ChildStarted {
+        call_id: call_id.clone(),
+        child,
+        grant: grant(),
+    })))
+    .unwrap();
+    let settled = Entry::ChildSettled(ChildSettled {
+        call_id,
+        how: ChildHow::Done,
+        result: "completed".into(),
+    });
+    block(session.record(settled.clone())).unwrap();
+    let committed = fs::read(&file.0).unwrap();
+    let reject = |session: &mut Session<FileStore>| {
+        assert_eq!(
+            block(session.record(settled.clone())),
+            Err(StoreError::Damaged { seq: 7 })
+        );
+        assert_eq!(fs::read(&file.0).unwrap(), committed);
+        let items = session.items().unwrap();
+        assert_eq!(items.len(), 6);
+        assert_eq!(items[5].event, settled);
+    };
+    reject(&mut session);
+    drop(session);
+    let mut reopened = file.open();
+    reject(&mut reopened);
+    assert_eq!(
+        block(reopened.record(words(2, "Continue."))).unwrap().seq,
+        7
+    );
+}

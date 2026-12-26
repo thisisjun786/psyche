@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "Supply time through events" },
+    { path = "std::time::SystemTime::now", reason = "Supply time through events" },
+    { path = "std::random::random", reason = "Supply numbers through events" },
+]
+disallowed-types = [
+    { path = "std::time::Instant", reason = "No clock access in the loop" },
+    { path = "std::time::SystemTime", reason = "No clock access in the loop" },
+    { path = "std::hash::RandomState", reason = "No randomized state in the loop" },
+]

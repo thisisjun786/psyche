@@ -5,10 +5,31 @@
 | Job | What it does |
 | --- | --- |
 | **Checks** | The scripts in `scripts/ci/` that can run here, and their tests |
-| **Rust** | Format, Clippy and tests of the crates named in `Cargo.toml` |
+| **Rust** | Format, Clippy and tests for the root workspace and `tests/icarus-replay/` |
 | **Toolbox** | Tests of the skills |
 
 Every push has its own run. A newer commit to a pull request replaces its previous run.
+
+## Icarus replay and loop exploration
+
+`tests/icarus-replay/` has its own Cargo workspace and lockfile. To repeat
+the Rust job's replay checks from the repository root, run
+
+```sh
+cargo fmt --manifest-path tests/icarus-replay/Cargo.toml -- --check
+cargo clippy --manifest-path tests/icarus-replay/Cargo.toml --locked --all-targets -- -D warnings
+cargo test --manifest-path tests/icarus-replay/Cargo.toml --locked
+```
+
+The root workspace tests run the bounded loop search. At 03:17 UTC each
+day, `.github/workflows/loop-explorer.yml` runs the normally ignored
+`full_search` test on the default branch. This separate workflow logs state
+counts for all six cases and stays outside the automatic repair process.
+To repeat it locally, run
+
+```sh
+cargo test --locked --release -p psyche-loop --test explore -- --ignored --exact full_search --nocapture
+```
 
 ## When main fails
 
@@ -35,6 +56,27 @@ For a future review gate, require the same repository, PR author `github-actions
 ## The crates
 
 `Cargo.toml` names the crates that build alone. `core/` is here with its history and stands under `exclude`. `agent-runtime/` is a workspace of its own.
+
+Run `python3 scripts/ci/check_icarus_layers.py` from the root to check Icarus
+dependencies. The workspace must contain the six required packages below.
+The check also covers `psyche-compact` and `psyche-children` independently
+as each joins the workspace. `Checks` uses `cargo metadata --format-version 1 --no-deps --offline`
+to read declarations without fetching or building dependencies.
+
+| Package | Allowed direct workspace dependencies | External libraries |
+| --- | --- | --- |
+| `psyche-types` | None | No |
+| `psyche-loop` | `psyche-types` | No |
+| `psyche-outlets` | `psyche-types` | Yes |
+| `psyche-permission`, `psyche-model` | `psyche-types`, `psyche-outlets` | Yes |
+| `psyche-compact`, `psyche-children` (optional) | `psyche-types`, `psyche-outlets` | Yes |
+| `psyche-record` | `psyche-types`, `psyche-outlets`, `psyche-permission`, `psyche-masking` | Yes |
+
+These rules include optional, target-specific, build and dev dependencies.
+Local paths must lead to the listed workspace packages, even under an alias.
+Remove forbidden declarations and break any reachable workspace dependency
+cycle. Run `python3 -m pytest tests/ci/test_check_icarus_layers.py` to test
+the check against temporary Cargo workspaces.
 
 ## Guide paths
 

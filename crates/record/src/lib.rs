@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
+
+mod codec;
+mod entries;
+mod events;
+mod family;
+mod file;
+mod pieces;
+pub mod tools;
+pub use file::FileStore;
+pub use psyche_outlets::Store;
+use psyche_outlets::store::{Opened, StoreError, Writer};
+use psyche_permission::{Allowed, Gate, fingerprint};
+use psyche_types::{Act, Call, Json, Kind, RunId, SessionKey};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug)]
+pub struct Begun {
+    allowed: Allowed,
+}
+
+impl Begun {
+    pub fn call(&self) -> &Call {
+        self.allowed.call()
+    }
+    pub fn session(&self) -> &SessionKey {
+        self.allowed.session()
+    }
+    pub fn run(&self) -> RunId {
+        self.allowed.run()
+    }
+}
+
+#[derive(Debug)]
+pub enum Refused {
+    OtherSession,
+    OtherRun,
+    Duplicate,
+    OtherGate,
+    Store(StoreError),
+}
+
+type Start = (RunId, u64, u64);
+
+pub struct Session<S> {
+    writer: Writer,
+    run: RunId,
+    // Only reads from earlier openings retain a retry fingerprint.
+    begun: HashMap<Start, Option<[u8; 32]>>,
+    pub(crate) hidden: Vec<String>,
+    lines: Vec<Json>,
+    checked: entries::State,
+    items: Vec<psyche_types::Item>,
+    torn: bool,
+    failed: Option<StoreError>,
+    gate: u64,
+    store: S,
+}
+
+fn identity(key: &SessionKey) -> Value {
+    json!({
+        "product": key.owner.product(),
+        "person": key.owner.person(),
+        "agent": key.owner.agent(),
+        "name": key.name,
+    })
+}
+
+fn recorded_call(allowed: &Allowed) -> Value {
+    let call = allowed.call();
+    let kind = match call.act.kind {
+        Kind::Outward => "outward",
+        Kind::Read => "read",
+        Kind::Child => "child",
+    };
+    json!({
+        "run": allowed.run().0,
+        "id": call.act.id,
+        "rev": call.act.rev,
+        "kind": kind,
+        "tool": call.tool,
+        "args": call.args,
+        "print": fingerprint(allowed.run(), call),
+    })
+}
+
+impl<S: Store> Session<S> {
+    pub async fn open(
+        key: SessionKey,
+        run: RunId,
+        gate: &Gate,
+        store: S,
+    ) -> Result<Self, StoreError> {
+        let Opened {
+            writer,
+            lines,
+            torn,
+        } = store.open(key.clone()).await?;
+        if writer.key() != &key {
+            return Err(StoreError::Taken);
+        }
+        let mut begun = HashMap::new();
+        let mut checked = entries::State::default();
+        let mut items = Vec::new();
+        for (index, line) in lines.iter().enumerate() {
+            let damaged = || StoreError::Damaged {
+                seq: index as u64 + 1,
+            };
+            let entry: Value = serde_json::from_str(&line.0).map_err(|_| damaged())?;
+            if let Some(raw) = entry.get("item") {
+                let item = codec::decode(raw).map_err(|error| match error {
+                    StoreError::Damaged { .. } => damaged(),
+                    other => other,
+                })?;
+                if item.seq != index as u64 + 1 || !checked.check(&key, &item) {
+                    return Err(damaged());
+                }
+                items.push(item);
+            } else if !["allowed", "launched", "note"]
+                .iter()
+                .any(|k| entry.get(k).is_some())
+            {
+                return Err(damaged());
+            }
+            let Some(batch) = entry.get("allowed") else {
+                continue;
+            };
+            if entry["session"] != identity(&key) {
+                return Err(damaged());
+            }
+            let mut seen = HashSet::new();
+            for act in batch.as_array().ok_or_else(damaged)? {
+                let run = RunId(act["run"].as_u64().ok_or_else(damaged)?);
+                let id = act["id"].as_u64().ok_or_else(damaged)?;
+                let rev = act["rev"].as_u64().ok_or_else(damaged)?;
+                let start = (run, id, rev);
+                if !seen.insert(start) {
+                    return Err(damaged());
+                }
+                let print = if act["kind"] == "read" {
+                    let call = Call {
+                        act: Act {
+                            id,
+                            rev,
+                            kind: Kind::Read,
+                        },
+                        tool: act["tool"].as_str().ok_or_else(damaged)?.into(),
+                        args: act["args"].as_str().ok_or_else(damaged)?.into(),
+                    };
+                    let print = fingerprint(run, &call);
+                    if act["print"] != json!(print) {
+                        return Err(damaged());
+                    }
+                    Some(print)
+                } else {
+                    None
+                };
+                if let Some(previous) = begun.insert(start, print)
+                    && (print.is_none() || previous != print || checked.completed(run, id))
+                {
+                    return Err(damaged());
+                }
+            }
+        }
+        Ok(Self {
+            writer,
+            run,
+            begun,
+            hidden: Vec::new(),
+            lines,
+            checked,
+            items,
+            torn,
+            failed: None,
+            gate: gate.id(),
+            store,
+        })
+    }
+
+    pub fn key(&self) -> &SessionKey {
+        self.writer.key()
+    }
+    pub fn run(&self) -> RunId {
+        self.run
+    }
+    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
+        self.hidden = hidden;
+        self
+    }
+    pub fn torn(&self) -> bool {
+        self.torn
+    }
+    pub fn read(&self) -> &[Json] {
+        &self.lines
+    }
+
+    async fn append(&mut self, entry: Value) -> Result<(), StoreError> {
+        self.append_batch(vec![Json(entry.to_string())]).await
+    }
+
+    async fn append_batch(&mut self, lines: Vec<Json>) -> Result<(), StoreError> {
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
+        let after = self.lines.len() as u64;
+        // Cancellation during the await also requires reopening before continuing.
+        self.failed = Some(StoreError::Unsure("append interrupted".into()));
+        match self.store.append(&mut self.writer, after, &lines).await {
+            Ok(seq) if seq == after + lines.len() as u64 => {
+                self.lines.extend(lines);
+                self.failed = None;
+                Ok(())
+            }
+            result => {
+                let error = result
+                    .err()
+                    .unwrap_or_else(|| StoreError::Unsure("unexpected sequence".into()));
+                self.failed = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    pub async fn note(&mut self, line: &str) -> Result<(), StoreError> {
+        let masked =
+            psyche_masking::file_content(&psyche_masking::exact(&self.hidden, line), false);
+        self.append(json!({"session": identity(self.key()), "run": self.run.0, "note": masked}))
+            .await
+    }
+
+    /// Validate the entire batch before writing a single durable record.
+    pub async fn begin(&mut self, all: Vec<Allowed>) -> Result<Vec<Begun>, Refused> {
+        if all.iter().any(|a| a.gate() != self.gate) {
+            return Err(Refused::OtherGate);
+        }
+        if all.iter().any(|a| a.session() != self.key()) {
+            return Err(Refused::OtherSession);
+        }
+        if all.iter().any(|a| a.run() != self.run) {
+            return Err(Refused::OtherRun);
+        }
+        let mut batch = HashSet::with_capacity(all.len());
+        for allowed in &all {
+            let act = allowed.call().act;
+            let key = (allowed.run(), act.id, act.rev);
+            if !batch.insert(key) {
+                return Err(Refused::Duplicate);
+            }
+            if let Some(previous) = self.begun.get(&key)
+                && (act.kind != Kind::Read
+                    || *previous != Some(fingerprint(allowed.run(), allowed.call()))
+                    || self.checked.completed(allowed.run(), act.id))
+            {
+                return Err(Refused::Duplicate);
+            }
+        }
+        let Some(first) = all.first() else {
+            return Ok(Vec::new());
+        };
+        let entry = json!({
+            "session": identity(first.session()),
+            "allowed": all.iter().map(recorded_call).collect::<Vec<_>>(),
+        });
+        self.append(entry).await.map_err(Refused::Store)?;
+        self.begun.extend(batch.into_iter().map(|key| (key, None)));
+        Ok(all.into_iter().map(|allowed| Begun { allowed }).collect())
+    }
+}

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+[workspace]
+
+[package]
+name = "icarus-replay"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license-file = "../../LICENSE"
+
+[dev-dependencies]
+psyche-loop = { path = "../../crates/loop" }
+psyche-record = { path = "../../crates/record" }
+psyche-types = { path = "../../crates/types" }
+psyche-model = { path = "../../crates/model" }
+psyche-outlets = { path = "../../crates/outlets" }
+psyche-permission = { path = "../../crates/permission" }

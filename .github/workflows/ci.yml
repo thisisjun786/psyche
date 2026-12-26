@@ -83,6 +83,8 @@ jobs:
         run: bash scripts/ci/check_action_pins.sh
       - name: Only rust-toolchain.toml names the Rust toolchain
         run: bash scripts/ci/check_rust_toolchain_pin.sh
+      - name: Icarus crates respect their dependency layers
+        run: python3 scripts/ci/check_icarus_layers.py
       - name: Data domains stay apart
         run: python3 scripts/ci/check_domain_boundaries.py
       - name: Calls into the core
@@ -128,6 +130,12 @@ jobs:
         run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      - name: Check Icarus replay formatting
+        run: cargo fmt --manifest-path tests/icarus-replay/Cargo.toml -- --check
+      - name: Lint Icarus replay
+        run: cargo clippy --manifest-path tests/icarus-replay/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Test Icarus replay
+        run: cargo test --manifest-path tests/icarus-replay/Cargo.toml --locked
 
   toolbox:
     name: Toolbox

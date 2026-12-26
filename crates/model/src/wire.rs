@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Deterministic request bytes from the recorded conversation.
+use psyche_types::*;
+use serde_json::{Value, json, value::RawValue};
+use sha2::{Digest, Sha256};
+use std::fmt::Write;
+
+fn field(hash: &mut Sha256, bytes: &[u8]) {
+    hash.update((bytes.len() as u64).to_be_bytes());
+    hash.update(bytes);
+}
+
+/// Salt is fixed per installation. A private run shares its lane's account.
+pub fn affinity(request: &Request, salt: &[u8]) -> String {
+    let mut hash = Sha256::new();
+    field(&mut hash, salt);
+    match &request.affinity {
+        Affinity::Session(session) => {
+            field(&mut hash, b"session");
+            for part in [
+                session.owner.product(),
+                session.owner.person(),
+                session.owner.agent(),
+                &session.name,
+            ] {
+                field(&mut hash, part.as_bytes());
+            }
+        }
+        Affinity::Lane(lane) => {
+            field(&mut hash, b"lane");
+            field(&mut hash, lane.0.as_bytes());
+        }
+    }
+    base16ct::lower::encode_string(&hash.finalize())
+}
+
+fn sorted_tools(request: &Request) -> Vec<&Tool> {
+    let mut tools: Vec<_> = request.tools.iter().collect();
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    tools
+}
+
+/// Sessions with the same stable instructions and tools share this key.
+pub fn cache_key(request: &Request) -> String {
+    shared_key(request, &sorted_tools(request))
+}
+
+fn shared_key(request: &Request, tools: &[&Tool]) -> String {
+    let mut hash = Sha256::new();
+    for value in [&request.lane.0, &request.model, &request.instructions.fixed] {
+        field(&mut hash, value.as_bytes());
+    }
+    for tool in tools {
+        for value in [&tool.name, &tool.about, &tool.schema.0] {
+            field(&mut hash, value.as_bytes());
+        }
+    }
+    base16ct::lower::encode_string(&hash.finalize())
+}
+
+/// Hash only through the final message, excluding the closing array and object.
+pub fn front(wire: &Wire) -> (usize, [u8; 32]) {
+    let len = wire.ends.last().copied().unwrap_or_default();
+    (len, Sha256::digest(&wire.plain[..len]).into())
+}
+
+fn quote(text: &str) -> String {
+    serde_json::to_string(text).expect("serializing a string cannot fail")
+}
+
+// Validate a single JSON value without changing even its outer whitespace.
+fn raw(json: &Json) -> Result<&str, ModelError> {
+    serde_json::from_str::<&RawValue>(&json.0)
+        .map_err(|e| ModelError::Fatal(format!("invalid recorded JSON: {e}")))?;
+    Ok(&json.0)
+}
+
+const MARK: &str = r#","cache_control":{"type":"ephemeral"}"#;
+
+fn messages_header(
+    out: &mut String,
+    marks: &mut Vec<usize>,
+    r: &Request,
+    tools: &[&Tool],
+    affinity: &str,
+) -> Result<(), ModelError> {
+    write!(
+        out,
+        r#","max_tokens":{},"metadata":{{"user_id":{}}}"#,
+        r.max_output,
+        quote(affinity)
+    )
+    .unwrap();
+    // Automatic caching moves the tail on the provider side.
+    marks.push(out.len());
+    let mut config = Vec::new();
+    if let Some(thinking) = &r.thinking {
+        write!(out, r#","thinking":{}"#, raw(thinking)?).unwrap();
+    }
+    if !r.effort.is_empty() && r.effort != "none" {
+        config.push(format!(r#""effort":{}"#, quote(&r.effort)));
+    }
+    if let Some(shape) = &r.shape {
+        config.push(format!(
+            r#""format":{{"type":"json_schema","schema":{}}}"#,
+            raw(&shape.schema)?
+        ));
+    }
+    if !config.is_empty() {
+        write!(out, r#","output_config":{{{}}}"#, config.join(",")).unwrap();
+    }
+    out.push_str(r#","tools":["#);
+    for (i, tool) in tools.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write!(
+            out,
+            r#"{{"name":{},"description":{},"input_schema":{}}}"#,
+            quote(&tool.name),
+            quote(&tool.about),
+            raw(&tool.schema)?
+        )
+        .unwrap();
+        if i + 1 == tools.len() {
+            marks.push(out.len() - 1);
+        }
+    }
+    out.push_str(r#"],"system":["#);
+    if !r.instructions.fixed.is_empty() {
+        write!(
+            out,
+            r#"{{"type":"text","text":{}}}"#,
+            quote(&r.instructions.fixed)
+        )
+        .unwrap();
+        marks.push(out.len() - 1);
+    }
+    if !r.instructions.session.is_empty() {
+        if !r.instructions.fixed.is_empty() {
+            out.push(',');
+        }
+        out.push_str(&json!({"type":"text","text":r.instructions.session}).to_string());
+    }
+    out.push_str(r#"],"messages":["#);
+    Ok(())
+}
+
+fn responses_header(out: &mut String, r: &Request, tools: &[&Tool]) -> Result<(), ModelError> {
+    // Account affinity travels in transport headers for Responses.
+    write!(out, r#","store":false,"include":["reasoning.encrypted_content"],"max_output_tokens":{},"prompt_cache_key":"{}""#, r.max_output, shared_key(r, tools)).unwrap();
+    if !r.effort.is_empty() {
+        write!(out, r#","reasoning":{{"effort":{}}}"#, quote(&r.effort)).unwrap();
+    }
+    if let Some(shape) = &r.shape {
+        write!(
+            out,
+            r#","text":{{"format":{{"type":"json_schema","name":{},"strict":true,"schema":{}}}}}"#,
+            quote(&shape.name),
+            raw(&shape.schema)?
+        )
+        .unwrap();
+    }
+    out.push_str(r#","tools":["#);
+    for (i, tool) in tools.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write!(
+            out,
+            r#"{{"type":"function","name":{},"description":{},"parameters":{}}}"#,
+            quote(&tool.name),
+            quote(&tool.about),
+            raw(&tool.schema)?
+        )
+        .unwrap();
+    }
+    let instructions = [
+        r.instructions.fixed.as_str(),
+        r.instructions.session.as_str(),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n");
+    write!(
+        out,
+        r#"],"instructions":{},"input":["#,
+        quote(&instructions)
+    )
+    .unwrap();
+    Ok(())
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::User => "user",
+        Role::Assistant => "assistant",
+    }
+}
+
+fn messages_block(block: &Block) -> Result<String, ModelError> {
+    Ok(match block {
+        Block::Text(text) => json!({"type":"text","text":text}).to_string(),
+        Block::Image { mime, base64 } => {
+            json!({"type":"image","source":{"type":"base64","media_type":mime,"data":base64}})
+                .to_string()
+        }
+        Block::Call { id, tool, args, .. } => format!(
+            r#"{{"type":"tool_use","id":{},"name":{},"input":{}}}"#,
+            quote(id),
+            quote(tool),
+            raw(args)?
+        ),
+        Block::Result { id, text, error } => {
+            json!({"type":"tool_result","tool_use_id":id,"content":text,"is_error":error})
+                .to_string()
+        }
+        Block::Opaque { raw: item, .. } => raw(item)?.to_owned(),
+    })
+}
+
+fn responses_block(block: &Block) -> Result<String, ModelError> {
+    Ok(match block {
+        Block::Text(text) => json!({"type":"input_text","text":text}).to_string(),
+        Block::Image { mime, base64 } => {
+            json!({"type":"input_image","image_url":format!("data:{mime};base64,{base64}")})
+                .to_string()
+        }
+        Block::Call {
+            id,
+            item_id,
+            tool,
+            args,
+        } => {
+            let mut call =
+                json!({"type":"function_call","call_id":id,"name":tool,"arguments":raw(args)?});
+            if let Some(item_id) = item_id {
+                call["id"] = json!(item_id);
+            }
+            call.to_string()
+        }
+        Block::Result { id, text, .. } => {
+            json!({"type":"function_call_output","call_id":id,"output":text}).to_string()
+        }
+        Block::Opaque { raw: item, .. } => raw(item)?.to_owned(),
+    })
+}
+
+fn flush_content(items: &mut Vec<String>, content: &mut Vec<String>, role: Role) {
+    if !content.is_empty() {
+        items.push(format!(
+            r#"{{"role":"{}","content":[{}]}}"#,
+            role_name(role),
+            content.join(",")
+        ));
+        content.clear();
+    }
+}
+
+// Only visible assistant text survives migration from a Responses output item.
+fn visible_text(item: &Json) -> Vec<Block> {
+    let Ok(value) = serde_json::from_str::<Value>(&item.0) else {
+        return vec![];
+    };
+    if value["type"] != "message" || value["role"] != "assistant" {
+        return vec![];
+    }
+    value["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| part["type"] == "output_text")
+        .filter_map(|part| part["text"].as_str().map(|s| Block::Text(s.into())))
+        .collect()
+}
+
+/// The caller supplies the frozen account affinity and clears provider call
+/// item IDs when migrating history to another model.
+pub fn wire(request: &Request, format: Format, affinity: &str) -> Result<Wire, ModelError> {
+    let tools = sorted_tools(request);
+    let mut marks = Vec::new();
+    let mut out = format!(r#"{{"model":{},"stream":true"#, quote(&request.model));
+    match format {
+        Format::Messages => messages_header(&mut out, &mut marks, request, &tools, affinity)?,
+        Format::Responses => responses_header(&mut out, request, &tools)?,
+    }
+    let mut ends = Vec::with_capacity(request.messages.len());
+    for message in &request.messages {
+        let mut items = Vec::new();
+        let mut content = Vec::new();
+        let mut append = |block: &Block| -> Result<(), ModelError> {
+            match format {
+                Format::Messages => content.push(messages_block(block)?),
+                Format::Responses if matches!(block, Block::Text(_) | Block::Image { .. }) => {
+                    content.push(responses_block(block)?);
+                }
+                Format::Responses => {
+                    flush_content(&mut items, &mut content, message.role);
+                    items.push(responses_block(block)?);
+                }
+            }
+            Ok(())
+        };
+        for block in &message.blocks {
+            if let Block::Opaque {
+                provider,
+                model,
+                raw,
+            } = block
+                && (provider != format.name() || model != &request.model)
+            {
+                if provider == Format::Responses.name() {
+                    for text in visible_text(raw) {
+                        append(&text)?;
+                    }
+                }
+                continue;
+            }
+            append(block)?;
+        }
+        flush_content(&mut items, &mut content, message.role);
+        if items.is_empty() {
+            continue;
+        }
+        if !ends.is_empty() {
+            out.push(',');
+        }
+        out.push_str(&items.join(","));
+        ends.push(out.len());
+    }
+    out.push_str("]}");
+    // Insert only our own marks. Recorded JSON can contain identically named fields.
+    let plain = out.into_bytes();
+    let mut bytes = Vec::with_capacity(plain.len() + marks.len() * MARK.len());
+    let mut start = 0;
+    for &position in &marks {
+        bytes.extend_from_slice(&plain[start..position]);
+        bytes.extend_from_slice(MARK.as_bytes());
+        start = position;
+    }
+    bytes.extend_from_slice(&plain[start..]);
+    Ok(Wire {
+        bytes,
+        plain,
+        ends,
+        marks,
+    })
+}

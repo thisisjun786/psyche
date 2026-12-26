@@ -1,5 +1,16 @@
 [workspace]
-members = ["crates/storage", "crates/cognition", "crates/masking", "crates/mock-gateway"]
+members = [
+    "crates/storage",
+    "crates/cognition",
+    "crates/masking",
+    "crates/mock-gateway",
+    "crates/types",
+    "crates/loop",
+    "crates/outlets",
+    "crates/permission",
+    "crates/model",
+    "crates/record",
+]
 # Here with its history, but it does not build alone yet (docs/development/not-running-yet.md).
 exclude = ["core"]
 resolver = "3"

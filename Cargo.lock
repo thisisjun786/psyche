@@ -1003,6 +1003,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "psyche-loop"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "psyche-types",
+]
+
+[[package]]
 name = "psyche-masking"
 version = "0.1.0-alpha.2"
 dependencies = [
@@ -1019,6 +1026,46 @@ version = "0.1.0-alpha.2"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "psyche-model"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "base16ct",
+ "psyche-outlets",
+ "psyche-types",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "psyche-outlets"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "psyche-types",
+]
+
+[[package]]
+name = "psyche-permission"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "psyche-types",
+ "sha2",
+]
+
+[[package]]
+name = "psyche-record"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "psyche-masking",
+ "psyche-outlets",
+ "psyche-permission",
+ "psyche-types",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]
@@ -1045,6 +1092,10 @@ dependencies = [
  "url",
  "uuid",
 ]
+
+[[package]]
+name = "psyche-types"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "quote"

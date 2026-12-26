@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+[package]
+name = "psyche-loop"
+version.workspace = true
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+psyche-types = { path = "../types" }

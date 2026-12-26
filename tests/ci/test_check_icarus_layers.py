@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+"""Exercise the layer check against Cargo's own description of small workspaces."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from scripts.ci import check_icarus_layers
+
+
+def crate(directory: Path, name: str, dependencies: str = "") -> None:
+    (directory / "src").mkdir(parents=True)
+    (directory / "src/lib.rs").touch()
+    (directory / "Cargo.toml").write_text(
+        f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
+        f"[dependencies]\n{dependencies}\n",
+        encoding="utf-8",
+    )
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Path:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n'
+        '[workspace.dependencies]\npsyche-types = { path = "crates/types" }\n',
+        encoding="utf-8",
+    )
+    types = "psyche-types.workspace = true\n"
+    outlets = types + 'psyche-outlets = { path = "../outlets" }\n'
+    for name, deps in {
+        "types": "",
+        "loop": 'items = { package = "psyche-types", path = "../types" }',
+        "outlets": types,
+        "permission": outlets,
+        "model": outlets + 'external-library = "1"',
+        "record": outlets + 'psyche-permission = { path = "../permission" }\n'
+                            'psyche-masking = { path = "../masking" }',
+        "masking": "",
+    }.items():
+        crate(root / "crates" / name, f"psyche-{name}", deps)
+    return root
+
+
+def add(root: Path, name: str, declaration: str) -> None:
+    with (root / "crates" / name / "Cargo.toml").open("a", encoding="utf-8") as manifest:
+        manifest.write(declaration + "\n")
+
+
+def test_allowed_edges_and_external_library(workspace: Path) -> None:
+    assert check_icarus_layers.check_repo(workspace) == []
+
+
+@pytest.mark.parametrize("names", [("compact",), ("children",), ("compact", "children")])
+def test_optional_layers_can_arrive_independently(workspace: Path, names: tuple[str, ...]) -> None:
+    for name in names:
+        crate(workspace / "crates" / name, f"psyche-{name}",
+              'psyche-types.workspace = true\npsyche-outlets = { path = "../outlets" }')
+    assert check_icarus_layers.check_repo(workspace) == []
+
+
+@pytest.mark.parametrize("owner,peer", [("compact", "children"), ("children", "compact")])
+def test_optional_layers_cannot_depend_on_each_other(workspace: Path, owner: str, peer: str) -> None:
+    crate(workspace / "crates" / peer, f"psyche-{peer}")
+    crate(workspace / "crates" / owner, f"psyche-{owner}",
+          f'[dev-dependencies]\nother = {{ package = "psyche-{peer}", path = "../{peer}" }}')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any(f"psyche-{owner} -> psyche-{peer} as other" in error for error in errors)
+
+
+@pytest.mark.parametrize("owner", ["types", "loop"])
+def test_no_external_dependencies_in_pure_crates(workspace: Path, owner: str) -> None:
+    add(workspace, owner, 'external-library = "1"')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any(f"psyche-{owner} -> external-library" in error for error in errors)
+
+
+@pytest.mark.parametrize("section", [
+    "dev-dependencies",
+    "build-dependencies",
+    "target.'cfg(windows)'.dependencies",
+])
+def test_renamed_forbidden_dependency(workspace: Path, section: str) -> None:
+    add(workspace, "model", f'[{section}]\ngate = {{ package = "psyche-permission", path = "../permission" }}')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any("psyche-model -> psyche-permission as gate" in error for error in errors)
+
+
+@pytest.mark.parametrize("name", ["unrelated", "psyche-types"])
+def test_path_outside_workspace_even_with_allowed_name(workspace: Path, name: str) -> None:
+    crate(workspace.parent / "outside", name)
+    add(workspace, "outlets", f'other = {{ package = "{name}", path = "../../../outside", optional = true }}')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any(f"psyche-outlets -> {name} as other" in error for error in errors)
+
+
+def test_dev_cycle_through_masking(workspace: Path) -> None:
+    add(workspace, "masking", '[dev-dependencies]\npsyche-record = { path = "../record" }')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any("cycle" in e and "psyche-record" in e and "psyche-masking" in e for e in errors)
+
+
+def test_cli_requires_every_layer(workspace: Path) -> None:
+    (workspace / "crates/loop").rename(workspace / "removed")
+    result = subprocess.run(
+        [sys.executable, check_icarus_layers.__file__, "--root", workspace],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 1
+    assert "Add psyche-loop" in result.stderr

@@ -1,0 +1,436 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Trusted tool adapters own process handles. The journal alone authorizes
+//! opening a gate or inspecting an effect after its worker tree has gone.
+
+use super::{Begun, Refused, Session, Store, identity};
+use psyche_outlets::{BoxFuture, store::StoreError};
+use psyche_types::{ActResult, RunId, SessionKey};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Identity {
+    pub pid: u32,
+    /// OS process start time in the adapter's stable native units.
+    pub start_time: u64,
+    /// Fresh random 128-bit value set in the worker environment before spawn.
+    pub launch_id: [u8; 16],
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Launched {
+    #[serde(with = "run_id")]
+    pub run: RunId,
+    pub act: u64,
+    pub revision: u64,
+    pub identity: Identity,
+}
+
+mod run_id {
+    use psyche_types::RunId;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(run: &RunId, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(run.0)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<RunId, D::Error> {
+        u64::deserialize(input).map(RunId)
+    }
+}
+
+#[derive(Debug)]
+pub enum LaunchError {
+    Refused(Refused),
+    /// No worker can act.
+    Spawn(String),
+    /// The receipt is durable but gate delivery is uncertain. Recover it.
+    Unknown(Launched),
+}
+
+/// Single-use authority, never deserialized from the journal.
+pub struct Release<'a>(&'a Launched);
+
+impl Release<'_> {
+    pub fn receipt(&self) -> &Launched {
+        self.0
+    }
+}
+
+/// Drop (including cancellation or host death) must close the gate without
+/// acting. Only an explicit release matching this worker may open it.
+pub trait Pending: Send {
+    fn identity(&self) -> Identity;
+    fn release(self: Box<Self>, permit: Release<'_>) -> Option<Box<dyn Running>>;
+}
+
+pub trait Running: Send {
+    /// Cancellation must leave the handle usable for stop. Report Unknown
+    /// when the result for the model could not be established.
+    fn finish(&mut self) -> BoxFuture<'_, ActResult>;
+    /// End the entire tree. True confirms that all of it is gone.
+    fn stop(self: Box<Self>) -> BoxFuture<'static, bool>;
+}
+
+pub enum Reopened {
+    Alive(Box<dyn Running>),
+    Gone,
+    CannotTell,
+}
+
+/// The tree for this exact recorded act has been confirmed gone.
+pub struct Gone<'a> {
+    session: &'a SessionKey,
+    receipt: &'a Launched,
+}
+
+impl Gone<'_> {
+    pub fn session(&self) -> &SessionKey {
+        self.session
+    }
+
+    pub fn receipt(&self) -> &Launched {
+        self.receipt
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Effect {
+    Happened,
+    DidNotHappen,
+    Unknown,
+}
+
+pub trait Tools: Send + Sync {
+    /// Spawn behind a closed gate. Cancellation must also fail closed.
+    fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>>;
+
+    /// Verify all identity fields before returning a handle. Never signal
+    /// a reused pid. Report CannotTell if the tree cannot be accounted for.
+    fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened>;
+
+    fn check<'a>(&'a self, act: Gone<'a>) -> BoxFuture<'a, Effect>;
+}
+
+impl<S: Store> Session<S> {
+    /// The pending handle stays private across the sync. There is no await
+    /// between successful append and delivery of the release capability.
+    pub async fn launch(
+        &mut self,
+        tools: &dyn Tools,
+        begun: Begun,
+    ) -> Result<(Launched, Box<dyn Running>), LaunchError> {
+        if let Some(error) = &self.failed {
+            return Err(LaunchError::Refused(Refused::Store(error.clone())));
+        }
+        if begun.allowed.gate() != self.gate {
+            return Err(LaunchError::Refused(Refused::OtherGate));
+        }
+        if begun.session() != self.key() {
+            return Err(LaunchError::Refused(Refused::OtherSession));
+        }
+        if begun.run() != self.run() {
+            return Err(LaunchError::Refused(Refused::OtherRun));
+        }
+        let run = begun.run();
+        let act = begun.call().act;
+        let pending = tools.launch(begun).await.map_err(LaunchError::Spawn)?;
+        let receipt = Launched {
+            run,
+            act: act.id,
+            revision: act.rev,
+            identity: pending.identity(),
+        };
+        self.append(json!({"session": identity(self.key()), "launched": receipt}))
+            .await
+            .map_err(|error| LaunchError::Refused(Refused::Store(error)))?;
+        match pending.release(Release(&receipt)) {
+            Some(worker) => Ok((receipt, worker)),
+            None => Err(LaunchError::Unknown(receipt)),
+        }
+    }
+
+    /// Recover a launch by zero-based index in `read()`. An arbitrary
+    /// caller-supplied identity cannot authorize a stop or an effect check.
+    pub async fn recover(&mut self, tools: &dyn Tools, index: usize) -> Result<Effect, StoreError> {
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
+        #[derive(Deserialize)]
+        struct Entry {
+            session: serde_json::Value,
+            launched: Launched,
+        }
+        let damaged = StoreError::Damaged {
+            seq: (index as u64).saturating_add(1),
+        };
+        let entry: Entry = self
+            .read()
+            .get(index)
+            .and_then(|line| serde_json::from_str(&line.0).ok())
+            .filter(|entry: &Entry| {
+                entry.session == identity(self.key()) && entry.launched.run == self.run()
+            })
+            .ok_or(damaged)?;
+        let receipt = &entry.launched;
+        match tools.reopen(&receipt.identity).await {
+            Reopened::Alive(worker) => {
+                // Even successful stop requires independent confirmation.
+                let _ = worker.stop().await;
+                if !matches!(tools.reopen(&receipt.identity).await, Reopened::Gone) {
+                    return Ok(Effect::Unknown);
+                }
+            }
+            Reopened::CannotTell => return Ok(Effect::Unknown),
+            Reopened::Gone => {}
+        }
+        Ok(tools
+            .check(Gone {
+                session: self.key(),
+                receipt,
+            })
+            .await)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_outlets::store::{Opened, Writer};
+    use psyche_permission::{Decision, Gate, Rules};
+    use psyche_types::{Act, Call, Json, Kind, Owner};
+    use std::sync::{Arc, Mutex};
+
+    const ID: Identity = Identity {
+        pid: 42,
+        start_time: 99,
+        launch_id: [7; 16],
+    };
+
+    #[derive(Clone, Default)]
+    struct Fake {
+        log: Arc<Mutex<Vec<&'static str>>>,
+        fail_sync: bool,
+        confirm_stop: bool,
+    }
+
+    impl Fake {
+        fn event(&self, name: &'static str) {
+            self.log.lock().unwrap().push(name);
+        }
+
+        async fn begin(&self) -> (Session<Self>, Begun) {
+            let gate = Gate::new(Box::new(self.clone()));
+            let key = SessionKey {
+                owner: Owner::new("app", "person", "agent").unwrap(),
+                name: "session".into(),
+            };
+            let mut session = Session::open(key, RunId(7), &gate, self.clone())
+                .await
+                .unwrap();
+            let call = Call {
+                act: Act {
+                    id: 13,
+                    rev: 4,
+                    kind: Kind::Outward,
+                },
+                tool: "fake".into(),
+                args: "{}".into(),
+            };
+            let Decision::Allowed(token) = gate.decide(session.key(), session.run(), call, None)
+            else {
+                panic!("expected permission")
+            };
+            let begun = session.begin(vec![token]).await.unwrap().pop().unwrap();
+            (session, begun)
+        }
+    }
+
+    impl Rules for Fake {
+        fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+            Some(true)
+        }
+    }
+
+    impl Store for Fake {
+        fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
+            Box::pin(async move {
+                Ok(Opened {
+                    writer: Writer::issue(key, 1),
+                    lines: vec![],
+                    torn: false,
+                })
+            })
+        }
+
+        fn append<'a>(
+            &'a self,
+            _: &'a mut Writer,
+            after: u64,
+            lines: &'a [Json],
+        ) -> BoxFuture<'a, Result<u64, StoreError>> {
+            Box::pin(async move {
+                assert_eq!(lines.len(), 1);
+                if after == 0 {
+                    self.event("allowed");
+                } else {
+                    let line: serde_json::Value = serde_json::from_str(&lines[0].0).unwrap();
+                    assert_eq!(
+                        line["launched"],
+                        json!({
+                            "run": 7, "act": 13, "revision": 4,
+                            "identity": {"pid": 42, "start_time": 99, "launch_id": vec![7u8; 16]}
+                        })
+                    );
+                    if self.fail_sync {
+                        self.event("failed");
+                        return Err(StoreError::Unsure("sync failed".into()));
+                    }
+                    self.event("synced");
+                }
+                Ok(after + 1)
+            })
+        }
+    }
+
+    struct Waiting(Option<Fake>);
+
+    impl Drop for Waiting {
+        fn drop(&mut self) {
+            if let Some(fake) = &self.0 {
+                fake.event("closed");
+            }
+        }
+    }
+
+    impl Pending for Waiting {
+        fn identity(&self) -> Identity {
+            ID
+        }
+
+        fn release(mut self: Box<Self>, permit: Release<'_>) -> Option<Box<dyn Running>> {
+            assert_eq!(permit.receipt().identity, ID);
+            let fake = self.0.take().unwrap();
+            fake.event("released");
+            Some(Box::new(fake))
+        }
+    }
+
+    impl Running for Fake {
+        fn finish(&mut self) -> BoxFuture<'_, ActResult> {
+            Box::pin(async { ActResult::Unknown })
+        }
+
+        fn stop(self: Box<Self>) -> BoxFuture<'static, bool> {
+            Box::pin(async move {
+                self.event("stop");
+                true
+            })
+        }
+    }
+
+    impl Tools for Fake {
+        fn launch(&self, _: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
+            Box::pin(async move {
+                self.event("pending");
+                Ok(Box::new(Waiting(Some(self.clone()))) as Box<dyn Pending>)
+            })
+        }
+
+        fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
+            Box::pin(async move {
+                assert_eq!(identity, &ID);
+                self.event("reopen");
+                if !self.log.lock().unwrap().contains(&"stop") {
+                    Reopened::Alive(Box::new(self.clone()))
+                } else if self.confirm_stop {
+                    Reopened::Gone
+                } else {
+                    Reopened::CannotTell
+                }
+            })
+        }
+
+        fn check<'a>(&'a self, act: Gone<'a>) -> BoxFuture<'a, Effect> {
+            Box::pin(async move {
+                assert_eq!(act.session().name, "session");
+                assert_eq!(
+                    act.receipt(),
+                    &Launched {
+                        run: RunId(7),
+                        act: 13,
+                        revision: 4,
+                        identity: ID
+                    }
+                );
+                self.event("check");
+                Effect::Happened
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn receipt_sync_precedes_release_and_recovery_requires_confirmation() {
+        for confirm_stop in [true, false] {
+            let fake = Fake {
+                confirm_stop,
+                ..Fake::default()
+            };
+            let (mut session, begun) = fake.begin().await;
+            let (_, mut worker) = session.launch(&fake, begun).await.unwrap();
+            assert_eq!(worker.finish().await, ActResult::Unknown);
+            drop(worker);
+            let effect = session.recover(&fake, 1).await.unwrap();
+            let mut events = vec![
+                "allowed", "pending", "synced", "released", "reopen", "stop", "reopen",
+            ];
+            if confirm_stop {
+                assert_eq!(effect, Effect::Happened);
+                events.push("check");
+            } else {
+                assert_eq!(effect, Effect::Unknown);
+            }
+            assert_eq!(*fake.log.lock().unwrap(), events);
+        }
+    }
+
+    #[tokio::test]
+    async fn another_run_cannot_launch_or_recover_the_worker() {
+        let fake = Fake::default();
+        let (mut session, begun) = fake.begin().await;
+        session.run = RunId(8);
+        assert!(matches!(
+            session.launch(&fake, begun).await,
+            Err(LaunchError::Refused(Refused::OtherRun))
+        ));
+        assert_eq!(*fake.log.lock().unwrap(), ["allowed"]);
+
+        let (mut session, begun) = fake.begin().await;
+        let (receipt, _worker) = session.launch(&fake, begun).await.unwrap();
+        assert_eq!(receipt.run, RunId(7));
+        session.run = RunId(8);
+        assert!(matches!(
+            session.recover(&fake, 1).await,
+            Err(StoreError::Damaged { seq: 2 })
+        ));
+        assert!(!fake.log.lock().unwrap().contains(&"reopen"));
+    }
+
+    #[tokio::test]
+    async fn failed_receipt_sync_drops_gate_without_release() {
+        let fake = Fake {
+            fail_sync: true,
+            ..Fake::default()
+        };
+        let (mut session, begun) = fake.begin().await;
+        assert!(matches!(
+            session.launch(&fake, begun).await,
+            Err(LaunchError::Refused(Refused::Store(StoreError::Unsure(_))))
+        ));
+        assert_eq!(session.read().len(), 1);
+        assert_eq!(
+            *fake.log.lock().unwrap(),
+            ["allowed", "pending", "failed", "closed"]
+        );
+    }
+}

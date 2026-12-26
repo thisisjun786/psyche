@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use crate::Owner;
+use alloc::{string::String, sync::Arc, vec::Vec};
+use core::{
+    fmt,
+    sync::atomic::{AtomicBool, Ordering},
+};
+/// JSON text. A body is carried as text so that what was recorded and what is sent are the same bytes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Json(pub String);
+/// Milliseconds since the epoch. Time is always handed in, never read here.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+pub struct At(pub u64);
+/// Set once by the host. A plug, a model and an engine look at it between their own steps.
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+impl fmt::Debug for Cancel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Cancel({})", self.is_cancelled())
+    }
+}
+/// Text a plug adds for the model. It is recorded once and sent as recorded ever after, never made again.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Note {
+    pub text: String,
+    pub from: Vec<SourceRef>,
+    pub seen: Seen,
+}
+/// `ModelOnly` text is in the run's own record and in requests, and never in what a person reads or exports.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Seen {
+    Everyone,
+    ModelOnly,
+}
+/// A thing something was made from, at the revision that was read.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct SourceRef {
+    pub id: String,
+    pub revision: u64,
+}
+
+/// Names one step for good. The same work has the same key after a restart, so it is made from what the step is about
+/// (its source and revision, or its slot of World time) and never from a random number or from now.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct StepKey(pub String);
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Step {
+    pub engine: String,
+    pub owner: Owner,
+    pub key: StepKey,
+    pub basis: Vec<SourceRef>,
+    pub seen: Option<u64>,
+}
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Proposal {
+    pub kind: String,
+    pub at: At,
+    pub body: Json,
+    pub made_from: Vec<SourceRef>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refusal {
+    Stopped,
+    Withdrawn,
+    Changed,
+    NotHeld,
+    NotAllowed,
+    Invalid,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Committed {
+    Written(u64),
+    Already(u64),
+    Refused(Refusal),
+}
+/// It is not known whether it was written. The caller asks again with `claim`: the key makes that safe.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Unsure(pub String);
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Record {
+    pub seq: u64,
+    pub engine: String,
+    pub owner: Owner,
+    pub key: StepKey,
+    pub proposal: Proposal,
+}
+
+/// An answer that must have a shape. The run asks again in the same conversation, at most `tries` times in all.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Shape {
+    pub name: String,
+    pub schema: Json,
+    pub tries: u64,
+}
+/// Who goes first. `Idle` starts only when nothing else waits, and is cancelled when something else comes.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Urgency {
+    Idle,
+    Work,
+    Person,
+}
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Limits {
+    pub turns: u64,
+    pub retries: u64,
+    pub deaths: u64,
+    pub all_deaths: u64,
+    pub ms: u64,
+}
+/// Requests that share their front. The same for every run of one kind of step: never a step's own id.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Lane(pub String);
+/// A short run that opens no session. It has no field for tools, a person to ask or a place to keep its text, so it
+/// can do nothing outward. Dying in it loses only the answer: the step is done again from its start.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Private {
+    pub looks: Vec<Look>,
+    pub owner: Owner,
+    pub label: String,
+    pub lane: Lane,
+    pub model: String,
+    pub effort: String,
+    /// The same bytes for every run of this kind. What differs goes into `input`.
+    pub instructions: String,
+    pub input: String,
+    pub shape: Shape,
+    pub urgency: Urgency,
+    pub limits: Limits,
+}
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum PrivateEnd {
+    /// Parsed as JSON and checked against the schema. Whether it is true is for the engine and the commit seat.
+    Answer(Json),
+    Unreadable,
+    TooLong,
+    Cancelled,
+    Yielded,
+    /// The provider refused the request or the answer was still arriving
+    /// when `limits.ms` elapsed. The step keeps the counted try.
+    Refused(String),
+    /// The model was unreachable or never began answering. Return the try.
+    ModelFailed(String),
+}
+pub struct Finished {
+    pub end: PrivateEnd,
+    pub usage: Vec<Usage>,
+}
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Block {
+    Text(String),
+    Image {
+        mime: String,
+        base64: String,
+    },
+    Call {
+        item_id: Option<String>,
+        id: String,
+        tool: String,
+        args: Json,
+    },
+    Result {
+        id: String,
+        text: String,
+        error: bool,
+    },
+    /// Signed thinking and the like: kept as it came and sent back as it came, to the same provider only.
+    Opaque {
+        model: String,
+        provider: String,
+        raw: Json,
+    },
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    User,
+    Assistant,
+}
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ConversationItem {
+    pub role: Role,
+    pub blocks: Vec<Block>,
+}
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Tool {
+    pub name: String,
+    pub about: String,
+    pub schema: Json,
+}
+/// Two parts, sent in this order. Neither holds anything of today: no date, folder, mood or memory. Those are notes.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Instructions {
+    /// The same for every session of this kind of agent. The mark for the cache stands at its end.
+    pub fixed: String,
+    /// What differs from session to session and stays the same within one.
+    pub session: String,
+}
+/// Which account the requests should stay on, because a cache belongs to one account. The adapter sends a salted hash
+/// of it and never the name. The salt is kept with the installation, so the value is the same after a restart.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Affinity {
+    Session(crate::SessionKey),
+    Lane(Lane),
+}
+/// Built from the record alone. No clock, no random number, no map without an order.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Request {
+    pub model: String,
+    pub thinking: Option<Json>,
+    pub effort: String,
+    pub max_output: u32,
+    /// With the model, the fixed instructions and the tools it makes the key of the front. Shared between sessions.
+    pub lane: Lane,
+    pub affinity: Affinity,
+    pub tools: Vec<Tool>,
+    pub instructions: Instructions,
+    pub messages: Vec<ConversationItem>,
+    pub shape: Option<Shape>,
+}
+/// One request in two forms. `bytes` is what is sent. `plain` is the same without the marks for the cache, because in
+/// `anthropic-messages` the marks move to the end with every request. Messages stand last in `plain`, after all settings.
+/// The rule of condition 0-2: the next request of the session begins with `plain[..ends.last()]` of this one, unless
+/// the record gives a `Reset` between the two. Where the marks stand, and that there are at most four, is another test.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Wire {
+    pub bytes: Vec<u8>,
+    pub plain: Vec<u8>,
+    /// Where each message ends in `plain`.
+    pub ends: Vec<usize>,
+    /// Where each mark stands, as places in `plain`. Empty when the format has none.
+    pub marks: Vec<usize>,
+}
+impl Wire {
+    /// Condition 0-2 for two requests that follow each other. The CI test calls this and nothing of its own.
+    pub fn is_continued_by(&self, next: &Wire) -> bool {
+        let end = self.ends.last().copied().unwrap_or(0);
+        end > 0
+            && end <= self.plain.len()
+            && next.ends.contains(&end)
+            && next.plain.get(..end) == self.plain.get(..end)
+    }
+}
+/// Why the front of a request may differ from the last one. Recorded each time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reset {
+    Shortened,
+    ModelChanged,
+    Withdrawn,
+}
+/// Every count is `None` when the provider did not report it. Not reported is not zero.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Usage {
+    pub input: Option<u64>,
+    pub cache_read: Option<u64>,
+    pub cache_write: Option<u64>,
+    pub output: Option<u64>,
+    /// The model and the account that really answered, when the gateway says so.
+    pub model: Option<String>,
+    pub account: Option<String>,
+}
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Stop {
+    Done,
+    Calls,
+    CutOff,
+    Refused,
+}
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Piece {
+    Text(String),
+    Block(Block),
+    Usage(Usage),
+    End(Stop),
+}
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ModelError {
+    Later {
+        after_ms: Option<u64>,
+    },
+    TooLong,
+    /// The provider read this request and would refuse the same bytes again.
+    Refused(String),
+    /// The model is unavailable due to its key, address, account or gateway.
+    /// Also use this when the failure cannot be distinguished from a refusal.
+    Fatal(String),
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Messages,
+    Responses,
+}
+impl Format {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Messages => "anthropic-messages",
+            Self::Responses => "openai-responses",
+        }
+    }
+}
+/// Ordered pieces remain available for diagnosis even if no terminal event arrived.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub blocks: Vec<Block>,
+    pub end: Option<Stop>,
+    pub native_stop: Option<String>,
+}
+/// One attempt, even if cancelled. Unknown provider counts stay absent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    pub request: u64,
+    pub attempt: u64,
+    pub model: String,
+    pub format: Format,
+    pub sent_ms: u64,
+    pub first_piece_ms: Option<u64>,
+    pub ended_ms: u64,
+    pub plain: Option<u64>,
+    pub read: Option<u64>,
+    pub written: Option<u64>,
+    pub output: Option<u64>,
+    pub actual_model: Option<String>,
+    pub account: Option<String>,
+    pub front_len: usize,
+    pub front: [u8; 32],
+    pub reset: Option<Reset>,
+    pub miss_reason: Option<String>,
+}
+
+/// HYPOTHESIS. A tool that only looks. It has no kind to set: the host runs it as a read and nothing else, so an outward
+/// act or a child cannot be put here. What it may reach is decided by `Looks`, which belongs to the engine, and an
+/// engine's crate knows neither tools nor a network.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Look {
+    pub name: String,
+    pub about: String,
+    pub schema: Json,
+}
+/// One or more. A step with several runs is for people who must not know each other's thoughts: no run sees the input or
+/// the answer of another. All answers are needed, and they become one proposal.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Runs {
+    pub first: alloc::boxed::Box<Private>,
+    /// HYPOTHESIS: more than one.
+    pub others: Vec<Private>,
+}
+impl Runs {
+    pub fn one(run: Private) -> Self {
+        Self {
+            first: alloc::boxed::Box::new(run),
+            others: Vec::new(),
+        }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &Private> {
+        core::iter::once(self.first.as_ref()).chain(&self.others)
+    }
+}
+/// A run that was really sent, and its answer.
+pub struct Asked<'a> {
+    pub run: &'a Private,
+    pub answer: &'a Json,
+}

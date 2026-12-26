@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Immutable journal entries and pure decisions for replay.
+
+use crate::{Limits, Note, SessionKey, SourceRef};
+use alloc::{string::String, vec::Vec};
+
+/// Call IDs and question item IDs still needed after the cut, in journal order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Anchors {
+    pub open_calls: Vec<String>,
+    pub unanswered_questions: Vec<u64>,
+    pub unknown_outcomes: Vec<String>,
+}
+
+/// An appended replacement for the request prefix. Original items stay in the journal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shortened {
+    /// ID of the last item covered by the summary.
+    pub cut: u64,
+    /// Exact text sent to the model, including any formatting.
+    pub summary: String,
+    /// Sources of every note summarized. Withdrawal of any source invalidates the summary.
+    pub from: Vec<SourceRef>,
+    pub notes: Vec<Note>,
+    pub anchors: Anchors,
+    pub reason: String,
+}
+
+impl Shortened {
+    /// Compare against the original cut and its outstanding work. Replay uses the
+    /// recorded summary and notes directly, without calling the shortening outlet.
+    pub fn matches_cut(&self, cut: u64, anchors: &Anchors) -> bool {
+        self.cut == cut && self.anchors == *anchors && !self.reason.trim().is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChildGrant {
+    pub tools: Vec<String>,
+    pub folder: String,
+    pub limits: Limits,
+}
+
+/// Recorded by the parent before opening the child's journal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChildStarted {
+    pub call_id: String,
+    pub child: SessionKey,
+    pub grant: ChildGrant,
+}
+
+/// The first entry in the journal identified by `ChildStarted::child`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChildFirst {
+    pub parent: SessionKey,
+    pub call_id: String,
+    pub grant: ChildGrant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildHow {
+    Done,
+    Failed,
+    Blocked,
+    Cut,
+    Unknown,
+}
+
+/// The completion and its tool result are a single parent journal entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChildSettled {
+    pub call_id: String,
+    pub how: ChildHow,
+    pub result: String,
+}
+
+impl ChildGrant {
+    /// Folders are resolved by the host against a fixed root before recording.
+    /// This lexical check cannot resolve symlinks or authorize filesystem access.
+    pub fn is_subset_of(&self, parent: &Self) -> bool {
+        fn valid(folder: &str) -> bool {
+            !folder.is_empty()
+                && !folder.contains(['\0', '\\'])
+                && !folder.starts_with("//")
+                && !folder.split('/').any(|part| part == "..")
+        }
+        let child = &self.limits;
+        let max = &parent.limits;
+        if !valid(&self.folder)
+            || !valid(&parent.folder)
+            || self.folder.starts_with('/') != parent.folder.starts_with('/')
+            || child.turns > max.turns
+            || child.retries > max.retries
+            || child.deaths > max.deaths
+            || child.all_deaths > max.all_deaths
+            || child.ms > max.ms
+        {
+            return false;
+        }
+        fn components(folder: &str) -> impl Iterator<Item = &str> {
+            folder.split('/').filter(|part| !matches!(*part, "" | "."))
+        }
+        let mut path = components(&self.folder);
+        components(&parent.folder).all(|component| path.next() == Some(component))
+            && self.tools.iter().all(|tool| parent.tools.contains(tool))
+    }
+}
+
+impl ChildStarted {
+    pub fn first(&self, parent: &SessionKey) -> ChildFirst {
+        ChildFirst {
+            parent: parent.clone(),
+            call_id: self.call_id.clone(),
+            grant: self.grant.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildError {
+    InvalidIdentity,
+    GrantExceeded,
+    DuplicateCall,
+    DuplicateChild,
+    UnknownCall,
+    AlreadySettled,
+    JournalMismatch,
+}
+
+/// Only a confirmed empty journal permits launch. A read failure must propagate
+/// to the caller before making this decision.
+#[derive(Debug, Clone, Copy)]
+pub enum ChildJournal<'a> {
+    Empty,
+    Running(&'a ChildFirst),
+    Ended(&'a ChildFirst, ChildHow, &'a str),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChildRevival<'a> {
+    Launch(&'a SessionKey, ChildFirst),
+    Resume(&'a SessionKey),
+    Settle(ChildSettled),
+    Settled(&'a ChildSettled),
+}
+
+/// Rebuilt from one parent's entries in append order. Settled calls keep their
+/// identities reserved for the lifetime of the session.
+#[derive(Debug)]
+pub struct ChildHistory {
+    parent: SessionKey,
+    grant: ChildGrant,
+    calls: Vec<(ChildStarted, Option<ChildSettled>)>,
+}
+
+impl ChildHistory {
+    pub fn new(parent: SessionKey, grant: ChildGrant) -> Self {
+        Self {
+            parent,
+            grant,
+            calls: Vec::new(),
+        }
+    }
+
+    pub fn start(&mut self, start: ChildStarted) -> Result<(), ChildError> {
+        if start.call_id.trim().is_empty()
+            || start.child.name.trim().is_empty()
+            || start.child.owner != self.parent.owner
+            || start.child == self.parent
+        {
+            return Err(ChildError::InvalidIdentity);
+        }
+        if !start.grant.is_subset_of(&self.grant) {
+            return Err(ChildError::GrantExceeded);
+        }
+        for (known, _) in &self.calls {
+            if known.call_id == start.call_id {
+                return Err(ChildError::DuplicateCall);
+            }
+            if known.child == start.child {
+                return Err(ChildError::DuplicateChild);
+            }
+        }
+        self.calls.push((start, None));
+        Ok(())
+    }
+
+    pub fn settle(&mut self, entry: ChildSettled) -> Result<(), ChildError> {
+        let (_, settled) = self
+            .calls
+            .iter_mut()
+            .find(|(start, _)| start.call_id == entry.call_id)
+            .ok_or(ChildError::UnknownCall)?;
+        if settled.is_some() {
+            return Err(ChildError::AlreadySettled);
+        }
+        *settled = Some(entry);
+        Ok(())
+    }
+
+    pub fn pending(&self) -> impl Iterator<Item = &ChildStarted> {
+        self.calls
+            .iter()
+            .filter_map(|(start, settled)| settled.is_none().then_some(start))
+    }
+
+    /// Read the journal under `child` for each pending start. A proposed
+    /// settlement takes effect only after the parent appends it and calls `settle`.
+    pub fn revive(
+        &self,
+        call_id: &str,
+        child: &SessionKey,
+        journal: ChildJournal<'_>,
+    ) -> Result<ChildRevival<'_>, ChildError> {
+        let (start, settled) = self
+            .calls
+            .iter()
+            .find(|(start, _)| start.call_id == call_id)
+            .ok_or(ChildError::UnknownCall)?;
+        if child != &start.child {
+            return Err(ChildError::JournalMismatch);
+        }
+        if let Some(entry) = settled {
+            return Ok(ChildRevival::Settled(entry));
+        }
+        let first = match journal {
+            ChildJournal::Empty => {
+                return Ok(ChildRevival::Launch(
+                    &start.child,
+                    start.first(&self.parent),
+                ));
+            }
+            ChildJournal::Running(first) | ChildJournal::Ended(first, ..) => first,
+        };
+        if first.parent != self.parent
+            || first.call_id != start.call_id
+            || first.grant != start.grant
+        {
+            return Err(ChildError::JournalMismatch);
+        }
+        if let ChildJournal::Ended(_, how, result) = journal {
+            return Ok(ChildRevival::Settle(ChildSettled {
+                call_id: start.call_id.clone(),
+                how,
+                result: result.into(),
+            }));
+        }
+        Ok(ChildRevival::Resume(&start.child))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Owner, Seen};
+    use alloc::vec;
+
+    #[test]
+    fn shortening_keeps_exact_text_visibility_sources_and_outstanding_work() {
+        let anchors = Anchors {
+            open_calls: vec!["waiting".into()],
+            unanswered_questions: vec![u64::MAX],
+            unknown_outcomes: vec!["unconfirmed".into()],
+        };
+        let notes = vec![Note {
+            text: "  keep\nthis\t".into(),
+            from: vec![SourceRef {
+                id: "source".into(),
+                revision: 4,
+            }],
+            seen: Seen::ModelOnly,
+        }];
+        let mut item = Shortened {
+            cut: 42,
+            summary: " résumé\r\n".into(),
+            from: vec![SourceRef {
+                id: "summarized".into(),
+                revision: 7,
+            }],
+            notes: notes.clone(),
+            anchors: anchors.clone(),
+            reason: "context full".into(),
+        };
+        assert!(item.matches_cut(42, &anchors));
+        assert_eq!(item.summary.as_bytes(), " résumé\r\n".as_bytes());
+        assert_eq!(item.notes, notes);
+        assert_eq!(item.from[0].id, "summarized");
+        assert_eq!(item.from[0].revision, 7);
+        assert!(!item.matches_cut(41, &anchors));
+        item.anchors.unknown_outcomes.clear();
+        assert!(!item.matches_cut(42, &anchors));
+    }
+
+    fn session(name: &str) -> SessionKey {
+        SessionKey {
+            owner: Owner::new("desk", "reader", "writer").unwrap(),
+            name: name.into(),
+        }
+    }
+
+    fn grant(folder: &str) -> ChildGrant {
+        ChildGrant {
+            tools: vec!["read".into()],
+            folder: folder.into(),
+            limits: Limits {
+                turns: 6,
+                retries: 2,
+                deaths: 1,
+                all_deaths: 4,
+                ms: 500,
+            },
+        }
+    }
+
+    fn start() -> ChildStarted {
+        ChildStarted {
+            call_id: "call".into(),
+            child: session("child"),
+            grant: grant("/work/docs"),
+        }
+    }
+
+    fn history() -> ChildHistory {
+        ChildHistory::new(session("parent"), grant("/work"))
+    }
+
+    #[test]
+    fn grant_checks_components_tools_and_every_limit() {
+        let parent = grant("/work");
+        assert!(parent.is_subset_of(&parent));
+        assert!(grant("/work/docs").is_subset_of(&parent));
+        for folder in [
+            "/worker",
+            "/work/../outside",
+            "work/docs",
+            "",
+            "/work/..\\outside",
+        ] {
+            assert!(!grant(folder).is_subset_of(&parent));
+        }
+        let mut entry = start();
+        entry.grant.tools.push("write".into());
+        assert_eq!(history().start(entry), Err(ChildError::GrantExceeded));
+        let fields: [fn(&mut Limits) -> &mut u64; 5] = [
+            |l| &mut l.turns,
+            |l| &mut l.retries,
+            |l| &mut l.deaths,
+            |l| &mut l.all_deaths,
+            |l| &mut l.ms,
+        ];
+        for field in fields {
+            let mut child = start();
+            *field(&mut child.grant.limits) += 1;
+            assert_eq!(history().start(child), Err(ChildError::GrantExceeded));
+        }
+    }
+
+    #[test]
+    fn revival_reuses_the_recorded_child_on_both_sides_of_first_append() {
+        let mut h = history();
+        let entry = start();
+        h.start(entry.clone()).unwrap();
+        let first = entry.first(&session("parent"));
+        assert_eq!(
+            h.revive("call", &entry.child, ChildJournal::Empty),
+            Ok(ChildRevival::Launch(&entry.child, first.clone()))
+        );
+        assert_eq!(
+            h.revive("call", &entry.child, ChildJournal::Running(&first)),
+            Ok(ChildRevival::Resume(&entry.child))
+        );
+        assert_eq!(h.pending().collect::<Vec<_>>(), vec![&entry]);
+    }
+
+    #[test]
+    fn wrong_owner_child_parent_call_or_grant_cannot_supply_a_result() {
+        let mut h = history();
+        let mut foreign = start();
+        foreign.child.owner = Owner::new("desk", "other", "writer").unwrap();
+        assert_eq!(h.start(foreign), Err(ChildError::InvalidIdentity));
+        let entry = start();
+        h.start(entry.clone()).unwrap();
+        let first = entry.first(&session("parent"));
+        assert_eq!(
+            h.revive("call", &session("other"), ChildJournal::Empty),
+            Err(ChildError::JournalMismatch)
+        );
+        for bad in [
+            entry.first(&session("other")),
+            ChildFirst {
+                call_id: "other".into(),
+                ..first.clone()
+            },
+            ChildFirst {
+                grant: grant("/work"),
+                ..first
+            },
+        ] {
+            assert_eq!(
+                h.revive(
+                    "call",
+                    &entry.child,
+                    ChildJournal::Ended(&bad, ChildHow::Done, "wrong")
+                ),
+                Err(ChildError::JournalMismatch)
+            );
+        }
+        assert_eq!(h.pending().count(), 1);
+    }
+
+    #[test]
+    fn ended_child_settles_once_even_if_parent_crashes_before_append() {
+        let entry = start();
+        let first = entry.first(&session("parent"));
+        let journal = ChildJournal::Ended(&first, ChildHow::Unknown, "  no receipt\n");
+        let result = ChildSettled {
+            call_id: "call".into(),
+            how: ChildHow::Unknown,
+            result: "  no receipt\n".into(),
+        };
+        let replay = || {
+            let mut h = history();
+            h.start(entry.clone()).unwrap();
+            h
+        };
+        assert_eq!(
+            history().settle(result.clone()),
+            Err(ChildError::UnknownCall)
+        );
+        let ChildRevival::Settle(proposed) =
+            replay().revive("call", &entry.child, journal).unwrap()
+        else {
+            panic!("ended child must settle");
+        };
+        assert_eq!(proposed, result);
+        // Lose the proposed settlement before it reaches the parent journal.
+        let mut h = replay();
+        assert_eq!(
+            h.revive("call", &entry.child, journal),
+            Ok(ChildRevival::Settle(proposed))
+        );
+        h.settle(result.clone()).unwrap();
+        assert_eq!(h.pending().count(), 0);
+        assert_eq!(h.settle(result.clone()), Err(ChildError::AlreadySettled));
+        assert_eq!(
+            h.revive("call", &entry.child, journal),
+            Ok(ChildRevival::Settled(&result))
+        );
+        assert_eq!(
+            h.start(ChildStarted {
+                child: session("other"),
+                ..entry.clone()
+            }),
+            Err(ChildError::DuplicateCall)
+        );
+        assert_eq!(
+            h.start(ChildStarted {
+                call_id: "other".into(),
+                ..entry.clone()
+            }),
+            Err(ChildError::DuplicateChild)
+        );
+    }
+}

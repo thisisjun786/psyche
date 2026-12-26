@@ -1,0 +1,20 @@
+name: Nightly loop explorer
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Explore all six cases in release mode
+        run: cargo test --locked --release -p psyche-loop --test explore -- --ignored --exact full_search --nocapture

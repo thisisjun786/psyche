@@ -43,7 +43,7 @@ function isInputModalities(value: unknown): value is ("text" | "image")[] {
  * corrections (`cost-patch`, `limits-patch`, `long-context-cost`,
  * `context-window-floor`) overwrite upstream values; selection metadata
  * (`priority`, `apply-patch-tool-type`, `service-tier-cost`,
- * `requires-cursor-tool-schema-projection`, `requires-tool-result-image-hoisting`,
+ * `requires-tool-result-image-hoisting`,
  * `supports-assistant-prefill`) is rule-owned; `context-promotion-target` fills
  * only when the spec left it unset.
  */
@@ -114,17 +114,6 @@ function applyCatalogAssignments<TApi extends Api>(model: Model<TApi>, catalog: 
 		pricingStatus === "unknown"
 	) {
 		model.pricingStatus = pricingStatus;
-	}
-	const requiresCursorToolSchemaProjection = catalog.requiresCursorToolSchemaProjection;
-	if (requiresCursorToolSchemaProjection === true) {
-		model.requiresCursorToolSchemaProjection = true;
-	} else {
-		delete model.requiresCursorToolSchemaProjection;
-	}
-	if (catalog.toolSchemasInContext === false) {
-		model.toolSchemasInContext = false;
-	} else {
-		delete model.toolSchemasInContext;
 	}
 	const requiresToolResultImageHoisting = catalog.requiresToolResultImageHoisting;
 	if (requiresToolResultImageHoisting === true) {
@@ -465,12 +454,6 @@ export function buildModel<TApi extends Api>(spec: ModelSpec<TApi>): Model<TApi>
 	};
 	applyCatalogAssignments(model, policy.catalog);
 	applyCatalogCorrections(model, policy.catalog);
-	if (spec.priorityLane !== undefined) {
-		// The lane bills under its own listed id's rules (cache-write rate,
-		// long-context tier, dated cards), as its standalone row did.
-		const { priorityLane: lane, requestModelId: _, ...standard } = spec;
-		model.priorityLane = { ...lane, cost: buildModel({ ...standard, id: lane.id, cost: lane.cost }).cost };
-	}
 	// Configured kinds and lifetimes replace catalog values rather than merging with them.
 	if (spec.kindConfig !== undefined) model.kind = spec.kindConfig;
 	if (spec.promptCacheConfig !== undefined) model.promptCache = { ...spec.promptCacheConfig };

@@ -464,8 +464,8 @@ export function replaceToolCallStrings(message: AssistantMessage, replaced: Read
 	});
 	if (!changed) return;
 	const payload = message.providerPayload;
-	if (payload?.type === "cursorHistory" || payload?.type === "geminiNativeContent") {
-		// Both keep a byte-exact second copy of the turn; without it the turn replays from its blocks.
+	if (payload?.type === "geminiNativeContent") {
+		// It keeps a byte-exact second copy of the turn; without it the turn replays from its blocks.
 		delete message.providerPayload;
 		return;
 	}

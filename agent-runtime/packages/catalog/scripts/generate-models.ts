@@ -79,8 +79,7 @@ const prevModelsJson: Record<string, Record<string, Model<Api>>> = Object.fromEn
  */
 const DISCOVERY_ONLY_PROVIDERS = new Set(["ollama", "vllm", "lm-studio", "litellm", "bifrost"]);
 /**
- * Credential-scoped catalogs (Devin's Cascade roster is gated per account/team
- * via `allowed_model_uids`). Fetching them during generation would bake one
+ * Fetching credential-scoped catalogs during generation would bake one
  * private account's entitlements into the shared bundle, and those rows then
  * survive forever as previous-snapshot zombies: a later regen without that
  * credential can never mark the provider authoritative to prune them. These
@@ -89,15 +88,7 @@ const DISCOVERY_ONLY_PROVIDERS = new Set(["ollama", "vllm", "lm-studio", "litell
  * runtime discovery is authoritative per credential (mirrors the GitLab Duo
  * fallback-only policy below).
  */
-const CREDENTIAL_SCOPED_PROVIDERS = new Set([
-	"arkanecloud",
-	"devin",
-	"sambanova",
-	"otari",
-	"modal",
-	"refuseless",
-	"verda",
-]);
+const CREDENTIAL_SCOPED_PROVIDERS = new Set(["arkanecloud", "sambanova", "otari", "modal", "refuseless", "verda"]);
 /**
  * Providers whose authored seed is the complete documented fallback
  * catalog: their previous-snapshot rows are never resurrected, so an id
@@ -326,7 +317,6 @@ export function applyGlobalModelsDevFallback(
 	return models.map(model => {
 		if (
 			providerScopedKeys.has(`${model.provider}/${model.id}`) ||
-			model.provider === "devin" ||
 			model.provider === "baseten" ||
 			// Meta's first-party rows come from the reviewed seed; a same-id
 			// gateway row would overwrite their display names.

@@ -620,14 +620,7 @@ function exclusionsForRoot(patterns: readonly string[], cwd: string, root: strin
 
 type SearchParams = typeof searchSchema.infer;
 
-/**
- * Construction-time overrides for callers that are not the model.
- *
- * The model-facing schema deliberately does not grow these: Cursor's native
- * grep frames carry context widths and match caps that the shared tool cannot
- * accept per call. Unset means "use session settings / built-in caps" for
- * ordinary model-issued calls.
- */
+/** Construction-time overrides for callers that are not the model. */
 export interface GrepToolOptions {
 	/** Overrides both context widths unless the corresponding direction is also supplied. */
 	context?: number;
@@ -635,8 +628,6 @@ export interface GrepToolOptions {
 	contextBefore?: number;
 	/** Overrides the number of lines after each match. */
 	contextAfter?: number;
-	/** Caps total surfaced matches. Applied on top of the built-in per-file and file-window caps, never above them. */
-	totalMatchLimit?: number;
 	/** Native grep backend (`natives.grep`). Override only in tests. */
 	nativeGrep?: typeof grep;
 	/** Shared wall-clock scan budget in milliseconds. Override only in tests. */
@@ -874,7 +865,6 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 
 	readonly #contextBeforeOverride?: number;
 	readonly #contextAfterOverride?: number;
-	readonly #totalMatchLimit?: number;
 	readonly #nativeGrep: typeof grep;
 	readonly #timeoutMs: number;
 	readonly #now: () => number;
@@ -889,8 +879,6 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 		const after = options?.contextAfter ?? options?.context;
 		this.#contextBeforeOverride = before !== undefined ? Math.max(0, Math.floor(before)) : undefined;
 		this.#contextAfterOverride = after !== undefined ? Math.max(0, Math.floor(after)) : undefined;
-		const total = options?.totalMatchLimit;
-		this.#totalMatchLimit = total !== undefined ? Math.max(1, Math.floor(total)) : undefined;
 		this.#nativeGrep = options?.nativeGrep ?? grep;
 		this.#timeoutMs = options?.timeoutMs ?? SEARCH_GREP_TIMEOUT_MS;
 		if (!Number.isFinite(this.#timeoutMs) || this.#timeoutMs <= 0) {
@@ -1565,18 +1553,7 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 
 				// Single-file scopes can't paginate — there is one file by definition.
 				const canPaginate = isMultiScope;
-				// A caller with a total match cap is not paginating: the cap bounds the
-				// output, and the only consumer that sets one (`pi_grep`) has no `skip`
-				// field to follow a "use skip=N" suggestion with. Windowing it to the
-				// first 20 files would silently return fewer matches than it asked for
-				// while reporting the cap as unreached.
-				//
-				// The window is cap+1 files, not cap: with one match per file, a cap
-				// of N over exactly N files is complete, while over N+1 files it is
-				// clipped — and only reading that extra file distinguishes the two.
-				// The cap below then does the trimming and records that it bit, so
-				// `match_limit_reached` reaches the frame set.
-				const fileWindow = this.#totalMatchLimit !== undefined ? this.#totalMatchLimit + 1 : DEFAULT_FILE_LIMIT;
+				const fileWindow = DEFAULT_FILE_LIMIT;
 				const windowStart = canPaginate ? normalizedSkip : 0;
 				const windowEnd = canPaginate ? normalizedSkip + fileWindow : Number.POSITIVE_INFINITY;
 				// Group matches by file in encounter order. Every file is counted so
@@ -1612,26 +1589,15 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 				const skipFiles = canPaginate ? Math.min(normalizedSkip, totalFiles) : 0;
 				const fileLimitReached = canPaginate && totalFiles > skipFiles + fileWindow;
 				const selectedMatches: GrepMatch[] = [];
-				let totalMatchLimitReached = false;
-				// Round-robin interleaves files for diversity, so the cap is applied
-				// after selection rather than as a per-list bound: trimming
-				// mid-rotation would silently favour whichever files sort first.
-				// Selection stops one past the cap — enough to know the cap bit.
-				const cap = this.#totalMatchLimit;
-				const selectLimit = cap === undefined ? Number.POSITIVE_INFINITY : cap + 1;
+				// Interleave files round-robin for diversity.
 				let anyAdded = windowLists.length > 0;
-				for (let round = 0; anyAdded && selectedMatches.length < selectLimit; round++) {
+				for (let round = 0; anyAdded; round++) {
 					anyAdded = false;
 					for (const list of windowLists) {
 						if (round >= list.length) continue;
 						selectedMatches.push(list[round]);
 						anyAdded = true;
-						if (selectedMatches.length >= selectLimit) break;
 					}
-				}
-				if (cap !== undefined && selectedMatches.length > cap) {
-					selectedMatches.length = cap;
-					totalMatchLimitReached = true;
 				}
 				if (masks) {
 					await maskWideLines(
@@ -1962,9 +1928,8 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 				};
 				// The page, warning and cap notices sit past the byte cap so a long result
 				// cannot cut them off. A multi-file notice names only files the kept text
-				// shows with a full cap's worth of matches: a smaller total limit (`pi_grep`)
-				// can leave a capped file short, and the byte cap can drop its section. A
-				// single file's notice names no file, so it stays when the byte cap cuts it.
+				// shows with a full cap's worth of matches. The byte cap can drop an
+				// entire section. A single file's notice names no file, so it stays.
 				const rawOutput = outputLines.join("\n");
 				const cappedCandidates = cappedFiles
 					.map(formatPath)
@@ -2021,7 +1986,6 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 					totalCapReached ||
 					fileLimitReached ||
 					perFileLimitReached ||
-					totalMatchLimitReached ||
 					result.limitReached ||
 					truncation.truncated ||
 					linesTruncated,
@@ -2041,11 +2005,7 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 					timedOut: timedOut || undefined,
 					binaryMatches: binaryMatchPaths.length > 0 ? binaryMatchPaths : undefined,
 					fileLimitReached: fileLimitReached ? fileWindow : undefined,
-					perFileLimitReached: totalMatchLimitReached
-						? this.#totalMatchLimit
-						: perFileLimitReached
-							? perFileMatchCap
-							: undefined,
+					perFileLimitReached: perFileLimitReached ? perFileMatchCap : undefined,
 					displayContent: displayText,
 					displayTargets,
 					missingPaths: missingPaths.length > 0 ? missingPaths : undefined,

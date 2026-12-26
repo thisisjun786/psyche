@@ -26,7 +26,6 @@ import {
 	type OpenAICompat,
 	type ResolvedAnthropicCompat,
 	type ResolvedBedrockCompat,
-	type ResolvedDevinCompat,
 	type ResolvedGoogleCompat,
 	type ResolvedOllamaCompat,
 	type ResolvedOpenAICompat,
@@ -1020,19 +1019,6 @@ function resolveOllamaPolicy(spec: ModelSpec<"ollama-chat">, axes: ResolvedAxes)
 	return compat;
 }
 
-function resolveDevinPolicy(spec: ModelSpec<"devin-agent">, axes: ResolvedAxes): ResolvedDevinCompat {
-	const compat: ResolvedDevinCompat = {
-		// Rule-owned: `on-api "devin-agent"` in providers/devin.kdl opts in.
-		trustExplicitThinkingOnly: false,
-		modelRouter: false,
-		supportsParallelToolCalls: false,
-		temperatureFloor: undefined,
-	};
-	applyWireAxes(compat, axes.wire, "devin-agent");
-	applyCompatOverrides(compat, spec.compat);
-	return compat;
-}
-
 function resolveGooglePolicy(
 	spec: ModelSpec<"google-generative-ai" | "google-vertex">,
 	axes: ResolvedAxes,
@@ -1520,8 +1506,6 @@ export function resolveModelPolicy(input: ModelSpec<Api>, route?: ResolveRoute):
 		compat = resolveBedrockPolicy(spec, axes);
 	} else if (specUsesApi(spec, "ollama-chat")) {
 		compat = resolveOllamaPolicy(spec, axes);
-	} else if (specUsesApi(spec, "devin-agent")) {
-		compat = resolveDevinPolicy(spec, axes);
 	} else if (specUsesApi(spec, "google-generative-ai") || specUsesApi(spec, "google-vertex")) {
 		compat = resolveGooglePolicy(spec, axes);
 	} else {

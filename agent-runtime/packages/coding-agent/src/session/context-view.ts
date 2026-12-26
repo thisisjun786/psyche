@@ -185,7 +185,7 @@ function appendToolDefinitionEntries(session: AgentSession, state: SnapshotBuild
 			displayIndent: 2,
 			pruneDescriptions: session.agent.prunesToolDescriptions(session.model),
 		});
-		const tokens = session.model?.toolSchemasInContext === false ? 0 : session.agent.tokenizer.countTokens(fragments);
+		const tokens = session.agent.tokenizer.countTokens(fragments);
 		const shown = display ?? fragments;
 		if (schemaError !== undefined) shown.push(`Schema unavailable: ${schemaError}`);
 		const source = toolSourcesByName.get(tool.name);

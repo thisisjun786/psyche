@@ -2,7 +2,6 @@ import { providerEntry } from "../compat/providers";
 import { CHARM_HYPER_API_BASE_URL, normalizeCharmHyperBaseUrl } from "../wire/charm-hyper";
 import { CODEX_BASE_URL, isOfficialCodexApiUrl } from "../wire/codex";
 import { getCodexClientVersion } from "../wire/codex-version";
-import { CURSOR_DEFAULT_BASE_URL } from "../wire/cursor";
 import { type AccountScope, factoryDroidModelCacheProviderId } from "../wire/factory-droid";
 import { PERSONAL_GITHUB_COPILOT_BASE_URL } from "../wire/github-copilot";
 import { decodeKiroCredential, kiroCredentialCacheScope } from "../wire/kiro";
@@ -25,7 +24,6 @@ const CREDENTIAL_SCOPED_MODEL_CACHE_PROVIDERS: Readonly<Record<string, true>> = 
 	"opencode-zen": true,
 	"github-copilot": true,
 	"muse-code": true,
-	cursor: true,
 	"factory-droid": true,
 	// Both SingularityAPI rosters are issued per key, so the namespace must be
 	// resolved with the credential (`hydrateCredentialScopedModelCaches`) rather
@@ -130,7 +128,7 @@ export function resolveOllamaModelCacheProviderId(providerId: string, baseUrl?: 
 }
 
 /**
- * The `sub` claim of a JWT access token. Cursor and Kimi Code access tokens
+ * The `sub` claim of a JWT access token. Kimi Code access tokens
  * are JWTs that refresh rotates (new `exp`/`iat`/`jti`) for the same account,
  * so the subject is the stable account scope. Non-JWT keys return undefined.
  */
@@ -181,20 +179,6 @@ export function resolveModelCacheProviderId(providerId: string, options: ModelCa
 		}
 		case "ollama":
 			return resolveOllamaModelCacheProviderId(providerId, options.baseUrl);
-		case "cursor": {
-			// Cursor catalogs are entitlement-, admin-policy-, and privacy-mode
-			// scoped. A credential switch must never reuse another account's
-			// authoritative model rows.
-			// v3 invalidates zero-price rows written before rich lanes were priced
-			// from the KDL rate card; v4 keys the scope on the token's stable
-			// account subject instead of the rotating JWT; v5 drops rows that still
-			// mark the account default `isProviderDefault`, which startup now honors.
-			// v6 refetches rosters written while rich variants were gated on GetUsableModels slugs, which hid models Cursor serves (GLM 5.3, Grok 4.7).
-			const baseUrl = (options.baseUrl ?? CURSOR_DEFAULT_BASE_URL).replace(/\/+$/, "");
-			const apiKey = options.apiKey ?? "";
-			const scope = `${jwtCredentialSubject(apiKey) ?? apiKey}\u0000${baseUrl}`;
-			return `cursor:rich-models-v6:${Bun.hash(scope).toString(36)}`;
-		}
 		case "charm-hyper": {
 			// Discovery is authoritative for this gateway, so a warm cache is served
 			// for its full TTL without re-probing: the namespace must follow the
@@ -306,7 +290,7 @@ export function resolveModelCacheProviderId(providerId: string, options: ModelCa
 			// prior endpoint's cache and re-runs discovery instead of hitting the
 			// stale host and 403ing (PR #8510 review).
 			// v2: rows cached before the cross-provider routing strip inherit
-			// Cursor collapsed-family wire ids (e.g. enterprise-only
+			// another provider's collapsed-family wire ids (e.g. enterprise-only
 			// `gpt-5.6-sol-fast` pinned to `-none-fast`); use a fresh namespace
 			// so they refetch instead of serving the poisoned rows. Listing ids
 			// cannot cover this class — any enterprise-only sibling can carry
@@ -332,15 +316,6 @@ export function resolveModelCacheProviderId(providerId: string, options: ModelCa
 			const baseUrl = options.baseUrl ?? getDefaultModelDiscoveryBaseUrl(providerId)!;
 			return `vllm:models-v2:${Bun.hash(baseUrl).toString(36)}`;
 		}
-		case "devin":
-			// v2: rows cached before Fusion pairings carried their lead uid as
-			// `requestModelId` send the composite uid and fail with
-			// `permission_denied: no API providers are available`.
-			// v3: rows cached before discovery read `ModelInfo.maxTokens` hold a
-			// 200K window on every model.
-			// v4: rows cached before discovery dropped Fusion pairings and folded
-			// `-fast` lanes into `priorityLane` list 1000+ duplicate rows.
-			return "devin:models-v4";
 		default:
 			return providerId;
 	}

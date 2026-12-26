@@ -90,18 +90,8 @@ describe("resolveImageTokenization", () => {
 		expect(imageTokens(rule, { width: 1568, height: 1562 }, "original")).toBe(2882);
 	});
 
-	it("distinguishes the measured Devin Gemini and xAI Grok rates from the default rules", () => {
+	it("distinguishes the measured xAI Grok rates from the default rules", () => {
 		expect(ruleFor("google", "gemini-3.8-flash")).toEqual({ regime: "fixed", tokens: 1120 });
-		for (const id of [
-			"gemini-3-5-flash",
-			"gemini-3-8-flash",
-			"gemini-4-carbon",
-			"gemini-4-neon-xhigh",
-			"gemini-4-argon-low",
-		]) {
-			expect(ruleFor("devin", id)).toEqual({ regime: "fixed", verified: true, tokens: 1089 });
-		}
-		expect(ruleFor("devin", "gemini-3-6-flash")).toEqual({ regime: "fixed", tokens: 1120 });
 		for (const [provider, id] of [
 			["xai-oauth", "grok-4.6"],
 			["xai", "grok-4.20-0309-reasoning"],
@@ -306,17 +296,10 @@ describe("compiled image-tokenization payloads", () => {
 });
 
 it.each([
-	["cursor", "claude-opus-5-high", 1024],
-	["cursor", "gpt-5.4-nano", 1024],
-	["cursor", "default", 1024],
-	["cursor", "gemini-3.7-flash", undefined],
-	["cursor", "composer-2.5", undefined],
 	["anthropic", "claude-opus-5-5", undefined],
 	["openai-codex", "gpt-6.1-sol", undefined],
 ] as const)("reports the edge limit on %s/%s", (provider, id, limit) => {
 	expect(resolveImageMaxEdge(getBundledModel(provider, id))).toBe(limit);
-	if (provider === "cursor" && id !== "default") {
-		expect(resolveImageMaxEdge({ provider, id })).toBe(limit);
-		expect(resolveImageMaxEdge({ api: "cursor-agent", id })).toBe(limit);
-	}
+	expect(resolveImageMaxEdge({ provider, id })).toBe(limit);
+	expect(resolveImageMaxEdge({ api: getBundledModel(provider, id)!.api, id })).toBe(limit);
 });

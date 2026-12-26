@@ -19,7 +19,7 @@ const TRY_AGAIN_PATTERN = /try again in\s+~?\s*([0-9.]+)\s*(ms|sec|s|minutes?|mi
 const WILL_RESET_IN_PATTERN =
 	/(?:will\s+)?resets?\s+in\s+~?\s*([0-9.]+)\s*(ms|sec|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)\b/i;
 // Compound hours-and-minutes remainder: OpenCode Go "Resets in 2hr 15min",
-// Devin "Your limit will reset in 9 hours 45 minutes" / "1 hour 1 minute".
+// "Your limit will reset in 9 hours 45 minutes" / "1 hour 1 minute".
 const RESET_IN_HR_MIN_PATTERN =
 	/resets?\s+in\s+~?\s*(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\s*(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)\b/i;
 // "Your limit will reset at 2026-09-01 09:44:51" / "reset at 2026-09-01T09:44:51Z" / "rests until 2026-11-25T14:30:00Z"

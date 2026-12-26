@@ -90,8 +90,6 @@ import {
 } from "./openai-compat";
 import {
 	cloudflareWorkersAiModelManagerOptions,
-	cursorModelManagerOptions,
-	devinModelManagerOptions,
 	factoryDroidModelManagerOptions,
 	gitLabDuoWorkflowModelManagerOptions,
 	liquidModelManagerOptions,
@@ -121,10 +119,8 @@ const MODEL_MANAGER_FACTORIES: Readonly<Partial<Record<string, ModelManagerFacto
 	commandcode: config => commandCodeModelManagerOptions(config),
 	chutes: config => chutesModelManagerOptions(config),
 	coralbricks: config => coralbricksModelManagerOptions(config),
-	cursor: config => cursorModelManagerOptions(config),
 	deepinfra: config => deepinfraModelManagerOptions(config),
 	deepseek: config => deepseekModelManagerOptions(config),
-	devin: config => devinModelManagerOptions(config),
 	"factory-droid": config => factoryDroidModelManagerOptions(config),
 	"cline-pass": config => clinePassModelManagerOptions(config),
 	firepass: config => firepassModelManagerOptions(config),

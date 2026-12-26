@@ -36,7 +36,7 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 	/**
 	 * Consumer-side local operations currently in flight for this stream — a
 	 * provider transport waiting on a server-requested local tool bridge
-	 * (e.g. the Cursor exec channel) before it can send the result upstream.
+	 * before it can send the result upstream.
 	 * While non-zero, event silence is attributable to our own pending work,
 	 * not a provider stall; idle watchdogs consult {@link hasPendingLocalWork}.
 	 */
@@ -44,9 +44,8 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 	#localWorkSettledAt = 0;
 	/**
 	 * A downstream stream whose local work also counts as ours — set when this
-	 * stream forwards another stream's events (e.g. the Cursor discovered-id
-	 * retry drains an inner stream), so the watchdog on this stream sees the
-	 * inner exec bridge's busy state instead of aborting a healthy tool run.
+	 * stream forwards another stream's events so the watchdog sees pending
+	 * local work instead of aborting a healthy tool run.
 	 */
 	#localWorkDelegate: LocalWorkSource | undefined;
 	finalResultPromise: Promise<R>;
@@ -192,7 +191,7 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 
 	/**
 	 * Count `source`'s pending local work as this stream's own. Used when this
-	 * stream forwards another's events (Cursor discovered-id retry) so the
+	 * stream forwards another's events so the
 	 * watchdog does not abort a live tool run happening on the inner stream.
 	 * Pass `undefined` to detach once forwarding ends.
 	 */

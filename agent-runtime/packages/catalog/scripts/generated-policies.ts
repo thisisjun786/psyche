@@ -10,7 +10,6 @@ import { resolveModelPolicy } from "../src/compat/resolve";
 import { compareRevision, parseRevision } from "../src/compat/revision";
 import { seedModels } from "../src/compat/providers";
 import { classifyModel } from "../src/compat/taxonomy";
-import { resolveCursorInput } from "../src/discovery/cursor";
 import { bareModelId, getLongestModelLikeIdSegment } from "../src/identity/id";
 import { CatalogMetricsIndex } from "../src/identity/metrics";
 import { buildModelReferenceIndex, resolveModelReference } from "../src/identity/reference";
@@ -267,9 +266,6 @@ export function applyCatalogScores(models: readonly Model<Api>[], catalog: reado
 }
 
 function applyGeneratedModelPolicy(model: ModelSpec<Api>): void {
-	if (model.provider === "cursor") {
-		model.input = resolveCursorInput(model.id, model.input);
-	}
 	const limits = modelLimitsFor(model.provider, model.id);
 	if (limits) {
 		if (limits.context !== undefined) model.contextWindow = limits.context;

@@ -28,7 +28,6 @@ export * from "./types";
 export * from "./usage";
 export * from "./usage/claude";
 export * from "./usage/claude-reset";
-export * from "./usage/cursor";
 export * from "./usage/factory-droid";
 export * from "./usage/github-copilot";
 export * from "./usage/kimi";

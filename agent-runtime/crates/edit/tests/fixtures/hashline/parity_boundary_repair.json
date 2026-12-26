@@ -647,7 +647,7 @@
 			"name": "does not keep deleted closer suffixes whose tail the payload already restates",
 			"parse": [
 				{
-					"input": "PUT 3-6:\n+function supportsDevinThinking(config: ClientModelConfig): boolean {\n+\tif (NO_REASONING_LABEL_PATTERN.test(config.label)) return false;\n+\treturn config.supportsThinking === true;\n+}",
+					"input": "PUT 3-6:\n+function supportsModelThinking(config: ClientModelConfig): boolean {\n+\tif (NO_REASONING_LABEL_PATTERN.test(config.label)) return false;\n+\treturn config.supportsThinking === true;\n+}",
 					"expect": {
 						"editCount": 8,
 						"warnings": []
@@ -657,10 +657,10 @@
 			"apply": [
 				{
 					"text": "const REASONING_LABEL_PATTERN = /think/i;\nconst NO_REASONING_LABEL_PATTERN = /no/i;\n\n\treturn config.supportsThinking === true;\n}\n}",
-					"input": "PUT 3-6:\n+function supportsDevinThinking(config: ClientModelConfig): boolean {\n+\tif (NO_REASONING_LABEL_PATTERN.test(config.label)) return false;\n+\treturn config.supportsThinking === true;\n+}",
+					"input": "PUT 3-6:\n+function supportsModelThinking(config: ClientModelConfig): boolean {\n+\tif (NO_REASONING_LABEL_PATTERN.test(config.label)) return false;\n+\treturn config.supportsThinking === true;\n+}",
 					"path": "fixture.ts",
 					"expect": {
-						"text": "const REASONING_LABEL_PATTERN = /think/i;\nconst NO_REASONING_LABEL_PATTERN = /no/i;\nfunction supportsDevinThinking(config: ClientModelConfig): boolean {\n\tif (NO_REASONING_LABEL_PATTERN.test(config.label)) return false;\n\treturn config.supportsThinking === true;\n}",
+						"text": "const REASONING_LABEL_PATTERN = /think/i;\nconst NO_REASONING_LABEL_PATTERN = /no/i;\nfunction supportsModelThinking(config: ClientModelConfig): boolean {\n\tif (NO_REASONING_LABEL_PATTERN.test(config.label)) return false;\n\treturn config.supportsThinking === true;\n}",
 						"firstChangedLine": 3
 					}
 				}
@@ -713,7 +713,7 @@
 			"name": "applies projected prefixes as written when the file did not parse before",
 			"parse": [
 				{
-					"input": "PUT 2-3:\n+\tfresh();\nPUT 4-6:\n+function supportsDevinThinking(config: ClientModelConfig): boolean {\n+\treturn config.supportsThinking === true;\n+}",
+					"input": "PUT 2-3:\n+\tfresh();\nPUT 4-6:\n+function supportsModelThinking(config: ClientModelConfig): boolean {\n+\treturn config.supportsThinking === true;\n+}",
 					"expect": {
 						"editCount": 9,
 						"warnings": []
@@ -723,10 +723,10 @@
 			"apply": [
 				{
 					"text": "if (a) {\n\told();\n}\nconst NO_REASONING_LABEL_PATTERN = /no/i;\n\treturn config.supportsThinking === true;\n\t}",
-					"input": "PUT 2-3:\n+\tfresh();\nPUT 4-6:\n+function supportsDevinThinking(config: ClientModelConfig): boolean {\n+\treturn config.supportsThinking === true;\n+}",
+					"input": "PUT 2-3:\n+\tfresh();\nPUT 4-6:\n+function supportsModelThinking(config: ClientModelConfig): boolean {\n+\treturn config.supportsThinking === true;\n+}",
 					"path": "fixture.ts",
 					"expect": {
-						"text": "if (a) {\n\tfresh();\nfunction supportsDevinThinking(config: ClientModelConfig): boolean {\n\treturn config.supportsThinking === true;\n}",
+						"text": "if (a) {\n\tfresh();\nfunction supportsModelThinking(config: ClientModelConfig): boolean {\n\treturn config.supportsThinking === true;\n}",
 						"firstChangedLine": 2
 					}
 				}

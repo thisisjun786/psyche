@@ -8,10 +8,6 @@
  */
 export const UNREGISTERED_PROVIDERS: ReadonlySet<string> = new Set([
 	"antigravity-cli",
-	"cursor",
-	"devin",
-	"devin-cli",
-	"devin-windsurf",
 	"factory-droid",
 	"github-copilot",
 	"gitlab-duo",

@@ -127,12 +127,12 @@ const HTTP2_STREAM_RESET_ERROR_RE =
 	/stream closed with error code\s+nghttp2_(?:internal_error|refused_stream)|nghttp2_(?:internal_error|refused_stream)|HTTP2(?:StreamReset|RefusedStream)/i;
 // Gateway/provider closes a stream mid-generation without its terminal chunk
 // (openai-completions "finish_reason", openai/azure responses "terminal
-// response event", Codex "terminal completion event", Cursor "turnEnded" —
+// response event", Codex "terminal completion event" —
 // an HTTP/2 reset can settle as the stream end rather than the RST error).
 // Same transport-failure class as the stall/reset entries: retriable, and
 // eligible for preserved-turn continuation on resolved tool turns.
 const PREMATURE_STREAM_CLOSE_ERROR_RE =
-	/(?:stream closed before a (?:finish_reason|terminal response event)|Codex stream ended before terminal completion event|Cursor stream ended before turnEnded)/i;
+	/(?:stream closed before a (?:finish_reason|terminal response event)|Codex stream ended before terminal completion event)/i;
 
 /**
  * Bare abort sentinels with no provider reason: our own `"Request was aborted"`
@@ -1877,12 +1877,8 @@ export class TurnRecovery {
 		if (!reasonlessAbort && !this.#isMidStreamTransportFailure(message, id)) return undefined;
 		if (reasonlessAbort && genericAbort) message.errorId = AIError.create(AIError.Flag.Abort);
 
-		// Idle stall and HTTP/2 RST both close the Cursor Connect stream:
-		// the lazy watchdog aborts the request signal, and cursor.ts then
-		// calls `h2Request.close()`. There is no in-flight server exec to
-		// race, so unmarked MCP/todo blocks can continue once every emitted
-		// call has a matching result. A reasonless abort ends the turn and
-		// the agent loop pairs leftover calls with `executed: false`.
+		// Continue only once every emitted call has a matching result. On a
+		// reasonless abort the loop pairs leftover calls with `executed: false`.
 		const resolvedToolCallIds: string[] = [];
 		for (const block of message.content) {
 			if (block.type !== "toolCall") continue;

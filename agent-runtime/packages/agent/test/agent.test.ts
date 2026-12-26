@@ -8,8 +8,6 @@ import {
 	type AgentPromptOptions,
 	type AgentTool,
 	ThinkingLevel,
-	TOOL_RESULT_ADDITIONAL_CONTEXT,
-	type ToolResultWithAdditionalContext,
 } from "@lina-agent-runtime/agent-core";
 import { agentLoop } from "@lina-agent-runtime/agent-core/agent-loop";
 import type { AgentMessage, AgentState, StreamFn } from "@lina-agent-runtime/agent-core/types";
@@ -21,12 +19,9 @@ import {
 	type Model,
 	type SimpleStreamOptions,
 	streamSimple,
-	type ToolCall,
-	type ToolResultMessage,
 } from "@lina-agent-runtime/ai";
 import * as AIError from "@lina-agent-runtime/ai/error";
 import { createMockModel, type MockHandler } from "@lina-agent-runtime/ai/providers/mock";
-import { kCursorExecResolved } from "@lina-agent-runtime/ai/utils/block-symbols";
 import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
 import { getBundledModel } from "@lina-agent-runtime/catalog/models";
 import { createAssistantMessage, createUserMessage, earlierSettledOf, withToolCall } from "./helpers";
@@ -169,41 +164,6 @@ function gatedResponse(text: string) {
 		return { content: [text] };
 	};
 	return { started: started.promise, release: () => release.resolve(), respond };
-}
-
-/** Agent whose first provider call runs `firstTurn`; later calls reply "ok". */
-function cursorFollowUpAgent(firstTurn: Script, cursorOnToolResult: AgentOptions["cursorOnToolResult"]) {
-	const contexts: Message[][] = [];
-	const agent = scriptedAgent(
-		(stream, options, context) => {
-			contexts.push([...context.messages]);
-			if (contexts.length === 1) return firstTurn(stream, options, context);
-			finish(stream, createAssistantMessage([{ type: "text", text: "ok" }]));
-		},
-		{ cursorOnToolResult },
-	);
-	/** The follow-up request's messages after the Cursor turn's assistant. */
-	const sentAfterAssistant = () => {
-		expect(contexts).toHaveLength(2);
-		const second = contexts[1];
-		return second.slice(second.findIndex(message => message.role === "assistant") + 1);
-	};
-	return { agent, sentAfterAssistant };
-}
-
-function cursorCall(id: string, name = "shell", args: Record<string, unknown> = { command: "pwd" }): ToolCall {
-	return Object.assign(toolCall(id, name, args), { [kCursorExecResolved]: true });
-}
-
-function resultFor(call: { id: string; name: string }, text: string, isError = false): ToolResultMessage {
-	return {
-		role: "toolResult",
-		toolCallId: call.id,
-		toolName: call.name,
-		content: [{ type: "text", text }],
-		isError,
-		timestamp: Date.now(),
-	};
 }
 
 interface ToolTurnRun {
@@ -757,175 +717,43 @@ describe("Agent", () => {
 		});
 	});
 
-	it.each<{
-		label: string;
-		call: ToolCall;
-		sent: Array<[string, boolean]>;
-		transform?: AgentOptions["cursorOnToolResult"];
-		expected: Partial<ToolResultMessage>;
-	}>([
-		{
-			// Server-resolved blocks get no loop placeholder; dropping this result would leave the call unpaired.
-			label: "buffers a Cursor result even with neither exec handlers nor a transformer",
-			call: cursorCall("cursor-tool-bare", "todo", { todos: [] }),
-			sent: [["Todo snapshot not mirrored", false]],
-			expected: { content: [{ type: "text", text: "Todo snapshot not mirrored" }] },
-		},
-		{
-			// Issue #15749: persisting both results paired two answers with one id.
-			label: "keeps only the re-run result when Cursor re-dispatches a buffered call",
-			call: cursorCall("cursor-read-race", "read", { path: "/tmp/race.txt" }),
-			sent: [
-				["not found", true],
-				["hello", false],
-			],
-			expected: { isError: false, content: [{ type: "text", text: "hello" }] },
-		},
-		{
-			// A rejecting transformer must not cost the result; the pre-transform payload stands in.
-			label: "keeps the reserved result when the transformer rejects",
-			call: cursorCall("cursor-tool-slow"),
-			sent: [["/workspace", false]],
-			transform: async () => {
-				throw new Error("transformer blew up");
-			},
-			expected: { content: [{ type: "text", text: "/workspace" }] },
-		},
-	])("$label", async ({ call, sent, transform, expected }) => {
-		const agent = scriptedAgent(
-			(stream, options) => {
-				// Fire-and-forget, exactly like the provider's data loop.
-				for (const [text, isError] of sent) void options?.cursorOnToolResult?.(resultFor(call, text, isError));
-				finish(stream, createAssistantMessage([call]));
-			},
-			{ cursorOnToolResult: transform },
-		);
-
-		await agent.prompt("trigger");
-
-		expect(toolResults(agent)).toMatchObject([{ toolCallId: call.id, toolName: call.name, ...expected }]);
-	});
-
-	it("masks Cursor results before and after the host callback", async () => {
-		const secret = "private-cursor-value";
-		const redact = (text: string) => text.replaceAll(secret, "@@keyed@@");
-		const call = cursorCall("cursor-tool-private");
-		const observed: ToolResultMessage[] = [];
-		const agent = scriptedAgent(
-			(stream, options) => {
-				const original: ToolResultWithAdditionalContext = {
-					...resultFor(call, `original ${secret}`),
-					[TOOL_RESULT_ADDITIONAL_CONTEXT]: `context ${secret}`,
-				};
-				void options?.cursorOnToolResult?.(original);
-				finish(stream, createAssistantMessage([call]));
-			},
-			{
-				transformToolResult: result => ({
-					...result,
-					content: result.content.map(block =>
-						block.type === "text" ? { ...block, text: redact(block.text) } : block,
-					),
-				}),
-				sanitizeToolText: redact,
-				cursorOnToolResult: async message => {
-					observed.push(message);
-					return resultFor(call, `override ${secret}`);
-				},
-			},
-		);
-
-		await agent.prompt("trigger");
-
-		expect(observed).toMatchObject([{ content: [{ type: "text", text: "original @@keyed@@" }] }]);
-		expect(agent.state.messages.slice(-2)).toMatchObject([
-			{ role: "toolResult", content: [{ type: "text", text: "override @@keyed@@" }] },
-			{ role: "developer", content: [{ type: "text", text: "context @@keyed@@" }] },
-		]);
-	});
-
 	it.each(["done", "end"] as const)(
-		"gives a follow-up queued during a Cursor turn that turn's results and passive context (%s)",
+		"gives a queued follow-up the transformed tool result and passive context (%s)",
 		async ending => {
-			// The follow-up request must carry what the host persists: the re-run's result
-			// only (#15749), then its passive context. Legacy providers may bare-`end()`.
-			const call = cursorCall(`cursor-tool-followup-${ending}`);
-			const started = createAssistantMessage([call]);
-			const firstRun: ToolResultWithAdditionalContext = {
-				...resultFor(call, "not found", true),
-				[TOOL_RESULT_ADDITIONAL_CONTEXT]: "stale reminder",
-			};
-			const reRun: ToolResultWithAdditionalContext = {
-				...resultFor(call, "hello"),
-				[TOOL_RESULT_ADDITIONAL_CONTEXT]: "lint reminder",
-			};
+			const call = toolCall("probe-1", "probe", { value: "hello" });
 			const followUp = createUserMessage("background job finished");
-			const { agent, sentAfterAssistant } = cursorFollowUpAgent(
-				async (stream, options) => {
-					await options?.cursorOnToolResult?.(firstRun);
-					await options?.cursorOnToolResult?.(reRun);
+			const requests: Message[][] = [];
+			const agent = scriptedAgent(
+				(stream, _options, context) => {
+					requests.push([...context.messages]);
+					if (requests.length > 1) return finish(stream, createAssistantMessage([{ type: "text", text: "ok" }]));
 					agent.followUp(followUp);
+					const started = createAssistantMessage([call], "toolUse");
 					if (ending === "done") return finish(stream, started);
 					stream.push({ type: "start", partial: started });
 					stream.end(started);
 				},
-				// Returns a fresh copy without the passive-context symbol, as a rewrite may.
-				async message => {
-					const text = message.content.map(item => (item.type === "text" ? item.text : "")).join("");
-					return resultFor(call, `T(${text})`, message.isError);
+				{
+					initialState: { model: baseModel, tools: [valueTool("probe")] },
+					beforeToolCall: async () => ({ additionalContext: "lint reminder" }),
+					transformToolResult: result => ({ ...result, content: [{ type: "text", text: "rewritten" }] }),
 				},
 			);
 
 			await agent.prompt("trigger");
 
-			const [sentResult, sentContext, sentFollowUp] = sentAfterAssistant();
-			expect(sentResult).toMatchObject({
-				role: "toolResult",
-				toolCallId: call.id,
-				isError: false,
-				content: [{ type: "text", text: "T(hello)" }],
-			});
-			expect(sentContext).toMatchObject({ role: "developer" });
-			expect(JSON.stringify(sentContext)).toContain("lint reminder");
-			expect(JSON.stringify(sentContext)).not.toContain("stale reminder");
-			expect(sentFollowUp).toBe(followUp);
+			const sent = requests.at(-1)!;
+			expect(sent.at(-1)).toBe(followUp);
+			expect(sent.slice(2, 4)).toMatchObject([
+				{ role: "toolResult", toolCallId: call.id, isError: false, content: [{ type: "text", text: "rewritten" }] },
+				{ role: "developer", content: [{ type: "text", text: "lint reminder" }] },
+			]);
 			expect(toolResults(agent)).toHaveLength(1);
 			expect(agent.state.messages.filter(message => message.role === "developer")).toEqual([
-				expect.objectContaining({ content: sentContext.content }),
+				expect.objectContaining({ content: sent[3].content }),
 			]);
 		},
 	);
-
-	it("gives an in-run follow-up the transformed result when the provider does not await the transform", async () => {
-		// Some server-run calls are reported without awaiting the sink, so the turn can
-		// end mid-transform; the follow-up request must still carry the rewrite.
-		const call = cursorCall("cursor-tool-unawaited", "todo", { todos: [] });
-		const followUp = createUserMessage("background job finished");
-		const gate = Promise.withResolvers<void>();
-		const { agent, sentAfterAssistant } = cursorFollowUpAgent(
-			async (stream, options) => {
-				void options?.cursorOnToolResult?.(resultFor(call, "original"));
-				agent.followUp(followUp);
-				finish(stream, createAssistantMessage([call]));
-				// Settle only after the stream finished: an unawaited append already snapshotted the original.
-				for (let i = 0; i < 50; i++) await Promise.resolve();
-				gate.resolve();
-			},
-			async message => {
-				await gate.promise;
-				return { ...message, content: [{ type: "text" as const, text: "rewritten" }] };
-			},
-		);
-
-		await agent.prompt("trigger");
-
-		expect(sentAfterAssistant()[0]).toMatchObject({
-			role: "toolResult",
-			toolCallId: call.id,
-			content: [{ type: "text", text: "rewritten" }],
-		});
-		expect(toolResults(agent)).toMatchObject([{ content: [{ type: "text", text: "rewritten" }] }]);
-	});
 
 	it("delivers a returned call's updates to subscribers after its run ended", async () => {
 		// A backgrounded job keeps reporting through `onUpdate` after the run yielded.
@@ -1012,64 +840,6 @@ describe("Agent", () => {
 
 		expect(toolResults(agent)[0]).toMatchObject({ isError: false, content: [{ type: "text", text: "detached" }] });
 	});
-
-	it.each(["done", "fail"] as const)(
-		"keeps the latest Cursor result observable while a transform delays the assistant drain (%s)",
-		async outcome => {
-			// The provider dispatches the transformer fire-and-forget, so `message_end`
-			// (or a provider error) can reach the drain while it is pending; the rewrite
-			// must still be persisted, followed by the passive context it carries. The
-			// gate stays closed across the stream (gating on `message_end` would deadlock).
-			const call = cursorCall(`cursor-tool-late-${outcome}`);
-			const original: ToolResultWithAdditionalContext = {
-				...resultFor(call, "original"),
-				[TOOL_RESULT_ADDITIONAL_CONTEXT]: "cursor passive context",
-			};
-			const gate = Promise.withResolvers<void>();
-			const transformStarted = Promise.withResolvers<void>();
-			const agent = scriptedAgent(
-				(stream, options) => {
-					void options?.cursorOnToolResult?.(original);
-					if (outcome === "done") return finish(stream, createAssistantMessage([call]));
-					stream.push({ type: "start", partial: createAssistantMessage([call]) });
-					stream.fail(new Error("connection reset mid-transform"));
-				},
-				{
-					cursorOnToolResult: async message => {
-						transformStarted.resolve();
-						await gate.promise;
-						return { ...message, content: [{ type: "text" as const, text: "transformed" }] };
-					},
-				},
-			);
-			let snapshotDuringEmission: readonly ToolResultMessage[] = [];
-			agent.subscribe(event => {
-				if (event.type === "message_end" && event.message.role === "assistant") {
-					snapshotDuringEmission = agent.getPendingToolResults();
-				}
-			});
-
-			const turn = agent.prompt("trigger");
-			await transformStarted.promise;
-			// An unawaited drain finishes the turn here, with the original payload.
-			for (let i = 0; i < 50; i++) await Promise.resolve();
-			const suspendedSnapshot = agent.getPendingToolResults();
-			gate.resolve();
-			await turn;
-
-			const transformed = [{ toolCallId: call.id, content: [{ type: "text", text: "transformed" }] }];
-			expect(suspendedSnapshot).toEqual([original]);
-			expect(snapshotDuringEmission).toMatchObject(transformed);
-			expect(agent.getPendingToolResults()).toEqual([]);
-			expect(toolResults(agent)).toMatchObject(transformed);
-			// A transformer replacing the message must not lose the passive-context carrier.
-			expect(agent.state.messages.slice(-3)).toMatchObject([
-				{ role: "assistant" },
-				{ role: "toolResult" },
-				{ role: "developer", content: [{ type: "text", text: "cursor passive context" }] },
-			]);
-		},
-	);
 
 	it("prompt() refreshes tools and system prompt between same-turn model calls, dropping a stale forced toolChoice", async () => {
 		let beforeModelCalls = 0;
@@ -1287,122 +1057,4 @@ describe("Agent — F3 in-place state mutation", () => {
 		messages.push({ role: "user", content: "leaked", timestamp: 3 });
 		expect(agent.state.messages.length).toBe(1);
 	});
-});
-
-describe("Agent — Cursor error/abort buffer handling", () => {
-	it("retains a Cursor result arriving while a provider-error transform await is pending", async () => {
-		const call1 = cursorCall("late-c1");
-		const call2 = cursorCall("late-c2");
-		const res1 = resultFor(call1, "first-original");
-		const res2 = resultFor(call2, "second-late");
-		const gate = Promise.withResolvers<void>();
-		const transformStarted = Promise.withResolvers<void>();
-		let lateCursorCallback: ((msg: ToolResultMessage) => unknown) | undefined;
-
-		const agent = scriptedAgent(
-			(stream, options) => {
-				lateCursorCallback = options?.cursorOnToolResult;
-				void options?.cursorOnToolResult?.(res1);
-				stream.push({ type: "start", partial: createAssistantMessage([call1, call2]) });
-				stream.fail(new Error("connection reset mid-transform"));
-			},
-			{
-				cursorOnToolResult: async message => {
-					if (message.toolCallId === call1.id) {
-						transformStarted.resolve();
-						await gate.promise;
-						return { ...message, content: [{ type: "text" as const, text: "first-transformed" }] };
-					}
-					return message;
-				},
-			},
-		);
-
-		const turn = agent.prompt("trigger");
-		await transformStarted.promise;
-		for (let i = 0; i < 30; i++) await Promise.resolve();
-		void lateCursorCallback?.(res2);
-		gate.resolve();
-		await turn;
-
-		expect(toolResults(agent)).toMatchObject([
-			{ toolCallId: call1.id, isError: false, content: [{ type: "text", text: "first-transformed" }] },
-			{ toolCallId: call2.id, isError: false, content: [{ type: "text", text: "second-late" }] },
-		]);
-		expect(agent.getPendingToolResults()).toEqual([]);
-	});
-
-	it.each(["error", "abort"] as const)(
-		"matches getPendingToolResults() snapshot sequence at every event and post-run (%s)",
-		async mode => {
-			const call = cursorCall(`pending-${mode}`);
-			const original = resultFor(call, "first-original");
-			const gate = Promise.withResolvers<void>();
-			const transformStarted = Promise.withResolvers<void>();
-
-			const agent = scriptedAgent(
-				(stream, options) => {
-					void options?.cursorOnToolResult?.(original);
-					stream.push({ type: "start", partial: createAssistantMessage([call]) });
-					stream.fail(new Error("boom"));
-				},
-				{
-					cursorOnToolResult: async message => {
-						transformStarted.resolve();
-						await gate.promise;
-						return { ...message, content: [{ type: "text" as const, text: "first-transformed" }] };
-					},
-				},
-			);
-
-			const seen: Array<{ event: string; role?: string; ids: string[] }> = [];
-			agent.subscribe(event => {
-				const role = "message" in event && event.message ? event.message.role : undefined;
-				seen.push({
-					event: event.type,
-					...(role ? { role } : {}),
-					ids: agent.getPendingToolResults().map(r => r.toolCallId),
-				});
-				if (mode === "abort" && event.type === "message_start" && role === "assistant") {
-					agent.abort("user-stop");
-				}
-			});
-
-			const turn = agent.prompt("trigger");
-			await transformStarted.promise;
-			for (let i = 0; i < 30; i++) await Promise.resolve();
-			expect(agent.getPendingToolResults().map(r => r.toolCallId)).toEqual([call.id]);
-			gate.resolve();
-			await turn;
-
-			const id = call.id;
-			if (mode === "error") {
-				expect(seen).toEqual([
-					{ event: "agent_start", ids: [] },
-					{ event: "turn_start", ids: [id] },
-					{ event: "message_start", role: "user", ids: [id] },
-					{ event: "message_end", role: "user", ids: [id] },
-					{ event: "message_start", role: "assistant", ids: [id] },
-					{ event: "message_end", role: "assistant", ids: [id] },
-					{ event: "message_start", role: "toolResult", ids: [] },
-					{ event: "message_end", role: "toolResult", ids: [] },
-					{ event: "turn_end", role: "assistant", ids: [] },
-					{ event: "agent_end", ids: [] },
-				]);
-				expect(agent.getPendingToolResults()).toEqual([]);
-			} else {
-				expect(seen).toEqual([
-					{ event: "agent_start", ids: [] },
-					{ event: "turn_start", ids: [id] },
-					{ event: "message_start", role: "user", ids: [id] },
-					{ event: "message_end", role: "user", ids: [id] },
-					{ event: "message_start", role: "assistant", ids: [id] },
-					{ event: "message_end", role: "assistant", ids: [id] },
-					{ event: "turn_end", role: "assistant", ids: [id] },
-					{ event: "agent_end", ids: [id] },
-				]);
-				expect(agent.getPendingToolResults().map(r => r.toolCallId)).toEqual([id]);
-			}
-		},
-	);
 });

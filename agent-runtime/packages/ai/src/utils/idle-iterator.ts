@@ -140,8 +140,8 @@ export interface IdleTimeoutIteratorOptions {
 	isProgressItem?: (item: unknown) => boolean;
 	/**
 	 * Consumer-side local work in flight for the stream: the provider transport
-	 * is waiting on a server-requested local tool bridge (e.g. the Cursor exec
-	 * channel) before anything can flow upstream again. While work is pending,
+	 * is waiting for a local tool result before it can send more data upstream.
+	 * While work is pending,
 	 * an expired idle / first-item deadline slides forward instead of aborting —
 	 * the silence is ours, not a provider stall. The provider cannot respond
 	 * before it receives the local result, so both deadlines are measured from

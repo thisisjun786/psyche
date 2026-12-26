@@ -1,4 +1,3 @@
-import type { CursorHistoryPayload } from "@lina-agent-runtime/ai";
 import { isAnthropicServerToolHistoryBlock } from "@lina-agent-runtime/ai/providers/anthropic-wire";
 import { countNewlines, isRecord, stringifyJson } from "@lina-agent-runtime/utils";
 import {
@@ -98,11 +97,7 @@ function isAtomicPersistenceNode(obj: object, key?: string): boolean {
 			}
 			return false;
 		}
-		if (
-			typed.type === "anthropicCompaction" ||
-			typed.type === "cursorHistory" ||
-			typed.type === "geminiNativeContent"
-		) {
+		if (typed.type === "anthropicCompaction" || typed.type === "geminiNativeContent") {
 			return true;
 		}
 		if (
@@ -125,10 +120,6 @@ interface ExternalizedImage {
 }
 
 const externalizedImageRefs = new WeakMap<BlobStore, WeakMap<object, ExternalizedImage>>();
-const externalizedCursorHistories = new WeakMap<
-	BlobStore,
-	WeakMap<CursorHistoryPayload, { records: readonly string[]; persisted: CursorHistoryPayload }>
->();
 
 function externalizeImagePayloadSync(
 	blobStore: BlobStore,
@@ -151,31 +142,6 @@ function externalizeImagePayloadSync(
 /** Drop cached blob refs for `blobStore` after a failed write so gc cannot strand live refs. */
 export function forgetExternalizedBlobs(blobStore: BlobStore): void {
 	externalizedImageRefs.delete(blobStore);
-	externalizedCursorHistories.delete(blobStore);
-}
-
-function externalizeCursorHistoryRecords(entry: FileEntry, blobStore: BlobStore): FileEntry {
-	if (entry.type !== "message" || entry.message.role !== "assistant") return entry;
-	const payload = entry.message.providerPayload;
-	if (payload?.type !== "cursorHistory" || !Array.isArray(payload.records)) return entry;
-	let memo = externalizedCursorHistories.get(blobStore);
-	const cached = memo?.get(payload);
-	let persisted = cached?.records === payload.records ? cached.persisted : undefined;
-	if (!persisted) {
-		let changed = false;
-		const records = payload.records.map(record => {
-			if (record.length < BLOB_EXTERNALIZE_THRESHOLD || isBlobRef(record)) return record;
-			changed = true;
-			return blobStore.putSync(Buffer.from(record, "utf8")).ref;
-		});
-		persisted = changed ? { ...payload, records } : payload;
-		if (!memo) {
-			memo = new WeakMap();
-			externalizedCursorHistories.set(blobStore, memo);
-		}
-		memo.set(payload, { records: payload.records, persisted });
-	}
-	return persisted === payload ? entry : { ...entry, message: { ...entry.message, providerPayload: persisted } };
 }
 
 function persistenceNodeNeedsRewrite(obj: unknown, key?: string): boolean {
@@ -328,14 +294,13 @@ function stripSpilledMcpStructuredContent(entry: FileEntry): FileEntry {
 
 export function prepareEntryForPersistence(entry: FileEntry, blobStore: BlobStore | undefined): FileEntry {
 	const stripped = stripSpilledMcpStructuredContent(stripReplayedReasoningSignatures(entry));
-	const projected = blobStore ? externalizeCursorHistoryRecords(stripped, blobStore) : stripped;
 	try {
-		return truncateForPersistence(projected, blobStore) as FileEntry;
+		return truncateForPersistence(stripped, blobStore) as FileEntry;
 	} catch (error) {
 		// Tool details can hold objects with throwing getters; retry once on plain JSON.
 		let json: string | undefined;
 		try {
-			json = stringifyJson(projected);
+			json = stringifyJson(stripped);
 		} catch {
 			throw error;
 		}

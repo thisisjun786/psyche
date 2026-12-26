@@ -37,12 +37,8 @@ const CREDITS_EXHAUSTED_PATTERN =
 // in unrelated diagnostics ("Failed to fetch usage credits from billing
 // service"), which must not rotate a healthy credential.
 const ANTHROPIC_CREDITS_REQUIRED_PATTERN = /\busage credits are required\b|\bcredits_required\b/i;
-// Prepaid-balance exhaustion: Cursor ERROR_USAGE_PRICING_REQUIRED (code 44,
-// surfaced as 429) "Your prepaid balance is used up: Add funds or enable auto
-// top-up …". Account-local until topped up, so rotate to a sibling. The `\b`
-// after the code keeps USAGE_PRICING_REQUIRED_CHANGEABLE out.
-const PREPAID_BALANCE_EXHAUSTED_PATTERN =
-	/\busage_pricing_required\b|\bprepaid balance\b[^\n]{0,40}\b(?:used up|exhausted|depleted)\b/i;
+// A spent prepaid balance blocks this account until it is topped up.
+const PREPAID_BALANCE_EXHAUSTED_PATTERN = /\bprepaid balance\b[^\n]{0,40}\b(?:used up|exhausted|depleted)\b/i;
 // Account billing ceilings: Anthropic "monthly spend limit" (#4787) and Google
 // "Your project has exceeded its monthly spending cap" (#13090). The `\b` after
 // `cap` keeps "spending capacity" — a throttle, not a billing ceiling — out.
@@ -85,9 +81,7 @@ const CONCURRENT_LIMIT_PATTERN =
 const ACCOUNT_SCOPED_403_PATTERN =
 	// The bare "limit will reset" / "will reset in" phrasing also appears on
 	// statusless per-minute transients ("Rate limit will reset in 30 seconds"),
-	// so gate the reset-window alternative on account-specific wording (Devin's
-	// "Your limit will reset in …"); the overall/account qualifiers arm above
-	// already covers the rest.
+	// so require account-specific wording such as "Your limit will reset in …".
 	/\b(?:overall|account|organization|team|workspace)\b[^\n]{0,40}\b(?:message |request )?rate.?limit\b|\byour\b[^\n]{0,30}\b(?:limit )?will reset\b/i;
 // Simplified Chinese account-quota exhaustion phrasing. Zhipu Coding Plan
 // returns e.g. "429 已达到 5 小时的使用上限。您的限额将在 2026-08-06 20:06:00 重置。"
@@ -416,12 +410,8 @@ export function calculateRateLimitBackoffMs(reason: RateLimitReason): number {
 
 /**
  * Detect usage/quota limit errors in error messages (persistent, requires credential switch).
- * `(daily|weekly) usage quota has been exhausted` matches any provider, Devin's account allowance
- * refusal included. Devin's weekly form names no reset time ("Your weekly usage quota has been
- * exhausted. Visit … to purchase on-demand usage"), so this phrase is all that marks it; the window
- * word keeps a per-minute throttle phrased the same way out. With no usage report, the session
- * retry path blocks a spent weekly login only for the default `QUOTA_EXHAUSTED` backoff (30 min),
- * so it costs one refused request per backoff window until the weekly reset.
+ * A daily or weekly quota may omit a reset time. Require the window name
+ * to keep similarly worded per-minute throttles out.
  */
 const USAGE_LIMIT_PATTERN =
 	/usage.?limit|usage_limit_reached|usage_not_included|limit_reached|quota.?(?:exceeded|reached|insufficient)|额度不足|额度耗尽|resource.?exhausted|(?:daily|weekly) usage quota has been exhausted|insufficient.?(?:balance|quota)|balance.?exhausted|run out of credits|out of credits|out of (?:extra )?usage|spending[- _]?limit|personal-team-blocked|clinepass limit|free limit reached on model|access_terminated_error/i;
@@ -539,12 +529,8 @@ export function isUsageLimitOutcome(status: number | undefined, message: string 
 	if (structuredReason !== undefined) return isQuotaExhaustedReason(structuredReason);
 	if (isConcurrencyCapExclusion(status, message)) return false;
 	if (message && matchesUsageLimitText(message)) return true;
-	// A 403 is normally an auth failure, but several providers deliver an
-	// account-scoped cap with it (Devin/Codeium Connect `permission_denied`,
-	// GitHub Copilot). Devin's end-of-stream Connect trailer carries no HTTP
-	// status at all (it arrives as a `permission_denied` ValidationError), so
-	// accept an undefined status too — but only when the body names a cap that
-	// resets, never on a bare 403, which stays an auth failure.
+	// GitHub Copilot can report an account cap as a 403. Also accept statusless
+	// errors with explicit cap wording, while leaving bare 403s as auth failures.
 	if ((status === 403 || status === undefined) && message && isAccountScopedCapText(message)) return true;
 	if (status === 402 && is402BillingCapBody(message)) return true;
 	if (!isUsageLimitStatus(status)) return false;
@@ -626,21 +612,13 @@ export function isAccountScopedCapText(message: string): boolean {
 	return ACCOUNT_SCOPED_403_PATTERN.test(message);
 }
 
-// A limit the provider states for the requested model alone. Devin answers
-// "You have reached the rate limit for this model. Please try again later or
-// switch to a different model. Your limit will reset in 20 hours" while the
-// account's quota is untouched and its other models still serve. Its "Reached
-// free model rate limit. Please switch to a different model." stays
-// account-wide: Devin does not say whether that cap is per model or pooled
-// across every free model on the login, and model-scoping a pooled cap would
-// cost one refused request per free model before rotation settles. Only wording
-// that names "this model" is model-scoped.
+// A free model limit may be pooled across the account. Only scope a limit
+// to the requested model when the provider explicitly names "this model".
 const MODEL_SCOPED_LIMIT_PATTERN = /\blimit for this model\b/i;
 
 /**
- * Whether a usage-limit refusal's text names only the requested model. For
- * providers that state a per-model cap only in prose (Devin), which then
- * {@link markModelScopedLimit} the error they raise.
+ * Providers can use this wording to {@link markModelScopedLimit} when a
+ * refusal identifies the requested model only in prose.
  */
 export function isModelScopedLimitText(message: string): boolean {
 	return MODEL_SCOPED_LIMIT_PATTERN.test(message);

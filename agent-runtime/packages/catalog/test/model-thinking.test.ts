@@ -276,10 +276,10 @@ describe("effort ladder and wire map", () => {
 		[completions("qwen3.8-27b", "nanogpt", "https://nano-gpt.com/api/v1"), "minimal low medium high"],
 		[qwen36, "high"],
 		[completions("qwen3.8-27b", "ollama", "http://127.0.0.1:11434/v1"), "low medium high max"],
-		// Devin routes effort to sibling ids, never a wire field: no effort map may attach.
+		// Explicit sibling routing must not add a wire effort map.
 		[
-			mk("gpt-5-6-sol", "devin-agent", "devin", {
-				baseUrl: "https://server.codeium.com",
+			mk("gpt-5-6-sol", "openai-completions", "custom", {
+				baseUrl: "https://models.example/v1",
 				thinking: th("effort", LOW_TO_MAX, {
 					effortRouting: { off: "gpt-5-6-sol-none", max: "gpt-5-6-sol-max" },
 				}),
@@ -625,11 +625,11 @@ describe("model thinking runtime helpers", () => {
 			Effort.Minimal,
 		);
 		expect(minimumSupportedEffort(qwenLlamaCpp)).toBe(Effort.Low);
-		const grok = mk("cursor-grok-4.6", "cursor-agent", "cursor", {
-			requestModelId: "cursor-grok-4.6-medium",
+		const grok = mk("grok-4.6", "openai-responses", "xai", {
+			requestModelId: "grok-4.6-medium",
 			thinking: th("effort", "low medium high xhigh", {
 				requiresEffort: true,
-				effortRouting: { low: "cursor-grok-4.6-low", medium: "cursor-grok-4.6-medium" },
+				effortRouting: { low: "grok-4.6-low", medium: "grok-4.6-medium" },
 			}),
 		});
 		expect(defaultSupportedEffort(grok)).toBe(Effort.Medium);

@@ -39,7 +39,7 @@ export type ApprovalRecordSink = Pick<SessionManager, "appendCustomEntry" | "ens
  * calls an eval made.
  *
  * The request is on disk before the prompt opens, even in a session that has no assistant message
- * yet and so no file (a first-turn Cursor exec frame, a direct tool call).
+ * yet and so no file (a direct tool call).
  */
 export async function recordToolApprovalRequested(
 	sink: ApprovalRecordSink,

@@ -326,8 +326,8 @@ function measuredContent<T extends { type: string }>(content: readonly T[], stri
  * UTF-8 bytes `context` puts in the request body around its inline images. Text, tools and the system prompt ride in
  * the same body as the images; they are measured with every image's base64 emptied, so the cost follows the text
  * rather than the images. Never sent: tool-result `details` (UI-only), another provider's native payload (assistant
- * turns, compaction summaries), an assistant's Responses or Cursor history from another model, which those wires
- * replay only on the model that produced it, and inactive tool definitions anywhere but the Anthropic wire, the only
+ * turns, compaction summaries), an assistant's Responses history from another model, which that wire
+ * replays only on the model that produced it, and inactive tool definitions anywhere but the Anthropic wire, the only
  * one that re-declares them. A same-model Responses turn, or a Factory Gemini turn kept for native replay, goes out
  * as its native content or as its rebuilt content, never both: the larger is charged. Factory's Gemini wire is
  * measured as it sends: tool schemas dereferenced, and replay reasoning and native content settled by
@@ -368,11 +368,10 @@ function otherRequestBytes(context: Context, model: Model, metadataWire: boolean
 			message.role === "assistant" ? message.provider : "provider" in payload ? payload.provider : undefined;
 		if (owner !== undefined && owner !== model.provider) return { ...message, content, providerPayload: undefined };
 		if (message.role !== "assistant") return { ...message, content };
-		if (payload.type === "openaiResponsesHistory" || payload.type === "cursorHistory") {
+		if (payload.type === "openaiResponsesHistory") {
 			if (message.api !== replayApi || message.model !== model.id) {
 				return { ...message, content, providerPayload: undefined };
 			}
-			if (payload.type === "cursorHistory") return { ...message, content };
 		} else if (payload.type !== "geminiNativeContent") {
 			return { ...message, content };
 		} else {

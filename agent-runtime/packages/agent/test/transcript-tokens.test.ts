@@ -5,10 +5,8 @@ import {
 	estimateTranscriptTokens,
 	findTranscriptUsageAnchor,
 	isTranscriptUsageAnchor,
-	usageTailStart,
 } from "@lina-agent-runtime/agent-core/compaction";
 import type { AssistantMessage, ToolCall, ToolResultMessage } from "@lina-agent-runtime/ai";
-import { kCursorExecResolved } from "@lina-agent-runtime/ai/utils/block-symbols";
 import { createAssistantMessage, createUserMessage as user } from "./helpers";
 import { usage } from "./helpers/uagent2";
 
@@ -90,9 +88,6 @@ describe("estimateTranscriptTokens", () => {
 	});
 });
 
-// Contract: Cursor's reported context already holds the results of tools it ran server-side during the
-// turn, which the host stores after the assistant message (#20510). Counting them again doubles a tool-heavy
-// turn into a false compaction trigger; results the client ran afterwards are still unreported.
 // Contract: a compaction summary is sized by everything it sends. Retained prompts travel beside a snapcompact
 // archive's blocks; leaving them uncounted under-reports context by up to the retained budget.
 describe("compaction summary sizing", () => {
@@ -108,11 +103,11 @@ describe("compaction summary sizing", () => {
 	});
 });
 
-describe("usageTailStart", () => {
+describe("messages after the usage anchor", () => {
 	const anchorTs = 1_795_543_707_339;
 	const completedAt = 1_795_544_121_270;
 
-	function cursorTurn(callCount: number, overrides: Partial<AssistantMessage> = {}) {
+	function toolTurn(callCount: number) {
 		const calls: ToolCall[] = Array.from({ length: callCount }, (_, i) => ({
 			type: "toolCall",
 			id: `t${i}`,
@@ -120,13 +115,12 @@ describe("usageTailStart", () => {
 			arguments: {},
 		}));
 		const anchor = assistant("done", {
-			api: "cursor-agent",
-			provider: "cursor",
+			api: "mock",
+			provider: "mock",
 			timestamp: anchorTs,
 			completedAt,
 			usage: usage({ input: 1_000, output: 200, totalTokens: 1_200, contextTokens: 183_384 }),
 			content: [...calls, { type: "text", text: "done" }],
-			...overrides,
 		});
 		const result = (call: ToolCall, timestamp: number): ToolResultMessage => ({
 			role: "toolResult",
@@ -139,22 +133,8 @@ describe("usageTailStart", () => {
 		return { anchor, calls, result };
 	}
 
-	test("a rebuilt Cursor turn's in-turn results are already in its usage", () => {
-		const { anchor, calls, result } = cursorTurn(37);
-		const messages = [user("go"), anchor, ...calls.map((call, i) => result(call, anchorTs + 1_000 + i * 1_000))];
-		expect(usageTailStart(messages, 1)).toBe(messages.length);
-		expect(estimateTranscriptTokens(messages, tokenizer)).toBe(183_384);
-	});
-
-	test("a live Cursor turn's exec-resolved results are already in its usage", () => {
-		const { anchor, calls, result } = cursorTurn(2, { completedAt: undefined });
-		for (const call of calls) (call as { [kCursorExecResolved]?: true })[kCursorExecResolved] = true;
-		const messages = [user("go"), anchor, result(calls[0], anchorTs + 1), result(calls[1], anchorTs + 2)];
-		expect(usageTailStart(messages, 1)).toBe(messages.length);
-	});
-
 	test("results the client ran after the turn and later messages stay in the tail", () => {
-		const { anchor, calls, result } = cursorTurn(2);
+		const { anchor, calls, result } = toolTurn(2);
 		const messages = [
 			user("go"),
 			anchor,
@@ -162,12 +142,12 @@ describe("usageTailStart", () => {
 			result(calls[1], completedAt + 1),
 			user("follow-up"),
 		];
-		expect(usageTailStart(messages, 1)).toBe(3);
-		expect(estimateTranscriptTokens(messages, tokenizer)).toBe(183_384 + tokenizer.countMessages(messages.slice(3)));
+		expect(estimateTranscriptTokens(messages, tokenizer)).toBe(183_384 + tokenizer.countMessages(messages.slice(2)));
 	});
 
-	test("other providers count every message after the anchor", () => {
-		const { anchor, calls, result } = cursorTurn(1, { api: "mock", provider: "mock" });
-		expect(usageTailStart([user("go"), anchor, result(calls[0], anchorTs + 1)], 1)).toBe(2);
+	test("counts every message after the anchor", () => {
+		const { anchor, calls, result } = toolTurn(1);
+		const messages = [user("go"), anchor, result(calls[0], anchorTs + 1)];
+		expect(estimateTranscriptTokens(messages, tokenizer)).toBe(183_384 + tokenizer.countMessages(messages.slice(2)));
 	});
 });

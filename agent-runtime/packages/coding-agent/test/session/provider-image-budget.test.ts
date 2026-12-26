@@ -18,7 +18,6 @@ import { factoryDroidRegistry } from "@lina-agent-runtime/catalog/compat/factory
 import { buildFactoryDroidModel } from "@lina-agent-runtime/catalog/discovery";
 import { getBundledModel } from "@lina-agent-runtime/catalog/models";
 import { toModelSpec } from "@lina-agent-runtime/catalog/provider-models/bundled-references";
-import { DEVIN_DEFAULT_BASE_URL } from "@lina-agent-runtime/catalog/wire/devin";
 import { factoryDroidWireBaseUrl } from "@lina-agent-runtime/catalog/wire/factory-droid";
 import {
 	clampProviderContextImageBytes,
@@ -50,8 +49,6 @@ const ANTHROPIC_PROXY_MODEL = rebase(ANTHROPIC_MODEL, "https://anthropic-proxy.e
 const CODEX_MODEL = getBundledModel("openai-codex", "gpt-6.1-sol");
 const XAI_MODEL = getBundledModel("xai", "grok-4.7");
 const XAI_OAUTH_MODEL = getBundledModel("xai-oauth", "grok-4.7");
-const CURSOR_CLAUDE_MODEL = getBundledModel("cursor", "claude-opus-5-high");
-const CURSOR_GPT_MODEL = getBundledModel("cursor", "gpt-5.5");
 const DEEPSEEK_MODEL = getBundledModel("deepseek", "deepseek-flash");
 const MINIMAX_M4_MODEL = getBundledModel("minimax", "MiniMax-M4");
 const MINIMAX_CN_M4_MODEL = getBundledModel("minimax-cn", "MiniMax-M4");
@@ -64,10 +61,6 @@ const OPENROUTER_MUSE_MODEL = testModel(
 );
 const factoryDroidModel = (baseUrl: string) =>
 	testModel("factory-droid-agent", "factory-droid", "claude-haiku-4-5-20251001", baseUrl, 200_000);
-const devinModel = (id: string, baseUrl = DEVIN_DEFAULT_BASE_URL) =>
-	testModel("devin-agent", "devin", id, baseUrl, 1_000_000);
-const DEVIN_GEMINI_MODEL = devinModel("gemini-4-carbon");
-const DEVIN_GATEWAY_GEMINI_MODEL = devinModel("gemini-4-carbon", "https://devin-gateway.example.com");
 const FACTORY_CLAUDE = factoryDroidModel(factoryDroidWireBaseUrl("anthropic-messages", "global"));
 
 /** A model on Factory Droid's roster, routed on its registry wire. */
@@ -236,17 +229,11 @@ describe("provider context image budgets", () => {
 		["a Codex proxy", rebase(CODEX_MODEL, "https://codex-proxy.example/backend-api"), 200],
 		["xAI", XAI_MODEL, 60],
 		["xAI OAuth", XAI_OAUTH_MODEL, 60],
-		["Claude on Cursor", CURSOR_CLAUDE_MODEL, 20],
-		["GPT on Cursor", CURSOR_GPT_MODEL, 60],
-		["Cursor's default route", getBundledModel("cursor", "default"), 20],
 		["the official DeepSeek API", DEEPSEEK_MODEL, 600],
 		["a DeepSeek proxy", rebase(DEEPSEEK_MODEL, "https://deepseek-proxy.example/v1"), 5],
 		["the official MiniMax API", MINIMAX_M4_MODEL, 200],
 		["MiniMax China via api.minimax.cn", rebase(MINIMAX_CN_M4_MODEL, "https://api.minimax.cn/anthropic"), 200],
 		["a MiniMax proxy", rebase(MINIMAX_M4_MODEL, "https://minimax-proxy.example/anthropic"), 5],
-		["Gemini on Devin", DEVIN_GEMINI_MODEL, 60],
-		["Gemini through a Devin gateway", DEVIN_GATEWAY_GEMINI_MODEL, 40],
-		["Claude on Devin", devinModel("claude-haiku-5-5"), 20],
 	] as const)("keeps the newest images up to the count %s allows", (_label, model, budget) => {
 		const context = ctx(seq(budget + 1, i => user([image(`image-${i}`)], i)));
 		expect(imageData(clampProviderContextImages(context, model))).toEqual(seq(budget, i => `image-${i + 1}`));
@@ -277,11 +264,6 @@ describe("provider context image budgets", () => {
 		// api.x.ai rejects a body over 50 MiB.
 		["xAI", XAI_MODEL, 52_428_800],
 		["xAI OAuth", XAI_OAUTH_MODEL, 52_428_800],
-		// Cursor took a 64 MB body for both upstreams.
-		["Claude on Cursor", CURSOR_CLAUDE_MODEL, 64_000_000],
-		["GPT on Cursor", CURSOR_GPT_MODEL, 64_000_000],
-		// Devin refuses a request over 32 MiB; a gateway gets no byte budget.
-		["Gemini through a Devin gateway", DEVIN_GATEWAY_GEMINI_MODEL, 33_554_432],
 	] as const)("keeps %s under its measured body limit at omp's 500 KiB image resize target", (_l, model, limit) => {
 		// No byte budget applies on these hosts, so the count alone bounds the inline bytes of resized screenshots.
 		const context = ctx(seq(1_000, i => user([image(RESIZED)], i)));
@@ -412,8 +394,6 @@ describe("provider context image budgets", () => {
 	const factoryShot = "A".repeat(600_000);
 	const factoryEu = factoryDroidModel(factoryDroidWireBaseUrl("openai-responses", "eu"));
 	it.each([
-		// Devin refuses a request over 32 MiB.
-		["Devin's 60 resized screenshots", DEVIN_GEMINI_MODEL, 60, RESIZED, 33_554_432, 5],
 		["Factory Claude's screenshots", FACTORY_CLAUDE, 10, factoryShot, FACTORY_LIMIT, 0],
 		["Factory Responses' screenshots", factoryEu, 10, factoryShot, FACTORY_LIMIT, 0],
 		// OpenRouter routes Muse Spark to Vertex, which refuses a request over 30 MB.

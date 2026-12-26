@@ -163,9 +163,9 @@ describe("same-model reasoning carry", () => {
 	});
 
 	it("never carries reasoning from a host that opts out", () => {
-		const cursorK3: Source = { provider: "cursor", api: "cursor-agent", model: "kimi-k3" };
+		const optedOutK3: Source = { provider: "refuseless", api: "openai-completions", model: "kimi-k3-abliterated" };
 
-		const wire = completionsAssistant(moonshotK3(), history(priorTurn(cursorK3)));
+		const wire = completionsAssistant(moonshotK3(), history(priorTurn(optedOutK3)));
 
 		expect(wire.reasoning_content).not.toBe(TRACE);
 		expect(wire.content).toBe(DEMOTED);
@@ -226,9 +226,9 @@ describe("same-model reasoning carry", () => {
 	});
 
 	it("judges a routed turn by the model that actually served it", () => {
-		const devinK3: Source = { provider: "devin", api: "devin-agent", model: "kimi-k3" };
-		const servedElsewhere = { ...priorTurn(devinK3), upstreamModel: "MODEL_GOOGLE_GEMINI_3_PRO" };
-		const servedByK3 = { ...priorTurn(devinK3), upstreamModel: "kimi-k3" };
+		const routedK3: Source = { provider: "openrouter", api: "openrouter", model: "moonshotai/kimi-k3" };
+		const servedElsewhere = { ...priorTurn(routedK3), upstreamModel: "google/gemini-3-pro" };
+		const servedByK3 = { ...priorTurn(routedK3), upstreamModel: "kimi-k3" };
 
 		expect(completionsAssistant(moonshotK3(), history(servedElsewhere)).content).toBe(DEMOTED);
 		expect(completionsAssistant(moonshotK3(), history(servedByK3)).reasoning_content).toBe(TRACE);
@@ -328,7 +328,7 @@ describe("Responses reasoning provenance is recorded at parse time", () => {
 	});
 });
 
-describe("chat-completions and Devin parsers confirm their reasoning as the trace", () => {
+describe("chat-completions parsers confirm their reasoning as the trace", () => {
 	it("carries a Moonshot reasoning_content turn to OpenRouter", async () => {
 		const fetch = mockFetch(() =>
 			sseResponse([

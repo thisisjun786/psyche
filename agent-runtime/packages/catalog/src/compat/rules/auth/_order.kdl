@@ -4,7 +4,7 @@
 // members together, in menu order.
 login-order "openai-codex" "openai-codex-device" "anthropic" "anthropic-long-lived" \
 	"zai" "zai-coding-plan" "zhipu-coding-plan" "kimi-code-global" "kimi-code" "moonshot" "openrouter" "github-copilot" \
-	"cursor" "devin" "devin-cli" "devin-windsurf" "antigravity-cli" "google" "xai" "xai-oauth" "kiro" "gitlab-duo" "gitlab-duo-agent" \
+	"antigravity-cli" "google" "xai" "xai-oauth" "kiro" "gitlab-duo" "gitlab-duo-agent" \
 	"alibaba-coding-plan" "alibaba-token-plan" "qwen-portal" "aiand" "abliteration" "arkanecloud" "refuseless" "umans" "sakana" \
 	"sambanova" "minimax-code" "minimax-code-cn" "xiaomi" "xiaomi-token-plan-sgp" "xiaomi-token-plan-ams" "xiaomi-token-plan-cn" \
 	"firepass" "fireworks" "cline-pass" "factory-droid" "commandcode" "charm-hyper" "deepseek" "stepfun" "muse-code" "meta" \
@@ -22,7 +22,6 @@ login-group "openai-codex" "openai-codex-device" title="OpenAI" label="OpenAI (C
 login-group "anthropic" "anthropic-long-lived" title="Anthropic" label="Anthropic (Claude Pro/Max)"
 login-group "zai" "zai-coding-plan" "zhipu-coding-plan" title="Z.AI" label="Z.AI / Zhipu (GLM Coding Plan)"
 login-group "kimi-code-global" "kimi-code" "moonshot" title="Kimi" label="Kimi (Kimi Code or Moonshot API)"
-login-group "devin" "devin-cli" "devin-windsurf" title="Devin" label="Devin (sign in, CLI credentials or Windsurf Enterprise)"
 login-group "xai" "xai-oauth" title="xAI" label="xAI (API key or Grok subscription)"
 login-group "gitlab-duo" "gitlab-duo-agent" title="GitLab Duo" label="GitLab Duo (Non-Agentic or Agent)"
 login-group "alibaba-coding-plan" "alibaba-token-plan" "qwen-portal" title="Qwen" label="Qwen (Alibaba Coding Plan, QwenCloud Token Plan or Qwen Portal)"

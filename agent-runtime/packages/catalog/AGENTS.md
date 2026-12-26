@@ -44,7 +44,6 @@ What the runtime knows about models: bundled data, provider discovery, and the K
 - **Name checks in TypeScript** (`id.includes("claude")`, patterns, per-model tables). They miss renamed and re-hosted models, which the taxonomy handles.
 - **Bundling models of a local server.** It would ship one developer's endpoints. `agent-runtime/packages/ai/test/models-json-no-local-endpoints.test.ts` fails; `DISCOVERY_ONLY_PROVIDERS` in `scripts/generate-models.ts` lists such providers.
 - **Running `gen:models` for a rule change.** It reads provider lists from the network and can change many rows. For a rule change run `gen:compat`, and regenerate only the provider whose rows `compat-parity` names.
-- **Running `gen:proto`.** It fails: not all of its `.proto` inputs are in the repository. `src/discovery/cursor-models.proto` is.
 
 ## Commands
 

@@ -24,7 +24,6 @@ import {
 	findDeepSeekTemplateToken,
 } from "../dialect/deepseek";
 import type { AssistantMessage, Model, OpenAIResponsesHistoryPayload, ProviderPayload } from "../types";
-import { copyCursorExecResolved } from "./block-symbols";
 import { dropReasoningDetailsEnvelopes, isReasoningField, parseReasoningDetailsSignature } from "./reasoning-source";
 
 // Structural DSML tags in either pipe spelling (fullwidth `｜` U+FF5C or ASCII),
@@ -289,9 +288,7 @@ export function removeDsmlToolMarkupLeak(message: AssistantMessage): boolean {
 				continue;
 			}
 			content ??= message.content.slice(0, index);
-			const call = { ...block, arguments: args };
-			copyCursorExecResolved(call, block);
-			content.push(call);
+			content.push({ ...block, arguments: args });
 			continue;
 		}
 		if (block.type !== "text" && block.type !== "thinking") {

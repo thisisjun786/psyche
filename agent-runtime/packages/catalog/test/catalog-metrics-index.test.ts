@@ -37,7 +37,7 @@ describe("CatalogMetricsIndex", () => {
 		["no crossing product lines sharing a revision", "openai", "gpt-5.6-luna", undefined],
 		["no crossing to a pro line", "openai", "gpt-5.5-pro", undefined],
 		["mantle vendor prefix with dotted revision", "bedrock-mantle", "openai.gpt-5.5", 56.3],
-		["effort lane collapses to its base id", "cursor", "claude-fable-5-1-high", 65.7],
+		["effort lane collapses to its base id", "openrouter", "claude-fable-5-1-high", 65.7],
 		["namespaced gateway id", "openrouter", "openai/gpt-5.6-terra", 56.6],
 	] as const)("resolves %s", (_label, provider, id, int) => {
 		expect(scored.resolve(model(provider, id))?.int).toBe(int);

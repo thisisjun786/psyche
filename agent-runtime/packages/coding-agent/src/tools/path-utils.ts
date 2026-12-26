@@ -361,7 +361,7 @@ function resolveDirectory(filePath: string, cwd: string, aliasWorkspaceRoot: boo
  *
  * {@link resolveToCwd} deliberately honors absolute paths, `~`, and `..` —
  * correct for a path a user typed, wrong for one a remote peer supplied.
- * Callers handling untrusted input (Cursor's `download_path`) use this instead:
+ * Callers handling untrusted input use this instead:
  * only a non-empty relative path landing under the live cwd is accepted, so
  * neither `/etc/passwd` nor `../../escape` can be written through.
  *

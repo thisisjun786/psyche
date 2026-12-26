@@ -19,10 +19,8 @@ export type KnownApi =
 	| "google-interactions"
 	| "kiro-api"
 	| "ollama-chat"
-	| "cursor-agent"
 	| "factory-droid-agent"
 	| "gitlab-duo-agent"
-	| "devin-agent"
 	| "antigravity-acp"
 	| "apple-foundation-models";
 export type Api = KnownApi | (string & {});
@@ -1432,43 +1430,6 @@ export type ResolvedAnthropicCompat = Required<
 };
 
 /**
- * Compatibility settings for the devin-agent (Codeium Cascade) API. Cascade
- * selects reasoning effort only by routing to a sibling model id (the
- * `thinking.effortRouting` baked by the compat collapse engine), never by a wire
- * reasoning/effort field, so the model-thinking deriver must not invent an
- * effort ladder from identity for these models.
- */
-export interface DevinCompat {
-	/**
-	 * Trust only explicit `thinking` metadata; never derive a thinking surface
-	 * from model identity. A reasoning model with no explicit routed thinking
-	 * resolves to `thinking: undefined` (`reasoning: true`, no controllable
-	 * effort) instead of a fabricated minimal/low/medium/high ladder.
-	 */
-	trustExplicitThinkingOnly?: boolean;
-	/**
-	 * Server-side router model. Providers must resolve the router through
-	 * `AssignModel` and send the returned assignment JWT with the chat request.
-	 */
-	modelRouter?: boolean;
-	/** Whether the upstream model supports native parallel tool calls. */
-	supportsParallelToolCalls?: boolean;
-	/** See {@link BedrockCompat.supportsSamplingParams}. */
-	supportsSamplingParams?: boolean;
-	/**
-	 * Smallest explicit `temperature` this wire accepts. Cascade rejects
-	 * `temperature: 0` with an opaque `invalid_argument` while any positive
-	 * value works, so callers that pin 0 for deterministic decoding (session
-	 * titles, memory extraction) would fail and silently fall back to another
-	 * model. Unset sends the caller's value through unchanged.
-	 */
-	temperatureFloor?: number;
-}
-
-/** Fully-resolved devin-agent compat view. */
-export type ResolvedDevinCompat = Required<Omit<DevinCompat, "supportsSamplingParams" | "temperatureFloor">> &
-	Pick<DevinCompat, "supportsSamplingParams" | "temperatureFloor">;
-/**
  * Compatibility settings for the Google API family (google-generative-ai,
  * google-vertex). Class-driven defaults come from the
  * compat cascade; sparse overrides follow the same shape.
@@ -1556,13 +1517,11 @@ export type CompatConfigOf<TApi extends Api> = TApi extends
 		? AnthropicCompat
 		: TApi extends "bedrock-converse-stream"
 			? BedrockCompat
-			: TApi extends "devin-agent"
-				? DevinCompat
-				: TApi extends "google-generative-ai" | "google-vertex"
-					? GoogleCompat
-					: TApi extends "ollama-chat"
-						? OllamaCompat
-						: undefined;
+			: TApi extends "google-generative-ai" | "google-vertex"
+				? GoogleCompat
+				: TApi extends "ollama-chat"
+					? OllamaCompat
+					: undefined;
 
 /** Resolved compat for a given API: complete record, materialized once by `buildModel`. */
 export type CompatOf<TApi extends Api> = TApi extends "openrouter"
@@ -1575,13 +1534,11 @@ export type CompatOf<TApi extends Api> = TApi extends "openrouter"
 				? ResolvedAnthropicCompat
 				: TApi extends "bedrock-converse-stream"
 					? ResolvedBedrockCompat
-					: TApi extends "devin-agent"
-						? ResolvedDevinCompat
-						: TApi extends "google-generative-ai" | "google-vertex"
-							? ResolvedGoogleCompat
-							: TApi extends "ollama-chat"
-								? ResolvedOllamaCompat
-								: undefined;
+					: TApi extends "google-generative-ai" | "google-vertex"
+						? ResolvedGoogleCompat
+						: TApi extends "ollama-chat"
+							? ResolvedOllamaCompat
+							: undefined;
 
 /**
  * A configured snapcompact frame shape: a snapcompact shape variant name
@@ -1667,16 +1624,6 @@ export interface ModelCost extends TokenCost {
 	timeBased?: TimeBasedCost;
 }
 
-/** A model's fast lane on a host that serves it under separate wire ids; see {@link Model.priorityLane}. */
-export interface PriorityLane {
-	/** Logical id the lane was listed under; `buildModel` prices it under this id's catalog rules. */
-	id: string;
-	/** Standard wire id → the same model's fast-lane wire id. Wire ids without an entry run at standard speed. */
-	routes: Readonly<Record<string, string>>;
-	/** Lane rate card. */
-	cost: ModelCost;
-}
-
 /**
  * Local raw-text counters exclude chat framing and provider-side multimodal
  * tokens. Google's SDK selects Gemma 3 or 4 for specific Gemini IDs;
@@ -1720,19 +1667,6 @@ export interface ModelAccountAccess {
 	serviceTiers?: readonly string[];
 }
 
-/** One Cursor `RequestedModel.parameters` entry recovered from rich discovery. */
-export interface CursorModelParameter {
-	id: string;
-	value: string;
-}
-
-/** Cursor wire target selected after local effort/variant routing. */
-export interface CursorModelRoute {
-	modelId: string;
-	parameters: readonly CursorModelParameter[];
-	maxMode?: boolean;
-}
-
 // Model interface for the unified model system
 export interface Model<TApi extends Api = Api> {
 	id: string;
@@ -1764,10 +1698,6 @@ export interface Model<TApi extends Api = Api> {
 	 * inferring it from the transport API.
 	 */
 	requiresGlyphTokenization?: boolean;
-	/** Whether this model requires Cursor's tool-schema combiner projection. */
-	requiresCursorToolSchemaProjection?: boolean;
-	/** Whether advertised tool schemas occupy every model request's context (false for deferred catalogs). */
-	toolSchemasInContext?: boolean;
 	/** Whether this model requires tool-result images hoisted into sibling user content blocks. */
 	requiresToolResultImageHoisting?: boolean;
 	/**
@@ -1786,13 +1716,6 @@ export interface Model<TApi extends Api = Api> {
 	 * everything local (selection, caching, usage attribution) keys on `id`.
 	 */
 	requestModelId?: string;
-	/**
-	 * Fast lane served under its own wire ids rather than a request field
-	 * (Devin's `-fast` / `-priority` / `-lightning` uids). Discovery folds the
-	 * lane's row into this one; the `priority` service tier (`/fast`) sends the
-	 * routed wire id and bills the lane's card.
-	 */
-	priorityLane?: PriorityLane;
 	/**
 	 * `reasoning.mode` to send on OpenAI Responses-family requests. Set on
 	 * generated pro aliases (`gpt-5.6-*-pro` on `openai`/`openai-codex`) that
@@ -1850,18 +1773,6 @@ export interface Model<TApi extends Api = Api> {
 	supportsComputerUseConfig?: boolean;
 	/** GitLab Duo Workflow root namespace selected during catalog discovery. */
 	gitlabDuoWorkflowRootNamespaceId?: string;
-	/** Cursor `max_mode` request flag returned by `GetUsableModels` for premium models that require max mode. */
-	cursorMaxMode?: boolean;
-	/**
-	 * Per-wire-id `max_mode` markers for the members a collapsed Cursor row
-	 * routes to, recorded by `collapseVariants` from live `GetUsableModels`
-	 * rows. {@link cursorMaxMode} on a collapsed row is an OR across members,
-	 * so it cannot tell a `-low` route that needs no max mode from an Opus
-	 * `-fast` route that does; transports look the routed wire id up here
-	 * first. Absent on raw rows (their own `cursorMaxMode` already describes
-	 * their single wire id) and on bundled snapshots that predate discovery.
-	 */
-	cursorMaxModeRoutes?: Readonly<Record<string, boolean>>;
 	/**
 	 * Per-account availability recorded by multi-account discovery: provider
 	 * account key (Codex: ChatGPT `chatgpt_account_id`) → that account's entitlements on this model. An account appears
@@ -1869,21 +1780,6 @@ export interface Model<TApi extends Api = Api> {
 	 * route account-gated models (e.g. `gpt-daybreak-blue-latest`) straight to eligible accounts. Absent on bundled/config rows.
 	 */
 	accountAccess?: Readonly<Record<string, ModelAccountAccess>>;
-	/** Cursor `RequestedModel.parameters` for this model's default variant. */
-	cursorModelParameters?: readonly CursorModelParameter[];
-	/**
-	 * Per-wire-id Cursor routes recovered from `AvailableModels`. Generic effort
-	 * collapse retains these while routing selects one key at request time.
-	 */
-	cursorModelRoutes?: Readonly<Record<string, CursorModelRoute>>;
-	/** Cursor's account-relative model price/multiplier; not a per-token USD rate. */
-	cursorPrice?: number;
-	/** Cursor requires data retention to invoke this model. */
-	cursorRequiresDataRetention?: boolean;
-	/** Cursor explicitly reports support for its Agent surface. */
-	cursorSupportsAgent?: boolean;
-	/** Cursor explicitly reports support for sandboxed execution. */
-	cursorSupportsSandboxing?: boolean;
 	/** Factory Droid: account-resolved upstream rotation (first entry is the default `x-api-provider`). */
 	factoryDroidApiProviders?: string[];
 	/** Factory Droid: `configured_order` when live routing chose the rotation; absent means registry order. */
@@ -1992,15 +1888,13 @@ export interface Model<TApi extends Api = Api> {
 	serviceTierCost?: Readonly<Partial<Record<"flex" | "priority" | "ultrafast", number>>>;
 	/**
 	 * Provider-supplied one-line blurb for this model. Set only when an upstream
-	 * ships one (Devin's `GetCliModelConfigs`); never synthesized locally.
+	 * ships one.
 	 */
 	description?: string;
 	/** Upstream marks this model as newly released. */
 	isNew?: boolean;
 	/** Upstream marks this model as beta / preview quality. */
 	isBeta?: boolean;
-	/** Authenticated catalog marks this as the account's default; the startup pick prefers it over `default-model`. */
-	isProviderDefault?: boolean;
 	/** Upstream marks this model as one of its recommended picks. */
 	isRecommended?: boolean;
 	/** Canonical thinking capability metadata for this model. */
@@ -2070,8 +1964,6 @@ export interface ModelSpec<TApi extends Api = Api> extends Omit<
 	| "identity"
 	| "compatConfig"
 	| "requiresGlyphTokenization"
-	| "requiresCursorToolSchemaProjection"
-	| "toolSchemasInContext"
 	| "requiresToolResultImageHoisting"
 	| "supportsAssistantPrefill"
 	| "supportsComputerUseConfig"

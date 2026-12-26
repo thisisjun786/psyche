@@ -354,7 +354,7 @@ describe("connectProxiedSocket", () => {
 		const proxy = await createSilentProxyServer();
 		try {
 			const controller = new AbortController();
-			const pending = connectProxiedSocket(proxy.url, "https://cursor.example", {
+			const pending = connectProxiedSocket(proxy.url, "https://gateway.example", {
 				signal: controller.signal,
 				timeoutMs: abort ? 1_000 : 20,
 			}).catch((error: unknown) => error);

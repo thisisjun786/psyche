@@ -287,13 +287,12 @@ export interface ConnectProxiedSocketOptions {
 	signal?: AbortSignal;
 	/** Maximum wall-clock time to establish the final TLS tunnel. Disabled when absent or non-positive. */
 	timeoutMs?: number;
-	/** Target TLS profile. Cursor defaults to HTTP/2 when this is absent. */
+	/** Target TLS profile. Defaults to HTTP/2 when this is absent. */
 	tls?: tls.ConnectionOptions;
 }
 
 /**
  * Tunnel a socket connection through an HTTP CONNECT proxy.
- * This is used specifically to wrap Node's `http2.connect(baseUrl, { createConnection })` for Cursor.
  */
 export async function connectProxiedSocket(
 	proxyUrlStr: string,

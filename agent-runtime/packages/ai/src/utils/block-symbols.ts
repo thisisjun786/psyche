@@ -45,70 +45,17 @@ export function appendStreamingArguments(
 	}
 }
 
-/**
- * The Cursor interaction envelope's `call_id` for a streamed tool-call block.
- *
- * Tracked separately from the block's own `id` because they are NOT the same
- * key: MCP and Pi blocks are filed under the id inside the call's `args`, which
- * is what the exec channel pairs its result under, while every streamed
- * `ToolCall*Update` correlates on the envelope's `call_id`. Matching
- * completions against the block id would mis-route every call whose args carry
- * their own id.
- */
-export const kStreamingEnvelopeId = Symbol("provider.block.envelopeId");
-
 /** Marks streamed tool-call arguments that already received an authoritative done payload. */
 export const kStreamingArgumentsDone = Symbol("provider.block.argumentsDone");
 
-/** Classifies Cursor's in-flight tool-call kind without leaking provider-private state. */
+/** Classifies the in-flight tool-call kind without leaking provider-private state. */
 export const kStreamingBlockKind = Symbol("provider.block.kind");
 
-/**
- * Marks a `toolCall` content block that Cursor's exec channel already
- * executed server-side (via the coding-agent bridge) and whose result is
- * buffered separately for emission via the assistant-loop stream.
- *
- * `agent-loop.ts` MUST skip execution of blocks carrying this marker —
- * treating them as a fresh runnable tool call would run the same
- * side-effecting tool (bash, write, delete, …) a second time. Symbol-keyed
- * so it never persists across the JSONL round-trip, where rebuild instead
- * pairs the block with its already-persisted `toolResult` message by id.
- */
-export const kCursorExecResolved = Symbol("provider.block.cursorExecResolved");
-
-/** Carries the resolved marker without exposing a string-keyed property. */
-export type CursorExecResolvedCarrier = object & { [kCursorExecResolved]?: true };
-
-/** True when a toolCall block was already executed by Cursor's exec channel. */
-export function isCursorExecResolved(block: CursorExecResolvedCarrier | null | undefined): boolean {
-	return block?.[kCursorExecResolved] === true;
-}
-
-/**
- * Copy {@link kCursorExecResolved} onto a cloned/projected toolCall block.
- *
- * Stream projectors (owned/in-band dialect, leaked-thinking heal) rebuild
- * toolCall objects field-by-field. Dropping this marker lets `agent-loop.ts`
- * re-execute a call Cursor already settled — duplicate toolResults and a
- * second bash/write/delete. Partial-JSON is already copied explicitly; this
- * marker is the other load-bearing symbol that must survive the same way.
- */
-export function copyCursorExecResolved(target: CursorExecResolvedCarrier, source: CursorExecResolvedCarrier): void {
-	if (source[kCursorExecResolved] === true) target[kCursorExecResolved] = true;
-}
-
-/**
- * Mirrors a source toolCall's streaming symbols (partial JSON, Cursor exec marker) onto a
- * projected copy, so stream projectors that rebuild blocks keep the state symbol keys carry.
- */
-export function syncToolCallSymbols(
-	target: StreamingPartialJsonCarrier & CursorExecResolvedCarrier,
-	source: StreamingPartialJsonCarrier & CursorExecResolvedCarrier,
-): void {
+/** Preserve partial argument JSON when a stream projector rebuilds a tool call. */
+export function syncToolCallSymbols(target: StreamingPartialJsonCarrier, source: StreamingPartialJsonCarrier): void {
 	const partialJson = getStreamingPartialJson(source);
 	if (partialJson === undefined) clearStreamingPartialJson(target);
 	else setStreamingPartialJson(target, partialJson);
-	copyCursorExecResolved(target, source);
 }
 
 /**

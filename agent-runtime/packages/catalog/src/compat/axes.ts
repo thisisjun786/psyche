@@ -26,7 +26,6 @@ export type CompatRecordName =
 	| "openai-responses"
 	| "anthropic"
 	| "bedrock"
-	| "devin"
 	| "google"
 	| "request"
 	| "ollama";
@@ -77,11 +76,6 @@ const THINKING_MODES = [
 /** Narrow a KDL string to an effort tier (`Effort` ∪ `"off"`). */
 export function isEffortTier(value: string): value is Effort | "off" {
 	return EFFORT_TIERS.includes(value);
-}
-
-/** Narrow a KDL string to a thinking control mode. */
-export function isThinkingMode(value: string): value is ThinkingControlMode {
-	return (THINKING_MODES as readonly string[]).includes(value);
 }
 
 function wire(
@@ -305,11 +299,7 @@ export const AXES: Readonly<Record<string, AxisDef>> = {
 	"prompt-cache-minimum-tokens": wire("promptCacheMinimumTokens", ["bedrock"]),
 	"prompt-cache-mode": wire("promptCacheMode", ["bedrock"], "scalar", ["none", "automatic", "explicit"]),
 
-	// ── wire: devin-agent ──
-	"model-router": wire("modelRouter", ["devin"]),
-	"supports-parallel-tool-calls": wire("supportsParallelToolCalls", ["devin"]),
-	"temperature-floor": wire("temperatureFloor", ["devin"]),
-	"trust-explicit-thinking-only": wire("trustExplicitThinkingOnly", [...OAI, "devin"]),
+	"trust-explicit-thinking-only": wire("trustExplicitThinkingOnly", OAI),
 
 	// ── wire: google APIs ──
 	"multimodal-function-response": wire("multimodalFunctionResponse", ["google"]),
@@ -340,14 +330,7 @@ export const AXES: Readonly<Record<string, AxisDef>> = {
 	"supports-forced-tool-choice": wire("supportsForcedToolChoice", [...OAI, "anthropic", "bedrock"]),
 	"supports-none-tool-choice": wire("supportsNoneToolChoice", ["anthropic"]),
 	"sampling-parameters": wire("samplingParameters", [...OAI, "google"], "array", SAMPLING_PARAMETER_NAMES),
-	"supports-sampling-params": wire("supportsSamplingParams", [
-		...OAI,
-		"anthropic",
-		"bedrock",
-		"devin",
-		"google",
-		"ollama",
-	]),
+	"supports-sampling-params": wire("supportsSamplingParams", [...OAI, "anthropic", "bedrock", "google", "ollama"]),
 
 	// ── thinking control surface ──
 	"thinking-default-level": { key: "defaultLevel", set: "thinking", shape: "scalar", values: EFFORTS },
@@ -377,7 +360,6 @@ export const AXES: Readonly<Record<string, AxisDef>> = {
 		values: ["freeform", "function"],
 	},
 	"requires-native-tools": { key: "requiresNativeTools", set: "catalog", shape: "scalar", values: [true, false] },
-	"tool-schemas-in-context": { key: "toolSchemasInContext", set: "catalog", shape: "scalar", values: [true, false] },
 	"requires-tool-free-history-for-tool-opt-out": {
 		key: "requiresToolFreeHistoryForToolOptOut",
 		set: "catalog",
@@ -683,11 +665,6 @@ export const AXES: Readonly<Record<string, AxisDef>> = {
 		shape: "scalar",
 		values: ["free", "included", "variable", "unknown"],
 	},
-	"requires-cursor-tool-schema-projection": {
-		key: "requiresCursorToolSchemaProjection",
-		set: "catalog",
-		shape: "scalar",
-	},
 	"requires-tool-result-image-hoisting": {
 		key: "requiresToolResultImageHoisting",
 		set: "catalog",
@@ -785,7 +762,6 @@ export const API_COMPAT_RECORDS: Readonly<Record<string, readonly CompatRecordNa
 	"openai-codex-responses": ["openai-responses"],
 	"anthropic-messages": ["anthropic"],
 	"bedrock-converse-stream": ["bedrock"],
-	"devin-agent": ["devin"],
 	"google-generative-ai": ["google"],
 	"google-vertex": ["google"],
 };

@@ -1,6 +1,7 @@
-//! Jev golden tests: counts recorded from the live System One API
-//! (`usage.input_tokens` minus the 269-token request frame), covering
-//! multilingual UDHR text, code, emoji, whitespace, combining marks, NFC and
+//! Jev regression counts come from our tokenizer, not the live service.
+//! Before generating them we checked the tokenizer once against all 400
+//! previously recorded service counts. Cases cover original multilingual
+//! sentences, code, emoji, whitespace, combining marks, NFC and
 //! the 512-byte merge window (random-consonant runs of 514/515 bytes and a
 //! 179-character Lao word, whose counts flip at the window edge), plus base
 //! pieces padding cannot isolate: space runs before CRLF, newline-final
@@ -24,13 +25,13 @@ struct Case {
 
 fn cases() -> Vec<Case> {
 	let fixture: Fixture =
-		serde_json::from_str(include_str!("../../../fixtures/jev.json")).expect("fixture parses");
-	assert!(fixture.cases.len() >= 300, "fixture corpus unexpectedly small");
+		serde_json::from_str(include_str!("../../../fixtures/jev-cases.json")).expect("fixture parses");
+	assert!(fixture.cases.len() >= 400, "fixture corpus unexpectedly small");
 	fixture.cases
 }
 
 #[test]
-fn matches_live_counts() {
+fn matches_regression_counts() {
 	for case in cases() {
 		assert_eq!(
 			Encoding::Jev.count(case.text.as_str()),

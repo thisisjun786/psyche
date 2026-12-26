@@ -11,7 +11,6 @@ import { spec } from "./helpers/ucatalog2";
 
 const ANTHROPIC_API = "https://api.anthropic.com";
 const XAI_URL = "https://api.x.ai/v1";
-const CURSOR_URL = "https://api2.cursor.sh";
 
 /** The configured endpoint's classification; request-time env reroutes are pi-ai's to apply. */
 const configuredOfficial = (model: Model) =>
@@ -76,11 +75,6 @@ describe("image-count-budget", () => {
 		["openrouter", "openrouter", "https://openrouter.ai/api/v1", "anthropic/claude-opus-5.5", 90],
 		["xai-oauth", "openai-responses", XAI_URL, "grok-4.7", 60],
 		["xai", "openai-responses", XAI_URL, "grok-4.6", 60],
-		["cursor", "cursor-agent", CURSOR_URL, "gpt-5.5", 60],
-		// Claude on Cursor, and Cursor's default route, carry Claude's 20-image many-image limit.
-		["cursor", "cursor-agent", CURSOR_URL, "claude-opus-5-high", 20],
-		["cursor", "cursor-agent", CURSOR_URL, "claude-4.5-sonnet", 20],
-		["cursor", "cursor-agent", CURSOR_URL, "default", 20],
 		["ramp", "anthropic-messages", ANTHROPIC_API, "claude-opus-5-5", undefined],
 	] as const)("%s %s/%s carries %p images", (provider, api, baseUrl, id, images) => {
 		expect(budgets(provider, api, baseUrl, id).images).toBe(images);

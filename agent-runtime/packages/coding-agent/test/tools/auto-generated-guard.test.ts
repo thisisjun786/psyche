@@ -29,9 +29,9 @@ it.each([
 	await expect(check(fileName, content, Settings.isolated())).rejects.toBeInstanceOf(ToolError);
 });
 
-it("blocks generated catalog protocol declarations by path", async () => {
-	for (const name of ["cursor-proto.ts", "devin-proto.ts"]) {
-		const filePath = path.resolve(import.meta.dir, "../../../catalog/src/discovery", name);
+it("blocks generated files of this repository by path", async () => {
+	for (const name of ["packages/natives/native/index.d.ts", "crates/vendor/tree-sitter-go/src/parser.c"]) {
+		const filePath = path.resolve(import.meta.dir, "../../../..", name);
 		await expect(assertEditableFile(filePath, undefined, Settings.isolated())).rejects.toBeInstanceOf(ToolError);
 	}
 });

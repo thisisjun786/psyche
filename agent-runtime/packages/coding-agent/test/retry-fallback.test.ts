@@ -84,9 +84,9 @@ describe("retry fallback selector resolution", () => {
 		const mythos = buildModel({
 			id: "claude-mythos-9",
 			name: "claude-mythos-9",
-			api: "devin-agent",
-			provider: "devin",
-			baseUrl: "https://server.codeium.com",
+			api: "openai-completions",
+			provider: "example",
+			baseUrl: "https://example.com",
 			reasoning: true,
 			input: ["text"],
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -104,23 +104,23 @@ describe("retry fallback selector resolution", () => {
 
 		// An effort-downgrade chain keeps its lower tier as a fallback.
 		const downgrade = createContext(
-			{ default: ["devin/claude-mythos-9-high", "devin/claude-mythos-9-medium"] },
+			{ default: ["example/claude-mythos-9-high", "example/claude-mythos-9-medium"] },
 			{},
 			modelLookup,
 		);
 		expect(
-			findRetryFallbackCandidates(downgrade, "default", "devin/claude-mythos-9-high", mythos).map(
+			findRetryFallbackCandidates(downgrade, "default", "example/claude-mythos-9-high", mythos).map(
 				candidate => candidate.raw,
 			),
-		).toEqual(["devin/claude-mythos-9-medium"]);
+		).toEqual(["example/claude-mythos-9-medium"]);
 
 		// A key naming the high tier does not capture medium-effort turns.
 		const tierKey = createContext(
-			{ "devin/claude-mythos-9-high": ["openai/gpt-4o-mini"], "devin/*": ["openai/gpt-4o-mini:high"] },
+			{ "example/claude-mythos-9-high": ["openai/gpt-4o-mini"], "example/*": ["openai/gpt-4o-mini:high"] },
 			{},
 			modelLookup,
 		);
-		expect(resolveRetryFallbackChainKey(tierKey, "devin/claude-mythos-9:medium", mythos)).toBe("devin/*");
+		expect(resolveRetryFallbackChainKey(tierKey, "example/claude-mythos-9:medium", mythos)).toBe("example/*");
 	});
 
 	it("does not let a later shared-assignment role steal the default chain", () => {

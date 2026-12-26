@@ -3,8 +3,7 @@
  * assistant `usage` report and tokenize only the tail appended after it.
  */
 
-import type { AssistantMessage, Message, ToolCall } from "@lina-agent-runtime/ai";
-import { isCursorExecResolved } from "@lina-agent-runtime/ai/utils/block-symbols";
+import type { AssistantMessage, Message } from "@lina-agent-runtime/ai";
 import type { MessageCountOptions, Tokenizer } from "../tokenizer";
 import type { AgentMessage } from "../types";
 import { calculateContextTokens, hasContextTokenUsage } from "./compaction";
@@ -33,26 +32,6 @@ export function isTranscriptUsageAnchor(message: AgentMessage): message is Assis
 	return (
 		a.stopReason !== "aborted" && a.stopReason !== "error" && a.usage !== undefined && hasContextTokenUsage(a.usage)
 	);
-}
-
-// Cursor runs exec-channel tools server-side within the turn, so its anchor already covers those resolved results.
-export function usageTailStart(messages: readonly AgentMessage[], anchorIndex: number): number {
-	const anchor = messages[anchorIndex];
-	let index = anchorIndex + 1;
-	if (anchor?.role !== "assistant" || anchor.api !== "cursor-agent") return index;
-	const calls = new Map<string, ToolCall>();
-	for (const block of anchor.content) if (block.type === "toolCall") calls.set(block.id, block);
-	if (calls.size === 0) return index;
-	const completedAt = anchor.completedAt;
-	for (; index < messages.length; index++) {
-		const message = messages[index];
-		if (message.role !== "toolResult") break;
-		const call = calls.get(message.toolCallId);
-		if (!call || (!isCursorExecResolved(call) && !(completedAt !== undefined && message.timestamp <= completedAt))) {
-			break;
-		}
-	}
-	return index;
 }
 
 export function findTranscriptUsageAnchor(
@@ -105,7 +84,7 @@ export function estimateTranscriptTokens(
 		skipPrunedAnchors: options?.skipPrunedAnchors,
 	});
 	let total = anchor?.tokens ?? 0;
-	const tailStart = anchor ? usageTailStart(messages, anchor.index) : (options?.countFromIndex ?? 0);
+	const tailStart = anchor ? anchor.index + 1 : (options?.countFromIndex ?? 0);
 	for (let i = tailStart; i < messages.length; i++) total += tokenizer.countMessage(messages[i], countOpts);
 	return total;
 }

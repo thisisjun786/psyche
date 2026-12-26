@@ -82,25 +82,6 @@ behavior {
 		operation "generate_image"
 	}
 
-	// Cursor advertises OpenAI reasoning effort as sibling model ids. The
-	// family marker uses a `gpt-` prefix followed immediately by an ASCII
-	// version digit.
-	cursor-effort family-marker="gpt-" {
-		tier "minimal" "low" "medium" "high" "xhigh" "max"
-	}
-	// A bare composer-2.5 request defaults to the Fast lane server-side.
-	cursor-model-parameter model="composer-2.5" id="fast" value="false"
-
-	// Cursor's dashboard splits native Grok/Composer traffic from all other
-	// models; Auto (`default`) bills to the Cursor-models pool on both legacy
-	// plans and the X Subscription. Substring fallbacks cover newly discovered
-	// family revisions.
-	quota-tiers provider="cursor" default="api" {
-		tier "auto" "composer-2.5" "default"
-		fallback "auto" substring="grok"
-		fallback "auto" substring="composer"
-	}
-
 	// Codex Spark consumes an independent meter. The broad chat fallback follows
 	// Spark so the specific suffix wins for discovered ids.
 	quota-tiers provider="openai-codex" {

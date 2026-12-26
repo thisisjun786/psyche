@@ -179,8 +179,7 @@ describe("SessionManager signature persistence", () => {
 		await reloaded.close();
 	}, 15_000);
 
-	// Each replays verbatim: server-tool results as opaque state, Cursor records addressed by the
-	// SHA-256 of their bytes, and Gemini thoughts with their signature.
+	// Each replays verbatim: server-tool results as opaque state and Gemini thoughts with their signature.
 	it.each<[string, AssistantMessage, "content" | "providerPayload"]>([
 		[
 			"Anthropic server-tool results",
@@ -207,21 +206,6 @@ describe("SessionManager signature persistence", () => {
 				}),
 			]),
 			"content",
-		],
-		[
-			"Cursor server records",
-			assistant([{ type: "toolCall", id: "call-read", name: "read", arguments: { path: "/tmp/big.txt" } }], {
-				api: "cursor-agent",
-				provider: "cursor",
-				stopReason: "toolUse",
-				providerPayload: {
-					type: "cursorHistory",
-					wireRoute: '["kimi-k3","kimi-k3",false,false,[]]',
-					digest: "digest",
-					records: [JSON.stringify({ role: "tool", content: [{ type: "tool-result", result: oversized }] })],
-				},
-			}),
-			"providerPayload",
 		],
 		[
 			"Gemini native content",

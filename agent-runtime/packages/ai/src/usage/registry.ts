@@ -5,8 +5,6 @@ import { charmHyperUsageProvider } from "./charm-hyper";
 import { claudeRankingStrategy, claudeUsageProvider } from "./claude";
 import { clinePassUsageProvider } from "./cline-pass";
 import { commandCodeRankingStrategy, commandCodeUsageProvider } from "./commandcode";
-import { cursorRankingStrategy, cursorUsageProvider } from "./cursor";
-import { devinRankingStrategy, devinUsageProvider } from "./devin";
 import { factoryDroidRankingStrategy, factoryDroidUsageProvider } from "./factory-droid";
 import { githubCopilotUsageProvider } from "./github-copilot";
 import { kimiGlobalUsageProvider, kimiRankingStrategy, kimiUsageProvider } from "./kimi";
@@ -42,11 +40,9 @@ export const DEFAULT_USAGE_PROVIDERS: readonly UsageProvider[] = [
 	umansUsageProvider,
 	opencodeGoUsageProvider,
 	githubCopilotUsageProvider,
-	cursorUsageProvider,
 	syntheticUsageProvider,
 	veniceUsageProvider,
 	xaiOauthUsageProvider,
-	devinUsageProvider,
 	charmHyperUsageProvider,
 	commandCodeUsageProvider,
 	kiroUsageProvider,
@@ -65,7 +61,6 @@ const DEFAULT_RANKING_STRATEGIES = new Map<Provider, CredentialRankingStrategy>(
 	["alibaba-token-plan", alibabaTokenPlanRankingStrategy],
 	["openai-codex", codexRankingStrategy],
 	["anthropic", claudeRankingStrategy],
-	["cursor", cursorRankingStrategy],
 	["factory-droid", factoryDroidRankingStrategy],
 	["kimi-code", kimiRankingStrategy],
 	["kimi-code-global", kimiRankingStrategy],
@@ -74,7 +69,6 @@ const DEFAULT_RANKING_STRATEGIES = new Map<Provider, CredentialRankingStrategy>(
 	["xai-oauth", xaiOauthRankingStrategy],
 	["commandcode", commandCodeRankingStrategy],
 	["kiro", kiroRankingStrategy],
-	["devin", devinRankingStrategy],
 ]);
 
 /** Built-in ranking strategy for `provider`. */

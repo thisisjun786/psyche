@@ -41,7 +41,7 @@ import {
 	type MockResponseSource,
 } from "@lina-agent-runtime/ai/providers/mock";
 import { transformMessages } from "@lina-agent-runtime/ai/providers/transform-messages";
-import { kCursorExecResolved, setStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
+import { setStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
 import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
 import type { HarmonyDetection } from "@lina-agent-runtime/ai/utils/harmony-leak";
 import * as harmonyLeak from "@lina-agent-runtime/ai/utils/harmony-leak";
@@ -3818,31 +3818,6 @@ describe("agentLoop streaming snapshots", () => {
 	});
 });
 
-describe("agentLoop kCursorExecResolved (issue #4348)", () => {
-	it("skips execute for blocks Cursor's exec channel already ran while running unmarked blocks", async () => {
-		// Re-running a resolved block would double-execute bash/write/delete and append a second
-		// toolResult under the same id; the bridge that ran it owns its live events and result.
-		const executed: string[] = [];
-		const resolved = {
-			...call("echo", { value: "rm -rf /tmp/cursor-once" }, "resolved-1"),
-			[kCursorExecResolved]: true as const,
-		};
-		const turn = createAssistantMessage(
-			[{ type: "text", text: "Ran the command." }, resolved, call("echo", { value: "hi" }, "runnable-1")],
-			"toolUse",
-		);
-		const { events, messages } = await runLoop({
-			tools: [echoTool(executed)],
-			streamFn: scriptedStream(completed(turn)),
-		});
-
-		expect(executed).toEqual(["hi"]);
-		expect(eventsOf(events, "tool_execution_start").map(e => e.toolCallId)).toEqual(["runnable-1"]);
-		expect(eventsOf(events, "tool_execution_end").map(e => e.toolCallId)).toEqual(["runnable-1"]);
-		expect(toolResults(messages).map(result => result.toolCallId)).toEqual(["runnable-1"]);
-	});
-});
-
 describe("speculative tool execution", () => {
 	const valueArgs = type({ value: "string" });
 	const noopSession = { update() {}, finalize() {}, commit() {}, discard() {} };
@@ -3985,10 +3960,6 @@ describe("speculative tool execution", () => {
 			},
 		});
 		const events = streamedCall("removed-stream", "discard", false);
-		const cursorResolved = {
-			...call("streamed", { value: "discard" }, "removed-stream"),
-			[kCursorExecResolved]: true as const,
-		};
 		/** Iterator yielding `events` with no final event; `result()` supplies the trailing response. */
 		const truncatedStream = (result: () => Promise<AssistantMessage>) => () => {
 			const pending = [...events];
@@ -4010,14 +3981,8 @@ describe("speculative tool execution", () => {
 				speculativeToolExecution: { enabled: true },
 			}).stream.result();
 
-		for (const trailing of [
-			createAssistantMessage([{ type: "text", text: "finished without the call" }], "stop"),
-			createAssistantMessage([cursorResolved], "stop"),
-		]) {
-			const before = discarded.length;
-			await run(async () => trailing);
-			expect(discarded).toHaveLength(before + 1);
-		}
+		await run(async () => createAssistantMessage([{ type: "text", text: "finished without the call" }], "stop"));
+		expect(discarded).toHaveLength(1);
 		const before = discarded.length;
 		await expect(
 			run(async () => {

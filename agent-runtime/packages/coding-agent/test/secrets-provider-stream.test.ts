@@ -8,12 +8,7 @@ import {
 import { parseStreamingJson } from "@lina-agent-runtime/utils";
 import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
 import { ProviderHttpError } from "@lina-agent-runtime/ai/error";
-import {
-	getStreamingPartialJson,
-	isCursorExecResolved,
-	kCursorExecResolved,
-	setStreamingPartialJson,
-} from "@lina-agent-runtime/ai/utils/block-symbols";
+import { getStreamingPartialJson, setStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
 import { builtinCredentialSecretEntries } from "@lina-agent-runtime/coding-agent/secrets";
 import { deobfuscateToolArguments } from "@lina-agent-runtime/coding-agent/secrets/message-transform";
 import { SecretObfuscator } from "@lina-agent-runtime/coding-agent/secrets/obfuscator";
@@ -144,7 +139,6 @@ describe("provider secret stream", () => {
 			arguments: { options: [LITERAL], keep: "visible" },
 			rawBlock: JSON.stringify({ options: [LITERAL] }),
 		};
-		Object.assign(call, { [kCursorExecResolved]: true });
 		const wire = JSON.stringify(call.arguments);
 		setStreamingPartialJson(call, wire);
 		inner.push({ type: "start", partial: raw });
@@ -155,10 +149,9 @@ describe("provider secret stream", () => {
 		inner.push({ type: "toolcall_delta", contentIndex: 0, delta: wire.slice(split), partial: raw });
 		inner.push({ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: raw });
 		raw.providerPayload = {
-			type: "cursorHistory",
-			wireRoute: "test-route",
+			type: "geminiNativeContent",
 			digest: "test-digest",
-			records: [JSON.stringify({ role: "assistant", content: [{ type: "tool-call", args: call.arguments }] })],
+			content: { role: "model", parts: [{ functionCall: { name: call.name, args: call.arguments } }] },
 		};
 		inner.push({ type: "done", reason: "toolUse", message: raw });
 
@@ -179,7 +172,6 @@ describe("provider secret stream", () => {
 		const resultCall = result.content[0] as ToolCall;
 		expect(result.providerPayload).toBeUndefined();
 		expect(getStreamingPartialJson(resultCall)).toBeUndefined();
-		expect(isCursorExecResolved(resultCall)).toBe(true);
 		expect(deobfuscateToolArguments(obfuscator, resultCall.arguments)).toEqual(call.arguments);
 		expect(JSON.stringify(events)).not.toContain(JSON.stringify(LITERAL).slice(1, -1));
 		expect(getStreamingPartialJson(call)).toBe(wire);

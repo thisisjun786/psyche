@@ -1,9 +1,8 @@
 // Factory Droid: the native CLI's model registry plus the request dialect each
 // selected upstream speaks. These are Factory contracts, NOT direct-host
 // inheritance. Registry facts are reviewed against the CLI version pinned by
-// FACTORY_DROID_CLIENT_VERSION (wire/factory-droid.ts); request ground truth is
-// the native CLI's own traffic: packages/ai/test/fixtures/
-// factory-droid-native-requests.json, checked by factory-droid-native-parity.test.ts.
+// FACTORY_DROID_CLIENT_VERSION (wire/factory-droid.ts). Use the matching
+// CLI's own traffic to verify each upstream's request format.
 // Each model's wire and billing pool live in runtime/behavior.kdl
 // (`api-routes` / `quota-tiers provider="factory-droid"`).
 provider "factory-droid" {

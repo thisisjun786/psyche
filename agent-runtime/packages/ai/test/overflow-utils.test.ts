@@ -69,8 +69,7 @@ describe("context overflow evidence", () => {
 	});
 
 	it("judges occupancy by contextTokens over per-turn input totals", () => {
-		// Cursor grok-4.7-high turn: summed turn-end input far over the 256k
-		// window, checkpoint context at ~20%.
+		// Summed turn-end input exceeds the 256k window, but checkpoint occupancy is only ~20%.
 		const usage = { input: 458_717, cacheRead: 404_992, cacheWrite: 0, contextTokens: 49_925 };
 		expect(isContextOverflow({ stopReason: "stop", usage }, 256_000)).toBe(false);
 		expect(isContextOverflow({ stopReason: "stop", usage: { ...usage, contextTokens: 256_001 } }, 256_000)).toBe(

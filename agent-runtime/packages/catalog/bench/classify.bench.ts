@@ -10,7 +10,7 @@ import { globMatch } from "../src/compat/cascade";
 import { classifyModel } from "../src/compat/taxonomy";
 
 const IDS: Array<[string, string]> = [
-	["cursor", "claude-opus-4-8"],
+	["anthropic", "claude-opus-4-8"],
 	["openai", "gpt-5.6-luna"],
 	["anthropic", "claude-sonnet-4-5-20250929"],
 	["google", "gemini-2.5-flash"],

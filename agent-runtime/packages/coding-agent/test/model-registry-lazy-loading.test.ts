@@ -231,9 +231,9 @@ describe("ModelRegistry lazy bundled composition", () => {
 		expect(parseModelPattern(pattern, pool).model?.provider).toBe(reason === "literal-id" ? competitor : provider);
 	});
 
-	test("resolves a configured effort with a synthesized competitor roster that cannot shadow it", async () => {
+	test("resolves a configured effort with a competing provider roster that cannot shadow it", async () => {
 		const { authStorage, provider, registry } = await startupJudgeFixture();
-		authStorage.keys.setRuntime("cursor", "test-key");
+		authStorage.keys.setRuntime("anthropic", "test-key");
 		const pattern = `${provider}/fixture-chat:high`;
 		const result = await tryResolveStartupModelRole({ provider, pattern }, registry, undefined, async () => {});
 		const full = parseModelPattern(pattern, registry.getAvailable());

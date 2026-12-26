@@ -6,17 +6,20 @@
 
 A tool call hangs, and the fix is ready the same morning. Five products run on Psyche. Each of them needs one answer before it takes the fix: will anything of ours break? Psyche will be repaired often, sometimes several times a day, so nobody can read every change to find out.
 
-**The number itself answers. The first part names the contract, and the second part counts releases.** In `1.128`, contract 1 is kept, and it is the 128th release that keeps it.
+**The number itself answers, because the contract alone decides it.** Nobody weighs whether a change is large or small. One question is asked: what happened to the contract?
 
-| Part | It rises | What it tells a product |
+| In `1.4.27` | It rises when | What it tells a product |
 | --- | --- | --- |
-| Contract | Only when a product has to change its own code | Read what changed before you take it |
-| Count | With every release, by one | Take it when you like |
+| `1` | Something in the contract was removed or now means something else | Read what changed before you take it |
+| `4` | Something was added to the contract | Take it when you like. There is something new to plug into |
+| `27` | The contract is the same. Every repair is one of these | Take it when you like |
 
-The contract is everything a product touches: the [outlets and the rules of a core](0035-lina-is-built-on-psyche.md), the messages between them, and the settings a product gives. Adding an outlet or an optional field keeps the contract. Removing one, or changing what it means, ends it.
+When a part rises, the parts after it start again at `0`. A product that uses an outlet added in `1.4.0` asks for `1.4.0` or later within contract 1.
 
-1. **Contract 0 promises nothing yet.** Until the first contract is published, any release may break a product.
-2. **A new contract does not end the old one at once.** For a time Psyche speaks both. A product on contract 1 still gets repairs from a release numbered `2.5` while it moves over.
+The contract is everything a product touches: the [outlets and the rules of a core](0035-lina-is-built-on-psyche.md), the messages between them, and the settings a product gives. It is written down in files, so a comparison of these files with those of the last release shows which part rises.
+
+1. **Contract 0 promises nothing yet.** Until the first contract is published, the middle part rises with every change to it, and such a change may break a product.
+2. **A new contract does not end the old one at once.** For a time Psyche speaks both. A product on contract 1 still gets repairs from release `2.0.5` while it moves over.
 3. **A new outlet can be on trial.** It is marked so, a product has to ask for it by name, and it may change without a new contract until the mark is taken off.
 4. **Both sides say which contracts they speak when they connect.** Without one in common the connection is refused, and the message names what each side speaks.
 5. **A product fixes one exact release** and changes it in a pull request of its own. Psyche never updates a product by itself.
@@ -27,6 +30,8 @@ The contract is everything a product touches: the [outlets and the rules of a co
 
 **Give no numbers and name the commit.** Nothing has to be kept up. But a person cannot tell which of two commits is newer, or whether they fit together.
 
+**Name the contract and count the releases, as in `1.128`.** There is less to read. But a product could not see from the number when an outlet was added, and the tools of Rust and npm want three parts anyway.
+
 **Plan versions such as `0.1.0` and `0.2.0` by their features.** That suits a product people wait for. For Psyche, every repair would wait for a plan or need a decision about its number.
 
 **End the old contract with the release that brings the new one.** Psyche would carry less code. Every product would then have to move on the same day, or go without repairs.
@@ -35,10 +40,10 @@ The contract is everything a product touches: the [outlets and the rules of a co
 
 Others have run on such rules for years. [Terraform](https://developer.hashicorp.com/terraform/plugin/terraform-plugin-protocol) numbers the protocol of its plugins apart from its own releases, only adds within one number, and lets [two of them work side by side](https://github.com/hashicorp/terraform/blob/main/docs/plugin-protocol/README.md). [Visual Studio Code](https://code.visualstudio.com/api/advanced-topics/using-proposed-api) keeps new interfaces on trial before it promises them. The [Model Context Protocol](https://modelcontextprotocol.io/specification/versioning) changes its version only for a change that breaks, and a refusal lists what the other side supports. Psyche differs in one thing: it puts the contract into the release number, so that there is one number to read.
 
-Psyche has no release and no published contract today. [Issue 23](https://github.com/thisisjun786/psyche/issues/23) writes the rules of a core down. The public test of each contract is what shows whether a change keeps it. Until those tests exist, a person decides, and a doubtful change counts as one that breaks.
+Psyche has no release and no published contract today. [Issue 23](https://github.com/thisisjun786/psyche/issues/23) writes the rules of a core down. The public test of each contract is what shows whether a change keeps it. A file can stay the same while its meaning changes, so the comparison of files is not enough by itself. Until those tests exist, a person decides, and a doubtful change counts as one that breaks.
 
 Going back to an earlier release does not bring back earlier data. Whether an earlier release must be able to open data that a later one has written is not decided. Until it is, a product makes a backup before it takes a release.
 
 Also not decided: how long an old contract is kept after a new one arrives.
 
-A later change must not raise the count for a release that breaks a product, and must not raise the contract for one that does not.
+A later change must not let a release that breaks a product raise only the second or third part, and must not raise the first part for one that breaks nothing.

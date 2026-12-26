@@ -72,7 +72,7 @@ fn storage(error: StoreError) -> Failure {
 }
 
 fn runtime_failure(mut error: psyche_runtime::Error, hidden: &[String]) -> Failure {
-    // Display uses Debug, so redact credentials before they are escaped.
+    // Keep credentials out of the diagnostic even for a direct worker failure.
     if let psyche_runtime::Error::Failure(text) = &mut error {
         for value in hidden {
             *text = text.replace(value, "[redacted]");
@@ -80,7 +80,6 @@ fn runtime_failure(mut error: psyche_runtime::Error, hidden: &[String]) -> Failu
     }
     match error {
         psyche_runtime::Error::Store(e) => storage(e),
-        psyche_runtime::Error::Setting(field) => Failure::new(Exit::Session, field),
         cause => Failure(Exit::Session, cause.to_string()),
     }
 }
@@ -393,15 +392,26 @@ impl Backend for App {
 
 #[test]
 fn runtime_open_reports_the_host_cause_and_redacts_credentials() {
+    let worker = psyche_runtime::Error::Failure("previous worker still running".into());
+    let Failure(code, message) = runtime_failure(worker, &[]);
+    assert_eq!(code, Exit::Session);
+    assert_eq!(message, "previous worker still running");
+
     let error =
         psyche_runtime::Error::from(psyche_runtime::host::session::Error::AmbiguousNoteNames);
     let Failure(code, message) = runtime_failure(error.clone(), &[]);
     assert_eq!(code, Exit::Session);
     assert_eq!(message, error.to_string());
-    assert!(message.contains("AmbiguousNoteNames"));
+    assert_eq!(
+        message,
+        "Two note sources have the same name after masking."
+    );
+    assert!(!message.contains("Failure("));
+    assert!(!message.contains("AmbiguousNoteNames"));
 
     let error = psyche_runtime::Error::Failure("rejected private-marker".into());
     let Failure(_, message) = runtime_failure(error, &["private-marker".into()]);
     assert!(message.contains("rejected"));
+    assert_eq!(message, "rejected [redacted]");
     assert!(!message.contains("private-marker"));
 }

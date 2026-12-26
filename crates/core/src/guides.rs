@@ -13,6 +13,11 @@ const MAX_BYTES: usize = 256 * 1024;
 /// Checkout-relative paths and exact UTF-8 contents, outermost first.
 pub type Snapshot = Vec<(PathBuf, String)>;
 
+pub(crate) fn quoted_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    format!("\"{}\"", text.escape_debug())
+}
+
 fn metadata(path: &Path) -> io::Result<Option<Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(Some(meta)),
@@ -30,7 +35,7 @@ fn checkout(cwd: &Path) -> io::Result<&Path> {
             }
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("invalid .git marker in {dir:?}"),
+                format!("invalid .git marker in {}", quoted_path(dir)),
             ));
         }
     }
@@ -51,7 +56,8 @@ fn read_guide(
         target = path.canonicalize()?;
         if !target.starts_with(root) {
             warn(format!(
-                "Skipping {path:?}: link points outside the repository"
+                "Skipping {}: link points outside the repository",
+                quoted_path(path)
             ));
             return Ok(None);
         }
@@ -110,9 +116,9 @@ pub fn snapshot_with_warnings(cwd: &Path, mut warn: impl FnMut(String)) -> io::R
     let mut remaining = MAX_BYTES;
     for dir in dirs.into_iter().rev() {
         let path = dir.join("AGENTS.md");
-        if let Some(text) = read_guide(&path, root, remaining, &mut warn)
-            .map_err(|error| io::Error::new(error.kind(), format!("{path:?}: {error}")))?
-        {
+        if let Some(text) = read_guide(&path, root, remaining, &mut warn).map_err(|error| {
+            io::Error::new(error.kind(), format!("{}: {error}", quoted_path(&path)))
+        })? {
             remaining -= text.len();
             let relative = path.strip_prefix(root).map_err(io::Error::other)?;
             guides.push((relative.to_owned(), text));
@@ -127,7 +133,7 @@ pub fn change_note(recorded: &Snapshot, current: &Snapshot) -> Option<String> {
     let mut changes = Vec::new();
     for (path, _) in recorded {
         if !current.iter().any(|(p, _)| p == path) {
-            changes.push(format!("Removed {path:?}"));
+            changes.push(format!("Removed {}", quoted_path(path)));
         }
     }
     for (path, text) in current {
@@ -136,7 +142,11 @@ pub fn change_note(recorded: &Snapshot, current: &Snapshot) -> Option<String> {
             Some(_) => "Changed",
             None => "Added",
         };
-        changes.push(format!("{action} {path:?} ({} bytes)\n{text}", text.len()));
+        changes.push(format!(
+            "{action} {} ({} bytes)\n{text}",
+            quoted_path(path),
+            text.len()
+        ));
     }
     (!changes.is_empty()).then(|| {
         format!(

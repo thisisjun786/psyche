@@ -138,7 +138,6 @@ impl Reader<'_> {
 
     fn world(&mut self) -> Option<Setting> {
         let world: Setting = self.yaml(WORLD)?;
-        self.filled(WORLD, "setting", &world.setting);
         for place in &world.places {
             self.line(WORLD, "places", place);
         }
@@ -208,6 +207,7 @@ impl Reader<'_> {
         // An editor ends the file with a line break, which is no part of the words.
         let app_words = app_words.map(|(file, text)| (file, text.trim().to_owned()));
         if let Some((file, words)) = &app_words {
+            self.filled(file, "the text", words);
             self.line(file, "the text", words);
         }
         Texts {
@@ -298,20 +298,8 @@ impl Reader<'_> {
                 );
                 return None;
             }
-            // Read as a type, such a field would count as left out.
-            let mut empty = BTreeSet::new();
-            fields_without_value(&value, "", &mut empty);
-            if !empty.is_empty() {
-                for field in empty {
-                    let hint = if field == "color" {
-                        ": a # begins a comment, so write the color in quotes, as \"#1a2b3c\""
-                    } else {
-                        ": give it one, or leave the field out"
-                    };
-                    self.fault(file, format!("{field} has no value{hint}"));
-                }
-                return None;
-            }
+            // Check before deserialization collapses a missing value and an empty string.
+            self.check_values(file, &value, "");
         }
         match serde_norway::from_str(&text) {
             Ok(value) => Some(value),
@@ -319,6 +307,42 @@ impl Reader<'_> {
                 self.fault(file, error.to_string());
                 None
             }
+        }
+    }
+
+    fn check_values(&mut self, file: &str, value: &Value, field: &str) {
+        match value {
+            Value::Null if !field.is_empty() => {
+                let hint = if field == "color" {
+                    ": a # begins a comment, so write the color in quotes, as \"#1a2b3c\""
+                } else {
+                    ": give it one, or leave the field out"
+                };
+                self.fault(file, format!("{field} has no value{hint}"));
+            }
+            Value::String(text) => match field {
+                "name" | "setting" | "places" => self.filled(file, field, text),
+                "domains.area" => self.filled(file, "area", text),
+                "domains.label" => self.filled(file, "label", text),
+                _ => {}
+            },
+            Value::Mapping(map) => {
+                for (key, value) in map {
+                    let key = key.as_str().unwrap_or_default();
+                    let inner = if field.is_empty() {
+                        key.to_owned()
+                    } else {
+                        format!("{field}.{key}")
+                    };
+                    self.check_values(file, value, &inner);
+                }
+            }
+            Value::Sequence(items) => {
+                for item in items {
+                    self.check_values(file, item, field);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -330,7 +354,6 @@ impl Reader<'_> {
 
     /// A value that stands inside a sentence.
     fn line(&mut self, file: &str, field: &str, value: &str) {
-        self.filled(file, field, value);
         if value.chars().any(char::is_control) {
             self.fault(file, format!("{field} must be one line"));
         }
@@ -341,32 +364,6 @@ impl Reader<'_> {
             file: file.to_owned(),
             problem: problem.into(),
         });
-    }
-}
-
-/// The fields that are written but have no value, at any depth: `domains.label` for a label of one of the domains.
-fn fields_without_value(value: &Value, field: &str, empty: &mut BTreeSet<String>) {
-    match value {
-        Value::Null if !field.is_empty() => {
-            empty.insert(field.to_owned());
-        }
-        Value::Mapping(map) => {
-            for (key, value) in map {
-                let key = key.as_str().unwrap_or_default();
-                let inner = if field.is_empty() {
-                    key.to_owned()
-                } else {
-                    format!("{field}.{key}")
-                };
-                fields_without_value(value, &inner, empty);
-            }
-        }
-        Value::Sequence(items) => {
-            for item in items {
-                fields_without_value(item, field, empty);
-            }
-        }
-        _ => {}
     }
 }
 

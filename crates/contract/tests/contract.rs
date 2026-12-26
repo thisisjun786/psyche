@@ -169,6 +169,17 @@ fn a_field_that_is_written_has_a_value() {
 }
 
 #[test]
+fn missing_color_does_not_hide_an_empty_name() {
+    let (files, text) = refused(&[
+        ("product.yaml", PRODUCT),
+        ("agents/mara.yaml", "name: \"\"\ncolor: #1a6b8c\n"),
+    ]);
+    assert_eq!(files, ["agents/mara.yaml", "agents/mara.yaml"], "{text}");
+    assert!(text.contains("name must not be empty"), "{text}");
+    assert!(text.contains("color has no value"), "{text}");
+}
+
+#[test]
 fn an_area_has_one_default_agent() {
     let agent = "name: A\ndomains:\n  - {area: Berths, label: Berths, default: true}\n";
     let other = agent.replace("Berths,", "berths,");

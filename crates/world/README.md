@@ -48,10 +48,16 @@ A whole memory counts from two words or eight Hangul, kana or Han
 characters. This lets a diary mention a name such as 리드. It also means
 that a short unspaced sentence such as 下雨了 can pass even when copied.
 A two-word memory such as 비가 왔다 still blocks 아침부터 비가 왔다.
-**This check cannot detect a retelling in other words.** On the same worker,
-a retry of that step gets a brief explanation without quoting the memory.
-Only the step key is held in memory. Restarting loses the hint while the seat
-retains the attempt count.
+
+In a meeting the same check protects each participant's earlier views, day
+entries and last note about the other participant. Only the writer's own
+view, note and post may repeat those passages. The meeting's place, topic
+and observed events are shared. When a request is shortened, the worker
+keeps one original meeting history and its observations locally for this check.
+**The check cannot detect a paraphrase of private history or recalled memory.**
+On the same worker, a retry of that step gets a brief explanation without
+quoting the private text. Restarting loses the hint while the seat retains
+the attempt count.
 
 `changed_hint` offers a short model-only atmosphere note for the caller to
 append when it changes. Supply the last recorded note after a restart.

@@ -19,6 +19,7 @@ pub struct World {
     memories: Option<Arc<dyn Memories>>,
     // Advisory only. The seat owns the retry budget across restarts.
     copied: Mutex<Option<StepKey>>,
+    shortened: Mutex<Option<(Step, Arc<Value>)>>,
     extract: fn(&Step, Material<'_>) -> Result<Proposal, WorkerError>,
 }
 
@@ -39,6 +40,7 @@ impl World {
             seat,
             model,
             extract: draw,
+            shortened: Mutex::new(None),
             memories: None,
             copied: Mutex::new(None),
         }
@@ -182,6 +184,7 @@ impl Worker for World {
                 slot,
                 activity: &self.schedule.activities[slot.activity],
                 asked,
+                shortened: &self.shortened,
             },
         );
         if let Err(error) = &result
@@ -192,8 +195,12 @@ impl Worker for World {
         }
         result
     }
-    fn shorter(&self, _step: &Step, asked: &Private) -> Option<Private> {
+    fn shorter(&self, step: &Step, asked: &Private) -> Option<Private> {
         let mut input: Value = serde_json::from_str(&asked.input).ok()?;
+        // Asked contains only what was sent. Keep one original meeting locally
+        // so pruning the prompt cannot prune the copy check.
+        let original = (input.get("history").is_some() && input.get("shortened").is_none())
+            .then(|| json!({"history":input["history"],"observations":input["observations"]}));
         let mut reduced = false;
         if let Some(history) = input.get_mut("history").and_then(Value::as_array_mut) {
             for participant in history {
@@ -213,6 +220,10 @@ impl Worker for World {
                 return None;
             }
             observations.drain(..observations.len().div_ceil(2));
+        }
+        if let Some(original) = original {
+            *self.shortened.lock().ok()? = Some((step.clone(), Arc::new(original)));
+            input["shortened"] = json!(true);
         }
         Some(Private {
             input: input.to_string(),
@@ -239,6 +250,7 @@ struct Material<'a> {
     slot: &'a Slot,
     activity: &'a Activity,
     asked: &'a [Asked<'a>],
+    shortened: &'a Mutex<Option<(Step, Arc<Value>)>>,
 }
 
 fn cast(activity: &Activity) -> Vec<&str> {
@@ -253,6 +265,7 @@ fn draw(step: &Step, material: Material<'_>) -> Result<Proposal, WorkerError> {
         slot,
         activity,
         asked,
+        shortened,
     } = material;
     let [Asked { run, answer }] = asked else {
         return Err(WorkerError("expected one answer".into()));
@@ -296,8 +309,33 @@ fn draw(step: &Step, material: Material<'_>) -> Result<Proposal, WorkerError> {
         .len()
         .checked_sub(memories.len())
         .ok_or_else(|| WorkerError("invalid memory sources".into()))?;
-    if memory::copied(&body, memories) {
+    let notes: Vec<_> = memories
+        .iter()
+        .filter_map(|m| m["detail"].as_str())
+        .collect();
+    if memory::copied(&body, &notes, &[]) {
         return Err(WorkerError(memory::REASON.into()));
+    }
+    if let Activity::Meet(meeting) = activity {
+        let original;
+        let context = if input["shortened"] == true {
+            original = shortened
+                .lock()
+                .ok()
+                .and_then(|entry| {
+                    entry
+                        .as_ref()
+                        .filter(|(s, _)| s == step)
+                        .map(|(_, v)| Arc::clone(v))
+                })
+                .ok_or_else(|| WorkerError("missing original meeting history".into()))?;
+            original.as_ref()
+        } else {
+            &input
+        };
+        if history::copied(&body, context, meeting)? {
+            return Err(WorkerError(memory::REASON.into()));
+        }
     }
     body["witnesses"] = json!(witnesses);
     body["occurred_at"] = json!(slot.at.0);

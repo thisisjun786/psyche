@@ -70,14 +70,9 @@ fn visit(value: &Value, patterns: &[String]) -> bool {
     }
 }
 
-pub(super) fn copied(body: &Value, memories: &[Value]) -> bool {
-    let notes: Vec<_> = memories
-        .iter()
-        .filter_map(|m| m["detail"].as_str())
-        .map(str::to_owned)
-        .collect();
+pub(super) fn copied(body: &Value, notes: &[&str], shared: &[&str]) -> bool {
     let mut patterns = Vec::new();
-    for note in &notes {
+    for &note in notes {
         let full = folded(note);
         if full.is_empty() {
             // A symbol-only memory still counts in full.
@@ -97,14 +92,20 @@ pub(super) fn copied(body: &Value, memories: &[Value]) -> bool {
             }
         }
     }
-    if let [note] = notes.as_slice() {
-        windows(note, &mut patterns);
-    } else if let [a, b] = notes.as_slice() {
-        for (left, right) in [(a, b), (b, a)] {
-            windows(&format!("{left} {right}"), &mut patterns);
+    let tokens: Vec<_> = notes.iter().map(|text| words(text)).collect();
+    for (i, &left) in notes.iter().enumerate() {
+        windows(left, &mut patterns);
+        for (j, r) in tokens.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            // Only windows spanning the join can add new matches.
+            let l = &tokens[i];
+            // A Hangul, kana or Han run can span more tokens than WORDS.
+            let tail = &l[l.len().saturating_sub(RUN - 1)..];
+            let head = &r[..r.len().min(RUN - 1)];
+            windows(&[tail, head].concat().join(" "), &mut patterns);
             // At a splice, two words from each independent note suffice.
-            let l = words(left);
-            let r = words(right);
             if l.len() >= 2 && r.len() >= 2 {
                 patterns.push(folded(&[&l[l.len() - 2..], &r[..2]].concat().join(" ")));
             }
@@ -112,5 +113,9 @@ pub(super) fn copied(body: &Value, memories: &[Value]) -> bool {
     }
     patterns.sort_unstable();
     patterns.dedup();
+    for text in shared {
+        let normalized = folded(text);
+        patterns.retain(|part| !normalized.contains(part) && !text.contains(part));
+    }
     !patterns.is_empty() && visit(body, &patterns)
 }

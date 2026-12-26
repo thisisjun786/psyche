@@ -103,3 +103,54 @@ pub(super) fn meeting(
     }
     Ok(Value::Array(participants))
 }
+
+pub(super) fn copied(
+    body: &Value,
+    input: &Value,
+    meeting: &crate::Meeting,
+) -> Result<bool, WorkerError> {
+    let mut shared = vec![meeting.place.as_str(), meeting.topic.as_str()];
+    shared.extend(
+        input["observations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|o| o["event"].as_str()),
+    );
+    let history = input["history"]
+        .as_array()
+        .ok_or_else(|| WorkerError("missing meeting history".into()))?;
+    for person in history {
+        let id = &person["agent_id"];
+        let mut notes: Vec<_> = person["events"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|event| event["detail"].as_str())
+            .collect();
+        if let Some(note) = person["peer_update"]["note"].as_str() {
+            notes.push(note);
+        }
+        if notes.is_empty() {
+            continue;
+        }
+        // Remove only the writer's own prose. All shared fields stay in scope.
+        let mut other = body.clone();
+        if let Some(views) = other
+            .get_mut("participant_views")
+            .and_then(Value::as_object_mut)
+        {
+            views.retain(|agent, _| id != agent);
+        }
+        if let Some(updates) = other.get_mut("peer_updates").and_then(Value::as_array_mut) {
+            updates.retain(|update| update["agent_id"] != *id);
+        }
+        if other["post"]["who"] == *id {
+            other["post"] = Value::Null;
+        }
+        if super::memory::copied(&other, &notes, &shared) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}

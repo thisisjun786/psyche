@@ -9,36 +9,71 @@ fn a_sound_seat_breaks_no_rule() {
 }
 #[test]
 fn each_missing_rule_is_caught() {
-    let offs = [
-        "already",
-        "stopped-claim",
-        "withdrawn",
-        "changed",
-        "held",
-        "tries",
-        "release",
-        "generation",
-        "raise",
-        "fence",
-        "made_from",
-        "owner",
-        "read-withdrawn",
-        "restart-stop",
-        "restart-tries",
-        "chain",
-        "seen",
-        "done-withdrawn",
-        "fallen",
+    let cases: [(&str, &str); 22] = [
+        ("owner", "a step is committed and read back"),
+        (
+            "already",
+            "a committed step is not done again, also after a restart",
+        ),
+        ("held", "two cannot hold one step"),
+        ("clock", "a clock that went back does not keep a step held"),
+        ("fence", "made-up and superseded claims are refused"),
+        ("stopped-claim", "a stopped engine refuses new claims"),
+        ("generation", "what comes after a stop is not written"),
+        (
+            "raise",
+            "what comes after a stop is not written, also when the engine runs again",
+        ),
+        ("restart-stop", "a stop is not forgotten by a restart"),
+        ("withdrawn", "a source withdrawn meanwhile stops the commit"),
+        (
+            "made_from",
+            "a source only the proposal names is checked too",
+        ),
+        ("changed", "a source changed meanwhile stops the commit"),
+        ("read-withdrawn", "what was withdrawn is never read again"),
+        (
+            "basis-read",
+            "a basis-only withdrawal leaves the record readable",
+        ),
+        (
+            "basis-chain",
+            "a basis-only withdrawal leaves the record usable",
+        ),
+        (
+            "done-withdrawn",
+            "a finished step stays finished when its content was withdrawn",
+        ),
+        (
+            "fallen",
+            "a session can ask what has fallen, also after a restart",
+        ),
+        (
+            "seen",
+            "two different steps cannot take the same place in an order",
+        ),
+        (
+            "chain",
+            "a withdrawal reaches what was made from a record, through every step",
+        ),
+        ("tries", "claims count before the model answers"),
+        (
+            "restart-tries",
+            "a step that keeps killing the process is given up",
+        ),
+        ("release", "yielding does not count as a try"),
     ];
-    let missed: Vec<_> = offs
-        .into_iter()
-        .filter(|o| {
-            let b = broken(seat(o));
-            println!("{o}: {b:?}");
-            b.is_empty()
-        })
-        .collect();
-    assert_eq!(missed, Vec::<&str>::new());
+    let mut faults = std::collections::BTreeSet::new();
+    let mut rules = std::collections::BTreeSet::new();
+    for (fault, rule) in cases {
+        assert!(faults.insert(fault), "duplicate fault {fault}");
+        assert!(rules.insert(rule), "duplicate rule {rule}");
+        let failures = broken(seat(fault));
+        assert!(
+            failures.contains(&rule),
+            "{fault} missed {rule}: {failures:?}"
+        );
+    }
 }
 
 #[path = "common/driver.rs"]

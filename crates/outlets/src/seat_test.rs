@@ -54,7 +54,7 @@ fn says(body: &str, from: &[SourceRef]) -> Proposal {
     }
 }
 
-/// Every rule, each on a fresh bench. Returns the names of the rules that were broken.
+/// Run 22 rules, each on a fresh bench. One fault can break several rules.
 pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
     const HOLD: u64 = 100;
     let claim = |b: &B, s: Step, now: u64| b.block(b.seat().claim(s, At(now), HOLD, 3)).unwrap();
@@ -94,43 +94,61 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
     );
     rule("two cannot hold one step", &|b| {
         let _c = yours(b, step("1", &s1), 0)?;
-        Some(matches!(claim(b, step("1", &s1), 50), Claimed::Held(_)))
+        Some(claim(b, step("1", &s1), 50) == Claimed::Held(At(HOLD)))
     });
-    rule("a late holder cannot commit over the next one", &|b| {
+    rule("a clock that went back does not keep a step held", &|b| {
+        let old = yours(b, step("1", &s1), 1_000_000)?;
+        b.reopen();
+        // Exactly two holds still counts. One millisecond further back does not.
+        if claim(b, step("1", &s1), 999_900) != Claimed::Held(At(1_000_100)) {
+            return None;
+        }
+        let new = yours(b, step("1", &s1), 999_899)?;
+        Some(
+            commit(b, old, says("old", &s1)) == Committed::Refused(Refusal::NotHeld)
+                && matches!(commit(b, new, says("new", &s1)), Committed::Written(_)),
+        )
+    });
+    rule("made-up and superseded claims are refused", &|b| {
         let old = yours(b, step("1", &s1), 0)?;
+        let forged = Claim::issue(step("unclaimed", &s1), old.generation(), 77);
+        let refused = commit(b, forged, says("x", &s1));
+        let empty = all(b, &who("p")).is_empty();
         let new = yours(b, step("1", &s1), 101)?;
         let late = commit(b, old, says("old", &s1));
         let w = commit(b, new, says("new", &s1));
         let r = all(b, &who("p"));
         Some(
-            late == Committed::Refused(Refusal::NotHeld)
+            refused == Committed::Refused(Refusal::NotHeld)
+                && empty
+                && late == Committed::Refused(Refusal::NotHeld)
                 && matches!(w, Committed::Written(_))
                 && r.len() == 1
                 && r[0].proposal.body.0 == "new",
         )
     });
-    rule("a claim that was made up is refused", &|b| {
+    rule("a stopped engine refuses new claims", &|b| {
+        b.block(b.seat().stop("e")).unwrap();
+        Some(claim(b, step("3", &s1), 0) == Claimed::No(Refusal::Stopped))
+    });
+    rule("what comes after a stop is not written", &|b| {
+        let c = yours(b, step("1", &s1), 0)?;
+        b.block(b.seat().stop("e")).unwrap();
         Some(
-            commit(b, Claim::issue(step("1", &s1), 1, 77), says("x", &s1))
-                == Committed::Refused(Refusal::NotHeld)
+            commit(b, c, says("x", &s1)) == Committed::Refused(Refusal::Stopped)
                 && all(b, &who("p")).is_empty(),
         )
     });
     rule(
         "what comes after a stop is not written, also when the engine runs again",
         &|b| {
-            let c = yours(b, step("1", &s1), 0)?;
             let d = yours(b, step("2", &s1), 0)?;
-            b.block(b.seat().stop("e")).unwrap();
-            let x = commit(b, c, says("x", &s1));
-            let no = claim(b, step("3", &s1), 0);
+            let generation = b.block(b.seat().stop("e")).unwrap();
             b.block(b.seat().start("e")).unwrap();
+            let raised = generation > d.generation();
             let y = commit(b, d, says("y", &s1));
             Some(
-                x == Committed::Refused(Refusal::Stopped)
-                    && y == Committed::Refused(Refusal::Stopped)
-                    && no == Claimed::No(Refusal::Stopped)
-                    && all(b, &who("p")).is_empty(),
+                raised && y == Committed::Refused(Refusal::Stopped) && all(b, &who("p")).is_empty(),
             )
         },
     );
@@ -169,6 +187,27 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
         let now = all(b, &who("p")).is_empty();
         b.reopen();
         Some(now && all(b, &who("p")).is_empty())
+    });
+    let withdraw_hint = |b: &mut B| {
+        b.put(&src("hint", 1));
+        let c = yours(b, step("1", &[src("hint", 1)]), 0)?;
+        let Committed::Written(n) = commit(b, c, says("x", &s1)) else {
+            return None;
+        };
+        b.withdraw("hint");
+        b.reopen();
+        Some(src(&format!("record:{n}"), 1))
+    };
+    rule("a basis-only withdrawal leaves the record readable", &|b| {
+        withdraw_hint(b)?;
+        Some(all(b, &who("p")).len() == 1)
+    });
+    rule("a basis-only withdrawal leaves the record usable", &|b| {
+        let record = [withdraw_hint(b)?];
+        Some(
+            b.block(b.seat().fallen(&record)).unwrap().is_empty()
+                && yours(b, step("2", &record), 0).is_some(),
+        )
     });
     rule(
         "a finished step stays finished when its content was withdrawn",
@@ -240,6 +279,12 @@ pub fn broken<B: Bench>(fresh: impl Fn() -> B) -> Vec<&'static str> {
             )
         },
     );
+    rule("claims count before the model answers", &|b| {
+        for t in 0..3 {
+            yours(b, step("1", &s1), t * 200)?;
+        }
+        Some(matches!(claim(b, step("1", &s1), 900), Claimed::GiveUp(_)))
+    });
     rule("a step that keeps killing the process is given up", &|b| {
         for t in 0..3 {
             yours(b, step("1", &s1), t * 200)?;

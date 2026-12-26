@@ -21,6 +21,8 @@ pub struct Data {
     pub fence: u64,
     pub records: Vec<Record>,
     pub sources: BTreeMap<String, Option<u64>>,
+    // Only the two faulty seats retain the step's basis after commit.
+    basis: BTreeMap<u64, Vec<SourceRef>>,
 }
 /// `off` names the rule this seat leaves out.
 pub struct Seat {
@@ -36,6 +38,13 @@ fn standing(d: &Data, id: &str, off: &str) -> Option<u64> {
         return d.sources.get(id).copied().flatten();
     };
     let r = d.records.iter().find(|r| r.seq == seq)?;
+    if off == "basis-chain"
+        && d.basis[&seq]
+            .iter()
+            .any(|s| standing(d, &s.id, off).is_none())
+    {
+        return None;
+    }
     (off == "chain"
         || r.proposal
             .made_from
@@ -76,6 +85,7 @@ impl Commit for Seat {
             }
             if let Some((_, until)) = d.held.get(&step.key)
                 && *until > now.0
+                && (self.off == "clock" || *until - now.0 <= hold_ms.saturating_mul(2))
                 && self.off != "held"
             {
                 return Ok(Claimed::Held(At(*until)));
@@ -86,7 +96,8 @@ impl Commit for Seat {
             if self.off != "tries" {
                 *t = t.saturating_add(1);
             }
-            d.held.insert(step.key.clone(), (d.fence, now.0 + hold_ms));
+            d.held
+                .insert(step.key.clone(), (d.fence, now.0.saturating_add(hold_ms)));
             let c = Claim::issue(step, generation, d.fence);
             Ok(if spent {
                 Claimed::GiveUp(c)
@@ -138,6 +149,9 @@ impl Commit for Seat {
                 return Ok(Committed::Refused(r));
             }
             let seq = d.records.len() as u64 + 1;
+            if matches!(self.off, "basis-read" | "basis-chain") {
+                d.basis.insert(seq, s.basis.clone());
+            }
             d.records.push(Record {
                 seq,
                 engine: s.engine.clone(),
@@ -163,6 +177,12 @@ impl Commit for Seat {
                     r.engine == engine
                         && (r.owner == *owner || self.off == "owner")
                         && r.seq > after
+                })
+                .filter(|r| {
+                    self.off != "basis-read"
+                        || d.basis[&r.seq]
+                            .iter()
+                            .all(|s| standing(&d, &s.id, self.off).is_some())
                 })
                 .filter(|r| {
                     self.off == "read-withdrawn"

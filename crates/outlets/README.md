@@ -44,3 +44,22 @@ On resume, use the recorded instructions and notes.
   finished steps even after withdrawal. Use `read` for content that remains
   available. [The conformance helper](src/seat_test.rs) reports which rules
   a `Commit` implementation breaks.
+
+## Check a commit seat
+
+Pass a factory for a fresh `seat_test::Bench` to `seat_test::broken`.
+`reopen` must preserve the same data across a simulated restart. Override
+`block` if the seat requires an async runtime. A passing seat returns an
+empty list. [The seat test](tests/seat.rs) pairs each of the 22 checks
+with a distinct fault in the [in-memory seat](tests/common/mod.rs).
+One fault can trigger more than one diagnostic.
+
+A hold ending exactly two hold periods from now still stands. Beyond that
+point a replacement can claim the step after a clock rollback, and the
+old fence must fail. At commit, check both `Step::basis` and
+`Proposal::made_from`. After commit, only `made_from` carries withdrawals
+forward. A withdrawn hint used only in `basis` leaves the record readable
+and usable as a source for later steps.
+
+The in-memory seat models restart between operations. Testing a crash
+during the write requires a persistent seat.

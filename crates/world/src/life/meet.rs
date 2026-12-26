@@ -164,9 +164,11 @@ fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
         }
         // A time at which one of them sleeps is no time yet. The plan stays.
         let pair = &r.open.encounter.agents;
-        offer
-            .next
-            .take_if(|n| !pair.iter().all(|a| clock::up_at(setting, life, a, n.at)));
+        offer.next.take_if(|n| {
+            !pair
+                .iter()
+                .all(|a| clock::up_at(setting, life, a, until, n.at))
+        });
     }
     agreed.retain(|o| o.plan.is_none() || o.over || o.next.is_some());
     agreed

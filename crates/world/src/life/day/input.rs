@@ -109,9 +109,6 @@ impl Day<'_> {
             if a == id {
                 ids.insert(b.as_str());
             }
-            if b == id {
-                ids.insert(a.as_str());
-            }
         }
         for plan in self.life.plans.values().filter(|p| p.agents.contains(id)) {
             ids.extend(plan.agents.iter().map(String::as_str));

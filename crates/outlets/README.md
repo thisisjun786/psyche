@@ -34,6 +34,8 @@ On resume, use the recorded instructions and notes.
 * [Model](src/model.rs) separates preparing bytes with `Model::wire` from
   sending them with `Model::send`. The returned `Answering` stream must
   reach `Piece::End` before any call can run.
+* [Embed](src/embed.rs) turns stored text or queries into vectors with a
+  host-selected model. Compare vectors only within the same model name.
 * [Store](src/store.rs) opens a session and issues a `Writer`. Each append
   checks the writer's fence and the expected last line, then persists the
   whole batch atomically. After `StoreError::Unsure`, reopen and read the

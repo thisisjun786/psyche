@@ -47,10 +47,8 @@ pub(super) fn side() -> Value {
         json!({"toward":text,"way":{"type":"string","enum":["closer","cooler"]},
         "because":list(cause),"note":text}),
     );
-    let open = object(json!({"move":{"type":"string","enum":["open"]},"toward":text,"text":text}));
-    let settle = object(json!({"move":{"type":"string","enum":["settle"]},"matter":text}));
     object(
         json!({"felt":text,"told":list(text.clone()),"heard":list(heard),
-        "shifts":list(shift),"matters":list(json!({"anyOf":[open,settle]}))}),
+        "shifts":list(shift),"matters":crate::life::bond::matters_schema()}),
     )
 }

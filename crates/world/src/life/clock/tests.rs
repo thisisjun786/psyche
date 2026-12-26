@@ -600,6 +600,21 @@ fn agreement_replaces_collisions_for_both() {
 }
 
 #[test]
+fn a_late_promise_ends_at_bedtime() {
+    let mut life = Life::start(&setting());
+    let day = DayState {
+        day: 0,
+        awake: true,
+        until: at(0, 22, 0),
+        tries: vec![],
+    };
+    life.days.insert("reed".into(), day);
+    let pair = ["kite".into(), "reed".into()];
+    super::schedule(&mut life, &pair, "reed", "promise#0", &date(at(0, 21, 50)));
+    assert_eq!(life.days["reed"].tries[0].until, at(0, 22, 0));
+}
+
+#[test]
 fn moving_then_dropping_changes_the_other_schedule() {
     let (mut sim, id) = agreement();
     sim.life.plans.insert(

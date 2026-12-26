@@ -85,6 +85,7 @@ pub(crate) async fn save(
 ) -> Result<(), String> {
     let (quote, old) = parse(call)?;
     seat.register_source(&line.source)
+        .await
         .map_err(|_| "memory source unavailable")?;
     let memory = Remember::new(seat);
     let now = At(std::time::SystemTime::now()
@@ -180,10 +181,11 @@ mod tests {
         next.args = json!({"quote":"Tuesday"}).to_string();
         save(seat.clone(), &owner, &next, &revised).await.unwrap();
 
-        assert_eq!(
-            save(seat, &owner, &call, &line).await,
-            Err("memory source unavailable".into())
-        );
+        let mut replay = std::pin::pin!(save(seat, &owner, &call, &line));
+        // The alternate seat suspends before checking the revision.
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(replay.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(replay.await, Err("memory source unavailable".into()));
     }
 
     #[tokio::test]

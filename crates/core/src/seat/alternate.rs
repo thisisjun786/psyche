@@ -12,8 +12,11 @@ pub(crate) fn open(path: PathBuf) -> impl MemorySeat + DriverSeat {
 struct Alternate<S>(S);
 
 impl<S: MemorySeat> MemorySeat for Alternate<S> {
-    fn register_source(&self, source: &SourceRef) -> Result<(), Unsure> {
-        self.0.register_source(source)
+    fn register_source<'a>(&'a self, source: &'a SourceRef) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            self.0.register_source(source).await
+        })
     }
 }
 

@@ -194,7 +194,13 @@ impl Reader<'_> {
         let mut text = |name: &str| -> Option<(String, String)> {
             let file = format!("texts/{name}");
             let text = found.contains(name).then(|| self.text(&file)).flatten()?;
-            let text = match text.strip_prefix(MIT_HEADER) {
+            let body = text
+                .strip_prefix(MIT_HEADER.trim_end_matches('\n'))
+                .and_then(|rest| {
+                    rest.strip_prefix("\r\n")
+                        .or_else(|| rest.strip_prefix('\n'))
+                });
+            let text = match body {
                 Some(body) => body.to_owned(),
                 None => text,
             };

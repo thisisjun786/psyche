@@ -78,6 +78,22 @@ fn reads_every_part_of_the_example() {
 }
 
 #[test]
+fn crlf_notice_leaves_the_product_text_intact() {
+    let notice = "<!-- SPDX-License-Identifier: MIT -->
+"
+    .replace('\n', "\r\n");
+    let instructions = format!("  First line.\r\n{notice}Last line.  \r\n");
+    let folder = Folder::new(&[
+        ("product.yaml", PRODUCT),
+        ("texts/every-agent.md", &format!("{notice}{instructions}")),
+        ("texts/app-words.md", &format!("{notice}the quay\r\n")),
+    ]);
+    let texts = folder.read().unwrap().texts;
+    assert_eq!(texts.every_agent.unwrap(), instructions);
+    assert_eq!(texts.app_words.as_deref(), Some("the quay"));
+}
+
+#[test]
 fn a_product_file_alone_is_a_contract() {
     let contract = Folder::new(&[("product.yaml", PRODUCT)]).read().unwrap();
     assert!(contract.features.is_empty() && contract.agents.is_empty());

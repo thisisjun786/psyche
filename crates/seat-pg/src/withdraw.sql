@@ -9,14 +9,21 @@ WITH RECURSIVE affected(id, seq) AS (
     FROM affected a JOIN psyche_seat.edges e ON e.seat = $1 AND e.parent = a.id
 ),
 ordered AS (
-    SELECT a.id, row_number() OVER (ORDER BY a.seq) AS position
-    FROM affected a JOIN psyche_seat.sources s ON s.seat = $1 AND s.id = a.id
-    WHERE s.fallen IS NULL
+    -- One exact lookup per distinct affected id. The lateral limit keeps
+    -- the recursive result on the outside even without table statistics.
+    -- The locked seat keeps each tuple stable for this statement only.
+    SELECT live.ctid, row_number() OVER (ORDER BY a.seq) AS position
+    FROM affected a
+    CROSS JOIN LATERAL (
+        SELECT s.ctid FROM psyche_seat.sources s
+        WHERE s.seat = $1 AND s.id = a.id AND s.fallen IS NULL
+        LIMIT 1
+    ) live
 ),
 marked AS (
     UPDATE psyche_seat.sources s
     SET fallen = (SELECT last_fall FROM psyche_seat.seats WHERE id = $1) + o.position
-    FROM ordered o WHERE s.seat = $1 AND s.id = o.id
+    FROM ordered o WHERE s.ctid = o.ctid
     RETURNING s.fallen
 )
 UPDATE psyche_seat.seats SET last_fall = last_fall + (SELECT count(*) FROM marked)

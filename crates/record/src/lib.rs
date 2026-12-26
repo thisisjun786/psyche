@@ -160,13 +160,14 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
             }
         }
         if let Some(raw) = entry.get("item") {
-            let item = codec::decode(raw).map_err(|error| match error {
+            let mut item = codec::decode(raw).map_err(|error| match error {
                 StoreError::Damaged { .. } => damaged(),
                 other => other,
             })?;
             if item.seq != index as u64 + 1 {
                 return Err(damaged());
             }
+            checked.restore_owner(&mut item);
             if checked.check(key, &item, &items, &[]) {
                 items.push(item);
             } else if items.is_empty() || !checked.invalid_child_transition(&item) {

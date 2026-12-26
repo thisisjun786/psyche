@@ -28,6 +28,16 @@ pub(super) struct State {
     unknown: Vec<(u64, String)>,
 }
 impl State {
+    // Earlier writers settled by call ID alone. Recover the owning run
+    // before validating a stored settlement. Live writes never use this.
+    pub(super) fn restore_owner(&self, item: &mut Item) {
+        if let Entry::ChildSettled(end) = &item.event
+            && let Some(&(run, _)) = self.calls.get(&end.call_id)
+        {
+            item.run = run;
+        }
+    }
+
     pub(super) fn invalid_child_transition(&self, item: &Item) -> bool {
         match &item.event {
             // The live index is replaced on reuse and cleared on settlement.

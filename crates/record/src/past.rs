@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! Project original evidence from ended runs. Only a stretch changes revision
-//! when a source falls. A surviving line retains its original identity.
+//! An ended stretch changes revision when evidence arrives or is withdrawn.
+//! A surviving line retains its original identity.
 use crate::Sessions;
 use psyche_outlets::{
     BoxFuture,
@@ -32,9 +32,12 @@ pub(super) fn visible(answer: &mut Answer) {
                     && let Some(parts) = value["content"].as_array()
                 {
                     for part in parts {
-                        if part["type"] == "output_text"
-                            && let Some(text) = part["text"].as_str()
-                        {
+                        let field = match part["type"].as_str() {
+                            Some("output_text") => "text",
+                            Some("refusal") => "refusal",
+                            _ => continue,
+                        };
+                        if let Some(text) = part[field].as_str() {
                             blocks.push(Block::Text(text.to_owned()));
                         }
                     }
@@ -87,6 +90,11 @@ fn stretches(
             lines: vec![],
         });
         let mut add = |part: usize, what: What| {
+            // Publish at Ended even if a pending tool never returns. Count
+            // a later addition separately from any subsequent withdrawal.
+            if ends.contains_key(&run) {
+                stretch.source.revision += 1;
+            }
             let source = SourceRef {
                 id: format!("line/{}/{}/{part}", origin.unwrap_or(&session), item.seq),
                 revision: item.revision,

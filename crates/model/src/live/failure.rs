@@ -31,10 +31,8 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
         .pointer("/response/error")
         .or_else(|| body.get("error"))
         .unwrap_or(body);
-    let code = error["code"]
-        .as_str()
-        .or_else(|| error["type"].as_str())
-        .unwrap_or_default();
+    let kind = error["type"].as_str().unwrap_or_default();
+    let code = error["code"].as_str().unwrap_or(kind);
     let message = error["message"]
         .as_str()
         .unwrap_or_default()
@@ -126,6 +124,12 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
             | "invalid_request"
             | "invalid_value"
             | "invalid_json"
+            | "invalid_json_schema"
+            | "invalid_enum_value"
+            | "invalid_type"
+            | "missing_required_parameter"
+            | "unknown_parameter"
+            | "unsupported_value"
             | "malformed_request"
             | "invalid_prompt"
             | "invalid_tool_schema"
@@ -147,6 +151,11 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
         return ModelError::Later {
             after_ms: retry.and_then(retry_delay),
         };
+    }
+    // A provider-specific code can accompany a definitive request rejection.
+    // Prefer the specific diagnoses above, including context and service errors.
+    if status == 400 && matches!(kind, "invalid_request_error" | "invalid_request") {
+        return ModelError::Refused("Invalid model input".into());
     }
     ModelError::Fatal(format!("Model unavailable (HTTP {status})"))
 }

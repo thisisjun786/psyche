@@ -13,7 +13,7 @@ runs:
         ARCHIVE: https://apt-archive.postgresql.org/pub/repos/apt
         KEY_SHA256: 0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
         POSTGRES: 18.7-1.pgdg24.04+5
-        PGVECTOR: 0.8.7-2.pgdg24.04+1
+        PGVECTOR: 1.0.0-1.pgdg24.04+1
         COMMON: 297.pgdg24.04+1
       run: |
         set -euo pipefail

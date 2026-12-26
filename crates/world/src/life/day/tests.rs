@@ -419,6 +419,24 @@ fn rethink_keeps_unmentioned_promise() {
 }
 
 #[test]
+fn a_rethink_may_clear_the_day_but_garbage_may_not() {
+    let (s, mut life) = changed_day();
+    life.days
+        .get_mut("reed")
+        .unwrap()
+        .tries
+        .retain(|a| a.plan.is_none());
+    assert_eq!(life.days["reed"].tries.len(), 1);
+    let Body::Rethink(r) = answer(&s, &life, &rethink(), json!({"tries":[],"plans":[]})).unwrap()
+    else {
+        panic!()
+    };
+    assert!(r.tries.is_empty() && !r.gave_up);
+    let bad = json!({"tries":[attempt("09:60","10:00")],"plans":[]});
+    assert!(answer(&s, &life, &rethink(), bad).is_err());
+}
+
+#[test]
 fn giving_up_rethink_preserves_all_pending_attempts() {
     let (s, life) = changed_day();
     let Body::Rethink(r) = give_up(&s, &life, &rethink()) else {

@@ -168,7 +168,10 @@ impl Day<'_> {
                 read.contains(&post).then_some(Comment { post, text })
             })
             .collect();
-        let kept_schedule = !tries.is_empty() && answer["tries"].is_array();
+        // On second thought a character may give up the rest of the day.
+        let nothing_left = matches!(self.due, Due::Rethink { .. })
+            && answer["tries"].as_array().is_some_and(Vec::is_empty);
+        let kept_schedule = nothing_left || (!tries.is_empty() && answer["tries"].is_array());
         if !kept_schedule && plans.is_empty() && comments.is_empty() {
             return Err(unusable());
         }

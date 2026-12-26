@@ -3,11 +3,15 @@ use super::failure::malformed;
 use psyche_types::ModelError;
 use std::collections::VecDeque;
 
+// Responses repeats the complete output in one event. Leave room for that
+// plus deltas and framing, counting even comments that never emit pieces.
 const MAX_EVENT: usize = 16 * 1024 * 1024;
+const MAX_BODY: usize = 64 * 1024 * 1024;
 
 /// Frame bytes before decoding UTF-8. CRLF can straddle two HTTP chunks.
 #[derive(Default)]
 pub(crate) struct Frames {
+    received: usize,
     line: Vec<u8>,
     data: Vec<u8>,
     cr: bool,
@@ -16,6 +20,10 @@ pub(crate) struct Frames {
 
 impl Frames {
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(), ModelError> {
+        if bytes.len() > MAX_BODY - self.received {
+            return Err(super::failure::later());
+        }
+        self.received += bytes.len();
         for &byte in bytes {
             let second = self.cr && byte == b'\n';
             self.cr = byte == b'\r';
@@ -24,7 +32,7 @@ impl Frames {
             }
             if !matches!(byte, b'\n' | b'\r') {
                 if self.data.len() + self.line.len() >= MAX_EVENT {
-                    return Err(ModelError::Fatal("Model event exceeds size limit".into()));
+                    return Err(super::failure::later());
                 }
                 self.line.push(byte);
             } else {

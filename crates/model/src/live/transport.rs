@@ -56,7 +56,28 @@ async fn lookup(name: Name) -> std::io::Result<Addrs> {
     Ok(Box::new(addresses))
 }
 
+// Allow long reasoning, but bound both stalls and a stream of heartbeats.
 const SILENCE: Duration = Duration::from_secs(300);
+const MAX_ATTEMPT: Duration = Duration::from_secs(2 * 60 * 60);
+
+fn loopback(url: &reqwest::Url) -> bool {
+    // Decide from the normalized URL before DNS. A remote name can resolve
+    // differently between requests and must keep the system proxy rules.
+    let host = url.host_str().unwrap_or_default();
+    matches!(host, "localhost" | "localhost." | "[::1]")
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn gateway_client(url: &reqwest::Url) -> ClientBuilder {
+    let client = ClientBuilder::default();
+    if loopback(url) {
+        client.no_proxy()
+    } else {
+        client
+    }
+}
 #[cfg(test)]
 mod tests;
 
@@ -166,12 +187,13 @@ impl Gateway {
         {
             return Err(invalid());
         }
-        let client = ClientBuilder::default()
+        let client = gateway_client(&parsed)
             .dns_resolver(Arc::new(Resolver(lookup)))
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(30))
             .read_timeout(SILENCE)
+            .timeout(MAX_ATTEMPT)
             .pool_max_idle_per_host(8)
             .build()
             .map_err(|_| invalid())?;
@@ -223,6 +245,7 @@ impl Gateway {
                 Decoder::Responses(Responses::new(model)),
             ),
         };
+        let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
         let mut attempt = self.recorder.start(asked, self.format);
         let mut response = interruptible(cancel, request.send(), &mut attempt.retry_reason).await?;
         if !response.status().is_success() {
@@ -250,6 +273,7 @@ impl Gateway {
             return Err(error);
         }
         Ok(Box::new(Answer {
+            deadline,
             attempt: Some(attempt),
             response: Some(response),
             cancel,
@@ -317,6 +341,7 @@ enum Decoder {
 }
 
 struct Answer<'a> {
+    deadline: tokio::time::Instant,
     attempt: Option<SendGuard<'a>>,
     response: Option<Response>,
     cancel: &'a Cancel,
@@ -333,6 +358,11 @@ impl Answer<'_> {
             }
             if let Some(piece) = self.pieces.pop_front() {
                 return Ok(piece);
+            }
+            // HTTP timeouts cover pending reads. Check buffered events too,
+            // after draining any pieces from an already validated terminal event.
+            if tokio::time::Instant::now() >= self.deadline {
+                return Err(later());
             }
             if let Some(raw) = self.frames.ready.pop_front() {
                 if raw == "[DONE]" {

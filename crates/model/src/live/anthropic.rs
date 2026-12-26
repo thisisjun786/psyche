@@ -18,6 +18,7 @@ pub(crate) struct Anthropic {
     account: Option<String>,
     open: Option<Open>,
     blocks: Vec<Block>,
+    calls: usize,
     reason: Option<Stop>,
 }
 
@@ -60,6 +61,7 @@ impl Anthropic {
             account: None,
             open: None,
             blocks: Vec::new(),
+            calls: 0,
             reason: None,
         }
     }
@@ -168,6 +170,12 @@ impl Anthropic {
                         Open::Text(text.into())
                     }
                     "tool_use" => {
+                        // Messages streams calls before the stop reason, so bound them
+                        // as they arrive. Responses can inspect the entire output first.
+                        if self.calls >= super::MAX_CALLS {
+                            return None;
+                        }
+                        self.calls += 1;
                         #[derive(Deserialize)]
                         struct Tool<'a> {
                             id: String,

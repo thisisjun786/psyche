@@ -4,7 +4,7 @@ use psyche_types::Stop;
 use serde_json::json;
 use tokio::net::TcpListener;
 
-async fn run(format: Format, reply: String) -> Result<Stop, ModelError> {
+pub(super) async fn run(format: Format, reply: String) -> Result<Stop, ModelError> {
     let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();

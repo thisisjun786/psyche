@@ -9,6 +9,151 @@ const READS: [(&str, &str); 3] = [
 
 struct Conversation(Format);
 
+struct AfterCut(Format);
+
+impl Model for AfterCut {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        psyche_model::wire::wire_after(request, self.0, "stable", None)
+    }
+
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        Box::pin(async move {
+            let body = std::str::from_utf8(&wire.bytes).unwrap();
+            let next = [
+                ("limited", "read_limited"),
+                ("second", "read"),
+                ("third", "read"),
+            ]
+            .into_iter()
+            .find(|(id, _)| !body.contains(&format!("\"{id}\"")));
+            let pieces = if let Some((id, name)) = next {
+                [
+                    Piece::Block(Block::Call {
+                        id: id.into(),
+                        item_id: None,
+                        tool: name.into(),
+                        args: Json(ARGS.into()),
+                    }),
+                    Piece::End(Stop::Calls),
+                ]
+            } else {
+                let text = if body.contains("continue here") {
+                    "continued"
+                } else {
+                    "finished"
+                };
+                [Piece::Text(text.into()), Piece::End(Stop::Done)]
+            };
+            Ok(Box::new(Pieces(pieces.into_iter())) as Box<dyn Answering>)
+        })
+    }
+}
+
+async fn after_cut(path: &Path, format: Format, how: How) {
+    let (parts, _, counts) = fixture(path, AfterCut(format), false);
+    let mut settings = opening("read_limited");
+    settings.format = format;
+    settings.tools.extend(opening("read").tools);
+    settings.grant.tools.push("read".into());
+    settings.grant.limits.turns = 8;
+    let (prompt, expected) = if how == How::Create {
+        ("start", "finished")
+    } else {
+        ("continue here", "continued")
+    };
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            settings,
+            how,
+            Some((prompt.into(), Delivery::Boundary)),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{format:?} {path:?}: {error:?}"));
+    let mut events = live.events();
+    loop {
+        match next_action(&mut events).await {
+            EventKind::ToolStarted { .. } | EventKind::ToolEnded { .. } => {}
+            EventKind::Ended {
+                answer: Some(text), ..
+            } if text == expected => break,
+            EventKind::Ended {
+                answer: Some(text), ..
+            } if how == How::Resume && text == "finished" => {}
+            other => panic!("{format:?} {path:?}: {other:?}"),
+        }
+    }
+    live.close().await.unwrap();
+    let mut history = live.events_after(0);
+    let mut results = Vec::new();
+    while let Some(event) = history.recv().await {
+        if let EventKind::ToolEnded { call_id, how } = event.kind {
+            results.push((event.run, call_id, how));
+        }
+    }
+    assert_eq!(
+        results,
+        [
+            (RunId(1), "limited".into(), Outcome::Cut),
+            (RunId(1), "second".into(), Outcome::Done),
+            (RunId(1), "third".into(), Outcome::Done),
+        ]
+    );
+    if how == How::Resume {
+        assert!(
+            !counts
+                .ledger
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|name| name == "read_limited")
+        );
+    }
+}
+
+async fn replay_cut(format: Format) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    after_cut(&path, format, How::Create).await;
+    let journal = fs::read_to_string(&path).unwrap();
+    let first = journal.find(r#"\"how\":\"cut\""#).unwrap();
+    let mut failures = vec![];
+    for (end, _) in journal.match_indices('\n').filter(|(end, _)| *end > first) {
+        let copy = dir.path().join(format!("prefix-{end}"));
+        fs::write(&copy, &journal[..=end]).unwrap();
+        let task = tokio::spawn(async move {
+            timeout(
+                Duration::from_secs(5),
+                after_cut(&copy, format, How::Resume),
+            )
+            .await
+            .unwrap();
+        });
+        if task.await.is_err() {
+            failures.push(end);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{format:?} failed prefixes {failures:?}"
+    );
+    after_cut(&path, format, How::Resume).await;
+}
+
+#[tokio::test]
+async fn limited_read_replays_after_two_more_calls() {
+    let (messages, responses) = tokio::join!(
+        tokio::spawn(replay_cut(Format::Messages)),
+        tokio::spawn(replay_cut(Format::Responses))
+    );
+    messages.unwrap();
+    responses.unwrap();
+}
+
 impl Model for Conversation {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         self.wire_after(request, None)

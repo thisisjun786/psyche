@@ -262,6 +262,7 @@ impl Pending for Waiting {
             .unwrap()
             .push(self.begun.call().tool.clone());
         Some(Box::new(match self.begun.call().tool.as_str() {
+            "read_limited" => Process::Limited,
             "stream" => Process::Streaming,
             "notify" => Process::Unknown,
             "read_slow" | "send_slow" => Process::Slow(self.counts),
@@ -272,6 +273,7 @@ impl Pending for Waiting {
 }
 
 enum Process {
+    Limited,
     Slow(Arc<Counts>),
     Fast(Arc<Counts>),
     Streaming,
@@ -282,6 +284,12 @@ enum Process {
 impl Running for Process {
     fn finish(&mut self) -> BoxFuture<'_, ActResult> {
         match self {
+            Self::Limited => Box::pin(async {
+                ActResult::Stopped {
+                    gone: true,
+                    text: "read limit reached".into(),
+                }
+            }),
             Self::Slow(batch) => Box::pin(async move {
                 batch.first_started.notify_one();
                 batch.last_finished.notified().await;
@@ -375,7 +383,9 @@ fn fixture<M: Model + 'static>(path: &Path, script: M, ask: bool) -> (Parts, Arc
         counts: counts.clone(),
     }));
     parts.classify = |name| match name {
-        "read" | "stream" | "read_slow" | "read_denied" | "read_fast" => Kind::Read,
+        "read" | "stream" | "read_slow" | "read_denied" | "read_fast" | "read_limited" => {
+            Kind::Read
+        }
         "send" | "send_slow" | "notify" => Kind::Outward,
         _ => panic!("unexpected tool {name}"),
     };

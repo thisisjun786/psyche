@@ -587,7 +587,7 @@ async fn what_a_character_lived_reaches_the_talk_once_and_keeps_its_prefix() {
     let [home, away] = [(); 2].map(|()| tempfile::tempdir().unwrap());
     let players = Arc::new(living::Players::default());
     let town = living::Town::open(away.path(), players, vec![]).await;
-    town.live(START, START + 2 * DAY).await;
+    town.live(START, START + 5 * DAY).await;
     let life = town.life().await;
     let worker = town.worker(town.seat());
     let told = Arc::new(Mutex::new(Vec::<SourceRef>::new()));

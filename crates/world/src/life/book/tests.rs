@@ -102,7 +102,7 @@ impl Commit for Pages {
     }
 }
 
-fn history() -> Pages {
+pub(in crate::life) fn history() -> Pages {
     let bodies = [
         Body::Talked(Talked {
             agent: "kite".into(),

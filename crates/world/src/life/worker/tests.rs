@@ -2,7 +2,12 @@
 use super::{Living, News, check};
 use crate::{
     Memories, Memory,
-    life::{body, book::tests::Pages, ledger::*, support::*},
+    life::{
+        body,
+        book::tests::{Pages, history},
+        ledger::*,
+        support::*,
+    },
 };
 use contracts::{
     At, BoxFuture, Owner,
@@ -99,6 +104,39 @@ fn a_silent_meeting_ends(recalled: &'static str) {
     assert_eq!(asked, [false, true, true, false]);
     let living = Living::new(setting, Arc::new(seat)).unwrap();
     assert!(block(living.life()).unwrap().meeting.is_none());
+}
+
+#[test]
+fn life_is_read_on_from_where_it_was_until_something_is_withdrawn() {
+    let fresh = |seat: &Pages| {
+        let living = Living::new(setting(), Arc::new(seat.clone())).unwrap();
+        block(living.life()).unwrap()
+    };
+    let mut seat = history();
+    let mut living = Living::new(setting(), Arc::new(seat.clone())).unwrap();
+    let before = block(living.life()).unwrap();
+
+    let gap = Body::Gap(Gap { from: 6, to: 9 });
+    seat.rows.push(record(9, "9", 9, &gap));
+    seat.done.push(9);
+    let expected = fresh(&seat);
+    assert_ne!(expected, before);
+    // Reading from the first record again fails here.
+    seat.fail_after = Some(0);
+    living.seat = Arc::new(seat.clone());
+    assert_eq!(block(living.life()).unwrap(), expected);
+
+    seat.fail_after = None;
+    seat.withdrawn = Some(SourceRef {
+        id: "letter".into(),
+        revision: 3,
+    });
+    seat.rows.remove(1);
+    living.seat = Arc::new(seat.clone());
+    let left = block(living.life()).unwrap();
+    assert_eq!(left, fresh(&seat));
+    assert!(!format!("{left:?}").contains("The ferry is late."));
+    assert!(format!("{expected:?}").contains("The ferry is late."));
 }
 
 struct Talking;

@@ -134,6 +134,46 @@ fn travel_starts_when_free_and_needs_twenty_minutes() {
 }
 
 #[test]
+fn a_promise_or_second_thoughts_end_an_own_activity_but_never_a_talk() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let mut life = awake(&s, t - HOUR);
+    plan(&mut life, "fern", visit("pier", t, &[]));
+    let first = tick(&s, &life, t);
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(first)))
+        .unwrap();
+    let start = t + 30 * MINUTE;
+    let result = |life: &Life, place: &str, promised: bool| {
+        let mut life = life.clone();
+        let mut attempt = visit(place, start, &[]);
+        attempt.plan = promised.then(|| "promise#0".into());
+        plan(&mut life, "fern", attempt);
+        tick(&s, &life, start).verdicts[0].result.clone()
+    };
+    assert_eq!(result(&life, "pier", false), Outcome::NotFree);
+    assert_eq!(result(&life, "pier", true), Outcome::Went);
+    assert_eq!(result(&life, "cafe", true), Outcome::Went);
+    let mut talking = life.clone();
+    talking.stays.get_mut("fern").unwrap().talk_until = start + 1;
+    assert_eq!(result(&talking, "pier", true), Outcome::NotFree);
+    let again = Body::Rethink(Rethink {
+        agent: "fern".into(),
+        day: 0,
+        at: t + 5 * MINUTE,
+        about: vec![5],
+        tries: vec![],
+        plans: vec![],
+        gave_up: false,
+    });
+    for (life, expected) in [(life, Outcome::Went), (talking, Outcome::NotFree)] {
+        let mut life = life;
+        life.apply(&s, &record(6, "again", t + 5 * MINUTE, &again))
+            .unwrap();
+        assert_eq!(result(&life, "pier", false), expected);
+    }
+}
+
+#[test]
 fn local_hours_cover_the_whole_visit_even_overnight() {
     let mut s = setting();
     s.places.iter_mut().find(|p| p.id == "cafe").unwrap().open = vec![(1320, 60), (90, 180)];

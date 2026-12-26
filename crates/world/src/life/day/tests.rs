@@ -15,6 +15,7 @@ fn wake_shows_local_context_and_held_plans() {
             what: None,
             from: MIDNIGHT,
             busy_until: MIDNIGHT,
+            talk_until: 0,
         },
     );
     let input: Value = parse(&request(&s, &life, &wake()).input).unwrap();

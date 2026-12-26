@@ -104,9 +104,15 @@ pub(super) fn words(
         .filter_map(Value::as_u64)
         .filter(|&seq| known::knows(life, agent, seq))
         .collect();
+    let does = text(&v["does"]);
+    // A gesture alone is an answer too.
+    let say = match (text(&v["say"]), &does) {
+        (None, Some(_)) if v["say"].as_str().is_some_and(|s| s.trim().is_empty()) => String::new(),
+        _ => required(&v["say"])?,
+    };
     Ok(Words {
-        say: required(&v["say"])?,
-        does: text(&v["does"]),
+        say,
+        does,
         offer: offer(setting, life, r, &v["offer"]),
         answer,
         mentions,

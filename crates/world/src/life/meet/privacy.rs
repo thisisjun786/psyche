@@ -43,6 +43,7 @@ fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
                 what: Some(format!("{id}-visible")),
                 from: AT,
                 busy_until: AT + 12345,
+                talk_until: 0,
             },
         );
         l.days.insert(

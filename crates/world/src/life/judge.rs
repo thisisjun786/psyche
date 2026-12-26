@@ -18,6 +18,7 @@ fn home(life: &mut Life, person: &Character, from: Ms) {
             what: None,
             from,
             busy_until: from,
+            talk_until: from,
         },
     );
 }
@@ -31,6 +32,7 @@ fn together(life: &mut Life, encounter: &Encounter, at: Ms, until: Ms) {
             what: None,
             from: at,
             busy_until: until,
+            talk_until: until,
         });
         if stay.place != encounter.place {
             stay.place.clone_from(&encounter.place);
@@ -38,6 +40,7 @@ fn together(life: &mut Life, encounter: &Encounter, at: Ms, until: Ms) {
             stay.from = at;
         }
         stay.busy_until = stay.busy_until.max(until);
+        stay.talk_until = stay.talk_until.max(until);
     }
 }
 
@@ -68,6 +71,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             what: Some(v.attempt.what.clone()),
                             from: tick.at,
                             busy_until: v.attempt.until,
+                            talk_until: tick.at,
                         },
                     );
                 }
@@ -96,7 +100,13 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 }
             }
         }
-        Body::Rethink(_) | Body::Turn(_) | Body::In(_) | Body::Talked(_) => {}
+        // Whoever thinks again may drop what they are in the middle of, but not a talk.
+        Body::Rethink(r) => {
+            if let Some(stay) = life.stays.get_mut(&r.agent) {
+                stay.busy_until = stay.busy_until.min(r.at).max(stay.talk_until);
+            }
+        }
+        Body::Turn(_) | Body::In(_) | Body::Talked(_) => {}
     }
 }
 
@@ -150,17 +160,25 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
             .as_ref()
             .map(|m| &m.open)
             .filter(|o| o.held && o.encounter.agents.contains(agent));
-        let (mut place, available) = life
+        let (mut place, available, talk) = life
             .stays
             .get(agent)
-            .map_or((&person.home, life.now), |s| (&s.place, s.busy_until));
+            .map_or((&person.home, life.now, life.now), |s| {
+                (&s.place, s.busy_until, s.talk_until)
+            });
         if let Some(open) = running {
             place = &open.encounter.place;
         }
         let mut free = day.awake && running.is_none() && at >= life.now;
         for attempt in day.tries.iter().filter(|t| t.at == at) {
             let result = if free {
-                outcome(setting, (place, available), attempt)
+                // A promise ends an own activity early.
+                let leaves = if attempt.plan.is_some() {
+                    available.min(talk)
+                } else {
+                    available
+                };
+                outcome(setting, (place, leaves), attempt)
             } else {
                 Outcome::NotFree
             };

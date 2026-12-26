@@ -5,7 +5,7 @@
 
 extern crate alloc;
 use alloc::{vec, vec::Vec};
-use psyche_types::{Act, Kind};
+use psyche_types::{Act, Delivery, Kind, MessageId};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum State {
@@ -52,6 +52,7 @@ pub enum Why {
     StillRunning,
     Limit,
     ModelFailed,
+    CutOff,
     KeepsDying,
 }
 
@@ -65,25 +66,75 @@ pub enum ModelError {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Event {
     Go,
-    Ready { attempt: u64 },
-    Called { attempt: u64, kinds: Vec<Kind> },
-    Answered { attempt: u64 },
-    Failed { attempt: u64, error: ModelError },
-    Compacted { attempt: u64, success: bool },
-    Wake { attempt: u64 },
-    Allowed { id: u64, rev: u64 },
-    Denied { id: u64, rev: u64 },
-    Ask { id: u64, rev: u64 },
-    Unsure { id: u64, rev: u64 },
-    Result { id: u64 },
-    ChildDone { id: u64 },
-    Yes { id: u64, rev: u64 },
-    No { id: u64, rev: u64 },
-    Said,
+    Ready {
+        attempt: u64,
+    },
+    Called {
+        attempt: u64,
+        kinds: Vec<Kind>,
+    },
+    /// A truncated answer is never eligible for tool execution.
+    CutOff {
+        attempt: u64,
+        kinds: Vec<Kind>,
+    },
+    Answered {
+        attempt: u64,
+    },
+    Failed {
+        attempt: u64,
+        error: ModelError,
+    },
+    Compacted {
+        attempt: u64,
+        success: bool,
+    },
+    Wake {
+        attempt: u64,
+    },
+    Allowed {
+        id: u64,
+        rev: u64,
+    },
+    Denied {
+        id: u64,
+        rev: u64,
+    },
+    Ask {
+        id: u64,
+        rev: u64,
+    },
+    Unsure {
+        id: u64,
+        rev: u64,
+    },
+    Result {
+        id: u64,
+    },
+    ChildDone {
+        id: u64,
+    },
+    Yes {
+        id: u64,
+        rev: u64,
+    },
+    No {
+        id: u64,
+        rev: u64,
+    },
+    Said {
+        id: MessageId,
+        delivery: Delivery,
+    },
     Stop,
-    Gone { sure: bool },
+    Gone {
+        sure: bool,
+    },
     PowerOn,
-    Checked { id: u64, found: Found },
+    Checked {
+        id: u64,
+        found: Found,
+    },
 }
 
 /// Write is a durability barrier. Dispatch consecutive Run effects concurrently.
@@ -93,6 +144,8 @@ pub enum Do {
     Prepare { attempt: u64 },
     CallModel { attempt: u64 },
     Compact { attempt: u64 },
+    ReportFailure { attempt: u64 },
+    ReturnUnread { id: MessageId, delivery: Delivery },
     WakeLater { attempt: u64 },
     Judge(Act),
     AskPerson(Act),
@@ -124,15 +177,32 @@ pub struct Run {
     pub retry: bool,
     /// At most one compaction between successful model responses.
     pub compacted: bool,
+    pub failure_reported: bool,
     pub deaths: u64,
     pub all_deaths: u64,
     pub stop: bool,
-    pub unread: bool,
+    /// Arrival order, including any message reserved by the active request.
+    pub unread: Vec<(MessageId, Delivery)>,
+    /// The host appends this message by id when preparing the request.
+    pub reading: Option<MessageId>,
+    /// A successful model response acknowledges its reserved message exactly once.
+    pub consumed: Vec<MessageId>,
     pub why: Why,
     pub cleared: u64,
 }
 
 impl Run {
+    /// Reconstruct the state and the final transition's decisions without executing any.
+    /// For crash recovery feed `PowerOn` to the restored state before dispatching work.
+    pub fn restore(limits: Limits, events: impl IntoIterator<Item = Event>) -> (Self, Vec<Do>) {
+        let mut run = Self::new(limits);
+        let mut last = vec![];
+        for event in events {
+            last = run.on(event);
+        }
+        (run, last)
+    }
+
     pub fn new(limits: Limits) -> Self {
         Self {
             limits,
@@ -144,10 +214,13 @@ impl Run {
             fails: 0,
             retry: false,
             compacted: false,
+            failure_reported: false,
             deaths: 0,
             all_deaths: 0,
             stop: false,
-            unread: false,
+            unread: vec![],
+            reading: None,
+            consumed: vec![],
             why: Why::Open,
             cleared: 0,
         }
@@ -201,14 +274,52 @@ impl Run {
         self.state = State::Ended;
         self.why = why;
         self.retry = false;
-        vec![Do::Cut, Do::Write]
+        self.reading = None;
+        let mut effects = vec![Do::Cut, Do::Write];
+        effects.extend(
+            self.unread
+                .iter()
+                .map(|&(id, delivery)| Do::ReturnUnread { id, delivery }),
+        );
+        effects
+    }
+
+    fn model_failed(&mut self) -> Vec<Do> {
+        if !self.outstanding() && self.first(Mark::Answered).is_none() {
+            return self.end(Why::ModelFailed);
+        }
+        self.failure_reported = true;
+        self.retry = false;
+        self.reading = None;
+        self.settle_with(Do::ReportFailure {
+            attempt: self.attempt,
+        })
+    }
+
+    fn pending(&self, delivery: Delivery) -> Option<MessageId> {
+        self.unread
+            .iter()
+            .find(|(_, kind)| *kind == delivery)
+            .map(|(id, _)| *id)
+    }
+
+    fn acknowledge(&mut self) {
+        if let Some(id) = self.reading.take() {
+            self.unread.retain(|(other, _)| *other != id);
+            self.consumed.push(id);
+        }
     }
 
     fn prepare(&mut self) -> Vec<Do> {
         if self.turns >= self.limits.turns || self.attempt == u64::MAX {
             return self.end(Why::Limit);
         }
+        self.reading = self
+            .pending(Delivery::Immediate)
+            .or(self.reading)
+            .or_else(|| self.pending(Delivery::Boundary));
         self.attempt += 1;
+        self.failure_reported = false;
         self.retry = false;
         self.state = State::Preparing;
         vec![
@@ -233,7 +344,7 @@ impl Run {
 
     // Finish a batch before judging any non-read. A pending answer takes priority.
     fn settle(&mut self) -> Vec<Do> {
-        if self.unread && !self.retry {
+        if self.pending(Delivery::Immediate).is_some() && !self.retry && !self.failure_reported {
             for (_, m) in &mut self.acts {
                 *m = match *m {
                     Mark::Proposed | Mark::Ready(false) => Mark::Blocked,
@@ -254,6 +365,9 @@ impl Run {
             self.cur = a.id;
             self.state = State::Judging;
             return vec![Do::Write, Do::Judge(a)];
+        }
+        if !self.retry && self.reading.is_some() {
+            return self.prepare();
         }
         if self.retry || self.outstanding() {
             self.state = State::Parked;
@@ -281,9 +395,9 @@ impl Run {
     fn power_on(&mut self) -> Vec<Do> {
         let mut effects = match self.state {
             State::Ended => return vec![],
-            State::Stopping => return vec![Do::Cut],
             State::Parked => vec![],
-            State::Received
+            State::Stopping
+            | State::Received
             | State::Preparing
             | State::Thinking
             | State::Judging
@@ -297,7 +411,14 @@ impl Run {
                     || self.deaths > self.limits.deaths
                     || self.all_deaths > self.limits.all_deaths
                 {
-                    return self.end(Why::KeepsDying);
+                    return self.end(if self.state == State::Stopping {
+                        Why::StillRunning
+                    } else {
+                        Why::KeepsDying
+                    });
+                }
+                if self.state == State::Stopping {
+                    return vec![Do::Cut, Do::Write];
                 }
                 let mut cut = false;
                 for (a, m) in &mut self.acts {
@@ -309,7 +430,12 @@ impl Run {
                     }
                 }
                 if self.state == State::Compacting {
-                    vec![Do::Write, Do::Compact { attempt: self.attempt }]
+                    vec![
+                        Do::Write,
+                        Do::Compact {
+                            attempt: self.attempt,
+                        },
+                    ]
                 } else if self.started().is_some() {
                     self.state = State::Reviving;
                     vec![Do::Write, Do::Cut]
@@ -340,6 +466,43 @@ impl Run {
         effects
     }
 
+    fn said(&mut self, id: MessageId, delivery: Delivery) -> Vec<Do> {
+        if self.consumed.contains(&id) || self.unread.iter().any(|(other, _)| *other == id) {
+            return vec![];
+        }
+        self.unread.push((id, delivery));
+        if self.state == State::Parked {
+            if delivery == Delivery::FollowUp && self.reading.is_none() {
+                self.reading = self.pending(Delivery::FollowUp);
+            }
+            return self.prepare();
+        }
+        match delivery {
+            Delivery::FollowUp => return vec![Do::Write],
+            Delivery::Boundary => return vec![Do::Write],
+            Delivery::Immediate => self.retry = false,
+        }
+        match self.state {
+            State::Thinking => {
+                let mut effects = self.settle();
+                effects.insert(0, Do::Cut);
+                effects
+            }
+            State::Preparing | State::Judging => self.settle(),
+            State::Acting if self.started().is_some_and(|a| a.kind == Kind::Read) => {
+                for (_, m) in &mut self.acts {
+                    if matches!(m, Mark::Started(_)) {
+                        *m = Mark::Cut;
+                    }
+                }
+                let mut effects = self.settle();
+                effects.insert(0, Do::Cut);
+                effects
+            }
+            _ => vec![Do::Write],
+        }
+    }
+
     /// Apply one event. Stale replies and events after termination have no effects.
     pub fn on(&mut self, event: Event) -> Vec<Do> {
         if self.state == State::Ended {
@@ -348,15 +511,13 @@ impl Run {
         let live = self.state != State::Stopping;
         match event {
             Event::PowerOn => return self.power_on(),
-            Event::Said if live => {
-                self.retry = false;
-                self.unread = true;
-            }
+            Event::Said { id, delivery } if live => return self.said(id, delivery),
             Event::Stop if live => {
                 self.stop = true;
                 self.retry = false;
                 self.state = State::Stopping;
-                return vec![Do::Write, Do::Cut];
+                // Cancellation must run even if the following write fails.
+                return vec![Do::Cut, Do::Write];
             }
             Event::Yes { id, rev } if live && self.waiting(id, rev) => {
                 self.deaths = 0;
@@ -399,7 +560,7 @@ impl Run {
             }
             (State::Thinking, Event::Called { attempt, kinds }) if attempt == self.attempt => {
                 self.compacted = false;
-                self.unread = false;
+                self.acknowledge();
                 self.fails = 0;
                 self.turns += 1;
                 for kind in kinds {
@@ -414,13 +575,24 @@ impl Run {
                 }
                 self.settle()
             }
+            (State::Thinking, Event::CutOff { attempt, .. }) if attempt == self.attempt => {
+                self.turns += 1;
+                self.end(Why::CutOff)
+            }
             (State::Thinking, Event::Answered { attempt }) if attempt == self.attempt => {
                 self.compacted = false;
-                self.unread = false;
+                self.acknowledge();
                 self.fails = 0;
                 self.turns += 1;
                 if self.first(Mark::Answered).is_some() || self.outstanding() {
                     self.settle()
+                } else if !self.unread.is_empty() {
+                    if self.pending(Delivery::Boundary).is_none()
+                        && self.pending(Delivery::Immediate).is_none()
+                    {
+                        self.reading = self.pending(Delivery::FollowUp);
+                    }
+                    self.prepare()
                 } else {
                     self.end(Why::Answer)
                 }
@@ -433,7 +605,9 @@ impl Run {
                         return vec![Do::Write, Do::Compact { attempt }];
                     }
                     ModelError::Later if self.fails < self.limits.retries => {}
-                    ModelError::Fatal | ModelError::TooLong | ModelError::Later => return self.end(Why::ModelFailed),
+                    ModelError::Fatal | ModelError::TooLong | ModelError::Later => {
+                        return self.model_failed();
+                    }
                 }
                 self.fails += 1;
                 self.retry = true;
@@ -441,8 +615,14 @@ impl Run {
                 effects.push(Do::WakeLater { attempt });
                 effects
             }
-            (State::Compacting, Event::Compacted { attempt, success }) if attempt == self.attempt => {
-                if success { self.prepare() } else { self.end(Why::ModelFailed) }
+            (State::Compacting, Event::Compacted { attempt, success })
+                if attempt == self.attempt =>
+            {
+                if success {
+                    self.prepare()
+                } else {
+                    self.model_failed()
+                }
             }
             (State::Judging, Event::Allowed { id, rev }) => match judged(id, rev) {
                 Some((a, _)) if a.kind == Kind::Child => {
@@ -463,17 +643,25 @@ impl Run {
                 self.mark(id, Mark::Blocked);
                 self.settle()
             }
-            (State::Judging, Event::Ask { id, rev })
-                if judged(id, rev).is_some_and(|(_, m)| m == Mark::Proposed) =>
+            (State::Judging, decision @ (Event::Ask { id, rev } | Event::Unsure { id, rev }))
+                if judged(id, rev).is_some() =>
             {
-                self.mark(id, Mark::Waiting);
-                self.settle_with(Do::AskPerson(self.acts[id as usize].0))
-            }
-            (State::Judging, Event::Unsure { id, rev })
-                if judged(id, rev).is_some_and(|(_, m)| m == Mark::Proposed) =>
-            {
-                self.state = State::Reviving;
-                vec![Do::Write, Do::CheckEarlier(self.acts[id as usize].0)]
+                let (act, mark) = &mut self.acts[id as usize];
+                if *mark == Mark::Answered {
+                    let Some(next) = rev.checked_add(1) else {
+                        return self.end(Why::Limit);
+                    };
+                    act.rev = next;
+                }
+                if matches!(decision, Event::Unsure { .. }) {
+                    *mark = Mark::Proposed;
+                    self.state = State::Reviving;
+                    vec![Do::Write, Do::CheckEarlier(*act)]
+                } else {
+                    *mark = Mark::Waiting;
+                    let question = *act;
+                    self.settle_with(Do::AskPerson(question))
+                }
             }
             (State::Acting, Event::Result { id }) if running(id) => {
                 self.deaths = 0;
@@ -537,22 +725,6 @@ impl Run {
                 effects
             }
             (State::Stopping, Event::Gone { sure: false }) => self.end(Why::StillRunning),
-            (State::Thinking | State::Parked | State::Judging, Event::Said) => self.settle(),
-            (State::Acting, Event::Said)
-                if self.started().is_some_and(|a| a.kind == Kind::Read) =>
-            {
-                for (_, m) in &mut self.acts {
-                    if matches!(m, Mark::Started(_)) {
-                        *m = Mark::Cut;
-                    }
-                }
-                let mut effects = self.settle();
-                effects.insert(0, Do::Cut);
-                effects
-            }
-            (State::Received | State::Preparing | State::Compacting | State::Reviving | State::Acting, Event::Said) => {
-                vec![Do::Write]
-            }
             _ => vec![],
         }
     }

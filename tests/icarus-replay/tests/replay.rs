@@ -193,7 +193,7 @@ fn round_trip(format: Format) {
     // The second read finishes first. It must wait for the first result.
     let second = Entry::ToolResult {
         id: "call_a".into(),
-        text: "missing".into(),
+        text: r#"missing {"dsn":"private\u002dfixture-value-long-enough"}"#.into(),
         how: How::Failed,
         view: 0..usize::MAX,
     };
@@ -211,7 +211,7 @@ fn round_trip(format: Format) {
     .unwrap();
     block(session.record(follow_up.clone())).unwrap();
     drop(session);
-    let mut session = file.open();
+    let mut session = file.open().with_hidden(vec![hidden.into()]);
     assert_eq!(session.items().unwrap()[6].event, follow_up);
     assert_eq!(
         block(session.record(Entry::Placed(MessageId(2)))),
@@ -248,7 +248,7 @@ fn round_trip(format: Format) {
                 },
                 Block::Result {
                     id: "call_a".into(),
-                    text: "missing".into(),
+                    text: r#"missing {"dsn":"«redacted-secret»"}"#.into(),
                     error: true,
                 },
                 Block::Text("Use UTC.".into()),

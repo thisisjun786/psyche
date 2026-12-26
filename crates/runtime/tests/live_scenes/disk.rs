@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use std::io::Write;
+
+#[derive(Clone)]
+pub(super) struct Factory {
+    dir: PathBuf,
+    kill: Option<usize>,
+    writes: Arc<Mutex<usize>>,
+    script: Arc<model::Script>,
+}
+impl Factory {
+    pub fn new(dir: &Path, kill: Option<usize>, script: Arc<model::Script>) -> Self {
+        Self {
+            dir: dir.into(),
+            kill,
+            writes: Arc::default(),
+            script,
+        }
+    }
+    pub fn store(&self, key: &SessionKey) -> Result<Disk, StoreError> {
+        let file = FileStore::open(self.dir.join(&key.name))
+            .map_err(|e| StoreError::Unsure(e.to_string()))?;
+        Ok(Disk {
+            file,
+            root: key == &parent(),
+            factory: self.clone(),
+        })
+    }
+}
+pub(super) struct Disk {
+    file: FileStore,
+    root: bool,
+    factory: Factory,
+}
+impl Store for Disk {
+    fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
+        self.file.open(key)
+    }
+    fn append<'a>(
+        &'a self,
+        w: &'a mut Writer,
+        after: u64,
+        lines: &'a [Json],
+    ) -> BoxFuture<'a, Result<u64, StoreError>> {
+        Box::pin(async move {
+            let seq = self.file.append(w, after, lines).await?;
+            let f = &self.factory;
+            let mut count = f.writes.lock().unwrap();
+            *count += 1;
+            let mut labels = vec![];
+            for line in lines {
+                let raw: serde_json::Value = serde_json::from_str(&line.0).unwrap();
+                let item = &raw["item"];
+                let label = item["data"]["event"]
+                    .as_str()
+                    .or_else(|| item["kind"].as_str())
+                    .unwrap_or_else(|| {
+                        if raw["allowed"].is_array() {
+                            "begin"
+                        } else if raw["launched"].is_object() {
+                            "launch"
+                        } else {
+                            "note"
+                        }
+                    });
+                labels.push(label.to_owned());
+                if !self.root {
+                    continue;
+                }
+                match label {
+                    "child_started" => fs::write(f.dir.join("start-synced"), []).unwrap(),
+                    "shortened" => {
+                        let path = f.dir.join("front");
+                        if path.exists() {
+                            fs::remove_file(path).unwrap();
+                        }
+                    }
+                    "answer" => {
+                        if let Some(front) = f.script.candidate.lock().unwrap().take() {
+                            fs::write(f.dir.join("front"), front).unwrap();
+                        }
+                        if line.0.contains(ACK) {
+                            fs::write(f.dir.join("ack"), []).unwrap();
+                            f.script.release.notify_one();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut trace = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(f.dir.join("trace"))
+                .unwrap();
+            writeln!(
+                trace,
+                "{}:{}",
+                if self.root { "parent" } else { "child" },
+                labels.join("+")
+            )
+            .unwrap();
+            if f.kill == Some(*count) {
+                std::process::exit(86);
+            }
+            Ok(seq)
+        })
+    }
+}

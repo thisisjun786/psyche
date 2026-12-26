@@ -107,7 +107,9 @@ pub(super) fn check_post(
 }
 
 fn text(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= 2048 && !value.contains(['\n', '\r', '"', '“', '”'])
+    !super::memory::blank(value)
+        && value.len() <= 2048
+        && !value.contains(['\n', '\r', '"', '“', '”'])
 }
 
 pub(crate) fn parse<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, WorkerError> {
@@ -134,7 +136,7 @@ pub(crate) fn parse<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, Work
 impl Beat {
     pub fn checked(raw: &str) -> Result<Self, WorkerError> {
         let beat: Self = parse(raw)?;
-        if beat.event.trim().is_empty() || beat.event.len() > 2048 {
+        if super::memory::blank(&beat.event) || beat.event.len() > 2048 {
             return Err(WorkerError("empty or oversized development".into()));
         }
         Ok(beat)

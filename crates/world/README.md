@@ -39,7 +39,10 @@ depends only on World records.
 
 Before proposing an event, the worker checks every answer string, including
 views and posts, for copied passages. Comparison ignores case and folds
-punctuation and whitespace into word boundaries. Hangul, kana and Han
+punctuation and whitespace into word boundaries. Comparison skips Unicode
+default-ignorable characters, including zero-width joiners and variation
+selectors. Prose containing only whitespace and these characters is refused.
+Accepted text retains its original joiners and selectors. Hangul, kana and Han
 runs can match across spaces. Five consecutive words or ten consecutive
 Hangul, kana or Han characters count across sentence boundaries. A complete sentence
 counts from three words or eight such characters. Two words from the end

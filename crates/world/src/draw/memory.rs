@@ -14,6 +14,26 @@ const RUN: usize = 10;
 // A sentence boundary lets us match one word less than an arbitrary run.
 const SENTENCE_RUN: usize = RUN - 2;
 
+// Unicode 17.0.0, DerivedCoreProperties.txt, Default_Ignorable_Code_Point.
+// Some of these characters shape visible glyphs. Only comparisons and the
+// blank-field check ignore them. Keep the original prose in the proposal.
+fn ignorable(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+        | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+pub(super) fn blank(text: &str) -> bool {
+    text.chars().all(|c| c.is_whitespace() || ignorable(c))
+}
+
+fn comparison(text: &str) -> String {
+    text.chars().filter(|&c| !ignorable(c)).collect()
+}
+
 // Keep boundaries around words even in mixed prose. Hangul, kana and Han
 // can run together across spaces, so only those runs omit separators.
 fn folded(text: &str) -> String {
@@ -59,7 +79,8 @@ fn windows(note: &str, patterns: &mut Vec<String>) {
 fn visit(value: &Value, patterns: &[String]) -> bool {
     match value {
         Value::String(text) => {
-            let normalized = folded(text);
+            let text = comparison(text);
+            let normalized = folded(&text);
             patterns
                 .iter()
                 .any(|part| normalized.contains(part) || text.contains(part))
@@ -72,7 +93,12 @@ fn visit(value: &Value, patterns: &[String]) -> bool {
 
 pub(super) fn copied(body: &Value, notes: &[&str], shared: &[&str]) -> bool {
     let mut patterns = Vec::new();
-    for &note in notes {
+    let notes: Vec<_> = notes
+        .iter()
+        .map(|s| comparison(s))
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    for note in &notes {
         let full = folded(note);
         if full.is_empty() {
             // A symbol-only memory still counts in full.
@@ -93,7 +119,7 @@ pub(super) fn copied(body: &Value, notes: &[&str], shared: &[&str]) -> bool {
         }
     }
     let tokens: Vec<_> = notes.iter().map(|text| words(text)).collect();
-    for (i, &left) in notes.iter().enumerate() {
+    for (i, left) in notes.iter().enumerate() {
         windows(left, &mut patterns);
         for (j, r) in tokens.iter().enumerate() {
             if i == j {
@@ -114,7 +140,8 @@ pub(super) fn copied(body: &Value, notes: &[&str], shared: &[&str]) -> bool {
     patterns.sort_unstable();
     patterns.dedup();
     for text in shared {
-        let normalized = folded(text);
+        let text = comparison(text);
+        let normalized = folded(&text);
         patterns.retain(|part| !normalized.contains(part) && !text.contains(part));
     }
     !patterns.is_empty() && visit(body, &patterns)

@@ -453,7 +453,172 @@ async fn live_previews_protect_values_split_between_deltas() {
     }
 }
 
-#[tokio::test]
+async fn next_retry(events: &mut Events) -> u64 {
+    loop {
+        match events.recv().await.unwrap().kind {
+            EventKind::Retrying { after_ms, .. } => return after_ms,
+            EventKind::Ended { .. } => panic!("run ended before retry"),
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_schedule_doubles_caps_and_honors_provider_hints() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|turn| {
+        let after_ms = match turn {
+            1..=7 => None,
+            8 => Some(17),
+            9 => Some(u64::MAX),
+            _ => return reply(turn),
+        };
+        vec![Err(ModelError::Later { after_ms })]
+    });
+    let mut settings = opening();
+    settings.grant.limits.retries = 9;
+    let live = runtime(&dir, model.clone())
+        .open(key(), settings, How::Create, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    let mut since = tokio::time::Instant::now();
+    for (index, delay) in [2000, 4000, 8000, 16000, 32000, 60000, 60000, 17, 300000]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(next_retry(&mut events).await, delay);
+        assert_eq!(since.elapsed(), Duration::ZERO);
+        tokio::time::advance(Duration::from_millis(delay - 1)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(model.sent.lock().unwrap().len(), index + 1);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        since = tokio::time::Instant::now();
+    }
+    let seen = through_end(&mut events).await;
+    assert_eq!(since.elapsed(), Duration::ZERO);
+    assert!(matches!(
+        &seen.last().unwrap().kind,
+        EventKind::Ended {
+            answer: Some(_),
+            ..
+        }
+    ));
+    live.close().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_wait_stops_without_advancing_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|_| {
+        vec![Err(ModelError::Later {
+            after_ms: Some(300_000),
+        })]
+    });
+    let live = runtime(&dir, model.clone())
+        .open(key(), opening(), How::Create, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    assert_eq!(next_retry(&mut events).await, 300_000);
+    let start = tokio::time::Instant::now();
+    assert_eq!(live.stop().await.unwrap(), Stopped::Stopped);
+    through_end(&mut events).await;
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    tokio::time::advance(Duration::from_secs(301)).await;
+    live.close().await.unwrap();
+    assert_eq!(model.sent.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn reopen_retry_waits_only_the_remaining_time() {
+    use psyche_loop::{Event as Input, ModelError as Failure};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    for stored in [Some(7000), None] {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = Gate::new(Box::new(Deny));
+        let mut session = psyche_record::Session::open(
+            key(),
+            RunId(1),
+            &gate,
+            FileStore::open(dir.path().join(key().name)).unwrap(),
+        )
+        .await
+        .unwrap();
+        let mut settings = opening();
+        settings.grant.limits.retries = 3;
+        let mut entries = vec![
+            Entry::Opened(Box::new(settings.clone())),
+            Entry::Words(Message {
+                id: MessageId(2),
+                text: "first".into(),
+                delivery: Delivery::Immediate,
+            }),
+            Entry::Loop(Input::Go),
+            Entry::Placed(MessageId(2)),
+            Entry::Loop(Input::Ready { attempt: 1 }),
+            Entry::Loop(Input::Failed {
+                attempt: 1,
+                error: Failure::Later,
+            }),
+            Entry::Retrying {
+                after_ms: 2000,
+                reason: "first".into(),
+            },
+            Entry::Loop(Input::Wake { attempt: 1 }),
+            Entry::Loop(Input::Ready { attempt: 2 }),
+            Entry::Loop(Input::Failed {
+                attempt: 2,
+                error: Failure::Later,
+            }),
+        ];
+        if let Some(after_ms) = stored {
+            entries.push(Entry::Retrying {
+                after_ms,
+                reason: "second".into(),
+            });
+        }
+        // The journal uses Unix time, while the live wait uses Tokio time.
+        let now = || {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64
+        };
+        let failed = now() - 1500;
+        session.record_batch_at(At(failed), entries).await.unwrap();
+        drop(session);
+        let model = automatic(|turn| {
+            if turn == 1 {
+                vec![Err(ModelError::Later { after_ms: None })]
+            } else {
+                reply(turn)
+            }
+        });
+        let start = tokio::time::Instant::now();
+        let live = runtime(&dir, model.clone())
+            .open(key(), settings, How::Resume, None)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        let next = next_retry(&mut events).await;
+        let delay = stored.unwrap_or(4000);
+        let elapsed = start.elapsed().as_millis() as u64;
+        assert!(
+            (delay.saturating_sub(now() - failed)..=delay - 1500).contains(&elapsed),
+            "waited {elapsed} ms"
+        );
+        assert_eq!(next, 8000);
+        assert_eq!(model.sent.lock().unwrap().len(), 1);
+        live.stop().await.unwrap();
+        live.close().await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn provider_backoff_survives_a_cut_at_the_failed_reply() {
     let dir = tempfile::tempdir().unwrap();
     let model = automatic(|turn| match turn {
@@ -490,10 +655,26 @@ async fn provider_backoff_survives_a_cut_at_the_failed_reply() {
     }
     assert!(prefix.contains(r#"\"event\":\"failed\""#));
     std::fs::write(&path, &prefix).unwrap();
+    let gate = Gate::new(Box::new(Deny));
+    let saved =
+        psyche_record::Session::open(key(), RunId(1), &gate, FileStore::open(&path).unwrap())
+            .await
+            .unwrap();
+    let at = saved.items().unwrap().last().unwrap().at.0;
+    drop(saved);
+    let remaining = || {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        Duration::from_millis(500_u64.saturating_sub(now.saturating_sub(at)))
+    };
+    let upper = remaining();
     let start = tokio::time::Instant::now();
     let resumed = app.open(key(), opening(), How::Resume, None).await.unwrap();
+    let lower = remaining();
     let seen = through_end(&mut resumed.events()).await;
-    assert!(start.elapsed() >= Duration::from_millis(500));
+    assert!((lower..=upper).contains(&start.elapsed()));
     assert!(matches!(
         &seen.last().unwrap().kind,
         EventKind::Ended {

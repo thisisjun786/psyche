@@ -109,6 +109,11 @@ impl PrivateHost {
             let event = match effect {
                 Do::Prepare { attempt } => Event::Ready { attempt },
                 Do::WakeLater { attempt } => {
+                    if delay >= control.limit.saturating_sub(control.started.elapsed()) {
+                        return PrivateEnd::ModelFailed(
+                            "retry would exceed private time limit".into(),
+                        );
+                    }
                     sleep(delay).await;
                     Event::Wake { attempt }
                 }
@@ -168,7 +173,7 @@ impl PrivateHost {
                             }
                         }
                         Err(ModelError::Later { after_ms }) => {
-                            delay = Duration::from_millis(after_ms.unwrap_or(100));
+                            delay = Duration::from_millis(crate::retry_ms(state.fails, after_ms));
                             Event::Failed {
                                 attempt,
                                 error: Failure::Later,

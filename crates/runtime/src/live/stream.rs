@@ -28,7 +28,7 @@ pub(super) struct Report {
     pub error: Option<ModelError>,
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

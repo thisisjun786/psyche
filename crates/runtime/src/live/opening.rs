@@ -35,6 +35,20 @@ fn settings(original: &Opening, items: &[Item], mut supplied: Opening) -> Result
     Ok(())
 }
 
+fn remaining_retry_ms(items: &[Item], run_id: RunId, failures: u64) -> u64 {
+    // Replay already counted the failure. Older journals can lack its marker.
+    let fallback = crate::retry_ms(failures.saturating_sub(1), None);
+    for item in items.iter().rev().filter(|item| item.run == run_id) {
+        let delay = match item.event {
+            Entry::Retrying { after_ms, .. } => crate::retry_ms(0, Some(after_ms)),
+            Entry::Loop(psyche_loop::Event::Failed { .. }) => fallback,
+            _ => continue,
+        };
+        return delay.saturating_sub(super::stream::now_ms().saturating_sub(item.at.0));
+    }
+    fallback
+}
+
 impl Driver {
     pub(super) async fn open(
         app: Icarus,
@@ -116,6 +130,11 @@ impl Driver {
             all_deaths: limits.all_deaths,
         };
         let (run, clean) = recovery::restore(bounds, &session, &items)?;
+        let delay = if run.retry {
+            remaining_retry_ms(&items, run_id, run.fails)
+        } else {
+            0
+        };
         let workers = parts.hands.clone().map(Workers::new);
         let mut d = Self {
             app,
@@ -146,16 +165,7 @@ impl Driver {
             // Opening publishes the entire history once, including any stop
             // completed below. Suppress incremental publication until then.
             published: u64::MAX,
-            delay: items
-                .iter()
-                .rev()
-                .filter(|i| i.run == run_id)
-                .take_while(|i| !matches!(i.event, Entry::Loop(psyche_loop::Event::Failed { .. })))
-                .find_map(|i| match i.event {
-                    Entry::Retrying { after_ms, .. } => Some(after_ms),
-                    _ => None,
-                })
-                .unwrap_or(100),
+            delay,
             closing: false,
             notifications: None,
         };

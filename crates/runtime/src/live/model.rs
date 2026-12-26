@@ -134,7 +134,7 @@ impl Driver {
         } else if let Some(error) = report.error {
             let error = match error {
                 ModelError::Later { after_ms } => {
-                    self.delay = after_ms.unwrap_or(100);
+                    self.delay = crate::retry_ms(self.run.fails, after_ms);
                     Failure::Later
                 }
                 ModelError::TooLong => {

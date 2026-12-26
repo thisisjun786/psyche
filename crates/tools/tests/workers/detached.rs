@@ -18,7 +18,8 @@ fn leaderless_system_commands_are_listed_but_not_stopped() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let before = loop {
         assert!(Instant::now() < deadline, "system commands did not start");
-        if session.0.join("ready").exists()
+        // The shell creates the file before it writes the IDs.
+        if std::fs::read_to_string(session.0.join("ready")).is_ok_and(|ids| ids.ends_with('\n'))
             && let Ok(names) = tree::survivors(pid, start, &nonce)
             && names.len() == 2
             && names.iter().any(|(_, name)| name == "sleep")

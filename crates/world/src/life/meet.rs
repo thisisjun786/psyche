@@ -6,7 +6,7 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-use super::{Entry, ledger::*};
+use super::{Entry, clock, ledger::*};
 use contracts::run::{Asked, Runs, WorkerError};
 
 const TURN_MS: Ms = 30_000;
@@ -152,22 +152,36 @@ pub(super) fn ask(
     requests::runs(setting, life, step, remembered)
 }
 
-fn close(setting: &Setting, r: &Running) -> Close {
+/// What the two leave with, at the times it can happen.
+fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
+    let until = ends(r.open.at, r.turns.len());
+    let mut agreed = answers::agreements(&r.turns);
+    for offer in &mut agreed {
+        // Nobody can set out before the talk is over, so "right now" means as soon as they can be there.
+        if let Some(next) = &mut offer.next {
+            let way = setting.travel(&r.open.encounter.place, &next.place);
+            next.at = next.at.max(until.saturating_add(way));
+        }
+        // A time at which one of them sleeps is no time yet. The plan stays.
+        let pair = &r.open.encounter.agents;
+        offer
+            .next
+            .take_if(|n| !pair.iter().all(|a| clock::up_at(setting, life, a, n.at)));
+    }
+    agreed.retain(|o| o.plan.is_none() || o.over || o.next.is_some());
+    agreed
+}
+
+fn close(setting: &Setting, life: &Life, r: &Running) -> Close {
     let at = r.open.at;
     let until = ends(at, r.turns.len());
-    let mut agreed = answers::agreements(&r.turns);
-    // Nobody can set out before the talk is over, so "right now" means as soon as they can be there.
-    for next in agreed.iter_mut().filter_map(|o| o.next.as_mut()) {
-        let way = setting.travel(&r.open.encounter.place, &next.place);
-        next.at = next.at.max(until.saturating_add(way));
-    }
     Close {
         meeting: r.open.meeting.clone(),
         at,
         until,
         ending: ending(setting, r).unwrap_or(Ending::Limit),
         what: None,
-        agreed,
+        agreed: agreed(setting, life, r),
         sides: vec![],
     }
 }
@@ -204,7 +218,7 @@ pub(super) fn give_up(setting: &Setting, life: &Life, step: &Due) -> Body {
                         sides: vec![],
                     })
                 },
-                |r| Body::Close(close(setting, r)),
+                |r| Body::Close(close(setting, life, r)),
             ),
         _ => Body::Gap(Gap {
             from: life.now,

@@ -39,7 +39,7 @@ _CI_ONLY_SCRIPTS = frozenset({
 })
 _MODULE_READMES = frozenset({
     "agent-runtime/README.md",
-    "behavior-engine/README.md",
+    "crates/behavior/README.md",
     "apps/README.md",
     "apps/native/README.md",
     "crates/cognition/README.md",

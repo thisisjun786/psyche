@@ -67,6 +67,6 @@ The retained `goal_model` reader returns the optional `model_uses.goal` override
 
 ## World steps
 
-World steps do not use `model_uses` overrides or a pre-call spending allowance ([#1951](https://github.com/lina-system/lina/issues/1951)). Every step resolves its model tier and effort from the single `TABLE` in `world-engine/src/world/models.rs` via `WorldClient::send` (`core/src/platform/models/model/world.rs`): `inner_judgment`, `day_generation`, `speak_check`, `pair_exchange`, and `picture_review` use the configured cheap model at `low`; only `owner_text` uses the stronger model at `medium`.
+World steps do not use `model_uses` overrides or a pre-call spending allowance ([#1951](https://github.com/lina-system/lina/issues/1951)). Every step resolves its model tier and effort from the single `TABLE` in `crates/world/src/world/models.rs` via `WorldClient::send` (`core/src/platform/models/model/world.rs`): `inner_judgment`, `day_generation`, `speak_check`, `pair_exchange`, and `picture_review` use the configured cheap model at `low`; only `owner_text` uses the stronger model at `medium`.
 
 Each physical World request leaves one `public.model_calls` row carrying `selection = 'world:<step>'`, `run_id = <activity>`, `request_id` (also sent as `x-lina-request-id`), `model`, `reasoning_effort`, and `agent_id`, including retries, cancelled calls, silent checks, and failed reviews. Group [World usage](world.md#model-routing-and-usage-logging) by day, step, model, and agent. Missing cost stays `null`. When World is off, `WorldClient` sends no request.

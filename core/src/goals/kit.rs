@@ -1,18 +1,18 @@
 //! The code kit (#538): every library skill a worker may hold but the ones another kit enters through, chosen by the
 //! task's kind of work and never by the goal agent's role, so `disable-model-invocation` does not keep a skill out.
 
-#[path = "../../../method-engine/src/goals/kit/browser.rs"]
+#[path = "../../../crates/method/src/goals/kit/browser.rs"]
 pub mod browser;
 pub mod image;
-#[path = "../../../method-engine/src/goals/kit/operations.rs"]
+#[path = "../../../crates/method/src/goals/kit/operations.rs"]
 pub mod operations;
-#[path = "../../../method-engine/src/goals/kit/rerun.rs"]
+#[path = "../../../crates/method/src/goals/kit/rerun.rs"]
 pub(crate) mod rerun;
-#[path = "../../../method-engine/src/goals/kit/research.rs"]
+#[path = "../../../crates/method/src/goals/kit/research.rs"]
 pub mod research;
-#[path = "../../../method-engine/src/goals/kit/steps.rs"]
+#[path = "../../../crates/method/src/goals/kit/steps.rs"]
 pub mod steps;
-#[path = "../../../method-engine/src/goals/kit/timetable.rs"]
+#[path = "../../../crates/method/src/goals/kit/timetable.rs"]
 pub mod timetable;
 
 use std::sync::LazyLock;
@@ -27,10 +27,10 @@ use crate::wire::frame::Agent;
 
 pub use rerun::Verdict;
 
-const ADAPTER: &str = include_str!("../../../method-engine/kits/code/adapter.md");
-const AGENT: &str = include_str!("../../../method-engine/kits/code/agent.md");
+const ADAPTER: &str = include_str!("../../../crates/method/kits/code/adapter.md");
+const AGENT: &str = include_str!("../../../crates/method/kits/code/agent.md");
 /// Every agent the kit defines ends with these rules, kept once in `follow-playbook`.
-const AGENT_RULES: &str = include_str!("../../../method-engine/skills/follow-playbook/worker.md");
+const AGENT_RULES: &str = include_str!("../../../crates/method/skills/follow-playbook/worker.md");
 
 pub struct Kit {
     pub skills: Skills,
@@ -75,14 +75,14 @@ fn agents(pages: &[&str]) -> Result<Vec<Agent>, AgentError> {
 
 static AGENTS: LazyLock<Vec<Agent>> = LazyLock::new(|| {
     agents(&[AGENT])
-        .expect("method-engine/kits/code/agent.md is compiled in and checked by the kit tests")
+        .expect("crates/method/kits/code/agent.md is compiled in and checked by the kit tests")
 });
 
 fn manifest(kind: &str) -> &'static kits::Manifest {
     kits::bundled()
         .iter()
         .find(|kit| kit.kind.as_str() == kind)
-        .expect("every method-engine/kits folder is compiled in and checked by the kit tests")
+        .expect("every crates/method/kits folder is compiled in and checked by the kit tests")
 }
 
 fn lists() -> &'static kits::Skills {
@@ -228,7 +228,7 @@ mod tests {
     use crate::goals::run_result::{Outcome, RunResult};
 
     fn library() -> Folder {
-        Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine/skills"))
+        Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/method/skills"))
             .unwrap()
     }
 
@@ -358,7 +358,7 @@ mod tests {
             .collect();
         assert!(
             unknown.is_empty(),
-            "method-engine/kits/code/manifest.yaml names no skill folder in method-engine/skills: {unknown:?}"
+            "crates/method/kits/code/manifest.yaml names no skill folder in crates/method/skills: {unknown:?}"
         );
     }
 
@@ -561,9 +561,9 @@ mod tests {
 
         // Sample configs for browser, code and transcribe are empty mappings and carry no authority.
         for sample in [
-            include_str!("../../../method-engine/kits/browser/config.sample.yaml"),
-            include_str!("../../../method-engine/kits/code/config.sample.yaml"),
-            include_str!("../../../method-engine/kits/transcribe/config.sample.yaml"),
+            include_str!("../../../crates/method/kits/browser/config.sample.yaml"),
+            include_str!("../../../crates/method/kits/code/config.sample.yaml"),
+            include_str!("../../../crates/method/kits/transcribe/config.sample.yaml"),
         ] {
             let parsed: serde_norway::Value = serde_norway::from_str(sample).unwrap();
             assert_eq!(parsed, serde_norway::Value::Mapping(Default::default()));
@@ -588,7 +588,7 @@ mod tests {
         );
         // Image adapter reads paid_tools strictly from the bundled manifest, never from config extras.
         let mut image_cfg: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../method-engine/kits/image/config.sample.yaml"
+            "../../../crates/method/kits/image/config.sample.yaml"
         ))
         .unwrap();
         image_cfg["tool"] = serde_json::json!("unlisted.free");

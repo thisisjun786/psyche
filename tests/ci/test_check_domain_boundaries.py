@@ -19,7 +19,7 @@ CREATE FUNCTION talk.lowest(x int) RETURNS int LANGUAGE sql AS $$ SELECT x $$;
 
 
 def tree(tmp_path: Path, files: dict[str, str], allowlist: str = "", migrations: dict[str, str] | None = None) -> Path:
-    for rel, text in {**{f"storage-engine/postgres/migrations/{k}": v for k, v in (migrations or {"0001_a.sql": MIGRATION}).items()},
+    for rel, text in {**{f"crates/storage/postgres/migrations/{k}": v for k, v in (migrations or {"0001_a.sql": MIGRATION}).items()},
                       **files, ".github/domain-boundary-allowlist.txt": allowlist}.items():
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text, encoding="utf-8")
@@ -212,8 +212,8 @@ def crossings(out: str) -> list[str]:
 
 
 @pytest.mark.parametrize(("file", "source", "finding"), [
-    ("method-engine/src/goals/kit/browser.rs", "use crate::talk::run", "use crate::talk::run"),
-    ("storage-engine/src/cli/storage_check.rs", '"SELECT id FROM talk.messages"', "read talk.messages"),
+    ("crates/method/src/goals/kit/browser.rs", "use crate::talk::run", "use crate::talk::run"),
+    ("crates/storage/src/cli/storage_check.rs", '"SELECT id FROM talk.messages"', "read talk.messages"),
     ("core/src/adapters/serve/talk.rs", '"SELECT 1 FROM goals.goals"', "read goals.goals"),
     ("core/src/adapters/tools/open.rs", '"SELECT id FROM talk.messages"', "read talk.messages"),
     ("core/src/other/new.rs", '"SELECT id FROM channels.rooms"', "read channels.rooms"),
@@ -293,7 +293,7 @@ def test_rust_paths_stop_at_the_other_domains_public_name(tmp_path: Path) -> Non
 
 
 def test_cognition_and_world_reach_neither_the_code_nor_the_tables_of_each_other(tmp_path: Path) -> None:
-    feels, met = "core/src/memory/friendships.rs", "world-engine/src/world/encounters.rs"
+    feels, met = "core/src/memory/friendships.rs", "crates/world/src/world/encounters.rs"
     tables = {"0001_a.sql": "CREATE SCHEMA memory; CREATE SCHEMA world; CREATE TABLE memory.friendships (id bigint); "
                             "CREATE TABLE world.observations (id bigint);"}
     core = {"core/src/application/friendships.rs": "use crate::{memory::friendships, world::encounters};"}
@@ -343,8 +343,8 @@ def test_conditional_creation_preserves_live_relations_and_their_source(tmp_path
     })
     code, out = run(repo)
     assert code == 1 and crossings(out) == [
-        "storage-engine/postgres/migrations/0001_a.sql:memory.v read talk.messages",
-        "storage-engine/postgres/migrations/0002_b.sql:memory.fresh read talk.messages",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.v read talk.messages",
+        "crates/storage/postgres/migrations/0002_b.sql:memory.fresh read talk.messages",
     ], out
 
 
@@ -362,8 +362,8 @@ def test_only_explicit_replacement_changes_an_existing_definition(tmp_path: Path
     """})
     code, out = run(repo)
     assert code == 1 and crossings(out) == [
-        "storage-engine/postgres/migrations/0001_a.sql:memory.recreated read goals.todos",
-        "storage-engine/postgres/migrations/0001_a.sql:memory.v read talk.messages",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.recreated read goals.todos",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.v read talk.messages",
     ], out
 
 
@@ -390,9 +390,9 @@ def test_only_live_domain_definitions_crossing_tables_fail(tmp_path: Path) -> No
     })
     code, out = run(repo)
     assert code == 1 and crossings(out) == [
-        "storage-engine/postgres/migrations/0001_a.sql:memory.f read talk.messages",
-        "storage-engine/postgres/migrations/0002_b.sql:memory.f read talk.turns",
-        "storage-engine/postgres/migrations/0002_b.sql:memory.v read talk.messages",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.f read talk.messages",
+        "crates/storage/postgres/migrations/0002_b.sql:memory.f read talk.turns",
+        "crates/storage/postgres/migrations/0002_b.sql:memory.v read talk.messages",
     ], out
 
 
@@ -424,7 +424,7 @@ def test_routine_bodies_report_crossings(tmp_path: Path, declaration: str) -> No
     sql = MIGRATION + "CREATE TABLE talk.turns (id int);" + declaration
     repo = tree(tmp_path, {}, migrations={"0001_a.sql": sql})
     code, out = run(repo)
-    assert code == 1 and crossings(out) == ["storage-engine/postgres/migrations/0001_a.sql:memory.f read talk.turns"], out
+    assert code == 1 and crossings(out) == ["crates/storage/postgres/migrations/0001_a.sql:memory.f read talk.turns"], out
 
 
 def test_atomic_body_stops_before_replacement_and_ignores_quoted_ddl(tmp_path: Path) -> None:
@@ -486,7 +486,7 @@ def test_relation_grammar(tmp_path: Path, schema: str, query: str, rule: str) ->
         CREATE PROCEDURE memory.p() LANGUAGE sql AS $$ {query.format(s=schema)} $$;
     """
     code, out = run(tree(tmp_path, {}, migrations={"0001_a.sql": sql}))
-    expected = [f"storage-engine/postgres/migrations/0001_a.sql:memory.p {rule} talk.messages"] if rule else []
+    expected = [f"crates/storage/postgres/migrations/0001_a.sql:memory.p {rule} talk.messages"] if rule else []
     assert code == int(bool(expected)) and crossings(out) == expected, out
 
 
@@ -508,7 +508,7 @@ def test_relation_cte_shadows_only_unqualified_names(tmp_path: Path, recursive: 
             second AS (SELECT * FROM messages) SELECT * FROM {schema}messages;
     """
     code, out = run(tree(tmp_path, {}, migrations={"0001_a.sql": sql}))
-    expected = ["storage-engine/postgres/migrations/0001_a.sql:memory.v read talk.messages"] if schema else []
+    expected = ["crates/storage/postgres/migrations/0001_a.sql:memory.v read talk.messages"] if schema else []
     assert code == int(bool(schema)) and crossings(out) == expected, out
 
 
@@ -529,7 +529,7 @@ def test_relation_cte_shadows_only_unqualified_names(tmp_path: Path, recursive: 
 def test_relation_types_and_plpgsql(tmp_path: Path, schema: str, definition: str) -> None:
     sql = MIGRATION + "SET search_path TO memory, talk; CREATE " + definition.format(s=schema) + ";"
     code, out = run(tree(tmp_path, {}, migrations={"0001_a.sql": sql}))
-    assert code == 1 and crossings(out) == ["storage-engine/postgres/migrations/0001_a.sql:memory.f read talk.messages"], out
+    assert code == 1 and crossings(out) == ["crates/storage/postgres/migrations/0001_a.sql:memory.f read talk.messages"], out
 
 
 def test_search_path_tracks_unqualified_definitions_in_statement_order(tmp_path: Path) -> None:
@@ -555,9 +555,9 @@ def test_search_path_tracks_unqualified_definitions_in_statement_order(tmp_path:
     })
     code, out = run(repo)
     assert code == 1 and crossings(out) == [
-        "storage-engine/postgres/migrations/0001_a.sql:goals.p write talk.messages",
-        "storage-engine/postgres/migrations/0001_a.sql:memory.f read talk.turns",
-        "storage-engine/postgres/migrations/0001_a.sql:memory.history read goals.todos",
+        "crates/storage/postgres/migrations/0001_a.sql:goals.p write talk.messages",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.f read talk.turns",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.history read goals.todos",
     ], out
 
 
@@ -580,10 +580,10 @@ def test_search_path_resolves_body_relations_and_routine_overrides(tmp_path: Pat
     """})
     code, out = run(repo)
     assert code == 1 and crossings(out) == [
-        "storage-engine/postgres/migrations/0001_a.sql:memory.f read talk.messages",
-        "storage-engine/postgres/migrations/0001_a.sql:memory.g read talk.messages",
-        "storage-engine/postgres/migrations/0001_a.sql:memory.p write goals.todos",
-        "storage-engine/postgres/migrations/0001_a.sql:memory.v read talk.turns",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.f read talk.messages",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.g read talk.messages",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.p write goals.todos",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.v read talk.turns",
     ], out
 
 
@@ -606,8 +606,8 @@ def test_local_paths_and_routine_reset_preserve_the_original_lookup(tmp_path: Pa
     """})
     code, out = run(repo)
     assert code == 1 and crossings(out) == [
-        "storage-engine/postgres/migrations/0001_a.sql:memory.f read talk.messages",
-        "storage-engine/postgres/migrations/0001_a.sql:world.history read talk.messages",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.f read talk.messages",
+        "crates/storage/postgres/migrations/0001_a.sql:world.history read talk.messages",
     ], out
 
 
@@ -620,7 +620,7 @@ def test_multiword_overloads_keep_independent_bodies(tmp_path: Path) -> None:
             $$ SELECT 1 $$ LANGUAGE sql;
     """})
     code, out = run(repo)
-    assert code == 1 and crossings(out) == ["storage-engine/postgres/migrations/0001_a.sql:memory.f read talk.turns"], out
+    assert code == 1 and crossings(out) == ["crates/storage/postgres/migrations/0001_a.sql:memory.f read talk.turns"], out
 
 
 def test_moved_and_renamed_definitions_use_the_live_owner_and_name(tmp_path: Path) -> None:
@@ -640,8 +640,8 @@ def test_moved_and_renamed_definitions_use_the_live_owner_and_name(tmp_path: Pat
     })
     code, out = run(repo)
     assert code == 1 and crossings(out) == [
-        "storage-engine/postgres/migrations/0001_a.sql:memory.lookup read talk.messages",
-        "storage-engine/postgres/migrations/0001_a.sql:world.history read talk.messages",
+        "crates/storage/postgres/migrations/0001_a.sql:memory.lookup read talk.messages",
+        "crates/storage/postgres/migrations/0001_a.sql:world.history read talk.messages",
     ], out
 
 

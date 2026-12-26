@@ -39,13 +39,13 @@ outputs:
     description: Run the Engine contract job (any change outside apps/).
     value: ${{ steps.classify.outputs.contract }}
   engine:
-    description: Run the Engine build, check, and test jobs (agent-runtime/ or tests/mock-gateway/ changes).
+    description: Run the Engine build, check, and test jobs (agent-runtime/ or crates/mock-gateway/ changes).
     value: ${{ steps.classify.outputs.engine }}
   engine_rs:
     description: Run the agent runtime's Rust format and Clippy check (check:rs).
     value: ${{ steps.classify.outputs.engine_rs }}
   library:
-    description: Run the library script tests (method-engine/ or tests/design-eval/ changes).
+    description: Run the library script tests (crates/method/ or tests/design-eval/ changes).
     value: ${{ steps.classify.outputs.library }}
   browser:
     description: Run the browser task suite for its package or browser setup.

@@ -1,6 +1,6 @@
 # Storage (Mnemosyne)
 
-> [Psyche modules](../docs/development/modules.md)
+> [Psyche modules](../../docs/development/modules.md)
 
 The storage engine owns the PostgreSQL schema, migrations, bootstrap scripts, object-rename metadata and the `psyche-storage` crate.
 
@@ -15,7 +15,7 @@ The storage engine owns the PostgreSQL schema, migrations, bootstrap scripts, ob
 - `postgres/initdb/`: first-start initialization scripts creating the roles and database extensions.
 - `postgres/renames.tsv`: map of renamed store objects, from before `0206` and later, to their current names for `data report --before`.
 
-`storage-engine/` holds the backup, restore, integrity and withdrawal code and its tests. The excluded core still owns the CLI and test harness. Its binary entry point is missing. The storage crate builds separately and does not include these files. Operational rules live in [docs/store.md](../docs/store.md) and [docs/core/storage.md](../docs/core/storage.md).
+`crates/storage/` holds the backup, restore, integrity and withdrawal code and its tests. The excluded core still owns the CLI and test harness. Its binary entry point is missing. The storage crate builds separately and does not include these files. Operational rules live in [docs/store.md](../../docs/store.md) and [docs/core/storage.md](../../docs/core/storage.md).
 
 ## Verification
 

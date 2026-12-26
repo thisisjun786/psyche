@@ -26,4 +26,4 @@ The core already stores versioned agent skills, records which version a run used
 
 Skills and tools on a node should change together during maintenance. Today a run that waited at a usage limit [stops as unverified](../core/goals.md#runs-at-a-usage-limit) if the skills folder changed meanwhile. Finishing on the earlier version is untested.
 
-Two documents lag behind. The [permission rules](../core/permissions.md) say that an agent never writes a skill, which holds only for skill folders on disk. The [Larnax overview](../../method-engine/README.md#certified-workflows) says that workers load only files merged into the repository. Agent skills live in the database and reach workers too.
+Two documents lag behind. The [permission rules](../core/permissions.md) say that an agent never writes a skill, which holds only for skill folders on disk. The [Larnax overview](../../crates/method/README.md#certified-workflows) says that workers load only files merged into the repository. Agent skills live in the database and reach workers too.

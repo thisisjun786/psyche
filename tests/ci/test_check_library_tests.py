@@ -29,7 +29,7 @@ def test_a_script_no_test_reaches_fails_until_it_is_listed_with_a_reason(tmp_pat
         "audit.sh": "#!/usr/bin/env bash\n",
     })
     assert clt.untested(skills) == ["s/scripts/audit.sh"]
-    assert clt.problems(skills, {}) != []
+    assert clt.problems(skills, {})[0].startswith("crates/method/skills/s/scripts/audit.sh:")
     assert clt.problems(skills, {"s/scripts/audit.sh": "reads the live machine"}) == []
 
 

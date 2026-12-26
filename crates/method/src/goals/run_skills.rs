@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn a_skill_marked_for_no_model_joins_an_engine_task_and_no_other() {
         let library =
-            Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine/skills"))
+            Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/method/skills"))
                 .unwrap();
         let arena = ["arena".to_owned()];
         let engine = library.requirements(
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn engine_requirements_join_the_selected_kit_manifest_machine_needs() {
         let library =
-            Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine/skills"))
+            Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/method/skills"))
                 .unwrap();
         let transcribe = ["transcribe".to_owned()];
         let joined = library

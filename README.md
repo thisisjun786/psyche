@@ -61,10 +61,10 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | --- | --- |
 | **Icarus** | [`agent-runtime/`](agent-runtime/README.md) holds the runtime that LINA uses for sessions, model calls and tools. It builds here. Its checks do not run in this repository's CI yet |
 | **Pieria** | [`behavior-engine/`](behavior-engine/prompts/base/) holds the three base prompts that every agent of LINA starts from |
-| **Moirai** | [`cognition-engine/`](cognition-engine/README.md) holds the trust ranking, the ontology rules and the packing of memories. The parts that write to the database are in `core/src/memory` |
-| **Cradle** | [`world-engine/`](world-engine/README.md) holds the simulation and its runner tests. Agent identity stays in `core/src/world` |
-| **Mnemosyne** | [`storage-engine/`](storage-engine/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](storage-engine/postgres/server/README.md) |
-| **Larnax** | [`method-engine/`](method-engine/README.md) holds the reviewed workflows, kits and skills. Its `method-engine/src/` folder holds the code that selects them |
+| **Moirai** | [`crates/cognition/`](crates/cognition/README.md) holds the trust ranking, the ontology rules and the packing of memories. The parts that write to the database are in `core/src/memory` |
+| **Cradle** | [`crates/world/`](crates/world/README.md) holds the simulation and its runner tests. Agent identity stays in `core/src/world` |
+| **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
+| **Larnax** | [`crates/method/`](crates/method/README.md) holds the reviewed workflows, kits and skills. Its `crates/method/src/` folder holds the code that selects them |
 | **RIYA** | [`model-gateway/`](model-gateway/README.md) describes the planned gateway. For now Psyche connects to Magpie with an address and a key |
 | **Psyche Core** | Not written yet. `core/` holds what it can be built from: memory, World, permission, records, policy, model connections and backup. These parts came from LINA's core. They do not build yet, and some files still mix in what is LINA's |
 | **Terminal** | [`terminal/`](terminal/README.md) describes the planned screen for Psyche Core. The agent can have a life and feelings of its own. You will be able to turn either off |

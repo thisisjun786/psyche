@@ -1,7 +1,7 @@
 # Official scenarios
 
 One YAML file per scenario, named by its ID, and `retired.txt` with the IDs that were removed. `lina-core` compiles
-them in and refuses a file that breaks a rule below ([`scenarios.rs`](../../method-engine/src/platform/assets/scenarios.rs)).
+them in and refuses a file that breaks a rule below ([`scenarios.rs`](../src/platform/assets/scenarios.rs)).
 See [Scenario review](../README.md#scenario-review) for what a pull request that adds or changes one shows.
 
 A definition says what a person gets, what a run asks for and what it may do. The procedure stays in the
@@ -34,7 +34,7 @@ reviewer reads every text for them, and for real names and street addresses.
 | `text` | `max_length` in characters, from 1 |
 | `number` | `unit` (`krw`, `pieces`), `min`, `max`, each below 100000000: nine digits in a row read as an account number |
 | `date`, `time_window` | none |
-| `document` | `accepts` (`pasted_text`, `text_file`): a conversation reads no other file's content. All text in one message shares [4,000 characters](../../docs/core/talk.md), so a runnable entry that takes `pasted_text` says so in a step |
+| `document` | `accepts` (`pasted_text`, `text_file`): a conversation reads no other file's content. All text in one message shares [4,000 characters](../../../docs/core/talk.md), so a runnable entry that takes `pasted_text` says so in a step |
 
 Any input may name another of its type in `differs_from`. No list names one value twice.
 

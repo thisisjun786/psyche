@@ -1,4 +1,4 @@
-# The browser and computer kit's manifest, in the kit format of method-engine/kits/README.md (#524).
+# The browser and computer kit's manifest, in the kit format of crates/method/kits/README.md (#524).
 kind: browser
 skills:
   entry: [browser-work, computer-work]

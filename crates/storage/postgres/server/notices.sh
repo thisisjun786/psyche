@@ -45,7 +45,7 @@ check_licence "$1/COPYRIGHT" PostgreSQL.txt
 check_licence "$2/LICENSE" pgvector.txt
 
 mkdir -p "$3/licenses/LICENSES"
-cp "$here/../../../LICENSE" "$3/licenses/"
+cp "$here/../../../../LICENSE" "$3/licenses/"
 cp "$here/licenses/"{PostgreSQL,pgvector,Snowball-BSD-3-Clause}.txt "$3/licenses/LICENSES/"
 
 python3 - "$1" "$3/licenses/PostgreSQL-parts.txt" <<'PY'

@@ -12,11 +12,11 @@ use lina_core::goals::run_skills::{Folder, GatherError};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const SAMPLE: &str = include_str!("../../../method-engine/kits/operations/config.sample.yaml");
-const ENTRY: &str = include_str!("../../../method-engine/skills/operations-change/SKILL.md");
+const SAMPLE: &str = include_str!("../../kits/operations/config.sample.yaml");
+const ENTRY: &str = include_str!("../../skills/operations-change/SKILL.md");
 
 fn library() -> Folder {
-    Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine/skills")).unwrap()
+    Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/method/skills")).unwrap()
 }
 
 fn names(kit: &lina_core::goals::kit::Kit) -> Vec<&str> {

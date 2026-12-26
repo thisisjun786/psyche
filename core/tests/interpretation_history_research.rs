@@ -904,7 +904,7 @@ const MOVED_BY: &str = "_cognition_owns_affection.sql";
 
 /// Applies every migration before [`MOVED_BY`] but [`REMOVED_BY`] to an empty store, and turns World on.
 async fn migrate_to_the_measured_store(owner: &Client) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../storage-engine/postgres/migrations");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/storage/postgres/migrations");
     let mut files: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())

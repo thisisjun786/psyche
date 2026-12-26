@@ -15,13 +15,13 @@
       "allowed_dependencies": []
     },
     "method-engine": {
-      "path": "method-engine",
+      "path": "crates/method",
       "allowed_dependencies": [
         "contracts"
       ]
     },
     "storage-engine": {
-      "path": "storage-engine",
+      "path": "crates/storage",
       "allowed_dependencies": [
         "contracts"
       ]
@@ -40,14 +40,14 @@
       ]
     },
     "cognition-engine": {
-      "path": "cognition-engine",
+      "path": "crates/cognition",
       "allowed_dependencies": [
         "contracts",
         "agent-runtime"
       ]
     },
     "world-engine": {
-      "path": "world-engine",
+      "path": "crates/world",
       "allowed_dependencies": [
         "contracts",
         "agent-runtime"

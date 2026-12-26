@@ -1,12 +1,12 @@
 # Larnax
 
-> [Psyche modules](../docs/development/modules.md)
+> [Psyche modules](../../docs/development/modules.md)
 
 See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to decide what to add, combine, or test.
 
-The `method-engine/` directory holds certified built-in playbooks, work kits, skills and official scenarios. Base rules live in [`../behavior-engine/prompts/base/`](../behavior-engine/prompts/base/). Moving method selection into this engine is planned. Nothing in `method-engine/` is created or modified at runtime.
+The `crates/method/` directory holds certified built-in playbooks, work kits, skills and official scenarios. Base rules live in [`../../behavior-engine/prompts/base/`](../../behavior-engine/prompts/base/). Nothing in `crates/method/` is created or modified at runtime.
 
-`method-engine/` holds method selection, assembly and pinning. The excluded core still supplies the build script and test harness. The parent `goals` module list is missing, so the three skill and private kit modules have no entry point. The reviewed library and the selection code now share this folder.
+`crates/method/` holds method selection, assembly and pinning. The excluded core still supplies the build script and test harness. The parent `goals` module list is missing, so the three skill and private kit modules have no entry point. The reviewed library and the selection code now share this folder.
 
 ## Certified workflows
 
@@ -14,9 +14,9 @@ A conversation workflow and a work kit are one category, certified workflows. An
 
 | Path | Contents |
 | --- | --- |
-| [`../behavior-engine/prompts/base/`](../behavior-engine/prompts/base/) | Base rules prepended to conversation and goal sessions. Overrides any conflicting scenario, playbook, or work kit. |
+| [`../../behavior-engine/prompts/base/`](../../behavior-engine/prompts/base/) | Base rules prepended to conversation and goal sessions. Overrides any conflicting scenario, playbook, or work kit. |
 | [`workflows/index.yaml`](workflows/index.yaml), [`workflows/how/`](workflows/how/), [`workflows/what/`](workflows/what/) | The methods and targets a request is sorted by (#522, #537): one table of each key, its wording, and its label pieces, and a file of text for each method and each target. `lina-core` compiles them in at build time; the `kind` tool of a conversation turn names a method (required) and a target (optional) and hands back the composed playbook. |
-| [`skills/`](skills/) | Each skill has a `SKILL.md` and can include scripts and references. Sibling links use `../<name>/SKILL.md`. The thinking skills translate into `method-engine/workflows/`. |
+| [`skills/`](skills/) | Each skill has a `SKILL.md` and can include scripts and references. Sibling links use `../<name>/SKILL.md`. The thinking skills translate into `crates/method/workflows/`. |
 | [`kits/`](kits/) | One folder per kind of work, holding the kit's manifest and sample config ([format](kits/README.md)). A kit's skills and code stay in `skills/`. |
 | [`reviews/`](reviews/) | One record for each action on an outside service: its source, licence, terms, recipients and why it is on or off ([format](reviews/README.md)). |
 | [`scenarios/`](scenarios/) | One file per official scenario and the list of retired IDs ([format](scenarios/README.md)). `lina-core` compiles them in at build time. |
@@ -28,7 +28,7 @@ Official scenarios are the fourth layer of Larnax: certified static definitions 
 
 A scenario names an outcome and refers to capabilities the core can resolve. Keep the definition separate from run inputs, credentials, schedules, approvals, and results. Personal combinations belong in owner storage. Natural language, the app, and the SDK use the same definition. Validate each step against the available actions and their input and output constraints. Reject unknown actions, incompatible inputs, and attempts to supply executable instructions. If access is revoked, stop the affected step even on a pinned run.
 
-An official entry needs a stable ID, a name in the person's language, input constraints, required connections, supported effects, and a result example. Before a run, show which steps LINA can perform, which connections it needs, and where the person takes over; selecting a title opens details only, and the person enters only the values for this run. The [routing design](../docs/core/talk.md#two-axis-request-routing-and-kind-labels) pairs a target with a method. The target supplies completion criteria and the method supplies the procedure. A method can stand alone when no target applies. Only a goal can dispatch a worker with a kit. Reuse the same parts across scenarios.
+An official entry needs a stable ID, a name in the person's language, input constraints, required connections, supported effects, and a result example. Before a run, show which steps LINA can perform, which connections it needs, and where the person takes over; selecting a title opens details only, and the person enters only the values for this run. The [routing design](../../docs/core/talk.md#two-axis-request-routing-and-kind-labels) pairs a target with a method. The target supplies completion criteria and the method supplies the procedure. A method can stand alone when no target applies. Only a goal can dispatch a worker with a kit. Reuse the same parts across scenarios.
 
 | Example | Inputs for this run | Supported steps and evidence in this example |
 |---|---|---|
@@ -70,10 +70,10 @@ Before requesting approval to book, verify that the integration permits reservat
 
 ## How assets load today
 
-- **Base rules.** The shared prompts live in [`../behavior-engine/prompts/base/`](../behavior-engine/prompts/base/).
-- **Playbooks.** The [routing design](../docs/core/talk.md#two-axis-request-routing-and-kind-labels) combines a method and an optional target from `method-engine/workflows/`. The `goal:` field identifies the planning and verification criteria.
+- **Base rules.** The shared prompts live in [`../../behavior-engine/prompts/base/`](../../behavior-engine/prompts/base/).
+- **Playbooks.** The [routing design](../../docs/core/talk.md#two-axis-request-routing-and-kind-labels) combines a method and an optional target from `crates/method/workflows/`. The `goal:` field identifies the planning and verification criteria.
 - **Report documents.** `report_guide`, a tool of conversations and goal sessions, answers [`skills/report-document/`](skills/report-document/): the rules for a report in Korean and the pinned Korean Protocol below them. The skill is in no list and in no worker's kit, so a chat message or a card never follows it.
-- **Work kits (worker runs).** A work kit is assigned to a worker run from `method-engine/skills/` by task kind (#538). No agent role rule applies to it, and `disable-model-invocation` is ignored on work-kit skills. A kit declares what it needs and may do in `kits/<kind>/manifest.yaml`, which the core parses from the text its build holds ([kits/README.md](kits/README.md)).
+- **Work kits (worker runs).** A work kit is assigned to a worker run from `crates/method/skills/` by task kind (#538). No agent role rule applies to it, and `disable-model-invocation` is ignored on work-kit skills. A kit declares what it needs and may do in `kits/<kind>/manifest.yaml`, which the core parses from the text its build holds ([kits/README.md](kits/README.md)).
 - **Scenarios.** `lina-core` compiles in the definitions of [`scenarios/`](scenarios/README.md) and serves them read only at `GET /api/lina/scenarios` and `GET /api/lina/scenarios/{id}`, each answer with the release and a digest of the catalog. A definition names playbook parts and work kits by key, and a build whose definition names a missing one fails its tests. Rolling the server back brings back the definitions of that release. No conversation starts one yet ([#853](https://github.com/lina-system/lina/issues/853)). Personal scenarios will live in owner storage alongside custom skills.
 - **Tools.** Ask the owner with `clarify` in conversation; in a worker run, blocking questions or unapproved approval-floor actions stop with `result: blocked`. A conversation agent opens a sibling skill with `skill_view`, and a worker run reads it at its path with `read`. Track steps with `todo`, and search records with `search`/`open` (`lina_recall`/`lina_open` in a worker run).
 - **Subagents.** Subagent findings are data only; `lina-core` enforces limits and judges completion.

@@ -28,7 +28,7 @@ test("endings and words are measured in the prose only", () => {
 });
 
 test("the word list is the app's", () => {
-  const list = /BANNED_WORDS = (\[[^\]]*\])/.exec(read("../../../../apps/client/src/words.ts"))[1];
+  const list = /BANNED_WORDS = (\[[^\]]*\])/.exec(read("../../../../../apps/client/src/words.ts"))[1];
   assert.deepEqual(OUTSIDE_WORDS, JSON.parse(list));
 });
 

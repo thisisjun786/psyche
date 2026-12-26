@@ -5,7 +5,7 @@
     python3 scripts/ci/test_image.py <cache dir>   # load or pull the image, then name it for the tests
 
 The image is the tests' own pin, core/tests/support/postgres-image, as the tests read it (core/tests/support/mod.rs).
-With LINA_TEST_POSTGRES=installed it is the one an installed LINA runs, storage-engine/postgres/compose.yaml.
+With LINA_TEST_POSTGRES=installed it is the one an installed LINA runs, crates/storage/postgres/compose.yaml.
 With a cache dir the Actions cache restored, the image is loaded from it and kept only when its id is the one recorded when it was pulled by its digest. Otherwise it is pulled by its digest, with
 a wait between attempts, and saved into the cache dir with its id. Either way it gets a local name the tests run
 (`LINA_TEST_IMAGE`, written to $GITHUB_ENV): a saved and loaded image may lose the digest it was pulled by, and the
@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PIN = ROOT / "core/tests/support/postgres-image"
-INSTALLED = ROOT / "storage-engine/postgres/compose.yaml"
+INSTALLED = ROOT / "crates/storage/postgres/compose.yaml"
 REPOSITORY = "pgvector/pgvector"
 # Seconds to wait after each failed pull; one more attempt than waits.
 WAITS = (15, 30, 60, 120)

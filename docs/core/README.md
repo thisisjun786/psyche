@@ -6,9 +6,9 @@
 
 ## Storage
 
-[`Store::scoped`](../../storage-engine/src/store.rs) sets `lina.agent_id` for an agent's transaction. In `Store::shared`, PostgreSQL row-level security hides agent-private rows. See [store ownership](../store.md) and the [SQL migrations](../../storage-engine/postgres/migrations/).
+[`Store::scoped`](../../crates/storage/src/store.rs) sets `lina.agent_id` for an agent's transaction. In `Store::shared`, PostgreSQL row-level security hides agent-private rows. See [store ownership](../store.md) and the [SQL migrations](../../crates/storage/postgres/migrations/).
 
-[Mnemosyne](../../storage-engine/README.md) holds PostgreSQL storage, large files, backups and recovery. The [storage notes](storage.md) describe the inherited layout and backup procedures. The [runtime session files](engine.md#process-isolation-and-lina-entry) are separate from the lines the core stores for replay.
+[Mnemosyne](../../crates/storage/README.md) holds PostgreSQL storage, large files, backups and recovery. The [storage notes](storage.md) describe the inherited layout and backup procedures. The [runtime session files](engine.md#process-isolation-and-lina-entry) are separate from the lines the core stores for replay.
 
 ## Owner-client gate
 

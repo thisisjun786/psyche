@@ -19,7 +19,7 @@ use lina_core::permissions::spend::{Kind, Quote};
 use serde_norway::{Mapping, Value};
 use uuid::Uuid;
 
-const README: &str = include_str!("../../method-engine/kits/README.md");
+const README: &str = include_str!("../kits/README.md");
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn sample() -> &'static str {
@@ -596,14 +596,14 @@ fn four_parts(kit: &Path, skills: &Path) -> Result<Manifest, String> {
     for skill in named.chain(reruns.clone().map(Script::skill)) {
         if !skills.join(skill).join("SKILL.md").is_file() {
             return Err(format!(
-                "{kind}: the skill {skill} is not a folder in method-engine/skills"
+                "{kind}: the skill {skill} is not a folder in crates/method/skills"
             ));
         }
     }
     for script in reruns {
         if !skills.join(script.as_str()).is_file() {
             return Err(format!(
-                "{kind}: the check {} is not a file in method-engine/skills",
+                "{kind}: the check {} is not a file in crates/method/skills",
                 script.as_str()
             ));
         }
@@ -706,7 +706,7 @@ fn a_kit_folder_missing_a_part_fails_and_the_failure_names_the_part() {
 }
 
 fn library_kits() -> Vec<Manifest> {
-    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine");
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/method");
     let mut found = Vec::new();
     for entry in fs::read_dir(library.join("kits")).unwrap() {
         let kit = entry.unwrap().path();
@@ -737,7 +737,7 @@ fn the_bundled_kits_are_the_kit_folders_of_the_library() {
     assert_eq!(
         kinds(kits::bundled()),
         kinds(&folders),
-        "kits::bundled names each folder of method-engine/kits once, in order of kind"
+        "kits::bundled names each folder of crates/method/kits once, in order of kind"
     );
     assert_eq!(kits::bundled(), folders);
 }

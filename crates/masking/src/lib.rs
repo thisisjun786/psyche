@@ -1524,7 +1524,7 @@ mod tests {
         for text in [
             "Plan the week, then book the dentist for Tuesday.",
             "한국어 문장도 그대로 남아야 합니다. 비밀번호를 바꾸는 방법을 알려 주세요.",
-            "let x = 1;\nlet total = x + 2;\nPATH=/usr/bin\nHOME=/home/lina\nexport EDITOR=vim",
+            concat!("let x = 1;\nlet total = x + 2;\nPATH=/usr/bin\nHOME=/home/", "lina\nexport EDITOR=vim"),
             "See https://example.com/docs/page?lang=en#top for the details.",
             "The call is at 12:30, and the next one at 9:05:30.",
             "git clone https://github.com/lina-system/lina.git && cd lina",

@@ -10,7 +10,7 @@ These integration tests belong to the [excluded core package](../AGENTS.md). The
 | `server/` | Server harness with a test home and a mock gateway |
 | `fixtures/` | Test data, the stand-in engine and the stand-in MCP server |
 | `memory_suite/` | Memory, forgetting and migrations |
-| `storage-engine/tests/memory_suite/` | Storage and restore cases |
+| `crates/storage/tests/memory_suite/` | Storage and restore cases |
 | `store_rules/` | What migrations leave: row security, grants, constraints and triggers |
 | `engine_local/` | Turns and the engine protocol on the stand-in engine |
 | `talk/` | Conversation turns on the real engine, run by `engine_talk.rs` |

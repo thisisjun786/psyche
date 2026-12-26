@@ -33,7 +33,7 @@
 | Question | Finding |
 | --- | --- |
 | Recipients and the fields each receives | `www.korail.com` alone: one GET of the pinned file's address, with no query, cookie, sign-in or referrer. It learns the network address and that the file was read. Stations, date and times stay on the machine. |
-| Proxy | No service proxy. A run's traffic passes LINA's own [outbound gate](../../docs/core/nodes.md#worker-outbound-gate). |
+| Proxy | No service proxy. A run's traffic passes LINA's own [outbound gate](../../../docs/core/nodes.md#worker-outbound-gate). |
 | Personal data, retention and masking | The request holds none. The stations and date are the person's travel plan: they stay in the run's `timetable.json` in core storage, and in no example or source record. |
 | Authentication | None. |
 | Cost | None. |
@@ -57,7 +57,7 @@ The guide's limits hold in the code: it reads KORAIL's board, downloads a workbo
 
 ## Tests and real data
 
-- **Synthetic.** `method-engine/skills/timetable-lookup/scripts/lookup.test.mjs` covers the 08:10 and 10:20 trains, station order, days, both ends of the period, each failure, and what a controlled receiver gets.
+- **Synthetic.** `crates/method/skills/timetable-lookup/scripts/lookup.test.mjs` covers the 08:10 and 10:20 trains, station order, days, both ends of the period, each failure, and what a controlled receiver gets.
 - **Real workbook: NOT RUN.** The terms do not confirm the use, so no KORAIL workbook was downloaded. Its sheet layout, day notes and empty-time marks are known only from the upstream code. The strict reader may refuse a real file until this is checked.
 
 ## Turning it on

@@ -63,7 +63,7 @@ mod channel_readers;
 mod channel_search;
 #[path = "memory_suite/channels.rs"]
 mod channels;
-#[path = "../../storage-engine/tests/memory_suite/data_report.rs"]
+#[path = "../../crates/storage/tests/memory_suite/data_report.rs"]
 mod data_report;
 #[path = "memory_suite/exclusions.rs"]
 mod exclusions;
@@ -115,15 +115,15 @@ mod session_backfill;
 mod session_lines;
 #[path = "memory_suite/source_dates.rs"]
 mod source_dates;
-#[path = "../../storage-engine/tests/memory_suite/storage_backup.rs"]
+#[path = "../../crates/storage/tests/memory_suite/storage_backup.rs"]
 mod storage_backup;
-#[path = "../../storage-engine/tests/memory_suite/storage_check.rs"]
+#[path = "../../crates/storage/tests/memory_suite/storage_check.rs"]
 mod storage_check;
-#[path = "../../storage-engine/tests/memory_suite/storage_restore.rs"]
+#[path = "../../crates/storage/tests/memory_suite/storage_restore.rs"]
 mod storage_restore;
-#[path = "../../storage-engine/tests/memory_suite/storage_schedule.rs"]
+#[path = "../../crates/storage/tests/memory_suite/storage_schedule.rs"]
 mod storage_schedule;
-#[path = "../../storage-engine/tests/memory_suite/storage_set.rs"]
+#[path = "../../crates/storage/tests/memory_suite/storage_set.rs"]
 mod storage_set;
 #[path = "memory_suite/store.rs"]
 mod store;

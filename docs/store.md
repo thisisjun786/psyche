@@ -2,7 +2,7 @@
 
 > Architecture: [Storage (Mnemosyne)](ARCHITECTURE.md#storage-mnemosyne)
 
-All structured persistent state lives in PostgreSQL with `pgvector` under `storage-engine/postgres/` (Docker Compose project `lina-server`, service `db`, volume `lina-server-pgdata`, init script `storage-engine/postgres/initdb/10-lina-store.sh`). Applied migrations in `storage-engine/postgres/migrations/` are immutable.
+All structured persistent state lives in PostgreSQL with `pgvector` under `crates/storage/postgres/` (Docker Compose project `lina-server`, service `db`, volume `lina-server-pgdata`, init script `crates/storage/postgres/initdb/10-lina-store.sh`). Applied migrations in `crates/storage/postgres/migrations/` are immutable.
 
 ## Schemas
 
@@ -22,9 +22,9 @@ One schema per domain of [ARCHITECTURE.md](ARCHITECTURE.md), plus `public` for s
 
 The `report` tool saves inline Markdown images such as `![Sales](charts/sales.png)` with the version in `goals.report_images`. The file must pass the same working folder check as `@file:`. A report can have up to 16 PNG, JPEG, GIF or WebP pictures totaling 20 MiB. Each file must match its extension and decode within 8192 pixels per side and a 64 MiB allocation limit. The stored body uses `images/0`, `images/1` and so on. `GET /api/lina/reports/{id}/images/{position}?version=1` reads through `goals.report_items` with the same access as the report. Omit `version` for the latest version.
 
-The tool refuses a report that shows more than 8,000 characters. The count is the Markdown outside `lina:fold` blocks and the titles of folds and callouts, so detail moved into a fold does not count. Before an agent writes a report in Korean it calls `report_guide`, which answers LINA's rules for a report document and the pinned Korean Protocol they build on ([report-document](../method-engine/skills/report-document/SKILL.md)). No other text follows those rules. [Maintaining the report rules](../method-engine/skills/report-document/references/maintaining.md) covers the source, the trial and the rollback.
+The tool refuses a report that shows more than 8,000 characters. The count is the Markdown outside `lina:fold` blocks and the titles of folds and callouts, so detail moved into a fold does not count. Before an agent writes a report in Korean it calls `report_guide`, which answers LINA's rules for a report document and the pinned Korean Protocol they build on ([report-document](../crates/method/skills/report-document/SKILL.md)). No other text follows those rules. [Maintaining the report rules](../crates/method/skills/report-document/references/maintaining.md) covers the source, the trial and the rollback.
 
-- [`storage-engine/postgres/renames.tsv`](../storage-engine/postgres/renames.tsv) maps every renamed object, from before migration `0206` and later, to its current name (tables, views, sequences, functions, domain types, indexes). `data report --before` reads it to match old reports against renamed tables.
+- [`crates/storage/postgres/renames.tsv`](../crates/storage/postgres/renames.tsv) maps every renamed object, from before migration `0206` and later, to its current name (tables, views, sequences, functions, domain types, indexes). `data report --before` reads it to match old reports against renamed tables.
 
 ## Goal digest sizes
 
@@ -58,7 +58,7 @@ A `turn`, `goal_turn` or `subagent` row also keeps `conversation_id`, since a le
 
 ## Migrations
 
-`lina-core migrate` connects with `LINA_STORE_OWNER_DSN` and applies pending `NNNN_<name>.sql` files from `storage-engine/postgres/migrations/` inside individual transactions recorded in `public.schema_migrations`.
+`lina-core migrate` connects with `LINA_STORE_OWNER_DSN` and applies pending `NNNN_<name>.sql` files from `crates/storage/postgres/migrations/` inside individual transactions recorded in `public.schema_migrations`.
 
 - Never edit or delete an already applied migration.
 - Never add destructive `DROP`, `DELETE`, or `TRUNCATE` statements (`scripts/ci/check_migration_data.py`). Reviewed drops must be listed in `REVIEWED_DROPS` in that script; `CASCADE`, `DELETE`, and `TRUNCATE` remain rejected.
@@ -75,7 +75,7 @@ lina-core storage restore <folder> <date> --forge <git url with {repo}> [--store
 lina-core data report <file> [--before <report>]
 ```
 
-- `data report` inspects all user tables inside one read-only snapshot transaction (`LINA_STORE_OWNER_DSN`), recording column lists, row counts, and order-independent MD5 row digests. With `--before`, it exits `0` only on `"only additions"` and `1` if any row changed or vanished. Two kinds of rows a migration writes again in place count as `rewritten by a migration`: a table `storage-engine/postgres/renames.tsv` marks `rows`, when the report was taken before it moved; and a column a migration of `IN_PLACE` in `core/src/data_report.rs` sets from one value to another (`0212`, `public.events.source`), only when that migration ran after the report and only for the rows its transaction wrote (their `xmin` is its ledger row's), which must hold the new value and, with the old one put back, give the report's count and digest.
+- `data report` inspects all user tables inside one read-only snapshot transaction (`LINA_STORE_OWNER_DSN`), recording column lists, row counts, and order-independent MD5 row digests. With `--before`, it exits `0` only on `"only additions"` and `1` if any row changed or vanished. Two kinds of rows a migration writes again in place count as `rewritten by a migration`: a table `crates/storage/postgres/renames.tsv` marks `rows`, when the report was taken before it moved; and a column a migration of `IN_PLACE` in `core/src/data_report.rs` sets from one value to another (`0212`, `public.events.source`), only when that migration ran after the report and only for the rows its transaction wrote (their `xmin` is its ledger row's), which must hold the new value and, with the old one put back, give the report's count and digest.
 - `storage backup` and `storage check` take the sign-in to a Git host from `LINA_FORGE_SIGN_IN` ([storage.md](core/storage.md#sign-in-to-a-git-host)).
 - `storage backup` writes `db.dump` (`pg_dump`, or the store container's with `--store-container`) and Forge bundles under `<folder>/<UTC date>/`. `storage check` verifies DB, Forge refs/blobs, and large-file objects, after a restore or at any time. [Their results](core/storage.md#stored-results) are stored: always for a backup you run yourself, only with `--record` for a check.
 - `storage restore` puts a set with a `manifest.json` into a clean cluster, roles and grants included, and applies newer withdrawals before the store opens ([storage.md](core/storage.md#lina-core-storage-restore)). `public.backup_runs` keeps one row for each backup the core started by itself, and `public.installation` holds the id that ties `withdrawals.json` to this store. `world.agent_server_changes` keeps when each tool server last came onto an agent's list or left it, written by a trigger on `world.agents`. A `memory.forgotten` row a restore replayed has no `order_message_id`.

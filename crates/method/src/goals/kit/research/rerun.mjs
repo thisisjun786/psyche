@@ -1,4 +1,4 @@
-// The core's rerun of the pinned sourcechk check (method-engine/src/goals/kit/research.rs).
+// The core's rerun of the pinned sourcechk check (crates/method/src/goals/kit/research.rs).
 // Usage: from a run's result folder, node rerun.mjs <path of check.mjs in the core's skill copy> <result artifact>...
 // It calls the check with no arguments and gives it the core's read path: the copy of each source the run kept in
 // the result folder, named by the source's "capture". It opens no address, so the same files give the same result.

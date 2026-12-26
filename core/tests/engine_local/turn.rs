@@ -16,7 +16,7 @@ use super::{
     owner_client, scalar, skill_md, wait_until,
 };
 
-#[path = "../../../method-engine/tests/engine_local/turn/agent_skill.rs"]
+#[path = "../../../crates/method/tests/engine_local/turn/agent_skill.rs"]
 mod agent_skill;
 #[path = "turn/approval_check.rs"]
 mod approval_check;

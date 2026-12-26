@@ -1,4 +1,4 @@
-//! Work kits: the manifest every kit declares in `method-engine/kits/<kind>/manifest.yaml` (method-engine/kits/README.md), parsed
+//! Work kits: the manifest every kit declares in `crates/method/kits/<kind>/manifest.yaml` (crates/method/kits/README.md), parsed
 //! from the text the build holds. Nothing here reads a file, so a manifest written at runtime is never one.
 
 #[path = "kits/evidence.rs"]
@@ -484,43 +484,43 @@ pub fn parse(kind: &str, manifest: &str) -> Result<Manifest, Error> {
     })
 }
 
-/// The kits this build ships, one for each folder in `method-engine/kits`, in order of kind.
+/// The kits this build ships, one for each folder in `crates/method/kits`, in order of kind.
 pub fn bundled() -> &'static [Manifest] {
     static BUNDLED: LazyLock<Vec<Manifest>> = LazyLock::new(|| {
         [
             (
                 "browser",
-                include_str!("../../../../method-engine/kits/browser/manifest.yaml"),
+                include_str!("../../../kits/browser/manifest.yaml"),
             ),
             (
                 "code",
-                include_str!("../../../../method-engine/kits/code/manifest.yaml"),
+                include_str!("../../../kits/code/manifest.yaml"),
             ),
             (
                 "image",
-                include_str!("../../../../method-engine/kits/image/manifest.yaml"),
+                include_str!("../../../kits/image/manifest.yaml"),
             ),
             (
                 "operations",
-                include_str!("../../../../method-engine/kits/operations/manifest.yaml"),
+                include_str!("../../../kits/operations/manifest.yaml"),
             ),
             (
                 "research",
-                include_str!("../../../../method-engine/kits/research/manifest.yaml"),
+                include_str!("../../../kits/research/manifest.yaml"),
             ),
             (
                 "timetable",
-                include_str!("../../../../method-engine/kits/timetable/manifest.yaml"),
+                include_str!("../../../kits/timetable/manifest.yaml"),
             ),
             (
                 "transcribe",
-                include_str!("../../../../method-engine/kits/transcribe/manifest.yaml"),
+                include_str!("../../../kits/transcribe/manifest.yaml"),
             ),
         ]
         .into_iter()
         .map(|(kind, manifest)| {
             parse(kind, manifest)
-                .unwrap_or_else(|error| panic!("method-engine/kits/{kind}/manifest.yaml: {error}"))
+                .unwrap_or_else(|error| panic!("crates/method/kits/{kind}/manifest.yaml: {error}"))
         })
         .collect()
     });

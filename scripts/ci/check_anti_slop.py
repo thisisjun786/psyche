@@ -132,18 +132,14 @@ def _has_skipped_dir(parts: tuple[str, ...]) -> bool:
     return any(part in _SKIP_DIRS for part in parts)
 
 
-def _is_rust_prod(rel: Path) -> bool:
-    parts = rel.parts
-    if len(parts) >= 3 and parts[0] in ("core", "storage-engine", "cognition-engine") and parts[1] == "src":
-        rest = parts[2:-1]
-    elif len(parts) >= 4 and parts[:2] in (("tests", "mock-gateway"), ("services", "node"), ("services", "telegram")) and parts[2] == "src":
-        rest = parts[3:-1]
-    else:
+def _is_rust_prod(crate_relative: Path) -> bool:
+    parts = crate_relative.parts
+    if len(parts) < 2 or parts[0] != "src":
         return False
-    name = rel.name
+    name = crate_relative.name
     if name == "tests.rs" or name.endswith(("_test.rs", "_tests.rs")):
         return False
-    return "tests" not in rest
+    return "tests" not in parts[1:-1]
 
 
 def collect_files(root: Path) -> dict[Scope, list[Path]]:
@@ -195,7 +191,10 @@ def collect_files(root: Path) -> dict[Scope, list[Path]]:
             elif path.suffix in _TS_EXTS and ".test." not in path.name:
                 scoped["ts_prod"].append(path)
 
-    for rs_root in (root / "core", root / "storage-engine", root / "cognition-engine", root / "services" / "node", root / "services" / "telegram", root / "tests" / "mock-gateway"):
+    for rs_root in (
+        root / "core", root / "crates/storage", root / "crates/cognition",
+        root / "services" / "node", root / "services" / "telegram", root / "crates/mock-gateway",
+    ):
         if not rs_root.is_dir():
             continue
         for path in rs_root.rglob("*.rs"):
@@ -205,7 +204,7 @@ def collect_files(root: Path) -> dict[Scope, list[Path]]:
             if _has_skipped_dir(rel.parts):
                 continue
             scoped["rust_test"].append(path)
-            if _is_rust_prod(rel):
+            if _is_rust_prod(path.relative_to(rs_root)):
                 scoped["rust_prod"].append(path)
 
     for scope in scoped:

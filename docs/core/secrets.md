@@ -49,7 +49,7 @@ Tool actions (`secrets`): `list`, `add`, `change`, `archive` (no card; records a
 
 The `op` backend requires a service account with access to the configured vault.
 
-## Redaction (`contracts/masking`)
+## Redaction (`crates/masking`)
 
 The core and the node share the crate `psyche-masking`; in the core it is `permissions::redact`. Before model requests, tool outputs, logs, or persisted records leave `lina-core`, `redact` masks sensitive values as `«redacted-secret»` or `«redacted:<prefix>…»`:
 - `file_content`: masks known token prefixes (`sk-`, `ghp_`), also after a hyphen unless the text goes on as an ordinary name, URL credentials, `Authorization` and API-key headers (`x-api-key`, `x-goog-api-key`, `api-key`, `apikey`, `x-api-token`, `x-auth-token`, `x-access-token`), a `Bearer` token outside of a header, Telegram bot tokens, `eyJ` JWTs, private key blocks, shell rc assignments (`API_KEY=…`), and secret-named JSON/quoted/form/colon fields while sparing benign names (`token_count`, `password_policy`, `keyboard`, `tokenizer`), prose, paths, and `$` refs. A name that always means a secret (`password`, `passcode`, `pw`, `pin`, `token`, `api_key`, and Korean `비밀번호`, `비번`, `암호`, `핀 번호`, `API 키`) masks any value. A name that also heads plain text (`key`, `secret`, `pass`, `auth`, Korean `키`, `토큰`) masks the value only when it looks like a secret: eight or more characters mixing letters and digits, or sixteen or more with random case. `url_credentials` applies the same test to the values of `key`, `code`, `session` and `auth`. A label of a short-lived sign-in code (`OTP`, `verification code`, `one-time code`, `2FA code`, `security code`, `pin code`, `verificationCode`, and Korean `인증번호`, `인증 코드`, `보안코드`, `일회용 번호`) masks a value of four or more characters that holds a digit, so `OTP is enabled` and `인증번호 6자리` stay. A booking's `confirmation code`, a card payment's `승인번호`, an `error code` and a `promo code` are work text and stay.
@@ -68,7 +68,7 @@ The engine receives a session bearer scoped to one grant. The core masks raw, JS
 
 ## Worker runs and current limits
 
-The [task secrets migration](../../storage-engine/postgres/migrations/0134_task_secrets.sql) stores item titles, field labels and environment variable names. Values stay out of task records. The [vault audit interface](../../core/src/permissions/secrets.rs) records use by run or call.
+The [task secrets migration](../../crates/storage/postgres/migrations/0134_task_secrets.sql) stores item titles, field labels and environment variable names. Values stay out of task records. The [vault audit interface](../../core/src/permissions/secrets.rs) records use by run or call.
 
 In the original worker design (lina#572), the latest decision in the person's own words had to authorize each named item before queueing and again at claim. A refusal took precedence, a bare yes was insufficient and archiving or deleting the item withdrew permission. [Message extraction](../../core/src/talk/said.rs) distinguishes typed words from attachments and card questions. The core still declares `mod grounds`, but the implementation and worker dispatch code are absent here.
 

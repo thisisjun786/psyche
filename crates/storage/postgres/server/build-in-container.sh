@@ -12,12 +12,12 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd -P)
 export PG_VERSION PG_SHA256 PGVECTOR_VERSION PGVECTOR_SHA256 PACKAGE_REVISION
 exec docker run --rm --name "pgship-build-$$-$RANDOM" \
-    -v "$(cd "$here/../../.." && pwd -P):/src:ro" \
+    -v "$(cd "$here/../../../.." && pwd -P):/src:ro" \
     -v "$out:/out" -e HOME=/tmp -e PGSHIP_WORKDIR=/tmp/pgship -e SOURCE_DATE_EPOCH -e CARGO_BUILD_JOBS \
     -e PG_VERSION -e PG_SHA256 -e PGVECTOR_VERSION -e PGVECTOR_SHA256 -e PACKAGE_REVISION \
     "$image" bash -ec '
         dnf -qy --disablerepo="*" --enablerepo=baseos,appstream install \
             bison flex perl-Data-Dumper perl-Time-HiRes
         exec setpriv --reuid "$1" --regid "$2" --clear-groups \
-            bash /src/storage-engine/postgres/server/build.sh "$3" /out
+            bash /src/crates/storage/postgres/server/build.sh "$3" /out
     ' bash "$(id -u)" "$(id -g)" "$1"

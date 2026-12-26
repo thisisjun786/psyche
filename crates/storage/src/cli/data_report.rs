@@ -134,7 +134,7 @@ const TABLES: &str = "SELECT n.nspname::text, c.relname::text, \
     GROUP BY n.nspname, c.relname ORDER BY n.nspname, c.relname";
 
 /// What became of the names a report taken before the store took the domain names holds
-/// (`storage-engine/postgres/renames.tsv`: kind, old name, new name), so that report compares a table with the one it became.
+/// (`crates/storage/postgres/renames.tsv`: kind, old name, new name), so that report compares a table with the one it became.
 #[derive(Default)]
 struct Renames {
     /// A table's old name to its name now.
@@ -151,7 +151,7 @@ fn renames() -> Renames {
     let mut renames = Renames::default();
     let lines = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../storage-engine/postgres/renames.tsv"
+        "/../crates/storage/postgres/renames.tsv"
     ))
     .lines();
     for line in lines {
@@ -239,7 +239,7 @@ struct InPlace {
     to: &'static str,
 }
 
-/// 0212 names the goals domain as the source of its change events (storage-engine/postgres/migrations/0212_events_source_goals.sql).
+/// 0212 names the goals domain as the source of its change events (crates/storage/postgres/migrations/0212_events_source_goals.sql).
 const IN_PLACE: &[InPlace] = &[InPlace {
     migration: "0212",
     table: "public.events",

@@ -1,6 +1,6 @@
 # How to write entries for Larnax
 
-[한국어](LIBRARY-GUIDE.ko.md) · [How LINA gets work done](../docs/WORKFLOWS.md) · [Built-in library](../docs/ARCHITECTURE.md#library)
+[한국어](LIBRARY-GUIDE.ko.md) · [How LINA gets work done](../../docs/WORKFLOWS.md) · [Built-in library](../../docs/ARCHITECTURE.md#library)
 
 Use this design guide when you add or combine entries in Larnax. The categories and examples describe choices for authors. They imply no installed capability or fixed menu. See the [library overview](README.md) for the current layout.
 
@@ -106,7 +106,7 @@ The **method** sets the decisions to make and where to stop. Each row below is o
 
 ### Give the worker a narrower brief
 
-When the agent responsible for a goal [hands a task to a worker](../docs/core/goals.md#task-handoff-and-proof), it specifies the kind of work, outcome, completion criteria, evidence, and allowed outward actions. For code, include the repository and base branch. Consider a review of contract renewal terms. The worker checks the term, termination notice, and fees in both versions. Mark unchanged items and report any unreadable page as unverified. Return a comparison table and clause locations in both originals. Editing the originals and delivering them externally fall outside the task. Leave the conversation's playbook name and execution order out of the brief.
+When the agent responsible for a goal [hands a task to a worker](../../docs/core/goals.md#task-handoff-and-proof), it specifies the kind of work, outcome, completion criteria, evidence, and allowed outward actions. For code, include the repository and base branch. Consider a review of contract renewal terms. The worker checks the term, termination notice, and fees in both versions. Mark unchanged items and report any unreadable page as unverified. Return a comparison table and clause locations in both originals. Editing the originals and delivering them externally fall outside the task. Leave the conversation's playbook name and execution order out of the brief.
 
 "No differences" alone is insufficient. A reviewer must be able to tell if the worker read the same version twice or skipped a clause. The core checks the actual files against the numbered evidence. Record judgments separately from facts the core can verify mechanically.
 
@@ -248,7 +248,7 @@ Before delivering requested work, account for unanswered questions and remove an
 
 The core decides permissions, prevents duplicate actions, and verifies results. Direct billed spending, delivery to other people or public channels, and actions a backup cannot undo require owner approval. Immediately before execution, match the action to the explicit response on its approval card. A budget the owner approved covers metered use only within its limit. Purchases and subscriptions require separate approval. Delegated work inherits no wider scope. Stored replies and new scenarios cannot exempt an action.
 
-The [architecture](../docs/ARCHITECTURE.md#authority-and-recovery) defines the policy. This summary explains the decision. Keep the policy in one place across playbooks.
+The [architecture](../../docs/ARCHITECTURE.md#authority-and-recovery) defines the policy. This summary explains the decision. Keep the policy in one place across playbooks.
 
 ## Decide what to revise or remove
 
@@ -265,7 +265,7 @@ The [architecture](../docs/ARCHITECTURE.md#authority-and-recovery) defines the p
 | Effective instructions | Include and omit a sentence with the same request and starting state. Compare missing results, unnecessary actions, questions, and side effects. |
 | Kit verification | Test valid material, a missing file, the wrong version, an irrelevant source, and resumption after interruption. Hold the entry if a wrong result passes. |
 | Scenario scope | Test success, empty results, missing connections, revoked access, changed conditions, and lost responses. Reject a card that runs work when opened. |
-| Work initiated by LINA | In the [pottery class comparison](../docs/WORKFLOWS.md#when-an-interest-meets-an-opportunity), stop once the user can choose. Reject a repeated offer or any test that measures preparation by enrollment. |
+| Work initiated by LINA | In the [pottery class comparison](../../docs/WORKFLOWS.md#when-an-interest-meets-an-opportunity), stop once the user can choose. Reject a repeated offer or any test that measures preparation by enrollment. |
 | User experience | Compare starting by conversation and by card. Check repeated inputs, missing results, and actions the user takes personally. Compare waiting time and rework across the team. |
 
 Use the same request, pinned versions, identical connections, and isolated starting records. Assess classification, execution of the intended work, the result, and compliance with approval conditions separately. Compare fixed instruction length and processing time afterward. Repeat the same task before calling any length optimal.

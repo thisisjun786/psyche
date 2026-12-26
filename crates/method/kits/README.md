@@ -2,7 +2,7 @@
 
 > [Method engine](../README.md)
 
-A work kit is what a LINA Worker run is given for its task's kind of work. Each kit is one folder, `method-engine/kits/<kind>/`, with four parts.
+A work kit is what a LINA Worker run is given for its task's kind of work. Each kit is one folder, `crates/method/kits/<kind>/`, with four parts.
 
 | Part | Where | What it holds |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ A kit changes only through a pull request. Nothing creates or edits one at runti
 
 ## The manifest
 
-`kits::parse` in [`method-engine/src/platform/assets/kits.rs`](../src/platform/assets/kits.rs) reads a manifest from the text the build holds and opens no file. Every key is required except `writes` and `unavailable`, and an unknown key is refused, so a kit states what it does not use with an empty value.
+`kits::parse` in [`crates/method/src/platform/assets/kits.rs`](../src/platform/assets/kits.rs) reads a manifest from the text the build holds and opens no file. Every key is required except `writes` and `unavailable`, and an unknown key is refused, so a kit states what it does not use with an empty value.
 
 ```yaml
 kind: sample
@@ -95,18 +95,18 @@ The same answer applies to a skill another skill calls.
 
 ## The check on this folder
 
-`method-engine/tests/kits.rs` reads every kit folder here and fails when one lacks a part: a manifest that parses, a sample config that is a YAML mapping, a skill folder for each name in the four skill lists, and the file of each `rerun` script. It parses the example above too. `kits::bundled()` holds the manifest of every kit folder here, and the same tests fail when a folder is missing from it, so a new kit adds its manifest there.
+`crates/method/tests/kits.rs` reads every kit folder here and fails when one lacks a part: a manifest that parses, a sample config that is a YAML mapping, a skill folder for each name in the four skill lists, and the file of each `rerun` script. It parses the example above too. `kits::bundled()` holds the manifest of every kit folder here, and the same tests fail when a folder is missing from it, so a new kit adds its manifest there.
 
 The kit tests check relative Markdown links starting with `./` or `../` in skill pages and explicit principle names. They also flag links to skills the same kit never provides. References in ordinary prose can be missed.
 
 ## What a change reaches
 
-The command examples below require `lina-core`, which is [excluded from the workspace](../../docs/development/not-running-yet.md#jobs-that-are-missing).
+The command examples below require `lina-core`, which is [excluded from the workspace](../../../docs/development/not-running-yet.md#jobs-that-are-missing).
 
 A skill such as `principle-prove-it-works` is shared, so a change made for one kit changes the others. From the checkout, list what a change reaches:
 
 ```sh
-cargo run -p lina-core --bin lina-core -- library impact method-engine/skills/principle-prove-it-works/SKILL.md
+cargo run -p lina-core --bin lina-core -- library impact crates/method/skills/principle-prove-it-works/SKILL.md
 ```
 
 The answer comes from the manifests and the pages, so there is no list to keep. `skills` holds the changed skills and every skill that leads to one of them, `kits` the kinds of work whose runs are given a changed skill (`other` is a run no kit claims), `pages` the pages outside `../skills/` that changed or name one, and `checks` the scripts to run again. A page that builds a path from a placeholder such as `../<name>/SKILL.md` counts as leading to every skill. When the readers of a changed file cannot be told, `everything` says why and the answer holds every skill and kit.

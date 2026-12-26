@@ -1,6 +1,6 @@
 # Learning
 
-> [Cognition engine (Moirai)](../../cognition-engine/README.md) · [Core and terminal](../development/modules.md#core-and-terminal)
+> [Cognition engine (Moirai)](../../crates/cognition/README.md) · [Core and terminal](../development/modules.md#core-and-terminal)
 
 ## Learning review gate
 
@@ -61,7 +61,7 @@ Every review leaves an append-only row in `learning.reviews` (even when nothing 
   - A forgotten passage and the ones that overlap it are compared once, as one text.
   - The marks and the list of very common words are in `memory.quote_marks`. They are provisional.
 - **Library proposals (`learning.proposals`):** at most one proposal per finding. A second review appends its evidence to the existing row.
-- **Owner custom-skill offers (`learning.custom_skill_offers`):** data-only offers for the person to register. Reviews never create or edit skills, the [built-in library](../../method-engine/README.md), or the frozen prompt prefix.
+- **Owner custom-skill offers (`learning.custom_skill_offers`):** data-only offers for the person to register. Reviews never create or edit skills, the [built-in library](../../crates/method/README.md), or the frozen prompt prefix.
 - **Brain knowledge (`memory.apply_learned_knowledge`):** applies corroborated non-instruction facts directly to shared database-only Brain pages (`Refinements/<page_id>.md`, revertible in Forge history) with no draft or accept step, refusing owner files, marked person files, agent pages, and `owner`-grade lines.
 
 ### Delivering findings as data and retiring them

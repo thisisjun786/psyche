@@ -127,7 +127,7 @@ def test_a_license_file_carried_by_release_list_for_package_deps_passes(tmp_path
         ({"engine/recall.rs": MODULE_LINE + "// Derived from someone/project (MIT)\n"}, "engine/recall.rs:2: "),
         ({"engine/recall.rs": MODULE_LINE + "// spdx-licence-identifier: MIT\n"}, "engine/recall.rs: "),
         ({"engine/x.toml": "a = 1\n", cpn.MODULE_LIST: MODULE_LIST + "covered engine/x.toml\n"}, "engine/x.toml: "),
-        ({cpn.MODULE_LIST: MODULE_LIST.replace("planned world-engine/", "planned world-engin/")}, f"{cpn.MODULE_LIST}: does not name the folder world-engine/"),
+        ({cpn.MODULE_LIST: MODULE_LIST.replace("planned crates/world/", "planned world-engin/")}, f"{cpn.MODULE_LIST}: does not name the folder crates/world/"),
         ({"src/copy.rs": MODULE_LINE}, "src/copy.rs: carries"),
         ({"vendor/copy.rs": MODULE_LINE}, "vendor/copy.rs: carries"),
         ({cpn.MODULE_LIST: MODULE_LIST + "covered engine/gone.rs\n"}, f"{cpn.MODULE_LIST}: engine/gone.rs is not a file"),

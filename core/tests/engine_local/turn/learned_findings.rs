@@ -692,7 +692,7 @@ async fn full_multi_session_learning_loop_delivers_cites_and_never_revives_forgo
     let store = Store::connect(&database.app_dsn(), 4).await.unwrap();
     let agent = AgentId::new("alpha");
 
-    let toolbox_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine");
+    let toolbox_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/method");
     let prompts_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../behavior-engine/prompts/base");
     let toolbox_before = dir_digest(&toolbox_dir);
     let prompts_before = dir_digest(&prompts_dir);

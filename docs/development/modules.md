@@ -2,16 +2,16 @@
 
 [Psyche](../../README.md) · [Development](README.md)
 
-Psyche has seven engines. Each folder at the repository root names its role. The names in parentheses are aliases used in prose. The [core](#core-and-terminal) sits beside the engines and checks what they propose before it becomes a record.
+Psyche has seven engines. `crates/` holds only code that compiles on its own or that core compiles, and each folder takes the crate name without the `psyche-` prefix. The names in parentheses are aliases used in prose. The [core](#core-and-terminal) sits beside the engines and checks what they propose before it becomes a record.
 
 | Folder | Role | What is here today |
 | --- | --- | --- |
 | [`agent-runtime/`](../../agent-runtime/) | Runtime (Icarus) | Sessions, model calls and tools. The runtime builds here. Its [checks run by hand](not-running-yet.md). |
 | [`behavior-engine/`](../../behavior-engine/) | Behavior engine (Pieria) | Shared instructions in `behavior-engine/prompts/base/`. A product supplies its own agents and worker roles. |
-| [`cognition-engine/`](../../cognition-engine/) | Cognition engine (Moirai) | Ontology, trust ranking and recall. Database access, relationships and tastes still live in `core/src/memory/`. |
-| [`world-engine/`](../../world-engine/) | World engine (Cradle) | `world-engine/src/world` holds the simulation. `core/src/world` keeps identity access when simulation is off. |
-| [`storage-engine/`](../../storage-engine/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../storage-engine/postgres/server/README.md) under `storage-engine/postgres/`, the store and large files under `storage-engine/src/`. The backup and restore code in `storage-engine/src/cli/` still depends on core. |
-| [`method-engine/`](../../method-engine/) | Method engine (Larnax) | Reviewed workflows, kits, skills and scenarios. The selection and pinning modules in `method-engine/src/` still depend on core. |
+| [`crates/cognition/`](../../crates/cognition/) | Cognition engine (Moirai) | Ontology, trust ranking and recall. Database access, relationships and tastes still live in `core/src/memory/`. |
+| [`crates/world/`](../../crates/world/) | World engine (Cradle) | `crates/world/src/world` holds the simulation. `core/src/world` keeps identity access when simulation is off. |
+| [`crates/storage/`](../../crates/storage/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../crates/storage/postgres/server/README.md) under `crates/storage/postgres/`, the store and large files under `crates/storage/src/`. The backup and restore code in `crates/storage/src/cli/` still depends on core. |
+| [`crates/method/`](../../crates/method/) | Method engine (Larnax) | Reviewed workflows, kits, skills and scenarios. The selection and pinning modules in `crates/method/src/` still depend on core. |
 | [`model-gateway/`](../../model-gateway/) | Model gateway (RIYA) | README only. The current gateway is external (Magpie). |
 
 The behavior, cognition and world engines run on the runtime. The storage engine, method engine and model gateway serve all agents by fixed rules. [Decision 0034](../decisions/0034-psyche-proposes-core-commits.md) explains who owns each record.
@@ -31,6 +31,6 @@ A shared event belongs to the world engine (Cradle). The cognition engine interp
 ## Compatibility and history
 
 The [folder rename](https://github.com/thisisjun786/psyche/issues/19) changed
-the names agents, storage and toolbox to `behavior-engine/`, `storage-engine/`
-and `method-engine/`. Earlier decisions and migrations retain historical names.
+the names agents, storage and toolbox to `behavior-engine/`, `crates/storage/`
+and `crates/method/`. Earlier decisions and migrations retain historical names.
 See the [runtime guide](../../agent-runtime/AGENTS.md) for compatibility rules.

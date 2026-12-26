@@ -2,7 +2,7 @@
 //! constraints, triggers, views, and a migration body run twice or over existing rows. One module for each group of
 //! migrations; every test gets a fresh database of the migrated store.
 
-#[path = "../../method-engine/tests/store_rules/agent_skills.rs"]
+#[path = "../../crates/method/tests/store_rules/agent_skills.rs"]
 mod agent_skills;
 #[path = "store_rules/ask_cache.rs"]
 mod ask_cache;
@@ -60,7 +60,7 @@ mod line_states;
 mod memory_pages;
 #[path = "store_rules/pages.rs"]
 mod pages;
-#[path = "../../method-engine/tests/store_rules/private_kits.rs"]
+#[path = "../../crates/method/tests/store_rules/private_kits.rs"]
 mod private_kits;
 #[path = "store_rules/queued_edit.rs"]
 mod queued_edit;

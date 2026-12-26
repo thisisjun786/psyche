@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Pure forms of this repository's memory/refine/{person,extract,reads} rules
 //! and the passage checks in core/src/memory/own_words.rs.
 

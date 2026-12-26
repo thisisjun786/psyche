@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use super::failure::malformed;
 use psyche_types::ModelError;
 use std::collections::VecDeque;

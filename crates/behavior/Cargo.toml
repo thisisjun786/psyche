@@ -3,7 +3,7 @@ name = "psyche-behavior"
 version.workspace = true
 edition = "2024"
 publish = false
-license-file = "../../LICENSE"
+license = "MIT"
 
 [dependencies]
 psyche-outlets = { path = "../outlets" }

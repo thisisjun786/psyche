@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! One sequence per session. A sequence number belongs to the durable item,
 //! never to a transient stream fragment.
 use crate::{

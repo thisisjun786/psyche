@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Immediate, person-directed memory. The host supplies the owner's recorded line.
 
 use super::{ENGINE, day, drawing::plain};

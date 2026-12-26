@@ -2,6 +2,8 @@
 
 **Accepted, not built** · [Decision index](README.md) · Extends [0034](0034-psyche-proposes-core-commits.md)
 
+Licence terms superseded by [0038](0038-licence-boundary.md).
+
 ## The choice
 
 A developer wants an agent for a repair shop. It should remember customers, follow the shop's own steps and ask before it orders a part. It needs none of LINA's nine agents, their goals or their apps. How much of LINA can they start from?

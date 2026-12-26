@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Deterministic request bytes from the recorded conversation.
 use psyche_types::*;
 use serde_json::{Value, json, value::RawValue};

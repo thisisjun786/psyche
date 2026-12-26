@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Joins an agent's affection and mood (`memory::bonds`) with its character (`world::character`): how fast a mood fades,
 //! how strong it may start and how much of it shows are settings of the agent, not feelings (lina#179).
 

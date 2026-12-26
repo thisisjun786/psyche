@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! The sentence an agent wrote from its own relationship memory with the person (lina#179). A change to that memory
 //! erases it in the store, in the same transaction (migration 0417).
 

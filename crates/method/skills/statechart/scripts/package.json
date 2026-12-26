@@ -1,5 +1,6 @@
 {
   "name": "@psyche-skill/statechart",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {

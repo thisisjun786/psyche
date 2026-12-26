@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! The conversation summary tree. Compose with talk's records in the same snapshot.
 
 use std::collections::HashSet;

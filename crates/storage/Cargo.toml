@@ -1,5 +1,6 @@
 [package]
 name = "psyche-storage"
+license = "MIT"
 version.workspace = true
 edition = "2024"
 publish = false

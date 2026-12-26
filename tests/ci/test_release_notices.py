@@ -1,4 +1,4 @@
-"""scripts/ci/check_ported_notices.py: every inherited source has a row, a notice and a place in a release."""
+"""Check licence boundaries and the notices each release must carry."""
 
 from __future__ import annotations
 
@@ -17,23 +17,23 @@ import check_ported_notices as cpn
 HEAD = "| " + " | ".join(cpn.COLUMNS) + " |\n|" + " --- |" * len(cpn.COLUMNS) + "\n"
 ROW = "| Vendor | `vendor/` | example.org | MIT | `vendor/LICENSE` | None | `lina-server` | Keep. |\n"
 OWN = "| Path | What |\n| --- | --- |\n| `LICENSE` | Own. |\n"
-MODULE_CARRIED = f"{cpn.MODULE_TEXT} lina-server\n{cpn.MODULE_LIST} lina-server\n"
-RELEASE = "LICENSE lina-server lina-agent-runtime\nvendor/LICENSE lina-server\n" + MODULE_CARRIED
-TERMS = (REPO / cpn.MODULE_TEXT).read_bytes()
-MODULE_LINE = f"// SPDX-License-Identifier: {cpn.MODULE}\n"
-MODULE_LIST = "".join(f"planned {f}\n" for f in cpn.MODULE_FOLDERS) + "# list\nfolder engine/\ncovered engine/recall.rs\nexcluded engine/README.md: documentation\n"
+RELEASE = "LICENSE lina-server lina-agent-runtime\nvendor/LICENSE lina-server\ncore/LICENSE lina-server\n"
+TERMS = (REPO / "core/LICENSE").read_bytes()
+MIT_TEXT = (REPO / "LICENSE").read_bytes()
+MIT = "// SPDX-License-Identifier: MIT\n"
+SUL = f"// SPDX-License-Identifier: {cpn.SUL}\n"
+RETIRED = f"// SPDX-License-Identifier: {cpn.RETIRED}\n"
 
 
 def _tree(root: Path, files: dict[str, str | bytes]) -> Path:
     base = {
-        "LICENSE": "own\n",
+        "LICENSE": MIT_TEXT,
         "vendor/LICENSE": "MIT\n",
         "vendor/code.rs": "// Vendored from example.org\n",
-        "src/own.rs": "// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0\n",
-        "engine/recall.rs": MODULE_LINE + "fn recall() {}\n",
-        "engine/README.md": "How it works.\n",
-        cpn.MODULE_TEXT: TERMS,
-        cpn.MODULE_LIST: MODULE_LIST,
+        "src/own.rs": MIT,
+        "core/LICENSE": TERMS,
+        "core/src/lib.rs": SUL,
+        **dict.fromkeys(cpn.MIT_EXCEPTIONS, MIT),
         cpn.TABLE: HEAD + ROW + "\n" + OWN,
         cpn.RELEASE_LIST: RELEASE,
     }
@@ -62,7 +62,8 @@ def test_a_tree_whose_table_and_release_list_match_it_passes(tmp_path):
         ({"other/LICENSE": "MIT\n"}, "other/LICENSE"),
         ({"other/UPSTREAM.md": "from elsewhere\n"}, "other/UPSTREAM.md"),
         ({"src/field.rs": "// Adapted from an example of another project\n"}, "src/field.rs:1"),
-        ({"src/lib.rs": "// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 AND Apache-2.0\n"}, "src/lib.rs:1"),
+        ({"src/lib.rs": MIT.rstrip() + " AND Apache-2.0\n"}, "src/lib.rs:1"),
+        ({"src/lib.rs": SUL.rstrip() + " AND Apache-2.0\n"}, "src/lib.rs:1"),
         ({"LICENSES/Other-MIT.txt": "MIT\n"}, "LICENSES/Other-MIT.txt"),
     ],
 )
@@ -85,9 +86,13 @@ def test_a_row_with_no_notice_or_no_archive_fails(tmp_path, row, said):
     assert any(said in error for error in errors), errors
 
 
-def test_a_shipped_slices_notice_missing_from_the_release_list_fails(tmp_path):
-    errors = cpn.check(_tree(tmp_path, {cpn.RELEASE_LIST: "LICENSE lina-server lina-agent-runtime\n" + MODULE_CARRIED}))
-    assert errors == [f"{cpn.RELEASE_LIST}: the archive lina-server must carry vendor/LICENSE ({cpn.TABLE})"]
+@pytest.mark.parametrize("path", ["vendor/LICENSE", "core/LICENSE", "LICENSE"])
+def test_a_required_notice_missing_from_the_server_release_fails(tmp_path, path):
+    release = RELEASE.replace(f"{path} lina-server\n", "") if path != "LICENSE" else RELEASE.replace(
+        "LICENSE lina-server lina-agent-runtime", "LICENSE lina-agent-runtime"
+    )
+    errors = cpn.check(_tree(tmp_path, {cpn.RELEASE_LIST: release}))
+    assert errors == [f"{cpn.RELEASE_LIST}: the archive lina-server must carry {path} ({cpn.TABLE})"]
 
 
 def test_without_the_table_the_check_fails(tmp_path):
@@ -104,82 +109,114 @@ def test_a_license_file_carried_by_release_list_for_package_deps_passes(tmp_path
     assert cpn.check(_tree(tmp_path, files)) == []
 
 
-@pytest.mark.parametrize(
-    ("files", "named"),
-    [
-        ({"engine/new.rs": "fn new() {}\n"}, "engine/new.rs: new in a folder"),
-        ({"engine/prompts/new.md": "Judge this.\n"}, "engine/prompts/new.md: new in a folder"),
-        ({"core/src/application/inner_new.rs": "fn new() {}\n"}, "core/src/application/inner_new.rs: new in core/src/application/"),
-        ({"core/src/application/refiner/new.rs": "fn new() {}\n"}, "core/src/application/refiner/new.rs: new in core/src/application/"),
-        ({"engine/recall.rs": "fn recall() {}\n"}, "engine/recall.rs: "),
-        ({"engine/view.sql": "SELECT 1;\n", cpn.MODULE_LIST: MODULE_LIST + "covered engine/view.sql\n"}, "engine/view.sql: "),
-        ({cpn.MODULE_LIST: MODULE_LIST + "folder engin/\n"}, f"{cpn.MODULE_LIST}: the folder engin/ holds no file"),
-        ({cpn.MODULE_LIST: MODULE_LIST + "planned next/\n", "next/new.rs": "fn new() {}\n"}, "next/new.rs: new in a folder"),
-        ({"engine/recall.rs": MODULE_LINE + "// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0\n"}, "engine/recall.rs: "),
-        ({"engine/recall.rs": MODULE_LINE + "// Ported from another project\n"}, "engine/recall.rs:2: "),
-        ({"engine/README.md": MODULE_LINE}, "engine/README.md: carries"),
-        ({"engine/recall.rs": MODULE_LINE + "// Copied from https://example.org/x\n"}, "engine/recall.rs:2: "),
-        ({"engine/recall.rs": MODULE_LINE + "// Copyright (c) 2020 Someone\n"}, "engine/recall.rs:2: "),
-        ({"engine/recall.rs": MODULE_LINE + "// Copyright 2020 Someone\n"}, "engine/recall.rs:2: "),
-        ({"engine/recall.rs": MODULE_LINE + "// Copyright (c) Someone\n"}, "engine/recall.rs:2: "),
-        ({"engine/recall.rs": MODULE_LINE + "// Copyright 2020 Someone, changed by LINA\n"}, "engine/recall.rs:2: "),
-        ({"engine/recall.rs": MODULE_LINE + "// Licensed under the MIT License, changed for LINA\n"}, "engine/recall.rs:2: "),
-        ({"engine/recall.rs": MODULE_LINE + "// Derived from someone/project (MIT)\n"}, "engine/recall.rs:2: "),
-        ({"engine/recall.rs": MODULE_LINE + "// spdx-licence-identifier: MIT\n"}, "engine/recall.rs: "),
-        ({"engine/x.toml": "a = 1\n", cpn.MODULE_LIST: MODULE_LIST + "covered engine/x.toml\n"}, "engine/x.toml: "),
-        ({cpn.MODULE_LIST: MODULE_LIST.replace("planned crates/world/", "planned world-engin/")}, f"{cpn.MODULE_LIST}: does not name the folder crates/world/"),
-        ({"src/copy.rs": MODULE_LINE}, "src/copy.rs: carries"),
-        ({"vendor/copy.rs": MODULE_LINE}, "vendor/copy.rs: carries"),
-        ({cpn.MODULE_LIST: MODULE_LIST + "covered engine/gone.rs\n"}, f"{cpn.MODULE_LIST}: engine/gone.rs is not a file"),
-        ({cpn.MODULE_LIST: MODULE_LIST + "covered engine/recall.rs\n"}, f"{cpn.MODULE_LIST}: engine/recall.rs has two entries"),
-        ({cpn.MODULE_LIST: MODULE_LIST + "excluded src/own.rs: elsewhere\n"}, f"{cpn.MODULE_LIST}: src/own.rs is excluded"),
-        ({cpn.MODULE_LIST: MODULE_LIST + "covered vendor/code.rs\n", "vendor/code.rs": MODULE_LINE},
-         f"{cpn.MODULE_LIST}: vendor/code.rs lies in a row"),
-        ({cpn.RELEASE_LIST: RELEASE.replace(f"{cpn.MODULE_TEXT} lina-server", f"{cpn.MODULE_TEXT} lina-agent-runtime")},
-         f"{cpn.RELEASE_LIST}: the archive lina-server must carry {cpn.MODULE_TEXT}"),
-        ({cpn.RELEASE_LIST: RELEASE.replace(f"{cpn.MODULE_LIST} lina-server", f"{cpn.MODULE_LIST} lina-agent-runtime")},
-         f"{cpn.RELEASE_LIST}: the archive lina-server must carry {cpn.MODULE_LIST}"),
-    ],
-)
-def test_the_module_license_and_its_list_agree_with_the_tree(tmp_path, files, named):
-    errors = cpn.check(_tree(tmp_path, files))
-    assert len(errors) == 1 and errors[0].startswith(named), errors
+@pytest.mark.parametrize("line", [
+    "Ported from another project",
+    "Copied from https://example.org/x",
+    "Copyright (c) 2020 Someone",
+    "Copyright 2020 Someone",
+    "Copyright (c) Someone",
+    "Copyright 2020 Someone, changed by LINA",
+    "Licensed under the MIT License, changed for LINA",
+    "Derived from someone/project (MIT)",
+    "spdx-licence-identifier: Apache-2.0",
+])
+def test_unlisted_outside_source_in_engine_fails(tmp_path, line):
+    path = "crates/cognition/recall.rs"
+    errors = cpn.check(_tree(tmp_path, {path: MIT + f"// {line}\n"}))
+    assert len(errors) == 1 and errors[0].startswith(f"{path}:2:"), errors
 
 
-@pytest.mark.parametrize("text", [TERMS.replace(b"written", b"spoken", 1), TERMS + b"\n", TERMS.replace(b"\n", b"\r\n"), b""],
-                         ids=["a changed word", "an added line", "other line ends", "no text"])
-def test_terms_that_are_not_the_approved_text_fail(tmp_path, text):
-    assert text != TERMS
-    errors = cpn.check(_tree(tmp_path, {cpn.MODULE_TEXT: text}))
-    assert len(errors) == 1 and errors[0].startswith(f"{cpn.MODULE_TEXT}: differs from the text the owner approved"), errors
-
-
-def test_a_planned_folder_and_a_covered_prompt_pass(tmp_path):
-    files = {"engine/judge.md": "Judge this.\n", cpn.MODULE_LIST: MODULE_LIST + "planned next/\ncovered engine/judge.md\n"}
-    assert cpn.check(_tree(tmp_path, files)) == []
-
-
-def test_a_mixed_folder_takes_covered_files_and_its_other_parts(tmp_path):
-    files = {"core/src/application/inner_new.rs": MODULE_LINE, "core/src/application/intake.rs": "fn take() {}\n",
-             "core/src/application/intake/new.rs": "fn new() {}\n",
-             cpn.MODULE_LIST: MODULE_LIST + "covered core/src/application/inner_new.rs\n"}
-    assert cpn.check(_tree(tmp_path, files)) == []
-
-
-def test_linas_own_wording_in_a_covered_file_passes(tmp_path):
+def test_linas_own_wording_in_an_engine_passes(tmp_path):
     own = ["The key is derived from sleep/activity signals.", "Copied from bonds/context so both agree.",
-           "Licensed under the LINA Module License 1.1.", "Copyright (c) 2026 LINA"]
-    files = {"engine/recall.rs": MODULE_LINE + "".join(f"// {line}\n" for line in own)}
+           "Copyright (c) 2026 LINA"]
+    files = {"engine/recall.rs": MIT + "".join(f"// {line}\n" for line in own)}
     assert cpn.check(_tree(tmp_path, files)) == []
 
 
-def test_a_covered_file_that_is_no_text_fails(tmp_path):
-    root = _tree(tmp_path, {})
-    (root / "engine/recall.rs").write_bytes(MODULE_LINE.encode() + b"// Ported from \xff\n")
-    errors = cpn.check(root)
+def test_an_unreadable_engine_source_fails(tmp_path):
+    errors = cpn.check(_tree(tmp_path, {"engine/recall.rs": MIT.encode() + b"// Ported from \xff\n"}))
     assert len(errors) == 1 and errors[0].startswith("engine/recall.rs: "), errors
 
 
-def test_an_exclusion_needs_a_reason(tmp_path):
-    errors = cpn.check(_tree(tmp_path, {cpn.MODULE_LIST: MODULE_LIST.replace(": documentation", "")}))
-    assert errors[0].startswith(f"{cpn.MODULE_LIST}: 'excluded engine/README.md' is not"), errors
+@pytest.mark.parametrize("path, declaration", [
+    ("crates/model/src/lib.rs", SUL),
+    ("engine/prompts/judge.md", RETIRED),
+    ("vendor/copy.rs", RETIRED),
+    ("vendor/mixed.rs", SUL.rstrip() + " AND Apache-2.0"),
+    ("core/src/lib.rs", MIT),
+    ("core/src/lib.rs", SUL + MIT),
+    ("core/src/lib.rs", RETIRED),
+    ("crates/core/src/lib.rs", MIT),
+    ("crates/core/Cargo.toml", '[package]\nlicense = "MIT"\n'),
+    ("crates/core/Cargo.toml", '[package]\nlicense-file = "../../LICENSE"\n'),
+    ("crates/core/Cargo.toml", '[package]\nlicense.workspace = true\n'),
+    ("engine/Cargo.toml", '[package]\nlicense-file = "../core/LICENSE"\n'),
+    ("vendor/Cargo.toml", f'[workspace.package]\nlicense = "MIT AND {cpn.SUL}"'),
+    ("package.json", f'{{"license": "{cpn.RETIRED}"}}'),
+])
+def test_declaration_on_wrong_side_fails_even_inside_a_slice(tmp_path, path, declaration):
+    errors = cpn.check(_tree(tmp_path, {"crates/core/LICENSE": TERMS, path: declaration}))
+    assert len(errors) == 1 and errors[0].startswith(path + ":"), errors
+
+
+@pytest.mark.parametrize("content", ["fn recall() {}", SUL, MIT + SUL, "\n\n" + MIT])
+def test_engine_exception_requires_an_explicit_early_mit_header(tmp_path, content):
+    path = "core/src/memory/impact.rs"
+    errors = cpn.check(_tree(tmp_path, {path: content}))
+    assert len(errors) == 1 and errors[0].startswith(path + ":"), errors
+
+
+def test_renaming_an_exception_requires_review(tmp_path):
+    path = "core/src/talk/bond_guard.rs"
+    root = _tree(tmp_path, {})
+    (root / path).unlink()
+    assert any(error.startswith(path + ":") for error in cpn.check(root))
+
+
+@pytest.mark.parametrize("text", [
+    b"Scope note\n\n" + MIT_TEXT,
+    MIT_TEXT.replace(b"2026 LINA", b"2025 LINA"),
+    MIT_TEXT.replace(b"free of charge", b"for a fee"),
+    MIT_TEXT + b"\n",
+])
+def test_root_licence_requires_only_the_plain_mit_text(tmp_path, text):
+    assert text != MIT_TEXT
+    errors = cpn.check(_tree(tmp_path, {"LICENSE": text}))
+    assert len(errors) == 1 and errors[0].startswith("LICENSE: expected plain MIT"), errors
+
+
+def test_missing_root_licence_fails(tmp_path):
+    root = _tree(tmp_path, {})
+    (root / "LICENSE").unlink()
+    assert any(error.startswith("LICENSE is missing") for error in cpn.check(root))
+
+
+def test_a_core_without_its_terms_fails(tmp_path):
+    root = _tree(tmp_path, {})
+    (root / "core/LICENSE").unlink()
+    assert any(error.startswith("core/LICENSE is missing") for error in cpn.check(root))
+
+
+def test_first_showroom_file_requires_its_own_copy(tmp_path):
+    errors = cpn.check(_tree(tmp_path, {"crates/core/README.md": "Showroom\n"}))
+    assert len(errors) == 1 and errors[0].startswith("crates/core/LICENSE is missing")
+
+
+def test_showroom_and_inherited_mixed_source_pass(tmp_path):
+    files = {"crates/core/LICENSE": TERMS, "crates/core/src/lib.rs": SUL,
+             "vendor/mixed.rs": MIT.rstrip() + " AND Apache-2.0\n"}
+    assert cpn.check(_tree(tmp_path, files)) == []
+
+
+def test_showroom_keeps_the_scope_note(tmp_path):
+    errors = cpn.check(_tree(tmp_path, {"crates/core/LICENSE": b"Different scope\n" + TERMS}))
+    assert errors == ["crates/core/LICENSE: copy core/LICENSE including the scope note"]
+
+
+@pytest.mark.parametrize("path", ["core/LICENSE", "crates/core/LICENSE"])
+@pytest.mark.parametrize("text", [TERMS.replace(b"written", b"spoken", 1), TERMS + b"\n", TERMS.replace(b"\n", b"\r\n"), b""],
+                         ids=["a changed word", "an added line", "other line ends", "no text"])
+def test_terms_that_are_not_the_approved_text_fail(tmp_path, path, text):
+    assert text != TERMS
+    errors = cpn.check(_tree(tmp_path, {path: text}))
+    assert len(errors) == 1 and errors[0].startswith(f"{path}: differs from the text the owner approved"), errors

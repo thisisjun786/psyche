@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Decode one Messages answer. Only message_stop commits the ordered blocks.
 
 use crate::usage::Observations;

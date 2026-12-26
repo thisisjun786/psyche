@@ -105,6 +105,9 @@ pub struct Claim {
     pub held: Span,
     pub said_at: Option<Moment>,
     pub learned_at: Moment,
+    /// It happened in the simulated world. Whatever rests on such a claim is fiction too, and none of it is evidence
+    /// about the real person, their work or a permission.
+    pub fiction: bool,
     /// Useful at the start of any talk, whatever its subject.
     pub always: bool,
     pub evidence: Vec<Quote>,

@@ -366,8 +366,11 @@ fn someone_due_elsewhere_has_left_and_cannot_be_met() {
     life.apply(&s, &record(5, "tick", t, &Body::Tick(first)))
         .unwrap();
     // Fern is free from eleven and needs twenty minutes to the cafe.
-    for (leaves_in, met) in [(20, false), (21, true)] {
-        let now = t + HOUR;
+    for (now, leaves_in, met) in [
+        (t + HOUR, 20, false),
+        (t + HOUR, 21, true),
+        (t + HOUR - MINUTE, 20, true),
+    ] {
         let mut life = life.clone();
         plan(
             &mut life,

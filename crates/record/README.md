@@ -5,6 +5,35 @@ Give each session a dedicated file. `FileStore::open` opens the handle and
 Keep the same file in place while it is open. The lock lasts until drop.
 Only trusted host code should select the store, policy and session identity.
 
+## Session directory
+
+`Sessions::at(folder)` works for a chat client or a batch review service.
+Use `create(&key)` for a new file or `resume(&key)` for an existing one,
+then pass that `FileStore` to `Session::open` with the run and gate.
+The host checks required opening hooks first. Use a private directory.
+Each owner has a separate directory. Session names are hex-encoded UTF-8
+and must fit in a filename with the extension and recovery suffix.
+
+`set_title(&key, title)` replaces a title separately from the conversation.
+`list(&owner)` includes damaged sessions. `history(&key)` returns original
+words, visible notes, answers and full masked results. It excludes internal
+reasoning, private notes, checkpoints and withdrawn notes. `receipts(&key)`
+returns attempts unchanged, including missing counts and times.
+Readers take no lock, read up to the initial file length and leave an
+unterminated batch untouched. A damaged complete line fails the read.
+
+`fork(&key, seq, name).await` publishes a complete prefix under a new key.
+Choose a settled point. The fork retains the original affinity and sequence
+positions, omits private recovery state and carries later withdrawals forward.
+The host checks for newly fallen sources before sending. Independent words,
+assistant replies and tool output are unaffected by note withdrawals.
+
+`Past` reads ended runs in end-time order, even if no engine was attached.
+This trusted view includes the original notes given to the model. It pairs
+actual results with recorded calls. A withdrawal changes the stretch revision
+without changing the source of surviving words. Ask again for `ended` when
+`stretch` returns `None`.
+
 Each physical line is a v1 JSON object with `v`, `session`, the first
 logical sequence number `seq` (starting at 1), and `lines`, an array of
 JSON texts preserved byte for byte. A newline completes the whole batch.

@@ -28,6 +28,12 @@ pub(super) struct State {
     unknown: Vec<(u64, String)>,
 }
 impl State {
+    pub(super) fn settled(&self) -> bool {
+        self.pending.is_empty()
+            && self.deferred.is_empty()
+            && self.running.is_empty()
+            && self.questions.len() == self.closed.len()
+    }
     pub(super) fn completed(&self, run: RunId, id: u64) -> bool {
         self.results.contains(&(run, id))
     }

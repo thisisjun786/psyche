@@ -137,15 +137,8 @@ pub(crate) async fn input(
             }
             let mut included = 0;
             for r in records.iter().rev().filter(|r| r.proposal.at <= slot.at) {
-                let body: Value = parse(&r.proposal.body.0)?;
-                if let Some(detail) = history::detail(r, &body, id) {
-                    let src = source(r);
-                    recent.push((
-                        r.proposal.at,
-                        src.clone(),
-                        json!({"event_ref":format!("{}@1",src.id),"occurred_at":r.proposal.at.0,
-                        "learned_at":r.proposal.at.0,"how":"witnessed","detail":detail}),
-                    ));
+                if let Some((src, item)) = history::day_observation(records, r, id)? {
+                    recent.push((r.proposal.at, src, item));
                     included += 1;
                     if included == WINDOW {
                         break;
@@ -190,4 +183,52 @@ pub(crate) fn ask(step: Step, slot: &Slot, model: &str, input: Value) -> Result<
         },
     };
     Ok(Todo::Ask(step, Runs::one(run)))
+}
+
+#[test]
+fn every_response_object_is_closed_and_requires_all_properties() {
+    fn check(node: &Value, path: &str) {
+        match node {
+            Value::Object(fields) => {
+                if node["type"] == "object"
+                    || node["type"]
+                        .as_array()
+                        .is_some_and(|ts| ts.iter().any(|t| t == "object"))
+                    || fields.contains_key("properties")
+                {
+                    assert_eq!(node["additionalProperties"], false, "{path}");
+                    let mut keys: Vec<_> = node["properties"]
+                        .as_object()
+                        .unwrap()
+                        .keys()
+                        .map(String::as_str)
+                        .collect();
+                    let mut required: Vec<_> = node["required"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|v| v.as_str().unwrap())
+                        .collect();
+                    keys.sort_unstable();
+                    required.sort_unstable();
+                    assert_eq!(required, keys, "{path}");
+                }
+                for (key, child) in fields {
+                    check(child, &format!("{path}/{key}"));
+                }
+            }
+            Value::Array(items) => {
+                for (i, child) in items.iter().enumerate() {
+                    check(child, &format!("{path}/{i}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    for phase in [Phase::Beat, Phase::Views, Phase::Entry, Phase::Summary] {
+        let (name, _, shape) = route(phase).unwrap();
+        let schema: Value = serde_json::from_str(&shape.schema.0).unwrap();
+        assert_eq!(schema["type"], "object", "{name}");
+        check(&schema, name);
+    }
 }

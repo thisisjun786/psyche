@@ -18,7 +18,7 @@ pub(super) fn is_record(source: &SourceRef) -> bool {
             .is_some_and(|n| n.parse::<u64>().is_ok())
 }
 
-pub(super) fn detail<'a>(r: &Record, body: &'a Value, id: &str) -> Option<&'a str> {
+fn detail<'a>(r: &Record, body: &'a Value, id: &str) -> Option<&'a str> {
     match r.proposal.kind.as_str() {
         "world_views" => body["participant_views"][id].as_str(),
         "world_day" | "world_day_close" if r.key.0.split('/').nth(1) == Some(id) => {
@@ -26,6 +26,44 @@ pub(super) fn detail<'a>(r: &Record, body: &'a Value, id: &str) -> Option<&'a st
         }
         _ => None,
     }
+}
+
+pub(super) fn day_observation(
+    records: &[Record],
+    record: &Record,
+    id: &str,
+) -> Result<Option<(SourceRef, Value)>, WorkerError> {
+    let body: Value = parse(&record.proposal.body.0)?;
+    let Some(text) = detail(record, &body, id) else {
+        return Ok(None);
+    };
+    let at = record.proposal.at.0;
+    let src = source(record);
+    let mut item = json!({
+        "event_ref":format!("{}@{}", src.id, src.revision),
+        "occurred_at":at, "learned_at":at, "how":"witnessed", "detail":text
+    });
+    if record.proposal.kind == "world_views" {
+        // The opening holds shared facts. Only the reader's view comes from the close.
+        let opening = record.key.0.strip_suffix("/close").and_then(|prefix| {
+            records.iter().rev().find(|r| {
+                r.proposal.kind == "world_open" && r.key.0.strip_suffix("/open") == Some(prefix)
+            })
+        });
+        if let Some(opening) = opening {
+            let facts: Value = parse(&opening.proposal.body.0)?;
+            if let Some(peer) = facts["participants"].as_array().and_then(|pair| {
+                pair.iter()
+                    .filter_map(Value::as_str)
+                    .find(|&other| other != id)
+            }) {
+                item["peer_agent_id"] = json!(peer);
+                item["place"] = facts["place"].clone();
+                item["topic"] = facts["topic"].clone();
+            }
+        }
+    }
+    Ok(Some((src, item)))
 }
 
 pub(super) fn meeting(

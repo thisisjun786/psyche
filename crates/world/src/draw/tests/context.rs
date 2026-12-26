@@ -11,6 +11,55 @@ fn src(id: &str) -> SourceRef {
 }
 
 #[test]
+fn a_day_remembers_the_meeting_partner_without_their_impression() {
+    let mut p = start();
+    for t in 0..4 {
+        advance(&p.1, t);
+    }
+    p.reopen();
+    for (id, peer, own, private) in [
+        (
+            "reed",
+            "kite",
+            "A tide mark was missing.",
+            "The coast had shifted.",
+        ),
+        (
+            "kite",
+            "reed",
+            "The coast had shifted.",
+            "A tide mark was missing.",
+        ),
+    ] {
+        let Activity::Journal(mut day) = plan().remove(0) else {
+            panic!()
+        };
+        day.agent.agent_id = id.into();
+        let worker = World::new(
+            Schedule::new(owner(), vec![Activity::Journal(day)]).unwrap(),
+            Arc::new(p.1.clone()),
+            "script".into(),
+        );
+        let Some(Todo::Ask(_, runs)) = block(worker.next(&owner(), END)).unwrap() else {
+            panic!()
+        };
+        let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+        let item = &input["observations"][0];
+        assert_eq!(item["detail"], own);
+        assert_eq!(item["peer_agent_id"], peer);
+        assert_eq!(item["place"], "blue table");
+        assert_eq!(
+            item["topic"],
+            "Compare a smudged tide chart with tide marks."
+        );
+        assert_eq!(item["event_ref"], "record:4@1");
+        for hidden in [private, "Careful eye.", "Quiet precision."] {
+            assert!(!runs.first.input.contains(hidden));
+        }
+    }
+}
+
+#[test]
 fn withdrawn_observation_leaves_the_other_two_for_the_next_entry() {
     let mut p = start();
     let Activity::Journal(mut day) = plan().remove(0) else {

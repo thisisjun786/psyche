@@ -82,6 +82,26 @@ fn an_aim_stands_from_its_own_day_and_is_never_planted_twice() {
     assert_eq!(life.plans["seed#1"].state, PlanState::Open);
 }
 
+#[test]
+fn an_aim_also_stands_when_a_gap_brings_its_day() {
+    let mut s = setting();
+    s.seeds.push(Seed {
+        agent: "reed".into(),
+        day: 1,
+        aim: "Mend the gauge.".into(),
+    });
+    let gap = Body::Gap(Gap {
+        from: at(0, 20, 0),
+        to: at(1, 8, 0),
+    });
+    let life = fold(
+        &s,
+        &[wake("reed", 0, vec![]), ("gap".into(), at(1, 8, 0), gap)],
+    );
+    assert_eq!(life.days["reed"].day, 1);
+    assert_eq!(life.plans["seed#1"].state, PlanState::Open);
+}
+
 fn again(plans: Vec<PlanMove>) -> Step {
     let time = at(1, 12, 0);
     (

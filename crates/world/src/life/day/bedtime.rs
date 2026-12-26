@@ -14,19 +14,6 @@ fn shift(v: &Value) -> Option<Shift> {
     })
 }
 
-fn matter(v: &Value) -> Option<MatterMove> {
-    match v["move"].as_str()? {
-        "open" => Some(MatterMove::Open {
-            toward: v["toward"].as_str()?.into(),
-            text: text(&v["text"])?,
-        }),
-        "settle" => Some(MatterMove::Settle {
-            matter: v["matter"].as_str()?.into(),
-        }),
-        _ => None,
-    }
-}
-
 impl Day<'_> {
     fn ticks(&self) -> &[(Seq, Verdict)] {
         self.life.today.get(&self.who.id).map_or(&[], |t| &t.ticks)
@@ -58,7 +45,18 @@ impl Day<'_> {
             .filter(|(_, m)| m.of == *id && m.settled.is_none())
             .map(|(key, m)| json!({"id":key,"toward":m.toward,"text":m.text}))
             .collect();
-        json!({"ticks":ticks,"meetings":today.map_or(&[][..],|t|&t.meetings),
+        // What they put up lately, so that nobody says the same thing twice.
+        let mut posted: Vec<_> = self
+            .life
+            .posts
+            .values()
+            .rev()
+            .filter(|p| p.author == *id)
+            .take(3)
+            .map(|p| json!({"at":p.at,"text":p.text}))
+            .collect();
+        posted.reverse();
+        json!({"posted":posted,"ticks":ticks,"meetings":today.map_or(&[][..],|t|&t.meetings),
             "told":today.map_or(&[][..],|t|&t.told),"matters":matters})
     }
 
@@ -81,7 +79,7 @@ impl Day<'_> {
         sleep.summary = text(&answer["summary"]);
         sleep.post = text(&answer["post"]);
         let shifts = items(answer, "shifts").iter().filter_map(shift).collect();
-        let matters = items(answer, "matters").iter().filter_map(matter).collect();
+        let matters = bond::moves(&answer["matters"]);
         (sleep.shifts, sleep.matters) = bond::admit(self.life, &self.who.id, &[], shifts, matters);
         if sleep.summary.is_none()
             && sleep.post.is_none()

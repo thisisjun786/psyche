@@ -40,12 +40,8 @@ pub(super) fn night() -> Value {
     let shift = object(
         json!({"toward":s,"way":{"type":"string","enum":["closer","cooler"]},"because":list(seq),"note":s}),
     );
-    let matter = json!({"anyOf":[
-        object(json!({"move":{"type":"string","enum":["open"]},"toward":s,"text":s})),
-        object(json!({"move":{"type":"string","enum":["settle"]},"matter":s}))
-    ]});
     object(
         json!({"went":list(went),"summary":s,"post":{"type":["string","null"]},
-        "shifts":list(shift),"matters":list(matter)}),
+        "shifts":list(shift),"matters":bond::matters_schema()}),
     )
 }

@@ -129,7 +129,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         }
                     }
                     if let Some(step) = &offer.next
-                        && step.at > c.until
+                        && step.at >= c.until
                     {
                         let new = || format!("{}#{n}", entry.key);
                         let id = offer.plan.clone().unwrap_or_else(new);
@@ -190,7 +190,7 @@ fn schedule(life: &mut Life, agents: &[AgentId], agent: &str, id: &str, step: &N
     if !d.awake || step.at >= d.until {
         return;
     }
-    let until = step.at.saturating_add(HOUR);
+    let until = step.at.saturating_add(HOUR).min(d.until);
     d.tries.retain(|a| a.until <= step.at || a.at >= until);
     d.tries.push(Attempt {
         at: step.at,

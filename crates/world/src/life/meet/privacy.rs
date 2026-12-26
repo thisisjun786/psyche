@@ -45,6 +45,7 @@ fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
                 from: AT,
                 busy_until: AT + 12345,
                 talk_until: 0,
+                plan: None,
             },
         );
         l.days.insert(
@@ -152,7 +153,7 @@ fn turns_and_three_closing_runs_keep_minds_separate() {
 fn side(felt: &str) -> Value {
     json!({"felt":felt,"told":["I failed."," "],"heard":[{"about":41,"text":"Lost it."},{"about":42,"text":"Found it."}],
         "shifts":[{"toward":"ghost","way":"closer","because":["this"],"note":"Hello."}],
-        "matters":[{"move":"open","toward":"ghost","text":"Missing."}]})
+        "matters":{"held":[],"new":[{"toward":"ghost","text":"Missing."}]}})
 }
 
 #[test]
@@ -225,14 +226,10 @@ fn judged_visit_schedules_both_only_after_close() {
         for (id, other) in [("kite", "reed"), ("reed", "kite")] {
             assert_eq!(l.stays[id].busy_until, AT + MINUTE);
             let tries = &l.days[id].tries;
-            if when == AT + MINUTE {
-                assert!(tries.is_empty());
-            } else {
-                assert_eq!(tries.len(), 1);
-                assert_eq!(tries[0].at, when);
-                assert_eq!(tries[0].plan.as_ref(), Some(&plan));
-                assert_eq!(tries[0].with, [other]);
-            }
+            assert_eq!(tries.len(), 1);
+            assert_eq!(tries[0].at, when);
+            assert_eq!(tries[0].plan.as_ref(), Some(&plan));
+            assert_eq!(tries[0].with, [other]);
         }
     }
 }

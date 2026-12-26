@@ -4,10 +4,10 @@ use crate::life::{ask, bond, known, ledger::*};
 use contracts::run::{Runs, WorkerError};
 use serde_json::{Value, json};
 
-const CHAT: &str = "Tell a passing exchange for both people in one or two short sentences. Let their voices show in an ordinary remark or gesture tied to what they are doing. Stay with what both could see or hear. No private thoughts, backstory, promises or changes of heart.";
+const CHAT: &str = "Tell a passing exchange for both people in one or two short sentences. Let their voices show in an ordinary remark or gesture tied to what they are doing. If together is true, they came to do this together: show it, and one small thing that came of it. If it is false, each is here on their own, however alike what they are doing sounds. Stay with what both could see or hear. No private thoughts, backstory, promises or changes of heart.";
 const TURN: &str = "Take one short turn in your own voice. React to the last line, or start with what brought you here. Say just what you would say aloud. If you only do something without a word, leave say empty. You can disagree, dodge, get bored or leave. No summary speech. In does put only your own visible act, if any. Never narrate the other person. If reason is first, you two have never met: you do not know their name until they say it, and you share no past. Both of you stay in this place while you talk. Going elsewhere, or looking for, finding or repairing something, happens after the talk and its result is not yours to state. To do it together, offer it. Nobody has to fill the time: set leaves to true when you have said what you wanted, and always when turns_left is 1. If they leave, this is your last reply. Offer a shared aim only if you mean it. Both of you will know the aim if agreed. An optional future step uses a listed place, days counted from today with zero for today, and a local HH:MM still ahead. In next.what say plainly what the two of you would do together, naming no one and in nobody's voice, never a motive, secret or feeling. To move a plan you two already share, offer its id in plan with the new next, or over true to let it go together. For anything new plan is null and over false. Answer only their open offer by its turn number and your own yes or no. Use null for absent fields. In mentions list only record numbers you actually speak about. Never quote private memory.";
 const WITNESS: &str = "In one or two short sentences report only what both people could see or hear in these turns. Attribute claims to the speaker. A claim about the other person is no evidence of their response. Only agreed lists agreements. Leave out motives, feelings and invented history.";
-const SIDE: &str = "In your own voice give your private reaction in felt. In told keep what you said about your own life for tonight. In heard give the other speaker's version of records they mentioned, using their numbers in about. Keep claims distinct from facts. Only record real changes in your stance, with a note and causes (this for this meeting or a known record number). A matter is only something unresolved between two people, like a hurt, a debt or a question left unanswered. Something to do is a plan, never a matter. First go through your open matters and settle each one that is over. Then open one only if something new still stands between you, never what is finished or already open. Settle only your own by id. Empty lists are fine. Never speak for the other person or quote private memory.";
+const SIDE: &str = "In your own voice give your private reaction in felt. In told keep what you said about your own life for tonight. In heard give the other speaker's version of records they mentioned, using their numbers in about. Keep claims distinct from facts. Only record real changes in your stance, with a note and causes (this for this meeting or a known record number). Empty lists are fine. Never speak for the other person or quote private memory.";
 
 fn scene(setting: &Setting, life: &Life, at: Ms, e: &Encounter) -> Value {
     let people = e.agents.each_ref().map(|id| {
@@ -19,6 +19,17 @@ fn scene(setting: &Setting, life: &Life, at: Ms, e: &Encounter) -> Value {
         json!({"id":id,"name":setting.person(id).map(|p|&p.name),"doing":doing})
     });
     json!({"at":at,"place":e.place,"people":people})
+}
+
+/// Whether a step of one shared plan is what both are in the middle of here.
+fn together(life: &Life, at: Ms, e: &Encounter) -> bool {
+    let [a, b] = e.agents.each_ref().map(|id| {
+        life.stays
+            .get(id)
+            .filter(|s| s.place == e.place && s.busy_until > at)
+            .and_then(|s| s.plan.as_ref())
+    });
+    a.is_some() && a == b
 }
 
 pub(super) fn runs(
@@ -43,6 +54,7 @@ pub(super) fn runs(
             sheets.push(json!({"id":id,"character":p.character,"voice":p.voice}));
         }
         input["sheets"] = Value::Array(sheets);
+        input["together"] = json!(together(life, *at, encounter));
         return Ok(Runs::one(ask::run(
             setting,
             "world_chat",
@@ -118,7 +130,7 @@ pub(super) fn runs(
                     setting,
                     "world_side",
                     Some(id),
-                    ask::as_character(person(id)?, SIDE),
+                    ask::as_character(person(id)?, &format!("{SIDE}\n{}", bond::MATTERS)),
                     &private(id),
                     &schema::side(),
                 ));

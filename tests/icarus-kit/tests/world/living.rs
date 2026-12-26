@@ -55,6 +55,14 @@ fn setting() -> Setting {
     }
 }
 
+fn held(matters: &Value, over: bool) -> Vec<Value> {
+    let matters = matters.as_array().expect("the matters still held");
+    matters
+        .iter()
+        .map(|m| json!({"matter": m["id"], "over": over}))
+        .collect()
+}
+
 /// Everybody walks to the pier twice a day. Whoever meets agrees to meet again
 /// a day later. Anything private is marked with its owner's name.
 pub fn act(input: &Value) -> Value {
@@ -65,7 +73,15 @@ pub fn act(input: &Value) -> Value {
         let at = input["scene"]["at"].as_str().unwrap();
         let Some(turn) = input["turn"].as_u64() else {
             let private = |what: &str| format!("secret-{you}-{what}-{at}");
-            return json!({"felt": private("felt"), "told": [], "heard": [], "matters": [],
+            // What stands between them at one meeting is over at the next.
+            let held = held(&input["toward"]["matters"], true);
+            let new: Vec<_> = held
+                .is_empty()
+                .then(|| json!({"toward": input["other"], "text": private("matter")}))
+                .into_iter()
+                .collect();
+            return json!({"felt": private("felt"), "told": [], "heard": [],
+                "matters": {"held": held, "new": new},
                 "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private("note")}]});
         };
         let (_, time) = at.rsplit_once(' ').unwrap();
@@ -90,7 +106,8 @@ pub fn act(input: &Value) -> Value {
             .map(|t| json!({"tick": t["tick"], "text": "The water was high."}))
             .collect();
         return json!({"went": went, "summary": format!("secret-{agent}-{step}"),
-            "post": format!("{agent} posted {step}."), "shifts": [], "matters": []});
+            "post": format!("{agent} posted {step}."), "shifts": [],
+            "matters": {"held": held(&input["matters"], false), "new": []}});
     }
     let unanswered = input["unanswered"].as_array().unwrap();
     let plans: Vec<_> = input["plans"]
@@ -108,10 +125,22 @@ pub fn act(input: &Value) -> Value {
         })
         .collect();
     let walk = |at: &str, until: &str| json!({"at": at, "until": until, "place": "pier", "what": "Reads the gauge.", "with": []});
+    // One of them comes while the others are already talking.
+    let start = if agent == VILLAGERS[3] {
+        "14:01"
+    } else {
+        "14:00"
+    };
     let mut answer =
-        json!({"tries": [walk("14:00", "15:00"), walk("17:00", "18:00")], "plans": plans});
+        json!({"tries": [walk(start, "15:00"), walk("17:00", "18:00")], "plans": plans});
     if step.ends_with("/wake") {
-        answer["comments"] = json!([]);
+        let posts = input["posts"].as_array().unwrap();
+        let comments: Vec<_> = posts
+            .iter()
+            .filter(|post| post["author"] == "visitor")
+            .map(|post| json!({"post": post["seq"], "text": format!("{agent} was there.")}))
+            .collect();
+        answer["comments"] = json!(comments);
     }
     answer
 }
@@ -266,6 +295,8 @@ fn sound(records: &[Record], life: &Life) {
     let keys: BTreeSet<_> = records.iter().map(|r| &r.key.0).collect();
     assert_eq!(keys.len(), records.len(), "a step happened twice");
     let mut visits: BTreeMap<String, Vec<(u64, u64, String)>> = BTreeMap::new();
+    let mut opened = BTreeMap::new();
+    let mut talking: BTreeMap<String, u64> = BTreeMap::new();
     for (record, body) in records.iter().zip(bodies(records)) {
         for v in body["verdicts"].as_array().into_iter().flatten() {
             if v["result"] != "went" {
@@ -288,6 +319,24 @@ fn sound(records: &[Record], life: &Life) {
                 );
             }
             past.push(visit);
+        }
+        if record.proposal.kind == "life_open" {
+            opened.insert(body["meeting"].to_string(), body["encounter"].clone());
+        }
+        if let Some(until) = body["until"]
+            .as_u64()
+            .filter(|_| body["meeting"].is_string())
+        {
+            let encounter = opened
+                .get(&body["meeting"].to_string())
+                .unwrap_or(&body["encounter"]);
+            for who in encounter["agents"].as_array().unwrap() {
+                let before = talking.insert(who.as_str().unwrap().into(), until);
+                assert!(
+                    before <= body["at"].as_u64(),
+                    "{who} was still talking elsewhere: {body}"
+                );
+            }
         }
         if matches!(record.proposal.kind.as_str(), "life_open" | "life_chat") {
             let at = body["at"].as_u64().unwrap();
@@ -367,6 +416,13 @@ async fn days_follow_each_other_in_one_sound_world() {
     for plan in done {
         assert_eq!(plan.agents.len(), 2);
         assert!(!plan.kept.is_empty() && plan.trail.len() >= 3);
+    }
+    // What came between two of them at one meeting ended at a later one, and
+    // never at night, when they answered that it was not over.
+    let ended: Vec<_> = life.matters.values().filter_map(|m| m.settled).collect();
+    assert!(!ended.is_empty());
+    for record in records.iter().filter(|r| ended.contains(&r.seq)) {
+        assert_eq!(record.proposal.kind, "life_close");
     }
     let bond = &life.bonds[0];
     let why = town
@@ -552,5 +608,69 @@ async fn a_letter_changes_the_day_and_leaves_with_its_source() {
     assert!(sent.len() > asked);
     for wire in &sent[asked..] {
         assert!(!String::from_utf8_lossy(&wire.bytes).contains("the ferry is late"));
+    }
+}
+
+#[tokio::test]
+async fn the_person_posts_and_everyone_answers_once_until_it_is_taken_back() {
+    let home = tempfile::tempdir().unwrap();
+    let model = Arc::new(Players::default());
+    let post = Outside::Words {
+        source: SourceRef {
+            id: "post".into(),
+            revision: 1,
+        },
+        author: "visitor".into(),
+        to: vec![],
+        text: "The lighthouse is lit again.".into(),
+        at: START + 10 * HOUR,
+    };
+    let town = Town::open(home.path(), model.clone(), vec![post]).await;
+    town.live(START, START + 9 * HOUR).await;
+    town.settle(START + 10 * HOUR).await;
+    let posted = |life: &Life| {
+        life.posts
+            .values()
+            .find(|p| p.author == "visitor")
+            .map(|p| (p.text.clone(), p.comments.clone()))
+    };
+    let (text, comments) = posted(&town.life().await).unwrap();
+    assert_eq!(text, "The lighthouse is lit again.");
+    assert!(comments.is_empty(), "nobody has woken to read it yet");
+
+    town.live(START + 10 * HOUR, START + 3 * DAY).await;
+    let (_, comments) = posted(&town.life().await).unwrap();
+    let mut readers: Vec<_> = comments.iter().map(|(who, ..)| who.as_str()).collect();
+    readers.sort_unstable();
+    let mut everyone = VILLAGERS;
+    everyone.sort_unstable();
+    assert_eq!(readers, everyone);
+    for (who, at, said) in &comments {
+        assert_eq!(said, &format!("{who} was there."));
+        assert!((START + DAY..START + 2 * DAY).contains(at));
+    }
+    let shown = model.sent.lock().unwrap().iter().map(input).fold(
+        BTreeMap::<String, usize>::new(),
+        |mut shown, input| {
+            let posts = input["posts"].as_array().into_iter().flatten();
+            for _ in posts.filter(|p| p["author"] == "visitor") {
+                *shown.entry(input["agent"].to_string()).or_default() += 1;
+            }
+            shown
+        },
+    );
+    assert_eq!(shown.len(), VILLAGERS.len());
+    assert!(shown.values().all(|n| *n == 1), "shown again: {shown:?}");
+    sound(&town.records().await, &town.life().await);
+
+    town.seat().withdraw("post").unwrap();
+    assert_eq!(posted(&town.life().await), None);
+    let asked = model.sent.lock().unwrap().len();
+    town.live(START + 3 * DAY, START + 4 * DAY).await;
+    sound(&town.records().await, &town.life().await);
+    let sent = model.sent.lock().unwrap();
+    assert!(sent.len() > asked);
+    for wire in &sent[asked..] {
+        assert!(!String::from_utf8_lossy(&wire.bytes).contains("The lighthouse is lit again."));
     }
 }

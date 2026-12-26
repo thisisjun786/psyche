@@ -568,7 +568,7 @@ fn date(at: Ms) -> Next {
 
 fn agreement() -> (Sim, String) {
     let (mut sim, open) = meeting();
-    let offers = [at(0, 10, 0), at(0, 12, 30), at(1, 10, 0)].map(|t| Offer {
+    let offers = [at(0, 9, 59), at(0, 12, 30), at(1, 10, 0)].map(|t| Offer {
         plan: None,
         over: false,
         aim: "Draw a map.".into(),
@@ -597,6 +597,21 @@ fn agreement_replaces_collisions_for_both() {
     }
     assert_eq!(sim.step(t), Some(Due::Tick { at: t }));
     assert!(sim.life.days.values().all(|d| d.tries.is_empty()));
+}
+
+#[test]
+fn a_late_promise_ends_at_bedtime() {
+    let mut life = Life::start(&setting());
+    let day = DayState {
+        day: 0,
+        awake: true,
+        until: at(0, 22, 0),
+        tries: vec![],
+    };
+    life.days.insert("reed".into(), day);
+    let pair = ["kite".into(), "reed".into()];
+    super::schedule(&mut life, &pair, "reed", "promise#0", &date(at(0, 21, 50)));
+    assert_eq!(life.days["reed"].tries[0].until, at(0, 22, 0));
 }
 
 #[test]

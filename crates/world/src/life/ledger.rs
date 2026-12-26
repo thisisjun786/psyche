@@ -616,6 +616,8 @@ pub struct Stay {
     pub busy_until: Ms,
     /// Until then they are in a conversation, which nothing cuts short.
     pub talk_until: Ms,
+    /// The plan whose step brought them here.
+    pub plan: Option<PlanId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

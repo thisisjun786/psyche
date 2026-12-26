@@ -11,6 +11,93 @@ fn src(id: &str) -> SourceRef {
 }
 
 #[test]
+fn withdrawn_observation_leaves_the_other_two_for_the_next_entry() {
+    let mut p = start();
+    let Activity::Journal(mut day) = plan().remove(0) else {
+        panic!()
+    };
+    for (hour, id, detail) in [
+        (9, "lost", "A hidden buoy"),
+        (10, "ink", "Faded ink"),
+        (11, "map", "A new chart"),
+    ] {
+        p.put(&src(id));
+        day.observations.push(Observation {
+            agent_id: day.agent.agent_id.clone(),
+            source: src(id),
+            occurred_at: At(hour * HOUR),
+            learned_at: At(hour * HOUR),
+            how: How::Witnessed,
+            detail: detail.into(),
+        });
+    }
+    let schedule = Schedule::new(owner(), vec![Activity::Journal(day)]).unwrap();
+    p.withdraw("lost");
+    p.reopen();
+    let worker = World::new(schedule, Arc::new(p.1.clone()), "script".into());
+    let todo = block(worker.next(&owner(), END)).unwrap().unwrap();
+    let Todo::Ask(step, runs) = &todo else {
+        panic!("a withdrawn observation skipped the entire day entry")
+    };
+    let run = &runs.first;
+    assert!(!run.input.contains("lost") && !run.input.contains("hidden buoy"));
+    let input: Value = serde_json::from_str(&run.input).unwrap();
+    let observations = input["observations"].as_array().unwrap();
+    assert_eq!(observations.len(), 2);
+    assert_eq!(observations[0]["detail"], "Faded ink");
+    assert_eq!(observations[1]["detail"], "A new chart");
+    assert_eq!(step.basis, [src("ink"), src("map")]);
+    let c = claim(&p.1, &todo, 1);
+    let answer = Json(
+        json!({
+            "cause":"chart","summary":"Reed read the chart.","detail":"The ink had faded.",
+            "made_from":["ink@1","map@1"],"post":null
+        })
+        .to_string(),
+    );
+    let proposal = worker
+        .read(
+            step,
+            &[Asked {
+                run,
+                answer: &answer,
+            }],
+        )
+        .unwrap();
+    assert_eq!(proposal.made_from, step.basis);
+    assert_eq!(
+        block(p.1.commit(c, proposal)).unwrap(),
+        Committed::Written(1)
+    );
+    let rows = block(p.1.read("world", &owner(), 0, 1)).unwrap();
+    assert_eq!(rows[0].proposal.kind, "world_day");
+}
+
+#[test]
+fn a_withdrawn_plan_still_skips_a_day_or_meeting() {
+    for mut activity in plan() {
+        let p = start();
+        let required = src("plan");
+        p.put(&required);
+        match &mut activity {
+            Activity::Journal(d) => d.basis.push(required),
+            Activity::Meet(m) => m.basis.push(required),
+        }
+        let worker = World::new(
+            Schedule::new(owner(), vec![activity]).unwrap(),
+            Arc::new(p.1.clone()),
+            "script".into(),
+        );
+        p.withdraw("plan");
+        let todo = block(worker.next(&owner(), END)).unwrap().unwrap();
+        let c = claim(&p.1, &todo, 0);
+        let Todo::Ready(_, skip) = todo else { panic!() };
+        assert_eq!(skip.kind, "world_skipped");
+        assert_eq!(block(p.1.commit(c, skip)).unwrap(), Committed::Written(1));
+    }
+}
+
+#[test]
 fn timeline_is_atomic_with_the_event_and_inherits_withdrawal() {
     let p = start();
     p.put(&src("chart"));

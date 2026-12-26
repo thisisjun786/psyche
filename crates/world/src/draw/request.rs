@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
 //! Modified World runner instructions. Only input changes between private runs of the same kind.
 use super::draft::parse;
-use crate::{Activity, Phase, Slot};
+use crate::{Activity, Observation, Phase, Slot};
 use contracts::{
     Json,
-    commit::{Record, Step},
+    commit::{Commit, Record, Step},
     outlets::SourceRef,
     run::*,
 };
@@ -78,10 +78,33 @@ fn source(record: &Record) -> SourceRef {
     }
 }
 
-pub(crate) fn input(
+const WINDOW: usize = 8;
+
+async fn standing<'a>(
+    seat: &dyn Commit,
+    eligible: &'a [Observation],
+) -> Result<Vec<&'a Observation>, WorkerError> {
+    let mut recent = Vec::new();
+    for batch in eligible.rchunks(WINDOW) {
+        let sources: Vec<_> = batch.iter().map(|o| o.source.clone()).collect();
+        let fallen = seat.fallen(&sources).await.map_err(|e| WorkerError(e.0))?;
+        for observation in batch.iter().rev() {
+            if !fallen.contains(&observation.source) {
+                recent.push(observation);
+                if recent.len() == WINDOW {
+                    return Ok(recent);
+                }
+            }
+        }
+    }
+    Ok(recent)
+}
+
+pub(crate) async fn input(
     slot: &Slot,
     activity: &Activity,
     records: &[Record],
+    seat: &dyn Commit,
 ) -> Result<(Value, Vec<SourceRef>), WorkerError> {
     let mut observations = Vec::new();
     let mut basis;
@@ -108,15 +131,9 @@ pub(crate) fn input(
         Activity::Journal(d) => {
             basis = d.basis.clone();
             let id = &d.agent.agent_id;
-            const WINDOW: usize = 8;
             let mut recent = Vec::new();
-            for o in d
-                .observations
-                .iter()
-                .rev()
-                .filter(|o| o.learned_at <= slot.at)
-                .take(WINDOW)
-            {
+            let end = d.observations.partition_point(|o| o.learned_at <= slot.at);
+            for o in standing(seat, &d.observations[..end]).await? {
                 recent.push((o.learned_at,o.source.clone(),json!({"event_ref":format!("{}@{}",o.source.id,o.source.revision),
                     "occurred_at":o.occurred_at.0,"learned_at":o.learned_at.0,"how":o.how,"detail":o.detail})));
             }

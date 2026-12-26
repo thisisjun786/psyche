@@ -98,17 +98,19 @@ impl World {
             ));
         }
         let item = &self.schedule.activities[slot.activity];
-        let (mut input, basis) = request::input(slot, item, &records)?;
-        step.basis = basis;
-        if !step.basis.is_empty()
+        let (mut input, basis) = request::input(slot, item, &records, self.seat.as_ref()).await?;
+        let required = match item {
+            Activity::Journal(day) => &day.basis,
+            Activity::Meet(_) => &basis,
+        };
+        if !required.is_empty()
             && !self
                 .seat
-                .fallen(&step.basis)
+                .fallen(required)
                 .await
                 .map_err(|e| WorkerError(e.0))?
                 .is_empty()
         {
-            step.basis.clear();
             return Ok(ready(
                 step,
                 slot.at,
@@ -116,6 +118,7 @@ impl World {
                 json!({"reason":"withdrawn"}),
             ));
         }
+        step.basis = basis;
         if let Activity::Meet(m) = item
             && slot.phase == Phase::Open
         {

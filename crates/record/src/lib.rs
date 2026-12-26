@@ -167,14 +167,13 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
             if item.seq != index as u64 + 1 {
                 return Err(damaged());
             }
-            // Old writers could end a run with a child still open. Preserve
-            // that raw sequence but let the runtime resume the owning run.
-            if !checked.premature_end(&item) {
-                if !checked.check(key, &item, &items, &[]) {
-                    return Err(damaged());
-                }
+            if checked.check(key, &item, &items, &[]) {
                 items.push(item);
+            } else if items.is_empty() || !checked.invalid_child_transition(&item) {
+                return Err(damaged());
             }
+            // Legacy orphan starts and premature ends keep their raw sequence
+            // but cannot create a phantom child or prevent run recovery.
         } else if !["allowed", "launched", "note"]
             .iter()
             .any(|k| entry.get(k).is_some())

@@ -72,6 +72,9 @@ a later result fills any such earlier slots in the same durable batch.
 `LateTool` and deferred `ChildSettled` append the outcome as a new message.
 The original placeholder stays unchanged.
 
+`ChildStarted` requires an outstanding call in the same run. A subsequent
+call can reuse a settled ID with a different child. Legacy starts without
+a live call keep their raw sequence but are absent from `items()`.
 Only the run that started a child can record `ChildSettled`. Settle every
 child before `Ended`, including when the run keeps dying. Use `Unknown`
 when recovery cannot establish an outcome. On reopen, a premature end

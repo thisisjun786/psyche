@@ -95,6 +95,7 @@ impl State {
         };
         match &item.event {
             Entry::Opened(_) => false,
+            Entry::Truncated { .. } => false,
             Entry::Question { id, call_id, .. } => {
                 if self.questions.contains_key(&(item.run, *id)) {
                     return false;
@@ -383,6 +384,27 @@ impl<S: Store> Session<S> {
         lines: &mut Vec<Json>,
         recovering: bool,
     ) -> Result<(), StoreError> {
+        let mut output_cut = None;
+        if let Entry::Truncated {
+            id,
+            text,
+            cut,
+            failed,
+        } = event
+        {
+            if !text.is_char_boundary(cut) {
+                return Err(StoreError::Damaged {
+                    seq: self.lines.len() as u64 + batch.len() as u64 + 1,
+                });
+            }
+            output_cut = Some(cut);
+            event = Entry::ToolResult {
+                id,
+                text,
+                how: if failed { How::Failed } else { How::Done },
+                view: 0..usize::MAX,
+            };
+        }
         event = match event {
             Entry::ToolResult {
                 id,
@@ -398,7 +420,7 @@ impl<S: Store> Session<S> {
             other => other,
         };
         let base = self.lines.len() as u64 + 1;
-        crate::text::prepare(&mut event, self).ok_or(StoreError::Damaged {
+        crate::text::prepare(&mut event, self, output_cut).ok_or(StoreError::Damaged {
             seq: base + batch.len() as u64,
         })?;
         if batch.is_empty() && !self.hidden.is_empty() {
@@ -435,7 +457,7 @@ impl<S: Store> Session<S> {
         }
         push(event);
         for (index, item) in batch.iter().enumerate().skip(start) {
-            let data = codec::encode(item);
+            let data = codec::encode(item)?;
             // A read preceding an unknown outcome need not have had a
             // question or a child start. Preserve that exception on replay.
             let recovery_pending = recovering && index + 1 < batch.len();

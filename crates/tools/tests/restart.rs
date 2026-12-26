@@ -6,9 +6,12 @@ mod process;
 mod tree;
 
 use process::Process;
+use psyche_record::tools::{Identity, Survivors, Tools};
 use psyche_tools::{CLEANUP_UNCONFIRMED, TOOL_FAILED, catalog, output};
+use psyche_types::{Owner, SessionKey};
 use serde_json::json;
 use std::fs;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -35,7 +38,11 @@ impl Session {
             .env("PSYCHE_TEST_LOOP", test)
             .status()
             .unwrap();
-        assert_eq!(status.code(), Some(LOOP_EXIT));
+        if action == "orphan" {
+            assert_eq!(status.signal(), Some(libc::SIGKILL));
+        } else {
+            assert_eq!(status.code(), Some(LOOP_EXIT));
+        }
         session
     }
 
@@ -51,21 +58,33 @@ impl Drop for Session {
 }
 
 fn launch_loop(action: &str) -> ! {
+    let tool = if action == "orphan" { "shell" } else { action };
     let args = match action {
         "write" => json!({"path":"effect","content":"unexpected"}),
         "shell" => json!({"command":"echo $$ > ready; sleep 20 && printf done > effect"}),
+        "orphan" => json!({"command":r#"exec python3 -c '
+import os, time
+with open("ready", "w") as f:
+    print(os.getpid(), os.path.basename(os.readlink("/proc/self/exe")), file=f)
+end = time.monotonic() + 15
+while time.monotonic() < end:
+    if os.path.exists("finish"):
+        open("effect", "w").close()
+        break
+    time.sleep(0.01)
+'"#}),
         _ => panic!("unexpected action"),
     };
     let mut worker = Process::gated(
         Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
         Path::new("."),
-        action,
+        tool,
         &args.to_string(),
     )
     .unwrap();
     let identity = (worker.pid(), worker.start, &worker.nonce);
     fs::write("identity", serde_json::to_vec(&identity).unwrap()).unwrap();
-    if action == "shell" {
+    if tool == "shell" {
         worker.release().unwrap();
         let until = Instant::now() + Duration::from_secs(8);
         while !fs::read("ready").is_ok_and(|bytes| bytes.ends_with(b"\n")) {
@@ -77,8 +96,85 @@ fn launch_loop(action: &str) -> ! {
             assert!(Instant::now() < until, "shell never became ready");
         }
     }
+    if action == "orphan" {
+        // SAFETY: only this disposable loop process is targeted.
+        unsafe { libc::raise(libc::SIGKILL) };
+    }
     // Lose the loop's descriptors without running any Rust destructors.
     std::process::exit(LOOP_EXIT);
+}
+
+fn probe(tools: &dyn Tools, identity: &Identity) -> Survivors {
+    let until = Instant::now() + Duration::from_secs(2);
+    let mut future = tools.survivors(identity);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(result) = future.as_mut().poll(&mut cx) {
+            assert!(Instant::now() < until);
+            return result;
+        }
+        assert!(Instant::now() < until, "probe waited for the command");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn surviving_command_after_separate_host_and_worker_deaths() {
+    let session = Session::restart(
+        "surviving_command_after_separate_host_and_worker_deaths",
+        "orphan",
+    );
+    let (pid, start, nonce) = session.identity();
+    let ready = fs::read_to_string(session.0.join("ready")).unwrap();
+    let (command, name) = ready.trim().split_once(' ').unwrap();
+    let command: u32 = command.parse().unwrap();
+    let hands = psyche_tools::Hands::new(
+        SessionKey {
+            owner: Owner::new("app", "test", "agent").unwrap(),
+            name: "probe".into(),
+        },
+        session.0.clone(),
+        env!("CARGO_BIN_EXE_psyche-worker").into(),
+    );
+    let id = Identity {
+        pid,
+        start_time: start,
+        launch_id: u128::from_str_radix(&nonce, 16).unwrap().to_be_bytes(),
+    };
+    let before = probe(&hands, &id);
+    assert_eq!(tree::started(pid).unwrap(), start);
+    // SAFETY: the fixture's worker is waiting for our command.
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+    let end = Instant::now() + Duration::from_secs(5);
+    while tree::started(pid).is_ok() {
+        assert!(Instant::now() < end);
+        std::thread::yield_now();
+    }
+    let folder = fs::File::open(&session.0).unwrap();
+    folder.try_lock().unwrap();
+    let mut outsider = Command::new("cat")
+        .env("PSYCHE_LAUNCH", &nonce)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(tree::inspect(pid, start, &nonce).unwrap());
+    eprintln!("Host and worker killed separately, live command {command} {name}");
+    let found = probe(&hands, &id);
+    let mut wrong = id.clone();
+    wrong.launch_id[0] ^= 1;
+    let uncertain = probe(&hands, &wrong);
+    fs::write(session.0.join("finish"), "").unwrap();
+    while tree::inspect(pid, start, &nonce).unwrap() {
+        assert!(Instant::now() < end);
+    }
+    assert!(session.0.join("effect").exists());
+    let gone = probe(&hands, &id);
+    assert!(outsider.try_wait().unwrap().is_none());
+    assert!(outsider.wait().unwrap().success());
+    assert_eq!(found, Some(vec![(command, name.to_owned())]));
+    assert_eq!(before, found);
+    assert_eq!(uncertain, None);
+    assert_eq!(gone, Some(vec![]));
 }
 
 #[test]

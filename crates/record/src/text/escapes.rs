@@ -71,9 +71,38 @@ impl Decoded {
 
 pub(super) fn mask(text: &str, hidden: &[String], cut: Option<usize>) -> String {
     let mut spans: Vec<Range<usize>> = Vec::new();
+    // Decode the captured prefix separately if the suffix itself contains
+    // escapes. Decoding across the cut could otherwise move it inside UTF-8.
+    if let Some(end) = cut
+        && end < text.len()
+    {
+        collect(&text[..end], hidden, Some(end), &mut spans);
+        collect(text, hidden, None, &mut spans);
+    } else {
+        collect(text, hidden, cut, &mut spans);
+    }
+    spans.sort_unstable_by_key(|span| span.start);
+    let mut out = String::with_capacity(text.len());
+    let mut end = 0;
+    for span in spans {
+        if end == 0 || span.start > end {
+            out.push_str(&text[end..span.start]);
+            out.push_str(psyche_masking::SECRET);
+        }
+        end = end.max(span.end);
+    }
+    out.push_str(&text[end..]);
+    out
+}
+
+fn collect(
+    text: &str,
+    hidden: &[String],
+    mut boundary: Option<usize>,
+    spans: &mut Vec<Range<usize>>,
+) {
     let mut layers: Vec<Decoded> = Vec::new();
     let mut current = text;
-    let mut boundary = cut;
     loop {
         for (at, _, end) in super::matches_in(current, hidden, boundary) {
             if end > at {
@@ -95,16 +124,4 @@ pub(super) fn mask(text: &str, hidden: &[String], cut: Option<usize>) -> String 
         layers.push(decoded);
         current = &layers[layers.len() - 1].text;
     }
-    spans.sort_unstable_by_key(|span| span.start);
-    let mut out = String::with_capacity(text.len());
-    let mut end = 0;
-    for span in spans {
-        if end == 0 || span.start > end {
-            out.push_str(&text[end..span.start]);
-            out.push_str(psyche_masking::SECRET);
-        }
-        end = end.max(span.end);
-    }
-    out.push_str(&text[end..]);
-    out
 }

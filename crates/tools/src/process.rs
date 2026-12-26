@@ -20,6 +20,8 @@ pub(crate) struct Process {
     output: PipeReader,
     bytes: Vec<u8>,
     metadata: Vec<u8>,
+    file_output: bool,
+    pub cut: Option<usize>,
     diagnosis: Option<String>,
     exceeded: bool,
     failed: bool,
@@ -124,6 +126,8 @@ impl Process {
             output,
             bytes: Vec::new(),
             metadata: Vec::new(),
+            file_output: name != "shell",
+            cut: None,
             diagnosis: None,
             exceeded: false,
             failed: false,
@@ -226,6 +230,21 @@ impl Process {
             if eof {
                 let mut text = self.partial();
                 self.raw_len = text.len();
+                if self.file_output {
+                    if !self.metadata.is_empty() {
+                        let bytes = self
+                            .metadata
+                            .as_slice()
+                            .try_into()
+                            .map_err(|_| io::ErrorKind::InvalidData)?;
+                        let cut = u32::from_be_bytes(bytes) as usize;
+                        if !text.is_char_boundary(cut) {
+                            return Err(io::ErrorKind::InvalidData.into());
+                        }
+                        self.cut = Some(cut);
+                    }
+                    return Ok(Some(text));
+                }
                 text.push_str(std::str::from_utf8(&self.metadata).map_err(io::Error::other)?);
                 if self.raw_len == 0 && status.success() && !text.is_empty() {
                     text = if text == "\n[exit status: 0]" {

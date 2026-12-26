@@ -66,15 +66,11 @@ impl<'a> Day<'a> {
     }
 
     fn sleep(&self) -> Sleep {
-        let earliest = self
-            .at
-            .saturating_add(self.setting.rules.min_sleep_ms)
-            .max(self.at.saturating_add(1));
         Sleep {
             agent: self.who.id.clone(),
             day: self.day,
             at: self.at,
-            next_wake: self.setting.upcoming(earliest - 1, self.who.wakes),
+            next_wake: clock::wakes_after(self.setting, self.who, self.at),
             went: vec![],
             summary: None,
             post: None,

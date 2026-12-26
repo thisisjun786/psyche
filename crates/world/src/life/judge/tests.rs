@@ -335,7 +335,12 @@ fn only_words_make_strangers_known_to_each_other() {
         mentions: vec![],
         leaves: false,
     };
-    for (words, met) in [(None, false), (Some(words), true)] {
+    let nod = Words {
+        say: " ".into(),
+        does: Some("Nods.".into()),
+        ..words.clone()
+    };
+    for (words, met) in [(None, false), (Some(nod), false), (Some(words), true)] {
         let mut life = awake(&s, t - HOUR);
         life.meeting = Some(Running {
             open: Open {

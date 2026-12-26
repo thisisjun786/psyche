@@ -98,7 +98,9 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 if open.held && open.meeting == close.meeting {
                     together(life, &open.encounter, open.at, close.until);
                     // Standing there without a word tells nobody who the other is.
-                    if running.turns.iter().any(|t| t.words.is_some()) {
+                    let spoke =
+                        |t: &Turn| t.words.as_ref().is_some_and(|w| !w.say.trim().is_empty());
+                    if running.turns.iter().any(spoke) {
                         life.met.insert(open.encounter.agents.clone().into());
                     }
                 }

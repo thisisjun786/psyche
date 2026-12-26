@@ -59,7 +59,7 @@ The folders still have the names they had in LINA. They change [soon after the m
 
 | Part | Today |
 | --- | --- |
-| **Icarus** | [`agent-runtime/`](agent-runtime/README.md) holds the runtime that LINA uses for sessions, model calls and tools. It does not build here yet: connections to two providers were taken out, and the code around them is not mended yet |
+| **Icarus** | [`agent-runtime/`](agent-runtime/README.md) holds the runtime that LINA uses for sessions, model calls and tools. It builds here. Its checks do not run in this repository's CI yet |
 | **Pieria** | No folder yet. `agents/prompts/base` holds the three texts that every agent of LINA starts from |
 | **Moirai** | [`cognition-engine/`](cognition-engine/README.md) holds the trust ranking, the ontology rules and the packing of memories. The parts that write to the database are in `core/src/memory` |
 | **Cradle** | `core/src/world` holds the records of the world. The engine is not written yet |

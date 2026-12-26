@@ -8,7 +8,7 @@ When something here runs again, take it off this page and out of the list in `ci
 
 | What | Why | When it comes back |
 | --- | --- | --- |
-| Runtime types, build and tests (`agent-runtime`) | Files that were taken out of the history are still imported, so it does not compile | The first work after the move |
+| Runtime types, build and tests (`agent-runtime`) | It builds and its tests run by hand. The job is not written yet | With #38 |
 | Format, Clippy and tests of the runtime's Rust | Belong to the same repair. The tests have never run in any CI | With the runtime |
 | `core/` | It includes texts and data of LINA, so it is named under `exclude` in `Cargo.toml` | When these places are cut |
 | Taking a bad merge back by itself (`auto-revert.yml`) | Needs its App and a full run to look at | Before the first normal pull request |

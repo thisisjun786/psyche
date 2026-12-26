@@ -2,9 +2,10 @@
 //! exit. This preserves ancestry across setsid, double forks and reparenting.
 //! Recovery requires the same PID namespace and a complete procfs view.
 //! After unexpected leader death only the original session and its attached
-//! descendants can be traced, and a surviving session member must authenticate
-//! the launch. Detached orphans already adopted elsewhere cannot be identified
-//! from this interface. The supervisor lifetime contract is essential.
+//! descendants can be traced. A surviving session member must authenticate
+//! the launch before a stop. Only macOS read-only listings can include
+//! candidates without this proof. Detached orphans adopted elsewhere cannot
+//! be identified from this interface. The supervisor lifetime contract is essential.
 //!
 //! Linux pidfds bind signals to the tasks we checked. Other platforms fail
 //! closed until they have an equivalent identity-safe signalling mechanism.

@@ -105,11 +105,28 @@ reported and left running, just like an opened application. Without a
 visible marker it may go undetected. The pipe belongs to the live worker.
 After a host crash, `Tools::survivors` inspects a recorded launch without
 taking the folder lock, waiting for exit or stopping anyone. If the worker
-also died, only the authenticated original session and its attached
-descendants can be identified. The list contains verified descendant PIDs
-and executable basenames, never arguments or marker-only programs. An
-empty list confirms exit. A worker alone, an identity race or an unreadable
-executable leaves the result uncertain. Keep an uncertain act unresolved.
+also died, it checks the original session and its attached descendants.
+The list contains PIDs and executable basenames, never arguments or
+marker-only programs.
+
+On macOS the list can include likely survivors when the session leader
+has died and the kernel returns only the arguments of every surviving
+session member. The session ID must match the worker PID, the effective
+UID must match the caller and no listed process may predate the worker.
+An unreadable process record or a visible environment that fails to
+authenticate the session cannot supply this fallback.
+
+XNU reserves the session ID while the session exists. Once it ends, a
+later session leader can reuse the number and itself exit before recovery.
+The checks cannot exclude that case. This evidence only supports displaying
+candidates. Reopening or stopping a leaderless session still requires
+authentication. See XNU [PID allocation](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/kern/kern_fork.c#L954-L974),
+[session lifetime](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/kern/kern_proc.c#L2849-L2878)
+and [environment omission](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/kern/kern_sysctl.c#L1480-L1499).
+
+An empty list confirms exit. A worker alone, an identity race or an
+unreadable executable leaves the result uncertain. Keep an uncertain act
+unresolved.
 
 The default shell limit is two minutes. The caller can choose up to thirty
 minutes. Tool data is bounded by `output::MAX_BYTES` per retained buffer.

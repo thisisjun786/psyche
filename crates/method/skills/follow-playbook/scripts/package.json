@@ -1,5 +1,6 @@
 {
   "name": "@psyche-skill/follow-playbook-tools",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {

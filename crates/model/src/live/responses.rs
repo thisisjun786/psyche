@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 
 use crate::usage::Observations;
 use psyche_types::{Block, Format, Json, ModelError, Piece, Stop, Usage};

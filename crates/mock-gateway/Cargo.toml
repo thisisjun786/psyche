@@ -1,5 +1,6 @@
 [package]
 name = "psyche-mock-magpie"
+license = "MIT"
 version.workspace = true
 edition = "2024"
 publish = false

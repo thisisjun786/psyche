@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use super::{Clock, Measurement, Recorder, SendGuard};
 use crate::wire;
 use psyche_types::{Format, Receipt, Request};

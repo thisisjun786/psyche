@@ -38,4 +38,6 @@ docker/entrypoint.sh text eol=lf
 paperthin/upstream/** -text
 pstack/upstream/** -text
 # The approved terms, which scripts/ci/check_ported_notices.py holds to their SHA-256.
-LICENSES/LINA-Module-1.1.txt -text
+/LICENSE -text
+core/LICENSE -text
+crates/core/LICENSE -text

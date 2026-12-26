@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Every order of two drivers on one seat: a crash at any point, a withdrawal, a stop and a start, giving way, an answer
 //! that is not known to be written. Two steps, the second made from the record of the first.
 use super::common::{Data, Engine, Seat};

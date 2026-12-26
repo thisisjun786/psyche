@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Project original evidence from ended runs. Only a stretch changes revision
 //! when a source falls. A surviving line retains its original identity.
 use crate::Sessions;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Data shared across the run, permission and record boundaries.
 //! These values describe requests and results. None grants authority.
 

@@ -111,6 +111,7 @@ async fn scripted(format: Format, error: bool) {
     assert_eq!(measurement.usage, Usage::default());
     let first = measurement.receipt((1, 1), &wire, None, None);
     assert_eq!(first.miss_reason.as_deref(), Some("first"));
+    assert_eq!(first.first_piece_ms, None);
     assert_eq!(first.sent_ms, 100);
     assert_eq!(first.ended_ms, 216_100);
     assert_eq!(
@@ -136,6 +137,7 @@ async fn scripted(format: Format, error: bool) {
         .unwrap()
         .receipt((1, 2), &next, None, Some((&wire, &first)));
     assert_eq!(first.front, retry.front);
+    assert_eq!(retry.first_piece_ms, Some(216_100));
     assert_eq!(retry.output, Some(8));
     assert_eq!(retry.attempt, 2);
     assert!(rx.try_recv().is_err());

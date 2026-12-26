@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 mod broken;
 mod classification;
+mod recovery;
 
 struct Ticks(AtomicU64);
 impl Clock for Ticks {
@@ -61,6 +62,7 @@ async fn retry_sends_identical_bytes_and_each_attempt_has_its_own_clock_samples(
         for answer in [
             "429 Too Many Requests\r\nRetry-After: 2\r\n\r\n{}",
             "200 OK\r\n\r\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[],\"usage\":{\"output_tokens\":3}}}\n\n",
+            "200 OK\r\n\r\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n",
             "200 OK\r\n\r\ndata: {\"type\":\"response.created\"}\n\n",
         ] {
             let (mut conn, _) = socket.accept().await.unwrap();
@@ -96,6 +98,10 @@ async fn retry_sends_identical_bytes_and_each_attempt_has_its_own_clock_samples(
         (At(12), Some(At(13)), At(14))
     );
     assert_eq!(b.usage.output, Some(3));
+    let mut empty = model.start(&w, &cancel).await.unwrap();
+    assert!(matches!(empty.next().await, Some(Ok(Piece::Usage(_)))));
+    assert!(matches!(empty.next().await, Some(Ok(Piece::End(_)))));
+    assert_eq!(rx.try_recv().unwrap().first_piece, None);
     let mut broken = model.start(&w, &cancel).await.unwrap();
     assert_eq!(broken.next().await, Some(Err(later())));
     assert_eq!(broken.next().await, None);

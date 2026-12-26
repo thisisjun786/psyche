@@ -228,15 +228,42 @@ async fn interruptible<T>(
     tokio::select! {
         biased;
         ()=cancelled=>Err(ModelError::Cancelled),
-        result=tokio::time::timeout(SILENCE,op)=>result.map_err(|_|later())?.map_err(|error|
-            if error.is_connect() || error.is_builder(){
-                ModelError::Fatal("Model gateway unavailable".into())
-            }else if error.is_timeout() || error.is_body() || error.is_decode(){
-                later()
-            }else{
-                ModelError::Fatal("Model connection failed".into())
-            }),
+        result = tokio::time::timeout(SILENCE, op) => result.map_err(|_| later())?.map_err(transport_error),
     }
+}
+
+fn transport_error(error: reqwest::Error) -> ModelError {
+    use std::{error::Error, io::ErrorKind};
+    if error.is_builder() {
+        return ModelError::Fatal("Invalid model configuration".into());
+    }
+    if error.is_timeout() || error.is_body() || error.is_decode() {
+        return later();
+    }
+    // Connect errors also include permanent TLS failures. Look for the
+    // underlying socket error both at connect time and while awaiting headers.
+    let mut cause = error.source();
+    while let Some(source) = cause {
+        if let Some(io) = source.downcast_ref::<std::io::Error>()
+            && matches!(
+                io.kind(),
+                ErrorKind::ConnectionRefused
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::UnexpectedEof
+                    | ErrorKind::NotConnected
+                    | ErrorKind::NetworkDown
+                    | ErrorKind::NetworkUnreachable
+                    | ErrorKind::HostUnreachable
+                    | ErrorKind::TimedOut
+            )
+        {
+            return later();
+        }
+        cause = source.source();
+    }
+    ModelError::Fatal("Model connection failed".into())
 }
 
 enum Decoder {
@@ -292,12 +319,11 @@ impl Answer<'_> {
                 }
                 .into();
                 if let Some(attempt) = &mut self.attempt {
-                    if !self.pieces.is_empty() {
-                        attempt.received()
-                    }
                     for piece in &self.pieces {
-                        if let Piece::Usage(usage) = piece {
-                            attempt.usage = usage.clone()
+                        match piece {
+                            Piece::Text(_) | Piece::Block(_) => attempt.received(),
+                            Piece::Usage(usage) => attempt.usage = usage.clone(),
+                            Piece::End(_) => {}
                         }
                     }
                 }

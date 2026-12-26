@@ -50,25 +50,37 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
                 | "permission_error"
                 | "invalid_api_key"
                 | "account_not_found"
-                | "no_available_accounts"
                 | "no_account"
-                | "gateway_unavailable"
-                | "account_unavailable"
+                | "unknown_account"
                 | "unauthorized"
         )
         || [
             "no such account",
             "account not found",
-            "no available account",
-            "no eligible account",
+            "unknown account",
             "invalid api key",
             "login required",
-            "gateway unavailable",
         ]
         .iter()
         .any(|s| message.contains(s))
     {
         return ModelError::Fatal("Model access unavailable".into());
+    }
+    // A gateway can report exhausted capacity inside an invalid-request envelope.
+    if matches!(
+        code,
+        "no_available_accounts" | "gateway_unavailable" | "account_unavailable"
+    ) || [
+        "no available account",
+        "no eligible account",
+        "gateway unavailable",
+    ]
+    .iter()
+    .any(|phrase| message.contains(phrase))
+    {
+        return ModelError::Later {
+            after_ms: retry.and_then(retry_delay),
+        };
     }
     if matches!(status, 400 | 413 | 422 | 200)
         && (matches!(

@@ -4,7 +4,7 @@ use psyche_types::Stop;
 use serde_json::json;
 use tokio::net::TcpListener;
 
-async fn run(format: Format, reply: Option<String>) -> Result<Stop, ModelError> {
+async fn run(format: Format, reply: String) -> Result<Stop, ModelError> {
     let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
@@ -22,12 +22,8 @@ async fn run(format: Format, reply: Option<String>) -> Result<Stop, ModelError> 
     let wire = gateway.wire(&request()).unwrap();
     let cancel = Cancel::default();
     let server = async move {
-        if let Some(reply) = reply {
-            let (mut stream, _) = broken::receive(&socket).await;
-            stream.write_all(reply.as_bytes()).await.unwrap();
-        } else {
-            drop(socket)
-        }
+        let (mut stream, _) = broken::receive(&socket).await;
+        stream.write_all(reply.as_bytes()).await.unwrap();
     };
     let client = async {
         let mut s = gateway.send(&wire, &cancel).await?;
@@ -72,7 +68,7 @@ async fn bad_request_content_and_model_name_are_repeatable_refusals() {
             (400, json!({"code":"content_policy_violation"})),
         ] {
             let body = json!({"error":error}).to_string();
-            let result = run(format, Some(reply(status, &body))).await;
+            let result = run(format, reply(status, &body)).await;
             assert!(
                 matches!(result, Err(ModelError::Refused(_))),
                 "{format:?} {error}: {result:?}"
@@ -82,7 +78,7 @@ async fn bad_request_content_and_model_name_are_repeatable_refusals() {
 }
 
 #[tokio::test]
-async fn login_missing_account_offline_and_ambiguous_do_not_count_against_the_source() {
+async fn login_unknown_account_and_ambiguous_failures_are_fatal() {
     for format in [Format::Messages, Format::Responses] {
         for (status, error) in [
             (401, json!({"type":"authentication_error"})),
@@ -90,7 +86,9 @@ async fn login_missing_account_offline_and_ambiguous_do_not_count_against_the_so
                 404,
                 json!({"type":"not_found_error","message":"account not found"}),
             ),
-            (503, json!({"code":"no_available_accounts"})),
+            (403, json!({"type":"permission_error"})),
+            (503, json!({"code":"account_not_found"})),
+            (401, json!({"code":"gateway_unavailable"})),
             (
                 400,
                 json!({"type":"invalid_request_error","message":"no such account"}),
@@ -99,13 +97,29 @@ async fn login_missing_account_offline_and_ambiguous_do_not_count_against_the_so
             (404, json!({"type":"not_found_error"})),
         ] {
             let body = json!({"error":error}).to_string();
-            let result = run(format, Some(reply(status, &body))).await;
+            let result = run(format, reply(status, &body)).await;
             assert!(
                 matches!(result, Err(ModelError::Fatal(_))),
                 "{format:?} {error}: {result:?}"
             );
         }
-        assert!(matches!(run(format, None).await, Err(ModelError::Fatal(_))));
+    }
+}
+
+#[tokio::test]
+async fn temporary_gateway_and_account_shortages_allow_retry() {
+    for format in [Format::Messages, Format::Responses] {
+        for error in [
+            json!({"code":"no_available_accounts"}),
+            json!({"type":"gateway_unavailable"}),
+            json!({"type":"invalid_request_error","message":"Gateway unavailable"}),
+            json!({"message":"No available accounts"}),
+        ] {
+            let body = json!({"error":error}).to_string();
+            assert_eq!(run(format, reply(503, &body)).await, Err(later()));
+            let event = format!("data: {{\"type\":\"error\",\"error\":{error}}}\n\n");
+            assert_eq!(run(format, reply(200, &event)).await, Err(later()));
+        }
     }
 }
 
@@ -125,7 +139,7 @@ async fn stream_errors_and_stop_reasons_keep_their_distinct_meanings() {
                     json!({"type":"response.failed","response":{"error":{"code":code}}})
                 }
             };
-            let result = run(format, Some(reply(200, &format!("data: {event}\n\n")))).await;
+            let result = run(format, reply(200, &format!("data: {event}\n\n"))).await;
             match code {
                 "context_length_exceeded" => assert_eq!(result, Err(ModelError::TooLong)),
                 "server_error" => assert_eq!(result, Err(later())),
@@ -143,6 +157,6 @@ async fn stream_errors_and_stop_reasons_keep_their_distinct_meanings() {
                 "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"no\"}]}]}}\n\n"
             }
         };
-        assert_eq!(run(format, Some(reply(200, body))).await, Ok(Stop::Refused));
+        assert_eq!(run(format, reply(200, body)).await, Ok(Stop::Refused));
     }
 }

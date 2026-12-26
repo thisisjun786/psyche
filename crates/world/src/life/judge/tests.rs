@@ -332,6 +332,21 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
     };
     assert_eq!(why(&life, &[], later), None);
     assert_eq!(why(&life, &["moss"], later), None, "still side by side");
+    let promise = |start, both: bool| {
+        let mut life = life.clone();
+        for (id, other) in [("fern", "moss"), ("moss", "fern")] {
+            if both || id == "fern" {
+                let mut step = visit("pier", start, &[other]);
+                step.plan = Some("promise#0".into());
+                plan(&mut life, id, step);
+            }
+        }
+        let met = tick(&s, &life, start).encounters;
+        met.first().map(|e| e.why)
+    };
+    assert_eq!(promise(later, true), Some(Meaning::Sought));
+    assert_eq!(promise(later, false), None, "only one of them came for it");
+    assert_eq!(promise(t + 2 * MINUTE, true), None, "the same talk again");
     let mut away = life.clone();
     away.stays.get_mut("fern").unwrap().place = "fern-home".into();
     assert_eq!(why(&away, &["moss"], later), Some(Meaning::Sought));

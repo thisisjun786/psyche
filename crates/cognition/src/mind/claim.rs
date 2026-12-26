@@ -60,6 +60,8 @@ pub enum Kind {
 pub enum Why {
     /// The world changed: the old claim was true until the new one began.
     Changed,
+    /// It stopped holding and nothing took its place. The new claim says so, and its `held.from` is the end of the old.
+    Ended,
     /// The old claim was never true. It stays as what was once believed.
     Corrected,
     /// Understood differently. Only for `Reading` and `Page`.

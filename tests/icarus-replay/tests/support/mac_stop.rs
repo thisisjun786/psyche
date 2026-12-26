@@ -3,15 +3,7 @@ use super::*;
 use std::io::Read;
 use std::process::{Command, Stdio};
 
-#[test]
-fn independent_marker_holder_survives_cleanup() {
-    let f = Fixture::new();
-    let hands = f.hands(env!("CARGO_BIN_EXE_replay-worker"));
-    let (id, mut worker) = f.start(
-        &mut f.open(),
-        &hands,
-        r#"{"command":"while [ ! -f ready ]; do sleep 0.01; done","timeout":5}"#,
-    );
+fn independent_program(id: &Identity) -> std::process::Child {
     let mut outsider = Command::new("python3")
         .args([
             "-c",
@@ -31,30 +23,68 @@ fn independent_marker_holder_survives_cleanup() {
         .unwrap()
         .read_exact(&mut [0])
         .unwrap();
+    outsider
+}
+
+#[test]
+fn independent_marker_holder_survives_cleanup() {
+    let f = Fixture::new();
+    let hands = f.hands(env!("CARGO_BIN_EXE_replay-worker"));
+    let (id, mut worker) = f.start(
+        &mut f.open(),
+        &hands,
+        r#"{"command":"while [ ! -f ready ]; do sleep 0.01; done; printf opened","timeout":5}"#,
+    );
+    let mut outsider = independent_program(&id);
+    assert!(matches!(block(hands.reopen(&id)), Reopened::Alive(_)));
     fs::write(f.dir.join("work/ready"), "").unwrap();
     let start = Instant::now();
     let result = block(worker.finish());
     assert!(start.elapsed() < Duration::from_secs(2));
-    assert_eq!(
-        result,
-        ActResult::Stopped {
-            gone: false,
-            text: "[stopped: cleanup unconfirmed; effects may be partial]\n".into()
-        }
-    );
-    assert!(matches!(block(hands.reopen(&id)), Reopened::Alive(_)));
-    let folder = fs::File::open(f.dir.join("work")).unwrap();
-    assert!(matches!(
-        folder.try_lock(),
-        Err(fs::TryLockError::WouldBlock)
-    ));
+    let ActResult::Completed(text) = result else {
+        panic!("expected foreground success, got {result:?}");
+    };
+    assert!(text.starts_with("opened\n"));
+    assert!(text.contains("[exit status: 0]"));
+    assert!(text.contains(&format!("still running (pid {}, ", outsider.id())));
+    assert!(matches!(block(hands.reopen(&id)), Reopened::Gone));
+    fs::File::open(f.dir.join("work"))
+        .unwrap()
+        .try_lock()
+        .unwrap();
+    assert!(outsider.try_wait().unwrap().is_none());
     assert!(outsider.wait().unwrap().success());
+}
+
+#[test]
+fn after_worker_crash_only_the_session_child_keeps_the_receipt_alive() {
+    let f = Fixture::new();
+    let hands = f.hands(env!("CARGO_BIN_EXE_replay-worker"));
+    let (id, mut worker) = f.start(
+        &mut f.open(),
+        &hands,
+        r#"{"command":"exec python3 -c 'import os,time\nopen(\"ready\",\"w\").close()\nend=time.monotonic()+6\nwhile time.monotonic()<end and not os.path.exists(\"done\"): time.sleep(0.01)'"}"#,
+    );
+    let mut outsider = independent_program(&id);
     let until = Instant::now() + Duration::from_secs(3);
-    while !matches!(block(hands.reopen(&id)), Reopened::Gone) {
+    while !f.dir.join("work/ready").exists() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(10));
     }
-    folder.try_lock().unwrap();
+    signal_worker(&id, libc::SIGKILL);
+    assert!(matches!(
+        block(worker.finish()),
+        ActResult::Stopped { gone: false, .. }
+    ));
+    assert!(matches!(block(hands.reopen(&id)), Reopened::Alive(_)));
+    fs::write(f.dir.join("work/done"), "").unwrap();
+    let until = Instant::now() + Duration::from_secs(2);
+    while !matches!(block(hands.reopen(&id)), Reopened::Gone) {
+        assert!(Instant::now() < until, "marker alone prevented recovery");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(outsider.try_wait().unwrap().is_none());
+    assert!(outsider.wait().unwrap().success());
 }
 
 fn signal_worker(id: &Identity, signal: i32) {

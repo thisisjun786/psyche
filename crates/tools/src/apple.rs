@@ -1,6 +1,6 @@
 //! Best-effort supervision for trusted development commands. Darwin has no
-//! subreaper or pidfd. A detached orphan that cleared the marker or changed
-//! user before discovery can escape, and PID reuse between the final identity
+//! subreaper or pidfd. A detached orphan that closed the pipe before
+//! discovery can escape, and PID reuse between the final identity
 //! check and kill cannot be excluded. This is not a confinement boundary.
 
 use std::collections::{HashMap, HashSet};
@@ -225,8 +225,59 @@ struct Launch {
     stop: bool,
 }
 
+struct Snapshot {
+    members: Vec<Task>,
+    programs: Vec<Task>,
+}
+
+fn program_name(bytes: &[libc::c_char]) -> String {
+    let name: Vec<_> = bytes
+        .iter()
+        .take_while(|&&c| c != 0)
+        .map(|&c| c as u8)
+        .collect();
+    let text = String::from_utf8_lossy(&name);
+    let text = text.trim();
+    if text.is_empty() {
+        return "unknown".into();
+    }
+    text.replace(
+        |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'),
+        "?",
+    )
+}
+
+fn report_programs(programs: Vec<Task>) {
+    use std::io::Write;
+
+    // Reserve space in the parent's 4096-byte metadata buffer for the
+    // foreground exit status and the background cleanup note.
+    let mut notes = String::new();
+    for task in programs {
+        let Ok(row) = info(task.pid) else { continue };
+        if Task::live(&row).ok() != Some(task) {
+            continue;
+        }
+        let name = if row.pbi_name[0] == 0 {
+            program_name(&row.pbi_comm)
+        } else {
+            program_name(&row.pbi_name)
+        };
+        let note = format!(
+            "\nProgram started by this command is still running (pid {}, {name}).",
+            task.pid
+        );
+        if notes.len() + note.len() > 3840 {
+            notes.push_str("\nAdditional programs omitted.");
+            break;
+        }
+        notes.push_str(&note);
+    }
+    let _ = io::stderr().write_all(notes.as_bytes());
+}
+
 impl Launch {
-    fn snapshot(&self, data: &mut [u8], known: &HashMap<u32, u64>) -> io::Result<Vec<Task>> {
+    fn snapshot(&self, data: &mut [u8], known: &HashMap<u32, u64>) -> io::Result<Snapshot> {
         let rows = listed()?.into_iter().filter(|&pid| pid > 1).map(|raw| {
             let pid = raw as u32;
             (pid, info(pid))
@@ -241,7 +292,7 @@ impl Launch {
         known: &HashMap<u32, u64>,
         rows: impl Iterator<Item = (u32, io::Result<libc::proc_bsdinfo>)>,
         mut marker: impl FnMut(Task) -> io::Result<bool>,
-    ) -> io::Result<Vec<Task>> {
+    ) -> io::Result<Snapshot> {
         let mut tasks = HashMap::new();
         let mut seen = HashSet::new();
         let mut uncertain_parents = HashSet::new();
@@ -303,6 +354,7 @@ impl Launch {
         }
         let mut children: HashMap<u32, Vec<Task>> = HashMap::new();
         let mut members = Vec::new();
+        let mut programs = Vec::new();
         let mut included = HashSet::new();
         let mut authenticated = false;
         let leader = tasks.contains_key(&self.pid);
@@ -317,8 +369,7 @@ impl Launch {
             // session members needed to authenticate a leaderless recovery.
             let inspect = task.pid == self.pid
                 || (original && !leader && !authenticated)
-                // A verified live leader suffices for recovery inspection,
-                // even while it reports an unresolved detached marker.
+                // A verified live leader suffices for recovery inspection.
                 || (!original
                     && (self.stop || !leader)
                     && task.uid == uid
@@ -352,9 +403,9 @@ impl Launch {
                 included.insert(task.pid);
             } else if marked {
                 // An application launched via another service can inherit
-                // the environment without ever belonging to our tree.
-                task.verify()?;
-                return Err(io::Error::other("unverified detached marker holder"));
+                // the environment without belonging to our tree. Never
+                // seed ancestry or remembered identities from this alone.
+                programs.push(task);
             }
         }
         if !authenticated && members.iter().any(|t| t.session == self.pid) {
@@ -385,7 +436,7 @@ impl Launch {
             }
             task.check_children(&included, &mut buffer)?;
         }
-        Ok(members)
+        Ok(Snapshot { members, programs })
     }
 
     fn stop(&self, members: &[Task], ended: &mut bool) -> io::Result<()> {
@@ -482,7 +533,10 @@ fn walk(
         {
             launch.writer = Some(pipe::Endpoints::writer(reader)?);
         }
-        let mut members = match launch.snapshot(&mut data, &known) {
+        let Snapshot {
+            mut members,
+            programs,
+        } = match launch.snapshot(&mut data, &known) {
             Err(e) if e.raw_os_error() == Some(libc::ESRCH) => {
                 empty = false;
                 continue;
@@ -504,6 +558,9 @@ fn walk(
             }
             // A process can fork and exit during a walk.
             if empty {
+                if inside {
+                    report_programs(programs);
+                }
                 return Ok(inside && ended);
             }
             empty = true;
@@ -551,6 +608,7 @@ mod tests {
             launch
                 .collect(&HashMap::new(), rows(), |_| Ok(false))
                 .unwrap()
+                .members
                 .is_empty()
         );
     }
@@ -562,6 +620,7 @@ mod tests {
             launch()
                 .collect(&HashMap::new(), rows, |_| Ok(false))
                 .unwrap()
+                .members
                 .is_empty()
         );
     }
@@ -576,6 +635,7 @@ mod tests {
             launch()
                 .collect(&HashMap::new(), rows, |_| Ok(false))
                 .unwrap()
+                .members
                 .is_empty()
         );
     }
@@ -588,7 +648,7 @@ mod tests {
             let members = launch().collect(&HashMap::new(), rows, |_| {
                 Err(io::Error::from_raw_os_error(code))
             });
-            assert!(members.unwrap().is_empty());
+            assert!(members.unwrap().members.is_empty());
         }
     }
 

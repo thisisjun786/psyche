@@ -9,18 +9,19 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+fn marker(name: &str) -> String {
+    format!(
+        "{}-{:?}-{name}",
+        std::process::id(),
+        std::thread::current().id()
+    )
+}
+
 fn launch(root: &Path, name: &str, args: serde_json::Value) -> Child {
     let mut command = Command::new(env!("CARGO_BIN_EXE_psyche-worker"));
     command
         .current_dir(root)
-        .env(
-            "PSYCHE_LAUNCH",
-            format!(
-                "{}-{:?}-{name}",
-                std::process::id(),
-                std::thread::current().id()
-            ),
-        )
+        .env("PSYCHE_LAUNCH", marker(name))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -39,6 +40,73 @@ fn launch(root: &Path, name: &str, args: serde_json::Value) -> Child {
     write!(input, "{name}{args}").unwrap();
     input.write_all(&[0xff]).unwrap();
     worker
+}
+
+#[test]
+fn opened_program_does_not_delay_a_write() {
+    let root = std::env::temp_dir().join(format!("opened-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let shell = launch(
+        &root,
+        "shell",
+        json!({
+            "command":"while [ ! -f ready ]; do sleep 0.01; done; printf opened; exit 7"
+        }),
+    );
+    // An independent launcher passes the environment but no worker descriptors.
+    let mut app = Command::new("python3")
+        .args([
+            "-c",
+            r#"
+import os, sys, time
+if os.fork() == 0:
+    os.setsid()
+    if os.fork() == 0:
+        print(os.getpid(), flush=True)
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not os.path.exists("done"):
+            time.sleep(0.01)
+    os._exit(0)
+os.wait()
+"#,
+        ])
+        .current_dir(&root)
+        .env("PSYCHE_LAUNCH", marker("shell"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = app.stdout.take().unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(&mut pipe), &mut line).unwrap();
+    let pid: u32 = line.trim().parse().unwrap();
+    assert!(app.wait().unwrap().success());
+    let start = Instant::now();
+    fs::write(root.join("ready"), "").unwrap();
+    let result = shell.wait_with_output().unwrap();
+    let write = launch(&root, "write", json!({"path":"next","content":"done"}))
+        .wait_with_output()
+        .unwrap();
+    let elapsed = start.elapsed();
+    // SAFETY: getsid only queries the helper's PID.
+    let alive = unsafe { libc::getsid(pid as i32) } > 0;
+    fs::write(root.join("done"), "").unwrap();
+    assert_eq!(pipe.read(&mut [0]).unwrap(), 0);
+    assert!(write.status.success());
+    assert_eq!(fs::read(root.join("next")).unwrap(), b"done");
+    fs::remove_dir_all(root).unwrap();
+    assert!(
+        alive && elapsed < Duration::from_secs(2),
+        "{elapsed:?} {result:?}"
+    );
+    assert_eq!(result.status.code(), Some(psyche_tools::TOOL_FAILED.into()));
+    assert_eq!(result.stdout, b"opened");
+    let notes = String::from_utf8(result.stderr).unwrap();
+    assert!(notes.contains("[exit status: 7]"));
+    assert!(notes.contains(&format!(
+        "Program started by this command is still running (pid {pid}, "
+    )));
+    assert!(notes.to_lowercase().contains("python"));
+    assert_eq!(notes.lines().count(), 3);
 }
 
 #[test]

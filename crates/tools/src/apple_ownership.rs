@@ -3,6 +3,15 @@ use std::io::Read;
 use std::process::{Command, Stdio};
 
 #[test]
+fn program_name_cannot_inject_worker_notes() {
+    let bytes = "app\r\n\t\u{1b}\u{85}\u{2028}\u{2029}name\0ignored"
+        .bytes()
+        .map(|b| b as libc::c_char)
+        .collect::<Vec<_>>();
+    assert_eq!(program_name(&bytes), "app???????name");
+}
+
+#[test]
 fn empty_argv_zero_does_not_hide_the_first_environment_entry() {
     // The last NUL before the assignment could also be alignment padding.
     let bytes = [
@@ -41,11 +50,23 @@ fn marker_alone_does_not_authorize_a_detached_process() {
     let result = launch.collect(&HashMap::new(), std::iter::once((pid, info(pid))), |_| {
         Ok(true)
     });
-    assert!(child.wait().unwrap().success());
-    assert!(
-        result.is_err(),
-        "a matching marker alone must leave ownership unresolved"
+    let ambiguous = launch.collect(&HashMap::new(), std::iter::once((pid, info(pid))), |_| {
+        Err(io::Error::other(AmbiguousMarker))
+    });
+    let remembered = launch.collect(
+        &HashMap::from([(pid, started(pid).unwrap())]),
+        std::iter::once((pid, info(pid))),
+        |_| panic!("known identities do not depend on the environment"),
     );
+    assert!(child.wait().unwrap().success());
+    assert!(ambiguous.is_err());
+    let known = remembered.unwrap();
+    assert_eq!(known.members.len(), 1);
+    assert!(known.programs.is_empty());
+    let snapshot = result.unwrap();
+    assert!(snapshot.members.is_empty());
+    assert_eq!(snapshot.programs.len(), 1);
+    assert_eq!(snapshot.programs[0].pid, pid);
 }
 
 #[test]

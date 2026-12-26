@@ -73,10 +73,18 @@ reader before confirming cleanup. If a writer remains, the worker looks
 for matching pipe endpoints and checks each holder's identity. An open
 pipe with no identifiable holder leaves cleanup unconfirmed.
 
-A daemon that closes all inherited descriptors, leaves the session and
-loses its observable marker before discovery can still escape. The pipe
-belongs to the live worker. Recovery assumes the worker survives a host
-crash. If identity or termination is uncertain, keep the act unresolved.
+On macOS, an application opened through a system service can inherit the
+launch marker without belonging to the worker's process tree. If the marker
+is the only link, the worker reports the program's PID and name alongside
+the foreground exit status and leaves it running. It releases the folder
+lock, and that program alone does not keep the act alive during recovery.
+
+A daemon that closes all inherited descriptors and detaches before the
+worker identifies it can escape cleanup. With only a visible marker it is
+reported and left running, just like an opened application. Without a
+visible marker it may go undetected. The pipe belongs to the live worker.
+Recovery assumes the worker survives a host crash. If identity or
+termination is uncertain, keep the act unresolved.
 
 The default shell limit is two minutes. The caller can choose up to thirty
 minutes. Tool data is bounded by `output::MAX_BYTES` per retained buffer.

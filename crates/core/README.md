@@ -67,9 +67,20 @@ psyche cache --session first --jsonl
 
 In a new session the model can ask to `delegate` a named task. Approve
 the request in chat or use `--allow delegate` for one `run`. Each child
-uses the parent's model and its own journal. It can answer from the task
-and inherited instructions. It has no tools and cannot delegate further.
-Resume the parent to collect an interrupted child's answer.
+uses the parent's model and its own journal. The child can use file and
+shell tools within its granted directory. It cannot delegate, change
+memory or ask for permission. In `chat` and `rpc`, a child can read and
+answer. Writes and commands require `run` with the corresponding `--allow`
+names, for example `--allow delegate,write` or `--allow delegate,shell`.
+The task must also grant the tool. A child shell
+requires operating system confinement and is refused when unavailable.
+Existing sessions keep the tools they opened with.
+
+Resume the parent to collect an interrupted child's answer. Child journals
+are excluded from `sessions`, `resume`, `run` by ID and `fork`. New
+immediate words leave the child running. Stopping the parent stops its
+children. After a forced end, recovery stops a verified surviving child
+worker and reports uncertain effects without repeating the command.
 
 `resume` alone chooses the most recent session. An ID, title or list number
 must resolve unambiguously. `--session` opens or creates an ID. `--name`
@@ -162,9 +173,9 @@ be strictly earlier than `close`. All times are Unix milliseconds.
 A missing or repeated day name disables Cradle for that start. Psyche
 prints a warning and continues the conversation.
 
-`psyche cache` reports conversation and engine totals separately when
-engine calls are present. `psyche cache --session first` shows only that
-conversation. Add `--jsonl` to inspect each attempt. Rejected attempts
+`psyche cache` separates conversation, child and engine usage. When there
+are child journals, the total includes all three. `psyche cache --session first`
+shows that conversation and its children. Add `--jsonl` to inspect each attempt. Rejected attempts
 keep their reported counts for inspection and are excluded from totals
 and misses. A question mark indicates a missing count.
 

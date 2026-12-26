@@ -183,6 +183,13 @@ impl Backend for App {
     fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<listing::CacheReceipt>, Failure> {
         index::receipts(dir, session)
     }
+    fn child_receipts(
+        &self,
+        dir: &Path,
+        selected: Option<&str>,
+    ) -> Result<Vec<listing::ChildUsage>, Failure> {
+        index::children(dir, selected)
+    }
     fn engine_receipts(
         &self,
         dir: &Path,
@@ -263,7 +270,7 @@ impl Backend for App {
             Err(e) => return Err(Failure(Exit::Session, e.to_string())),
         };
         let store = Locked(Arc::new(store));
-        let gate = hands::gate();
+        let gate = hands::live_gate(key.clone(), std::mem::take(&mut folder.child_allow));
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -273,6 +280,9 @@ impl Backend for App {
             .map_err(storage)?;
         let journal = journal.with_hidden(hidden.clone());
         let items = journal.items().map_err(storage)?;
+        if index::parent(&items).is_some() {
+            return Err(Failure::new(Exit::Session, "resume the parent session"));
+        }
         let mut update = if items.is_empty() {
             None
         } else {
@@ -308,7 +318,11 @@ impl Backend for App {
         ));
         let parent = key.clone();
         let sessions = db.clone();
-        let mut parts = Parts::new(gateway, gate, move |requested| {
+        let model = crate::children::ChildGuidance {
+            gateway,
+            parent: opening.affinity.clone(),
+        };
+        let mut parts = Parts::new(Arc::new(model), gate, move |requested| {
             if requested == &parent {
                 return Ok(store.clone());
             }
@@ -328,6 +342,8 @@ impl Backend for App {
         parts.context_window = context_window;
         parts.hidden = hidden.clone();
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir)?;
+        parts.child_hands = Some(crate::children::factory(&opening.grant, dir)?);
+        parts.child_tools = hands::worker_tool;
         parts.classify = hands::classify;
         let mut plugs = psyche_outlets::outlets::Plugs::default();
         let seat = Arc::new(

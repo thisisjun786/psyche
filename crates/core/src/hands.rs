@@ -27,12 +27,25 @@ pub fn classify(name: &str) -> Kind {
     }
 }
 
-struct Policy;
+struct Policy {
+    parent: Option<SessionKey>,
+    allow: Vec<String>,
+}
 
 impl Rules for Policy {
-    fn may(&self, _: &SessionKey, call: &Call, said_yes: bool) -> Option<bool> {
+    fn may(&self, key: &SessionKey, call: &Call, said_yes: bool) -> Option<bool> {
         if call.act.kind != classify(&call.tool) {
             return Some(false);
+        }
+        if let Some(parent) = &self.parent
+            && key != parent
+        {
+            if key.owner != parent.owner || !worker_tool(&call.tool) {
+                return Some(false);
+            }
+            if self.allow.iter().any(|s| s == "all" || s == &call.tool) {
+                return Some(true);
+            }
         }
         match call.act.kind {
             Kind::Read => Some(true),
@@ -44,7 +57,21 @@ impl Rules for Policy {
 /// Require an answer verified by the gate for each outward action.
 #[must_use]
 pub fn gate() -> Gate {
-    Gate::new(Box::new(Policy))
+    Gate::new(Box::new(Policy {
+        parent: None,
+        allow: Vec::new(),
+    }))
+}
+
+pub(crate) fn live_gate(parent: SessionKey, allow: Vec<String>) -> Gate {
+    Gate::new(Box::new(Policy {
+        parent: Some(parent),
+        allow,
+    }))
+}
+
+pub(crate) fn worker_tool(name: &str) -> bool {
+    catalog::is_read(name) || matches!(name, "write" | "edit" | "shell")
 }
 
 /// Bind the authenticated session to the worker installed beside `psyche`.
@@ -55,6 +82,11 @@ pub fn gate() -> Gate {
 /// executable or journal through the working folder.
 pub fn hands(key: SessionKey, folder: &str, dir: &Path) -> Result<Arc<dyn Tools>, Failure> {
     let root = Path::new(folder).canonicalize()?;
+    let worker = checked_worker(&root, dir)?;
+    Ok(Arc::new(Hands::new(key, root, worker)))
+}
+
+pub(crate) fn checked_worker(root: &Path, dir: &Path) -> Result<std::path::PathBuf, Failure> {
     let sibling = std::env::current_exe()?.with_file_name("psyche-worker");
     let worker = sibling.canonicalize().map_err(|_| {
         Failure::new(
@@ -69,11 +101,11 @@ pub fn hands(key: SessionKey, folder: &str, dir: &Path) -> Result<Arc<dyn Tools>
             "psyche-worker must be executable",
         ));
     }
-    if worker.starts_with(&root) || dir.canonicalize()?.starts_with(&root) {
+    if worker.starts_with(root) || dir.canonicalize()?.starts_with(root) {
         return Err(Failure::new(
             Exit::Config,
             "keep psyche-worker and the sessions directory outside the working folder",
         ));
     }
-    Ok(Arc::new(Hands::new(key, root, worker)))
+    Ok(worker)
 }

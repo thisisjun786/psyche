@@ -143,11 +143,21 @@ may still quote a withdrawn fact. Start fresh to exclude those answers.
 An error without a run rejects a request. `id` is null when unreadable.
 On EOF let accepted work finish. A pending question stays unanswered.
 
+`delegate` takes `name`, `task`, optional relative `folder` and optional
+`tools`. Omitting `tools` inherits the parent's file and shell catalog.
+An empty array grants no tools. A child cannot delegate, use memory tools
+or ask for permission. In `chat` and `rpc`, a child can read and answer.
+Writing or running commands requires `run` with `--allow` for both
+`delegate` and the requested tool. Immediate words leave the child running. Stop
+applies to the parent and its children. Resume through the parent.
+
 `cache --jsonl` emits one `usage` object per conversation attempt with
 `session` set to the session ID and `engine` set to null. Without a session
-selector it lists all local conversations followed by private attempts
+selector it lists all local conversations and their children followed by private attempts
 from the local person's engine receipt files. Engine rows have `engine`
 set to `moirai` or `cradle` and `session`, `seq` and `run` set to null.
+Child rows have the child's `session`, its `parent` ID and a null `engine`.
+Selecting a parent includes its child rows and excludes engine attempts.
 `step` and `fence` identify the claim. `claim_attempt` numbers sends within
 that claim, while `attempt` numbers sends within one request. A process
 killed during a send leaves no row for that send. Damaged lines are

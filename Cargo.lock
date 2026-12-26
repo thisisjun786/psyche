@@ -1094,6 +1094,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "psyche-tools"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "libc",
+ "psyche-outlets",
+ "psyche-record",
+ "psyche-types",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "psyche-types"
 version = "0.1.0-alpha.2"
 

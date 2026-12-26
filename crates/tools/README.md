@@ -1,0 +1,57 @@
+# Session tools
+
+`psyche-tools` defines the fixed catalog for a session. `read`, `find`, `grep`
+and `ls` can run together. `write`, `edit` and `shell` take an exclusive lock
+on the session directory. A host can use the same catalog for a code editor
+or a document assistant.
+
+Build `psyche-worker` with `cargo build --locked -p psyche-tools`. Use
+`tools()` at session creation and `Hands::new` with the authenticated session
+key and absolute paths to the session folder and trusted executable. Pass
+the adapter and a single `Begun` to `Session::launch`. Only record can
+issue the matching release after it syncs the launch. A cancelled `finish`
+leaves the handle available for `stop`. On restart use `Session::recover`.
+An arbitrary shell effect without a receipt stays unknown after termination.
+
+The host must supply a trusted worker executable and a private session folder.
+Keep the journal and executable outside it. Exclude external hard links,
+nested mounts and concurrent moves out of the folder. The file tools open
+one component at a time without following links. Writes publish by rename.
+Interrupted writes may leave a staging file. Edits match the original UTF-8
+text exactly, including line endings. Search includes ignored files.
+
+Shell calls run with the caller's environment and working folder by default.
+They can access the same files and programs as the caller, so authorize only
+commands you trust. Every worker removes `ICARUS_API_KEY` and `ICARUS_BASE_URL`.
+File workers and explicitly confined shells start with an empty environment
+apart from the launch marker. The parent retains the request until the journal has synced the
+launch identity. Closing the gate before the last byte leaves the request
+inert. The worker protocol is private to the host. It provides no protection
+against a user who can already run arbitrary programs as the host account.
+
+Use `Hands::with_confinement(true)` to require shell confinement. It needs
+native x86-64 Linux, Landlock ABI 6 and seccomp. Unsupported hosts refuse
+the call. A confined shell has a limited set of
+system utilities, runtime libraries and read access to the null device.
+File contents and directory listings outside the session are restricted.
+Some metadata queries can still succeed.
+
+The foreground command determines success. When it exits, the worker ends
+remaining background jobs and reports that cleanup. Linux uses pidfds and
+a subreaper to track children even when they start a new session.
+macOS checks the session, ancestry and inherited launch marker and rechecks
+the start time before each signal. Darwin cannot pin the PID across the
+last check and signal. Detached orphans that discard the marker can be
+unidentifiable. Recovery assumes the worker survives a host
+crash. If identity or termination is uncertain, keep the act unresolved.
+
+The default shell limit is two minutes. The caller can choose up to thirty
+minutes. Tool data is bounded by `output::MAX_BYTES` per retained buffer.
+This is not a limit on total resident memory of a command. When output
+exceeds the limit, end the tree and report the partial result. Keep raw
+progress private. Pass `Stopped::into_result()` or the result from `finish`
+through `into_entry` to record. A confirmed stop is `Cut`, an unconfirmed
+one is `Unknown`. Only the record masks results. Apply `output::page` and
+`output::preview` to the full masked text.
+
+Run `cargo test --locked -p psyche-tools` from the workspace root.

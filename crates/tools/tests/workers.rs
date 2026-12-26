@@ -1,0 +1,502 @@
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+
+#[path = "../src/process.rs"]
+mod process;
+#[path = "../src/tree.rs"]
+mod tree;
+
+use process::Process;
+use psyche_tools::{TOOL_FAILED, catalog, output};
+use serde_json::json;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+struct Session(PathBuf);
+
+impl Session {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "worker-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn gate(&self, name: &str, args: serde_json::Value) -> Process {
+        Process::gated(
+            Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
+            &self.0,
+            name,
+            &args.to_string(),
+        )
+        .unwrap()
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn finish(worker: &mut Process) -> String {
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(text) = worker.poll().unwrap() {
+            return text;
+        }
+        assert!(Instant::now() < until, "worker failed to exit");
+    }
+}
+
+#[test]
+fn empty_successes_explain_what_was_empty() {
+    let session = Session::new();
+    for (name, args, expected) in [
+        ("shell", json!({"command":":"}), "(no output)"),
+        ("find", json!({"pattern":"absent"}), "No matching paths."),
+        ("grep", json!({"pattern":"absent"}), "No matching lines."),
+        ("ls", json!({}), "Empty directory."),
+        (
+            "shell",
+            json!({"command":"printf ' '"}),
+            " \n[exit status: 0]",
+        ),
+    ] {
+        let mut worker = session.gate(name, args);
+        worker.release().unwrap();
+        assert_eq!(finish(&mut worker), expected, "{name}");
+        assert!(!worker.failed());
+    }
+}
+
+#[test]
+fn no_release_no_write_and_wrong_identity_cannot_stop() {
+    let session = Session::new();
+    let args = json!({"path":"a","content":"ok"});
+    let mut worker = session.gate("write", args.clone());
+    let pid = worker.pid();
+    assert!(tree::stop(pid, worker.start + 1, &worker.nonce).is_err());
+    assert!(tree::stop(pid, worker.start, "wrong").is_err());
+    assert!(tree::inspect(pid, worker.start, &worker.nonce).unwrap());
+    worker.interrupt("Stopped").unwrap();
+    assert!(!session.0.join("a").exists());
+    let mut worker = session.gate("write", args);
+    worker.release().unwrap();
+    assert!(worker.release().is_err());
+    assert_eq!(finish(&mut worker), "Wrote 2 bytes to a");
+    assert_eq!(fs::read(session.0.join("a")).unwrap(), b"ok");
+}
+
+#[test]
+fn torn_release_after_valid_json_cannot_publish() {
+    use std::process::{Command, Stdio};
+    let session = Session::new();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_psyche-worker"))
+        .current_dir(&session.0)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"\0\0\0\x05write{\"path\":\"effect\",\"content\":\"oops\"}\n")
+        .unwrap();
+    assert!(!child.wait().unwrap().success());
+    assert!(!session.0.join("effect").exists());
+}
+
+#[test]
+fn oversized_arguments_are_refused_without_a_write() {
+    let session = Session::new();
+    let mut worker = session.gate(
+        "write",
+        json!({
+            "path":"effect","content":"a".repeat(psyche_tools::output::MAX_BYTES)
+        }),
+    );
+    worker.release().unwrap();
+    assert!(finish(&mut worker).contains("arguments exceed"));
+    assert!(worker.failed());
+    assert!(!session.0.join("effect").exists());
+}
+
+#[test]
+fn reads_overlap_while_writes_are_serialized() {
+    let session = Session::new();
+    fs::write(session.0.join("file"), "before").unwrap();
+    let lock = fs::File::open(&session.0).unwrap();
+    lock.lock().unwrap();
+    let mut write = session.gate("write", json!({"path":"file","content":"after"}));
+    let mut read = session.gate("read", json!({"path":"file"}));
+    let mut grep = session.gate("grep", json!({"pattern":"before"}));
+    for worker in [&mut write, &mut read, &mut grep] {
+        worker.release().unwrap();
+    }
+    assert_eq!(finish(&mut grep), "file:1:before");
+    assert_eq!(finish(&mut read), "before");
+    assert_eq!(write.poll().unwrap(), None);
+    drop(lock);
+    assert_eq!(finish(&mut write), "Wrote 5 bytes to file");
+}
+
+fn assert_reaped(pid: u32) {
+    let end = Instant::now() + Duration::from_secs(1);
+    loop {
+        match tree::started(pid) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) if cfg!(target_os = "macos") && e.raw_os_error() == Some(libc::ESRCH) => return,
+            Err(e) => panic!("cannot check PID {pid}: {e}"),
+            Ok(_) => assert!(Instant::now() < end, "PID {pid} survived"),
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn interrupt_tree(detach: bool, stop: bool) {
+    let session = Session::new();
+    let prefix = if detach {
+        r#"python3 -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' "#
+    } else {
+        ""
+    };
+    let command = format!(
+        r#"echo $$ > child
+           {prefix}/bin/sh -c 'trap "" TERM; echo $$; echo $$ > grandchild; : > ready; exec sleep 20' &
+           wait"#
+    );
+    let timeout = if stop { 30 } else { 1 };
+    let mut worker = session.gate("shell", json!({"command":command,"timeout":timeout}));
+    worker.release().unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while !session.0.join("ready").exists() {
+        assert_eq!(worker.poll().unwrap(), None);
+        assert!(Instant::now() < end, "grandchild never started");
+    }
+    let [child, grandchild] = ["child", "grandchild"].map(|file| {
+        let text = fs::read_to_string(session.0.join(file)).unwrap();
+        let pid = text.trim().parse::<u32>().unwrap();
+        tree::started(pid).unwrap();
+        pid
+    });
+    assert_ne!(child, grandchild);
+    let (result, reason) = if stop {
+        (
+            worker.interrupt("Stopped by user").unwrap(),
+            "Stopped by user",
+        )
+    } else {
+        (finish(&mut worker), "Time limit exceeded")
+    };
+    assert!(
+        result.contains(&format!("{reason}. Effects may be partial.")),
+        "{result}"
+    );
+    assert_eq!(result.lines().next().unwrap(), grandchild.to_string());
+    assert_reaped(child);
+    assert_reaped(grandchild);
+    assert!(!tree::inspect(worker.pid(), worker.start, &worker.nonce).unwrap());
+}
+
+#[test]
+fn timeout_preserves_output_and_reaps_grandchild() {
+    interrupt_tree(false, false);
+}
+
+#[test]
+fn timeout_reaps_detached_grandchild() {
+    interrupt_tree(true, false);
+}
+
+#[test]
+fn stop_preserves_output_and_reaps_attached_and_detached_descendants() {
+    interrupt_tree(false, true);
+    interrupt_tree(true, true);
+}
+
+#[test]
+fn excessive_output_stops_the_producer_and_reports_the_limit() {
+    let session = Session::new();
+    let mut worker = session.gate(
+        "shell",
+        json!({
+            "command":"while :; do printf '%4096s' x; done",
+            "timeout":30
+        }),
+    );
+    worker.release().unwrap();
+    let result = finish(&mut worker);
+    let (data, notice) = result.split_once('\n').unwrap();
+    assert_eq!(data.len(), psyche_tools::output::MAX_BYTES);
+    assert_eq!(notice, "Output limit exceeded. Effects may be partial.");
+    assert!(!tree::inspect(worker.pid(), worker.start, &worker.nonce).unwrap());
+}
+
+#[test]
+fn longer_deadline_allows_command_to_finish() {
+    let session = Session::new();
+    let mut worker = session.gate(
+        "shell",
+        json!({"command":"sleep 2 && printf done","timeout":121}),
+    );
+    worker.release().unwrap();
+    assert_eq!(finish(&mut worker), "done\n[exit status: 0]");
+    assert!(!worker.failed());
+}
+
+#[test]
+fn human_stop_and_cut_preserve_output() {
+    for reason in ["Stopped by user", "Cut"] {
+        let session = Session::new();
+        let mut worker = session.gate(
+            "shell",
+            json!({
+                "command":"printf early; printf diagnostic >&2; printf ok > ready; sleep 20; printf late > effect"
+            }),
+        );
+        worker.release().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !session.0.join("ready").exists() {
+            assert_eq!(worker.poll().unwrap(), None);
+            assert!(Instant::now() < end);
+        }
+        let text = worker.interrupt(reason).unwrap();
+        assert!(text.starts_with("earlydiagnostic"), "{text}");
+        assert!(text.ends_with(&format!("{reason}. Effects may be partial.")));
+        assert!(!tree::inspect(worker.pid(), worker.start, &worker.nonce).unwrap());
+        assert!(!session.0.join("effect").try_exists().unwrap());
+    }
+}
+
+#[test]
+fn default_shell_inherits_environment_without_icarus_credentials() {
+    const CHILD: &str = "PSYCHE_TEST_SHELL_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "default_shell_inherits_environment_without_icarus_credentials",
+            ])
+            .env(CHILD, "1")
+            .env("WORKER_TEST_VALUE", "synthetic value")
+            .env("ICARUS_API_KEY", "synthetic-key")
+            .env("ICARUS_BASE_URL", "https://example.invalid")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let session = Session::new();
+    let command = r#"env /bin/sh -c '
+        test "$WORKER_TEST_VALUE" = "synthetic value" &&
+        test -z "${ICARUS_API_KEY+x}" &&
+        test -z "${ICARUS_BASE_URL+x}" &&
+        printf clean'"#;
+    let mut worker = session.gate("shell", json!({"command":command}));
+    worker.release().unwrap();
+    assert_eq!(finish(&mut worker), "clean\n[exit status: 0]");
+    assert!(!worker.failed());
+}
+
+#[test]
+fn default_shell_runs_available_development_tools() {
+    let session = Session::new();
+    for tool in ["git", "cargo", "python3", "node", "make"] {
+        let available = std::process::Command::new(tool)
+            .current_dir(&session.0)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if available {
+            let command = format!("{tool} --version >/dev/null 2>&1 && printf ok");
+            let mut worker = session.gate("shell", json!({"command":command}));
+            worker.release().unwrap();
+            assert_eq!(finish(&mut worker), "ok\n[exit status: 0]", "{tool}");
+            assert!(!worker.failed());
+        }
+    }
+}
+
+#[test]
+fn foreground_exit_ends_background_server_and_preserves_status() {
+    for status in [0, 7] {
+        let session = Session::new();
+        let command = format!("sleep 30 & echo $! > server; printf done; exit {status}");
+        let mut worker = session.gate("shell", json!({"command":command}));
+        let start = Instant::now();
+        worker.release().unwrap();
+        let text = finish(&mut worker);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(text.starts_with("done"), "{text}");
+        assert!(text.contains(&format!("[exit status: {status}]")), "{text}");
+        assert!(text.contains("Background processes ended."), "{text}");
+        assert_eq!(worker.failed(), status != 0);
+        let pid = fs::read_to_string(session.0.join("server")).unwrap();
+        assert_reaped(pid.trim().parse().unwrap());
+    }
+}
+
+#[test]
+fn explicit_confinement_restricts_writes_or_refuses_to_launch() {
+    let session = Session::new();
+    let root = session.0.join("root");
+    fs::create_dir(&root).unwrap();
+    let args = json!({"command":"printf ok > inside && printf bad > ../outside"});
+    let mut worker = Process::gated_with(
+        Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
+        &root,
+        "shell",
+        &args.to_string(),
+        true,
+    )
+    .unwrap();
+    worker.release().unwrap();
+    let text = finish(&mut worker);
+    assert!(worker.failed(), "{text}");
+    assert!(!session.0.join("outside").try_exists().unwrap());
+    #[cfg(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_pointer_width = "64"
+    ))]
+    // SAFETY: this ABI version query reads no user memory.
+    let supported = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            std::ptr::null::<u8>(),
+            0,
+            1,
+        ) >= 6
+    };
+    #[cfg(not(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_pointer_width = "64"
+    )))]
+    let supported = false;
+    if supported {
+        assert_eq!(fs::read(root.join("inside")).unwrap(), b"ok");
+        assert!(text.contains("[exit status:"), "{text}");
+    } else {
+        assert!(
+            text.starts_with("Tool refused: shell confinement"),
+            "{text}"
+        );
+        assert!(!root.join("inside").try_exists().unwrap());
+    }
+}
+
+#[test]
+fn failure_is_independent_of_output_text() {
+    let session = Session::new();
+    for (name, args, prefix) in [
+        ("edit", json!({}), "Tool refused: invalid edit arguments"),
+        (
+            "read",
+            json!({"path":"missing.txt"}),
+            "Tool refused: missing.txt",
+        ),
+    ] {
+        let mut worker = session.gate(name, args);
+        worker.release().unwrap();
+        let text = finish(&mut worker);
+        assert!(text.starts_with(prefix), "{text}");
+        assert!(worker.failed());
+    }
+    for status in [0, 9] {
+        let command = format!("printf 'Tool refused: example'; exit {status}");
+        let mut worker = session.gate("shell", json!({"command":command}));
+        worker.release().unwrap();
+        assert_eq!(
+            finish(&mut worker),
+            format!("Tool refused: example\n[exit status: {status}]")
+        );
+        assert_eq!(worker.failed(), status != 0);
+    }
+}
+
+#[test]
+fn stable_script_with_errors_and_a_disjoint_edit() {
+    let session = Session::new();
+    for (name, args, expected) in [
+        (
+            "write",
+            json!({"path":"a/b","content":"one two"}),
+            "Wrote 7 bytes to a/b",
+        ),
+        (
+            "edit",
+            json!({"path":"a/b","edits":[{"oldText":"one","newText":"two"},{"oldText":"two","newText":"one"}]}),
+            "Applied 2 edits to a/b",
+        ),
+        ("find", json!({"pattern":"b"}), "a/b"),
+        ("ls", json!({}), "a/"),
+        ("grep", json!({"pattern":"two"}), "a/b:1:two one"),
+        ("read", json!({"path":"a/b"}), "two one"),
+        ("unavailable", json!({}), "Tool refused: not available now"),
+        (
+            "write",
+            json!({"path":"../x","content":"bad"}),
+            "Tool refused: ../x: parent traversal is forbidden",
+        ),
+        ("read", json!({"path":"a/b"}), "two one"),
+    ] {
+        let mut worker = session.gate(name, args);
+        worker.release().unwrap();
+        assert_eq!(finish(&mut worker), expected);
+    }
+}
+
+#[test]
+fn catalog_survives_restart_and_unavailable_calls() {
+    use psyche_tools::catalog::catalog;
+    const CHILD: &str = "PSYCHE_TEST_CATALOG_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let session = Session::new();
+        let mut worker = session.gate("unavailable", json!({}));
+        worker.release().unwrap();
+        assert_eq!(finish(&mut worker), "Tool refused: not available now");
+        let mut previous: serde_json::Value =
+            serde_json::from_slice(&fs::read("opening.json").unwrap()).unwrap();
+        // A tools-only build reads JSON objects in key order. Other hosts
+        // can enable insertion order through an unrelated dependency.
+        previous.sort_all_objects();
+        let reopened = serde_json::to_vec(&catalog()).unwrap();
+        assert_eq!(reopened, serde_json::to_vec(&previous).unwrap());
+        assert_eq!(reopened, fs::read("opening.json").unwrap());
+        return;
+    }
+    let session = Session::new();
+    fs::write(
+        session.0.join("opening.json"),
+        serde_json::to_vec(&catalog()).unwrap(),
+    )
+    .unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "catalog_survives_restart_and_unavailable_calls"])
+        .current_dir(&session.0)
+        .env(CHILD, "1")
+        .status()
+        .unwrap();
+    assert!(result.success());
+}
+
+#[test]
+fn catalog_edit_preserves_unmatched_text() {
+    let session = Session::new();
+    fs::write(session.0.join("plan.txt"), "red fox").unwrap();
+    let mut worker = session.gate(
+        "edit",
+        json!({
+            "path":"plan.txt","edits":[{"oldText":"red","newText":"blue"}]
+        }),
+    );
+    worker.release().unwrap();
+    assert_eq!(finish(&mut worker), "Applied 1 edits to plan.txt");
+    assert_eq!(fs::read(session.0.join("plan.txt")).unwrap(), b"blue fox");
+}

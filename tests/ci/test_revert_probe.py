@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+from http.client import IncompleteRead
 
 import pytest
 
@@ -91,7 +92,9 @@ def test_exact_opaque_signature(actions, key, step, log):
     assert ci.signature("o/r", 17, 1, key) != original
 
 
-@pytest.mark.parametrize("error", [OSError("signed address"), RuntimeError("signed address")])
+@pytest.mark.parametrize("error", [
+    OSError("signed address"), RuntimeError("signed address"), IncompleteRead(b"signed address"), ValueError("signed address"),
+])
 def test_unreadable_log_names_the_request_only(actions, monkeypatch, error):
     def fail(job_id):
         raise error

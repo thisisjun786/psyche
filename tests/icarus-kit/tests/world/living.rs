@@ -275,6 +275,25 @@ impl Town {
         }
     }
 
+    /// Like `live`, but in one process that never restarts.
+    async fn stay(&self, living: &Living, from: u64, until: u64) {
+        let (mut now, cancel) = (from, Cancel::default());
+        loop {
+            match self.work(living, self.seat(), now, &cancel).await {
+                Outcome::Committed(Committed::Written(_)) => continue,
+                Outcome::Quiet => {}
+                other => panic!("at {now}: {other:?}"),
+            }
+            match living.wake_at(&owner(), At(now)).await.unwrap() {
+                Some(At(next)) if next <= until => {
+                    assert!(next > now, "asked to wake at {next}, not after {now}");
+                    now = next;
+                }
+                _ => return,
+            }
+        }
+    }
+
     pub async fn records(&self) -> Vec<Record> {
         self.seat()
             .read("world", &owner(), 0, usize::MAX)
@@ -702,10 +721,14 @@ async fn the_person_posts_and_everyone_answers_once_until_it_is_taken_back() {
     assert!(shown.values().all(|n| *n == 1), "shown again: {shown:?}");
     sound(&town.records().await, &town.life().await);
 
+    let running = town.worker(town.seat());
+    town.stay(&running, START + 3 * DAY, START + 3 * DAY).await;
     town.seat().withdraw("post").unwrap();
     assert_eq!(posted(&town.life().await), None);
     let asked = model.sent.lock().unwrap().len();
     town.live(START + 3 * DAY, START + 4 * DAY).await;
+    // The worker that read the post before it was taken back goes on.
+    town.stay(&running, START + 4 * DAY, START + 5 * DAY).await;
     sound(&town.records().await, &town.life().await);
     let sent = model.sent.lock().unwrap();
     assert!(sent.len() > asked);

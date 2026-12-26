@@ -52,6 +52,42 @@ fn batch() -> Vec<Proposal> {
 
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
+async fn shared_descendants_fall_once_in_record_order() {
+    let seat = PostgresSeat::open(config(), &name("diamond"))
+        .await
+        .unwrap();
+    seat.start(ENGINE).await.unwrap();
+    for (key, parents) in [
+        ("first", vec!["root"]),
+        ("second", vec!["root"]),
+        ("shared", vec!["record:1", "record:2"]),
+        ("leaf", vec!["record:3", "other"]),
+    ] {
+        let claim = claim(&seat, key, 1).await;
+        assert!(matches!(
+            seat.commit(claim, vec![proposal(&parents)]).await.unwrap(),
+            Committed::Written(_)
+        ));
+    }
+    seat.withdraw("root").await.unwrap();
+    seat.withdraw("root").await.unwrap();
+    seat.withdraw("other").await.unwrap();
+    assert_eq!(
+        seat.fallen_since(0, 10).await.unwrap(),
+        [
+            (1, source("root")),
+            (2, source("record:1")),
+            (3, source("record:2")),
+            (4, source("record:3")),
+            (5, source("record:4")),
+            (6, source("other")),
+        ]
+    );
+    assert!(records(&seat, 0).await.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
 async fn lost_commit_connection_is_unsure_until_the_next_claim() {
     let gate = Gate::new().await;
     let [a, _, reader] = &gate.seats;

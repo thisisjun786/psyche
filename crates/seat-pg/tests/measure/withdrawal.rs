@@ -1,7 +1,91 @@
 // SPDX-License-Identifier: MIT
 use super::{PostgresSeat, client, config, name};
-use std::time::Instant;
-use tokio_postgres::{Client, NoTls};
+use psyche_outlets::commit::{Claimed, Commit, Step, StepKey};
+use psyche_types::{At, Owner};
+use std::time::{Duration, Instant};
+use tokio_postgres::{Client, Config, NoTls, Transaction};
+
+async fn blocked(tx: &Transaction<'_>, pid: i32, blocker: i32) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let row = tx
+                .query_one(
+                    "SELECT $2::integer = ANY(pg_blocking_pids($1))",
+                    &[&pid, &blocker],
+                )
+                .await
+                .unwrap();
+            if row.get::<_, bool>(0) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("writer did not queue behind its predecessor");
+}
+
+async fn with_waiter(db: &mut Client, cfg: &Config, id: i64) {
+    let writer = async |app: &str| {
+        let mut cfg = cfg.clone();
+        cfg.application_name(app);
+        let seat = PostgresSeat::open(cfg, "fanout").await.unwrap();
+        let pid: i32 = db.query_one(
+            "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND application_name=$1",
+            &[&app]
+        ).await.unwrap().get(0);
+        (seat, pid)
+    };
+    let (first, a) = writer("withdraw").await;
+    let (second, b) = writer("waiter").await;
+    second.start("waiting").await.unwrap();
+    let step = Step {
+        engine: "waiting".into(),
+        owner: Owner::new("test", "person", "agent").unwrap(),
+        key: StepKey("wait".into()),
+        basis: vec![],
+        seen: None,
+    };
+    // Queue both writers before releasing the row. The second backend must
+    // actually wait for the first, even if the operation is very short.
+    let gate = db.transaction().await.unwrap();
+    let locker: i32 = gate
+        .query_one(
+            "SELECT pg_backend_pid() FROM psyche_seat.seats WHERE id=$1 FOR UPDATE",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let (finished, ((result, elapsed), released)) = tokio::join!(
+        async {
+            first.withdraw("journal").await.unwrap();
+            Instant::now()
+        },
+        async {
+            blocked(&gate, a, locker).await;
+            tokio::join!(
+                async {
+                    let start = Instant::now();
+                    let result = second.claim(step, At(1), 100, 3).await;
+                    (result, start.elapsed())
+                },
+                async {
+                    blocked(&gate, b, a).await;
+                    let released = Instant::now();
+                    gate.commit().await.unwrap();
+                    released
+                }
+            )
+        }
+    );
+    let granted = matches!(result, Ok(Claimed::Yours(_)));
+    println!(
+        "descendants=16000 withdrawal={:?} waiting_claim={elapsed:?} granted={granted} lock_timeout=3s",
+        finished.duration_since(released)
+    );
+    assert!(granted, "waiting claim failed: {result:?}");
+}
 
 pub async fn plan(db: &mut Client, id: i64, root: &str, expected: i64) {
     let tx = db.transaction().await.unwrap();
@@ -84,6 +168,23 @@ async fn fresh_fanout() {
         )).await.unwrap();
         println!("fresh descendants={descendants}");
         plan(&mut db, id, "journal", descendants + 1).await;
+        if descendants == 16_000 {
+            with_waiter(&mut db, &cfg, id).await;
+        } else {
+            let start = Instant::now();
+            seat.withdraw("journal").await.unwrap();
+            println!("descendants={descendants} withdrawal={:?}", start.elapsed());
+        }
+        let falls = seat
+            .fallen_since(0, descendants as usize + 2)
+            .await
+            .unwrap();
+        assert_eq!(falls.len(), descendants as usize + 1);
+        assert_eq!(falls[0].1.id, "journal");
+        for (i, (cursor, source)) in falls.iter().enumerate().skip(1) {
+            assert_eq!(*cursor, i as u64 + 1);
+            assert_eq!(source.id, format!("record:{i}"));
+        }
         drop(seat);
         drop(db);
         admin

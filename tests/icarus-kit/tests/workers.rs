@@ -85,6 +85,7 @@ fn world(seat: Arc<FileSeat>) -> Box<dyn Worker> {
             basis: vec![],
         }),
         Activity::Journal(Day {
+            name: "watch".into(),
             agent: who("reed"),
             slots: vec![At(MIDNIGHT + 10 * HOUR), At(MIDNIGHT + 18 * HOUR)],
             close: At(MIDNIGHT + 21 * HOUR),

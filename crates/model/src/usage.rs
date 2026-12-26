@@ -36,7 +36,13 @@ impl Observations {
                     .or(self.written);
                 &usage["cache_read_input_tokens"]
             }
-            Format::Responses => &usage["input_tokens_details"]["cached_tokens"],
+            Format::Responses => {
+                self.written = usage["input_tokens_details"]["cache_write_tokens"]
+                    .as_u64()
+                    .or_else(|| usage["cache_creation_input_tokens"].as_u64())
+                    .or(self.written);
+                &usage["input_tokens_details"]["cached_tokens"]
+            }
         };
         self.read = read.as_u64().or(self.read);
     }
@@ -46,10 +52,9 @@ impl Observations {
         Usage {
             input: match self.format {
                 Format::Messages => self.input,
-                Format::Responses => self
-                    .input
-                    .zip(self.read)
-                    .and_then(|(n, read)| n.checked_sub(read)),
+                Format::Responses => self.input.zip(self.read).and_then(|(n, read)| {
+                    n.checked_sub(read)?.checked_sub(self.written.unwrap_or(0))
+                }),
             },
             cache_read: self.read,
             cache_write: self.written,
@@ -106,7 +111,7 @@ pub fn total(receipt: &Receipt) -> Option<u64> {
     let input = receipt.plain?.checked_add(receipt.read?)?;
     match receipt.format {
         Format::Messages => input.checked_add(receipt.written?),
-        Format::Responses => Some(input),
+        Format::Responses => input.checked_add(receipt.written.unwrap_or(0)),
     }
 }
 

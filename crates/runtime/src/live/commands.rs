@@ -9,7 +9,12 @@ impl Driver {
         text: String,
         delivery: Delivery,
     ) -> Result<MessageId, Error> {
-        if self.run.state == State::Stopping {
+        if !self.children.unconfirmed.is_empty() {
+            self.children.unconfirmed.clear();
+            self.active = true;
+            self.effects().await?;
+        }
+        if self.run.state == State::Stopping || !self.children.unconfirmed.is_empty() {
             return Err(Error::Busy);
         }
         if self.run.why == Why::StillRunning && !self.cut().await? {
@@ -46,6 +51,7 @@ impl Driver {
             // A new run must never leave a lone arrival awaiting Go.
             let before = self.run.clone();
             self.run.on(Input::Said { id, delivery });
+            replay::reserve_opening(&mut self.run);
             if let Err(error) = self.transition(Input::Go, vec![words]).await {
                 self.run = before;
                 return Err(error);
@@ -64,6 +70,10 @@ impl Driver {
             }
             Command::Stop(r) => {
                 let confirmed = self.run.why == Why::StillRunning && self.cut().await?;
+                if !self.children.unconfirmed.is_empty() {
+                    self.children.unconfirmed.clear();
+                    self.active = true;
+                }
                 if self.active {
                     self.input(Input::Stop).await?;
                     self.effects().await?;
@@ -74,8 +84,19 @@ impl Driver {
                     let _ = r.send(Err(Error::Failure(reason)));
                     return Ok(());
                 }
-                let _ = r.send(Ok(if !confirmed && self.run.why == Why::StillRunning {
-                    Stopped::StillRunning(self.run.survivors.clone())
+                let mut survivors = self.children.unconfirmed.clone();
+                let uncertain = !confirmed && self.run.why == Why::StillRunning;
+                if uncertain {
+                    survivors.extend(
+                        self.run
+                            .survivors
+                            .iter()
+                            .copied()
+                            .filter(|a| a.kind != Kind::Child),
+                    );
+                }
+                let _ = r.send(Ok(if uncertain || !survivors.is_empty() {
+                    Stopped::StillRunning(survivors)
                 } else {
                     Stopped::Stopped
                 }));

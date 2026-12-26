@@ -7,14 +7,8 @@ use psyche_types::{Cancel, Entry, Item};
 #[path = "recovery.rs"]
 mod recovery;
 
-fn settings(
-    original: &Opening,
-    items: &[Item],
-    mut supplied: Opening,
-    first: &Json,
-) -> Result<(), Error> {
+pub(super) fn current(original: &Opening, items: &[Item]) -> Opening {
     let mut actual = original.clone();
-    supplied.tools.sort_by(|a, b| a.name.cmp(&b.name));
     for item in items {
         if let Entry::ModelChanged {
             model,
@@ -30,6 +24,17 @@ fn settings(
             actual.thinking.clone_from(thinking);
         }
     }
+    actual
+}
+
+fn settings(
+    original: &Opening,
+    items: &[Item],
+    mut supplied: Opening,
+    first: &Json,
+) -> Result<(), Error> {
+    let actual = current(original, items);
+    supplied.tools.sort_by(|a, b| a.name.cmp(&b.name));
     macro_rules! compare {($($f:ident),*)=>{$(if actual.$f!=supplied.$f{return Err(Error::Setting(stringify!($f)))} )*};}
     compare!(
         format, model, effort, thinking, max_output, tools, lane, shape, grant, parent
@@ -80,6 +85,9 @@ impl Driver {
         feed: Feed,
     ) -> Result<Self, Error> {
         let parts = &app.parts;
+        if opening.parent.is_some() != app.child {
+            return Err(Error::Invalid("child sessions require their parent"));
+        }
         let cancel = Cancel::default();
         // A required plug can fail. Resolve explicit creation before an
         // exclusive store factory reserves the session name.
@@ -118,9 +126,10 @@ impl Driver {
                 .rev()
                 .take_while(|i| i.run == run_id)
                 .any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)));
-            if items
-                .iter()
-                .any(|i| i.run == run_id && matches!(i.event, Entry::Ended { .. }))
+            if !app.child
+                && items
+                    .iter()
+                    .any(|i| i.run == run_id && matches!(i.event, Entry::Ended { .. }))
             {
                 run_id = RunId(
                     run_id
@@ -142,6 +151,9 @@ impl Driver {
             let lengths = [opening.fixed.len(), opening.tail.len()];
             let batch = match creation {
                 Some(entries) => entries,
+                // The child inherits the parent's already resolved instructions.
+                // Appending plug text again would also break settings on revival.
+                None if app.child => vec![Entry::Opened(Box::new(opening))],
                 None => opening_batch(&key, &parts.plugs, &cancel, opening).await?,
             };
             if let Some(Entry::Opened(saved)) = batch.first()
@@ -163,7 +175,7 @@ impl Driver {
         } else {
             0
         };
-        let workers = parts.hands.clone().map(Workers::new);
+        let workers = app.hands.clone().map(Workers::new);
         let mut d = Self {
             app,
             session,
@@ -173,10 +185,12 @@ impl Driver {
             feed,
             active,
             workers,
+            children: Default::default(),
             timeout: std::time::Duration::from_millis(limits.ms),
             cancel,
             queue: Default::default(),
             flight: None,
+            summary: None,
             wake: None,
             answer: items.iter().rev().find_map(|i| match &i.event {
                 Entry::Answer { answer, .. }
@@ -197,8 +211,14 @@ impl Driver {
             closing: false,
             notifications: None,
         };
-        d.resume(&items, first, clean).await?;
-        if opened > 0 {
+        let finished = d.app.child && items.iter().any(|i| matches!(i.event, Entry::Ended { .. }));
+        if finished {
+            d.active = false;
+        } else {
+            let first = first.filter(|_| !d.app.child || !d.active);
+            d.resume(&items, first, clean).await?;
+        }
+        if opened > 0 && !finished {
             d.sync_withdrawals(None).await?;
         }
         d.journal.commit_open(opened, caller_bytes).await?;

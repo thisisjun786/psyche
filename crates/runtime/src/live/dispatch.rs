@@ -75,14 +75,15 @@ impl Driver {
                     approved.then(|| Answer::new(self.session.key(), self.session.run(), &call));
                 let objection = self.outlets().before(&call).await?;
                 let items = self.session.items()?;
-                let available = self.workers.is_some()
-                    && items.first().is_some_and(|i| {
-                        let Entry::Opened(o) = &i.event else {
-                            return false;
-                        };
-                        o.tools.iter().any(|t| t.name == call.tool)
-                            && o.grant.tools.contains(&call.tool)
-                    });
+                let opening = delegation::settings(&items)?;
+                let child = self.child_grant(&call, opening);
+                let available = opening.tools.iter().any(|t| t.name == call.tool)
+                    && opening.grant.tools.contains(&call.tool)
+                    && if a.kind == Kind::Child {
+                        child.is_some()
+                    } else {
+                        self.workers.is_some()
+                    };
                 let old_outward = a.kind == Kind::Outward
                     && self
                         .session
@@ -91,10 +92,7 @@ impl Driver {
                 let risk = a.kind == Kind::Outward
                     && !self.run.accepted_risk(a)
                     && risk::uncertain(&items, &call);
-                let decision = if !available
-                    || a.kind == Kind::Child
-                    || matches!(objection, Narrow::Deny(_))
-                {
+                let decision = if !available || matches!(objection, Narrow::Deny(_)) {
                     Judgment::Denied
                 } else {
                     self.app.parts.gate.decide(
@@ -124,6 +122,9 @@ impl Driver {
                         Input::Ask { id, rev }
                     }
                     Judgment::Allowed(grant) => {
+                        if let Some(child) = child {
+                            return self.authorize_child(grant, child).await;
+                        }
                         self.allowed.insert(id, grant);
                         Input::Allowed { id, rev }
                     }
@@ -171,7 +172,28 @@ impl Driver {
                         })
                         .await?;
                 }
+                if self.app.child {
+                    self.refuse_question(a).await?;
+                }
                 self.settled().await?;
+            }
+            Do::Spawn(a) if self.call(a)?.1.tool == delegation::NAME => {
+                if let Some(mut job) = self.child_job(a)? {
+                    // Reconcile an old launch before accepting another prompt.
+                    // A live child signals readiness and keeps running in parallel.
+                    let (ready, opened) = oneshot::channel();
+                    let reopening = job.reopening;
+                    job.ready = reopening.then_some(ready);
+                    self.children.launch(self.app.clone(), job);
+                    if reopening && opened.await == Ok(true) {
+                        while self.children.running.contains(&a.id) {
+                            let done = self.children.next().await?;
+                            self.collect_child(done, false).await?;
+                        }
+                    }
+                } else {
+                    self.input(Input::ChildDone { id: a.id }).await?;
+                }
             }
             Do::Spawn(a) => {
                 // On revival the reducer reissues Spawn for every handed
@@ -235,12 +257,39 @@ impl Driver {
             }
             Do::Check(a) => {
                 self.settled().await?;
+                // A normal worker reply can be durable with Gone even if
+                // the process died before Checked. Never replace that reply.
+                if self.run.interrupting() && self.has_worker_reply(a)? {
+                    return self
+                        .input(Input::Checked {
+                            id: a.id,
+                            found: Found::Happened,
+                        })
+                        .await;
+                }
                 let outcome = self
                     .workers
                     .as_ref()
                     .ok_or(Error::Invalid("missing recovery adapter"))?
                     .check(&mut self.session, a)
                     .await?;
+                if self.run.interrupting() {
+                    let text = workers::cut_output(&self.session, a.id).unwrap_or_default();
+                    let (found, how) = match outcome {
+                        Effect::Happened => (Found::Happened, Outcome::Done),
+                        Effect::DidNotHappen => (Found::Not, Outcome::Blocked),
+                        Effect::Unknown => (Found::CannotTell, Outcome::Unknown),
+                    };
+                    let entry = Entry::ToolResult {
+                        id: self.call(a)?.0,
+                        how,
+                        text,
+                        view: 0..usize::MAX,
+                    };
+                    return self
+                        .transition(Input::Checked { id: a.id, found }, vec![entry])
+                        .await;
+                }
                 let (found, entries) = match outcome {
                     Effect::Happened => (
                         Found::Happened,
@@ -266,5 +315,27 @@ impl Driver {
             _ => return Err(Error::Invalid("unsupported action")),
         }
         Ok(())
+    }
+
+    fn has_worker_reply(&self, act: Act) -> Result<bool, Error> {
+        let run = self.session.run();
+        let proposal = self
+            .session
+            .proposed(run, act.id)
+            .ok_or(Error::Invalid("missing proposal"))?;
+        let (call_id, _) = self.call(act)?;
+        Ok(self
+            .session
+            .items()?
+            .iter()
+            .rev()
+            .take_while(|item| item.seq > proposal)
+            .filter(|item| item.run == run)
+            .any(|item| match &item.event {
+                Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
+                    *id == call_id && matches!(how, Outcome::Done | Outcome::Failed)
+                }
+                _ => false,
+            }))
     }
 }

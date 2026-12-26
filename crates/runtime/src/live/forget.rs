@@ -42,12 +42,31 @@ impl Driver {
         let items = self.session.items()?;
         let known = crate::host::history::known(&items);
         let mut affected = crate::host::history::sources(&items, &known);
+        affected.extend(crate::host::history::word_sources(
+            &self.session,
+            &items,
+            &known,
+        ));
         affected.extend(source.iter().cloned());
         affected.sort();
         affected.dedup();
-        let fallen = crate::host::fallen(seat.as_ref(), &affected)
+        let mut fallen = crate::host::fallen(seat.as_ref(), &affected)
             .await
             .map_err(|e| Error::Failure(e.0))?;
+        // The first arrival in a child is the delegated task. Treat it as
+        // one sourced line, just like a note that cites several sources.
+        if !self.app.task_sources.is_empty()
+            && let Some(task) = items.iter().find(|i| matches!(i.event, Entry::Words(_)))
+            && !crate::host::fallen(seat.as_ref(), &self.app.task_sources)
+                .await
+                .map_err(|e| Error::Failure(e.0))?
+                .is_empty()
+        {
+            let line = self.session.line_source(task, 0);
+            if !fallen.contains(&line) {
+                fallen.push(line);
+            }
+        }
         if source.as_ref().is_some_and(|s| !fallen.contains(s)) {
             return Err(Error::Invalid("seat did not confirm withdrawal"));
         }

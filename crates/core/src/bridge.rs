@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
+    pending_folder: Option<String>,
     background: crate::background::Background,
     interrupted: Option<crate::signals::Interrupted>,
     live: Live,
@@ -200,7 +201,12 @@ impl Bridge {
         db: Sessions,
         key: SessionKey,
         events: SyncSender<Input>,
-        (resumed, first, background): (bool, bool, crate::background::Background),
+        (resumed, first, background, pending_folder): (
+            bool,
+            bool,
+            crate::background::Background,
+            Option<String>,
+        ),
         interrupted: Option<crate::signals::Interrupted>,
     ) -> Result<Self, Failure> {
         let journal = Journal { db, key };
@@ -249,6 +255,27 @@ impl Bridge {
             journal: journal.clone(),
             questions: HashMap::new(),
         };
+        // Recovery can close a question while finishing Stop. The live feed
+        // starts at the old journal boundary, so only the close is ahead of
+        // the cursor. Restore pending identities without asking again.
+        if resumed && accepted.is_none() {
+            for event in snapshot(&live)
+                .take_while(|event| event.seq.is_some_and(|seq| seq <= live.opened_at()))
+            {
+                let run = event.run;
+                match event.kind {
+                    EventKind::Question { id, call, .. } => {
+                        projection
+                            .questions
+                            .insert((run, id), (call.act.id, call.act.rev));
+                    }
+                    EventKind::QuestionClosed { id, .. } => {
+                        projection.questions.remove(&(run, id));
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut stream = live.events();
         let wake = background.wake.clone();
         let cancel = background.cancel.clone();
@@ -296,6 +323,7 @@ impl Bridge {
             }
         });
         Ok(Self {
+            pending_folder,
             background,
             interrupted,
             rt,
@@ -457,6 +485,16 @@ impl Connection for Bridge {
     }
 
     fn send(&mut self, request: Request) -> io::Result<Vec<Event>> {
+        if matches!(request, Request::Prompt { .. })
+            && let Some(note) = self.pending_folder.take()
+        {
+            self.rt
+                .block_on(
+                    self.live
+                        .add_note("folder".into(), crate::input::guide_note(note)),
+                )
+                .map_err(io::Error::other)?;
+        }
         let id = request.id();
         match self.rt.block_on(self.request(request)) {
             Ok(events) => Ok(events),
@@ -475,7 +513,9 @@ impl Connection for Bridge {
         }
     }
 
-    fn add_note(&mut self, note: String, _guides: &Snapshot) -> io::Result<()> {
+    fn add_note(&mut self, _note: String, guides: &Snapshot) -> io::Result<()> {
+        self.pending_folder = None;
+        let note = crate::guides::replacement(guides);
         self.rt
             .block_on(
                 self.live

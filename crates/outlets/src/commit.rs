@@ -80,8 +80,9 @@ pub trait Commit: Send + Sync {
         after: u64,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>>;
-    /// Which of these no longer stand, at any revision. The host asks before it builds a request, with the sources of every
-    /// note in the session, so a withdrawal also reaches a session that was closed when it happened.
+    /// Which of these no longer stand, at any revision. Before building a
+    /// request the host checks user lines, copied tasks and sourced notes,
+    /// including withdrawals made while the session was closed.
     fn fallen<'a>(
         &'a self,
         sources: &'a [SourceRef],

@@ -8,15 +8,32 @@ use psyche_loop::{Event as Input, ModelError as Failure};
 use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
 impl Driver {
     pub(super) async fn prepare(&mut self, attempt: u64) -> Result<(), Error> {
+        if !self.app.task_sources.is_empty() {
+            self.sync_withdrawals(None).await?;
+        }
         self.pending_slots().await?;
-        if let Some(id) = self.run.reading
-            && !self
-                .session
-                .items()?
-                .iter()
-                .any(|i| i.event == Entry::Placed(id))
-        {
-            self.outlets().place(id).await?;
+        if let Some(id) = self.run.reading {
+            let items = self.session.items()?;
+            let placed = |id| items.iter().any(|i| i.event == Entry::Placed(id));
+            if !placed(id) {
+                self.outlets().place(id).await?;
+            } else {
+                // A cancelled request still reserves its original prompt.
+                // Include the interrupt in the replacement before Ready.
+                let pending: Vec<_> = self
+                    .run
+                    .unread
+                    .iter()
+                    .filter_map(|&(id, delivery)| {
+                        (delivery == Delivery::Immediate && !placed(id)).then_some(id)
+                    })
+                    .collect();
+                for next in pending {
+                    self.outlets().place(next).await?;
+                }
+            }
+            // Append the parent's running-child list here after Immediate
+            // words once child control is available. Keep prior messages frozen.
         }
         // Every route to the next request has now filled its result slots.
         // Commit the notes with Ready so replay can never see just one.
@@ -32,7 +49,21 @@ impl Driver {
         {
             return Err(Error::Invalid("no input after previous answer"));
         }
+        debug_assert_eq!(self.run.attempt, attempt);
         let items = self.session.items()?;
+        let request = self.plan_summary(&items, request)?;
+        self.launch_model(format, request, reset, &items);
+        Ok(())
+    }
+
+    pub(super) fn launch_model(
+        &mut self,
+        format: Format,
+        request: psyche_types::Request,
+        reset: Option<psyche_types::Reset>,
+        items: &[psyche_types::Item],
+    ) {
+        self.session.mark_request();
         let number=items.iter().filter(|i| matches!(&i.event,Entry::Answer{answer,..} if matches!(answer.end,Some(Stop::Done|Stop::Calls)))).count() as u64+1;
         let try_no = items
             .iter()
@@ -42,7 +73,7 @@ impl Driver {
                 _ => None,
             })
             .unwrap_or(1);
-        let send = Attempt {
+        let mut send = Attempt {
             model: self.app.parts.model.clone(),
             request,
             format,
@@ -56,15 +87,20 @@ impl Driver {
                 _ => None,
             }),
             breakpoint: if reset.is_none() {
-                psyche_model::wire::previous(&items, self.session.run(), number).cloned()
+                psyche_model::wire::previous(items, self.session.run(), number).cloned()
             } else {
                 None
             },
             timeout: self.timeout,
         };
+        if let Some(compact::Summary::Overflow(_, accepted)) = &self.summary {
+            // The refused suffix was never accepted as a cache breakpoint.
+            send.previous = Some(accepted.clone());
+            send.breakpoint.clone_from(&send.previous);
+        }
         let feed = self.feed.clone();
         // A configured value can span any number of provider deltas.
-        let stream_text = self.app.parts.hidden.is_empty();
+        let stream_text = self.summary.is_none() && self.app.parts.hidden.is_empty();
         let id = self.session.run();
         let cancel = self.cancel.clone();
         let host = self.app.private.clone();
@@ -77,8 +113,6 @@ impl Driver {
             })
             .await
         }));
-        debug_assert_eq!(self.run.attempt, attempt);
-        Ok(())
     }
     pub(super) async fn receipt(&mut self, report: &mut Report) -> Result<(), Error> {
         if let Some(r) = report.receipt.take() {
@@ -88,6 +122,9 @@ impl Driver {
     }
     pub(super) async fn returned(&mut self, mut report: Report) -> Result<(), Error> {
         self.cancel = Cancel::default();
+        if let Some(summary) = self.summary.take() {
+            return self.finish_summary(summary, report).await;
+        }
         let attempt = self.run.attempt;
         let (number, try_no) = report
             .receipt
@@ -118,6 +155,7 @@ impl Driver {
             .blocks
             .iter()
             .filter_map(|b| match b {
+                Block::Call { tool, .. } if tool == delegation::NAME => Some(Kind::Child),
                 Block::Call { tool, .. } => Some((self.app.parts.classify)(tool)),
                 _ => None,
             })
@@ -135,26 +173,7 @@ impl Driver {
         let event = if end == Some(Stop::CutOff) {
             Input::CutOff { attempt, kinds }
         } else if let Some(error) = report.error {
-            let error = match error {
-                ModelError::Later { after_ms } => {
-                    self.delay = crate::retry_ms(self.run.fails, after_ms);
-                    Failure::Later
-                }
-                ModelError::TooLong => {
-                    if self.run.compacted {
-                        self.failure(
-                            "The shortened request still exceeds the model context.".into(),
-                        );
-                    }
-                    Failure::TooLong
-                }
-                ModelError::Fatal(reason) | ModelError::Refused(reason) => {
-                    self.failure(self.session.stored_text(&reason));
-                    Failure::Fatal
-                }
-                ModelError::Cancelled => Failure::Fatal,
-            };
-            Input::Failed { attempt, error }
+            self.model_failure(error)
         } else if end == Some(Stop::Calls) {
             Input::Called { attempt, kinds }
         } else {
@@ -167,5 +186,29 @@ impl Driver {
                 .transient(self.session.run(), EventKind::Text(text));
         }
         Ok(())
+    }
+
+    pub(super) fn model_failure(&mut self, error: ModelError) -> Input {
+        let error = match error {
+            ModelError::Later { after_ms } => {
+                self.delay = crate::retry_ms(self.run.fails, after_ms);
+                Failure::Later
+            }
+            ModelError::TooLong => {
+                if self.run.compacted {
+                    self.failure("The shortened request still exceeds the model context.".into());
+                }
+                Failure::TooLong
+            }
+            ModelError::Fatal(reason) | ModelError::Refused(reason) => {
+                self.failure(self.session.stored_text(&reason));
+                Failure::Fatal
+            }
+            ModelError::Cancelled => Failure::Fatal,
+        };
+        Input::Failed {
+            attempt: self.run.attempt,
+            error,
+        }
     }
 }

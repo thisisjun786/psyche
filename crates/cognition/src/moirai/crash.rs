@@ -9,12 +9,13 @@ use psyche_outlets::{
 };
 use std::{
     env, fs,
-    io::ErrorKind,
+    io::{BufRead, BufReader, ErrorKind},
     path::{Path, PathBuf},
-    process::{self, Child, Command},
+    process::{self, Child, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread,
     time::{Duration, Instant},
@@ -68,6 +69,11 @@ impl Process {
             // The pair harness scripts only the ordinary two-line conversation.
             command.env_remove("MOIRAI_TEST_PAIR");
         }
+        if mode != "race" {
+            command
+                .env("MOIRAI_CRASH_PROGRESS", "1")
+                .stdout(Stdio::piped());
+        }
         Self(
             command
                 .args(["--exact", "--nocapture"])
@@ -80,15 +86,29 @@ impl Process {
         )
     }
 
+    fn events(&mut self) -> Receiver<String> {
+        let stdout = self.0.stdout.take().unwrap();
+        let (send, events) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let line = line.unwrap();
+                if let Some(event) = line.strip_prefix("moirai: ")
+                    && send.send(event.to_owned()).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        events
+    }
+
     fn kill_at(dir: &Path, mode: &str, now: At) {
-        let marker = dir.join("paused");
         let mut child = Self::spawn(dir, mode, now);
-        let start = Instant::now();
-        while !marker.exists() {
-            assert_eq!(child.0.try_wait().unwrap(), None, "child exited at {mode}");
-            assert!(start.elapsed() < TIMEOUT, "timeout at {mode}");
-            thread::sleep(Duration::from_millis(5));
-        }
+        let events = child.events();
+        wait_for_pause(&events, mode, now, TIMEOUT, "no journal growth yet".into())
+            .unwrap_or_else(|error| panic!("{error}"));
+        let marker = dir.join("paused");
+        assert!(marker.exists(), "missing pause marker at {mode}");
         child.0.kill().unwrap();
         assert!(!child.0.wait().unwrap().success());
         fs::remove_file(marker).unwrap();
@@ -107,8 +127,36 @@ impl Process {
     }
 }
 
+fn wait_for_pause(
+    events: &Receiver<String>,
+    mode: &str,
+    now: At,
+    limit: Duration,
+    mut progress: String,
+) -> Result<(), String> {
+    loop {
+        match events.recv_timeout(limit) {
+            Ok(event) if event == "paused" => return Ok(()),
+            Ok(growth) => progress = growth,
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(format!(
+                    "child exited at {mode} step {} after {progress}",
+                    now.0
+                ));
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                return Err(format!(
+                    "{mode} step {}: no journal growth for {limit:?}, last progress: {progress}",
+                    now.0
+                ));
+            }
+        }
+    }
+}
+
 pub(super) fn pause(dir: &Path) -> ! {
     fs::File::create(dir.join("paused")).unwrap();
+    println!("\nmoirai: paused");
     thread::sleep(TIMEOUT * 2);
     panic!("parent failed to kill the child");
 }
@@ -150,6 +198,12 @@ fn scripted_proposal(worker: &Moirai, step: &Step, runs: &Runs, verify: bool) ->
 fn run_child(dir: &Path) {
     let mode = env::var("MOIRAI_CRASH_MODE").unwrap();
     let now = At(env::var("MOIRAI_CRASH_TIME").unwrap().parse().unwrap());
+    if mode == "stalled" {
+        block(Seat::open(dir).start("moirai")).unwrap();
+        loop {
+            thread::park();
+        }
+    }
     if mode == "corrections" {
         corrections::commit_and_pause(dir, now);
     }
@@ -297,6 +351,29 @@ fn check_complete(dir: &Path, attempted: Step, now: At) {
     }
     assert!(rows[0].seq < rows[1].seq);
     assert_ne!(rows[0].key, rows[1].key);
+}
+
+#[test]
+fn stalled_writer_reports_the_last_durable_progress() {
+    let scratch = Scratch::new();
+    let mut child = Process::spawn(&scratch.0, "stalled", At(4));
+    let events = child.events();
+    // Startup and the real sync have their own budget, even on a busy disk.
+    let progress = events.recv_timeout(TIMEOUT).unwrap();
+    let size = fs::metadata(scratch.0.join("seat.json")).unwrap().len();
+    assert_eq!(progress, format!("{size} bytes, 0 records"));
+    let limit = Duration::from_millis(50);
+    let start = Instant::now();
+    let error = wait_for_pause(&events, "stalled", At(4), limit, progress.clone()).unwrap_err();
+    eprintln!("{error}");
+    assert!(start.elapsed() >= limit);
+    assert_eq!(child.0.try_wait().unwrap(), None);
+    assert!(
+        error.contains("stalled step 4")
+            && error.contains("no journal growth")
+            && error.contains(&progress),
+        "{error}"
+    );
 }
 
 #[test]

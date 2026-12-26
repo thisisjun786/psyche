@@ -183,6 +183,13 @@ impl Backend for App {
     fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<listing::CacheReceipt>, Failure> {
         index::receipts(dir, session)
     }
+    fn child_receipts(
+        &self,
+        dir: &Path,
+        selected: Option<&str>,
+    ) -> Result<Vec<listing::ChildUsage>, Failure> {
+        index::children(dir, selected)
+    }
     fn engine_receipts(
         &self,
         dir: &Path,
@@ -209,6 +216,20 @@ impl Backend for App {
         let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
+        let context_window = std::env::var_os("PSYCHE_CONTEXT_WINDOW")
+            .map(|value| {
+                value
+                    .to_str()
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| {
+                        Failure::new(
+                            Exit::Config,
+                            "PSYCHE_CONTEXT_WINDOW must be a positive token count",
+                        )
+                    })
+            })
+            .transpose()?;
         let mut hidden = vec![credentials.base_url];
         // A local gateway may accept an ordinary word or a single letter.
         // Limit only automatic key registration, never caller-supplied masks.
@@ -249,7 +270,7 @@ impl Backend for App {
             Err(e) => return Err(Failure(Exit::Session, e.to_string())),
         };
         let store = Locked(Arc::new(store));
-        let gate = hands::gate();
+        let gate = hands::live_gate(key.clone(), std::mem::take(&mut folder.child_allow));
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -257,7 +278,16 @@ impl Backend for App {
         let journal = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
+        let journal = journal.with_hidden(hidden.clone());
         let items = journal.items().map_err(storage)?;
+        if index::parent(&items).is_some() {
+            return Err(Failure::new(Exit::Session, "resume the parent session"));
+        }
+        let mut update = if items.is_empty() {
+            None
+        } else {
+            crate::guides::on_resume(&items, &folder.guides, |s| journal.stored_text(s))
+        };
         drop(journal);
         let resumed = !items.is_empty();
         let mut opening = settings(&key, &options, &folder, &items)?;
@@ -286,9 +316,34 @@ impl Backend for App {
             4096,
             Arc::new(psyche_runtime::drive::receipts::FileReceipts::at(dir)),
         ));
-        let mut parts = Parts::new(gateway, gate, move |_| Ok(store.clone()));
+        let parent = key.clone();
+        let sessions = db.clone();
+        let model = crate::children::ChildGuidance {
+            gateway,
+            parent: opening.affinity.clone(),
+        };
+        let mut parts = Parts::new(Arc::new(model), gate, move |requested| {
+            if requested == &parent {
+                return Ok(store.clone());
+            }
+            if requested.owner != parent.owner {
+                return Err(StoreError::Unsure("child owner differs from parent".into()));
+            }
+            // The runtime supplies the recorded child key again on recovery.
+            // Only a missing file permits creation. Never replace a busy journal.
+            let child = match sessions.resume(requested) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => sessions.create(requested),
+                other => other,
+            };
+            child
+                .map(|file| Locked(Arc::new(file)))
+                .map_err(|e| StoreError::Unsure(e.to_string()))
+        });
+        parts.context_window = context_window;
         parts.hidden = hidden.clone();
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir)?;
+        parts.child_hands = Some(crate::children::factory(&opening.grant, dir)?);
+        parts.child_tools = hands::worker_tool;
         parts.classify = hands::classify;
         let mut plugs = psyche_outlets::outlets::Plugs::default();
         let seat = Arc::new(
@@ -331,11 +386,23 @@ impl Backend for App {
                 &mut folder.instructions,
             )?;
         }
-        let plugs = assembly::assemble(
-            plugs,
-            folder.instructions,
-            input::opening_notes(&folder.guides),
-        );
+        let active = items.last().is_some_and(|last| {
+            let mut run = items.iter().rev().take_while(|i| i.run == last.run);
+            !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
+                && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
+        });
+        if active && matches!(start, Start::Run(_)) && update.is_some() {
+            let pending = std::sync::Mutex::new(update.take());
+            plugs
+                .heard
+                .push(Box::new(assembly::RecoveredFolder(pending)));
+        }
+        let guides = if resumed {
+            Vec::new()
+        } else {
+            input::opening_notes(&folder.guides)
+        };
+        let plugs = assembly::assemble(plugs, folder.instructions, guides);
         parts.plugs = Dispatcher::new(plugs)
             .map_err(|_| Failure::new(Exit::Config, "invalid plug registration"))?;
         let how = if resumed || matches!(start, Start::Resume) {
@@ -358,9 +425,23 @@ impl Backend for App {
         let mut background = crate::background::Background::new(options.wait_engines);
         let model = opening.model.clone();
         let effort = opening.effort.clone();
+        let mut first = first;
+        let delayed = if !active && update.is_some() {
+            first.take()
+        } else {
+            None
+        };
         let live = rt
             .block_on(app.open(key.clone(), opening, how, first))
             .map_err(|e| runtime_failure(e, &hidden))?;
+        if !active && let Some(note) = update.take() {
+            rt.block_on(live.add_note("folder".into(), input::guide_note(note)))
+                .map_err(|e| runtime_failure(e, &hidden))?;
+            if let Some((words, delivery)) = delayed {
+                rt.block_on(live.say(words, delivery))
+                    .map_err(|e| runtime_failure(e, &hidden))?;
+            }
+        }
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;
         }
@@ -384,7 +465,7 @@ impl Backend for App {
             db,
             key,
             events,
-            (resumed, with_words, background),
+            (resumed, with_words, background, update),
             interrupted,
         )
     }

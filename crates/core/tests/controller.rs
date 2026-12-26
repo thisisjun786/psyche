@@ -75,6 +75,24 @@ fn only_the_live_run_accepts_words_and_stop() {
     controller.check(&Request::Close { id: 14 }).unwrap();
 }
 
+#[test]
+fn words_that_open_a_run_before_the_last_end_leave_it_live() {
+    let mut controller = ready(false);
+    controller.observe(&accepted(1, "r1"));
+    controller.observe(&FIRST.open(1));
+    controller.observe(&accepted(2, "r2"));
+    assert!(controller.check(&FIRST.decision(3, true)).is_err());
+    controller.observe(&Event::Done {
+        seq: 2,
+        run: "r1".into(),
+        answer: "Finished.".into(),
+    });
+
+    controller.check(&stop(4, "r2")).unwrap();
+    controller.check(&words(5, "r2", When::Interrupt)).unwrap();
+    assert!(controller.check(&prompt(6)).is_err());
+}
+
 #[derive(Clone, Copy)]
 struct Question {
     run: &'static str,

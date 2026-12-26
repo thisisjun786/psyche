@@ -37,6 +37,9 @@ shorter gateway keys as ordinary text, and always masks explicitly hidden values
 `PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
 the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 `anthropic-messages` for Opus or `openai-responses` for Astra.
+Set `PSYCHE_CONTEXT_WINDOW` to the model's total context size in tokens
+to shorten long conversations before reaching the limit. Leave it unset
+to shorten only after the provider rejects a request for length.
 
 Start a named session.
 
@@ -44,8 +47,11 @@ Start a named session.
 psyche chat --session first
 ```
 
-Type a question. While the agent works, use `/interrupt TEXT` to steer at
-the next safe boundary or `/follow TEXT` to queue a follow-up. Inspect the
+Type a question. While the agent works, use `/interrupt TEXT` to cancel
+the current model call or running tools and give new instructions. The
+agent waits for tool exit before continuing. An interrupted command may
+already have changed files or sent data. Use `/follow TEXT` to queue a
+follow-up without interrupting the work. Inspect the
 exact arguments before entering the displayed `/yes` or `/no` command.
 With one open question, `/yes` or `/no` alone answers it. With several,
 include the displayed run, act, revision and permission ID.
@@ -58,6 +64,27 @@ psyche resume first
 psyche run --session first "Summarize the last answer."
 psyche cache --session first --jsonl
 ```
+
+In a new session the model can ask to `delegate` a named task. Approve
+the request in chat or use `--allow delegate` for one `run`. Each child
+uses the parent's model and its own journal. The child can use file and
+shell tools within its granted directory. It cannot delegate, change
+memory or ask for permission. In `chat` and `rpc`, a child can read and
+answer. Writes and commands require `run` with the corresponding `--allow`
+names, for example `--allow delegate,write` or `--allow delegate,shell`.
+The task must also grant the tool. A child shell
+requires operating system confinement and is refused when unavailable.
+Existing sessions keep the tools they opened with.
+
+Resume the parent to collect an interrupted child's answer. Child journals
+are excluded from `sessions`, `resume`, `run` by ID and `fork`. New
+immediate words leave the child running. Stopping the parent stops its
+children. After a forced end, recovery stops a verified surviving child
+worker and reports uncertain effects without repeating the command. If the
+end of a child's command cannot be confirmed, stopping answers that it is
+still running. After reopening, its outcome is unknown and it may still be
+running. Psyche then no longer watches it and accepts new outward actions
+from the parent.
 
 `resume` alone chooses the most recent session. An ID, title or list number
 must resolve unambiguously. `--session` opens or creates an ID. `--name`
@@ -150,9 +177,9 @@ be strictly earlier than `close`. All times are Unix milliseconds.
 A missing or repeated day name disables Cradle for that start. Psyche
 prints a warning and continues the conversation.
 
-`psyche cache` reports conversation and engine totals separately when
-engine calls are present. `psyche cache --session first` shows only that
-conversation. Add `--jsonl` to inspect each attempt. Rejected attempts
+`psyche cache` separates conversation, child and engine usage. When there
+are child journals, the total includes all three. `psyche cache --session first`
+shows that conversation and its children. Add `--jsonl` to inspect each attempt. Rejected attempts
 keep their reported counts for inspection and are excluded from totals
 and misses. A question mark indicates a missing count.
 
@@ -164,11 +191,17 @@ open, `run` exits with code 4 and records nothing. An unfinished run keeps
 its recorded tools, instructions, model and effort. Until it finishes,
 specifying a different `--model` or `--effort` gives code 2.
 
-`run` records the new text first, then resumes the unfinished run. It uses
-the launch receipt to find and stop any surviving shell and its descendants
-before starting new work. The model reads the new text at the next safe
-boundary, after pending work settles and before the next model request.
+`run` records the new text first, then resumes the unfinished run.
+The model reads the new text at the next safe boundary, after pending
+work settles and before the next model request.
 One invocation waits for the run to finish and all input to be read.
+
+If a command you ran directly in the session outlives Psyche, reopening leaves it
+running and reports its outcome as unknown. You can send messages and
+read files. While the command is alive, Psyche refuses new outward actions
+and lists the surviving programs and their process IDs. Reopening never
+starts the command a second time. If a stop or interruption was already
+under way when Psyche died, reopening completes it and ends the command.
 
 If an act's outcome is unknown, a person must decide whether to repeat it.
 `run` never retries it, even with `--allow all`. It tells the model that
@@ -208,13 +241,19 @@ At opening, applicable AGENTS.md files become notes in order
 from the repository root to the current directory. Links within the checkout
 work. Links outside it are skipped with a warning. If a guide becomes
 unreadable during chat, the previous snapshot stays in effect and the
-message still goes through. Later changes append
-new notes. Changing a file never edits earlier instructions. Use
+message still goes through. Later changes append a replacement note
+with the current paths and contents. Until a note records the paths,
+moving a guide without changing its contents can go unnoticed.
+Changing a file never edits earlier instructions. Use
 `--instructions` and repeated `--append-instructions` at creation.
 
-History excludes model-only notes and withdrawn notes. Withdrawal cannot
-erase a detail already quoted in a reply or tool result. Start a fresh
-session to leave those messages behind.
+History excludes model-only notes and withdrawn messages and notes.
+After `/forget`, later requests put `[withdrawn by the user]` in the
+message's place. This also applies after resuming or forking a conversation.
+Affected summaries are rebuilt before use. A request already sent cannot
+be recalled. The append-only journal still contains the original text,
+and replies and tool results can still quote it. Start a fresh session
+to leave those messages behind.
 
 ## Library example
 

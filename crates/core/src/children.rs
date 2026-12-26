@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Bind each child to a private worker. Recovery uses the original directory
+//! identity even after the process that accepted the grant has died.
+use crate::{hands, program::Failure};
+use psyche_model::Gateway;
+use psyche_outlets::BoxFuture;
+use psyche_outlets::model::{
+    Affinity, Answering, Block, Model, ModelError, Receipt, Request, Wire,
+};
+use psyche_record::Begun;
+use psyche_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
+use psyche_runtime::{ChildHands, Error};
+use psyche_tools::Hands;
+use psyche_types::{Cancel, ChildGrant, SessionKey};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The runtime records a generic refusal. Explain the next step to the
+/// child on every replay, leaving the recorded outcome and parent intact.
+pub(crate) struct ChildGuidance {
+    pub gateway: Arc<Gateway>,
+    pub parent: SessionKey,
+}
+
+impl Model for ChildGuidance {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        self.wire_after(request, None)
+    }
+
+    fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
+        if !matches!(&request.affinity, Affinity::Session(key) if key != &self.parent) {
+            return self.gateway.wire_after(request, prior);
+        }
+        let mut child = std::borrow::Cow::Borrowed(request);
+        for (i, message) in request.messages.iter().enumerate() {
+            for (j, block) in message.blocks.iter().enumerate() {
+                if let Block::Result {
+                    error: true, text, ..
+                } = block
+                    && text == "Permission denied."
+                    && let Block::Result { text, .. } = &mut child.to_mut().messages[i].blocks[j]
+                {
+                    text.push_str(" The parent must perform this action. Report it to the parent.");
+                }
+            }
+        }
+        self.gateway.wire_after(&child, prior)
+    }
+
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        self.gateway.send(wire, cancel)
+    }
+}
+
+fn identity(file: &File) -> io::Result<String> {
+    let meta = file.metadata()?;
+    if !meta.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    Ok(format!("{} {}\n", meta.dev(), meta.ino()))
+}
+
+fn same_directory(root: &Path, handle: &File) -> io::Result<bool> {
+    Ok(root.canonicalize()? == root && identity(&File::open(root)?)? == identity(handle)?)
+}
+
+fn pin(dir: &Path, key: &SessionKey, root: &File) -> io::Result<()> {
+    use sha2::{Digest, Sha256};
+    let folder = dir.join("child-roots");
+    fs::create_dir_all(&folder)?;
+    let path = folder.join(base16ct::lower::encode_string(&Sha256::digest(&key.name)));
+    let expected = identity(root)?;
+    match File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+    {
+        Ok(mut f) => {
+            f.write_all(expected.as_bytes())?;
+            f.sync_all()?;
+            File::open(folder)?.sync_all()
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            if fs::read_to_string(path)? != expected {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn factory(parent: &ChildGrant, dir: &Path) -> Result<Arc<ChildHands>, Failure> {
+    let dir = dir.canonicalize()?;
+    let parent = parent.clone();
+    Ok(Arc::new(move |key, grant| {
+        let invalid = || Error::Invalid("unavailable child directory");
+        let root = PathBuf::from(&grant.folder);
+        if !grant.is_subset_of(&parent) || root.canonicalize().map_err(|_| invalid())? != root {
+            return Err(invalid());
+        }
+        let worker = hands::checked_worker(&root, &dir).map_err(|_| invalid())?;
+        let handle = File::open(&root).map_err(|_| invalid())?;
+        if !same_directory(&root, &handle).map_err(|_| invalid())? {
+            return Err(invalid());
+        }
+        pin(&dir, key, &handle).map_err(|_| invalid())?;
+        #[cfg(target_os = "linux")]
+        let cwd = {
+            use std::os::fd::AsRawFd;
+            PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let cwd = root.clone();
+        Ok(Arc::new(Bound {
+            worker: Hands::new(key.clone(), cwd, worker.clone()).with_confinement(true),
+            executable: worker,
+            handle,
+            root,
+            dir: dir.clone(),
+        }))
+    }))
+}
+
+struct Bound {
+    worker: Hands,
+    executable: PathBuf,
+    handle: File,
+    root: PathBuf,
+    dir: PathBuf,
+}
+
+impl Bound {
+    fn valid(&self) -> io::Result<bool> {
+        Ok(same_directory(&self.root, &self.handle)?
+            && hands::checked_worker(&self.root, &self.dir)
+                .is_ok_and(|worker| worker == self.executable))
+    }
+}
+
+impl Tools for Bound {
+    fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
+        Box::pin(async move {
+            if !hands::worker_tool(&begun.call().tool) || !matches!(self.valid(), Ok(true)) {
+                return Err("child tool or directory unavailable".into());
+            }
+            self.worker.launch(begun).await
+        })
+    }
+
+    fn reopen<'a>(&'a self, id: &'a Identity) -> BoxFuture<'a, Reopened> {
+        self.worker.reopen(id)
+    }
+
+    fn survivors<'a>(&'a self, id: &'a Identity) -> BoxFuture<'a, Survivors> {
+        Box::pin(async move {
+            // A child has no interactive session to manage a surviving job.
+            // Stop only a verified launch, never a PID from the listing.
+            if let Reopened::Alive(worker) = self.worker.reopen(id).await {
+                worker.stop().await;
+            }
+            self.worker.survivors(id).await
+        })
+    }
+
+    fn check<'a>(&'a self, gone: Gone<'a>) -> BoxFuture<'a, Effect> {
+        self.worker.check(gone)
+    }
+}
+
+#[test]
+fn replacing_a_child_directory_breaks_live_and_reopened_bindings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let root = dir.join("work");
+    fs::create_dir(&root).unwrap();
+    let key = crate::index::key("reader");
+    let handle = File::open(&root).unwrap();
+    pin(&dir, &key, &handle).unwrap();
+    assert!(same_directory(&root, &handle).unwrap());
+    pin(&dir, &key, &File::open(&root).unwrap()).unwrap();
+    fs::rename(&root, dir.join("old")).unwrap();
+    fs::create_dir(&root).unwrap();
+    assert!(!same_directory(&root, &handle).unwrap());
+    assert_eq!(
+        pin(&dir, &key, &File::open(&root).unwrap())
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidData
+    );
+}

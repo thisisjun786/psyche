@@ -84,20 +84,74 @@ pub fn cache(out: &mut impl Write, events: impl IntoIterator<Item = Event>) -> i
 /// Sequence and run are available together only when reading a journal entry.
 pub type CacheReceipt = (Option<(u64, RunId)>, Receipt);
 
+pub struct ChildUsage {
+    pub parent: String,
+    pub session: String,
+    pub receipts: Vec<CacheReceipt>,
+}
+
 /// Keep journal positions when the backend supplies them.
 pub(crate) fn conversation(
     out: &mut impl Write,
     session: &str,
     receipts: &[CacheReceipt],
 ) -> io::Result<()> {
+    session_rows(out, session, None, receipts)
+}
+
+fn session_rows(
+    out: &mut impl Write,
+    session: &str,
+    parent: Option<&str>,
+    receipts: &[CacheReceipt],
+) -> io::Result<()> {
     for (position, receipt) in receipts {
         let (seq, run) = position.map(|(seq, run)| (seq, run.0.to_string())).unzip();
         let mut row = usage_row(receipt);
         row["session"] = session.into();
+        if let Some(parent) = parent {
+            row["parent"] = parent.into();
+        }
         row["seq"] = seq.into();
         row["run"] = run.into();
         serde_json::to_writer(&mut *out, &row).map_err(io::Error::other)?;
         writeln!(out)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn children(
+    out: &mut impl Write,
+    children: &[ChildUsage],
+    jsonl: bool,
+    total: &mut Summary,
+) -> io::Result<()> {
+    if children.is_empty() {
+        return Ok(());
+    }
+    let mut summary = Summary::default();
+    if !jsonl {
+        write!(out, "PARENT\tCHILD\t")?;
+        table_header(out, false)?;
+    }
+    for child in children {
+        if jsonl {
+            session_rows(out, &child.session, Some(&child.parent), &child.receipts)?;
+        } else {
+            for (_, receipt) in &child.receipts {
+                write!(
+                    out,
+                    "{}\t{}\t",
+                    child.parent.escape_debug(),
+                    child.session.escape_debug()
+                )?;
+                summary.row(out, receipt)?;
+            }
+        }
+    }
+    if !jsonl {
+        summary.write(out, "children")?;
+        total.include(summary);
     }
     Ok(())
 }
@@ -125,6 +179,7 @@ pub(crate) fn engines(
     out: &mut impl Write,
     attempts: &[psyche_runtime::drive::receipts::Attempt],
     jsonl: bool,
+    total: &mut Summary,
 ) -> io::Result<()> {
     if attempts.is_empty() {
         return Ok(());
@@ -154,6 +209,7 @@ pub(crate) fn engines(
     }
     if !jsonl {
         summary.write(out, "engines")?;
+        total.include(summary);
     }
     Ok(())
 }
@@ -184,6 +240,16 @@ pub(crate) struct Summary {
 }
 
 impl Summary {
+    fn include(&mut self, other: Self) {
+        self.accepted += other.accepted;
+        self.rejected += other.rejected;
+        self.misses += other.misses;
+        for (total, part) in self.tokens.iter_mut().zip(other.tokens) {
+            total.sum += part.sum;
+            total.known += part.known;
+        }
+    }
+
     pub(crate) fn row(&mut self, out: &mut impl Write, receipt: &Receipt) -> io::Result<()> {
         write!(out, "{}\t{}", receipt.request, receipt.attempt)?;
         self.measurements(

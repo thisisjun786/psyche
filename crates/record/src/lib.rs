@@ -59,6 +59,8 @@ pub struct Session<S> {
     lines: Vec<Json>,
     checked: entries::State,
     items: Vec<psyche_types::Item>,
+    origins: Vec<(u64, String)>,
+    request_through: Option<u64>,
     torn: bool,
     doubtful_tail: Option<u64>,
     failed: Option<StoreError>,
@@ -94,6 +96,30 @@ fn recorded_call(allowed: &Allowed) -> Value {
 }
 
 impl<S: Store> Session<S> {
+    /// Bind the next withdrawal receipt to the history actually sent. Another
+    /// withdrawal may be appended before the provider answers.
+    pub fn mark_request(&mut self) {
+        self.request_through = self.items.last().map(|item| item.seq);
+    }
+
+    /// Older receipts have no explicit boundary.
+    pub fn request_through(&self, receipt: &psyche_types::Item) -> u64 {
+        self.lines
+            .get(receipt.seq as usize - 1)
+            .and_then(|line| serde_json::from_str::<Value>(&line.0).ok())
+            .and_then(|line| line["request_through"].as_u64())
+            .unwrap_or(receipt.seq - 1)
+    }
+
+    /// The same source as Past, including lines inherited through nested forks.
+    pub fn line_source(&self, item: &psyche_types::Item, part: usize) -> psyche_types::SourceRef {
+        let mut key = self.writer.key().clone();
+        if let Some((_, name)) = self.origins.iter().find(|(end, _)| item.seq <= *end) {
+            key.name.clone_from(name);
+        }
+        past::line_source(&identity(&key).to_string(), item.seq, part, item.revision)
+    }
+
     pub async fn open(
         key: SessionKey,
         run: RunId,
@@ -112,6 +138,7 @@ impl<S: Store> Session<S> {
             begun,
             checked,
             items,
+            origins,
             settled_tail,
             ..
         } = validate(&key, &lines)?;
@@ -124,6 +151,8 @@ impl<S: Store> Session<S> {
             lines,
             checked,
             items,
+            origins,
+            request_through: None,
             torn,
             failed: None,
             gate: gate.id(),
@@ -303,6 +332,12 @@ impl<S: Store> Session<S> {
     /// Preview a note's stored text for comparison without appending it.
     pub fn stored_text(&self, text: &str) -> String {
         text::stored(text, &self.hidden, None)
+    }
+
+    /// Mask a worker's partial output before saving it for an effect check.
+    /// The last bytes may be only the beginning of a hidden value.
+    pub fn stored_fragment(&self, text: &str) -> String {
+        text::stored(text, &self.hidden, Some(text.len()))
     }
 
     pub async fn note(&mut self, line: &str) -> Result<(), StoreError> {

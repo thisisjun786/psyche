@@ -67,9 +67,13 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 ```
 
 `Prompt` starts work while idle. `TakeBack` retracts only unsent input.
-`Words` uses `When::Interrupt` at the next safe boundary or
-`When::Follow` after the current work. Words received during tools follow
-their recorded results. `Stop` requests cancellation. Keep reading until
+`Words` with `when` set to `interrupt` records the words immediately and
+cancels the current model call or running tools. The next request waits
+for confirmed tool exit and includes the results before the new words.
+If exit cannot be confirmed, the run ends with `StillRunning` and returns
+the unread words. An interrupted action may already have taken effect.
+`follow` waits until the current work finishes. `Stop` requests cancellation.
+Keep reading until
 `stopped` or another terminal event. Never infer cancellation from silence.
 `Decision` must echo `run`, `act`, `revision` and `permission` in the
 same session. Act numbers restart in each run. Only the
@@ -79,6 +83,9 @@ means the answer arrived late. Resume reissues unanswered questions.
 `Status` and `History` return snapshots. `Shorten` and `Close` require idle.
 `Forget` takes the sequence of a user message from `History`. The runtime
 withdraws its source from the commit seat before recording the withdrawal.
+Later requests replace the message with `[withdrawn by the user]` and
+rebuild affected summaries. The first receipt for the changed input reports
+`withdrawn`. The original remains in the append-only journal.
 An unavailable message cannot be selected.
 `Replay` returns journal events with `seq` greater than `after` and then
 `replayed`. `ChangeModel` records a reset, adopts the new model's format
@@ -139,11 +146,21 @@ may still quote a withdrawn fact. Start fresh to exclude those answers.
 An error without a run rejects a request. `id` is null when unreadable.
 On EOF let accepted work finish. A pending question stays unanswered.
 
+`delegate` takes `name`, `task`, optional relative `folder` and optional
+`tools`. Omitting `tools` inherits the parent's file and shell catalog.
+An empty array grants no tools. A child cannot delegate, use memory tools
+or ask for permission. In `chat` and `rpc`, a child can read and answer.
+Writing or running commands requires `run` with `--allow` for both
+`delegate` and the requested tool. Immediate words leave the child running. Stop
+applies to the parent and its children. Resume through the parent.
+
 `cache --jsonl` emits one `usage` object per conversation attempt with
 `session` set to the session ID and `engine` set to null. Without a session
-selector it lists all local conversations followed by private attempts
+selector it lists all local conversations and their children followed by private attempts
 from the local person's engine receipt files. Engine rows have `engine`
 set to `moirai` or `cradle` and `session`, `seq` and `run` set to null.
+Child rows have the child's `session`, its `parent` ID and a null `engine`.
+Selecting a parent includes its child rows and excludes engine attempts.
 `step` and `fence` identify the claim. `claim_attempt` numbers sends within
 that claim, while `attempt` numbers sends within one request. A process
 killed during a send leaves no row for that send. Damaged lines are

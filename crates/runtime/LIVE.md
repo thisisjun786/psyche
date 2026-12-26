@@ -12,16 +12,35 @@ to `Model::wire_after`. A reset clears that breakpoint. The gateway checks
 the recorded fingerprint before adding a Messages cache mark. Adapters
 with movable marks should forward `wire_after` when wrapping a model.
 Miss reporting compares the current request with the last recorded attempt,
-including after reopening. Only a session with no receipt starts at `first`.
+including after reopening. A length recovery compares its summary request
+with the accepted front it extends. Only a session with no receipt starts at `first`.
 
 Set `parts.hands` to the tool adapter, and supply a trusted `parts.classify`
 function. The default treats tools as outward actions. Include each available
 tool in both the opening's definitions and its grant. A plug can narrow
-permission. The gate decides again after a person answers. Child execution
-requires a separate adapter and is unavailable in this assembly.
-When finishing a recovered run, the writer keeps child results already
-recorded by the parent. It marks each remaining started child `Unknown`
-in the same batch as `Ended`, including when the crash budget runs out.
+permission. The gate decides again after a person answers.
+
+To enable delegation, include `psyche_runtime::delegate_tool()` in the
+parent's catalog and `delegate` in its grant. The runtime classifies this
+call as `Kind::Child`. The gate must allow it. A request supplies `name`
+and `task`, with optional `tools` and a relative `folder` under the
+canonical parent directory. The child cannot delegate or ask a person.
+Only the parent's remaining turns are available, and the child's deadline
+runs from its recorded start, including time spent offline.
+
+The store factory must open or create a separate journal for each supplied
+same-owner key. Set `parts.child_hands` to a factory that binds a fresh
+tool adapter to the child key and confines it to the granted directory.
+The host must verify directory identity on reopen and enforce confinement
+on every access. Without this factory a child can only use the model.
+Set `parts.child_tools` to exclude tools from inherited grants and reject
+delegations that request them explicitly. The default allows all otherwise
+eligible tools, and reopening always uses the recorded grant.
+
+The parent syncs the child key before launch. Several children can run
+together. Each records its end before the parent delivers the result once.
+Reopening uses the recorded key. An inaccessible child yields `Unknown`.
+Stopping the parent waits for its children and discards late answers.
 
 ```rust,ignore
 let first = Some((text, Delivery::Boundary));
@@ -71,6 +90,10 @@ names and PIDs, or that exit could not be confirmed. A stop cannot report
 success while that check still fails. Closing and reopening keeps the check
 in force until the adapter confirms the command is gone.
 
+On reopening, if Psyche cannot confirm that a child's command ended, it
+reports the outcome as unknown and warns that the command may still be running.
+Psyche then stops watching that command and does not block new outward actions because of it.
+
 Clone `Live` to send commands from several tasks. `say` returns a durable
 message ID. `take_back` accepts queued words until reserved. `stop` waits
 for termination or reports survivors. `close` parks the session and releases
@@ -90,10 +113,24 @@ failure notifications have no durable cursor. Use `Ended.answer` for the
 finished answer. Slow readers do not block the writer. The handle keeps its
 event history in memory for its lifetime.
 
-When a request is too long, the driver can replace a completed earlier
-exchange with bounded text excerpts and retry once. It preserves the latest
-input and the original journal. A withdrawn source invalidates a summary
-that used it. The host rebuilds from surviving history before the next send.
+Set `parts.context_window = Some(tokens)` before assembly to shorten long
+conversations before sending. The driver uses provider totals and estimates
+new text at four bytes per token plus framing. It reserves 16,384 tokens or
+the requested output limit if larger. A smaller window reserves half.
+The [planner](../compact/README.md) keeps up to 20,000 recent tokens or
+half the remaining budget, plus protected exchanges. A cut can fall between
+whole call batches during a single task.
+
+The default `None` waits for a length refusal. Recovery summarizes the last
+accepted input and retries with later exchanges intact. With no safe earlier
+input the run reports failure. Only a length refusal of the summary itself
+selects a local extract. Summary calls use the same model and tools but never
+execute calls or stream text to the user. The writer records their usage
+and the cut together. Stop cancels generation. A crash before sync can repeat
+the summary request. After sync the journal supplies the handoff, its reason
+and the surviving tail. The original journal remains available. A withdrawn
+source invalidates a summary that used it. The host rebuilds from surviving
+history before the next send.
 
 Give trusted callers a `SessionSeat` through `parts.seat`. Engines use its
 `Commit` interface. Call `live.forget(source).await` with the reference

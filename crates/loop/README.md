@@ -14,8 +14,12 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
   When checking an earlier unknown outcome, consult `Run::accepted_risk`
   for this act and revision. A yes to that specific risk suppresses the
   repeated warning. Always apply the permission policy and plug vetoes.
-* Give each `Said` a stable `MessageId`. `Immediate` interrupts a stream or
-  reads and lets a running outward action finish. `Boundary` preserves all
+* Give each `Said` a stable `MessageId`. Record `Immediate` words before
+  interrupting the stream or cutting the whole running tool batch. Wait for
+  the matching `Gone` before preparing another request. Check a confirmed
+  outward interruption and retain its output. Only `Found::Not` establishes
+  that it did not happen. Never retry an interrupted action automatically.
+  Keep open questions and approvals for unstarted work. `Boundary` preserves all
   calls in the current answer. `FollowUp` waits for an otherwise final answer.
   Any delivery wakes a parked run. At `Prepare`, use `Run::reading` to select
   one message. Deduplicate by id on replay. Only a successful model response
@@ -25,7 +29,10 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
   If either arrives while the model is answering, a plain answer counts as a
   turn but cannot finish the run. Once pending work settles, the loop prepares
   another request or ends with `Limit` if the turn budget is exhausted.
-* `Later` spends a retry and schedules a wake. `Fatal` ends the run unless
+* `Later` spends a retry and schedules a wake. An overflow summary shares
+  that budget and waits in `Compacting`. Restart rearms the wait. Immediate
+  words stay queued for the request after the cut. Only the matching wake
+  reissues `Compact` while waiting. `Fatal` ends the run unless
   pending work needs to survive. In that case `ReportFailure` tells the
   host about the failed attempt. `CutOff` discards every truncated call and
   ends the run. `TooLong`

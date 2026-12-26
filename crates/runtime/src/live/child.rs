@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT
+//! One dedicated session. Only the parent holds the task and observes its end.
+use super::{driver::Driver, *};
+use psyche_children::{Action, Children};
+use psyche_loop::{Event as Input, Why};
+use psyche_types::{ChildStarted, Item};
+use std::time::Duration;
+use tokio::task::JoinSet;
+
+pub(super) struct Job {
+    pub reopening: bool,
+    pub ready: Option<oneshot::Sender<bool>>,
+    pub act: Act,
+    pub start: ChildStarted,
+    pub opening: Opening,
+    pub task: String,
+    pub sources: Vec<psyche_types::SourceRef>,
+    pub expires: u64,
+    pub book: Children,
+}
+
+pub(super) struct Completion {
+    pub act: Act,
+    pub start: ChildStarted,
+    /// None means an earlier launch could not be confirmed gone on reopening.
+    pub items: Result<Option<Vec<Item>>, Error>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Control {
+    #[default]
+    Run,
+    Park,
+    Stop,
+}
+
+#[derive(Default)]
+pub(super) struct Group {
+    pub(super) unconfirmed: Vec<Act>,
+    tasks: JoinSet<Completion>,
+    control: watch::Sender<Control>,
+    pub(super) running: std::collections::HashSet<u64>,
+}
+
+impl Group {
+    pub fn launch(&mut self, app: Icarus, job: Job) {
+        if self.running.insert(job.act.id) {
+            self.tasks
+                .spawn(execute(app, job, self.control.subscribe()));
+        }
+    }
+
+    pub async fn next(&mut self) -> Result<Completion, Error> {
+        if self.tasks.is_empty() {
+            return std::future::pending().await;
+        }
+        let done = self
+            .tasks
+            .join_next()
+            .await
+            .expect("nonempty group")
+            .map_err(|_| Error::Invalid("child worker failed"))?;
+        self.running.remove(&done.act.id);
+        Ok(done)
+    }
+
+    pub fn signal(&self) {
+        self.control.send_replace(Control::Stop);
+    }
+
+    pub async fn park(&mut self) -> Result<(), Error> {
+        self.control.send_replace(Control::Park);
+        let mut result = Ok(());
+        while !self.tasks.is_empty() {
+            if let Err(error) = self.next().await.and_then(|done| done.items) {
+                result = Err(error);
+            }
+        }
+        result
+    }
+
+    pub async fn stop(&mut self) -> Result<Vec<Completion>, Error> {
+        self.signal();
+        let mut completed = Vec::new();
+        while !self.tasks.is_empty() {
+            completed.push(self.next().await?);
+        }
+        self.control.send_replace(Control::Run);
+        completed.sort_by_key(|c| c.act.id);
+        Ok(completed)
+    }
+}
+
+// Erase the recursive future type. Child and parent use the same driver.
+fn execute(
+    mut app: Icarus,
+    mut job: Job,
+    control: watch::Receiver<Control>,
+) -> BoxFuture<'static, Completion> {
+    Box::pin(async move {
+        let items = job.drive(&mut app, control).await;
+        Completion {
+            act: job.act,
+            start: job.start,
+            items,
+        }
+    })
+}
+
+impl Job {
+    async fn drive(
+        &mut self,
+        app: &mut Icarus,
+        mut control: watch::Receiver<Control>,
+    ) -> Result<Option<Vec<Item>>, Error> {
+        let key = &self.start.child;
+        let grant = &self.start.grant;
+        app.child = true;
+        app.task_sources = std::mem::take(&mut self.sources);
+        app.hands = if grant.tools.is_empty() {
+            None
+        } else {
+            let bind = app
+                .parts
+                .child_hands
+                .as_ref()
+                .ok_or(Error::Invalid("missing child tools"))?;
+            Some(bind(key, grant)?)
+        };
+        let mut driver = Driver::open(
+            app.clone(),
+            key.clone(),
+            self.opening.clone(),
+            How::Either,
+            Some((std::mem::take(&mut self.task), Delivery::Immediate)),
+            Feed::new(),
+        )
+        .await?;
+        let items = driver.session.items()?;
+        // Opening has already checked the original launch. Do not run
+        // the child again if that check left a worker outstanding.
+        let unresolved = self.reopening
+            && driver
+                .workers
+                .as_ref()
+                .is_some_and(workers::Workers::unconfirmed);
+        if let Some(ready) = self.ready.take() {
+            let _ = ready.send(unresolved);
+        }
+        if unresolved {
+            return Ok(None);
+        }
+        if !driver.active {
+            return Ok(Some(items));
+        }
+        let action = self
+            .book
+            .revive(
+                &self.start.call_id,
+                key,
+                &items,
+                |_| Err(std::io::Error::other("missing child opening")),
+                |_| Err(std::io::Error::other("premature child end")),
+            )
+            .map_err(|_| Error::Invalid("child does not match start"))?;
+        let now = stream::now_ms();
+        let remaining = self.expires.saturating_sub(now).min(grant.limits.ms);
+        let initial = *control.borrow_and_update();
+        if matches!(action, Action::Stop(_)) || initial == Control::Stop || remaining == 0 {
+            driver.queue.clear();
+            driver.input(Input::Stop).await?;
+        } else if initial == Control::Park {
+            driver.command(Command::Close).await?;
+            return Ok(Some(driver.session.items()?));
+        }
+        let (tx, rx) = mpsc::channel(1);
+        let result = {
+            let run = driver.run(rx);
+            tokio::pin!(run);
+            tokio::select! {
+                result = &mut run => result,
+                command = async {
+                    tokio::select! {
+                        _ = control.changed() => *control.borrow(),
+                        _ = tokio::time::sleep(Duration::from_millis(remaining)) => Control::Stop,
+                    }
+                } => {
+                    let command = if command == Control::Stop {
+                        Command::Stop(oneshot::channel().0)
+                    } else {
+                        Command::Close
+                    };
+                    let _ = tx.send(command).await;
+                    run.await
+                }
+            }
+        };
+        if let Err(error) = result {
+            driver.cut().await?;
+            return Err(error);
+        }
+        Ok(Some(driver.session.items()?))
+    }
+}
+
+pub(super) fn reason(why: Why) -> &'static str {
+    match why {
+        Why::Answer => "done",
+        Why::Stopped | Why::CutOff => "cut",
+        Why::Limit | Why::ModelFailed | Why::KeepsDying => "failed",
+        Why::Open | Why::StillRunning => "unknown",
+    }
+}

@@ -159,7 +159,8 @@ impl<S: Store> SessionOutlets<'_, S> {
     /// The owner records Words at arrival, even while waiting for tools.
     pub async fn place(&mut self, id: MessageId) -> Result<(), Error> {
         self.validate_names()?;
-        let items = self.session.items()?;
+        let mut items = self.session.items()?;
+        super::history::Withdrawals::project(self.session, &mut items);
         let mut words = None;
         for item in &items {
             match &item.event {
@@ -254,13 +255,21 @@ impl<S: Store> SessionOutlets<'_, S> {
         Ok(batch)
     }
 
-    pub async fn shorten(&mut self, mut summary: Shortened) -> Result<(), Error> {
+    pub async fn shorten(&mut self, summary: Shortened) -> Result<(), Error> {
+        self.shorten_with(summary, Vec::new()).await
+    }
+
+    pub(crate) async fn shorten_with(
+        &mut self,
+        mut summary: Shortened,
+        mut batch: Vec<Entry>,
+    ) -> Result<(), Error> {
         let OpeningIn { owner, session } = self.input();
         let report = self
             .plugs
             .shortening(ShorteningIn { owner, session }, self.cancel)
             .await;
-        let mut batch = failures(report.failures);
+        batch.extend(failures(report.failures));
         if self.cancel.is_cancelled() {
             self.session.record_batch(batch).await?;
             return Err(Error::Cancelled);
@@ -268,6 +277,8 @@ impl<S: Store> SessionOutlets<'_, S> {
         summary
             .notes
             .extend(report.value.into_iter().map(|(_, n)| n));
+        super::history::Withdrawals::project(self.session, &mut self.session.items()?)
+            .redact(&mut summary.summary);
         batch.push(Entry::Shortened(summary));
         self.session.record_batch(batch).await?;
         Ok(())

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! Concurrent handles to a single journal writer per session.
 mod actions;
+mod child;
+mod collection;
 mod commands;
+mod delegation;
+pub use delegation::{ChildHands, delegate_tool};
 mod compact;
 mod driver;
 mod events;
@@ -141,8 +145,15 @@ impl std::error::Error for Error {}
 type Sessions = dyn Fn(&SessionKey) -> Result<Journal, StoreError> + Send + Sync;
 pub struct Parts {
     pub model: Arc<dyn Model>,
+    /// Total context tokens for the assembled model. None waits for a length refusal.
+    pub context_window: Option<u64>,
     pub gate: Gate,
     pub hands: Option<Arc<dyn Tools>>,
+    /// Create a fresh adapter bound to this child's key and restricted root.
+    pub child_hands: Option<Arc<ChildHands>>,
+    /// Tools a child may be given at all. The runtime still removes delegate
+    /// and narrows by the parent's grant and the call.
+    pub child_tools: fn(&str) -> bool,
     pub plugs: Dispatcher,
     pub seat: Option<Arc<dyn SessionSeat>>,
     pub classify: fn(&str) -> Kind,
@@ -157,8 +168,11 @@ impl Parts {
     ) -> Self {
         Self {
             model,
+            context_window: None,
             gate,
             hands: None,
+            child_hands: None,
+            child_tools: |_| true,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,
             classify: |_| Kind::Outward,
@@ -171,11 +185,17 @@ impl Parts {
 pub struct Icarus {
     parts: Arc<Parts>,
     private: Arc<PrivateHost>,
+    child: bool,
+    task_sources: Vec<psyche_types::SourceRef>,
+    hands: Option<Arc<dyn Tools>>,
 }
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
         let private = Arc::new(PrivateHost::new(parts.model.clone(), 4096));
         Self {
+            child: false,
+            task_sources: Vec::new(),
+            hands: parts.hands.clone(),
             parts: Arc::new(parts),
             private,
         }
@@ -201,9 +221,9 @@ impl Icarus {
             .map_err(|e| e.masked(&self.parts.hidden))?;
         let (done, closed) = watch::channel(None);
         tokio::spawn(async move {
-            let result = driver
-                .run(rx)
-                .await
+            let result = driver.run(rx).await;
+            let result = result
+                .and(driver.children.park().await)
                 .map_err(|e| e.masked(&driver.app.parts.hidden));
             if let Err(err) = &result {
                 driver.failure(err.to_string());

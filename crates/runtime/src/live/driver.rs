@@ -23,10 +23,12 @@ pub(super) struct Driver {
     pub(super) feed: Feed,
     pub(super) active: bool,
     pub(super) workers: Option<Workers>,
+    pub(super) children: child::Group,
     pub(super) timeout: Duration,
     pub(super) cancel: Cancel,
     pub(super) queue: VecDeque<Do>,
     pub(super) flight: Option<JoinHandle<Report>>,
+    pub(super) summary: Option<compact::Summary>,
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
     pub(super) allowed: HashMap<u64, psyche_permission::Allowed>,
@@ -85,7 +87,7 @@ impl Driver {
         let effects = next.on(e.clone());
         // Stop signals precede the write. A checkpoint instead persists its
         // crash count before attempting another cancellation.
-        if matches!(effects.first(), Some(Do::Cut(_))) {
+        if matches!(effects.first(), Some(Do::Cut(_))) && !matches!(e, Input::Said { .. }) {
             self.cancel.cancel();
             if let Some(w) = &mut self.workers {
                 w.signal()
@@ -145,6 +147,7 @@ impl Driver {
         Ok(())
     }
     pub(super) async fn cut(&mut self) -> Result<bool, Error> {
+        self.summary = None;
         self.cancel.cancel();
         let sure = match &mut self.workers {
             Some(w) => w.cut().await,
@@ -178,11 +181,18 @@ impl Driver {
                     {
                         return Err(Error::Failure("worker termination unconfirmed".into()));
                     }
-                    let stopped = self
+                    let mut stopped = self
                         .workers
                         .as_mut()
                         .map(Workers::drain_stopped)
                         .unwrap_or_default();
+                    if self.run.interrupting() {
+                        if !sure && let Some(workers) = &mut self.workers {
+                            let acts = stopped.iter().map(|(act, _)| *act).collect::<Vec<_>>();
+                            workers.guard_unconfirmed(&mut self.session, &acts).await?;
+                        }
+                        self.interrupted_output(&mut stopped, sure).await?;
+                    }
                     let entries = self.complete_slots(stopped)?;
                     self.transition(Input::Gone { cut, sure }, entries).await?;
                 }
@@ -190,17 +200,21 @@ impl Driver {
                     self.wake = Some((Instant::now() + Duration::from_millis(self.delay), attempt));
                 }
                 Do::ReportFailure { .. } => self.failure("model call failed while waiting".into()),
-                Do::Compact { attempt } => {
-                    let success = self.compact(attempt).await?;
-                    if !success {
-                        self.failure("The current request exceeds the model context and no earlier exchange can be shortened safely.".into());
-                    }
-                    self.input(Input::Compacted { attempt, success }).await?
-                }
+                Do::Compact { attempt } => self.recover_length(attempt).await?,
                 other => self.action(other).await?,
             }
         }
         if self.active && self.run.state == State::Ended {
+            self.stop_children().await?;
+            // Leave the journal open for recovery. An Ended entry would
+            // bypass launch reconciliation on the next child opening.
+            if !self.children.unconfirmed.is_empty()
+                || self.app.child && self.workers.as_ref().is_some_and(Workers::unconfirmed)
+            {
+                self.active = false;
+                self.wake = None;
+                return self.publish();
+            }
             let mut entries = self.complete_slots(vec![])?;
             // A child settlement is itself the parent's result. Keep the
             // start order and consume only settlements in this run, even
@@ -225,7 +239,11 @@ impl Driver {
                     result: "The child outcome is unknown.".into(),
                 })
             }));
-            let why = format!("{:?}", self.run.why);
+            let why = if self.app.child {
+                child::reason(self.run.why).into()
+            } else {
+                format!("{:?}", self.run.why)
+            };
             let answer = if self.run.why == Why::Answer {
                 self.answer.take()
             } else {
@@ -246,6 +264,33 @@ impl Driver {
         }
         self.publish()
     }
+
+    // A stopped tree proves termination, not whether an outward effect
+    // occurred. Keep its output across the durable Gone -> Check boundary.
+    async fn interrupted_output(
+        &mut self,
+        stopped: &mut Vec<(Act, ActResult)>,
+        sure: bool,
+    ) -> Result<(), Error> {
+        if let Some(index) = stopped.iter().position(|(a, _)| a.kind == Kind::Outward) {
+            let text = match &mut stopped[index].1 {
+                // finish won the race. Let complete_slots record the original
+                // result (including its truncation boundary) alongside Gone.
+                ActResult::Completed(_) | ActResult::Failed(_) | ActResult::Truncated { .. } => {
+                    return Ok(());
+                }
+                ActResult::Stopped { text, .. } => std::mem::take(text),
+                ActResult::Unknown | ActResult::Interrupted => String::new(),
+            };
+            let (act, _) = stopped.remove(index);
+            if sure {
+                workers::save_output(&mut self.session, act.id, &text).await?;
+            } else {
+                stopped.push((act, ActResult::Stopped { gone: false, text }));
+            }
+        }
+        Ok(())
+    }
     async fn notify_end(&mut self) -> Result<(), Error> {
         if let Some((children, why)) = self.notifications.take() {
             for child in children {
@@ -261,10 +306,11 @@ impl Driver {
         self.notify_end().await?;
         loop {
             self.effects().await?;
-            if self.closing {
+            if self.closing || self.app.child && !self.active {
                 return Ok(());
             }
             tokio::select! {
+                child=self.children.next()=>self.collect_child(child?, false).await?,
                 command=rx.recv()=>self.command(command.unwrap_or(Command::Close)).await?,
                 report=async{match &mut self.flight{Some(task)=>task.await,None=>pending().await}}=>{
                     self.flight=None;

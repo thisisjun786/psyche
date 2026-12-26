@@ -44,13 +44,22 @@ impl Gateway {
         replies: Vec<String>,
         mut respond: impl FnMut(&[u8]) -> bool + Send + 'static,
     ) -> Self {
+        let mut replies = replies.into_iter();
+        Self::routed(replies.len(), move |bytes| {
+            respond(bytes).then(|| replies.next().unwrap())
+        })
+    }
+
+    pub fn routed(
+        mut remaining: usize,
+        mut respond: impl FnMut(&[u8]) -> Option<String> + Send + 'static,
+    ) -> Self {
         let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let url = format!("http://{}/v1", server.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let requests = seen.clone();
         std::thread::spawn(move || {
-            let mut replies = replies.into_iter().peekable();
-            while let Some(reply) = replies.peek() {
+            while remaining > 0 {
                 let (mut stream, _) = server.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(10)))
@@ -84,11 +93,11 @@ impl Gateway {
                     continue;
                 }
                 requests.lock().unwrap().push(request);
-                if !respond(&bytes) {
+                let Some(reply) = respond(&bytes) else {
                     continue;
-                }
+                };
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",reply.len()).unwrap();
-                replies.next();
+                remaining -= 1;
             }
         });
         Self { url, seen }

@@ -123,10 +123,11 @@ pub struct Run {
     /// A successful model response acknowledges its reserved message exactly once.
     pub consumed: Vec<MessageId>,
     pub why: Why,
-    /// Unconfirmed workers to report to the host on StillRunning.
+    /// Cut reads awaiting confirmation and workers reported on StillRunning.
     pub survivors: Vec<Act>,
     pub cleared: u64,
     confirmed_gone: bool,
+    interrupting: bool,
     /// Last cancellation issued in this run, including a checkpoint.
     pub cuts: u64,
     /// A child finished or a person refused after the current request was sent.
@@ -168,6 +169,7 @@ impl Run {
             survivors: vec![],
             cleared: 0,
             confirmed_gone: false,
+            interrupting: false,
             cuts: 0,
             unseen_outcome: false,
             risk_questions: vec![],
@@ -227,6 +229,10 @@ impl Run {
     }
 
     fn finish(&mut self, why: Why) -> Vec<Do> {
+        self.interrupting = false;
+        if why != Why::StillRunning {
+            self.survivors.clear();
+        }
         if why == Why::StillRunning {
             self.survivors.extend(
                 self.acts.iter().filter_map(|(a, m)| {
@@ -377,6 +383,7 @@ impl Run {
         let mut effects = match self.state {
             State::Ended => return vec![],
             State::Parked => vec![],
+            State::Compacting if self.retry => vec![],
             State::Stopping
             | State::Received
             | State::Preparing
@@ -418,7 +425,7 @@ impl Run {
                             attempt: self.attempt,
                         },
                     ]
-                } else if self.started().is_some() {
+                } else if self.started().is_some() || !self.survivors.is_empty() {
                     self.state = State::Reviving;
                     vec![Do::Write, Do::Cut(self.next_cut())]
                 } else {
@@ -444,13 +451,9 @@ impl Run {
         effects
     }
 
-    fn interrupt(&mut self) -> Vec<Do> {
-        let mut effects = self.settle();
-        // Reaching the turn limit already issued the terminal cut.
-        if !matches!(effects.first(), Some(Do::Cut(_))) {
-            effects.insert(0, Do::Cut(self.next_cut()));
-        }
-        effects
+    /// The host must reconcile these workers before resuming the model.
+    pub fn interrupting(&self) -> bool {
+        self.interrupting && self.state == State::Reviving
     }
 
     fn said(&mut self, id: MessageId, delivery: Delivery) -> Vec<Do> {
@@ -458,6 +461,11 @@ impl Run {
             return vec![];
         }
         self.unread.push((id, delivery));
+        if self.state == State::Compacting && self.retry {
+            // The rejected request still needs shortening. Keep the provider
+            // wait armed and place even immediate words after the cut.
+            return vec![Do::Write];
+        }
         if self.state == State::Parked {
             if delivery == Delivery::FollowUp
                 && self.reading.is_none()
@@ -473,15 +481,26 @@ impl Run {
             Delivery::Immediate => self.retry = false,
         }
         match self.state {
-            State::Thinking => self.interrupt(),
+            State::Thinking => {
+                let mut effects = self.settle();
+                if !matches!(effects.first(), Some(Do::Cut(_))) {
+                    effects.insert(0, Do::Cut(self.next_cut()));
+                }
+                effects
+            }
             State::Preparing | State::Judging => self.settle(),
-            State::Acting if self.started().is_some_and(|a| a.kind == Kind::Read) => {
-                for (_, m) in &mut self.acts {
-                    if matches!(m, Mark::Started(_)) {
-                        *m = Mark::Cut;
+            State::Acting => {
+                // Discard late read replies immediately, but retain the full
+                // set of workers until the matching cut is confirmed.
+                for (act, mark) in &mut self.acts {
+                    if act.kind == Kind::Read && matches!(mark, Mark::Started(_)) {
+                        self.survivors.push(*act);
+                        *mark = Mark::Cut;
                     }
                 }
-                self.interrupt()
+                self.interrupting = true;
+                self.state = State::Reviving;
+                vec![Do::Write, Do::Cut(self.next_cut())]
             }
             _ => vec![Do::Write],
         }
@@ -520,6 +539,11 @@ impl Run {
             _ => false,
         };
         if valid { self.on(event) } else { vec![] }
+    }
+
+    /// Optional model work can fall back to the original request on exhaustion.
+    pub fn can_retry(&self) -> bool {
+        self.fails < self.limits.retries
     }
 
     /// Apply one event. Stale replies and events after termination have no effects.
@@ -565,6 +589,9 @@ impl Run {
             }
             Event::Wake { attempt } if live && self.retry && attempt == self.attempt => {
                 self.retry = false;
+                if self.state == State::Compacting {
+                    return vec![Do::Write, Do::Compact { attempt }];
+                }
                 return self.arrived();
             }
             _ => {}
@@ -625,26 +652,32 @@ impl Run {
                     self.end(Why::Answer)
                 }
             }
-            (State::Thinking, Event::Failed { attempt, error }) if attempt == self.attempt => {
+            (State::Thinking | State::Compacting, Event::Failed { attempt, error })
+                if attempt == self.attempt && !self.retry =>
+            {
                 match error {
                     ModelError::TooLong if !self.compacted => {
                         self.state = State::Compacting;
                         self.compacted = true;
                         return vec![Do::Write, Do::Compact { attempt }];
                     }
-                    ModelError::Later if self.fails < self.limits.retries => {}
+                    ModelError::Later if self.can_retry() => {}
                     ModelError::Fatal | ModelError::TooLong | ModelError::Later => {
                         return self.model_failed();
                     }
                 }
                 self.fails += 1;
                 self.retry = true;
-                let mut effects = self.settle();
+                let mut effects = if self.state == State::Compacting {
+                    vec![Do::Write]
+                } else {
+                    self.settle()
+                };
                 effects.push(Do::WakeLater { attempt });
                 effects
             }
             (State::Compacting, Event::Compacted { attempt, success })
-                if attempt == self.attempt =>
+                if attempt == self.attempt && !self.retry =>
             {
                 if success {
                     self.prepare()
@@ -709,6 +742,14 @@ impl Run {
                 self.mark(id, Mark::Done);
                 vec![Do::Write]
             }
+            (State::Reviving, Event::Gone { sure: false, .. }) if self.interrupting => {
+                self.end(Why::StillRunning)
+            }
+            (State::Reviving, Event::Gone { sure: true, .. }) if !self.survivors.is_empty() => {
+                self.survivors.clear();
+                self.interrupting = false;
+                self.settle()
+            }
             (State::Reviving, Event::Gone { sure, .. }) => match self.started() {
                 Some(a) if a.kind == Kind::Read => {
                     if !sure {
@@ -728,6 +769,7 @@ impl Run {
                             };
                         }
                     }
+                    self.interrupting = false;
                     self.settle()
                 }
                 Some(a) if sure => {
@@ -747,6 +789,7 @@ impl Run {
                 match found {
                     Found::Happened => self.mark(id, Mark::Done),
                     Found::CannotTell => self.mark(id, Mark::Unknown),
+                    Found::Not if self.interrupting => self.mark(id, Mark::Blocked),
                     Found::Not => {
                         let (a, mark) = &mut self.acts[id as usize];
                         if a.rev == u64::MAX {
@@ -756,6 +799,7 @@ impl Run {
                         *mark = Mark::Proposed;
                     }
                 }
+                self.interrupting = false;
                 self.settle()
             }
             (State::Reviving, Event::Checked { id, found })

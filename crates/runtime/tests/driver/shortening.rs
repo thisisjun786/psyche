@@ -132,17 +132,17 @@ async fn repeated(delayed: bool) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn repeat_until_the_request_fits() {
     repeated(false).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn wait_for_sources_before_every_retry() {
     repeated(true).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn withdrawal_between_shortened_calls_prevents_another_send() {
     let s = long_scene().await;
     let calls = AtomicUsize::new(0);
@@ -301,7 +301,7 @@ async fn slow_lookup_before_a_later_run_keeps_usage_without_committing() {
     assert_eq!(s.run(1499, vec![]).await, Outcome::Held(At(1500)));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn engine_restart_fences_the_next_shortened_send() {
     let s = long_scene().await;
     let calls = AtomicUsize::new(0);
@@ -325,7 +325,7 @@ async fn engine_restart_fences_the_next_shortened_send() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn stop_before_the_next_shortening_refunds_the_claim() {
     let mut s = long_scene().await;
     let calls = AtomicUsize::new(0);
@@ -363,7 +363,7 @@ async fn stop_before_the_next_shortening_refunds_the_claim() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn budget_is_shared_even_when_every_reduction_makes_progress() {
     let mut s = long_scene().await;
     s.reduce = |text| text[1..].into();

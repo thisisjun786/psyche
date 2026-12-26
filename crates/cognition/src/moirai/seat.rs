@@ -166,13 +166,27 @@ impl Seat {
                 serde_json::to_writer(&file, &d)?;
                 file.sync_all()?;
                 if self.pause && d.4.len() > before.4.len() {
-                    File::create(self.dir.join("paused"))?;
-                    loop {
-                        std::thread::park();
-                    }
+                    super::crash::pause(&self.dir);
                 }
+                let previous = if std::env::var_os("MOIRAI_CRASH_PROGRESS").is_some() {
+                    Some(match fs::metadata(&path) {
+                        Ok(meta) => meta.len(),
+                        Err(e) if e.kind() == ErrorKind::NotFound => 0,
+                        Err(e) => return Err(e),
+                    })
+                } else {
+                    None
+                };
                 fs::rename(tmp, path)?;
                 File::open(&self.dir)?.sync_all()?;
+                if let Some(previous_bytes) = previous {
+                    // Publishing adds a row but removes its lease, so the
+                    // durable snapshot can get smaller even as records grow.
+                    let bytes = file.metadata()?.len();
+                    if bytes > previous_bytes || d.4.len() > before.4.len() {
+                        println!("\nmoirai: {bytes} bytes, {} records", d.4.len());
+                    }
+                }
             }
             Ok(result)
         };

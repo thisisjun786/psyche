@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+
+import pytest
+
+from scripts.ci import nightly_issue
 from scripts.ci.nightly_issue import report
 
 
@@ -84,3 +90,26 @@ def test_an_issue_opened_before_the_rename_stays_the_one_issue_until_main_is_gre
     assert len(repo.issues) == 1
     repo.run(3, "success")
     assert report(repo, "o/r", 3) == "closed #500"
+
+
+@pytest.mark.parametrize("method,asked", [("GET", 3), ("POST", 1)])
+def test_only_a_read_is_asked_for_again(monkeypatch, method, asked):
+    calls = []
+
+    def gh(command, **kwargs):
+        calls.append(command)
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(nightly_issue.subprocess, "run", gh)
+    monkeypatch.setattr(nightly_issue.time, "sleep", lambda seconds: None)
+    with pytest.raises(subprocess.CalledProcessError):
+        nightly_issue._gh("repos/o/r", method=method)
+    assert len(calls) == asked
+
+
+def test_a_read_returns_the_first_good_answer(monkeypatch):
+    answers = iter(["<html>Bad gateway</html>", json.dumps({"id": 1})])
+    monkeypatch.setattr(nightly_issue.subprocess, "run",
+                        lambda command, **kwargs: subprocess.CompletedProcess(command, 0, stdout=next(answers)))
+    monkeypatch.setattr(nightly_issue.time, "sleep", lambda seconds: None)
+    assert nightly_issue._gh("repos/o/r") == {"id": 1}

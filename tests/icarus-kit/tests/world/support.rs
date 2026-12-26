@@ -4,6 +4,7 @@ use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,
     commit::{Commit, Committed, Record},
     model::*,
+    run::Worker,
 };
 use psyche_runtime::{
     drive::{Driver, Outcome, Runner, seat::FileSeat},
@@ -13,6 +14,7 @@ use psyche_world::{Activity, Day, Meeting, Participant, Schedule, World};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::Bound::{Excluded, Unbounded},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -205,19 +207,26 @@ impl Village {
     }
 
     /// Settle at each planned moment up to and including `until`, in order.
+    /// The worker has to ask for each of them by itself.
     pub async fn live(&self, until: At) -> usize {
-        let moments: BTreeSet<_> = self
+        let planned: BTreeSet<_> = self
             .plan
             .iter()
             .flat_map(|item| match item {
                 Activity::Meet(m) => vec![m.at],
                 Activity::Journal(d) => [d.slots.as_slice(), &[d.close]].concat(),
             })
-            .filter(|at| *at <= until)
             .collect();
+        let world = World::new(
+            Schedule::new(owner(), self.plan.clone()).unwrap(),
+            self.seat(),
+            "script".into(),
+        );
         let mut steps = 0;
-        for now in moments {
-            steps += self.settle(now).await;
+        for now in planned.range(..=until) {
+            steps += self.settle(*now).await;
+            let next = planned.range((Excluded(now), Unbounded)).next().copied();
+            assert_eq!(world.wake_at(&owner(), *now).await.unwrap(), next);
         }
         steps
     }

@@ -168,6 +168,24 @@ impl Worker for World {
             }
         })
     }
+    fn wake_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        now: At,
+    ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
+        Box::pin(async move {
+            if owner != &self.schedule.owner {
+                return Err(WorkerError("wrong world owner".into()));
+            }
+            // Slots are in time order.
+            Ok(self
+                .schedule
+                .slots
+                .iter()
+                .map(|s| s.at)
+                .find(|at| *at > now))
+        })
+    }
     fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
         let slot = self
             .schedule

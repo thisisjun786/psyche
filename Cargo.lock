@@ -1453,6 +1453,7 @@ name = "psyche-runtime"
 version = "0.1.0-alpha.2"
 dependencies = [
  "jsonschema",
+ "psyche-compact",
  "psyche-loop",
  "psyche-model",
  "psyche-outlets",

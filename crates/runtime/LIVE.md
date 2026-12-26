@@ -12,7 +12,8 @@ to `Model::wire_after`. A reset clears that breakpoint. The gateway checks
 the recorded fingerprint before adding a Messages cache mark. Adapters
 with movable marks should forward `wire_after` when wrapping a model.
 Miss reporting compares the current request with the last recorded attempt,
-including after reopening. Only a session with no receipt starts at `first`.
+including after reopening. A length recovery compares its summary request
+with the accepted front it extends. Only a session with no receipt starts at `first`.
 
 Set `parts.hands` to the tool adapter, and supply a trusted `parts.classify`
 function. The default treats tools as outward actions. Include each available
@@ -90,10 +91,24 @@ failure notifications have no durable cursor. Use `Ended.answer` for the
 finished answer. Slow readers do not block the writer. The handle keeps its
 event history in memory for its lifetime.
 
-When a request is too long, the driver can replace a completed earlier
-exchange with bounded text excerpts and retry once. It preserves the latest
-input and the original journal. A withdrawn source invalidates a summary
-that used it. The host rebuilds from surviving history before the next send.
+Set `parts.context_window = Some(tokens)` before assembly to shorten long
+conversations before sending. The driver uses provider totals and estimates
+new text at four bytes per token plus framing. It reserves 16,384 tokens or
+the requested output limit if larger. A smaller window reserves half.
+The [planner](../compact/README.md) keeps up to 20,000 recent tokens or
+half the remaining budget, plus protected exchanges. A cut can fall between
+whole call batches during a single task.
+
+The default `None` waits for a length refusal. Recovery summarizes the last
+accepted input and retries with later exchanges intact. With no safe earlier
+input the run reports failure. Only a length refusal of the summary itself
+selects a local extract. Summary calls use the same model and tools but never
+execute calls or stream text to the user. The writer records their usage
+and the cut together. Stop cancels generation. A crash before sync can repeat
+the summary request. After sync the journal supplies the handoff, its reason
+and the surviving tail. The original journal remains available. A withdrawn
+source invalidates a summary that used it. The host rebuilds from surviving
+history before the next send.
 
 Give trusted callers a `SessionSeat` through `parts.seat`. Engines use its
 `Commit` interface. Call `live.forget(source).await` with the reference

@@ -37,6 +37,9 @@ shorter gateway keys as ordinary text, and always masks explicitly hidden values
 `PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
 the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 `anthropic-messages` for Opus or `openai-responses` for Astra.
+Set `PSYCHE_CONTEXT_WINDOW` to the model's total context size in tokens
+to shorten long conversations before reaching the limit. Leave it unset
+to shorten only after the provider rejects a request for length.
 
 Start a named session.
 

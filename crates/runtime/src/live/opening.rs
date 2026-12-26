@@ -177,6 +177,7 @@ impl Driver {
             cancel,
             queue: Default::default(),
             flight: None,
+            summary: None,
             wake: None,
             answer: items.iter().rev().find_map(|i| match &i.event {
                 Entry::Answer { answer, .. }

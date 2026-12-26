@@ -7,7 +7,8 @@ async fn compact(earlier: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(key().name);
     let model = automatic(|turn| match turn {
-        2 => vec![Err(ModelError::TooLong)],
+        // The local excerpt is permitted only after the handoff also fails for length.
+        2 | 3 => vec![Err(ModelError::TooLong)],
         _ => reply(turn),
     });
     let live = runtime(&dir, model.clone())
@@ -50,15 +51,23 @@ async fn compact(earlier: &str) -> String {
         })
         .unwrap();
     let sent = model.sent.lock().unwrap();
-    assert_eq!(sent.len(), 3);
+    assert_eq!(sent.len(), 4);
     assert_eq!(common::input(&sent[0]), earlier);
-    assert_eq!(common::input(&sent[2]), summary);
-    for bytes in [summary.as_bytes(), &sent[2].bytes[..], appended] {
+    assert!(sent[0].is_continued_by(&sent[2]));
+    assert_eq!(common::input(&sent[3]), summary);
+    let retry: serde_json::Value = serde_json::from_slice(&sent[3].bytes).unwrap();
+    assert_eq!(retry["messages"][1]["role"], "assistant");
+    assert_eq!(retry["messages"][1]["content"][0]["text"], "reply 1");
+    assert_eq!(retry["messages"][2]["content"][0]["text"], "continue");
+    for bytes in [summary.as_bytes(), &sent[3].bytes[..], appended] {
         for fragment in HIDDEN.as_bytes().windows(4) {
             assert!(!bytes.windows(4).any(|part| part == fragment));
         }
     }
-    summary
+    // The accepted request ends before the answer. Only its user text
+    // moves into the excerpt. The answer remains a separate message.
+    let start = summary.find("User: ").expect("missing masked excerpt");
+    summary[start..].to_owned()
 }
 
 async fn check_cut(value: &str) {
@@ -82,7 +91,7 @@ async fn masks_escaped_values_before_the_excerpt_cut() {
 async fn exact_match_preserves_both_neighbors() {
     assert_eq!(
         compact("before orchid tangerine after").await,
-        "User: before «redacted-secret» after\nAssistant: reply 1"
+        "User: before «redacted-secret» after"
     );
 }
 
@@ -91,6 +100,6 @@ async fn plain_excerpt_preserves_layout_and_utf8_boundary() {
     let plain = "a\t b\n".repeat(51);
     assert_eq!(
         compact(&format!("{plain}🪴 more")).await,
-        format!("User: {plain}\nAssistant: reply 1")
+        format!("User: {plain}")
     );
 }

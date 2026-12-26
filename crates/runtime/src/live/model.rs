@@ -32,7 +32,20 @@ impl Driver {
         {
             return Err(Error::Invalid("no input after previous answer"));
         }
+        debug_assert_eq!(self.run.attempt, attempt);
         let items = self.session.items()?;
+        let request = self.plan_summary(&items, request)?;
+        self.launch_model(format, request, reset, &items);
+        Ok(())
+    }
+
+    pub(super) fn launch_model(
+        &mut self,
+        format: Format,
+        request: psyche_types::Request,
+        reset: Option<psyche_types::Reset>,
+        items: &[psyche_types::Item],
+    ) {
         let number=items.iter().filter(|i| matches!(&i.event,Entry::Answer{answer,..} if matches!(answer.end,Some(Stop::Done|Stop::Calls)))).count() as u64+1;
         let try_no = items
             .iter()
@@ -42,7 +55,7 @@ impl Driver {
                 _ => None,
             })
             .unwrap_or(1);
-        let send = Attempt {
+        let mut send = Attempt {
             model: self.app.parts.model.clone(),
             request,
             format,
@@ -56,15 +69,20 @@ impl Driver {
                 _ => None,
             }),
             breakpoint: if reset.is_none() {
-                psyche_model::wire::previous(&items, self.session.run(), number).cloned()
+                psyche_model::wire::previous(items, self.session.run(), number).cloned()
             } else {
                 None
             },
             timeout: self.timeout,
         };
+        if let Some(compact::Summary::Overflow(_, accepted)) = &self.summary {
+            // The refused suffix was never accepted as a cache breakpoint.
+            send.previous = Some(accepted.clone());
+            send.breakpoint.clone_from(&send.previous);
+        }
         let feed = self.feed.clone();
         // A configured value can span any number of provider deltas.
-        let stream_text = self.app.parts.hidden.is_empty();
+        let stream_text = self.summary.is_none() && self.app.parts.hidden.is_empty();
         let id = self.session.run();
         let cancel = self.cancel.clone();
         let host = self.app.private.clone();
@@ -77,8 +95,6 @@ impl Driver {
             })
             .await
         }));
-        debug_assert_eq!(self.run.attempt, attempt);
-        Ok(())
     }
     pub(super) async fn receipt(&mut self, report: &mut Report) -> Result<(), Error> {
         if let Some(r) = report.receipt.take() {
@@ -88,6 +104,9 @@ impl Driver {
     }
     pub(super) async fn returned(&mut self, mut report: Report) -> Result<(), Error> {
         self.cancel = Cancel::default();
+        if let Some(summary) = self.summary.take() {
+            return self.finish_summary(summary, report).await;
+        }
         let attempt = self.run.attempt;
         let (number, try_no) = report
             .receipt

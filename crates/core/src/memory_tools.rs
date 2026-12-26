@@ -160,6 +160,18 @@ impl Tools for MemoryTools {
         })
     }
 
+    fn survivors<'a>(
+        &'a self,
+        identity: &'a Identity,
+    ) -> BoxFuture<'a, psyche_record::tools::Survivors> {
+        if identity.pid != 0 {
+            return self.worker.survivors(identity);
+        }
+        Box::pin(
+            async move { matches!(self.reopen(identity).await, Reopened::Gone).then(Vec::new) },
+        )
+    }
+
     fn check<'a>(&'a self, gone: Gone<'a>) -> BoxFuture<'a, Effect> {
         if gone.receipt().identity.pid != 0 {
             return self.worker.check(gone);

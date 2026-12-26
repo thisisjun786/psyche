@@ -4,8 +4,8 @@ use crate::live::Wall;
 use psyche_model::Clock;
 use psyche_outlets::{commit::Commit, run::Worker};
 use psyche_runtime::{
-    Icarus,
     drive::{Driver, Outcome, Runner, seat::FileSeat},
+    host::private::PrivateHost,
 };
 use psyche_types::{Cancel, Committed, Owner};
 use std::sync::Arc;
@@ -31,14 +31,13 @@ impl Background {
     pub fn start(
         &mut self,
         rt: &Runtime,
-        app: &Icarus,
+        host: Arc<PrivateHost>,
         seat: Arc<FileSeat>,
         owner: Owner,
         worker: impl Worker + 'static,
     ) {
         let mut wakes = self.wake.subscribe();
         let cancel = self.cancel.clone();
-        let app = app.clone();
         self.jobs.push(rt.spawn(async move {
             if seat.start(worker.name()).await.is_err() {
                 eprintln!("psyche: cannot start {}", worker.name());
@@ -46,7 +45,7 @@ impl Background {
             }
             let driver = Driver {
                 seat,
-                host: Runner::Private(app.private_host()),
+                host: Runner::Private(&host),
                 owner: &owner,
                 hold_ms: 30_000,
                 max_tries: 3,
@@ -54,6 +53,13 @@ impl Background {
             loop {
                 while !cancel.is_cancelled() {
                     let result = driver.work(&worker, Wall.now(), &cancel).await;
+                    if result.lost_receipts != 0 {
+                        eprintln!(
+                            "psyche: missing {} usage receipts for {}",
+                            result.lost_receipts,
+                            worker.name()
+                        );
+                    }
                     match result.outcome {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
                         | Outcome::Already => tokio::task::yield_now().await,

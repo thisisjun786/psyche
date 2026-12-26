@@ -269,7 +269,13 @@ impl Backend for App {
             |_| {},
         )
         .map_err(|_| Failure::new(Exit::Config, "invalid gateway configuration"))?;
-        let mut parts = Parts::new(Arc::new(gateway), gate, move |_| Ok(store.clone()));
+        let gateway = Arc::new(gateway);
+        let host = Arc::new(psyche_runtime::host::private::PrivateHost::recording(
+            gateway.clone(),
+            4096,
+            Arc::new(psyche_runtime::drive::receipts::FileReceipts::at(dir)),
+        ));
+        let mut parts = Parts::new(gateway, gate, move |_| Ok(store.clone()));
         parts.hidden = hidden.clone();
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir)?;
         parts.classify = hands::classify;
@@ -350,13 +356,13 @@ impl Backend for App {
         if moirai {
             let memory = psyche_cognition::moirai::Moirai::new(seat.clone(), model.clone(), effort)
                 .with_past(Arc::new(db.clone()));
-            background.start(&rt, &app, seat.clone(), key.owner.clone(), memory);
+            background.start(&rt, host.clone(), seat.clone(), key.owner.clone(), memory);
         }
         if engines.iter().any(|name| name == "cradle") {
             match config::home().and_then(|home| {
                 crate::cradle::worker(true, &home, &key.owner, seat.clone(), &model)
             }) {
-                Ok(Some((owner, world))) => background.start(&rt, &app, seat, owner, world),
+                Ok(Some((owner, world))) => background.start(&rt, host, seat, owner, world),
                 Ok(None) => {}
                 Err(message) => eprintln!("psyche: Cradle disabled: {message}"),
             }

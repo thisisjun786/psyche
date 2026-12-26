@@ -42,7 +42,8 @@ impl Gateway {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let requests = seen.clone();
         std::thread::spawn(move || {
-            for reply in replies {
+            let mut replies = replies.into_iter().peekable();
+            while let Some(reply) = replies.peek() {
                 let (mut stream, _) = server.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(10)))
@@ -62,11 +63,22 @@ impl Gateway {
                 }
                 let mut bytes = vec![0; length.unwrap()];
                 input.read_exact(&mut bytes).unwrap();
-                requests
-                    .lock()
-                    .unwrap()
-                    .push(serde_json::from_slice(&bytes).unwrap());
+                let request: Value = serde_json::from_slice(&bytes).unwrap();
+                // A previous session's private Moirai job can race this conversation.
+                if request["text"]["format"]["type"] == "json_schema"
+                    || request["output_config"]["format"]["type"] == "json_schema"
+                {
+                    let body = r#"{"error":{"type":"invalid_request_error"}}"#;
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    continue;
+                }
+                requests.lock().unwrap().push(request);
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",reply.len()).unwrap();
+                replies.next();
             }
         });
         Self { url, seen }

@@ -452,7 +452,7 @@ impl Backend for App {
         if engines.iter().any(|name| name == "cradle") {
             use crate::cradle::Engine;
             match config::home().and_then(|home| {
-                crate::cradle::worker(true, &home, &key.owner, seat.clone(), &model)
+                crate::cradle::worker(true, &home, &key.owner, seat.clone(), &model, None)
             }) {
                 Ok(Some((owner, Engine::Planned(world)))) => {
                     background.start(&rt, host, seat, owner, *world);

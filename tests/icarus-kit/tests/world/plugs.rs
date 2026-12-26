@@ -122,7 +122,7 @@ impl Running for Stamp {
                 let wake = |seq| match self.0 {
                     State::Broken => Outcome::ModelFailed("offline".into()),
                     State::Stopped if seq == 2 => Outcome::Refused(Refusal::Stopped),
-                    _ => Outcome::Committed(Committed::Written(seq)),
+                    _ => Outcome::Committed(Committed::Written(vec![seq])),
                 };
                 assert_eq!(v.wake(now).await, wake(1));
                 if self.0 == State::Stopped {
@@ -420,7 +420,10 @@ async fn stop_blocks_work_and_restart_advances_once() {
     let model = Arc::new(Recorder(Script::Village, Mutex::default()));
     let v = Village::open(home.path(), plan(1), model.clone()).await;
     let now = At(START + 10 * HOUR);
-    assert_eq!(v.wake(now).await, Outcome::Committed(Committed::Written(1)));
+    assert_eq!(
+        v.wake(now).await,
+        Outcome::Committed(Committed::Written(vec![1]))
+    );
     let prior = v.records().await;
     v.seat().stop("world").await.unwrap();
     for at in [now, At(START + 16 * HOUR)] {
@@ -431,7 +434,7 @@ async fn stop_blocks_work_and_restart_advances_once() {
     v.seat().start("world").await.unwrap();
     assert_eq!(
         v.wake(At(START + 16 * HOUR)).await,
-        Outcome::Committed(Committed::Written(2))
+        Outcome::Committed(Committed::Written(vec![2]))
     );
     let records = v.records().await;
     assert_eq!(records.len(), 2);
@@ -485,7 +488,7 @@ async fn seat_confines_world_to_village_kinds() {
             ..rows[0].proposal.clone()
         };
         assert_eq!(
-            seat.commit(claim, proposal).await.unwrap(),
+            seat.commit(claim, vec![proposal]).await.unwrap(),
             Committed::Refused(Refusal::NotAllowed),
             "{kind}"
         );

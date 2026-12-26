@@ -645,6 +645,7 @@ fn a_meeting_that_was_felt_reopens_what_is_left_of_the_day() {
     let side = |id: &str| Side {
         agent: id.into(),
         felt: "Glad.".into(),
+        manner: None,
         told: vec![],
         heard: vec![],
         shifts: vec![],

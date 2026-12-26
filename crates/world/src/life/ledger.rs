@@ -472,6 +472,9 @@ pub enum Ending {
 pub struct Side {
     pub agent: AgentId,
     pub felt: String,
+    /// How they speak to the other from now on, described and never quoted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manner: Option<String>,
     /// What they said about their own life. Bedtime must not contradict it.
     pub told: Vec<String>,
     pub heard: Vec<Heard>,
@@ -595,6 +598,8 @@ pub struct Life {
     pub plans: BTreeMap<PlanId, Plan>,
     /// `bond`: in the order they happened.
     pub bonds: Vec<Bond>,
+    /// `bond`: how each speaker, the outer key, last spoke to each other person.
+    pub manners: BTreeMap<AgentId, BTreeMap<AgentId, String>>,
     /// `bond`
     pub matters: BTreeMap<MatterId, Matter>,
     /// `known`

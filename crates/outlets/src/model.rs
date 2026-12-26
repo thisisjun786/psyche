@@ -11,6 +11,11 @@ pub trait Answering: Send {
 }
 pub trait Model: Send + Sync {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError>;
+    /// The prior distinct request supplies the cache breakpoint for this send.
+    /// Adapters without movable marks can use the ordinary encoder.
+    fn wire_after(&self, request: &Request, _prior: Option<&Receipt>) -> Result<Wire, ModelError> {
+        self.wire(request)
+    }
     fn send<'a>(
         &'a self,
         wire: &'a Wire,

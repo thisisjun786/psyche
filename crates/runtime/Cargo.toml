@@ -17,7 +17,8 @@ serde_json = "1"
 jsonschema = { version = "0.66", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
 
-[dev-dependencies]
 psyche-permission = { path = "../permission" }
+
+[dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }

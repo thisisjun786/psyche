@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Public events reconstructed from a session's typed journal.
+use psyche_types::{
+    Act, Block, Call, ChildHow, Entry, How, Item, Kind, QuestionId, QuestionWhy, Receipt, RunId,
+    Stop, events::Event as Input,
+};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub run: RunId,
+    /// A cursor covers a whole journal item. Consume ToolOutput and ToolEnded
+    /// together before resuming after their shared sequence.
+    pub seq: Option<u64>,
+    pub kind: EventKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    Permission,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EventKind {
+    Text(String),
+    Unread {
+        id: psyche_types::MessageId,
+        delivery: psyche_types::Delivery,
+        placed: bool,
+    },
+    ToolStarted {
+        call_id: String,
+        call: Call,
+        proposed: u64,
+    },
+    ToolOutput {
+        call_id: String,
+        text: String,
+    },
+    ToolEnded {
+        call_id: String,
+        how: How,
+    },
+    Question {
+        id: QuestionId,
+        call_id: String,
+        call: Call,
+        proposed: u64,
+        reason: Reason,
+    },
+    QuestionClosed {
+        id: QuestionId,
+        yes: bool,
+    },
+    Retrying {
+        after_ms: u64,
+        reason: String,
+    },
+    Shortened {
+        reason: String,
+    },
+    Used(Box<Receipt>),
+    Ended {
+        why: String,
+        answer: Option<String>,
+    },
+    Failure(String),
+}
+
+#[derive(Default)]
+struct Proposals<'a> {
+    // Answer and Called describe the same acts in order, starting at zero per run.
+    calls: Vec<(u64, &'a Block)>,
+    kinds: Vec<Kind>,
+    unread: Vec<(psyche_types::MessageId, psyche_types::Delivery)>,
+    placed: std::collections::HashSet<psyche_types::MessageId>,
+}
+
+impl Proposals<'_> {
+    fn started(&self, id: u64, rev: u64) -> Option<EventKind> {
+        let index = usize::try_from(id).ok()?;
+        let (
+            proposed,
+            Block::Call {
+                id: call_id,
+                tool,
+                args,
+                ..
+            },
+        ) = *self.calls.get(index)?
+        else {
+            return None;
+        };
+        Some(EventKind::ToolStarted {
+            call_id: call_id.clone(),
+            call: Call {
+                act: Act {
+                    id,
+                    rev,
+                    kind: *self.kinds.get(index)?,
+                },
+                tool: tool.clone(),
+                args: args.0.clone(),
+            },
+            proposed,
+        })
+    }
+}
+
+pub(super) fn project(items: &[Item], lines: &[psyche_types::Json]) -> Vec<Event> {
+    let withdrawn: std::collections::HashSet<_> = lines
+        .iter()
+        .filter(|line| line.0.contains("take-back "))
+        .filter_map(|line| {
+            let value: serde_json::Value = serde_json::from_str(&line.0).ok()?;
+            Some((
+                value["run"].as_u64()?,
+                value["note"]
+                    .as_str()?
+                    .strip_prefix("take-back ")?
+                    .parse::<u64>()
+                    .ok()?,
+            ))
+        })
+        .collect();
+    let mut runs = HashMap::<RunId, Proposals>::new();
+    let mut events = Vec::new();
+    for item in items {
+        let run = runs.entry(item.run).or_default();
+        let mut emit = |kind| {
+            events.push(Event {
+                run: item.run,
+                seq: Some(item.seq),
+                kind,
+            })
+        };
+        // Only record's complete, masked results are safe to show.
+        let mut result = |id: &str, text: &str, how| {
+            emit(EventKind::ToolOutput {
+                call_id: id.into(),
+                text: text.into(),
+            });
+            emit(EventKind::ToolEnded {
+                call_id: id.into(),
+                how,
+            });
+        };
+        match &item.event {
+            Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
+                for block in &answer.blocks {
+                    if matches!(block, Block::Call { .. }) {
+                        run.calls.push((item.seq, block));
+                    }
+                }
+            }
+            Entry::Words(m) if !withdrawn.contains(&(item.run.0, m.id.0)) => {
+                run.unread.push((m.id, m.delivery))
+            }
+            Entry::Placed(id) => {
+                run.placed.insert(*id);
+            }
+            Entry::Loop(e @ (Input::Called { .. } | Input::Answered { .. })) => {
+                run.unread.retain(|(id, _)| !run.placed.contains(id));
+                if let Input::Called { kinds, .. } = e {
+                    run.kinds.extend_from_slice(kinds)
+                }
+            }
+            Entry::Loop(Input::Allowed { id, rev }) => {
+                if let Some(start) = run.started(*id, *rev) {
+                    emit(start);
+                }
+            }
+            Entry::Question {
+                why,
+                id,
+                call_id,
+                call,
+            } => {
+                let proposed = usize::try_from(call.act.id)
+                    .ok()
+                    .and_then(|index| run.calls.get(index))
+                    .map_or(0, |(seq, _)| *seq);
+                emit(EventKind::Question {
+                    id: *id,
+                    call_id: call_id.clone(),
+                    call: call.clone(),
+                    proposed,
+                    reason: match why {
+                        QuestionWhy::Unknown => Reason::Unknown,
+                        QuestionWhy::Permission => Reason::Permission,
+                    },
+                });
+            }
+            Entry::QuestionClosed { id, yes } => {
+                emit(EventKind::QuestionClosed { id: *id, yes: *yes })
+            }
+            Entry::ToolResult { id, text, how, .. } | Entry::LateTool { id, text, how, .. } => {
+                result(id, text, *how)
+            }
+            Entry::ChildSettled(child) => {
+                let how = match child.how {
+                    ChildHow::Done => How::Done,
+                    ChildHow::Failed => How::Failed,
+                    ChildHow::Blocked => How::Blocked,
+                    ChildHow::Cut => How::Cut,
+                    ChildHow::Unknown => How::Unknown,
+                };
+                result(&child.call_id, &child.result, how);
+            }
+            Entry::Retrying { after_ms, reason } => emit(EventKind::Retrying {
+                after_ms: *after_ms,
+                reason: reason.clone(),
+            }),
+            Entry::Shortened(s) => emit(EventKind::Shortened {
+                reason: s.reason.clone(),
+            }),
+            Entry::Used(receipt) => emit(EventKind::Used(receipt.clone())),
+            Entry::Ended { why, answer } => {
+                for (id, delivery) in run.unread.drain(..) {
+                    emit(EventKind::Unread {
+                        id,
+                        delivery,
+                        placed: run.placed.contains(&id),
+                    });
+                }
+                emit(EventKind::Ended {
+                    why: why.clone(),
+                    answer: answer.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+    events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::live::{Feed, Live};
+    use psyche_types::{Answer, At, Json};
+    use tokio::sync::{mpsc, watch};
+
+    fn revised_questions_and_late_output() -> Vec<Event> {
+        let item = |seq, event| Item {
+            seq,
+            revision: 1,
+            at: At(0),
+            run: RunId(7),
+            event,
+        };
+        let question = |rev, why| Entry::Question {
+            why,
+            id: QuestionId(10 + rev),
+            call_id: "c".into(),
+            call: Call {
+                act: Act {
+                    id: 0,
+                    rev,
+                    kind: Kind::Outward,
+                },
+                tool: "send".into(),
+                args: "{}".into(),
+            },
+        };
+        project(
+            &[
+                item(
+                    5,
+                    Entry::Answer {
+                        request: 1,
+                        attempt: 1,
+                        answer: Answer {
+                            blocks: vec![Block::Call {
+                                item_id: None,
+                                id: "c".into(),
+                                tool: "send".into(),
+                                args: Json("{}".into()),
+                            }],
+                            end: Some(Stop::Calls),
+                            native_stop: None,
+                        },
+                    },
+                ),
+                item(7, question(0, QuestionWhy::Unknown)),
+                item(
+                    8,
+                    Entry::QuestionClosed {
+                        id: QuestionId(10),
+                        yes: true,
+                    },
+                ),
+                item(9, Entry::Loop(Input::Ask { id: 0, rev: 0 })),
+                item(10, question(1, QuestionWhy::Permission)),
+                item(11, Entry::Pending { id: "c".into() }),
+                item(
+                    12,
+                    Entry::LateTool {
+                        id: "c".into(),
+                        text: "masked".into(),
+                        how: How::Cut,
+                        view: 0..1,
+                    },
+                ),
+            ],
+            &[],
+        )
+    }
+
+    #[test]
+    fn revised_questions_keep_the_proposal_and_late_output_shares_the_end_cursor() {
+        let events = revised_questions_and_late_output();
+        assert!(matches!(
+            events[0].kind,
+            EventKind::Question {
+                proposed: 5,
+                reason: Reason::Unknown,
+                ..
+            }
+        ));
+        assert!(matches!(
+            events[2].kind,
+            EventKind::Question {
+                id: QuestionId(11),
+                proposed: 5,
+                reason: Reason::Permission,
+                ..
+            }
+        ));
+        assert_eq!(events[3].seq, Some(12));
+        assert_eq!(events[4].seq, Some(12));
+        assert!(matches!(&events[3].kind, EventKind::ToolOutput { text, .. } if text == "masked"));
+        assert!(matches!(
+            events[4].kind,
+            EventKind::ToolEnded { how: How::Cut, .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn reissued_question_neither_hides_later_output_nor_repeats_on_replay() {
+        let history = revised_questions_and_late_output();
+        let live = Live {
+            tx: mpsc::channel(1).0,
+            feed: Feed::new(),
+            opened: 12,
+            start: history.len(),
+            closed: watch::channel(Some(Ok(()))).1,
+        };
+        for event in &history {
+            live.feed.push(event.clone());
+        }
+        let pending = &history[2];
+        live.feed.push(pending.clone());
+
+        assert_eq!(live.events().recv().await.as_ref(), Some(pending));
+        for (cursor, expected) in [(8, &history[2..]), (10, &history[3..]), (12, &history[5..])] {
+            let mut replay = live.events_after(cursor);
+            for event in expected {
+                assert_eq!(replay.recv().await.as_ref(), Some(event));
+            }
+            assert_eq!(replay.recv().await, None);
+        }
+    }
+}

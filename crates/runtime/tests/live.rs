@@ -1,0 +1,1317 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+mod common;
+
+use psyche_outlets::{
+    BoxFuture,
+    model::{Answering, Model},
+    store::StoreError,
+};
+use psyche_permission::{Gate, Rules};
+use psyche_record::FileStore;
+use psyche_runtime::{
+    Error, Event, EventKind, Events, How, Icarus, Live, Parts, Status, Stopped,
+    drive::seat::FileSeat,
+};
+use psyche_types::*;
+use std::sync::{Arc, Mutex};
+use tokio::sync::Notify;
+use tokio::time::{Duration, timeout};
+
+struct Deny;
+impl Rules for Deny {
+    fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+        Some(false)
+    }
+}
+
+type Responses = fn(usize) -> Vec<Result<Piece, ModelError>>;
+
+#[derive(Default)]
+struct Script {
+    format: Option<Format>,
+    reader: Arc<Notify>,
+    sent: Mutex<Vec<Wire>>,
+    responses: Option<Responses>,
+}
+
+struct Pieces {
+    reader: Option<Arc<Notify>>,
+    pieces: std::vec::IntoIter<Result<Piece, ModelError>>,
+}
+
+impl Answering for Pieces {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        Box::pin(async move {
+            // The reader must see each delta before the model can finish.
+            if let Some(reader) = &self.reader {
+                reader.notified().await;
+            }
+            self.pieces.next()
+        })
+    }
+}
+
+impl Model for Script {
+    fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
+        match self.format {
+            Some(format) => psyche_model::wire::wire_after(request, format, "stable", prior),
+            None => self.wire(request),
+        }
+    }
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        if let Some(format) = self.format {
+            return psyche_model::wire::wire(request, format, "stable");
+        }
+        common::render(request)
+    }
+
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        Box::pin(async move {
+            let turn = {
+                let mut sent = self.sent.lock().unwrap();
+                sent.push(wire.clone());
+                sent.len()
+            };
+            let pieces = self.responses.unwrap_or(reply)(turn);
+            Ok(Box::new(Pieces {
+                reader: self.responses.is_none().then(|| self.reader.clone()),
+                pieces: pieces.into_iter(),
+            }) as Box<dyn Answering>)
+        })
+    }
+}
+
+fn reply(turn: usize) -> Vec<Result<Piece, ModelError>> {
+    vec![
+        Ok(Piece::Text("reply ".into())),
+        Ok(Piece::Text(turn.to_string())),
+        Ok(Piece::End(Stop::Done)),
+    ]
+}
+
+fn automatic(responses: Responses) -> Arc<Script> {
+    Arc::new(Script {
+        responses: Some(responses),
+        ..Script::default()
+    })
+}
+
+async fn two_requests(format: Format, restart: bool) -> (Vec<Wire>, Vec<Receipt>) {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Script {
+        format: Some(format),
+        responses: Some(|_| {
+            vec![
+                Ok(Piece::Usage(Usage {
+                    input: Some(4096),
+                    cache_read: Some(0),
+                    cache_write: Some(0),
+                    ..Usage::default()
+                })),
+                Ok(Piece::Text("answer".into())),
+                Ok(Piece::End(Stop::Done)),
+            ]
+        }),
+        ..Script::default()
+    });
+    let mut settings = opening();
+    settings.format = format;
+    let mut live = runtime(&dir, model.clone())
+        .open(key(), settings.clone(), How::Create, None)
+        .await
+        .unwrap();
+    let mut receipts = Vec::new();
+    let mut events = live.events();
+    for words in ["start", "continue"] {
+        if restart && words == "continue" {
+            live.close().await.unwrap();
+            live = runtime(&dir, model.clone())
+                .open(key(), settings.clone(), How::Resume, None)
+                .await
+                .unwrap();
+            events = live.events();
+        }
+        live.say(words, Delivery::Immediate).await.unwrap();
+        for event in through_end(&mut events).await {
+            if let EventKind::Used(r) = event.kind {
+                receipts.push(*r);
+            }
+        }
+    }
+    live.close().await.unwrap();
+    let sent = model.sent.lock().unwrap().clone();
+    (sent, receipts)
+}
+
+#[tokio::test]
+async fn restart_preserves_previous_mark_and_real_miss() {
+    for format in [Format::Responses, Format::Messages] {
+        let (continuous, baseline) = two_requests(format, false).await;
+        let (reopened, receipts) = two_requests(format, true).await;
+        assert_eq!(reopened.len(), 2);
+        assert_eq!(reopened, continuous);
+        assert!(reopened[0].is_continued_by(&reopened[1]));
+        for pair in [&baseline, &receipts] {
+            assert_eq!(pair.len(), 2);
+            assert_eq!(pair[0].miss_reason.as_deref(), Some("first"));
+            assert_eq!(pair[1].miss_reason.as_deref(), Some("unknown"));
+        }
+        if format == Format::Messages {
+            assert_eq!(reopened[1].marks.len(), reopened[0].marks.len() + 1);
+        } else {
+            assert!(reopened[1].marks.is_empty());
+        }
+    }
+}
+
+async fn through_end(events: &mut Events) -> Vec<Event> {
+    timeout(Duration::from_secs(5), async {
+        let mut seen = Vec::new();
+        loop {
+            let event = events.recv().await.expect("stream closed before Ended");
+            let ended = matches!(event.kind, EventKind::Ended { .. });
+            if matches!(event.kind, EventKind::Text(_)) {
+                assert_eq!(event.seq, None);
+            } else {
+                seen.push(event);
+            }
+            if ended {
+                return seen;
+            }
+        }
+    })
+    .await
+    .expect("no Ended event")
+}
+
+fn parts(dir: &tempfile::TempDir, model: Arc<Script>) -> Parts {
+    let folder = dir.path().to_owned();
+    let store = move |key: &SessionKey| {
+        FileStore::open(folder.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
+    };
+    Parts::new(model, Gate::new(Box::new(Deny)), store)
+}
+
+fn runtime(dir: &tempfile::TempDir, model: Arc<Script>) -> Icarus {
+    Icarus::new(parts(dir, model))
+}
+
+fn key() -> SessionKey {
+    SessionKey {
+        owner: Owner::new("app", "reader", "guide").unwrap(),
+        name: "chat".into(),
+    }
+}
+
+fn opening() -> Opening {
+    Opening {
+        affinity: key(),
+        format: Format::Messages,
+        model: "script".into(),
+        effort: "low".into(),
+        thinking: None,
+        max_output: 64,
+        lane: Lane("chat".into()),
+        fixed: "Answer briefly.".into(),
+        tail: String::new(),
+        tools: vec![],
+        shape: None,
+        grant: ChildGrant {
+            folder: "/work".into(),
+            tools: vec![],
+            limits: Limits {
+                turns: 4,
+                retries: 1,
+                deaths: 1,
+                all_deaths: 2,
+                ms: 5000,
+            },
+        },
+        parent: None,
+    }
+}
+
+#[tokio::test]
+async fn opening_words_stream_and_resume_with_the_same_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Script::default());
+    for (how, words, number) in [(How::Create, "first", "1"), (How::Resume, "second", "2")] {
+        let app = runtime(&dir, model.clone());
+        let first = Some((words.into(), Delivery::Immediate));
+        let live = app.open(key(), opening(), how, first).await.unwrap();
+        assert_eq!(live.opened_at() == 0, number == "1");
+        let mut events = live.events();
+        model.reader.notify_one();
+        timeout(Duration::from_secs(5), async {
+            let mut pieces = Vec::new();
+            loop {
+                let event = events.recv().await.expect("stream closed before Ended");
+                match event.kind {
+                    EventKind::Text(text) => {
+                        pieces.push(text);
+                        model.reader.notify_one();
+                    }
+                    EventKind::Ended { answer, .. } => {
+                        assert_eq!(pieces, ["reply ", number]);
+                        assert_eq!(answer, Some(format!("reply {number}")));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("no finished answer");
+        live.close().await.unwrap();
+    }
+
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(common::input(&sent[0]), "first");
+    assert!(sent[0].is_continued_by(&sent[1]));
+    let body: serde_json::Value = serde_json::from_slice(&sent[1].bytes).unwrap();
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[1]["role"], "assistant");
+    assert_eq!(messages[1]["content"][0]["text"], "reply 1");
+    assert_eq!(messages[2]["role"], "user");
+    assert_eq!(messages[2]["content"][0]["text"], "second");
+}
+
+#[tokio::test]
+async fn refused_openings_leave_the_recorded_settings_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Script::default());
+    let app = runtime(&dir, model.clone());
+    assert!(matches!(
+        app.open(key(), opening(), How::Resume, None).await,
+        Err(Error::Missing)
+    ));
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    live.close().await.unwrap();
+    let before = std::fs::read(dir.path().join(key().name)).unwrap();
+
+    assert!(matches!(
+        app.open(key(), opening(), How::Create, None).await,
+        Err(Error::Exists)
+    ));
+    for how in [How::Resume, How::Either] {
+        let mut changed = opening();
+        changed.effort = "high".into();
+        let words = Some(("must not arrive".into(), Delivery::Immediate));
+        assert!(matches!(
+            app.open(key(), changed, how, words).await,
+            Err(Error::Setting("effort"))
+        ));
+    }
+    assert_eq!(std::fs::read(dir.path().join(key().name)).unwrap(), before);
+    let live = app.open(key(), opening(), How::Either, None).await.unwrap();
+    assert!(live.opened_at() > 0);
+    live.close().await.unwrap();
+    assert!(model.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn masked_plug_name_collisions_refuse_creation_and_resume_without_writes() {
+    use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError, Plugs};
+    use psyche_runtime::host::dispatch::Dispatcher;
+
+    struct Listener(&'static str);
+    impl Plug<Heard> for Listener {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn at<'a>(
+            &'a self,
+            _: &'a HeardIn,
+            _: &'a Cx,
+        ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+            Box::pin(async { Ok(vec![]) })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(key().name);
+    let mut parts = parts(&dir, automatic(reply));
+    parts.plugs = Dispatcher::new(Plugs {
+        heard: vec![Box::new(Listener("date")), Box::new(Listener("news"))],
+        ..Default::default()
+    })
+    .unwrap();
+    parts.hidden = vec!["date".into(), "news".into()];
+    let app = Icarus::new(parts);
+    let mut before = Vec::new();
+    for how in [How::Create, How::Resume] {
+        if how == How::Resume {
+            let live = runtime(&dir, automatic(reply))
+                .open(key(), opening(), How::Create, None)
+                .await
+                .unwrap();
+            live.close().await.unwrap();
+            before = std::fs::read(&path).unwrap();
+        }
+        // No words arrive, so placement cannot catch a missed check at open.
+        assert_eq!(
+            app.open(key(), opening(), how, None).await.err(),
+            Some(Error::Failure("AmbiguousNoteNames".into()))
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+}
+
+#[tokio::test]
+async fn a_broken_tool_stream_retries_without_replaying_or_running_the_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|turn| {
+        if turn == 1 {
+            vec![
+                Ok(Piece::Block(Block::Call {
+                    id: "unfinished".into(),
+                    item_id: None,
+                    tool: "lookup".into(),
+                    args: Json("{}".into()),
+                })),
+                Err(ModelError::Later { after_ms: Some(1) }),
+            ]
+        } else {
+            reply(turn)
+        }
+    });
+    let app = runtime(&dir, model.clone());
+    let words = Some(("first".into(), Delivery::Immediate));
+    let live = app
+        .open(key(), opening(), How::Create, words)
+        .await
+        .unwrap();
+    let seen = through_end(&mut live.events()).await;
+    live.close().await.unwrap();
+
+    let mut retries = 0;
+    let mut reasons = Vec::new();
+    for event in seen {
+        match event.kind {
+            EventKind::Retrying { .. } => retries += 1,
+            EventKind::Used(receipt) => reasons.push(receipt.miss_reason),
+            EventKind::Ended { answer, .. } => assert_eq!(answer.as_deref(), Some("reply 2")),
+            other => panic!("unexpected event after incomplete call: {other:?}"),
+        }
+    }
+    assert_eq!(retries, 1);
+    assert_eq!(reasons, [Some("first".into()), None]);
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
+}
+
+#[tokio::test]
+async fn provider_backoff_survives_a_cut_at_the_failed_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|turn| match turn {
+        1 => vec![Err(ModelError::Later {
+            after_ms: Some(500),
+        })],
+        _ => reply(turn),
+    });
+    let app = runtime(&dir, model.clone());
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut events = live.events();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    timeout(Duration::from_secs(5), async {
+        while let Some(event) = events.recv().await {
+            if let EventKind::Retrying { after_ms, .. } = event.kind {
+                assert_eq!(after_ms, 500);
+                return;
+            }
+        }
+        panic!("no retry scheduled");
+    })
+    .await
+    .unwrap();
+    live.close().await.unwrap();
+
+    let path = dir.path().join(key().name);
+    let journal = std::fs::read_to_string(&path).unwrap();
+    let mut prefix = String::new();
+    for batch in journal.split_inclusive('\n') {
+        prefix.push_str(batch);
+        if batch.contains(r#"\"event\":\"failed\""#) {
+            break;
+        }
+    }
+    assert!(prefix.contains(r#"\"event\":\"failed\""#));
+    std::fs::write(&path, &prefix).unwrap();
+    let start = tokio::time::Instant::now();
+    let resumed = app.open(key(), opening(), How::Resume, None).await.unwrap();
+    let seen = through_end(&mut resumed.events()).await;
+    assert!(start.elapsed() >= Duration::from_millis(500));
+    assert!(matches!(
+        &seen.last().unwrap().kind,
+        EventKind::Ended {
+            answer: Some(_),
+            ..
+        }
+    ));
+    resumed.close().await.unwrap();
+    assert_eq!(model.sent.lock().unwrap().len(), 2);
+    assert!(prefix.contains(r#"\"after_ms\":500"#));
+    assert_eq!(
+        std::fs::read_to_string(path)
+            .unwrap()
+            .matches(r#"\"kind\":\"retrying\""#)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn unshortenable_request_fails_once_and_keeps_the_handle_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|turn| match turn {
+        1 => vec![Err(ModelError::TooLong)],
+        _ => reply(turn),
+    });
+    let app = runtime(&dir, model.clone());
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut events = live.events();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    let failed = through_end(&mut events).await;
+    assert!(
+        failed
+            .iter()
+            .any(|e| matches!(&e.kind, EventKind::Failure(s) if s.contains("current request")))
+    );
+    assert!(
+        matches!(&failed.last().unwrap().kind, EventKind::Ended { why, answer: None } if why == "ModelFailed")
+    );
+    assert_eq!(model.sent.lock().unwrap().len(), 1);
+    live.say("second", Delivery::Immediate).await.unwrap();
+    let reply = through_end(&mut events).await;
+    assert!(matches!(
+        &reply.last().unwrap().kind,
+        EventKind::Ended {
+            answer: Some(_),
+            ..
+        }
+    ));
+    live.close().await.unwrap();
+    assert_eq!(model.sent.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn refusal_reports_the_provider_reason_without_retrying() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|_| vec![Err(ModelError::Refused("input rejected".into()))]);
+    let app = runtime(&dir, model.clone());
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut events = live.events();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    let seen = through_end(&mut events).await;
+    live.close().await.unwrap();
+    assert!(seen.iter().any(|e| matches!(
+        &e.kind, EventKind::Failure(reason) if reason == "input rejected"
+    )));
+    assert!(
+        !seen
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::Retrying { .. }))
+    );
+    assert!(matches!(
+        &seen.last().unwrap().kind,
+        EventKind::Ended { why, answer: None } if why == "ModelFailed"
+    ));
+    assert_eq!(model.sent.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn say_after_ended_starts_a_new_run_on_the_same_handle() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let app = runtime(&dir, model.clone());
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut events = live.events();
+    let first = live.say("first", Delivery::Immediate).await.unwrap();
+    let one = through_end(&mut events).await.pop().unwrap();
+    let second = live.say("second", Delivery::Immediate).await.unwrap();
+    let two = through_end(&mut events).await.pop().unwrap();
+    live.close().await.unwrap();
+
+    assert_ne!(first, second);
+    assert_ne!(one.run, two.run);
+    for (end, expected) in [(one, "reply 1"), (two, "reply 2")] {
+        assert!(matches!(
+            end.kind, EventKind::Ended { answer: Some(text), .. } if text == expected
+        ));
+    }
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].is_continued_by(&sent[1]));
+    let body: serde_json::Value = serde_json::from_slice(&sent[1].bytes).unwrap();
+    assert_eq!(body["messages"][2]["content"][0]["text"], "second");
+}
+
+#[tokio::test]
+async fn slow_reader_recovers_durable_events_after_its_cursor_across_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|_| {
+        let mut pieces = vec![Ok(Piece::Text("x".into())); 1024];
+        pieces.push(Ok(Piece::End(Stop::Done)));
+        pieces
+    });
+    let app = runtime(&dir, model);
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut slow = live.events();
+    let mut fast = live.events();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    let durable = through_end(&mut fast).await;
+    assert_eq!(through_end(&mut slow).await, durable);
+    let [used, ended] = durable.as_slice() else {
+        panic!("expected receipt and finished answer, got {durable:?}");
+    };
+    assert!(matches!(used.kind, EventKind::Used(_)));
+    let cursor = used.seq.unwrap();
+    assert!(ended.seq.unwrap() > cursor);
+    assert!(matches!(
+        &ended.kind, EventKind::Ended { answer: Some(text), .. } if text == &"x".repeat(1024)
+    ));
+    live.close().await.unwrap();
+
+    let resumed = app.open(key(), opening(), How::Resume, None).await.unwrap();
+    let mut after = resumed.events_after(cursor);
+    resumed.close().await.unwrap();
+    assert_eq!(after.recv().await.as_ref(), Some(ended));
+    assert_eq!(after.recv().await, None);
+}
+
+async fn pending_stream(app: &Icarus, model: &Script) -> (Live, Events, Event) {
+    let words = Some(("first".into(), Delivery::Immediate));
+    let live = app
+        .open(key(), opening(), How::Create, words)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    model.reader.notify_one();
+    let first = timeout(Duration::from_secs(2), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.kind, EventKind::Text("reply ".into()));
+    (live, events, first)
+}
+
+#[tokio::test]
+async fn stop_waits_for_the_pending_stream_to_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Script::default());
+    let app = runtime(&dir, model.clone());
+    let (live, mut events, first) = pending_stream(&app, &model).await;
+    // Never release the next piece. Only cancellation can finish this stream.
+    let stopped = timeout(Duration::from_secs(2), live.stop()).await.unwrap();
+    assert_eq!(stopped, Ok(Stopped::Stopped));
+    assert_eq!(Arc::strong_count(&model.reader), 1, "stream still alive");
+    let end = through_end(&mut events).await.pop().unwrap();
+    assert_eq!(end.run, first.run);
+    assert!(matches!(
+        end.kind, EventKind::Ended { why, answer: None } if why == "Stopped"
+    ));
+    live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn resume_retries_the_exact_request_before_consuming_boundary_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Script::default());
+    let (live, _, first) = pending_stream(&runtime(&dir, model.clone()), &model).await;
+    timeout(Duration::from_secs(2), live.close())
+        .await
+        .expect("close did not cancel the stream")
+        .unwrap();
+
+    let resumed_model = automatic(reply);
+    let app = runtime(&dir, resumed_model.clone());
+    let words = Some(("fresh".into(), Delivery::Boundary));
+    let resumed = app
+        .open(key(), opening(), How::Resume, words)
+        .await
+        .unwrap();
+    let end = through_end(&mut resumed.events()).await.pop().unwrap();
+    resumed.close().await.unwrap();
+
+    assert_eq!(end.run, first.run);
+    assert!(matches!(
+        end.kind, EventKind::Ended { answer: Some(text), .. } if text == "reply 2"
+    ));
+    let sent = resumed_model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(model.sent.lock().unwrap().as_slice(), &sent[..1]);
+    assert!(sent[0].is_continued_by(&sent[1]));
+    let body: serde_json::Value = serde_json::from_slice(&sent[1].bytes).unwrap();
+    assert_eq!(
+        body["messages"],
+        serde_json::json!([
+            {"role":"user","content":[{"type":"text","text":"first"}]},
+            {"role":"assistant","content":[{"type":"text","text":"reply 1"}]},
+            {"role":"user","content":[{"type":"text","text":"fresh"}]}
+        ])
+    );
+}
+
+#[tokio::test]
+async fn follow_up_taken_back_before_close_stays_withdrawn_on_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Script::default());
+    let (live, _, _) = pending_stream(&runtime(&dir, model.clone()), &model).await;
+    let withdrawn = live.say("withdraw", Delivery::FollowUp).await.unwrap();
+    let queued = live.say("keep", Delivery::FollowUp).await.unwrap();
+    assert_eq!(live.take_back(withdrawn).await, Ok(Status::Taken));
+    live.close().await.unwrap();
+
+    let resumed_model = automatic(reply);
+    let app = runtime(&dir, resumed_model.clone());
+    let resumed = app.open(key(), opening(), How::Resume, None).await.unwrap();
+    through_end(&mut resumed.events()).await;
+    assert_eq!(resumed.take_back(queued).await, Ok(Status::Late));
+    resumed.close().await.unwrap();
+
+    let sent = resumed_model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    let body: serde_json::Value = serde_json::from_slice(&sent[1].bytes).unwrap();
+    assert_eq!(body["messages"][2]["content"][0]["text"], "keep");
+}
+
+#[tokio::test]
+async fn too_long_retries_with_a_shorter_completed_exchange_and_the_same_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|turn| match turn {
+        2 => vec![Err(ModelError::TooLong)],
+        _ => reply(turn),
+    });
+    let app = runtime(&dir, model.clone());
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut events = live.events();
+    live.say("earlier 🪴".repeat(500), Delivery::Immediate)
+        .await
+        .unwrap();
+    through_end(&mut events).await;
+
+    live.say("keep this question", Delivery::Immediate)
+        .await
+        .unwrap();
+    let seen = through_end(&mut events).await;
+    live.close().await.unwrap();
+
+    assert!(matches!(
+        &seen.last().unwrap().kind,
+        EventKind::Ended { answer: Some(text), .. } if text == "reply 3"
+    ));
+    assert!(seen.iter().any(|e| matches!(
+        &e.kind, EventKind::Used(r) if r.reset == Some(Reset::Shortened)
+    )));
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[2].bytes.len() < sent[1].bytes.len());
+    let body: serde_json::Value = serde_json::from_slice(&sent[2].bytes).unwrap();
+    assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+    assert!(common::input(&sent[2]).contains("reply 1"));
+    assert_eq!(
+        body["messages"][1]["content"][0]["text"],
+        "keep this question"
+    );
+}
+
+#[tokio::test]
+async fn idle_shorten_replaces_the_finished_exchange_on_the_next_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let app = runtime(&dir, model.clone());
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut events = live.events();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    through_end(&mut events).await;
+
+    live.shorten("summary".into()).await.unwrap();
+    live.say("next", Delivery::Immediate).await.unwrap();
+    let seen = through_end(&mut events).await;
+    live.close().await.unwrap();
+
+    assert!(matches!(seen[0].kind, EventKind::Shortened { .. }));
+    assert!(matches!(&seen[1].kind, EventKind::Used(r) if r.reset == Some(Reset::Shortened)));
+    let sent = model.sent.lock().unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&sent[1].bytes).unwrap();
+    assert_eq!(
+        body["messages"],
+        serde_json::json!([
+            {"role":"user","content":[{"type":"text","text":"summary"}]},
+            {"role":"user","content":[{"type":"text","text":"next"}]}
+        ])
+    );
+}
+
+#[tokio::test]
+async fn idle_model_change_controls_resume_settings_and_the_next_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let app = runtime(&dir, model.clone());
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let changed = Opening {
+        model: "replacement".into(),
+        effort: "high".into(),
+        thinking: Some(Json(r#"{"type":"adaptive"}"#.into())),
+        ..opening()
+    };
+    live.change_model(
+        changed.format,
+        changed.model.clone(),
+        changed.effort.clone(),
+        changed.thinking.clone(),
+    )
+    .await
+    .unwrap();
+    live.close().await.unwrap();
+
+    assert!(matches!(
+        app.open(key(), opening(), How::Resume, None).await,
+        Err(Error::Setting("model"))
+    ));
+    let words = Some(("first".into(), Delivery::Immediate));
+    let resumed = app.open(key(), changed, How::Resume, words).await.unwrap();
+    let seen = through_end(&mut resumed.events()).await;
+    resumed.close().await.unwrap();
+    assert!(matches!(&seen[0].kind, EventKind::Used(r) if r.reset == Some(Reset::ModelChanged)));
+    let sent = model.sent.lock().unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&sent[0].bytes).unwrap();
+    assert_eq!(body["model"], "replacement");
+    assert_eq!(body["output_config"]["effort"], "high");
+    assert_eq!(body["thinking"]["type"], "adaptive");
+}
+
+async fn committed_note(seat: &FileSeat) -> Note {
+    committed_note_from(seat, vec![]).await
+}
+
+async fn committed_note_from(seat: &FileSeat, sources: Vec<SourceRef>) -> Note {
+    use psyche_outlets::commit::{Claimed, Commit};
+    seat.start("garden").await.unwrap();
+    let step = Step {
+        engine: "garden".into(),
+        owner: key().owner,
+        key: StepKey("first".into()),
+        basis: sources.clone(),
+        seen: None,
+    };
+    let Claimed::Yours(claim) = seat.claim(step, At(1), 10, 1).await.unwrap() else {
+        panic!("claim refused")
+    };
+    let mut note = sourced_note();
+    let proposal = Proposal {
+        kind: "note".into(),
+        at: At(1),
+        body: Json(serde_json::to_string(&note.text).unwrap()),
+        made_from: sources,
+    };
+    let Committed::Written(seq) = seat.commit(claim, proposal).await.unwrap() else {
+        panic!("missing record")
+    };
+    note.from[0].id = format!("record:{seq}");
+    note
+}
+
+async fn open_with_past_line(
+    dir: &tempfile::TempDir,
+    model: Arc<Script>,
+    seat: Arc<FileSeat>,
+) -> (Live, Events, psyche_outlets::past::Stretch, SourceRef) {
+    use psyche_outlets::past::{Past, What};
+    use psyche_record::Sessions;
+    let db = Sessions::at(dir.path().join("sessions"));
+    let store = db.clone();
+    let mut parts = Parts::new(model, Gate::new(Box::new(Deny)), move |k| {
+        store
+            .create(k)
+            .map_err(|e| StoreError::Unsure(e.to_string()))
+    });
+    parts.seat = Some(seat);
+    let app = Icarus::new(parts);
+    let live = app
+        .open(
+            key(),
+            opening(),
+            How::Create,
+            Some(("sample line".into(), Delivery::Boundary)),
+        )
+        .await
+        .unwrap();
+    let mut events = live.events();
+    through_end(&mut events).await;
+    let owner = key().owner;
+    let past: &dyn Past = &db;
+    let (before, _) = past.ended(&owner).await.unwrap().remove(0);
+    let old = past.stretch(&owner, &before).await.unwrap().unwrap();
+    let line = old
+        .lines
+        .iter()
+        .find(|l| matches!(&l.what, What::Said{text,..} if text=="sample line"))
+        .unwrap()
+        .source
+        .clone();
+    assert_eq!(old.source, before);
+    (live, events, old, line)
+}
+
+#[tokio::test]
+async fn forget_original_past_line_changes_the_stretch_and_fences_learning() {
+    use psyche_outlets::{
+        commit::{Claimed, Commit},
+        past::Past,
+    };
+    use psyche_record::Sessions;
+    let dir = tempfile::tempdir().unwrap();
+    let seat = Arc::new(FileSeat::open(dir.path().join("seat")).unwrap());
+    seat.start("reader").await.unwrap();
+    let (live, _, old, line) = open_with_past_line(&dir, automatic(reply), seat.clone()).await;
+    let owner = key().owner;
+    let before = old.source.clone();
+    // Withdraw before any claim introduces this line to the seat.
+    live.forget(line.clone()).await.unwrap();
+    live.forget(line.clone()).await.unwrap();
+    live.close().await.unwrap();
+    let reopened = Sessions::at(dir.path().join("sessions"));
+    assert!(reopened.stretch(&owner, &before).await.unwrap().is_none());
+    let (after, _) = reopened.ended(&owner).await.unwrap().remove(0);
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.revision, before.revision + 1);
+    let surviving = reopened.stretch(&owner, &after).await.unwrap().unwrap();
+    assert_eq!(surviving.lines.len() + 1, old.lines.len());
+    assert!(surviving.lines.iter().all(|l| l.source != line));
+    assert!(
+        surviving
+            .lines
+            .iter()
+            .eq(old.lines.iter().filter(|l| l.source != line))
+    );
+    for revision in [line.revision, line.revision + 1] {
+        let step = Step {
+            engine: "reader".into(),
+            owner: owner.clone(),
+            key: StepKey(format!("learn-{revision}")),
+            basis: vec![SourceRef {
+                id: line.id.clone(),
+                revision,
+            }],
+            seen: None,
+        };
+        assert_eq!(
+            seat.claim(step, At(9), 1000, 3).await.unwrap(),
+            Claimed::No(Refusal::Withdrawn)
+        );
+    }
+}
+
+#[tokio::test]
+async fn forgetting_a_past_line_retracts_its_record_and_dependent_note() {
+    use psyche_outlets::commit::{Claimed, Commit};
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let seat = Arc::new(FileSeat::open(dir.path().join("seat")).unwrap());
+    let (live, mut events, _, line) = open_with_past_line(&dir, model.clone(), seat.clone()).await;
+    let owner = key().owner;
+
+    // The claim introduces the Past line. Only the record backs the note.
+    let note = committed_note_from(&seat, vec![line.clone()]).await;
+    let records = seat.read("garden", &owner, 0, 10).await.unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].proposal.made_from, vec![line.clone()]);
+    assert_eq!(note.from[0].id, format!("record:{}", records[0].seq));
+    live.add_note("garden".into(), note.clone()).await.unwrap();
+    live.say("before forgetting", Delivery::Immediate)
+        .await
+        .unwrap();
+    through_end(&mut events).await;
+    assert!(
+        std::str::from_utf8(&model.sent.lock().unwrap()[1].bytes)
+            .unwrap()
+            .contains(&note.text)
+    );
+
+    live.forget(line.clone()).await.unwrap();
+    assert!(seat.read("garden", &owner, 0, 10).await.unwrap().is_empty());
+    let next = Step {
+        engine: "garden".into(),
+        owner,
+        key: StepKey("learn-again".into()),
+        basis: vec![line],
+        seen: None,
+    };
+    assert_eq!(
+        seat.claim(next, At(2), 10, 1).await.unwrap(),
+        Claimed::No(Refusal::Withdrawn)
+    );
+    live.say("after forgetting", Delivery::Immediate)
+        .await
+        .unwrap();
+    through_end(&mut events).await;
+    live.close().await.unwrap();
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 3);
+    let request = std::str::from_utf8(&sent[2].bytes).unwrap();
+    assert!(request.contains("after forgetting"));
+    assert!(!request.contains(&note.text));
+}
+
+fn sourced_note() -> Note {
+    Note {
+        text: "Orchids bloom in May".into(),
+        from: vec![SourceRef {
+            id: "garden".into(),
+            revision: 1,
+        }],
+        seen: Seen::ModelOnly,
+    }
+}
+
+#[tokio::test]
+async fn withdrawing_a_source_removes_its_note_from_the_next_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let seat = Arc::new(FileSeat::open(dir.path().join("seat.json")).unwrap());
+    let note = committed_note(&seat).await;
+    let source = note.from[0].clone();
+    let mut parts = parts(&dir, model.clone());
+    parts.seat = Some(seat.clone());
+    let app = Icarus::new(parts);
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut events = live.events();
+    live.add_note("garden".into(), note.clone()).await.unwrap();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    through_end(&mut events).await;
+    assert_eq!(common::input(&model.sent.lock().unwrap()[0]), note.text);
+
+    seat.withdraw(&source.id).unwrap();
+    live.say("second", Delivery::Immediate).await.unwrap();
+    through_end(&mut events).await;
+    live.close().await.unwrap();
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(common::input(&sent[1]), "first");
+    assert!(
+        !std::str::from_utf8(&sent[1].bytes)
+            .unwrap()
+            .contains(&note.text)
+    );
+}
+
+#[tokio::test]
+async fn withdrawal_after_manual_shortening_rebuilds_from_surviving_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let seat = Arc::new(FileSeat::open(dir.path().join("seat.json")).unwrap());
+    let note = committed_note(&seat).await;
+    let mut parts = parts(&dir, model.clone());
+    parts.seat = Some(seat.clone());
+    let app = Icarus::new(parts);
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut events = live.events();
+    live.add_note("garden".into(), note.clone()).await.unwrap();
+    live.say("original question", Delivery::Immediate)
+        .await
+        .unwrap();
+    through_end(&mut events).await;
+    live.shorten("tainted handoff".into()).await.unwrap();
+
+    live.forget(note.from[0].clone()).await.unwrap();
+    live.say("next", Delivery::Immediate).await.unwrap();
+    let seen = through_end(&mut events).await;
+    live.close().await.unwrap();
+
+    assert!(seen.iter().any(|e| matches!(
+        &e.kind, EventKind::Used(r) if r.reset == Some(Reset::Withdrawn)
+    )));
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    let wire = std::str::from_utf8(&sent[1].bytes).unwrap();
+    assert!(!wire.contains("tainted handoff"));
+    assert!(!wire.contains(&note.text));
+    let summary = common::input(&sent[1]);
+    assert!(summary.contains("original question"));
+    assert!(summary.contains("reply 1"));
+}
+
+#[tokio::test]
+async fn a_sourced_note_without_a_seat_fails_before_sending() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let app = runtime(&dir, model.clone());
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut events = live.events();
+    live.add_note("garden".into(), sourced_note())
+        .await
+        .unwrap();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    let event = timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+        .expect("missing source failure");
+    assert!(matches!(event.kind, EventKind::Failure(_)));
+    assert!(matches!(live.close().await, Err(Error::Failure(_))));
+    assert!(model.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn compaction_preserves_original_outcomes_and_sourced_notes_without_plugs() {
+    use psyche_model::replay::replay;
+    use psyche_types::How;
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Gate::new(Box::new(Deny));
+    let reopen = || {
+        psyche_record::Session::open(
+            key(),
+            RunId(1),
+            &gate,
+            FileStore::open(dir.path().join("history")).unwrap(),
+        )
+    };
+    let mut session = reopen().await.unwrap();
+    session
+        .record(Entry::Opened(Box::new(opening())))
+        .await
+        .unwrap();
+    session
+        .record(Entry::Words(Message {
+            id: MessageId(1),
+            text: "check".into(),
+            delivery: Delivery::Boundary,
+        }))
+        .await
+        .unwrap();
+    session.record(Entry::Placed(MessageId(1))).await.unwrap();
+    let outcomes = [
+        ("a", How::Done),
+        ("b", How::Failed),
+        ("c", How::Blocked),
+        ("d", How::Unknown),
+        ("e", How::Cut),
+    ];
+    let calls = outcomes
+        .iter()
+        .map(|(id, _)| Block::Call {
+            id: (*id).into(),
+            item_id: None,
+            tool: "read".into(),
+            args: Json("{}".into()),
+        })
+        .collect();
+    session
+        .record(Entry::Answer {
+            request: 1,
+            attempt: 1,
+            answer: Answer {
+                blocks: calls,
+                end: Some(Stop::Calls),
+                native_stop: None,
+            },
+        })
+        .await
+        .unwrap();
+    let mut originals = vec![];
+    for (id, how) in outcomes {
+        let text = format!("result {id}");
+        originals.push(Entry::ToolResult {
+            id: id.into(),
+            how,
+            view: 0..text.len(),
+            text,
+        });
+    }
+    let sources = vec![
+        SourceRef {
+            id: "first".into(),
+            revision: 7,
+        },
+        SourceRef {
+            id: "second".into(),
+            revision: 12,
+        },
+    ];
+    for (plug, seen) in [("opening", Seen::ModelOnly), ("heard", Seen::Everyone)] {
+        originals.push(Entry::Note(
+            plug.into(),
+            Note {
+                text: format!("note from {plug}"),
+                from: sources.clone(),
+                seen,
+            },
+        ));
+    }
+    session.record_batch(originals.clone()).await.unwrap();
+    for entry in &mut originals {
+        if let Entry::ToolResult { how, text, .. } = entry {
+            match how {
+                How::Cut => text.push_str("\n[tool stopped]"),
+                How::Unknown => text.push_str("\n[tool outcome unknown]"),
+                _ => {}
+            }
+        }
+    }
+    drop(session);
+    for compacted in [false, true] {
+        let mut session = reopen().await.unwrap();
+        let items = session.items().unwrap();
+        let retained: Vec<_> = items
+            .iter()
+            .filter_map(|item| match &item.event {
+                e @ (Entry::ToolResult { .. } | Entry::Note(_, _)) => Some(e.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(retained, originals);
+        let seq = items
+            .iter()
+            .find(|item| matches!(&item.event, Entry::ToolResult { id, .. } if id == "d"))
+            .unwrap()
+            .seq;
+        if compacted {
+            let Entry::Shortened(summary) = &items.last().unwrap().event else {
+                panic!("missing summary after reopen")
+            };
+            assert_eq!(summary.views, [(seq, 0..6)]);
+            assert!(summary.valid_views(&items[..items.len() - 1], &[]));
+            let (_, request, reset) = replay(session.key(), &items).unwrap();
+            assert_eq!(reset, Some(Reset::Shortened));
+            assert_eq!(request.messages[0].blocks, [Block::Text("summary".into())]);
+            assert!(request.messages.iter().flat_map(|m| &m.blocks).any(|block| {
+                matches!(block, Block::Result { id, text, .. } if id == "d" && text == "result")
+            }));
+        } else {
+            session
+                .record(Entry::Shortened(Shortened {
+                    views: vec![(seq, 0..6)],
+                    cut: items.last().unwrap().seq,
+                    summary: "summary".into(),
+                    from: sources.clone(),
+                    notes: vec![],
+                    anchors: Anchors {
+                        unknown_outcomes: vec!["d".into()],
+                        ..Anchors::default()
+                    },
+                    reason: "limit".into(),
+                }))
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn interrupted_boundary_is_acknowledged_with_the_replacement_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Script::default());
+    let app = runtime(&dir, model.clone());
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    let mut events = live.events();
+    let old = live.say("earlier", Delivery::Boundary).await.unwrap();
+    model.reader.notify_one();
+    assert!(matches!(
+        events.recv().await.unwrap().kind,
+        EventKind::Text(_)
+    ));
+    live.say("newer", Delivery::Immediate).await.unwrap();
+    loop {
+        if let EventKind::Used(_) = events.recv().await.unwrap().kind {
+            break;
+        }
+    }
+    assert_eq!(live.take_back(old).await.unwrap(), Status::Late);
+    for _ in 0..2 {
+        model.reader.notify_one();
+        assert!(matches!(
+            events.recv().await.unwrap().kind,
+            EventKind::Text(_)
+        ));
+    }
+    model.reader.notify_one();
+    let last = through_end(&mut events).await.pop().unwrap();
+    assert!(matches!(last.kind,EventKind::Ended{answer:Some(ref a),..} if a=="reply 2"));
+    live.close().await.unwrap();
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].is_continued_by(&sent[1]));
+    let body: serde_json::Value = serde_json::from_slice(&sent[1].bytes).unwrap();
+    assert_eq!(body["messages"][1]["content"][0]["text"], "newer");
+}
+
+#[tokio::test]
+async fn stop_returns_queued_ids_on_live_and_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Script::default());
+    let app = runtime(&dir, model.clone());
+    let (live, mut events, _) = pending_stream(&app, &model).await;
+    let queued = live.say("later", Delivery::FollowUp).await.unwrap();
+    let retracted = live.say("retracted", Delivery::FollowUp).await.unwrap();
+    assert_eq!(live.take_back(retracted).await.unwrap(), Status::Taken);
+    assert_eq!(live.stop().await.unwrap(), Stopped::Stopped);
+    let seen = through_end(&mut events).await;
+    live.close().await.unwrap();
+    let reopened = app.open(key(), opening(), How::Resume, None).await.unwrap();
+    let replay = through_end(&mut reopened.events_after(0)).await;
+    reopened.close().await.unwrap();
+    assert_eq!(seen, replay);
+    let ids: Vec<_> = seen
+        .iter()
+        .filter_map(|e| match e.kind {
+            EventKind::Unread { id, .. } => Some(id),
+            _ => None,
+        })
+        .collect();
+    let placement: Vec<_> = seen
+        .iter()
+        .filter_map(|e| match e.kind {
+            EventKind::Unread { placed, .. } => Some(placed),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(placement, [true, false]);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[1], queued);
+    assert!(!ids.contains(&retracted));
+}
+
+#[tokio::test]
+async fn repeated_clean_parks_do_not_exhaust_the_crash_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    for part in 0..4 {
+        let model = Arc::new(Script::default());
+        let app = runtime(&dir, model.clone());
+        let first = (part == 0).then(|| ("question".into(), Delivery::Boundary));
+        let live = app
+            .open(key(), opening(), How::Either, first)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        model.reader.notify_one();
+        assert!(matches!(
+            timeout(Duration::from_secs(2), events.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .kind,
+            EventKind::Text(_)
+        ));
+        live.close().await.unwrap();
+    }
+    let live = runtime(&dir, automatic(reply))
+        .open(key(), opening(), How::Resume, None)
+        .await
+        .unwrap();
+    let end = through_end(&mut live.events()).await.pop().unwrap();
+    assert!(matches!(
+        end.kind,
+        EventKind::Ended {
+            answer: Some(_),
+            ..
+        }
+    ));
+    live.close().await.unwrap();
+}

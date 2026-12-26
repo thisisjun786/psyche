@@ -74,6 +74,9 @@ impl Model for Gateway {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         wire::wire_after(request, self.format, &self.affinity, self.previous.as_ref())
     }
+    fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
+        wire::wire_after(request, self.format, &self.affinity, prior)
+    }
     fn send<'a>(
         &'a self,
         wire: &'a Wire,

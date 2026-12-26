@@ -4,6 +4,17 @@ Run `cargo test -p psyche-runtime` to exercise scripted plugs, private model
 streams, replay, retries, two concurrent drivers and process death. No model
 account is needed for these tests.
 
+Run `cargo run --locked -p psyche-runtime --example one_turn` for a
+scripted conversation using the library without the command-line app.
+
+See [Live conversations](LIVE.md) for the caller API and restart semantics.
+With `FileStore`, the scripted auto-approved read measured 11 synced journal
+appends from session creation through the final answer. Run
+`cargo test -p psyche-runtime --test live_tools auto_allowed_read -- --nocapture`
+to repeat the measurement. The test counts successful appends and compares
+them with physical lines. A logical loop write can require several appends.
+Authorization and launch receipts must reach disk before releasing a worker.
+
 ## Session integration
 
 Build one `host::dispatch::Dispatcher` per assembly. Names are stable,

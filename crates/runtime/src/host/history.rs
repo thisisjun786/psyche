@@ -26,9 +26,9 @@ impl From<ModelError> for Error {
     }
 }
 
-pub(super) type Gone = BTreeSet<SourceRef>;
+pub(crate) type Gone = BTreeSet<SourceRef>;
 
-pub(super) fn known(items: &[Item]) -> Gone {
+pub(crate) fn known(items: &[Item]) -> Gone {
     items
         .iter()
         .filter_map(|i| match &i.event {
@@ -42,7 +42,7 @@ pub(super) fn survives(from: &[SourceRef], gone: &Gone) -> bool {
     from.iter().all(|s| !gone.contains(s))
 }
 
-pub(super) fn sources(items: &[Item], gone: &Gone) -> Vec<SourceRef> {
+pub(crate) fn sources(items: &[Item], gone: &Gone) -> Vec<SourceRef> {
     let mut sources = BTreeSet::new();
     for item in items {
         let notes = match &item.event {

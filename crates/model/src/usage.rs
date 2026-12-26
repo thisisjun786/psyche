@@ -83,6 +83,40 @@ pub fn receipt(
     usage: Usage,
     previous: Option<(&Wire, &Receipt)>,
 ) -> Receipt {
+    finish(
+        attempt,
+        wire,
+        usage,
+        previous.map(|(old, r)| (old.is_continued_by(wire), r)),
+    )
+}
+
+/// Check the same message boundary after reopening, using the durable front.
+pub fn receipt_after(
+    attempt: Attempt<'_>,
+    wire: &Wire,
+    usage: Usage,
+    previous: Option<&Receipt>,
+) -> Receipt {
+    use sha2::{Digest, Sha256};
+    let prior = previous.map(|r| {
+        let continued = r.front_len > 0
+            && wire.ends.contains(&r.front_len)
+            && wire
+                .plain
+                .get(..r.front_len)
+                .is_some_and(|bytes| Sha256::digest(bytes)[..] == r.front);
+        (continued, r)
+    });
+    finish(attempt, wire, usage, prior)
+}
+
+fn finish(
+    attempt: Attempt<'_>,
+    wire: &Wire,
+    usage: Usage,
+    previous: Option<(bool, &Receipt)>,
+) -> Receipt {
     let (front_len, front) = wire::front(wire);
     let mut current = Receipt {
         request: attempt.request,
@@ -103,7 +137,7 @@ pub fn receipt(
         reset: attempt.reset,
         miss_reason: None,
     };
-    current.miss_reason = reason(previous, wire, &current).map(String::from);
+    current.miss_reason = reason(previous, &current).map(String::from);
     current
 }
 
@@ -128,11 +162,7 @@ pub fn below_half(previous: &Receipt, current: &Receipt) -> Option<bool> {
     Some(u128::from(current.read?) * 2 < u128::from(total(previous)?))
 }
 
-fn reason(
-    previous: Option<(&Wire, &Receipt)>,
-    wire: &Wire,
-    current: &Receipt,
-) -> Option<&'static str> {
+fn reason(previous: Option<(bool, &Receipt)>, current: &Receipt) -> Option<&'static str> {
     if let Some(reset) = current.reset {
         return Some(match reset {
             Reset::Shortened => "compaction",
@@ -140,11 +170,11 @@ fn reason(
             Reset::Withdrawn => "withdrawn",
         });
     }
-    let Some((prior_wire, prior)) = previous else {
+    let Some((continued, prior)) = previous else {
         return Some("first");
     };
     // A broken front is a defect even if the provider reports a shared hit.
-    if !prior_wire.is_continued_by(wire) {
+    if !continued {
         return Some("prefix_changed");
     }
     if !miss(prior, current)? {

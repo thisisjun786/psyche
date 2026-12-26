@@ -80,6 +80,7 @@ Origin or licence not fully confirmed:
 
 | Path | What it is |
 | --- | --- |
+| `crates/runtime/examples/one_turn.rs` | Original standalone runtime example. The MIT licence in the file applies to this example alone. |
 | `LICENSE` | The Sustainable Use License 1.0 text with the licensor named, below a note on the files it does not cover. |
 | `LICENSES/LINA-Module-1.1.txt`, `LICENSES/module-files.txt` | The LINA Module License 1.1 and the list of what it covers. |
 | `apps/LICENSE` | The same text, kept with the app. |

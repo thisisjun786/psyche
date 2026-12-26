@@ -1,0 +1,103 @@
+<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+# Live conversations
+
+Construct `Parts::new(model, gate, sessions)` with a shared model, a
+`psyche_permission::Gate` and a function that opens the store for one
+`SessionKey`. Use a separate file per key. Set `parts.plugs` and `parts.seat`
+before `Icarus::new(parts)`. Every send checks the sources of notes against
+the seat. A missing seat stops a sourced request before it reaches the model.
+
+For each attempt the runtime passes the last distinct request's receipt
+to `Model::wire_after`. A reset clears that breakpoint. The gateway checks
+the recorded fingerprint before adding a Messages cache mark. Adapters
+with movable marks should forward `wire_after` when wrapping a model.
+Miss reporting compares the current request with the last recorded attempt,
+including after reopening. Only a session with no receipt starts at `first`.
+
+Set `parts.hands` to the tool adapter, and supply a trusted `parts.classify`
+function. The default treats tools as outward actions. Include each available
+tool in both the opening's definitions and its grant. A plug can narrow
+permission. The gate decides again after a person answers. Child execution
+requires a separate adapter and is unavailable in this assembly.
+When finishing a recovered run, the writer keeps child results already
+recorded by the parent. It marks each remaining started child `Unknown`
+in the same batch as `Ended`, including when the crash budget runs out.
+
+```rust,ignore
+let first = Some((text, Delivery::Boundary));
+let live = runtime.open(key, opening, How::Either, first).await?;
+let mut events = live.events();
+while let Some(event) = events.recv().await {
+    match event.kind {
+        EventKind::Question { id, .. } => {
+            live.answer(id, Decision::No).await?;
+        }
+        EventKind::Ended { answer, .. } => {
+            println!("{}", answer.unwrap_or_default());
+            break;
+        }
+        EventKind::Failure(reason) => eprintln!("{reason}"),
+        _ => {}
+    }
+}
+live.close().await?;
+```
+
+`How::Create` requires an empty journal. `How::Resume` requires an existing
+opening. Supply the frozen settings on resume, including recorded instruction
+contributions and any explicit model change. New words on an unfinished run
+arrive as `Boundary` before recovery. The writer reconciles recorded worker
+identities before publishing events. An unknown outward result stays in
+history. A repeat proposal with the same tool and arguments needs explicit
+risk consent. Unattended callers should decline `Reason::Unknown` and any
+permission whose `proposed` sequence is at or below `live.opened_at()`.
+
+Clone `Live` to send commands from several tasks. `say` returns a durable
+message ID. `take_back` accepts queued words until reserved. `stop` waits
+for termination or reports survivors. `close` parks the session and releases
+the writer. A new `say` after `Ended` starts another run on the same handle.
+Change settings, add notes or supply a summary while idle.
+
+`events()` includes reminders for outstanding questions. If the run ends
+before a successful answer acknowledges all arrivals, each `Unread` event
+returns a message ID, delivery mode and `placed` flag. Only resubmit words
+with `placed == false`. Placed words remain in history even if the model
+never acknowledged them. Consume these events together
+with `Ended` before advancing their shared cursor. `events_after(n)`
+reads the durable history after cursor `n` without repeating reminders.
+Consume `ToolOutput` and `ToolEnded` together before advancing their shared
+cursor. Only journaled, masked tool output is published. Text previews and
+failure notifications have no durable cursor. Use `Ended.answer` for the
+finished answer. Slow readers do not block the writer. The handle keeps its
+event history in memory for its lifetime.
+
+When a request is too long, the driver can replace a completed earlier
+exchange with bounded text excerpts and retry once. It preserves the latest
+input and the original journal. A withdrawn source invalidates a summary
+that used it. The host rebuilds from surviving history before the next send.
+
+Give trusted callers a `SessionSeat` through `parts.seat`. Engines use its
+`Commit` interface. Call `live.forget(source).await` with the reference
+returned by `Past` or the seat. The writer withdraws the ID at the seat
+before recording the revision in the journal. If completion is uncertain,
+reopen with the same seat and repeat the call with the original reference.
+Opening checks note and summary sources before returning. A standalone
+`Past` line may appear in neither, so finish the retry before reading
+journal-only views. Repeating a completed withdrawal adds no marker.
+Original conversation text stays in the journal.
+
+Opening validates plug names after applying the session's masking rules.
+Two names that would be stored alike prevent creation or resume.
+
+An answer containing hidden arguments keeps the call ID and replaces the
+arguments with `psyche_record::MASKED_ARGUMENTS`. This JSON value is reserved.
+The writer returns a blocked result before permission checks, even on resume
+with a different masking configuration. Other calls keep their own decisions.
+A hidden identifier or signed block invalidates the whole reply and consumes
+the configured retry budget. A failed append stops the writer.
+
+When a model failure schedules a retry, the same batch records the delay.
+Recovery waits that interval again without recording another retry.
+
+`tests/live.rs` and `tests/live_tools.rs` contain runnable examples using
+scripted models, a gated tool adapter and real files.

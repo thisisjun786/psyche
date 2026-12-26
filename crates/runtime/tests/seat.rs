@@ -275,7 +275,9 @@ fn killed_during_commit() {
     let path = p.dir.path().join("seat");
     // The kernel delivers SIGXFSZ on the next write after a partial write.
     // The claim fits in the limit, but the new record does not.
-    let status = Command::new("bash")
+    // A redirected test log can itself be past the child's size limit.
+    // Capture the harness output in pipes so only the snapshot hits SIGXFSZ.
+    let child = Command::new("bash")
         .args([
             "-c",
             "ulimit -f 8 && exec \"$1\" --exact killed_during_commit",
@@ -283,9 +285,9 @@ fn killed_during_commit() {
         ])
         .arg(env::current_exe().unwrap())
         .env(CHILD, &path)
-        .status()
+        .output()
         .unwrap();
-    assert_eq!(status.signal(), Some(25)); // Linux SIGXFSZ
+    assert_eq!(child.status.signal(), Some(25), "{child:?}"); // Linux SIGXFSZ
     assert_eq!(
         fs::metadata(path.with_added_extension("pending"))
             .unwrap()

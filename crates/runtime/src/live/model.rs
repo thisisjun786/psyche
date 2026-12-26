@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use super::{
+    driver::Driver,
+    stream::{Attempt, Report},
+    *,
+};
+use psyche_loop::{Event as Input, ModelError as Failure};
+use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
+impl Driver {
+    pub(super) async fn prepare(&mut self, attempt: u64) -> Result<(), Error> {
+        self.pending_slots().await?;
+        if let Some(id) = self.run.reading
+            && !self
+                .session
+                .items()?
+                .iter()
+                .any(|i| i.event == Entry::Placed(id))
+        {
+            self.outlets().place(id).await?;
+        }
+        self.input(Input::Ready { attempt }).await
+    }
+    pub(super) async fn send(&mut self, attempt: u64) -> Result<(), Error> {
+        let (format, request, reset) = self.request().await?;
+        if request
+            .messages
+            .last()
+            .is_none_or(|m| m.role != psyche_types::Role::User)
+        {
+            return Err(Error::Invalid("no input after previous answer"));
+        }
+        let items = self.session.items()?;
+        let number=items.iter().filter(|i| matches!(&i.event,Entry::Answer{answer,..} if matches!(answer.end,Some(Stop::Done|Stop::Calls)))).count() as u64+1;
+        let try_no = items
+            .iter()
+            .rev()
+            .find_map(|i| match &i.event {
+                Entry::Used(r) if r.request == number => Some(r.attempt.saturating_add(1)),
+                _ => None,
+            })
+            .unwrap_or(1);
+        let send = Attempt {
+            model: self.app.parts.model.clone(),
+            request,
+            format,
+            reset,
+            number,
+            attempt: try_no,
+            // A retry still has a preceding attempt for accounting, but
+            // cannot use itself as the previous distinct cache breakpoint.
+            previous: items.iter().rev().find_map(|i| match &i.event {
+                Entry::Used(r) => Some((**r).clone()),
+                _ => None,
+            }),
+            breakpoint: if reset.is_none() {
+                psyche_model::wire::previous(&items, self.session.run(), number).cloned()
+            } else {
+                None
+            },
+            timeout: self.timeout,
+        };
+        let feed = self.feed.clone();
+        let id = self.session.run();
+        let cancel = self.cancel.clone();
+        let host = self.app.private.clone();
+        self.flight = Some(tokio::spawn(async move {
+            let _person = host.person();
+            send.send(cancel, |s| feed.transient(id, EventKind::Text(s)))
+                .await
+        }));
+        debug_assert_eq!(self.run.attempt, attempt);
+        Ok(())
+    }
+    pub(super) async fn receipt(&mut self, report: &mut Report) -> Result<(), Error> {
+        if let Some(r) = report.receipt.take() {
+            self.session.record(Entry::Used(Box::new(r))).await?;
+        }
+        Ok(())
+    }
+    pub(super) async fn returned(&mut self, mut report: Report) -> Result<(), Error> {
+        self.cancel = Cancel::default();
+        let attempt = self.run.attempt;
+        let (number, try_no) = report
+            .receipt
+            .as_ref()
+            .map_or((attempt, 1), |r| (r.request, r.attempt));
+        let mut entries = Vec::new();
+        if let Some(r) = report.receipt.take() {
+            entries.push(Entry::Used(Box::new(r)));
+        }
+        // Judge the durable representation on both first dispatch and revival.
+        // A provider signature or identifier cannot be replaced independently.
+        match psyche_record::mask_answer(&report.answer, &self.app.parts.hidden) {
+            Some((answer, _)) => report.answer = answer,
+            None => {
+                let reason =
+                    "A hidden value in a protected answer field prevented use of this reply.";
+                self.failure(reason.into());
+                report.answer = psyche_types::Answer {
+                    blocks: vec![],
+                    end: None,
+                    native_stop: Some(reason.into()),
+                };
+                report.error = Some(ModelError::Later { after_ms: None });
+            }
+        }
+        let kinds: Vec<Kind> = report
+            .answer
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Call { tool, .. } => Some((self.app.parts.classify)(tool)),
+                _ => None,
+            })
+            .collect();
+        let end = report.answer.end.clone();
+        entries.push(Entry::Answer {
+            request: number,
+            attempt: try_no,
+            answer: report.answer,
+        });
+        let event = if end == Some(Stop::CutOff) {
+            Input::CutOff { attempt, kinds }
+        } else if let Some(error) = report.error {
+            let error = match error {
+                ModelError::Later { after_ms } => {
+                    self.delay = after_ms.unwrap_or(100);
+                    Failure::Later
+                }
+                ModelError::TooLong => {
+                    if self.run.compacted {
+                        self.failure(
+                            "The shortened request still exceeds the model context.".into(),
+                        );
+                    }
+                    Failure::TooLong
+                }
+                ModelError::Fatal(reason) | ModelError::Refused(reason) => {
+                    self.failure(self.session.stored_text(&reason));
+                    Failure::Fatal
+                }
+                ModelError::Cancelled => Failure::Fatal,
+            };
+            Input::Failed { attempt, error }
+        } else if end == Some(Stop::Calls) {
+            Input::Called { attempt, kinds }
+        } else {
+            self.answer = Some(report.text);
+            Input::Answered { attempt }
+        };
+        self.transition(event, entries).await
+    }
+}

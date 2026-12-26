@@ -416,6 +416,38 @@ async fn seed(s: &mut Session<FileStore>) {
     }
 }
 #[tokio::test]
+async fn withdrawal_keeps_other_revisions_visible_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("record");
+    let seat = FileSeat::open(dir.path().join("seat")).unwrap();
+    let gate = Gate::new(Box::new(Confirm));
+    let mut s = session(&path, &gate).await;
+    let current = SourceRef {
+        revision: 2,
+        ..source()
+    };
+    let mut old = note("old");
+    old.from.push(source());
+    let mut new = note("new");
+    new.from.push(current);
+    s.record_batch(vec![
+        Entry::Opened(Box::new(settings())),
+        Entry::Note("recall".into(), old),
+        Entry::Withdrawn { source: source() },
+        Entry::Note("recall".into(), new.clone()),
+    ])
+    .await
+    .unwrap();
+    drop(s);
+
+    let mut s = session(&path, &gate).await;
+    let shown = visible(&s.items().unwrap(), Some(&seat)).await.unwrap();
+    assert!(matches!(&shown[..], [Item { event: Entry::Note(_, n), .. }] if n == &new));
+    let (_, request, _) = prepare(&mut s, Some(&seat), unexpected).await.unwrap();
+    assert_eq!(request.messages[0].blocks, [text("new")]);
+}
+
+#[tokio::test]
 async fn withdrawal_rebuilds_once_from_survivors_even_after_resume() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("record");

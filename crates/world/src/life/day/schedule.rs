@@ -37,6 +37,28 @@ impl Day<'_> {
         })
     }
 
+    /// Whether they can still get there from where they are now.
+    fn reaches(&self, next: &Next) -> bool {
+        let (here, free) = self.here();
+        next.at >= free.saturating_add(self.setting.travel(here, &next.place))
+    }
+
+    /// The dated steps this day holds already.
+    pub(super) fn promised(&self, changed: &BTreeSet<PlanId>) -> Vec<Attempt> {
+        let mut tries = vec![];
+        // Waking and new words come before the tick of a step due at the same instant.
+        for mut a in self.today() {
+            if let Some(id) = &a.plan
+                && !changed.contains(id)
+                && a.at >= self.at
+            {
+                a.until = a.until.min(self.until());
+                insert(&mut tries, a);
+            }
+        }
+        tries
+    }
+
     fn change(&self, v: &Value, changed: &mut BTreeSet<PlanId>) -> Option<PlanMove> {
         if v["move"] == "new" {
             let next = if v["next"].is_null() {
@@ -46,7 +68,7 @@ impl Day<'_> {
             };
             return Some(PlanMove::New {
                 aim: text(&v["aim"])?,
-                next,
+                next: next.filter(|n| self.reaches(n)),
             });
         }
         let id = v["plan"].as_str()?;
@@ -57,7 +79,7 @@ impl Day<'_> {
                 plan,
                 next: self
                     .next(&v["next"])
-                    .filter(|n| n.at >= self.all_awake(p))?,
+                    .filter(|n| n.at >= self.all_awake(p) && self.reaches(n))?,
             },
             "drop" => PlanMove::Drop {
                 plan,
@@ -138,17 +160,7 @@ impl Day<'_> {
             .iter()
             .filter_map(|v| self.change(v, &mut changed))
             .collect();
-        let mut tries = vec![];
-        // Waking and new words come before the tick of a step due at the same instant.
-        for mut a in self.today() {
-            if let Some(id) = &a.plan
-                && !changed.contains(id)
-                && a.at >= self.at
-            {
-                a.until = a.until.min(self.until());
-                insert(&mut tries, a);
-            }
-        }
+        let mut tries = self.promised(&changed);
         for a in self.dated(&plans) {
             insert(&mut tries, a);
         }

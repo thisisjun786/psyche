@@ -274,6 +274,7 @@ fn shared_changes_reach_only_the_other_partners() {
             ended: None,
             trail: vec![],
             changed: 0,
+            set: 0,
         },
     );
     teach(

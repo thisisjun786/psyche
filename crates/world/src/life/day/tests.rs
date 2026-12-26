@@ -555,6 +555,72 @@ fn a_rethink_may_clear_the_day_but_garbage_may_not() {
 }
 
 #[test]
+fn a_new_step_leaves_time_to_get_there() {
+    let (s, life) = changed_day();
+    // Ten o'clock at home.
+    let way = s.travel("reed-home", "cafe") / MINUTE;
+    for (minute, fits) in [(way - 1, false), (way, true)] {
+        let when = format!("10:{minute:02}");
+        let step = json!({"days":0,"at":when,"what":"Fold paper.","place":"cafe"});
+        let moves = json!([
+            {"move":"new","aim":"Fold.","next":step},
+            {"move":"next","plan":"promise#0","next":step},
+        ]);
+        let v = json!({"tries":[],"plans":moves});
+        let Body::Rethink(r) = answer(&s, &life, &rethink(), v).unwrap() else {
+            panic!()
+        };
+        let PlanMove::New { next, .. } = &r.plans[0] else {
+            panic!()
+        };
+        assert_eq!(next.is_some(), fits);
+        assert_eq!(r.plans.len(), 1 + usize::from(fits));
+    }
+}
+
+#[test]
+fn seeing_a_stranger_does_not_tell_who_they_are() {
+    let mut s = setting();
+    s.ties.clear();
+    s.cast.iter_mut().find(|c| c.id == "kite").unwrap().name = "Maribel".into();
+    let noon = at(0, 12, 0);
+    let went = Verdict {
+        agent: "reed".into(),
+        attempt: Attempt {
+            at: noon,
+            until: noon + HOUR,
+            place: "pier".into(),
+            what: "Reads the gauge.".into(),
+            with: vec![],
+            plan: None,
+        },
+        result: Outcome::Went,
+        missed: vec![],
+    };
+    let tick = Body::Tick(Tick {
+        at: noon,
+        verdicts: vec![went],
+        sights: vec![Sight {
+            place: "pier".into(),
+            agents: vec!["kite".into(), "reed".into()],
+        }],
+        encounters: vec![],
+    });
+    let life = fold(&s, &[("tick".into(), noon, tick)]);
+    assert_eq!(life.known["reed"][0].with, ["kite"]);
+    let due = Due::Rethink {
+        agent: "reed".into(),
+        day: 0,
+        at: noon + MINUTE,
+        about: vec![1],
+    };
+    let run = request(&s, &life, &due);
+    let input: Value = parse(&run.input).unwrap();
+    assert_eq!(input["people"], json!([]));
+    assert!(!run.input.contains("Maribel"));
+}
+
+#[test]
 fn giving_up_rethink_preserves_all_pending_attempts() {
     let (s, life) = changed_day();
     let Body::Rethink(r) = give_up(&s, &life, &rethink()) else {
@@ -566,13 +632,17 @@ fn giving_up_rethink_preserves_all_pending_attempts() {
 }
 
 #[test]
-fn fallback_day_is_empty_and_sleep_respects_minimum() {
+fn fallback_day_holds_only_promises_and_sleep_respects_minimum() {
     let s = promise();
     let life = Life::start(&s);
     let Body::Wake(w) = give_up(&s, &life, &wake()) else {
         panic!()
     };
-    assert!(w.gave_up && w.tries.is_empty() && w.plans.is_empty());
+    assert!(w.gave_up && w.plans.is_empty());
+    let [kept] = &w.tries[..] else {
+        panic!("{:?}", w.tries)
+    };
+    assert_eq!(kept.plan.as_deref(), Some("promise#0"));
     assert_eq!(w.until, at(0, 23, 30));
     for (late, expected) in [
         (at(1, 2, 30), at(1, 7, 30)),

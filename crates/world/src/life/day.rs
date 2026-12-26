@@ -173,7 +173,7 @@ pub(super) fn give_up(setting: &Setting, life: &Life, due: &Due) -> Body {
             day: day.day,
             at: day.at,
             until: day.until(),
-            tries: vec![],
+            tries: day.promised(&BTreeSet::new()),
             plans: vec![],
             read: day
                 .shown_posts(&post::unread(life, &day.who.id))

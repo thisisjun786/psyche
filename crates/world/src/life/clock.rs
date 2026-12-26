@@ -246,6 +246,11 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
         if let Some(d) = state
             && d.awake
         {
+            // Nobody falls asleep in the middle of a talk.
+            let until = life
+                .stays
+                .get(agent)
+                .map_or(until, |s| until.max(s.talk_until));
             consider(
                 until,
                 Order::Sleep,

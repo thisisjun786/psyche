@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 use super::{Living, News, check};
-use crate::life::{body, book::tests::Pages, ledger::*, support::*};
+use crate::{
+    Memories, Memory,
+    life::{body, book::tests::Pages, ledger::*, support::*},
+};
 use contracts::{
-    At, BoxFuture,
+    At, BoxFuture, Owner,
     commit::Record,
     outlets::SourceRef,
     run::{Todo, Worker, WorkerError},
@@ -10,8 +13,35 @@ use contracts::{
 };
 use std::sync::Arc;
 
+struct Recalled(&'static str);
+
+impl Memories for Recalled {
+    fn recall<'a>(
+        &'a self,
+        _: &'a Owner,
+        _: At,
+    ) -> BoxFuture<'a, Result<Option<Memory>, WorkerError>> {
+        Box::pin(async {
+            Ok(Some(Memory {
+                source: SourceRef {
+                    id: "note".into(),
+                    revision: 1,
+                },
+                detail: self.0.into(),
+            }))
+        })
+    }
+}
+
 #[test]
 fn a_meeting_without_a_word_ends_without_a_model_however_often_it_restarts() {
+    // The second one stands in the id of the meeting, which no model wrote.
+    for recalled in ["Brass compass.", "Kite Reed"] {
+        a_silent_meeting_ends(recalled);
+    }
+}
+
+fn a_silent_meeting_ends(recalled: &'static str) {
     let setting = setting();
     let noon = at(0, 12, 0);
     let encounter = Encounter {
@@ -33,7 +63,9 @@ fn a_meeting_without_a_word_ends_without_a_model_however_often_it_restarts() {
     };
     let mut asked = Vec::new();
     loop {
-        let living = Living::new(setting.clone(), Arc::new(seat.clone())).unwrap();
+        let living = Living::new(setting.clone(), Arc::new(seat.clone()))
+            .unwrap()
+            .with_memories(Arc::new(Recalled(recalled)));
         let todo = block(living.next(&setting.owner, At(noon)))
             .unwrap()
             .unwrap();

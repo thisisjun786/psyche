@@ -1,7 +1,7 @@
 # Official scenarios
 
 One YAML file per scenario, named by its ID, and `retired.txt` with the IDs that were removed. `lina-core` compiles
-them in and refuses a file that breaks a rule below ([`scenarios.rs`](../../core/src/platform/assets/scenarios.rs)).
+them in and refuses a file that breaks a rule below ([`scenarios.rs`](../../method-engine/src/platform/assets/scenarios.rs)).
 See [Scenario review](../README.md#scenario-review) for what a pull request that adds or changes one shows.
 
 A definition says what a person gets, what a run asks for and what it may do. The procedure stays in the

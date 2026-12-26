@@ -6,6 +6,8 @@ See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 
 The `method-engine/` directory holds certified built-in playbooks, work kits, skills and official scenarios. Base rules live in [`../behavior-engine/prompts/base/`](../behavior-engine/prompts/base/). Moving method selection into this engine is planned. Nothing in `method-engine/` is created or modified at runtime.
 
+`method-engine/` holds method selection, assembly and pinning. The excluded core still supplies the build script and test harness. The parent `goals` module list is missing, so the three skill and private kit modules have no entry point. The reviewed library and the selection code now share this folder.
+
 ## Certified workflows
 
 A conversation workflow and a work kit are one category, certified workflows. Anything the router may pick or a LINA Worker may load exists only as a file in this repository that was merged by the ordinary path: an issue, a pull request, the required checks and review. A new workflow or kit, or a change to one, is ordinary development. Nothing creates or edits one at runtime, and the chat has no builder. The owner's private config is data, not a workflow: it lives in core storage and needs no pull request. A kit from someone else (#545) stays uncertified until it is reviewed and installed with the owner's yes, and runs only on container-slot nodes.

@@ -13,8 +13,8 @@ core/src/platform/models/model/magpie.rs contracts/openapi/platform-node.yaml
 core/tests/fixtures/judge/world-eval.md core/src/adapters/serve.rs 3
 core/tests/fixtures/judge/world-eval.md core/src/platform/outgoing/dispatch.rs
 core/tests/fixtures/judge/world-eval.md core/src/talk/awaiting.rs
-core/tests/kits/browser.rs services/browser/test/kit.test.ts
-core/tests/kits/refs.rs behavior-engine/prompts/workers/lead.md
+method-engine/tests/kits/browser.rs services/browser/test/kit.test.ts
+method-engine/tests/kits/refs.rs behavior-engine/prompts/workers/lead.md
 storage-engine/tests/memory_suite/storage_backup.rs deploy/server/install.sh
 core/tests/runtime_comparison.rs core/src/talk/before.rs
 core/tests/talk/harness.rs contracts/openapi/talk.yaml

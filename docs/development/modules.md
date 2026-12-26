@@ -11,7 +11,7 @@ Psyche has seven engines. Each folder at the repository root names its role. The
 | [`cognition-engine/`](../../cognition-engine/) | Cognition engine (Moirai) | Ontology, trust ranking and recall. Database access, relationships and tastes still live in `core/src/memory/`. |
 | [`world-engine/`](../../world-engine/) | World engine (Cradle) | `world-engine/src/world` holds the simulation. `core/src/world` keeps identity access when simulation is off. |
 | [`storage-engine/`](../../storage-engine/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../storage-engine/postgres/server/README.md) under `storage-engine/postgres/`, the store and large files under `storage-engine/src/`. The backup and restore code in `storage-engine/src/cli/` still depends on core. |
-| [`method-engine/`](../../method-engine/) | Method engine (Larnax) | Reviewed workflows, kits, skills and scenarios. Method selection has yet to move here. |
+| [`method-engine/`](../../method-engine/) | Method engine (Larnax) | Reviewed workflows, kits, skills and scenarios. The selection and pinning modules in `method-engine/src/` still depend on core. |
 | [`model-gateway/`](../../model-gateway/) | Model gateway (RIYA) | README only. The current gateway is external (Magpie). |
 
 The behavior, cognition and world engines run on the runtime. The storage engine, method engine and model gateway serve all agents by fixed rules. [Decision 0034](../decisions/0034-psyche-proposes-core-commits.md) explains who owns each record.

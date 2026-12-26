@@ -105,7 +105,7 @@ impl Children {
                     book.calls.finish(
                         item.run,
                         &end.call_id,
-                        !book.calls.has_slot(&end.call_id),
+                        book.calls.slot(&end.call_id).is_none(),
                     )?;
                     book.history
                         .settle_in(item.run, end.clone())
@@ -150,7 +150,7 @@ impl Children {
         if self.stopped.contains(&run) {
             return Err(invalid("start after stop"));
         }
-        self.calls.check_start(run, &start.call_id, &self.history)?;
+        self.calls.check_start(run, &start.call_id)?;
         grant::validate(&start.grant)?;
         self.history
             .start_in(run, start.clone())
@@ -250,12 +250,14 @@ impl Children {
     /// The record layer fills earlier slots automatically for later tool results.
     pub fn advance(&mut self, mut append: impl FnMut(Entry) -> io::Result<Item>) -> io::Result<()> {
         self.ready()?;
-        let ids: Vec<_> = self
+        // Permission decisions determine start order. Only the provider
+        // result slots must follow the order of the original calls.
+        let mut slots: Vec<_> = self
             .pending()
-            .filter(|s| self.calls.has_slot(&s.call_id))
-            .map(|s| s.call_id.clone())
+            .filter_map(|s| Some((self.calls.slot(&s.call_id)?, s.call_id.clone())))
             .collect();
-        for id in ids {
+        slots.sort_unstable_by_key(|(position, _)| *position);
+        for (_, id) in slots {
             self.write(Entry::Pending { id: id.clone() }, &mut append)?;
             self.calls.defer(self.run, &id)?;
         }

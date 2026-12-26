@@ -53,8 +53,9 @@ INPUT for chat and run combines these parts in command-line order:
 Run only:
   --wait-engines               Wait for the selected engines before exiting
   --jsonl                      Stream events instead of printing the answer text
-  --allow NAME[,NAME]          Allow listed tools for new acts this invocation
-  --allow all                  Allow all tools for new acts this invocation
+  --allow NAME[,NAME]          Allow listed tools this invocation
+  --allow all                  Allow all tools this invocation
+Grants cover new acts and previously approved acts confirmed never started.
 Reading tools need no permission. Policy and plug restrictions still apply.
 Run never prompts. It refuses acts that lack permission.
 
@@ -98,7 +99,7 @@ pub enum Command {
         options: Options,
         input: Vec<Input>,
         jsonl: bool,
-        /// No grants by default. "all" grants every tool for new acts only.
+        /// No grants by default. "all" covers every tool for eligible acts.
         allow: Vec<String>,
     },
     Rpc {

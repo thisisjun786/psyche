@@ -7,6 +7,7 @@ use tokio::sync::Notify;
 
 #[derive(Default)]
 struct State {
+    write_route: AtomicBool,
     started: Notify,
     launches: AtomicUsize,
     gone: AtomicBool,
@@ -100,6 +101,18 @@ impl Model for Survey {
         }
         self.1.requests.lock().unwrap().push(body.into_owned());
         Box::pin(async move {
+            if update && self.1.write_route.swap(false, SeqCst) {
+                let call = Piece::Block(Block::Call {
+                    id: "route".into(),
+                    item_id: (self.0.0 == Format::Responses).then(|| "fc_route".into()),
+                    tool: "write".into(),
+                    args: Json("{}".into()),
+                });
+                return Ok(
+                    Box::new(Reply(vec![call, Piece::End(Stop::Calls)].into_iter()))
+                        as Box<dyn Answering>,
+                );
+            }
             if update {
                 self.1.updates.fetch_add(1, SeqCst);
                 self.1.interrupt.notify_one();
@@ -112,6 +125,10 @@ impl Model for Survey {
 }
 
 fn application(dir: &Path, format: Format, state: &Arc<State>) -> Icarus {
+    Icarus::new(parts(dir, format, state))
+}
+
+fn parts(dir: &Path, format: Format, state: &Arc<State>) -> Parts {
     let store = Sessions::at(dir);
     let mut parts = Parts::new(
         Arc::new(Survey(Script(format), state.clone())),
@@ -128,8 +145,11 @@ fn application(dir: &Path, format: Format, state: &Arc<State>) -> Icarus {
     let adapter = Arc::new(Worker(state.clone()));
     parts.hands = Some(adapter.clone());
     parts.child_hands = Some(Arc::new(move |_, _| Ok(adapter.clone())));
-    Icarus::new(parts)
+    parts
 }
+
+#[path = "renew.rs"]
+mod renew;
 
 async fn scene(format: Format, interrupt: bool, reopen: bool, expire: bool) {
     let dir = tempfile::tempdir().unwrap();

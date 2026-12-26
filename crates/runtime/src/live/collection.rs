@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MIT
+use super::{
+    child::{Completion, Job},
+    delegation::{NAME, Task, settings},
+    driver::Driver,
+    *,
+};
+use psyche_children::Action;
+use psyche_loop::Event as Input;
+use psyche_types::{ChildHow, ChildSettled, Entry, Item};
+use std::io;
+
+impl Driver {
+    // Resolve an act against its own proposal. Providers may reuse an ID
+    // after a previous answer has been settled.
+    pub(super) fn child_job(&self, act: Act) -> Result<Option<Job>, Error> {
+        let (id, call) = self.call(act)?;
+        let items = self.session.items()?;
+        let run = self.session.run();
+        let proposal = self
+            .session
+            .proposed(run, act.id)
+            .ok_or(Error::Invalid("missing child proposal"))?;
+        let mut start = None;
+        for item in items.iter().filter(|i| i.run == run && i.seq > proposal) {
+            match &item.event {
+                Entry::ChildStarted(c) if c.call_id == id => start = Some((c, item.at)),
+                Entry::ChildSettled(c) if c.call_id == id => return Ok(None),
+                _ => {}
+            }
+        }
+        let (start, at) = start.ok_or(Error::Invalid("missing child start"))?;
+        let task = Task::parse(&call.args).ok_or(Error::Invalid("invalid child arguments"))?;
+        let mut opening = opening::current(settings(&items)?, &items);
+        opening.parent = Some(start.first(self.session.key()));
+        opening.affinity = start.child.clone();
+        opening.grant = start.grant.clone();
+        opening
+            .tools
+            .retain(|t| opening.grant.tools.contains(&t.name) && t.name != NAME);
+        opening.shape = None;
+        Ok(Some(Job {
+            act,
+            start: start.clone(),
+            opening,
+            task: task.task,
+            expires: at.0.saturating_add(start.grant.limits.ms),
+            book: self.children_book(&items)?,
+        }))
+    }
+
+    // A stopped parent can reopen without a Spawn effect. Reconcile every
+    // dedicated session, including workers left behind by a dead driver.
+    pub(super) async fn stop_children(&mut self) -> Result<(), Error> {
+        self.children.signal();
+        for &(act, _) in &self.run.acts {
+            if act.kind == Kind::Child
+                && self.call(act)?.1.tool == NAME
+                && self.was_started(act)?
+                && let Some(job) = self.child_job(act)?
+            {
+                self.children.launch(self.app.clone(), job);
+            }
+        }
+        for done in self.children.stop().await? {
+            self.collect_child(done, true).await?;
+        }
+        Ok(())
+    }
+
+    fn was_started(&self, act: Act) -> Result<bool, Error> {
+        let (id, _) = self.call(act)?;
+        let run = self.session.run();
+        let seq = self
+            .session
+            .proposed(run, act.id)
+            .ok_or(Error::Invalid("missing proposal"))?;
+        Ok(self.session.items()?.iter().any(|i| {
+            i.run == run
+                && i.seq > seq
+                && matches!(&i.event, Entry::ChildStarted(c) if c.call_id == id)
+        }))
+    }
+
+    pub(super) async fn collect_child(
+        &mut self,
+        done: Completion,
+        stopping: bool,
+    ) -> Result<(), Error> {
+        let Completion { act, start, items } = done;
+        let delivered = match items {
+            Ok(items) => self.deliver_child(act, &start, items, stopping).await?,
+            Err(_) => {
+                let end = ChildSettled {
+                    call_id: start.call_id.clone(),
+                    how: ChildHow::Unknown,
+                    result: if stopping {
+                        String::new()
+                    } else {
+                        "The child outcome is unknown.".into()
+                    },
+                };
+                self.save_child(act, Entry::ChildSettled(end.clone()), stopping)
+                    .await?;
+                Action::Delivered(end)
+            }
+        };
+        if let Some(note) = delivered.notification(self.session.key(), &start) {
+            self.outlets().child_ended(note.child, note.how).await?;
+        }
+        Ok(())
+    }
+
+    async fn save_child(&mut self, act: Act, entry: Entry, stopping: bool) -> Result<Item, Error> {
+        if stopping {
+            return Ok(self.session.record(entry).await?);
+        }
+        self.transition(Input::ChildDone { id: act.id }, vec![entry])
+            .await?;
+        self.session
+            .items()?
+            .into_iter()
+            .rev()
+            .find(|i| matches!(i.event, Entry::ChildSettled(_)))
+            .ok_or(Error::Invalid("missing child receipt"))
+    }
+
+    async fn deliver_child(
+        &mut self,
+        act: Act,
+        start: &psyche_types::ChildStarted,
+        items: Vec<Item>,
+        stopping: bool,
+    ) -> Result<Action, Error> {
+        let mut book = self.children_book(&self.session.items()?)?;
+        let start = start.clone();
+        // The protocol takes a synchronous writer. Keep the async session
+        // on its owner and return the actual masked receipt to the callback.
+        let (send, receive) = oneshot::channel();
+        let (reply, receipt) = oneshot::channel();
+        let worker = tokio::task::spawn_blocking(move || {
+            book.revive(
+                &start.call_id,
+                &start.child,
+                &items,
+                |_| Err(io::Error::other("missing child journal")),
+                |entry| {
+                    send.send(entry)
+                        .map_err(|_| io::Error::other("parent closed"))?;
+                    receipt
+                        .blocking_recv()
+                        .map_err(|_| io::Error::other("settlement failed"))
+                },
+            )
+        });
+        if let Ok(entry) = receive.await {
+            let saved = self.save_child(act, entry, stopping).await?;
+            reply
+                .send(saved)
+                .map_err(|_| Error::Invalid("child receipt lost"))?;
+        }
+        match worker.await {
+            Ok(Ok(action @ Action::Delivered(_))) => Ok(action),
+            _ => Err(Error::Invalid("child did not end")),
+        }
+    }
+}

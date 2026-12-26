@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! Concurrent handles to a single journal writer per session.
 mod actions;
+mod child;
+mod collection;
 mod commands;
+mod delegation;
+pub use delegation::{ChildHands, delegate_tool};
 mod compact;
 mod driver;
 mod events;
@@ -145,6 +149,8 @@ pub struct Parts {
     pub context_window: Option<u64>,
     pub gate: Gate,
     pub hands: Option<Arc<dyn Tools>>,
+    /// Create a fresh adapter bound to this child's key and restricted root.
+    pub child_hands: Option<Arc<ChildHands>>,
     pub plugs: Dispatcher,
     pub seat: Option<Arc<dyn SessionSeat>>,
     pub classify: fn(&str) -> Kind,
@@ -162,6 +168,7 @@ impl Parts {
             context_window: None,
             gate,
             hands: None,
+            child_hands: None,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,
             classify: |_| Kind::Outward,
@@ -174,11 +181,15 @@ impl Parts {
 pub struct Icarus {
     parts: Arc<Parts>,
     private: Arc<PrivateHost>,
+    child: bool,
+    hands: Option<Arc<dyn Tools>>,
 }
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
         let private = Arc::new(PrivateHost::new(parts.model.clone(), 4096));
         Self {
+            child: false,
+            hands: parts.hands.clone(),
             parts: Arc::new(parts),
             private,
         }
@@ -204,9 +215,9 @@ impl Icarus {
             .map_err(|e| e.masked(&self.parts.hidden))?;
         let (done, closed) = watch::channel(None);
         tokio::spawn(async move {
-            let result = driver
-                .run(rx)
-                .await
+            let result = driver.run(rx).await;
+            let result = result
+                .and(driver.children.park().await)
                 .map_err(|e| e.masked(&driver.app.parts.hidden));
             if let Err(err) = &result {
                 driver.failure(err.to_string());

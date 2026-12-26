@@ -137,6 +137,7 @@ impl Driver {
             .blocks
             .iter()
             .filter_map(|b| match b {
+                Block::Call { tool, .. } if tool == delegation::NAME => Some(Kind::Child),
                 Block::Call { tool, .. } => Some((self.app.parts.classify)(tool)),
                 _ => None,
             })

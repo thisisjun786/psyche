@@ -6,6 +6,16 @@ use psyche_types::{
 };
 use std::collections::HashMap;
 
+pub(super) fn child_outcome(how: ChildHow) -> How {
+    match how {
+        ChildHow::Done => How::Done,
+        ChildHow::Failed => How::Failed,
+        ChildHow::Blocked => How::Blocked,
+        ChildHow::Cut => How::Cut,
+        ChildHow::Unknown => How::Unknown,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub run: RunId,
@@ -199,13 +209,7 @@ pub(super) fn project(items: &[Item], lines: &[psyche_types::Json]) -> Vec<Event
                 result(id, text, *how)
             }
             Entry::ChildSettled(child) => {
-                let how = match child.how {
-                    ChildHow::Done => How::Done,
-                    ChildHow::Failed => How::Failed,
-                    ChildHow::Blocked => How::Blocked,
-                    ChildHow::Cut => How::Cut,
-                    ChildHow::Unknown => How::Unknown,
-                };
+                let how = child_outcome(child.how);
                 result(&child.call_id, &child.result, how);
             }
             Entry::Retrying { after_ms, reason } => emit(EventKind::Retrying {

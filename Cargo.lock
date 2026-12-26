@@ -1337,6 +1337,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "psyche-children"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "psyche-outlets",
+ "psyche-types",
+]
+
+[[package]]
 name = "psyche-cognition"
 version = "0.1.0-alpha.2"
 dependencies = [
@@ -1453,6 +1461,7 @@ name = "psyche-runtime"
 version = "0.1.0-alpha.2"
 dependencies = [
  "jsonschema",
+ "psyche-children",
  "psyche-compact",
  "psyche-loop",
  "psyche-model",

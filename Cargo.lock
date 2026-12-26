@@ -1347,6 +1347,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "psyche-compact"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "psyche-types",
+]
+
+[[package]]
 name = "psyche-core"
 version = "0.1.0-alpha.2"
 dependencies = [

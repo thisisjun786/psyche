@@ -88,6 +88,29 @@ mod free_text;
 #[path = "support/review.rs"]
 mod review;
 
+#[cfg(unix)]
+#[test]
+fn private_directories_are_set_only_at_creation() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new("permissions");
+    let root = folder.0.join("sessions");
+    let db = Sessions::at(&root);
+    db.create(&key()).unwrap();
+    let owner = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let mode = |path: &PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    for dir in [&root, &owner] {
+        assert_eq!(mode(dir), 0o700);
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o750)).unwrap();
+    }
+    db.create(&SessionKey {
+        name: "next".into(),
+        ..key()
+    })
+    .unwrap();
+    assert_eq!(mode(&root), 0o750);
+    assert_eq!(mode(&owner), 0o750);
+}
+
 #[tokio::test]
 async fn new_names_leave_room_for_recovery_but_whole_legacy_files_still_open() {
     let folder = Folder::new("name-limit");

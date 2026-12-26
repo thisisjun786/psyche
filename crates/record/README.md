@@ -12,7 +12,9 @@ Only trusted host code should select the store, policy and session identity.
 `Sessions::at(folder)` works for a chat client or a batch review service.
 Use `create(&key)` for a new file or `resume(&key)` for an existing one,
 then pass that `FileStore` to `Session::open` with the run and gate.
-The host checks required opening hooks first. Use a private directory.
+The host checks required opening hooks first. On Unix, new session roots
+and owner directories are created with mode 0700 subject to the umask.
+Existing directories retain their permissions. Choose a private root.
 Each owner has a separate directory. Session names are hex-encoded UTF-8
 and limited to 111 UTF-8 bytes for creation and forks. This reserves
 room for `.jsonl.torn.` and a 20-digit number within 255 filename bytes.

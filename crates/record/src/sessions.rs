@@ -105,7 +105,13 @@ impl Sessions {
         self.check_key(key)?;
         let path = self.path(key);
         let dir = self.root.join(owner_id(&key.owner));
-        fs::create_dir_all(&dir)?;
+        let mut folders = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            folders.mode(0o700);
+        }
+        folders.recursive(true).create(&dir)?;
         sync_parent(&dir)?;
         FileStore::options(&path, true, true)
     }

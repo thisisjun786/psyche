@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+#[path = "stop_work/rpc.rs"]
+mod rpc;
 mod support;
 
 use psyche_record::{Entries, Sessions};
@@ -9,33 +11,42 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use support::Gateway;
 
-fn reply(format: Format, call: Option<(&str, &str, Value)>) -> String {
+fn reply<'a>(format: Format, calls: impl IntoIterator<Item = (&'a str, &'a str, Value)>) -> String {
     let events = match format {
         Format::Messages => {
-            let (block, stop) = match call {
-                Some((id, name, args)) => (
-                    json!({"type":"tool_use","id":id,"name":name,"input":args}),
-                    "tool_use",
-                ),
-                None => (json!({"type":"text","text":"finished"}), "end_turn"),
+            let mut blocks: Vec<_> = calls
+                .into_iter()
+                .map(|(id, name, args)| json!({"type":"tool_use","id":id,"name":name,"input":args}))
+                .collect();
+            let stop = if blocks.is_empty() {
+                blocks.push(json!({"type":"text","text":"finished"}));
+                "end_turn"
+            } else {
+                "tool_use"
             };
-            vec![
-                json!({"type":"message_start","message":{}}),
-                json!({"type":"content_block_start","index":0,"content_block":block}),
-                json!({"type":"content_block_stop","index":0}),
-                json!({"type":"message_delta","delta":{"stop_reason":stop}}),
-                json!({"type":"message_stop"}),
-            ]
+            let mut events = vec![json!({"type":"message_start","message":{}})];
+            for (index, block) in blocks.into_iter().enumerate() {
+                events.push(
+                    json!({"type":"content_block_start","index":index,"content_block":block}),
+                );
+                events.push(json!({"type":"content_block_stop","index":index}));
+            }
+            events.push(json!({"type":"message_delta","delta":{"stop_reason":stop}}));
+            events.push(json!({"type":"message_stop"}));
+            events
         }
         Format::Responses => {
-            let item = match call {
-                Some((id, name, args)) => json!({
+            let mut output = vec![];
+            for (id, name, args) in calls {
+                output.push(json!({
                     "type":"function_call","call_id":id,"name":name,"arguments":args.to_string()
-                }),
-                None => json!({"type":"message","role":"assistant",
-                    "content":[{"type":"output_text","text":"finished"}]}),
-            };
-            vec![json!({"type":"response.completed","response":{"output":[item]}})]
+                }));
+            }
+            if output.is_empty() {
+                output.push(json!({"type":"message","role":"assistant",
+                    "content":[{"type":"output_text","text":"finished"}]}));
+            }
+            vec![json!({"type":"response.completed","response":{"output":output}})]
         }
     };
     events.iter().map(|e| format!("data: {e}\n\n")).collect()
@@ -138,6 +149,105 @@ fn an_unanswered_chat_question_is_not_an_approval() {
     }
 }
 
+#[test]
+fn stopping_with_an_unanswered_sibling_never_repeats_the_approved_shell() {
+    for format in [Format::Messages, Format::Responses] {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        fs::create_dir(root.join("work")).unwrap();
+        let marker = root.join("work/launches");
+        let calls = ["pending", "approved"].map(|id| {
+            let args = json!({"command":format!("echo {id} >> launches")});
+            (id, "shell", args)
+        });
+        let seed = Gateway::new(vec![reply(format, calls)]);
+        let mut rpc = rpc::Rpc::open(root, &seed, format);
+        let turn = rpc.prompt("initial");
+        let first = rpc.until("permission");
+        let second = rpc.until("permission");
+        assert_eq!(first["call"], "pending");
+        assert_eq!(second["call"], "approved");
+        rpc.send(json!({
+            "type":"decision","id":2,"run":turn,"act":second["act"],
+            "revision":second["revision"],"permission":second["permission"],"allow":true
+        }));
+        assert_eq!(rpc.until("decision")["taken"], true);
+        assert_eq!(rpc.until("tool_ended")["call"], "approved");
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "approved\n");
+        rpc.send(json!({"type":"stop","id":3,"run":turn}));
+        assert_eq!(
+            rpc.until("permission_closed")["permission"],
+            first["permission"]
+        );
+        assert_eq!(rpc.until("stopped")["run"], turn);
+        rpc.finish(130);
+
+        let db = Sessions::at(root.join("sessions"));
+        let journal = Journal::capture(root, parent_key());
+        // Restore the first complete batch containing each event, before
+        // either the launch or the stop cleanup can be mistaken for durable.
+        let restore = |event: fn(&Entry) -> bool| {
+            for prefix in journal.prefixes() {
+                fs::write(&journal.path, prefix).unwrap();
+                let entries = db.entries(&journal.key).unwrap();
+                if entries.items.iter().any(|i| event(&i.event)) {
+                    return entries;
+                }
+            }
+            panic!("missing journal boundary for {format:?}");
+        };
+        let reopen = |code, replies| {
+            let gateway = Gateway::new(vec![rpc::reply(format, None); replies]);
+            let output = run(root, format, &gateway, "all", "continue");
+            assert_eq!(output.status.code(), Some(code), "{format:?}: {output:?}");
+            assert!(String::from_utf8_lossy(&output.stdout).contains("fresh-answer"));
+            assert_eq!(fs::read_to_string(&marker).unwrap(), "approved\n");
+            let entries = db.entries(&journal.key).unwrap();
+            assert_eq!(entries.launches.len(), 1);
+            assert_eq!(entries.launches[0].receipt.act, second["act"]);
+            check_result(&entries, "pending", How::Blocked);
+            check_result(&entries, "approved", How::Done);
+            entries
+        };
+        let stopped = restore(|e| matches!(e, Entry::Loop(Event::Stop)));
+        let resumed = reopen(0, 1);
+        assert_eq!(resumed.launches, stopped.launches);
+        assert!(
+            resumed
+                .items
+                .iter()
+                .any(|i| matches!(&i.event, Entry::Ended { why, .. } if why == "Stopped"))
+        );
+
+        let approved = restore(|e| matches!(e, Entry::QuestionClosed { yes: true, .. }));
+        assert!(approved.launches.is_empty());
+        fs::remove_file(&marker).unwrap();
+        // A refusal arriving during model generation can require another reply.
+        reopen(6, 2);
+    }
+}
+
+fn parent_key() -> SessionKey {
+    SessionKey {
+        owner: Owner::new("psyche", "local", "core").unwrap(),
+        name: "parent".into(),
+    }
+}
+
+fn check_result(journal: &Entries, call: &str, expected: How) {
+    let results: Vec<_> = journal
+        .items
+        .iter()
+        .filter_map(|item| match &item.event {
+            Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } if id == call => {
+                Some(*how)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results, [expected], "{call}");
+}
+
 impl Scene {
     fn new(format: Format, delegated: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
@@ -163,11 +273,7 @@ impl Scene {
         assert_eq!(seed.requests().len(), requests);
         assert_eq!(fs::read_to_string(&marker).unwrap(), "started\n");
         let db = Sessions::at(root.path().join("sessions"));
-        let key = SessionKey {
-            owner: Owner::new("psyche", "local", "core").unwrap(),
-            name: "parent".into(),
-        };
-        let parent = Journal::capture(root.path(), key);
+        let parent = Journal::capture(root.path(), parent_key());
         // A resumed parent and child may ask for the next reply in either order.
         let gateway = Gateway::routed(256, move |bytes| {
             let body: Value = serde_json::from_slice(bytes).unwrap();
@@ -226,19 +332,7 @@ impl Scene {
             "started\n".repeat(starts)
         );
         assert_eq!(journal.launches.len(), starts);
-        let results: Vec<_> = journal
-            .items
-            .iter()
-            .filter_map(|item| match &item.event {
-                Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. }
-                    if id == "shell-call" =>
-                {
-                    Some(*how)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(results, [expected]);
+        check_result(&journal, "shell-call", expected);
     }
 }
 

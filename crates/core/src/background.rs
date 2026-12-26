@@ -141,7 +141,7 @@ impl Background {
                 max_tries: 3,
             };
             let mut held: Option<(At, Instant)> = None;
-            let mut refused = false;
+            let mut refused_until = None;
             let mut overdue_secs = 1;
             'wake: loop {
                 let mut failures = 0_u32;
@@ -163,7 +163,7 @@ impl Background {
                         );
                     }
                     let previous = held.take();
-                    let was_refused = std::mem::take(&mut refused);
+                    let prior_refusal = refused_until.take();
                     let exhausted = failures >= DRAIN_FAILURES - 1;
                     let (reason, stop_on_close) = match result.outcome {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
@@ -193,10 +193,8 @@ impl Background {
                         }
                         Outcome::Yielded => break,
                         Outcome::Held(until) => {
-                            // The first hold after refusal supplies its expiry.
-                            // A different expiry belongs to a new lease.
-                            refused =
-                                was_refused && previous.is_none_or(|(prior, _)| prior == until);
+                            // Another holder can take over during retry backoff.
+                            refused_until = prior_refusal.filter(|&expiry| expiry == until);
                             let mut deadline = started + Duration::from_millis(until.0 - now.0);
                             if let Some((prior, end)) = previous
                                 && prior == until
@@ -216,7 +214,7 @@ impl Background {
                                 _ = cancel.cancelled() => return,
                                 wake = async {
                                     let wake = wakes.changed().await;
-                                    if wake.is_err() && !refused {
+                                    if wake.is_err() && refused_until.is_none() {
                                         std::future::pending().await
                                     } else {
                                         wake
@@ -248,8 +246,8 @@ impl Background {
                         // The seat counts unreadable answers through to give-up.
                         Outcome::Unreadable => ("unreadable answer", false),
                         // Leave a refused request pending rather than holding up exit.
-                        Outcome::ModelRefused(_) => {
-                            refused = true;
+                        Outcome::ModelRefused(_, until) => {
+                            refused_until = Some(until);
                             (MODEL_REFUSED, true)
                         }
                         Outcome::ModelFailed(_) => ("model unavailable", exhausted),

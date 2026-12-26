@@ -131,8 +131,16 @@ pub fn act(input: &Value) -> Value {
     } else {
         "14:00"
     };
-    let mut answer =
-        json!({"tries": [walk(start, "15:00"), walk("17:00", "18:00")], "plans": plans});
+    let mut call = walk("10:00", "11:00");
+    call["place"] = json!(format!("{}-home", VILLAGERS[1]));
+    call["what"] = json!("Brings back a borrowed chart.");
+    call["with"] = json!([VILLAGERS[0]]);
+    let mut tries = vec![walk(start, "15:00"), walk("17:00", "18:00")];
+    // The one sought is never at this door.
+    if agent == VILLAGERS[2] {
+        tries.insert(0, call);
+    }
+    let mut answer = json!({"tries": tries, "plans": plans});
     if step.ends_with("/wake") {
         let posts = input["posts"].as_array().unwrap();
         let comments: Vec<_> = posts
@@ -298,6 +306,15 @@ fn sound(records: &[Record], life: &Life) {
     let mut opened = BTreeMap::new();
     let mut talking: BTreeMap<String, u64> = BTreeMap::new();
     for (record, body) in records.iter().zip(bodies(records)) {
+        if record.proposal.kind == "life_wake" {
+            let (who, at) = (
+                body["agent"].as_str().unwrap(),
+                body["at"].as_u64().unwrap(),
+            );
+            // Everyone wakes up at home, wherever the last day ended.
+            let home = (at, at, format!("{who}-home"));
+            visits.entry(who.into()).or_default().push(home);
+        }
         for v in body["verdicts"].as_array().into_iter().flatten() {
             if v["result"] != "went" {
                 continue;
@@ -345,13 +362,33 @@ fn sound(records: &[Record], life: &Life) {
                 assert_eq!(
                     body["encounter"]["place"],
                     json!(place),
-                    "{who} met elsewhere at {at}"
+                    "{who} met elsewhere at {at}: {body}"
                 );
             }
         }
     }
+    let absent: BTreeMap<_, _> = records
+        .iter()
+        .zip(bodies(records))
+        .flat_map(|(record, body)| {
+            let verdicts = body["verdicts"].as_array().cloned().unwrap_or_default();
+            verdicts.into_iter().map(move |v| {
+                let key = (record.seq, v["agent"].as_str().unwrap().to_owned());
+                (key, v["missed"].as_array().cloned().unwrap_or_default())
+            })
+        })
+        .collect();
     for (agent, items) in &life.known {
         for known in items {
+            // Whoever was not found there was not there in any memory of it.
+            if let Some(missed) = absent.get(&(known.event, agent.clone())) {
+                for who in &known.with {
+                    assert!(
+                        !missed.contains(&json!(who)),
+                        "{agent} remembers {who}, who never came: {known:?}"
+                    );
+                }
+            }
             assert!(known.learned >= known.occurred, "{agent} knew too early");
             assert!(known.event <= known.seq, "{agent} knew before the record");
         }
@@ -424,6 +461,8 @@ async fn days_follow_each_other_in_one_sound_world() {
     for record in records.iter().filter(|r| ended.contains(&r.seq)) {
         assert_eq!(record.proposal.kind, "life_close");
     }
+    let missed = |b: &Value| b["verdicts"].to_string().contains(r#""missed":[""#);
+    assert!(bodies(&records).iter().any(missed), "nobody was missed");
     let bond = &life.bonds[0];
     let why = town
         .worker(town.seat())

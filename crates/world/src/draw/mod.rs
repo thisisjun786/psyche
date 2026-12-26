@@ -2,6 +2,7 @@
 //! Restartable World progression. Only the host can claim and accept the proposals.
 mod draft;
 mod history;
+mod memory;
 mod request;
 #[cfg(test)]
 mod tests;
@@ -9,13 +10,15 @@ use crate::{Activity, Due, Memories, Phase, Schedule, Slot};
 use contracts::{At, BoxFuture, Json, Owner, commit::*, run::*};
 use draft::{Beat, Entry, Exchange, parse};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub struct World {
     schedule: Schedule,
     seat: Arc<dyn Commit>,
     model: String,
     memories: Option<Arc<dyn Memories>>,
+    // Advisory only. The seat owns the retry budget across restarts.
+    copied: Mutex<Option<StepKey>>,
     extract: fn(&Step, Material<'_>) -> Result<Proposal, WorkerError>,
 }
 
@@ -37,6 +40,7 @@ impl World {
             model,
             extract: draw,
             memories: None,
+            copied: Mutex::new(None),
         }
     }
     #[must_use]
@@ -132,6 +136,13 @@ impl World {
             return Ok(ready(step, slot.at, kind, input));
         }
         input["remembers"] = self.remember(&mut step, item, slot.at).await?;
+        if self
+            .copied
+            .lock()
+            .is_ok_and(|key| key.as_ref() == Some(&step.key))
+        {
+            input["retry"] = json!(memory::REASON);
+        }
         request::ask(step, slot, &self.model, input)
     }
 }
@@ -165,14 +176,21 @@ impl Worker for World {
         if step.owner != self.schedule.owner || step.engine != self.name() {
             return Err(WorkerError("mismatched world request".into()));
         }
-        (self.extract)(
+        let result = (self.extract)(
             step,
             Material {
                 slot,
                 activity: &self.schedule.activities[slot.activity],
                 asked,
             },
-        )
+        );
+        if let Err(error) = &result
+            && error.0 == memory::REASON
+            && let Ok(mut key) = self.copied.lock()
+        {
+            *key = Some(step.key.clone());
+        }
+        result
     }
     fn shorter(&self, _step: &Step, asked: &Private) -> Option<Private> {
         let mut input: Value = serde_json::from_str(&asked.input).ok()?;
@@ -230,15 +248,6 @@ fn cast(activity: &Activity) -> Vec<&str> {
     }
 }
 
-fn repeats(value: &Value, detail: &str) -> bool {
-    match value {
-        Value::String(text) => text.contains(detail),
-        Value::Array(items) => items.iter().any(|item| repeats(item, detail)),
-        Value::Object(fields) => fields.values().any(|item| repeats(item, detail)),
-        _ => false,
-    }
-}
-
 fn draw(step: &Step, material: Material<'_>) -> Result<Proposal, WorkerError> {
     let Material {
         slot,
@@ -287,12 +296,8 @@ fn draw(step: &Step, material: Material<'_>) -> Result<Proposal, WorkerError> {
         .len()
         .checked_sub(memories.len())
         .ok_or_else(|| WorkerError("invalid memory sources".into()))?;
-    if memories
-        .iter()
-        .filter_map(|m| m["detail"].as_str())
-        .any(|detail| repeats(&body, detail.trim()))
-    {
-        return Err(WorkerError("memory repeated verbatim".into()));
+    if memory::copied(&body, memories) {
+        return Err(WorkerError(memory::REASON.into()));
     }
     body["witnesses"] = json!(witnesses);
     body["occurred_at"] = json!(slot.at.0);

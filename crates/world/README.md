@@ -34,6 +34,19 @@ or pending snapshots leave the step usable. Memory references are checked at
 claim and commit. The same applies to outside plans and observations. A lost
 observation is omitted, a lost plan skips the step, and a completed event
 depends only on World records.
+
+Before proposing an event, the worker checks every answer string, including
+views and posts, for copied passages. Comparison ignores case, punctuation
+and spacing. Five consecutive words or ten consecutive Hangul, kana or Han
+characters count, even across sentence boundaries. A complete sentence
+counts from three words or eight such characters. Two words from the end
+of one memory joined to two from the start of another also count.
+A shorter memory counts when copied in full.
+**This check cannot detect a retelling in other words.** On the same worker,
+a retry of that step gets a brief explanation without quoting the memory.
+Only the step key is held in memory. Restarting loses the hint while the seat
+retains the attempt count.
+
 `changed_hint` offers a short model-only atmosphere note for the caller to
 append when it changes. Supply the last recorded note after a restart.
 

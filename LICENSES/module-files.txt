@@ -20,11 +20,13 @@ covered crates/world/src/context.rs
 covered crates/world/src/draw/draft.rs
 covered crates/world/src/draw/draft/tests.rs
 covered crates/world/src/draw/history.rs
+covered crates/world/src/draw/memory.rs
 covered crates/world/src/draw/mod.rs
 covered crates/world/src/draw/request.rs
 covered crates/world/src/draw/tests.rs
 covered crates/world/src/draw/tests/attack.rs
 covered crates/world/src/draw/tests/context.rs
+covered crates/world/src/draw/tests/memory.rs
 covered crates/world/src/draw/tests/recovery.rs
 covered crates/world/src/draw/tests/support/mod.rs
 covered crates/world/src/draw/tests/support/seat.rs

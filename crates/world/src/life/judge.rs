@@ -269,11 +269,19 @@ fn encounters(
     sought: &BTreeMap<(&AgentId, &AgentId), &AgentId>,
     promised: &BTreeSet<(&AgentId, &AgentId)>,
 ) -> Vec<Encounter> {
-    // A step fixed on the spot only carries on the talk that has just ended.
+    // A step fixed on the spot carries on the talk that has just ended: a light
+    // exchange shows it done.
     const APART: Ms = 30 * 60_000;
     let mut candidates = Vec::new();
     for sight in sights {
         for (a, b) in pairs(&sight.agents) {
+            // World time stands at the start of a talk until it is over for the two in it.
+            if [a, b]
+                .into_iter()
+                .any(|id| life.stays.get(id).is_some_and(|s| s.talk_until > at))
+            {
+                continue;
+            }
             let known = setting.ties.iter().any(|tie| {
                 (&tie.from == a && &tie.toward == b) || (&tie.from == b && &tie.toward == a)
             });
@@ -299,7 +307,7 @@ fn encounters(
                 (1, Meaning::Unsettled)
             } else if sought.contains_key(&(a, b)) && (kept || !(talked && beside)) {
                 (2, Meaning::Sought)
-            } else if talked {
+            } else if talked && !promised.contains(&(a, b)) {
                 continue;
             } else {
                 (3, Meaning::Everyday)

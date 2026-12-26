@@ -190,7 +190,7 @@ fn schedule(life: &mut Life, agents: &[AgentId], agent: &str, id: &str, step: &N
     if !d.awake || step.at >= d.until {
         return;
     }
-    let until = step.at.saturating_add(HOUR);
+    let until = step.at.saturating_add(HOUR).min(d.until);
     d.tries.retain(|a| a.until <= step.at || a.at >= until);
     d.tries.push(Attempt {
         at: step.at,

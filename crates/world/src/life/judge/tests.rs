@@ -346,7 +346,13 @@ fn an_open_matter_starts_one_talk_a_day_unless_someone_seeks_the_other() {
     };
     assert_eq!(promise(later, true), Some(Meaning::Sought));
     assert_eq!(promise(later, false), None, "only one of them came for it");
-    assert_eq!(promise(t + 2 * MINUTE, true), None, "the same talk again");
+    let at_once = t + 2 * MINUTE;
+    assert_eq!(
+        promise(at_once, true),
+        Some(Meaning::Everyday),
+        "no second talk"
+    );
+    assert_eq!(promise(at_once, false), None);
     let mut away = life.clone();
     away.stays.get_mut("fern").unwrap().place = "fern-home".into();
     assert_eq!(why(&away, &["moss"], later), Some(Meaning::Sought));
@@ -381,6 +387,31 @@ fn someone_due_elsewhere_has_left_and_cannot_be_met() {
         let result = tick(&s, &life, now);
         assert_eq!(!result.encounters.is_empty(), met);
         assert_eq!(result.verdicts[0].missed.is_empty(), met);
+    }
+}
+
+#[test]
+fn nobody_joins_a_new_talk_before_the_last_one_is_over() {
+    let s = setting();
+    let t = at(0, 12, 0);
+    let mut life = awake(&s, t - HOUR);
+    for id in ["fern", "kite"] {
+        let stay = Stay {
+            place: "pier".into(),
+            what: None,
+            from: t,
+            busy_until: t + 6 * MINUTE,
+            talk_until: t + 6 * MINUTE,
+        };
+        life.stays.insert(id.into(), stay);
+    }
+    for (minutes, met) in [(1, false), (6, true)] {
+        let now = t + minutes * MINUTE;
+        let mut life = life.clone();
+        plan(&mut life, "moss", visit("pier", now, &["fern"]));
+        let result = tick(&s, &life, now);
+        assert_eq!(result.sights[0].agents.len(), 3);
+        assert_eq!(!result.encounters.is_empty(), met);
     }
 }
 

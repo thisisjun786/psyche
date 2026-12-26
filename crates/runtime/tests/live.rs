@@ -1451,12 +1451,21 @@ async fn compaction_preserves_original_outcomes_and_sourced_notes_without_plugs(
 
 #[tokio::test]
 async fn interrupted_boundary_is_acknowledged_with_the_replacement_request() {
+    interrupted_prompt(Delivery::Boundary).await;
+}
+
+#[tokio::test]
+async fn immediate_during_the_initial_prompt_is_in_the_replacement_request() {
+    interrupted_prompt(Delivery::Immediate).await;
+}
+
+async fn interrupted_prompt(delivery: Delivery) {
     let dir = tempfile::tempdir().unwrap();
     let model = Arc::new(Script::default());
     let app = runtime(&dir, model.clone());
     let live = app.open(key(), opening(), How::Create, None).await.unwrap();
     let mut events = live.events();
-    let old = live.say("earlier", Delivery::Boundary).await.unwrap();
+    let old = live.say("earlier", delivery).await.unwrap();
     model.reader.notify_one();
     assert!(matches!(
         events.recv().await.unwrap().kind,

@@ -246,6 +246,268 @@ async fn surviving_worker_blocks_only_outward_calls_until_it_exits() {
     .expect("survivor recovery stalled");
 }
 
+const CUT_TOOLS: &[&str] = &["send_slow", "read", "send"];
+const WORDS: &str = "change the destination";
+
+async fn crash_during_cut(path: &Path) -> (PathBuf, RunId, MessageId) {
+    let (parts, counts) = scenario(path, &[&["send_slow"]], false);
+    let first = Some(("go".into(), Delivery::Immediate));
+    let live = Icarus::new(parts)
+        .open(key(), settings(CUT_TOOLS), How::Create, first)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    counts.first_started.notified().await;
+    let run = loop {
+        let event = events.recv().await.unwrap();
+        match event.kind {
+            EventKind::Used(_) => {}
+            EventKind::ToolStarted { call_id, .. } if call_id == "a_0" => break event.run,
+            other => panic!("unexpected event before cut: {other:?}"),
+        }
+    };
+    let id = live.say(WORDS, Delivery::Immediate).await.unwrap();
+    while !matches!(next_action(&mut events).await, EventKind::Ended { .. }) {}
+    live.close().await.unwrap();
+    assert_eq!(*counts.ledger.lock().unwrap(), ["send_slow"]);
+
+    // Each physical line is one sync. Keep the arrival but no worker reply.
+    let journal = fs::read_to_string(path).unwrap();
+    let mut prefix = String::new();
+    for batch in journal.split_inclusive('\n') {
+        prefix.push_str(batch);
+        if batch.contains(WORDS) {
+            break;
+        }
+    }
+    assert!(prefix.contains(WORDS));
+    assert!(!prefix.contains(r#"\"event\":\"gone\""#));
+    let crash = path.with_extension("cut");
+    fs::write(&crash, prefix).unwrap();
+    (crash, run, id)
+}
+
+struct CutRecovery {
+    tree: Arc<Tree>,
+    can_stop: bool,
+    stopped: Arc<AtomicBool>,
+    rechecked: AtomicBool,
+    checks: AtomicUsize,
+    requests: AtomicUsize,
+}
+
+struct SurvivorHandle {
+    tree: Arc<Tree>,
+    can_stop: bool,
+    stopped: Arc<AtomicBool>,
+}
+
+impl Running for SurvivorHandle {
+    fn finish(&mut self) -> BoxFuture<'_, ActResult> {
+        panic!("recovery must stop the interrupted worker")
+    }
+
+    fn stop(self: Box<Self>) -> BoxFuture<'static, Stopped> {
+        Box::pin(async move {
+            self.stopped.store(true, SeqCst);
+            self.tree.alive.store(!self.can_stop, SeqCst);
+            Stopped {
+                gone: self.can_stop,
+                text: "output from recovery".into(),
+            }
+        })
+    }
+}
+
+impl Tools for CutRecovery {
+    fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
+        assert_ne!(begun.call().tool, "send_slow");
+        self.tree.launch(begun)
+    }
+
+    fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
+        assert_eq!(identity, &IDENTITY);
+        Box::pin(async move {
+            if self.stopped.load(SeqCst) {
+                self.rechecked.store(true, SeqCst);
+                if self.tree.alive.load(SeqCst) {
+                    return Reopened::CannotTell;
+                }
+                return Reopened::Gone;
+            }
+            Reopened::Alive(Box::new(SurvivorHandle {
+                tree: self.tree.clone(),
+                can_stop: self.can_stop,
+                stopped: self.stopped.clone(),
+            }))
+        })
+    }
+
+    fn survivors<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Survivors> {
+        self.tree.survivors(identity)
+    }
+
+    fn check<'a>(&'a self, gone: Gone<'a>) -> BoxFuture<'a, Effect> {
+        assert_eq!(gone.receipt().identity, IDENTITY);
+        assert!(self.can_stop && self.rechecked.load(SeqCst));
+        self.checks.fetch_add(1, SeqCst);
+        Box::pin(async { Effect::Unknown })
+    }
+}
+
+impl Model for CutRecovery {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        common::render(request)
+    }
+
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        assert_eq!(self.checks.load(SeqCst), usize::from(self.can_stop));
+        let body: serde_json::Value = serde_json::from_slice(&wire.bytes).unwrap();
+        let blocks = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["content"].as_array().unwrap());
+        assert_eq!(blocks.clone().filter(|b| b["text"] == WORDS).count(), 1);
+        if self.requests.fetch_add(1, SeqCst) == 0 {
+            assert!(blocks.clone().any(|b| {
+                b["tool_use_id"] == "a_0"
+                    && b["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("output from recovery")
+            }));
+            assert_eq!(blocks.last().unwrap()["text"], WORDS);
+            let answer = [Piece::Text("received".into()), Piece::End(Stop::Done)];
+            return Box::pin(async move {
+                Ok(Box::new(Pieces(answer.into_iter())) as Box<dyn Answering>)
+            });
+        }
+        Conversation.send(wire, cancel)
+    }
+}
+
+async fn recover_cut(
+    path: &Path,
+    can_stop: bool,
+) -> (
+    psyche_runtime::Live,
+    Events,
+    Arc<CutRecovery>,
+    RunId,
+    MessageId,
+) {
+    let (crash, run, id) = crash_during_cut(path).await;
+    let recovery = Arc::new(CutRecovery {
+        tree: Arc::new(Tree {
+            alive: AtomicBool::new(true),
+            ..Tree::default()
+        }),
+        can_stop,
+        stopped: Arc::default(),
+        rechecked: AtomicBool::new(false),
+        checks: AtomicUsize::new(0),
+        requests: AtomicUsize::new(0),
+    });
+    let (mut parts, _, _) = fixture(&crash, Conversation, false);
+    parts.hands = Some(recovery.clone());
+    parts.model = recovery.clone();
+    let live = Icarus::new(parts)
+        .open(key(), settings(CUT_TOOLS), How::Resume, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    assert_eq!(
+        next_action(&mut events).await,
+        EventKind::ToolEnded {
+            call_id: "a_0".into(),
+            how: Outcome::Unknown,
+        }
+    );
+    assert!(recovery.rechecked.load(SeqCst));
+    assert!(recovery.tree.launches.lock().unwrap().is_empty());
+    (live, events, recovery, run, id)
+}
+
+async fn received(events: &mut Events) -> RunId {
+    loop {
+        let event = events.recv().await.unwrap();
+        match event.kind {
+            EventKind::Used(_) | EventKind::Text(_) => {}
+            EventKind::Ended {
+                answer: Some(s), ..
+            } if s == "received" => return event.run,
+            other => panic!("unexpected event after delivery: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn stopping_a_survivor_on_reopen_delivers_immediate_words_in_the_same_run() {
+    timeout(Duration::from_secs(5), async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat");
+        let (live, mut events, recovery, run, _) = recover_cut(&path, true).await;
+        assert_eq!(received(&mut events).await, run);
+        live.close().await.unwrap();
+        assert_eq!(recovery.checks.load(SeqCst), 1);
+        assert_eq!(recovery.requests.load(SeqCst), 1);
+        assert!(recovery.tree.launches.lock().unwrap().is_empty());
+    })
+    .await
+    .expect("recovery did not resume after confirming Gone");
+}
+
+#[tokio::test]
+async fn an_unconfirmed_cut_returns_immediate_words_and_guards_later_outward_calls() {
+    timeout(Duration::from_secs(5), async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat");
+        let (live, mut events, recovery, run, id) = recover_cut(&path, false).await;
+        assert_eq!(
+            next_action(&mut events).await,
+            EventKind::Unread {
+                id,
+                delivery: Delivery::Immediate,
+                placed: false,
+            }
+        );
+        assert_eq!(
+            next_action(&mut events).await,
+            EventKind::Ended {
+                why: "StillRunning".into(),
+                answer: None,
+            }
+        );
+        assert_eq!(recovery.requests.load(SeqCst), 0);
+        let journal = fs::read_to_string(path.with_extension("cut")).unwrap();
+        assert_eq!(journal.matches(WORDS).count(), 1);
+
+        // The app resends the returned words. The old arrival stays unplaced.
+        assert_ne!(live.say(WORDS, Delivery::Immediate).await.unwrap(), id);
+        assert_ne!(received(&mut events).await, run);
+        assert_eq!(recovery.requests.load(SeqCst), 1);
+        live.say("read", Delivery::Immediate).await.unwrap();
+        result(&mut events, "read", Outcome::Done).await;
+        live.say("before", Delivery::Immediate).await.unwrap();
+        result(&mut events, "before", Outcome::Blocked).await;
+        assert_eq!(*recovery.tree.launches.lock().unwrap(), ["read"]);
+
+        recovery.tree.alive.store(false, SeqCst);
+        live.say("retry", Delivery::Immediate).await.unwrap();
+        result(&mut events, "retry", Outcome::Done).await;
+        live.close().await.unwrap();
+        assert_eq!(recovery.checks.load(SeqCst), 0);
+        assert_eq!(*recovery.tree.launches.lock().unwrap(), ["read", "send"]);
+    })
+    .await
+    .expect("unconfirmed cut stalled recovery or a later run");
+}
+
 #[tokio::test]
 async fn unlisted_worker_blocks_only_outward_calls_until_reopened_as_gone() {
     timeout(Duration::from_secs(5), async {

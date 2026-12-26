@@ -337,9 +337,38 @@ async fn repeating_a_cut_outward_action_in_a_new_run_requires_consent() {
 
 #[tokio::test]
 async fn interrupted_outward_batch_includes_the_blocked_sibling_in_the_after_note() {
+    interrupted_batch(
+        Effect::Happened,
+        Outcome::Done,
+        "send_slow Done, send Blocked",
+    )
+    .await;
+    interrupted_batch(
+        Effect::Unknown,
+        Outcome::Unknown,
+        "send_slow Unknown, send Blocked",
+    )
+    .await;
+    interrupted_batch(
+        Effect::DidNotHappen,
+        Outcome::Blocked,
+        "send_slow Blocked, send Blocked",
+    )
+    .await;
+}
+
+async fn interrupted_batch(effect: Effect, expected: Outcome, note: &str) {
     let dir = tempfile::tempdir().unwrap();
     const SENDS: &[&str] = &["send_slow", "send"];
-    let (mut parts, counts) = scenario(&dir.path().join("chat"), &[SENDS], false);
+    let (mut parts, _) = scenario(&dir.path().join("chat"), &[SENDS], false);
+    let counts = Arc::new(Counts {
+        checked_effect: Some(effect),
+        ..Default::default()
+    });
+    parts.hands = Some(Arc::new(Hands {
+        journal: dir.path().join("chat"),
+        counts: counts.clone(),
+    }));
     parts.plugs = Dispatcher::new(Plugs {
         acts_after: vec![Box::new(BatchNote)],
         ..Plugs::default()
@@ -353,11 +382,11 @@ async fn interrupted_outward_batch_includes_the_blocked_sibling_in_the_after_not
             EventKind::ToolStarted { call_id, .. } if call_id == "a_0"
         ));
         live.say("change plans", Delivery::Immediate).await.unwrap();
-        counts.last_finished.notify_one();
-        ended(&mut events, "a_0", Outcome::Done).await;
+        ended(&mut events, "a_0", expected).await;
         ended(&mut events, "b_0", Outcome::Blocked).await;
         let received = answer(&mut events).await;
-        assert!(received.contains("send_slow Done, send Blocked"));
+        assert!(received.contains(note));
+        assert_eq!(counts.checks.load(SeqCst), 1);
         assert!(received.contains("change plans"));
         assert_eq!(counts.launches.load(SeqCst), 1);
         live.close().await.unwrap();

@@ -211,7 +211,12 @@ impl Driver {
                 entries.push(Entry::ToolResult {
                     id,
                     how,
-                    text: if how == Outcome::Blocked && call.args == psyche_record::MASKED_ARGUMENTS
+                    text: if matches!(how, Outcome::Unknown | Outcome::Cut)
+                        && let Some(text) = workers::cut_output(&self.session, a.id)
+                    {
+                        text
+                    } else if how == Outcome::Blocked
+                        && call.args == psyche_record::MASKED_ARGUMENTS
                     {
                         HIDDEN_CALL.into()
                     } else {

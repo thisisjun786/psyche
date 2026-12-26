@@ -85,7 +85,7 @@ impl Driver {
         let effects = next.on(e.clone());
         // Stop signals precede the write. A checkpoint instead persists its
         // crash count before attempting another cancellation.
-        if matches!(effects.first(), Some(Do::Cut(_))) {
+        if matches!(effects.first(), Some(Do::Cut(_))) && !matches!(e, Input::Said { .. }) {
             self.cancel.cancel();
             if let Some(w) = &mut self.workers {
                 w.signal()
@@ -178,11 +178,18 @@ impl Driver {
                     {
                         return Err(Error::Failure("worker termination unconfirmed".into()));
                     }
-                    let stopped = self
+                    let mut stopped = self
                         .workers
                         .as_mut()
                         .map(Workers::drain_stopped)
                         .unwrap_or_default();
+                    if self.run.interrupting() {
+                        if !sure && let Some(workers) = &mut self.workers {
+                            let acts = stopped.iter().map(|(act, _)| *act).collect::<Vec<_>>();
+                            workers.guard_unconfirmed(&mut self.session, &acts).await?;
+                        }
+                        self.interrupted_output(&mut stopped, sure).await?;
+                    }
                     let entries = self.complete_slots(stopped)?;
                     self.transition(Input::Gone { cut, sure }, entries).await?;
                 }
@@ -245,6 +252,31 @@ impl Driver {
             }
         }
         self.publish()
+    }
+
+    // A stopped tree proves termination, not whether an outward effect
+    // occurred. Keep its output across the durable Gone -> Check boundary.
+    async fn interrupted_output(
+        &mut self,
+        stopped: &mut Vec<(Act, ActResult)>,
+        sure: bool,
+    ) -> Result<(), Error> {
+        if let Some(index) = stopped.iter().position(|(a, _)| a.kind == Kind::Outward) {
+            let (act, result) = stopped.remove(index);
+            let text = match result {
+                ActResult::Stopped { text, .. }
+                | ActResult::Completed(text)
+                | ActResult::Failed(text)
+                | ActResult::Truncated { text, .. } => text,
+                ActResult::Unknown | ActResult::Interrupted => String::new(),
+            };
+            if sure {
+                workers::save_output(&mut self.session, act.id, &text).await?;
+            } else {
+                stopped.push((act, ActResult::Stopped { gone: false, text }));
+            }
+        }
+        Ok(())
     }
     async fn notify_end(&mut self) -> Result<(), Error> {
         if let Some((children, why)) = self.notifications.take() {

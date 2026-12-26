@@ -22,7 +22,7 @@ struct Worker {
 pub(super) struct Workers {
     tools: Arc<dyn Tools>,
     queue: VecDeque<Worker>,
-    stopped: Vec<(Act, ActResult)>,
+    stopped: Vec<(Option<Identity>, Act, ActResult)>,
     uncertain: Vec<Identity>,
     descendants: Vec<Launched>,
 }
@@ -130,15 +130,48 @@ impl Workers {
     }
     pub(super) async fn cut(&mut self) -> bool {
         self.signal();
-        while !self.queue.is_empty() {
-            let result = self.finished().await;
-            self.stopped.push(result);
+        while let Some(worker) = self.queue.front() {
+            let identity = worker.identity.clone();
+            let (act, result) = self.finished().await;
+            self.stopped.push((identity, act, result));
         }
         self.confirm().await
     }
 
     pub(super) fn drain_stopped(&mut self) -> Vec<(Act, ActResult)> {
-        std::mem::take(&mut self.stopped)
+        self.stopped
+            .drain(..)
+            .map(|(_, act, result)| (act, result))
+            .collect()
+    }
+
+    async fn watch(
+        &mut self,
+        session: &mut Session<super::Journal>,
+        index: usize,
+        receipt: Launched,
+    ) -> Result<(), super::Error> {
+        let marker = format!("survivor {index}");
+        if session.stored_text(&marker) != marker {
+            return Err(super::Error::Failure(UNCONFIRMED.into()));
+        }
+        session.note(&marker).await?;
+        self.descendants.push(receipt);
+        Ok(())
+    }
+
+    pub(super) async fn guard_unconfirmed(
+        &mut self,
+        session: &mut Session<super::Journal>,
+        acts: &[Act],
+    ) -> Result<(), super::Error> {
+        for (index, receipt) in launches(session, Scope::Acts(acts))? {
+            if let Some(i) = self.uncertain.iter().position(|id| *id == receipt.identity) {
+                self.watch(session, index, receipt).await?;
+                self.uncertain.swap_remove(i);
+            }
+        }
+        Ok(())
     }
 
     pub(super) async fn reconcile<S: Store>(
@@ -156,7 +189,30 @@ impl Workers {
 
     async fn confirm(&mut self) -> bool {
         for i in (0..self.uncertain.len()).rev() {
-            if stop_survivor(&*self.tools, &self.uncertain[i]).await {
+            let identity = &self.uncertain[i];
+            let (gone, output) = stop_with_output(&*self.tools, identity).await;
+            // The second handle can return more bytes for this same launch.
+            // Join them before masking, including across the handle boundary.
+            if let Some((_, _, result)) = self
+                .stopped
+                .iter_mut()
+                .find(|(id, _, _)| id.as_ref() == Some(identity))
+            {
+                match result {
+                    ActResult::Stopped {
+                        gone: confirmed,
+                        text,
+                    } => {
+                        *confirmed = gone;
+                        text.push_str(&output);
+                    }
+                    ActResult::Unknown if !output.is_empty() => {
+                        *result = ActResult::Stopped { gone, text: output };
+                    }
+                    _ => {}
+                }
+            }
+            if gone {
                 self.uncertain.swap_remove(i);
             }
         }
@@ -190,6 +246,7 @@ pub(super) async fn settle(
     session: &mut Session<super::Journal>,
     items: &[Item],
     mut workers: Option<&mut Workers>,
+    interrupting: bool,
 ) -> Result<Vec<Launched>, super::Error> {
     let mut finished = HashMap::new();
     let mut gone = HashMap::new();
@@ -224,23 +281,27 @@ pub(super) async fn settle(
             .ok_or(super::Error::Invalid("missing recovery adapter"))?;
         let tools = &*worker.tools;
         reconciled = true;
+        let interrupted = interrupting && receipt.run == session.run();
+        if interrupted {
+            let (gone, text) = stop_with_output(tools, &receipt.identity).await;
+            save_output(session, receipt.act, &text).await?;
+            if gone {
+                continue;
+            }
+        }
         match tools.survivors(&receipt.identity).await {
             Some(processes) if processes.is_empty() => continue,
-            // An unavailable listing is not proof of exit. Keep the same
-            // launch under observation if reopening cannot confirm it either.
-            None if stop_survivor(tools, &receipt.identity).await => continue,
+            // Interrupted workers already had a direct check above.
+            None if !interrupted && stop_survivor(tools, &receipt.identity).await => continue,
             _ => {}
         }
         if !tracked {
             // A later Ended or parked record covers only the new workers.
             // Keep the original receipt index until the whole tree is gone.
-            let marker = format!("survivor {index}");
-            if session.stored_text(&marker) != marker {
-                return Err(super::Error::Failure(UNCONFIRMED.into()));
-            }
-            session.note(&marker).await?;
+            worker.watch(session, index, receipt.clone()).await?;
+        } else {
+            worker.descendants.push(receipt.clone());
         }
-        worker.descendants.push(receipt.clone());
         left.push(receipt);
     }
     if reconciled && left.is_empty() {
@@ -263,14 +324,47 @@ impl Drop for Workers {
 }
 
 async fn stop_survivor(tools: &dyn Tools, identity: &Identity) -> bool {
+    stop_with_output(tools, identity).await.0
+}
+
+async fn stop_with_output(tools: &dyn Tools, identity: &Identity) -> (bool, String) {
     match tools.reopen(identity).await {
-        Reopened::Gone => true,
-        Reopened::CannotTell => false,
+        Reopened::Gone => (true, String::new()),
+        Reopened::CannotTell => (false, String::new()),
         Reopened::Alive(worker) => {
-            let _ = worker.stop().await;
-            matches!(tools.reopen(identity).await, Reopened::Gone)
+            let stopped = worker.stop().await;
+            (
+                matches!(tools.reopen(identity).await, Reopened::Gone),
+                stopped.text,
+            )
         }
     }
+}
+
+pub(super) async fn save_output(
+    session: &mut Session<super::Journal>,
+    id: u64,
+    text: &str,
+) -> Result<(), StoreError> {
+    if !text.is_empty() {
+        let fragment = session.stored_fragment(text);
+        session.note(&format!("cut-output {id} {fragment}")).await?;
+    }
+    Ok(())
+}
+
+pub(super) fn cut_output(session: &Session<super::Journal>, id: u64) -> Option<String> {
+    let prefix = format!("cut-output {id} ");
+    session.read().iter().rev().find_map(|line| {
+        if !line.0.contains(&prefix) {
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_str(&line.0).ok()?;
+        if value["run"] != session.run().0 {
+            return None;
+        }
+        Some(value["note"].as_str()?.strip_prefix(&prefix)?.to_owned())
+    })
 }
 
 // An unfinished read can have several launches across openings. Validate

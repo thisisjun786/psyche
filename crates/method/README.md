@@ -4,7 +4,7 @@
 
 See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to decide what to add, combine, or test.
 
-The `crates/method/` directory holds certified built-in playbooks, work kits, skills and official scenarios. Base rules live in [`../../behavior-engine/prompts/base/`](../../behavior-engine/prompts/base/). Nothing in `crates/method/` is created or modified at runtime.
+The `crates/method/` directory holds certified built-in playbooks, work kits, skills and official scenarios. Base rules live in [`../behavior/base/`](../behavior/base/). Nothing in `crates/method/` is created or modified at runtime.
 
 `crates/method/` holds method selection, assembly and pinning. The excluded core still supplies the build script and test harness. The parent `goals` module list is missing, so the three skill and private kit modules have no entry point. The reviewed library and the selection code now share this folder.
 
@@ -14,7 +14,7 @@ A conversation workflow and a work kit are one category, certified workflows. An
 
 | Path | Contents |
 | --- | --- |
-| [`../../behavior-engine/prompts/base/`](../../behavior-engine/prompts/base/) | Base rules prepended to conversation and goal sessions. Overrides any conflicting scenario, playbook, or work kit. |
+| [`../behavior/base/`](../behavior/base/) | Base rules prepended to conversation and goal sessions. Overrides any conflicting scenario, playbook, or work kit. |
 | [`workflows/index.yaml`](workflows/index.yaml), [`workflows/how/`](workflows/how/), [`workflows/what/`](workflows/what/) | The methods and targets a request is sorted by (#522, #537): one table of each key, its wording, and its label pieces, and a file of text for each method and each target. `lina-core` compiles them in at build time; the `kind` tool of a conversation turn names a method (required) and a target (optional) and hands back the composed playbook. |
 | [`skills/`](skills/) | Each skill has a `SKILL.md` and can include scripts and references. Sibling links use `../<name>/SKILL.md`. The thinking skills translate into `crates/method/workflows/`. |
 | [`kits/`](kits/) | One folder per kind of work, holding the kit's manifest and sample config ([format](kits/README.md)). A kit's skills and code stay in `skills/`. |
@@ -70,7 +70,7 @@ Before requesting approval to book, verify that the integration permits reservat
 
 ## How assets load today
 
-- **Base rules.** The shared prompts live in [`../../behavior-engine/prompts/base/`](../../behavior-engine/prompts/base/).
+- **Base rules.** The shared prompts live in [`../behavior/base/`](../behavior/base/).
 - **Playbooks.** The [routing design](../../docs/core/talk.md#two-axis-request-routing-and-kind-labels) combines a method and an optional target from `crates/method/workflows/`. The `goal:` field identifies the planning and verification criteria.
 - **Report documents.** `report_guide`, a tool of conversations and goal sessions, answers [`skills/report-document/`](skills/report-document/): the rules for a report in Korean and the pinned Korean Protocol below them. The skill is in no list and in no worker's kit, so a chat message or a card never follows it.
 - **Work kits (worker runs).** A work kit is assigned to a worker run from `crates/method/skills/` by task kind (#538). No agent role rule applies to it, and `disable-model-invocation` is ignored on work-kit skills. A kit declares what it needs and may do in `kits/<kind>/manifest.yaml`, which the core parses from the text its build holds ([kits/README.md](kits/README.md)).

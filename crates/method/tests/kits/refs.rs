@@ -108,7 +108,7 @@ fn a_manifest_reaches_its_kit_and_the_one_that_lists_the_rest() {
 fn a_change_whose_readers_cannot_be_told_reaches_everything() {
     let library = library();
     for path in [
-        "behavior-engine/prompts/base/how-lina-works.md",
+        "crates/behavior/base/how-lina-works.md",
         "behavior-engine/prompts/workers/lead.md",
         "crates/method/scenarios/new.yaml",
         "crates/method/skills",

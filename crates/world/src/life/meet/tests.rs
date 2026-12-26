@@ -297,6 +297,20 @@ fn two_people_move_or_end_the_plan_they_share_only_together() {
 }
 
 #[test]
+fn a_gesture_without_a_word_is_a_turn_but_nothing_at_all_is_not() {
+    let s = setting();
+    let mut l = start(&s);
+    let mut v = say("");
+    v["does"] = json!("Holds up a note that reads: how hot?");
+    let words = speak(&s, &mut l, v);
+    assert!(words.say.is_empty() && words.does.is_some());
+    assert!(script(&s, &l, &[say("")]).is_err());
+    let mut broken = say("One line.\nAnother.");
+    broken["does"] = json!("Waves.");
+    assert!(script(&s, &l, &[broken]).is_err());
+}
+
+#[test]
 fn delayed_yes_survives_close_failure_with_same_day_step() {
     let s = setting();
     let mut l = start(&s);

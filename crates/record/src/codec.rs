@@ -92,13 +92,34 @@ pub(super) fn encode(item: &Item) -> Value {
             },
             json!({"id":id,"text":text,"how":match how { How::Done=>"done",How::Failed=>"failed",How::Blocked=>"blocked",How::Cut=>"cut",How::Unknown=>"unknown" },"start":view.start,"end":view.end}),
         ),
-        Entry::Question { id, call_id, call } => (
+        Entry::Question {
+            id,
+            call_id,
+            call,
+            why,
+        } => (
             "question",
-            json!({"id":id.0,"call_id":call_id,"act":call.act.id,"rev":call.act.rev,"kind":match call.act.kind{Kind::Read=>"read",Kind::Outward=>"outward",Kind::Child=>"child"},"tool":call.tool,"args":call.args}),
+            json!({"why":match why{QuestionWhy::Permission=>"permission",QuestionWhy::Unknown=>"unknown"},"id":id.0,"call_id":call_id,"act":call.act.id,"rev":call.act.rev,"kind":match call.act.kind{Kind::Read=>"read",Kind::Outward=>"outward",Kind::Child=>"child"},"tool":call.tool,"args":call.args}),
         ),
         Entry::QuestionClosed { id, yes } => ("question_closed", json!({"id":id.0,"yes":yes})),
         Entry::Shortened(s) => ("shortened", encode_shortened(s)),
-        Entry::Withdrawn { source } => ("withdrawn", json!({"source":source})),
+        Entry::Withdrawn { source } => (
+            "withdrawn",
+            json!({"source":{"id":source.id,"revision":source.revision}}),
+        ),
+        Entry::RebuildProgress {
+            target,
+            upto,
+            summary,
+            from,
+        } => (
+            "rebuild_progress",
+            json!({"target":target,"upto":upto,"summary":summary,"from":encode_sources(from)}),
+        ),
+        Entry::PlugFailed { plug, outlet, why } => (
+            "plug_failed",
+            json!({"plug":plug,"outlet":outlet,"why":why}),
+        ),
         Entry::ModelChanged {
             model,
             format,
@@ -178,6 +199,11 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
             }
         }
         "question" => Entry::Question {
+            why: match get(d, "why")? {
+                "permission" => QuestionWhy::Permission,
+                "unknown" => QuestionWhy::Unknown,
+                _ => return Err(BAD),
+            },
             id: QuestionId(get(d, "id")?),
             call_id: get(d, "call_id")?,
             call: Call {
@@ -201,7 +227,23 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
         },
         "shortened" => Entry::Shortened(decode_shortened(d)?),
         "withdrawn" => Entry::Withdrawn {
-            source: get(d, "source")?,
+            source: decode_source(&d["source"])?,
+        },
+        "rebuild_progress" => Entry::RebuildProgress {
+            target: get(d, "target")?,
+            upto: get(d, "upto")?,
+            summary: get(d, "summary")?,
+            from: d["from"]
+                .as_array()
+                .ok_or(BAD)?
+                .iter()
+                .map(decode_source)
+                .collect::<Result<_, _>>()?,
+        },
+        "plug_failed" => Entry::PlugFailed {
+            plug: get(d, "plug")?,
+            outlet: get(d, "outlet")?,
+            why: get(d, "why")?,
         },
         "model_changed" => Entry::ModelChanged {
             model: get(d, "model")?,

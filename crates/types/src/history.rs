@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Immutable journal entries and pure decisions for replay.
 
-use crate::{Limits, Note, SessionKey, SourceRef};
+use crate::{Entry, Item, Limits, Note, SessionKey, SourceRef};
 use alloc::{string::String, vec::Vec};
 
 /// Call IDs and question item IDs still needed after the cut, in journal order.
@@ -15,6 +15,8 @@ pub struct Anchors {
 /// An appended replacement for the request prefix. Original items stay in the journal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shortened {
+    /// Byte ranges in masked output, keyed by result sequence on either side of the cut.
+    pub views: Vec<(u64, core::ops::Range<usize>)>,
     /// ID of the last item covered by the summary.
     pub cut: u64,
     /// Exact text sent to the model, including any formatting.
@@ -27,6 +29,21 @@ pub struct Shortened {
 }
 
 impl Shortened {
+    /// Resolve against earlier journal items, including an uncommitted batch prefix.
+    pub fn valid_views(&self, prior: &[Item], staged: &[Item]) -> bool {
+        let mut seen = alloc::collections::BTreeSet::new();
+        self.views.iter().all(|(seq, range)| {
+            let output = [prior, staged].into_iter().find_map(|items| {
+                let index = items.binary_search_by_key(seq, |item| item.seq).ok()?;
+                Some(&items[index].event)
+            });
+            seen.insert(*seq)
+                && matches!(output,
+                Some(Entry::ToolResult { text, .. } | Entry::LateTool { text, .. })
+                if text.get(range.clone()).is_some())
+        })
+    }
+
     /// Compare against the original cut and its outstanding work. Replay uses the
     /// recorded summary and notes directly, without calling the shortening outlet.
     pub fn matches_cut(&self, cut: u64, anchors: &Anchors) -> bool {
@@ -146,7 +163,7 @@ pub enum ChildRevival<'a> {
 
 /// Rebuilt from one parent's entries in append order. Settled calls keep their
 /// identities reserved for the lifetime of the session.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ChildHistory {
     parent: SessionKey,
     grant: ChildGrant,
@@ -271,6 +288,7 @@ mod tests {
             seen: Seen::ModelOnly,
         }];
         let mut item = Shortened {
+            views: vec![],
             cut: 42,
             summary: " résumé\r\n".into(),
             from: vec![SourceRef {

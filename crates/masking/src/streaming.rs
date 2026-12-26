@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{CODE_PHRASE, FIELD_PATTERNS, Field, KOREAN_LABEL, PREFIX, token_char};
+use super::{FIELD_PATTERNS, Field, KOREAN_LABEL, PREFIX, token_char};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -7,14 +7,26 @@ use std::sync::LazyLock;
 // now can become a credential after the next digit or closing quote.
 fn field_start(text: &str) -> usize {
     let mut start = text.len();
-    // The writer needs several digits to recognize a code. Keep the first
-    // one too, using its exact label, quote and separator grammar.
-    for rule in [&*KOREAN_LABEL, &*CODE_PHRASE] {
-        if let Some(value) = rule
-            .captures_iter(text)
-            .last()
-            .and_then(|caps| caps.name("value"))
-            && value.end() == text.len()
+    // A complete-match iterator can consume the next label as the previous
+    // value. Look back from the suffix instead. A trailing '-' can still
+    // become part of the code even though it is not a word boundary.
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)code(?:\s*[:=：]\s*|\s+is\s+)["'“‘]?([a-z0-9-]+)\z"#).unwrap()
+    });
+    if let Some(value) = CODE.captures(text).and_then(|c| c.get(1)) {
+        start = value.start();
+    }
+    if let Some(value) = KOREAN_LABEL
+        .captures_iter(text)
+        .last()
+        .and_then(|c| c.name("value"))
+    {
+        // A separator can itself look like the value until the first
+        // character after the separator arrives.
+        let rest = text[value.end()..].trim_start();
+        if value.end() == text.len()
+            || (matches!(value.as_str(), ":" | "=" | "：")
+                && matches!(rest, "" | "\"" | "'" | "“" | "‘"))
         {
             start = start.min(value.start());
         }
@@ -29,13 +41,14 @@ fn field_start(text: &str) -> usize {
             }
             // A plain label can be prose. The closing quote alone is
             // insufficient: the next word may itself become a field name.
-            if pattern.plain {
+            if pattern.plain || text.contains('\n') {
                 for caps in pattern.closed.captures_iter(text) {
                     let Some(value) = caps.name("value") else {
                         continue;
                     };
                     let after = &text[value.end() + 1..];
-                    if Field::of(&caps["name"]).is_some()
+                    if (pattern.plain || value.as_str().contains('\n'))
+                        && Field::of(&caps["name"]).is_some()
                         && !after.contains(['\n', '\r', ',', ';', '}', ']', ':', '='])
                     {
                         start = start.min(value.start());
@@ -48,11 +61,16 @@ fn field_start(text: &str) -> usize {
         Regex::new(r#"(?i)([a-z_][a-z0-9_.-]*|[\p{Hangul}]+)\s*[:=：]\s*([^\s,;|"']+)[ \t]*\z"#)
             .unwrap()
     });
-    if let Some(caps) = VALUE.captures(text)
-        && Field::of(&caps[1]).is_some()
-        && let Some(value) = caps.get(2)
-    {
-        start = start.min(value.start());
+    // A non-secret assignment can contain another label in its value.
+    // Resume at that value so `name=password:...` still sees `password`.
+    let mut at = 0;
+    while let Some(caps) = VALUE.captures_at(text, at) {
+        let Some(value) = caps.get(2) else { break };
+        if Field::of(&caps[1]).is_some() {
+            start = start.min(value.start());
+            break;
+        }
+        at = value.start();
     }
     static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
@@ -79,6 +97,34 @@ fn field_start(text: &str) -> usize {
         start = start.min(value.start());
     }
     start
+}
+
+/// A newline terminates ordinary tokens. Labels, separators and open
+/// quoted fields can still bind a value on the next line.
+pub fn continues_line(text: &str) -> bool {
+    let tail = text.trim_end();
+    if tail.ends_with([':', '=', '：', '|'])
+        || super::ends_in_name(tail.rsplit('\n').next().unwrap_or_default())
+    {
+        return true;
+    }
+    let name = tail
+        .trim_end_matches(['"', '\''])
+        .rsplit(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-' | '.'))
+        .next()
+        .unwrap_or_default();
+    if !name.is_empty()
+        && (Field::of(name).is_some()
+            || name.eq_ignore_ascii_case("code")
+            || matches!(name, "비밀" | "인증" | "핀" | "보안" | "일회용" | "시크릿")
+            || name.eq_ignore_ascii_case("api")
+            || name.eq_ignore_ascii_case("authorization"))
+    {
+        return true;
+    }
+    // A YAML tag or anchor can precede a quoted field on the next line.
+    let line = tail.rsplit('\n').next().unwrap_or_default();
+    line.contains(':') && line.contains(['!', '&'])
 }
 
 /// First byte which may still be part of a recognized key in a later piece.

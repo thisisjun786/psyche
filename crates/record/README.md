@@ -102,6 +102,10 @@ For visible model text, create `StreamingMasker::new(hidden)` for one
 text block with the same configured values as the writer. Display each
 `push(piece)` return value and finally `finish()`. A partial value,
 escape or possible key may need another piece before it can be shown.
+The masker releases completed lines when their ending is unambiguous.
+Long fields and multiline credentials may wait for a line ending or
+`finish()`. If a new rendering disagrees with an already emitted prefix,
+the masker withholds the suffix. The journal remains authoritative.
 Keep the original deltas for recording. Do not feed tool output or
 provider JSON into this text stream.
 When output collection hits a byte limit, return `ActResult::Truncated`

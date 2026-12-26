@@ -31,6 +31,70 @@ fn compare(input: &str, hidden: &[String], pieces: &[&str]) {
 }
 
 #[test]
+fn verification_values_never_appear_before_the_writer_masks_them() {
+    let hidden = ["violet meadow", "pa&ss", "🦀한"].map(String::from);
+    let cases = [
+        (
+            7237,
+            r"verification code is a1B2c3D4e5F6g7H8i9J0passwordsk-x12AbCd34EF56ghI78jkl\u00\u00",
+        ),
+        (
+            12123,
+            r"인증 코드: pa\u0026ssverification code is ordinary words go on verification code is passwordsk-x12AbCd34EF56ghI78jkl meadow",
+        ),
+        (
+            25046,
+            "passwordAuthorization: Bearer \"password: sk-x12AbCd34EF56ghI78jklverification code is verification code is \n1234567890abcdef",
+        ),
+        (14242, r"비밀번호는 : '\u00"),
+        (28853, "password=\"\n{\"id\":3}"),
+    ];
+    for (_seed, input) in cases {
+        let mut chars = vec![];
+        for (at, ch) in input.char_indices() {
+            compare(input, &hidden, &[&input[..at], &input[at..]]);
+            chars.push(&input[at..at + ch.len_utf8()]);
+        }
+        compare(input, &hidden, &chars);
+    }
+}
+
+#[test]
+fn a_masked_newline_cannot_separate_touching_hidden_values() {
+    let hidden = ["first\n", "second"].map(String::from);
+    compare("first\nsecond!", &hidden, &["first\n", "second!"]);
+}
+
+#[test]
+fn long_structured_streams_keep_the_writer_prefix_across_lines() {
+    let hidden = ["https://gateway.invalid/v1", "violet meadow", "🦀한"].map(String::from);
+    for block in [
+        "```rust\nlet names: &[&str] = &[\"one\", \"two\"];\nprintln!(\"{}\\n\", names[0]);\n```\n",
+        "key: ordinary words\npassword=\"open\ncontinuation\"\n{\"token\":\"abcdef123456\"}\n",
+        "확인하는 중입니다.\n인증 코드: 123456입니다\n비밀번호는 : 'hunter2'\n한글 🦀한\n",
+        "before violet\n\tmeadow\nhttps://gateway.invalid/v1\nverification code is \n123456\n",
+        "Authorization:\nBearer a1B2c3D4e5F6g7H8i9J0\n\"password\":\n\"hunter2\"\nend.\n",
+    ] {
+        let input = block.repeat(8192usize.div_ceil(block.len()));
+        let want = stored(&input, &hidden);
+        let mut stream = StreamingMasker::new(hidden.to_vec());
+        let mut at = 0;
+        let mut shown = 0;
+        while at < input.len() {
+            let end = input.floor_char_boundary((at + 4).min(input.len()));
+            let delta = stream.push(&input[at..end]);
+            assert!(
+                want[shown..].starts_with(&delta),
+                "block {block:?}, offset {end}, delta {delta:?}"
+            );
+            shown += delta.len();
+            at = end;
+        }
+        assert_eq!(stream.finish(), want[shown..]);
+    }
+}
+
+#[test]
 fn gated_reader_gets_each_decided_delta() {
     let mut stream = StreamingMasker::new(vec![]);
     assert_eq!(stream.push("reply "), "reply ");
@@ -89,6 +153,8 @@ fn every_split_and_single_char_deltas_match_the_writer() {
         "X-API-Key: exampletest\nnext",
         "password: hunter2\nok",
         "password: hunter2 in prose",
+        r".ABCDEF.1234=password:\u00violet  meadow",
+        "name=password: actual-value in prose",
         "password: \"value\"12345xy",
         "password: \"value\"\ttoken: next",
         "PASSWORD=\"two words here\" ok",

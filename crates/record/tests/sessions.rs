@@ -83,7 +83,14 @@ fn receipt() -> Receipt {
         miss_reason: Some("unknown".into()),
     }
 }
+#[path = "support/free_text.rs"]
+mod free_text;
+
 async fn start(db: &Sessions) -> Session<FileStore> {
+    start_format(db, Format::Messages).await
+}
+
+async fn start_format(db: &Sessions, format: Format) -> Session<FileStore> {
     let gate = Gate::new(Box::new(Deny));
     assert!(db.resume(&key()).is_err());
     let mut s = Session::open(key(), RunId(3), &gate, db.create(&key()).unwrap())
@@ -92,7 +99,7 @@ async fn start(db: &Sessions) -> Session<FileStore> {
     assert!(db.create(&key()).is_err());
     let opening = Opening {
         affinity: key(),
-        format: Format::Messages,
+        format,
         model: "model".into(),
         effort: "low".into(),
         thinking: None,
@@ -309,7 +316,7 @@ async fn escaped_json_is_checked_before_masking_and_again_before_append() {
         format!(r#"{{"a":{layers}}}"#),
         r#"{"a":1"#.into(),
         r#"{"a":1} trailing"#.into(),
-        r#"{"a":"{\"x\":1"}"#.into(),
+        r#"{"a":"{\"x\":1""#.into(),
         r#"{"a":"\uD800"}"#.into(),
     ] {
         for block in [
@@ -349,7 +356,7 @@ async fn escaped_json_is_checked_before_masking_and_again_before_append() {
 }
 
 #[tokio::test]
-async fn bracketed_prose_and_deep_clean_json_survive_but_unreadable_json_does_not() {
+async fn bracketed_prose_and_incomplete_json_are_text_in_notes() {
     let folder = Folder::new("json-prose");
     let db = Sessions::at(&folder.0);
     let mut session = start(&db).await.with_hidden(vec!["violet meadow".into()]);
@@ -364,15 +371,18 @@ async fn bracketed_prose_and_deep_clean_json_survive_but_unreadable_json_does_no
     }
     let deep = format!("{}\"clean\"{}", "[".repeat(2000), "]".repeat(2000));
     session.note(&deep).await.unwrap();
-    for raw in [
-        r#"{"x":1"#,
-        r#"["clean"] more"#,
-        r#"{"a":"vio\u006cet meadow","a":0}"#,
+    for (raw, expected) in [
+        (r#"{"x":1"#, r#"{"x":1"#),
+        (r#"["clean"] more"#, r#"["clean"] more"#),
+        (
+            r#"{"a":"vio\u006cet meadow","a":0}"#,
+            r#"{"a":"«redacted-secret»","a":0}"#,
+        ),
     ] {
-        assert!(
-            matches!(session.note(raw).await, Err(StoreError::Damaged { .. })),
-            "{raw}"
-        );
+        session.note(raw).await.unwrap();
+        let entry: serde_json::Value =
+            serde_json::from_str(&session.read().last().unwrap().0).unwrap();
+        assert_eq!(entry["note"], expected);
     }
 }
 

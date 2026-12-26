@@ -219,9 +219,9 @@ impl State {
                 true
             }
             Entry::RebuildProgress { target, upto, .. } => upto <= target && *target < item.seq,
-            Entry::PlugFailed { plug, outlet, why } => [plug, outlet, why]
-                .iter()
-                .all(|s| !s.trim().is_empty() && !s.contains(['\n', '\r'])),
+            Entry::PlugFailed { plug, outlet, why } => {
+                [plug, outlet, why].iter().all(|s| !s.trim().is_empty())
+            }
             Entry::Loop(_) | Entry::Ended { .. } | Entry::Used(_) | Entry::Retrying { .. } => true,
         }
     }

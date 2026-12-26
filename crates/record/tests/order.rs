@@ -508,7 +508,7 @@ async fn uninspectable_results_keep_their_outcome() {
         .await
         .unwrap();
     assert!(matches!(child.event, Entry::ChildSettled(c)
-        if c.how == ChildHow::Failed && c.result == psyche_masking::SECRET));
+        if c.how == ChildHow::Failed && c.result == r#"{"partial":"#));
 }
 
 #[tokio::test]

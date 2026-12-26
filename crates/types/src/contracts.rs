@@ -316,6 +316,9 @@ pub struct Answer {
 /// One attempt, even if cancelled. Unknown provider counts stay absent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
+    /// The provider declined the request before producing output. Keep its
+    /// reported counts for diagnosis but exclude them from usage totals.
+    pub rejected: bool,
     pub request: u64,
     pub attempt: u64,
     pub model: String,

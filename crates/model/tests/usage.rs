@@ -10,6 +10,7 @@ use std::task::{Context, Poll, Waker};
 
 fn attempt(format: Format, sent_ms: u64) -> Attempt<'static> {
     Attempt {
+        rejected: false,
         request: 7,
         attempt: 2,
         model: "requested",
@@ -120,6 +121,25 @@ fn cached(input: u64, read: u64) -> Usage {
 
 fn initial(wire: &Wire, input: u64) -> Receipt {
     receipt(attempt(Format::Responses, 0), wire, cached(input, 0), None)
+}
+
+#[test]
+fn rejected_attempts_are_excluded_from_cache_comparisons() {
+    let wire = front(b"[1]", &[2]);
+    let accepted = initial(&wire, 4096);
+    let mut rejected = initial(&wire, 1920000);
+    rejected.rejected = true;
+    for (prior, current) in [(&accepted, &rejected), (&rejected, &accepted)] {
+        assert_eq!(miss(prior, current), None);
+        assert_eq!(below_half(prior, current), None);
+    }
+    let next = receipt(
+        attempt(Format::Responses, 20),
+        &wire,
+        cached(4096, 0),
+        Some((&wire, &rejected)),
+    );
+    assert_eq!(next.miss_reason.as_deref(), Some("first"));
 }
 
 #[test]

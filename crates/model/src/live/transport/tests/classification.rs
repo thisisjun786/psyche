@@ -4,7 +4,29 @@ use psyche_types::Stop;
 use serde_json::json;
 use tokio::net::TcpListener;
 
+#[derive(Clone, Copy)]
+enum AfterUsage {
+    Continue,
+    Cancel,
+    PassDeadline,
+}
+
 pub(super) async fn run(format: Format, reply: String) -> Result<Stop, ModelError> {
+    measured(format, reply, AfterUsage::Continue).await.0
+}
+
+async fn measured(
+    format: Format,
+    reply: String,
+    after_usage: AfterUsage,
+) -> (
+    Result<Stop, ModelError>,
+    Measurement,
+    Wire,
+    psyche_types::Usage,
+) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut observed = psyche_types::Usage::default();
     let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
@@ -15,7 +37,7 @@ pub(super) async fn run(format: Format, reply: String) -> Result<Stop, ModelErro
         (&root, "fixture"),
         Recorder {
             clock: Arc::new(Ticks(AtomicU64::new(10))),
-            emit: Arc::new(|_| {}),
+            emit: Arc::new(move |m| tx.send(m).unwrap()),
         },
     )
     .unwrap();
@@ -29,6 +51,18 @@ pub(super) async fn run(format: Format, reply: String) -> Result<Stop, ModelErro
         let mut s = gateway.send(&wire, &cancel).await?;
         while let Some(piece) = s.next().await {
             match piece? {
+                Piece::Usage(usage) => {
+                    observed = usage;
+                    match after_usage {
+                        AfterUsage::Continue => {}
+                        AfterUsage::Cancel => cancel.cancel(),
+                        AfterUsage::PassDeadline => {
+                            tokio::time::pause();
+                            tokio::time::advance(MAX_ATTEMPT + Duration::from_secs(1)).await;
+                            tokio::time::resume();
+                        }
+                    }
+                }
                 Piece::End(stop) => return Ok(stop),
                 Piece::Block(psyche_types::Block::Call { .. }) => {
                     panic!("refused call escaped")
@@ -38,11 +72,88 @@ pub(super) async fn run(format: Format, reply: String) -> Result<Stop, ModelErro
         }
         panic!("stream did not report a reason")
     };
-    tokio::time::timeout(Duration::from_secs(5), async {
+    let result = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(biased;server,client).1
     })
     .await
-    .unwrap()
+    .unwrap();
+    (result, rx.try_recv().unwrap(), wire, observed)
+}
+
+#[tokio::test]
+async fn too_long_messages_keep_input_without_charging_it() {
+    too_long(Format::Messages, AfterUsage::Continue).await;
+}
+
+#[tokio::test]
+async fn too_long_responses_keep_input_without_charging_it() {
+    too_long(Format::Responses, AfterUsage::Continue).await;
+}
+
+#[tokio::test]
+async fn reported_refusal_survives_deadline_before_error_is_read() {
+    for format in [Format::Messages, Format::Responses] {
+        too_long(format, AfterUsage::PassDeadline).await;
+    }
+}
+
+async fn too_long(format: Format, after_usage: AfterUsage) {
+    let usage = match format {
+        Format::Messages => {
+            json!({"input_tokens":1920000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0})
+        }
+        Format::Responses => {
+            json!({"input_tokens":1920000,"input_tokens_details":{"cached_tokens":0}})
+        }
+    };
+    let error = json!({"code":"context_length_exceeded"});
+    let event = match format {
+        Format::Messages => json!({"type":"error","error":error,"usage":usage}),
+        Format::Responses => {
+            json!({"type":"response.failed","response":{"error":error,"usage":usage}})
+        }
+    };
+    for response in [
+        reply(400, &json!({"error":error,"usage":usage}).to_string()),
+        reply(200, &format!("data: {event}\n\n")),
+    ] {
+        let (result, measurement, wire, observed) = measured(format, response, after_usage).await;
+        assert_eq!(result, Err(ModelError::TooLong));
+        assert_eq!(measurement.usage.input, Some(1920000));
+        assert_eq!(observed.input, Some(1920000));
+        assert!(measurement.rejected);
+        let receipt = measurement.receipt((1, 1), &wire, None, None);
+        assert!(receipt.rejected);
+        assert_eq!(receipt.plain, Some(1920000));
+        assert_eq!(crate::usage::total(&receipt), None);
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_after_output_is_not_a_rejected_request() {
+    let error = r#"data: {"type":"response.failed","response":{"error":{"code":"content_policy_violation"}}}"#;
+    let text = r#"data: {"type":"response.output_text.delta","delta":"partial"}"#;
+    for (prefix, rejected) in [("", true), (text, false)] {
+        let body = reply(200, &format!("{prefix}\n\n{error}\n\n"));
+        let (result, measurement, _, _) =
+            measured(Format::Responses, body, AfterUsage::Continue).await;
+        assert!(matches!(result, Err(ModelError::Refused(_))));
+        assert_eq!(measurement.rejected, rejected);
+    }
+}
+
+#[tokio::test]
+async fn cancelled_after_usage_is_not_rejected() {
+    let (result, measurement, wire, _) = measured(
+        Format::Messages,
+        super::recovery::START.into(),
+        AfterUsage::Cancel,
+    )
+    .await;
+    assert_eq!(result, Err(ModelError::Cancelled));
+    assert_eq!(measurement.usage.input, Some(7));
+    assert!(!measurement.rejected);
+    assert!(!measurement.receipt((1, 1), &wire, None, None).rejected);
 }
 
 fn reply(status: u16, body: &str) -> String {

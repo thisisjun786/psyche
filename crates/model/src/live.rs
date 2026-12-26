@@ -20,6 +20,7 @@ pub trait Clock: Send + Sync {
 
 /// Per-send samples, including failed and cancelled sends.
 pub struct Measurement {
+    pub rejected: bool,
     pub model: String,
     pub format: Format,
     pub sent: At,
@@ -40,6 +41,7 @@ impl Measurement {
     ) -> Receipt {
         usage::receipt(
             Attempt {
+                rejected: self.rejected,
                 request: number.0,
                 attempt: number.1,
                 model: &self.model,
@@ -62,6 +64,7 @@ struct Recorder {
 }
 
 struct SendGuard<'a> {
+    rejected: bool,
     recorder: &'a Recorder,
     model: String,
     format: Format,
@@ -74,6 +77,7 @@ struct SendGuard<'a> {
 impl Recorder {
     fn start(&self, model: String, format: Format) -> SendGuard<'_> {
         SendGuard {
+            rejected: false,
             recorder: self,
             model,
             format,
@@ -95,6 +99,7 @@ impl SendGuard<'_> {
 impl Drop for SendGuard<'_> {
     fn drop(&mut self) {
         (self.recorder.emit)(Measurement {
+            rejected: self.rejected,
             model: std::mem::take(&mut self.model),
             format: self.format,
             sent: self.sent,

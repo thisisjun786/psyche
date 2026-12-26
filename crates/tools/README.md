@@ -103,8 +103,13 @@ A daemon that closes all inherited descriptors and detaches before the
 worker identifies it can escape cleanup. With only a visible marker it is
 reported and left running, just like an opened application. Without a
 visible marker it may go undetected. The pipe belongs to the live worker.
-Recovery assumes the worker survives a host crash. If identity or
-termination is uncertain, keep the act unresolved.
+After a host crash, `Tools::survivors` inspects a recorded launch without
+taking the folder lock, waiting for exit or stopping anyone. If the worker
+also died, only the authenticated original session and its attached
+descendants can be identified. The list contains verified descendant PIDs
+and executable basenames, never arguments or marker-only programs. An
+empty list confirms exit. A worker alone, an identity race or an unreadable
+executable leaves the result uncertain. Keep an uncertain act unresolved.
 
 The default shell limit is two minutes. The caller can choose up to thirty
 minutes. Tool data is bounded by `output::MAX_BYTES` per retained buffer.

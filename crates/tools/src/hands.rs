@@ -263,6 +263,23 @@ impl Tools for Hands {
         })
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn survivors<'a>(
+        &'a self,
+        identity: &'a Identity,
+    ) -> BoxFuture<'a, psyche_record::tools::Survivors> {
+        Box::pin(async move {
+            let id = identity.clone();
+            let (tx, rx) = oneshot::channel();
+            std::thread::Builder::new()
+                .spawn(move || {
+                    let _ = tx.send(tree::survivors(id.pid, id.start_time, &marker(&id)));
+                })
+                .ok()?;
+            rx.await.ok()?.ok()
+        })
+    }
+
     fn check<'a>(&'a self, _: Gone<'a>) -> BoxFuture<'a, Effect> {
         // A file's current contents cannot prove which launch changed it.
         // No external receipt exists for arbitrary shell side effects.

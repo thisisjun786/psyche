@@ -492,14 +492,13 @@ pub(super) fn cleanup(
     walk(pid, start, nonce, true, Some(reader))
 }
 
-fn walk(
+fn prepare(
     pid: u32,
     start: u64,
     nonce: &str,
     stop: bool,
-    mut reader: Option<io::PipeReader>,
-) -> io::Result<bool> {
-    let inside = reader.is_some();
+    inside: bool,
+) -> io::Result<(Launch, Vec<u8>)> {
     if !(2..=i32::MAX as u32).contains(&pid)
         || (pid == std::process::id()) != inside
         || start == 0
@@ -508,7 +507,7 @@ fn walk(
     {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let mut launch = Launch {
+    let launch = Launch {
         pid,
         start,
         marker: format!("PSYCHE_LAUNCH={nonce}"),
@@ -521,7 +520,54 @@ fn walk(
     if max <= 0 {
         return Err(invalid());
     }
-    let mut data = vec![0u8; max as usize];
+    Ok((launch, vec![0u8; max as usize]))
+}
+
+pub(super) fn survivors(pid: u32, start: u64, nonce: &str) -> io::Result<Vec<(u32, String)>> {
+    use std::os::unix::ffi::OsStrExt;
+    let (launch, mut data) = prepare(pid, start, nonce, false, false)?;
+    let mut scan = || {
+        launch
+            .snapshot(&mut data, &HashMap::new())
+            .map(|s| s.members)
+    };
+    let mut members = scan()?;
+    if members.is_empty() {
+        members = scan()?;
+    }
+    let mut names = Vec::new();
+    for task in &members {
+        remaining(launch.deadline)?;
+        if task.pid == pid {
+            continue;
+        }
+        let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: path is writable for the supplied size. Recheck identity below.
+        let n = unsafe {
+            libc::proc_pidpath(task.pid as i32, path.as_mut_ptr().cast(), path.len() as u32)
+        };
+        if n <= 0 || n as usize >= path.len() {
+            return Err(invalid());
+        }
+        task.verify()?;
+        let path = std::ffi::OsStr::from_bytes(&path[..n as usize]);
+        names.push((task.pid, super::basename(path.as_ref())?));
+    }
+    if names.is_empty() && !members.is_empty() {
+        return Err(io::Error::other("worker still active"));
+    }
+    Ok(names)
+}
+
+fn walk(
+    pid: u32,
+    start: u64,
+    nonce: &str,
+    stop: bool,
+    mut reader: Option<io::PipeReader>,
+) -> io::Result<bool> {
+    let inside = reader.is_some();
+    let (mut launch, mut data) = prepare(pid, start, nonce, stop, inside)?;
     let mut known = HashMap::new();
     let mut empty = false;
     let mut ended = false;

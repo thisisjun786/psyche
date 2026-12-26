@@ -137,6 +137,7 @@ fn no_release_no_write_and_wrong_identity_cannot_stop() {
     assert!(tree::stop(pid, worker.start + 1, &worker.nonce).is_err());
     assert!(tree::stop(pid, worker.start, "wrong").is_err());
     assert!(tree::inspect(pid, worker.start, &worker.nonce).unwrap());
+    assert!(tree::survivors(pid, worker.start, &worker.nonce).is_err());
     worker.interrupt("Stopped").unwrap();
     assert!(!session.0.join("a").exists());
     let mut worker = session.gate("write", args);

@@ -608,7 +608,6 @@ async fn old_session_keeps_original_speakers() {
     let (source, at) = db.ended(owner).await.unwrap().pop().unwrap();
     assert_eq!(at, At(10));
     let past = db.stretch(owner, &source).await.unwrap().unwrap();
-    println!("{past:#?}");
     assert!(
         matches!(&past.lines[0].what, What::Said { by: By::Person, text } if text == "original")
     );

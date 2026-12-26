@@ -5,6 +5,17 @@ set -euo pipefail
 : "${LINA_SLOT:?run through slot-run --host}"
 image=pgvector/pgvector@sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784
 
+check_server() {
+    local state events
+    state=$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}}' "$db") || return 1
+    events=$(docker events --since "$SEAT_STARTED" --until "$(date +%s.%N)" \
+        --filter "container=$db" --filter event=oom --format '{{.Action}}') || return 1
+    if [[ $state != 'true false' || -n $events ]]; then
+        echo "server failure running/oomKilled=$state oom_events=${events:-none}" >&2
+        return 1
+    fi
+}
+
 start_db() {
     docker start "$db" >/dev/null
     docker exec "$db" bash -ec '
@@ -50,6 +61,7 @@ cleanup() {
     trap - EXIT INT TERM HUP
     set +e
     if [[ -n $db ]]; then
+        check_server || rc=1
         docker rm -fv "$db" >/dev/null || rc=1
         if docker inspect "$db" >/dev/null 2>&1; then rc=1; fi
     fi
@@ -73,27 +85,36 @@ mkdir -m 700 "$PGHOST"
 chmod 777 "$PGHOST"
 volume=$(docker volume create)
 printf '%s\n' "$volume" >"$work/volume"
-db=$(docker create --network none --memory 4g --cpus 4 --shm-size 512m \
+SEAT_STARTED=$(date +%s.%N)
+export SEAT_STARTED
+db=$(docker create --network none --memory 1g --cpus 4 --shm-size 1g \
     -e POSTGRES_HOST_AUTH_METHOD=trust -e PGDATA=/var/lib/postgresql/18/docker \
     -v "$volume:/var/lib/postgresql" -v "$PGHOST:/seat" "$image" \
     postgres -c listen_addresses= -c unix_socket_directories=/var/run/postgresql,/seat \
-    -c shared_buffers=512MB -c fsync=on -c synchronous_commit=on -c full_page_writes=on)
+    -c shared_buffers=256MB -c work_mem=16MB -c maintenance_work_mem=128MB \
+    -c max_parallel_workers_per_gather=2 -c fsync=on -c synchronous_commit=on -c full_page_writes=on)
 printf '%s\n' "$db" >"$work/container"
 start_db
 unset SEAT_MIGRATION_CHILD
+limits=$(docker inspect -f '{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.ShmSize}}' "$db")
 check=$(docker exec "$db" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -c \
     "CREATE EXTENSION vector;
      SELECT current_setting('server_version_num')::int / 10000, extversion,
             current_setting('fsync'), current_setting('synchronous_commit'),
-            current_setting('full_page_writes') FROM pg_extension WHERE extname='vector'")
-echo "PostgreSQL|vector|fsync|synchronous_commit|full_page_writes=$check"
-[[ $check == '18|1.0.0|on|on|on' ]]
+            current_setting('full_page_writes'), current_setting('shared_buffers'),
+            current_setting('work_mem'), current_setting('maintenance_work_mem'),
+            current_setting('max_parallel_workers_per_gather') FROM pg_extension WHERE extname='vector'")
+echo "memory_bytes|nano_cpus|shm_bytes|PostgreSQL|vector|fsync|synchronous_commit|full_page_writes|shared_buffers|work_mem|maintenance_work_mem|max_parallel_workers_per_gather=$limits|$check"
+[[ $limits == '1073741824|4000000000|1073741824' ]]
+[[ $check == '18|1.0.0|on|on|on|256MB|16MB|128MB|2' ]]
+check_server
 
 run() {
     local label=$1 start=$SECONDS rc=0
     shift
     echo "starting $label"
     "$@" || rc=$?
+    check_server || rc=1
     echo "$label exit=$rc seconds=$((SECONDS-start))"
     return "$rc"
 }
@@ -104,4 +125,4 @@ run settings cargo test --locked -p psyche-seat-pg --test settings -- --ignored 
 run transactions cargo test --locked -p psyche-seat-pg --test transactions -- --ignored --nocapture --test-threads=1
 run client-crashes cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --features postgres --test postgres -- --nocapture --test-threads=1
 run server-crashes cargo test --locked -p psyche-seat-pg --test server -- --ignored --nocapture --test-threads=1
-run measurements cargo test --locked -p psyche-seat-pg --test measure -- --ignored --nocapture
+run measurements cargo test --locked -p psyche-seat-pg --test measure -- --ignored --nocapture --test-threads=1

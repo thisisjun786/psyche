@@ -103,7 +103,7 @@ def patiently(ask: Callable[[], object]) -> object:
     for pause in (5, 15):
         try:
             return ask()
-        except (subprocess.SubprocessError, ValueError):
+        except (subprocess.CalledProcessError, ValueError):
             time.sleep(pause)
     return ask()
 
@@ -114,7 +114,8 @@ def _gh(path: str, method: str = "GET", body: dict | None = None) -> object:
     def ask() -> object:
         out = subprocess.run(command, input=json.dumps(body) if body is not None else None, check=True,
                              capture_output=True, text=True, timeout=60).stdout
-        return json.loads(out) if out.strip() else None
+        # Only a write may answer with nothing. A blank answer to a read raises here and is asked for again.
+        return None if method != "GET" and not out.strip() else json.loads(out)
 
     return patiently(ask) if method == "GET" else ask()
 

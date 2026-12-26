@@ -92,24 +92,68 @@ pub(crate) fn conversation(
 ) -> io::Result<()> {
     for (position, receipt) in receipts {
         let (seq, run) = position.map(|(seq, run)| (seq, run.0.to_string())).unzip();
-        let reset = receipt.reset.map(|reason| match reason {
-            Reset::Shortened => "shortened",
-            Reset::ModelChanged => "model_changed",
-            Reset::Withdrawn => "withdrawn",
-        });
-        let row = serde_json::json!({
-            "type": "usage", "engine": null, "session": session, "seq": seq, "run": run,
-            "request": receipt.request, "attempt": receipt.attempt, "rejected": receipt.rejected,
-            "model": receipt.model, "used": receipt.actual_model,
-            "format": receipt.format.name(), "account": receipt.account,
-            "sent_ms": receipt.sent_ms, "first_ms": receipt.first_piece_ms,
-            "ended_ms": receipt.ended_ms, "front_length": receipt.front_len,
-            "front": base16ct::lower::encode_string(&receipt.front), "reset": reset,
-            "plain": receipt.plain, "read": receipt.read, "written": receipt.written,
-            "output": receipt.output, "miss": receipt.miss_reason,
-        });
+        let mut row = usage_row(receipt);
+        row["session"] = session.into();
+        row["seq"] = seq.into();
+        row["run"] = run.into();
         serde_json::to_writer(&mut *out, &row).map_err(io::Error::other)?;
         writeln!(out)?;
+    }
+    Ok(())
+}
+
+fn usage_row(receipt: &Receipt) -> serde_json::Value {
+    let reset = receipt.reset.map(|reason| match reason {
+        Reset::Shortened => "shortened",
+        Reset::ModelChanged => "model_changed",
+        Reset::Withdrawn => "withdrawn",
+    });
+    serde_json::json!({
+        "type": "usage", "engine": null, "session": null, "seq": null, "run": null,
+        "request": receipt.request, "attempt": receipt.attempt, "rejected": receipt.rejected,
+        "model": receipt.model, "used": receipt.actual_model,
+        "format": receipt.format.name(), "account": receipt.account,
+        "sent_ms": receipt.sent_ms, "first_ms": receipt.first_piece_ms,
+        "ended_ms": receipt.ended_ms, "front_length": receipt.front_len,
+        "front": base16ct::lower::encode_string(&receipt.front), "reset": reset,
+        "plain": receipt.plain, "read": receipt.read, "written": receipt.written,
+        "output": receipt.output, "miss": receipt.miss_reason,
+    })
+}
+
+pub(crate) fn engines(
+    out: &mut impl Write,
+    attempts: &[psyche_runtime::drive::receipts::Attempt],
+    jsonl: bool,
+) -> io::Result<()> {
+    if attempts.is_empty() {
+        return Ok(());
+    }
+    let mut summary = Summary::default();
+    if !jsonl {
+        write!(out, "ENGINE\t")?;
+        table_header(out, false)?;
+    }
+    for attempt in attempts {
+        let engine = match attempt.engine.as_str() {
+            "world" => "cradle",
+            name => name,
+        };
+        if jsonl {
+            let mut row = usage_row(&attempt.receipt);
+            row["engine"] = engine.into();
+            row["step"] = attempt.step.as_str().into();
+            row["fence"] = attempt.fence.into();
+            row["claim_attempt"] = attempt.attempt.into();
+            serde_json::to_writer(&mut *out, &row).map_err(io::Error::other)?;
+            writeln!(out)?;
+        } else {
+            write!(out, "{}\t", engine.escape_debug())?;
+            summary.row(out, &attempt.receipt)?;
+        }
+    }
+    if !jsonl {
+        summary.write(out, "engines")?;
     }
     Ok(())
 }

@@ -139,7 +139,13 @@ On EOF let accepted work finish. A pending question stays unanswered.
 
 `cache --jsonl` emits one `usage` object per conversation attempt with
 `session` set to the session ID and `engine` set to null. Without a session
-selector it lists all local conversations. Conversation rows retain their
+selector it lists all local conversations followed by private attempts
+from the local person's engine receipt files. Engine rows have `engine`
+set to `moirai` or `cradle` and `session`, `seq` and `run` set to null.
+`step` and `fence` identify the claim. `claim_attempt` numbers sends within
+that claim, while `attempt` numbers sends within one request. A process
+killed during a send leaves no row for that send. Damaged lines are
+skipped and counted on stderr. Conversation rows retain their
 journal `seq` and `run`. A provider can report counts even when it refuses
 a request before processing it. These attempts have `rejected: true` and
 count separately from token totals and misses.

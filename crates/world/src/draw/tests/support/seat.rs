@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: MIT
+//! Test-only Commit implementation. Each operation holds the same file lock across
+//! the read and atomic snapshot replacement, including when run by another process.
+use contracts::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io,
+    path::PathBuf,
+};
+
+#[derive(Clone)]
+pub struct Seat(pub PathBuf);
+
+type Refs = Vec<(String, u64)>;
+fn refs(all: &[SourceRef]) -> Refs {
+    all.iter().map(|s| (s.id.clone(), s.revision)).collect()
+}
+#[derive(Serialize, Deserialize)]
+struct Row {
+    seq: u64,
+    scope: String,
+    key: String,
+    kind: String,
+    at: u64,
+    body: String,
+    sources: Refs,
+}
+#[derive(Serialize, Deserialize)]
+struct Lease {
+    generation: u64,
+    fence: u64,
+    until: u64,
+    seen: Option<u64>,
+    basis: Refs,
+}
+#[derive(Default, Serialize, Deserialize)]
+struct State {
+    engines: BTreeMap<String, (bool, u64)>,
+    tries: BTreeMap<String, u8>,
+    held: BTreeMap<String, Lease>,
+    // Missing means unseen. A stored None is a permanent withdrawal.
+    sources: BTreeMap<String, Option<u64>>,
+    rows: Vec<Row>,
+    fence: u64,
+}
+fn scope(engine: &str, owner: &Owner) -> String {
+    serde_json::to_string(&(engine, owner.product(), owner.person(), owner.agent())).unwrap()
+}
+fn id(s: &Step) -> String {
+    format!("{}/{}", scope(&s.engine, &s.owner), s.key.0)
+}
+impl State {
+    fn record(&self, number: &str) -> Option<&Row> {
+        let index = number.parse::<usize>().ok()?.checked_sub(1)?;
+        let row = self.rows.get(index)?;
+        (row.seq.to_string() == number).then_some(row)
+    }
+
+    fn observe(&mut self, source: &str, revision: u64) {
+        if !source.starts_with("record:")
+            && let Some(known) = self.sources.entry(source.into()).or_insert(Some(revision))
+        {
+            *known = (*known).max(revision);
+        }
+    }
+
+    fn check(&self, source: &str, revision: u64) -> Result<(), Refusal> {
+        match self.sources.get(source) {
+            Some(None) => return Err(Refusal::Withdrawn),
+            Some(Some(known)) if revision < *known => return Err(Refusal::Changed),
+            _ => {}
+        }
+        if let Some(n) = source.strip_prefix("record:") {
+            let row = self.record(n).ok_or(Refusal::Withdrawn)?;
+            if revision != 1 {
+                return Err(Refusal::Changed);
+            }
+            for (key, rev) in &row.sources {
+                self.check(key, *rev)?;
+            }
+        }
+        Ok(())
+    }
+    fn live(&self, c: &Claim) -> bool {
+        self.held.get(&id(c.step())).is_some_and(|h| {
+            h.fence == c.fence()
+                && h.generation == c.generation()
+                && h.seen == c.step().seen
+                && h.basis == refs(&c.step().basis)
+        })
+    }
+    fn accept(&mut self, c: Claim, p: Proposal) -> Committed {
+        let s = c.step();
+        let scope = scope(&s.engine, &s.owner);
+        if self.engines.get(&s.engine) != Some(&(true, c.generation())) {
+            return Committed::Refused(Refusal::Stopped);
+        }
+        if !self.live(&c) {
+            return Committed::Refused(Refusal::NotHeld);
+        }
+        if s.engine == "world"
+            && !matches!(
+                p.kind.as_str(),
+                "world_open"
+                    | "world_event"
+                    | "world_views"
+                    | "world_day"
+                    | "world_day_close"
+                    | "world_gap"
+                    | "world_absent"
+                    | "world_skipped"
+                    | "world_give_up"
+            )
+        {
+            return Committed::Refused(Refusal::NotAllowed);
+        }
+        let last = self
+            .rows
+            .iter()
+            .rev()
+            .find(|r| r.scope == scope)
+            .map_or(0, |r| r.seq);
+        if s.seen.is_some_and(|seq| seq != last) {
+            return Committed::Refused(Refusal::Changed);
+        }
+        let mut sources = refs(&p.made_from);
+        sources.sort();
+        sources.dedup();
+        for (key, rev) in &sources {
+            self.observe(key, *rev);
+        }
+        for (key, rev) in sources.iter().chain(refs(&s.basis).iter()) {
+            if let Err(r) = self.check(key, *rev) {
+                return Committed::Refused(r);
+            }
+            if let Some(n) = key.strip_prefix("record:")
+                && self.record(n).is_none_or(|row| row.scope != scope)
+            {
+                return Committed::Refused(Refusal::NotAllowed);
+            }
+        }
+        let seq = u64::try_from(self.rows.len()).unwrap() + 1;
+        self.held.remove(&id(s));
+        self.rows.push(Row {
+            seq,
+            scope,
+            key: s.key.0.clone(),
+            kind: p.kind,
+            at: p.at.0,
+            body: p.body.0,
+            sources,
+        });
+        Committed::Written(seq)
+    }
+}
+
+impl Seat {
+    fn locked<T>(&self, f: impl FnOnce(&mut State) -> T) -> io::Result<T> {
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.0.join("lock"))?;
+        lock.lock()?;
+        let path = self.0.join("seat");
+        let mut state = match File::open(&path) {
+            Ok(file) => serde_json::from_reader(file)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => State::default(),
+            Err(e) => return Err(e),
+        };
+        let result = f(&mut state);
+        let tmp = self.0.join("pending");
+        let file = File::create(&tmp)?;
+        serde_json::to_writer(&file, &state)?;
+        file.sync_all()?;
+        fs::rename(tmp, path)?;
+        File::open(&self.0)?.sync_all()?;
+        Ok(result)
+    }
+    fn apply<'a, T: Send + 'a>(
+        &'a self,
+        f: impl FnOnce(&mut State) -> T + Send + 'a,
+    ) -> BoxFuture<'a, Result<T, Unsure>> {
+        Box::pin(async move { self.locked(f).map_err(|e| Unsure(e.to_string())) })
+    }
+    fn switch<'a>(&'a self, engine: &'a str, on: bool) -> BoxFuture<'a, Result<u64, Unsure>> {
+        self.apply(move |d| {
+            let e = d.engines.entry(engine.into()).or_default();
+            e.0 = on;
+            e.1 += 1;
+            e.1
+        })
+    }
+}
+mod commit;
+pub struct Place(pub tempfile::TempDir, pub Seat);
+impl Place {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let seat = Seat(dir.path().into());
+        Self(dir, seat)
+    }
+}
+impl Bench for Place {
+    fn seat(&self) -> &dyn Commit {
+        &self.1
+    }
+    fn reopen(&mut self) {
+        self.1 = Seat(self.0.path().into());
+    }
+    fn put(&self, s: &SourceRef) {
+        self.1.locked(|d| d.observe(&s.id, s.revision)).unwrap();
+    }
+    fn withdraw(&self, id: &str) {
+        self.1
+            .locked(|d| {
+                d.sources.insert(id.into(), None);
+            })
+            .unwrap();
+    }
+}

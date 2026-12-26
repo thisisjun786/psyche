@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "psyche-world"
+version.workspace = true
+edition = "2024"
+publish = false
+license = "MIT"
+# The inherited SQL targets are registered by core.
+autotests = false
+
+[dependencies]
+contracts = { package = "psyche-outlets", path = "../outlets" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

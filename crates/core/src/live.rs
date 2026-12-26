@@ -10,7 +10,8 @@ use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
 use psyche_runtime::{How, Icarus, Parts, host::dispatch::Dispatcher};
 use psyche_types::{
-    At, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Opening, RunId, SessionKey,
+    At, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Note, Opening, RunId, SessionKey,
+    SourceRef,
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -44,6 +45,101 @@ impl Clock for Wall {
 // exclusive lock across selection, validation and revival.
 #[derive(Clone)]
 struct Locked(Arc<FileStore>);
+
+struct JournalTalks {
+    db: Sessions,
+    key: SessionKey,
+    writer: std::sync::Weak<FileStore>,
+}
+
+impl crate::cradle::Talks for JournalTalks {
+    fn told(&self) -> Result<Vec<Note>, String> {
+        self.db
+            .delivered_notes(&self.key.owner, &["cradle.today", "cradle.heard"])
+            .map_err(|e| format!("cannot read delivered notes: {e:?}"))
+    }
+
+    fn ended(&self) -> Result<Vec<(SourceRef, At)>, String> {
+        let ended = self
+            .db
+            .ended_exchanges(&self.key.owner)
+            .map_err(|e| format!("cannot read exchanges: {e:?}"))?;
+        Ok(ended
+            .into_iter()
+            .map(|(run, at)| {
+                // Past's run/ revision moves when evidence arrives or is withdrawn.
+                let id = format!("talk/{run}");
+                (SourceRef { id, revision: 1 }, at)
+            })
+            .collect())
+    }
+
+    fn talking(&self) -> bool {
+        // Only this driver's writer counts. A crash can leave unfinished
+        // words on disk, and the background worker can outlive the driver.
+        let Some(_writer) = self.writer.upgrade() else {
+            return false;
+        };
+        self.db.unfinished_exchange(&self.key).unwrap_or(false)
+    }
+}
+
+fn attach_cradle(
+    talks: JournalTalks,
+    seat: Arc<dyn Commit>,
+    model: String,
+    resumed: bool,
+    plugs: &mut psyche_outlets::outlets::Plugs,
+) -> Option<(psyche_types::Owner, crate::cradle::Engine)> {
+    use crate::cradle::{Engine, Talk, worker};
+    use psyche_outlets::outlets::{Opening, Outlet};
+    // Dispatch bounds the note calls, but reading the configuration happens
+    // before dispatch. A stalled read must not hold up startup or shutdown.
+    let load = move || {
+        let home = config::home()?;
+        let owner = talks.key.owner.clone();
+        let talks = Arc::new(talks);
+        let engine = worker(
+            true,
+            &home,
+            &owner,
+            seat.clone(),
+            &model,
+            Some(talks.clone()),
+        )?;
+        let talk = if matches!(engine, Some((_, Engine::Living(_)))) {
+            Talk::new(&home, &owner, seat, &model, talks)?
+        } else {
+            None
+        };
+        Ok::<_, &'static str>((engine, talk))
+    };
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    let start = std::thread::Builder::new().spawn(move || {
+        let _ = send.send(load());
+    });
+    let result = start.map_err(|_| "cannot start Cradle").and_then(|_| {
+        receive
+            .recv_timeout(std::time::Duration::from_millis(Opening::LIMIT_MS))
+            .map_err(|_| "Cradle did not start in time")?
+    });
+    match result {
+        Ok((engine, talk)) => {
+            if let Some(talk) = talk {
+                if !resumed {
+                    plugs.opening.push(Box::new(talk.clone()));
+                }
+                plugs.heard.push(Box::new(talk));
+            }
+            engine
+        }
+        Err(message) => {
+            eprintln!("psyche: Cradle disabled: {message}");
+            None
+        }
+    }
+}
+
 impl Store for Locked {
     fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
         self.0.open(key)
@@ -316,6 +412,7 @@ impl Backend for App {
             Arc::new(psyche_runtime::drive::receipts::FileReceipts::at(dir)),
         ));
         let parent = key.clone();
+        let writer = Arc::downgrade(&store.0);
         let sessions = db.clone();
         let model = crate::children::ChildGuidance {
             gateway,
@@ -376,6 +473,21 @@ impl Backend for App {
             }
             plugs.heard.push(Box::new(recall));
         }
+        let cradle = if engines.iter().any(|name| name == "cradle") {
+            attach_cradle(
+                JournalTalks {
+                    db: db.clone(),
+                    key: key.clone(),
+                    writer,
+                },
+                seat.clone(),
+                opening.model.clone(),
+                resumed,
+                &mut plugs,
+            )
+        } else {
+            None
+        };
         if !resumed && engines.iter().any(|name| name == "pieria") {
             crate::pieria::register(
                 &mut plugs,
@@ -449,19 +561,15 @@ impl Backend for App {
                 .with_past(Arc::new(db.clone()));
             background.start(&rt, host.clone(), seat.clone(), key.owner.clone(), memory);
         }
-        if engines.iter().any(|name| name == "cradle") {
+        if let Some((owner, engine)) = cradle {
             use crate::cradle::Engine;
-            match config::home().and_then(|home| {
-                crate::cradle::worker(true, &home, &key.owner, seat.clone(), &model, None)
-            }) {
-                Ok(Some((owner, Engine::Planned(world)))) => {
+            match engine {
+                Engine::Planned(world) => {
                     background.start(&rt, host, seat, owner, *world);
                 }
-                Ok(Some((owner, Engine::Living(world)))) => {
+                Engine::Living(world) => {
                     background.start(&rt, host, seat, owner, *world);
                 }
-                Ok(None) => {}
-                Err(message) => eprintln!("psyche: Cradle disabled: {message}"),
             }
         }
         Bridge::new(

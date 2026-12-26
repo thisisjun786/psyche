@@ -308,6 +308,7 @@ pub(crate) fn worker(
             Engine::Planned(Box::new(World::new(schedule, seat, model.to_owned())))
         }
         Some(File::Living(village)) => {
+            let talks = talks.filter(|_| village.cast.iter().any(|p| p.id == owner.agent()));
             let mut living = village.start(world.clone(), seat, model)?;
             if let Some(talks) = talks {
                 let agent = owner.agent().to_owned();

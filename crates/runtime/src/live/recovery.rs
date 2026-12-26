@@ -120,13 +120,35 @@ impl Driver {
             }
         }
         let left = workers::settle(&mut self.session, items, self.workers.as_mut()).await?;
+        if continuing
+            && left.iter().any(|receipt| receipt.run == self.session.run())
+            && self.run.unread.iter().any(|(id, delivery)| {
+                *delivery == Delivery::Immediate
+                    && !items.iter().any(|i| i.event == Entry::Placed(*id))
+            })
+        {
+            // The interrupted run cannot issue another request. Reconciliation
+            // already tried to stop the tree, so record that failed confirmation.
+            self.input(Input::Stop).await?;
+            self.queue.clear();
+            self.input(Input::Gone {
+                cut: self.run.cuts,
+                sure: false,
+            })
+            .await?;
+            return self.effects().await;
+        }
         for receipt in &left {
             if receipt.run == self.session.run()
                 && let Some((act, mark)) = self.run.acts.get_mut(receipt.act as usize)
                 && act.rev == receipt.revision
                 && matches!(mark, Mark::Started(_))
             {
-                *mark = Mark::Unknown;
+                *mark = if act.kind == Kind::Read {
+                    Mark::Cut
+                } else {
+                    Mark::Unknown
+                };
             }
         }
         if !left.is_empty() && continuing {

@@ -140,6 +140,16 @@ impl Model for Adapter {
                     assert_eq!(last["role"], "user");
                     let blocks = last["content"].as_array().unwrap();
                     assert_eq!(blocks.last().unwrap()["text"], "next");
+                    assert_eq!(
+                        body["messages"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .flat_map(|m| m["content"].as_array().unwrap())
+                            .filter(|b| b["text"] == "next")
+                            .count(),
+                        1
+                    );
                     [Piece::Text("done".into()), Piece::End(Stop::Done)]
                 }
                 _ => panic!("repeated request"),
@@ -229,14 +239,32 @@ impl Session {
         }
     }
 
-    async fn blocked(&self, words: Option<&str>) {
-        let path = self._dir.path().join("chat");
-        let before = std::fs::read(&path).unwrap();
-        assert!(matches!(
-            self.open(How::Resume, words).await,
-            Err(Error::Failure(_))
-        ));
-        assert_eq!(std::fs::read(&path).unwrap(), before);
+    async fn guarded(&self, interrupted: bool) {
+        let live = self.open(How::Resume, None).await.unwrap();
+        if interrupted {
+            let mut events = live.events();
+            let mut returned = vec![];
+            let mut outcomes = vec![];
+            loop {
+                match events.recv().await.unwrap().kind {
+                    EventKind::ToolEnded { how, .. } => outcomes.push(how),
+                    EventKind::Unread {
+                        delivery, placed, ..
+                    } => returned.push((delivery, placed)),
+                    EventKind::Ended { why, .. } => {
+                        assert_eq!(why, "StillRunning");
+                        break;
+                    }
+                    EventKind::ToolOutput { .. } => {}
+                    other => panic!("unexpected event: {other:?}"),
+                }
+            }
+            assert_eq!(outcomes, [psyche_types::How::Cut]);
+            assert_eq!(returned, [(Delivery::Immediate, false)]);
+        }
+        assert!(matches!(live.stop().await, Err(Error::Failure(reason))
+            if reason.contains("could not be confirmed as ended")));
+        live.close().await.unwrap();
         assert_eq!(self.adapter.sends.load(SeqCst), 1);
     }
 
@@ -264,7 +292,7 @@ impl Session {
 }
 
 #[test]
-fn interrupted_read_blocks_resume_until_its_worker_is_gone() {
+fn interrupted_read_opens_and_returns_words_once_without_restarting_the_worker() {
     let stopping = Arc::new(Notify::new());
     let session = Session::new(Kind::Read, Some(stopping.clone()));
     host(async {
@@ -272,13 +300,13 @@ fn interrupted_read_blocks_resume_until_its_worker_is_gone() {
         live.say("next", Delivery::Immediate).await.unwrap();
         stopping.notified().await;
     });
-    host(session.blocked(None));
-    host(session.blocked(Some("more")));
-    host(session.resume(None, &[(RunId(1), "Answer")]));
+    host(session.guarded(true));
+    host(session.guarded(false));
+    host(session.resume(Some("next"), &[(RunId(2), "Answer")]));
 }
 
 #[test]
-fn still_running_outward_worker_blocks_new_work_on_same_handle_and_reopen() {
+fn still_running_outward_worker_blocks_the_old_handle_and_guards_reopening() {
     let session = Session::new(Kind::Outward, None);
     host(async {
         let (live, act) = session.start().await;
@@ -288,7 +316,7 @@ fn still_running_outward_worker_blocks_new_work_on_same_handle_and_reopen() {
             Err(Error::Busy)
         );
     });
-    host(session.blocked(Some("next")));
+    host(session.guarded(false));
     host(session.resume(Some("next"), &[(RunId(2), "Answer")]));
 }
 

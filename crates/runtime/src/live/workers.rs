@@ -44,6 +44,9 @@ impl Workers {
         let mut left = Vec::new();
         for receipt in &self.descendants {
             let Some(processes) = self.tools.survivors(&receipt.identity).await else {
+                if stop_survivor(&*self.tools, &receipt.identity).await {
+                    continue;
+                }
                 return Some(UNCONFIRMED.into());
             };
             for (pid, name) in processes {
@@ -223,12 +226,9 @@ pub(super) async fn settle(
         reconciled = true;
         match tools.survivors(&receipt.identity).await {
             Some(processes) if processes.is_empty() => continue,
-            None if !tracked => {
-                if !stop_survivor(tools, &receipt.identity).await {
-                    return Err(super::Error::Failure(UNCONFIRMED.into()));
-                }
-                continue;
-            }
+            // An unavailable listing is not proof of exit. Keep the same
+            // launch under observation if reopening cannot confirm it either.
+            None if stop_survivor(tools, &receipt.identity).await => continue,
             _ => {}
         }
         if !tracked {

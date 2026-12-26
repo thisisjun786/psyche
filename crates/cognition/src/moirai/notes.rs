@@ -25,27 +25,67 @@ fn stopped(cx: &Cx) -> bool {
 // The committed record sequence and original position survive filtering and replay.
 type FactId = (u64, usize);
 
-fn replaced_seq(key: &str) -> Option<u64> {
-    let (seq, line) = key.strip_prefix("replace/")?.split_once('/')?;
-    if line.trim().is_empty() || !seq.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    seq.parse().ok()
-}
-
-const INVALIDATION: &str = "What was noted for this record no longer holds.";
+const INVALIDATION: &str = "The identified fact no longer holds.";
 
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    const STOP_WORDS: &[&str] = &[
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "for",
+        "from",
+        "i",
+        "in",
+        "is",
+        "it",
+        "my",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "this",
+        "to",
+        "was",
+        "we",
+        "with",
+        "you",
+        "그",
+        "그리고",
+        "나",
+        "나는",
+        "내",
+        "내가",
+        "너",
+        "이",
+        "저",
+        "저는",
+        "제",
+        "제가",
+    ];
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
+        .filter(|word| !STOP_WORDS.contains(&word.as_str()))
+        .map(|mut word| {
+            // Use the same key for both sides even when Korean particles differ.
+            let mut chars = word.chars();
+            if let (Some('가'..='힣'), Some('가'..='힣')) = (chars.next(), chars.next()) {
+                word.truncate(word.len() - chars.as_str().len());
+            }
+            word
+        })
 }
 
 #[derive(Default)]
 struct Session {
     epoch: u64,
-    said: HashSet<FactId>,
-    invalidated: HashSet<u64>,
+    said: HashMap<FactId, super::FactPlace>,
+    invalidated: HashSet<FactId>,
 }
 
 type Sessions = HashMap<(Owner, String), Arc<Mutex<Session>>>;
@@ -76,7 +116,7 @@ impl Recall {
 
     /// Supply the retained notes for this owner and session after replay or withdrawal.
     pub fn restore(&self, owner: &Owner, session: &str, notes: &[Note]) {
-        let mut said = HashSet::new();
+        let mut said = HashMap::new();
         let mut invalidated = HashSet::new();
         for note in notes {
             if note.seen != Seen::ModelOnly {
@@ -88,8 +128,9 @@ impl Recall {
             if body["kind"] == "moirai.invalidation"
                 && body["text"] == INVALIDATION
                 && let Some(seq) = body["seq"].as_u64()
+                && let Some(position) = body["position"].as_u64()
             {
-                invalidated.insert(seq);
+                invalidated.insert((seq, position as usize));
             } else if body["kind"] == "moirai"
                 && !note.from.is_empty()
                 && let Ok(ids) = serde_json::from_value::<Vec<FactId>>(body["ids"].take())
@@ -97,7 +138,11 @@ impl Recall {
                     .as_array()
                     .is_some_and(|v| v.len() == ids.len())
             {
-                said.extend(ids);
+                for (i, id) in ids.into_iter().enumerate() {
+                    if let Some(place) = super::FactPlace::from_fact(id.0, &body["facts"][i]) {
+                        said.insert(id, place);
+                    }
+                }
             }
         }
         let index = self.session(owner, session);
@@ -127,12 +172,17 @@ impl Recall {
             return Ok(vec![]);
         }
         // Receipts outlive the correcting record. Read them after the live rows.
-        let replaced: HashSet<_> = super::finished(self.seat.as_ref(), owner)
+        let replaced: Vec<_> = super::finished(self.seat.as_ref(), owner)
             .await
             .map_err(|e| PlugError(e.0))?
-            .into_iter()
-            .filter_map(|key| replaced_seq(&key.0))
+            .iter()
+            .filter_map(super::told::replaced)
             .collect();
+        let obsolete = |p: &super::FactPlace| {
+            replaced
+                .iter()
+                .any(|(line, start, end)| p.line == *line && p.start < *end && *start < p.end)
+        };
         let mut state = index.lock().unwrap_or_else(PoisonError::into_inner);
         if state.epoch != epoch || stopped(cx) {
             return Ok(vec![]);
@@ -145,15 +195,16 @@ impl Recall {
             let pending: BTreeSet<_> = state
                 .said
                 .iter()
-                .map(|&(seq, _)| seq)
-                .filter(|seq| replaced.contains(seq) && !state.invalidated.contains(seq))
+                .filter_map(|(id, place)| {
+                    (obsolete(place) && !state.invalidated.contains(id)).then_some(*id)
+                })
                 .collect();
-            for seq in pending {
+            for (seq, position) in pending {
                 if stopped(cx) {
                     return Ok(vec![]);
                 }
                 let text =
-                    json!({"kind":"moirai.invalidation","seq":seq,"text":INVALIDATION}).to_string();
+                    json!({"kind":"moirai.invalidation","seq":seq,"position":position,"text":INVALIDATION}).to_string();
                 let Some(left) = budget.checked_sub(text.len()) else {
                     break;
                 };
@@ -167,11 +218,12 @@ impl Recall {
                     from,
                     seen: Seen::ModelOnly,
                 });
-                invalidated.push(seq);
+                invalidated.push((seq, position));
             }
         }
 
         let mut ids = Vec::new();
+        let mut places = Vec::new();
         let mut from = Vec::new();
         let mut packed = Vec::new();
         let mut chars = json!({"kind":"moirai","facts":[],"ids":[]})
@@ -179,10 +231,7 @@ impl Recall {
             .len();
         'records: for record in records.into_iter().rev() {
             let proposal = record.proposal;
-            if replaced.contains(&record.seq)
-                || record.owner != *owner
-                || proposal.kind != "memory"
-                || proposal.made_from.is_empty()
+            if record.owner != *owner || proposal.kind != "memory" || proposal.made_from.is_empty()
             {
                 continue;
             }
@@ -197,6 +246,9 @@ impl Recall {
                     return Ok(vec![]);
                 }
                 let id = (record.seq, position);
+                let Some(place) = super::FactPlace::from_fact(record.seq, fact) else {
+                    continue;
+                };
                 let (Some(date), Some(text), Some(quote), Some(standing)) = (
                     fact["date"].as_str(),
                     fact["text"].as_str(),
@@ -208,8 +260,9 @@ impl Recall {
                 if date.trim().is_empty()
                     || text.trim().is_empty()
                     || !fact["message"].is_string()
-                    || fact.as_object().is_none_or(|fields| fields.len() != 5)
-                    || state.said.contains(&id)
+                    || fact.as_object().is_none_or(|fields| fields.len() != 7)
+                    || state.said.contains_key(&id)
+                    || obsolete(&place)
                 {
                     continue;
                 }
@@ -230,6 +283,7 @@ impl Recall {
                 chars = next;
                 packed.push(fact.clone());
                 ids.push(id);
+                places.push(place);
                 for source in &proposal.made_from {
                     if !from.contains(source) {
                         from.push(source.clone());
@@ -251,7 +305,7 @@ impl Recall {
             );
         }
         // No await after taking the session lock. Undo only this attempt's additions.
-        state.said.extend(ids.iter().copied());
+        state.said.extend(ids.iter().copied().zip(places));
         state.invalidated.extend(invalidated.iter().copied());
         if stopped(cx) {
             for id in ids {
@@ -307,5 +361,30 @@ impl Plug<Ended> for Recall {
                 Look::Nothing
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashSet, words};
+
+    fn matches(query: &str, fact: &str) -> bool {
+        let terms: HashSet<_> = words(query).collect();
+        words(fact).any(|word| terms.contains(&word))
+    }
+
+    #[test]
+    fn matches_two_initial_hangul_syllables_or_exact_english_words() {
+        assert!(matches("서울에서?", "서울로"));
+        assert!(matches("커피", "커피를"));
+        assert!(matches("I prefer TEA", "the tea."));
+    }
+
+    #[test]
+    fn ignores_common_words_and_unrelated_prefixes() {
+        assert!(!matches("I saw the moon", "i heard THE rain"));
+        assert!(!matches("저는 서울", "저는 서점"));
+        assert!(!matches("서울", "남서울"));
+        assert!(!matches("tea", "team"));
     }
 }

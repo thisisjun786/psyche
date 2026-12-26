@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
 //! Preserve original observations. Only a person or a settled act can support a fact.
-use super::super::day;
+use super::super::{FactPlace, day, told::replacement_key};
 use super::{proposal, rules};
 use psyche_outlets::{
     At, Json,
@@ -16,7 +16,11 @@ fn invalid() -> WorkerError {
     WorkerError("invalid journal evidence".into())
 }
 
-pub(super) fn bundle(stretch: Stretch, memories: &[Record]) -> Result<Value, WorkerError> {
+pub(super) fn bundle(
+    stretch: Stretch,
+    memories: &[Record],
+    replaced: &[(String, usize, usize)],
+) -> Result<Value, WorkerError> {
     let mut ids = HashSet::new();
     let mut lines = Vec::new();
     let mut kept = Vec::new();
@@ -44,9 +48,12 @@ pub(super) fn bundle(stretch: Stretch, memories: &[Record]) -> Result<Value, Wor
             let body: Value = serde_json::from_str(&r.proposal.body.0).map_err(|_| invalid())?;
             for f in body["facts"].as_array().ok_or_else(invalid)? {
                 if f["message"] == line.source.id {
-                    kept.push(json!({"message":line.source.id,"quote":f["quote"]}));
+                    kept.push(json!({"message":line.source.id,"quote":f["quote"],"start":f["start"],"end":f["end"]}));
                 }
             }
+        }
+        for (id, start, end) in replaced.iter().filter(|(id, _, _)| *id == line.source.id) {
+            kept.push(json!({"message":id,"start":start,"end":end}));
         }
         item["id"] = json!(line.source.id);
         item["revision"] = json!(line.source.revision);
@@ -59,42 +66,37 @@ pub(super) fn bundle(stretch: Stretch, memories: &[Record]) -> Result<Value, Wor
 
 pub(super) fn configure(run: &mut Private, verify: bool) {
     run.lane.0.push_str("/journal");
-    run.instructions.push_str("\nThe original lines are in order. Only by=person can support a personal statement. Agent speech and notes are context only. A settled act can support its recorded result only. Quote the exact result, set how to its recorded status, and never infer success from speech. Omit any passage overlapping a kept quote. For an explicit correction of a supplied note, put its old record number in replaces. Otherwise omit replaces and how. Use line id as message.");
+    run.instructions.push_str("\nThe original lines are in order. Only by=person can support a personal statement. Agent speech and notes are context only. A settled act can support its recorded result only. Quote the exact result, set how to its recorded status, and never infer success from speech. Omit any passage overlapping a kept byte range. For an explicit correction of a supplied note, copy the corresponding pair [record, position] from its ids into replaces. Otherwise omit replaces and how. Use line id as message.");
     if !verify {
         let mut schema = rules::schema(false);
         let props = &mut schema["properties"]["facts"]["items"]["properties"];
         props["how"] = json!({"enum":["Done","Failed","Blocked","Cut","Unknown"]});
-        props["replaces"] = json!({"type":"integer","minimum":1});
+        props["replaces"] = json!({"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0}});
         run.shape.schema = Json(schema.to_string());
     }
 }
 
-fn overlaps(text: &str, quote: &str, kept: &str) -> bool {
-    let Some(start) = text.find(quote) else {
-        return false;
-    };
-    !kept.is_empty()
-        && text
-            .match_indices(kept)
-            .any(|(other, _)| other < start + quote.len() && start < other + kept.len())
-}
-
-fn cited_note(lines: &[Value], seq: u64) -> bool {
-    lines.iter().any(|l| {
-        if l["by"] != "note" {
-            return false;
-        }
-        let Some(text) = l["text"].as_str() else {
-            return false;
-        };
-        let Ok(note) = serde_json::from_str::<Value>(text) else {
-            return false;
-        };
-        note["kind"] == "moirai"
-            && note["ids"]
-                .as_array()
-                .is_some_and(|ids| ids.iter().any(|i| i[0] == seq))
-    })
+fn cited_note(lines: &[Value], id: &Value) -> Option<FactPlace> {
+    let (record, _): (u64, usize) = serde_json::from_value(id.clone()).ok()?;
+    lines
+        .iter()
+        .filter(|l| {
+            l["by"] == "note"
+                && matches!(l["plug"].as_str(), Some("moirai.heard" | "moirai.opening"))
+        })
+        .find_map(|l| {
+            let note: Value = serde_json::from_str(l["text"].as_str()?).ok()?;
+            if note["kind"] != "moirai" {
+                return None;
+            }
+            let pos = note["ids"].as_array()?.iter().position(|i| i == id)?;
+            let place = FactPlace::from_fact(record, &note["facts"][pos])?;
+            l["from"]
+                .as_array()?
+                .iter()
+                .any(|s| s["id"] == place.line)
+                .then_some(place)
+        })
 }
 
 fn plain(f: &Value) -> Value {
@@ -102,6 +104,8 @@ fn plain(f: &Value) -> Value {
     if let Some(o) = copy.as_object_mut() {
         o.remove("how");
         o.remove("replaces");
+        o.remove("start");
+        o.remove("end");
     }
     copy
 }
@@ -133,6 +137,9 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
     let mut refs = Vec::new();
     let mut corrections = Vec::new();
     for f in candidates {
+        if !verify && (f.get("start").is_some() || f.get("end").is_some()) {
+            return Err(invalid());
+        }
         let Some(line) = lines.iter().find(|l| l["id"] == f["message"]) else {
             continue;
         };
@@ -153,15 +160,18 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
             }
             _ => continue,
         }
+        let Some(start) = text.find(quote) else {
+            continue;
+        };
+        let end = start + quote.len();
         if input["kept"]
             .as_array()
             .ok_or_else(invalid)?
             .iter()
             .any(|k| {
                 k["message"] == f["message"]
-                    && k["quote"]
-                        .as_str()
-                        .is_some_and(|q| overlaps(text, quote, q))
+                    && k["start"].as_u64().is_some_and(|s| s < end as u64)
+                    && k["end"].as_u64().is_some_and(|e| (start as u64) < e)
             })
         {
             continue;
@@ -173,14 +183,17 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
             continue;
         }
         if let Some(old) = f.get("replaces") {
-            let seq = old.as_u64().ok_or_else(invalid)?;
-            if !cited_note(lines, seq) {
+            let Some(place) = cited_note(lines, old) else {
                 continue;
-            }
+            };
             if verify {
-                corrections.push(json!({"old":seq,"line":line["id"]}));
+                corrections.push(
+                    json!({"old":place.line,"start":place.start,"end":place.end,"line":line["id"]}),
+                );
             }
         }
+        fact["start"] = json!(start);
+        fact["end"] = json!(end);
         let source = SourceRef {
             id: line["id"].as_str().ok_or_else(invalid)?.into(),
             revision: line["revision"].as_u64().ok_or_else(invalid)?,
@@ -218,6 +231,9 @@ pub(super) fn checked(step: &Step, input: &Value, answer: Value) -> Result<Propo
         "draft"
     };
     let mut body = json!({"facts":facts});
+    if let Some(unread) = input.get("unread") {
+        body["unread"] = unread.clone();
+    }
     if !corrections.is_empty() {
         body["corrections"] = json!(corrections);
     }
@@ -323,14 +339,16 @@ pub(super) fn replacement(
             continue;
         };
         for change in changes {
-            let old = change["old"].as_u64().ok_or_else(invalid)?;
+            let old = change["old"].as_str().ok_or_else(invalid)?;
+            let start = change["start"].as_u64().ok_or_else(invalid)? as usize;
+            let end = change["end"].as_u64().ok_or_else(invalid)? as usize;
             let line = r
                 .proposal
                 .made_from
                 .iter()
                 .find(|s| s.id == change["line"])
                 .ok_or_else(invalid)?;
-            let key = StepKey(format!("replace/{old}/{}", line.id));
+            let key = replacement_key(old, start, end, &line.id);
             if done.contains(&key) {
                 continue;
             }

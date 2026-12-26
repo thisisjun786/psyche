@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
 
-use super::{Moirai, Recall, Remember, seat::Seat};
+use super::{FactPlace, Moirai, Recall, Remember, seat::Seat};
 use psyche_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
     commit::{Claimed, Commit, Committed, Unsure},
@@ -122,7 +122,7 @@ fn immediate_correction_outlives_its_withdrawn_line() {
     seat.put(&new.source);
     let replace = block(remember.replace(
         &owner,
-        rows[0].seq,
+        selected(&rows[0], 0),
         &new,
         "My appointment is Tuesday.",
         SPOKEN,
@@ -169,6 +169,11 @@ fn fact(line: &Line, quote: &str) -> Value {
         "message":line.source.id, "date":"2023-12-31",
         "text":quote, "quote":quote, "standing":false
     })
+}
+
+fn selected(row: &psyche_outlets::commit::Record, position: usize) -> FactPlace {
+    let body: Value = serde_json::from_str(&row.proposal.body.0).unwrap();
+    FactPlace::from_fact(row.seq, &body["facts"][position]).unwrap()
 }
 
 #[test]
@@ -250,7 +255,10 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
         assert_eq!(proposal.kind, kind);
         assert_eq!(proposal.made_from, std::slice::from_ref(&person.source));
         let body: Value = serde_json::from_str(&proposal.body.0).unwrap();
-        assert_eq!(body["facts"], json!([accepted]));
+        let mut expected = accepted.clone();
+        expected["start"] = json!(kept.len() + 1);
+        expected["end"] = json!(both.len());
+        assert_eq!(body["facts"], json!([expected]));
         assert!(matches!(
             block(seat.commit(held, proposal)).unwrap(),
             Committed::Written(_)
@@ -386,7 +394,7 @@ fn verified_correction_emits_a_separate_durable_replacement_step() {
     let worker = Moirai::new(seat.clone(), "model".into(), "low".into())
         .with_past(Arc::new(History(Some(stretch))));
     let mut correction = fact(&change, "The ferry leaves Tuesday.");
-    correction["replaces"] = json!(1);
+    correction["replaces"] = json!([1, 0]);
     for answer in [json!({"facts":[correction]}), json!({"keep":[0]})] {
         let Some(Todo::Ask(step, runs)) = block(worker.next(&owner, END)).unwrap() else {
             panic!("expected draw or verification")
@@ -411,7 +419,7 @@ fn verified_correction_emits_a_separate_durable_replacement_step() {
     let Some(Todo::Ready(step, p)) = block(worker.next(&owner, END)).unwrap() else {
         panic!("missing replacement")
     };
-    assert_eq!(step.key.0, "replace/1/update");
+    assert_eq!(step.key.0, "replace/first/0-24/update");
     let Claimed::Yours(claim) = block(seat.claim(step, END, 100, 3)).unwrap() else {
         panic!("missing claim")
     };
@@ -424,4 +432,446 @@ fn verified_correction_emits_a_separate_durable_replacement_step() {
     assert!(!notes[0].text.contains("Monday"));
     seat.withdraw("update");
     assert!(heard(&Recall::new(dir.open()), &owner, "later", "ferry").is_empty());
+}
+
+// ---- Reproduction of the design discussion. Append to the end of past_tests.rs.
+struct Many(Vec<(SourceRef, Option<Stretch>)>);
+impl Past for Many {
+    fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+        Box::pin(async move { Ok(self.0.iter().map(|(s, _)| (s.clone(), END)).collect()) })
+    }
+    fn stretch<'a>(
+        &'a self,
+        _: &'a Owner,
+        source: &'a SourceRef,
+    ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+        Box::pin(async move {
+            match self.0.iter().find(|(s, _)| s == source) {
+                Some((_, None)) => Err(Unsure("damaged journal".into())),
+                Some((_, s)) => Ok(s.clone()),
+                None => Ok(None),
+            }
+        })
+    }
+}
+fn stretch_of(id: &str, lines: Vec<Line>) -> Stretch {
+    Stretch {
+        source: source(id),
+        session: "s".into(),
+        lines,
+    }
+}
+fn worker_on(seat: &Arc<Seat>, all: Vec<(SourceRef, Option<Stretch>)>) -> Moirai {
+    Moirai::new(seat.clone(), "model".into(), "low".into()).with_past(Arc::new(Many(all)))
+}
+fn next_ask(
+    w: &Moirai,
+    owner: &Owner,
+) -> (psyche_outlets::commit::Step, psyche_outlets::run::Private) {
+    let Some(Todo::Ask(step, runs)) = block(w.next(owner, END)).unwrap() else {
+        panic!("expected private work")
+    };
+    (step, *runs.first)
+}
+fn settle_with(seat: &Arc<Seat>, w: &Moirai, owner: &Owner, answer: Value, short: bool) -> Value {
+    let (step, mut run) = next_ask(w, owner);
+    if short {
+        run = w.shorter(&step, &run).expect("a shorter request");
+    }
+    let Claimed::Yours(claim) = block(seat.claim(step.clone(), END, 100, 3)).unwrap() else {
+        panic!("expected claim")
+    };
+    let p = w
+        .read(
+            &step,
+            &[Asked {
+                run: &run,
+                answer: &Json(answer.to_string()),
+            }],
+        )
+        .unwrap();
+    let body = serde_json::from_str(&p.body.0).unwrap();
+    assert!(matches!(
+        block(seat.commit(claim, p)).unwrap(),
+        Committed::Written(_)
+    ));
+    body
+}
+fn put_all(seat: &Arc<Seat>, s: &Stretch) {
+    seat.put(&s.source);
+    for l in &s.lines {
+        seat.put(&l.source);
+    }
+}
+
+/// Two things from one conversation. The person corrects one of them.
+#[test]
+fn a_correction_leaves_the_other_memories_of_that_conversation() {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "p", "a").unwrap();
+    let (a, b) = (
+        said("a", By::Person, "My appointment is Monday."),
+        said("b", By::Person, "I am allergic to peanuts."),
+    );
+    let s = stretch_of("talk", vec![a.clone(), b.clone()]);
+    put_all(&seat, &s);
+    let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
+    settle_with(
+        &seat,
+        &w,
+        &owner,
+        json!({"facts":[fact(&a, "My appointment is Monday."), fact(&b, "I am allergic to peanuts.")]}),
+        false,
+    );
+    settle_with(&seat, &w, &owner, json!({"keep":[0,1]}), false);
+    let row = block(seat.read("moirai", &owner, 0, 10))
+        .unwrap()
+        .into_iter()
+        .find(|r| r.proposal.kind == "memory")
+        .unwrap();
+    assert!(
+        heard(&Recall::new(seat.clone()), &owner, "before", "peanuts")[0]
+            .text
+            .contains("allergic")
+    );
+    let new = said("c", By::Person, "My appointment is Tuesday.");
+    seat.put(&new.source);
+    block(Remember::new(seat.clone()).replace(
+        &owner,
+        selected(&row, 0),
+        &new,
+        "My appointment is Tuesday.",
+        END,
+    ))
+    .unwrap();
+    let after = heard(&Recall::new(seat), &owner, "after", "peanuts");
+    assert!(
+        after.iter().any(|n| n.text.contains("allergic")),
+        "the allergy is gone too: {after:?}"
+    );
+}
+/// Too long once. The request is halved, the step is closed for the whole conversation.
+#[test]
+fn a_long_conversation_keeps_what_was_said_first() {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "p", "a").unwrap();
+    let lines: Vec<_> = (0..8)
+        .map(|i| {
+            said(
+                &format!("l{i}"),
+                By::Person,
+                if i == 0 {
+                    "I am allergic to peanuts."
+                } else {
+                    "The weather is fine."
+                },
+            )
+        })
+        .collect();
+    let s = stretch_of("long", lines);
+    put_all(&seat, &s);
+    let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
+    settle_with(&seat, &w, &owner, json!({"facts":[]}), true);
+    let again = block(w.next(&owner, END)).unwrap();
+    assert!(
+        again.is_some(),
+        "the first half was never read and no step is left for it"
+    );
+}
+/// The draft fitted, its check did not. The kept fact stands in the first line.
+#[test]
+fn a_shortened_check_does_not_drop_what_it_kept() {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "p", "a").unwrap();
+    let lines: Vec<_> = (0..8)
+        .map(|i| {
+            said(
+                &format!("l{i}"),
+                By::Person,
+                if i == 0 {
+                    "I am allergic to peanuts."
+                } else {
+                    "The weather is fine."
+                },
+            )
+        })
+        .collect();
+    let s = stretch_of("long", lines.clone());
+    put_all(&seat, &s);
+    let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
+    settle_with(
+        &seat,
+        &w,
+        &owner,
+        json!({"facts":[fact(&lines[0], "I am allergic to peanuts.")]}),
+        false,
+    );
+    let body = settle_with(&seat, &w, &owner, json!({"keep":[0]}), true);
+    assert_eq!(
+        body["facts"].as_array().unwrap().len(),
+        1,
+        "the model said keep, the record says {body}"
+    );
+}
+/// The same noun with another particle.
+#[test]
+fn korean_is_recalled_with_another_particle() {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "p", "a").unwrap();
+    let line = said("k", By::Person, "보고서 마감은 금요일이야.");
+    let s = stretch_of("ko", vec![line.clone()]);
+    put_all(&seat, &s);
+    let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
+    settle_with(
+        &seat,
+        &w,
+        &owner,
+        json!({"facts":[fact(&line, "보고서 마감은 금요일이야.")]}),
+        false,
+    );
+    settle_with(&seat, &w, &owner, json!({"keep":[0]}), false);
+    let found = |q: &str| !heard(&Recall::new(seat.clone()), &owner, q, q).is_empty();
+    assert!(found("마감은 언제야?"));
+    assert!(found("마감이 언제였지?"), "마감은 is found, 마감이 is not");
+}
+/// One conversation cannot be read, now and later. The next one can.
+#[test]
+fn an_unreadable_conversation_does_not_hold_back_the_others() {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "p", "a").unwrap();
+    let s = stretch_of("good", vec![said("g", By::Person, "I sail.")]);
+    put_all(&seat, &s);
+    seat.put(&source("bad"));
+    let w = worker_on(
+        &seat,
+        vec![(source("bad"), None), (s.source.clone(), Some(s))],
+    );
+    let next = block(w.next(&owner, END));
+    assert!(
+        matches!(next, Ok(Some(_))),
+        "nothing is drawn any more: {:?}",
+        next.err()
+    );
+    settle_with(&seat, &w, &owner, json!({"facts":[]}), false);
+    assert!(matches!(block(w.next(&owner,END)),Err(e) if e.0=="damaged journal"));
+}
+
+#[test]
+fn shortened_draws_finish_each_line_once_across_restarts() {
+    let dir = Scratch::new();
+    let owner = Owner::new("app", "reader", "agent").unwrap();
+    let lines = (0..8)
+        .map(|i| said(&format!("line/{i}"), By::Person, "I sail."))
+        .collect();
+    let s = stretch_of("parts", lines);
+    put_all(&dir.open(), &s);
+    let mut seen = Vec::new();
+    for count in [8, 4, 2, 1] {
+        let seat = dir.open();
+        let w = worker_on(&seat, vec![(s.source.clone(), Some(s.clone()))]);
+        let (step, run) = next_ask(&w, &owner);
+        if count < 8 {
+            assert!(step.key.0.contains("line/0"));
+            assert!(step.key.0.contains(&format!("line/{}", count - 1)));
+        }
+        let short = count > 1;
+        let asked = if short {
+            w.shorter(&step, &run).unwrap()
+        } else {
+            run
+        };
+        let data: Value = serde_json::from_str(&asked.input).unwrap();
+        let read = data["lines"].as_array().unwrap();
+        seen.extend(read.iter().map(|l| l["id"].as_str().unwrap().to_owned()));
+        let mut answer = json!({"facts":[]});
+        if count == 8 {
+            answer = json!({"facts":[fact(&s.lines[7],"I sail.")]});
+        }
+        let body = settle_with(&seat, &w, &owner, answer, short);
+        if short {
+            let ids: Vec<_> = (0..count / 2).map(|i| format!("line/{i}")).collect();
+            assert_eq!(body["unread"], json!(ids));
+        }
+        if count == 8 {
+            let (_, check) = next_ask(&w, &owner);
+            assert_eq!(
+                serde_json::from_str::<Value>(&check.input).unwrap()["lines"],
+                data["lines"]
+            );
+            settle_with(&seat, &w, &owner, json!({"keep":[0]}), true);
+        }
+    }
+    seen.sort();
+    assert_eq!(
+        seen,
+        s.lines
+            .iter()
+            .map(|l| l.source.id.clone())
+            .collect::<Vec<_>>()
+    );
+    let w = worker_on(&dir.open(), vec![(s.source.clone(), Some(s))]);
+    assert!(block(w.next(&owner, END)).unwrap().is_none());
+}
+
+#[test]
+fn corrected_span_survives_withdrawal_rereading_and_restart() {
+    let owner = Owner::new("app", "reader", "agent").unwrap();
+    let right = "I travel by rail.";
+    let wrong = "The meeting is Monday.";
+    let both = format!("{right} {wrong}");
+    let line = said("shared/line", By::Person, &both);
+    let mut s = stretch_of("talk", vec![line.clone()]);
+    if let Some(path) = std::env::var_os("MOIRAI_REREAD_DIR") {
+        let seat = Arc::new(Seat::open(&PathBuf::from(path)));
+        s.source.revision = 2;
+        let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
+        assert!(block(w.next(&owner, END)).unwrap().is_none());
+        let recall = Recall::new(seat.clone());
+        let notes = heard(&recall, &owner, "fresh", "meeting rail sailing");
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].text.contains("Tuesday") && notes[0].text.contains("rail"));
+        assert!(!notes[0].text.contains("Monday") && !notes[0].text.contains("sailing"));
+        seat.withdraw("update");
+        let later = heard(&recall, &owner, "later", "meeting rail");
+        assert_eq!(later.len(), 1);
+        assert!(later[0].text.contains("rail") && !later[0].text.contains("meeting"));
+        return;
+    }
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let other = said("gone", By::Person, "I enjoy sailing.");
+    s.lines.push(other.clone());
+    put_all(&seat, &s);
+    let w = worker_on(&seat, vec![(s.source.clone(), Some(s.clone()))]);
+    settle_with(
+        &seat,
+        &w,
+        &owner,
+        json!({"facts":[fact(&line,right),fact(&line,wrong),fact(&other,"I enjoy sailing.")]}),
+        false,
+    );
+    settle_with(&seat, &w, &owner, json!({"keep":[0,1,2]}), false);
+    let rows = block(seat.read("moirai", &owner, 0, 10)).unwrap();
+    let place = selected(&rows[1], 1);
+    assert_eq!((place.start, place.end), (right.len() + 1, both.len()));
+    let recall = Recall::new(seat.clone());
+    let mut previous = heard(&recall, &owner, "other", "rail meeting");
+    let change = said("update", By::Person, "The meeting is Tuesday.");
+    seat.put(&change.source);
+    block(Remember::new(seat.clone()).replace(
+        &owner,
+        place,
+        &change,
+        "The meeting is Tuesday.",
+        END,
+    ))
+    .unwrap();
+    let notice = heard(&recall, &owner, "other", "Monday");
+    assert_eq!(notice.len(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(&notice[0].text).unwrap()["position"],
+        1
+    );
+    previous.extend(notice);
+    let replay = Recall::new(seat.clone());
+    replay.restore(&owner, "other", &previous);
+    assert!(heard(&replay, &owner, "other", "Monday rail").is_empty());
+    seat.withdraw("gone");
+    s.lines.pop();
+    s.source.revision += 1;
+    seat.put(&s.source);
+    let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
+    let body = settle_with(
+        &seat,
+        &w,
+        &owner,
+        json!({"facts":[fact(&line,wrong),fact(&line,&both),fact(&line,right)]}),
+        false,
+    );
+    assert_eq!(body["facts"].as_array().unwrap().len(), 1);
+    assert_eq!(body["facts"][0]["quote"], right);
+    settle_with(&seat, &w, &owner, json!({"keep":[0]}), false);
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let output = process::Command::new(std::env::current_exe().unwrap())
+        .arg("--exact")
+        .arg(format!(
+            "{module}::corrected_span_survives_withdrawal_rereading_and_restart"
+        ))
+        .env("MOIRAI_REREAD_DIR", &dir.0)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && log.contains("1 passed"), "{log}");
+}
+
+/// Corrected once. Later the person forgets something else said in the same conversation, so it is read again.
+#[test]
+fn a_corrected_memory_does_not_come_back_when_another_line_is_forgotten() {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "p", "a").unwrap();
+    let (a, b) = (
+        said("a", By::Person, "My appointment is Monday."),
+        said("b", By::Person, "I sail."),
+    );
+    let s = stretch_of("talk", vec![a.clone(), b.clone()]);
+    put_all(&seat, &s);
+    let w = worker_on(&seat, vec![(s.source.clone(), Some(s.clone()))]);
+    settle_with(
+        &seat,
+        &w,
+        &owner,
+        json!({"facts":[fact(&a, "My appointment is Monday."), fact(&b, "I sail.")]}),
+        false,
+    );
+    settle_with(&seat, &w, &owner, json!({"keep":[0,1]}), false);
+    let row = block(seat.read("moirai", &owner, 0, 10))
+        .unwrap()
+        .into_iter()
+        .find(|r| r.proposal.kind == "memory")
+        .unwrap();
+    let new = said("c", By::Person, "My appointment is Tuesday.");
+    seat.put(&new.source);
+    block(Remember::new(seat.clone()).replace(
+        &owner,
+        selected(&row, 0),
+        &new,
+        "My appointment is Tuesday.",
+        END,
+    ))
+    .unwrap();
+    assert!(
+        !heard(&Recall::new(seat.clone()), &owner, "one", "appointment")
+            .iter()
+            .any(|n| n.text.contains("Monday"))
+    );
+    seat.withdraw("b");
+    let mut again = s;
+    again.source.revision += 1;
+    again.lines.retain(|l| l.source.id != "b");
+    seat.put(&again.source);
+    let w = worker_on(&seat, vec![(again.source.clone(), Some(again))]);
+    if let Ok(Some(Todo::Ask(..))) = block(w.next(&owner, END)) {
+        settle_with(
+            &seat,
+            &w,
+            &owner,
+            json!({"facts":[fact(&a, "My appointment is Monday.")]}),
+            false,
+        );
+        if let Ok(Some(Todo::Ask(..))) = block(w.next(&owner, END)) {
+            settle_with(&seat, &w, &owner, json!({"keep":[0]}), false);
+        }
+    }
+    let notes = heard(&Recall::new(seat), &owner, "two", "appointment");
+    assert!(
+        !notes.iter().any(|n| n.text.contains("Monday")),
+        "the wrong memory is back: {}",
+        notes[0].text
+    );
 }

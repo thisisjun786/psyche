@@ -211,7 +211,7 @@ fn check_complete(dir: &Path, attempted: Step, now: At) {
     assert_eq!(rows[1].proposal.kind, "memory");
     for row in &rows {
         assert_eq!(row.proposal.made_from, citations(1));
-        assert_eq!(row.proposal.body, answer(false));
+        assert_eq!(row.proposal.body.0, super::tests::stored().to_string());
     }
     assert!(rows[0].seq < rows[1].seq);
     assert_ne!(rows[0].key, rows[1].key);

@@ -21,11 +21,16 @@ Agent words and recalled notes can give context but cannot support a fact.
 Each proposal names the lines it quotes. The claim names the stretch.
 
 The host can also offer `Remember` as an outward tool during a session.
-Pass the original person line to `keep` or `replace`. Wait for settlement
+Pass the original person line to `keep` or `replace`. For `replace`, select
+the old fact with `FactPlace::from_fact(record, fact)` using the note's record
+number and the corresponding fact. `start` and `end` are UTF-8 byte offsets
+in the original line, with `end` excluded. Wait for settlement
 before acknowledging it. After a crash, check the exact key with `done`.
 The next recall can use the new fact without waiting for the session to end.
 Background extraction drops overlapping quotes. A replacement receipt
-continues to hide the old record even if the replacement is later forgotten.
+names the old line and byte range and the new line. Overlapping quotes stay
+excluded from recall and extraction even after the replacement is forgotten.
+Other facts from the same record remain eligible.
 Another session which saw the old fact receives one appended invalidation.
 
 Construct `moirai::Moirai::new(seat, model, effort).with_past(past)` using
@@ -39,6 +44,10 @@ An empty result settles the source too. If withdrawing a line hid a verified
 record, a new revision can restore whole surviving person statements verbatim
 in one step. Paraphrases still need verification. The host checks the claim and source
 revision again when it writes. Completed keys survive withdrawal and restart.
+If one stretch cannot be read, the worker tries later stretches and reports
+the error when no other work remains. A shortened draw records the unread
+line IDs. The next draw for that range names its first and last line in the
+key. A shortened check retains every line cited by the draft.
 
 The choice of **how to draw a result remains open**. `moirai::drawing` owns the
 private request, its shape, shortening and the checks that produce one proposal.
@@ -48,7 +57,8 @@ two scripted calls and runs the same crash and competing-worker cases. Neither
 strategy opens a session. The step keys, receipts and recall format stay fixed.
 
 Clone one `Recall` into the opening, heard and ended outlets. Opening returns
-standing facts. Heard matches whole words and omits facts already supplied.
+standing facts. Heard ignores common words and matches whole words or the
+first two Hangul syllables. It omits facts already supplied.
 Ended suggests looking for work after a session. Record the model-only notes
 before sending them. On replay or when discarding a note, call `restore` with
 the retained notes. The host checks their sources before each request and resets

@@ -197,6 +197,15 @@ fn facts() -> Value {
     ]})
 }
 
+pub(super) fn stored() -> Value {
+    let mut body = facts();
+    for (i, (_, text)) in conversation().into_iter().enumerate() {
+        body["facts"][i]["start"] = json!(0);
+        body["facts"][i]["end"] = json!(text.len());
+    }
+    body
+}
+
 pub(super) fn answer(verify: bool) -> Json {
     let body = if verify {
         json!({"keep":[0,1]})
@@ -269,7 +278,7 @@ fn a_host_can_supply_closed_messages_without_a_conversation_store() {
         assert_eq!(proposal.made_from, cited);
         assert_eq!(
             parse(&proposal.body.0),
-            json!({"facts":[facts()["facts"][0]]})
+            json!({"facts":[stored()["facts"][0]]})
         );
         write(&db.seat, held, proposal);
     }
@@ -295,7 +304,7 @@ fn run(seat: &Seat, worker: &Moirai, owner: &Owner, verify: bool) -> Step {
     let proposal = read_one(worker, &step, &asked, &answer(verify));
     assert_eq!(proposal.kind, if verify { "memory" } else { "draft" });
     assert_eq!(proposal.made_from, citations(step.basis[0].revision));
-    assert_eq!(parse(&proposal.body.0), facts());
+    assert_eq!(parse(&proposal.body.0), stored());
     write(seat, held, proposal);
     step
 }
@@ -347,7 +356,7 @@ fn check_note(notes: &[Note], cited: &[SourceRef], seq: u64, positions: &[usize]
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].seen, Seen::ModelOnly);
     assert_eq!(notes[0].from, cited);
-    let body = facts();
+    let body = stored();
     let expected: Vec<_> = positions.iter().map(|&i| &body["facts"][i]).collect();
     let ids: Vec<_> = positions.iter().map(|&i| (seq, i)).collect();
     assert_eq!(
@@ -678,6 +687,8 @@ fn different_sources_share_a_prefix_for_each_stage() {
     let proposal = read_one(&worker, &second, &draw_again, &Json(reply.to_string()));
     assert_eq!(proposal.kind, "draft");
     assert_eq!(proposal.made_from, [line_ref("c", 1)]);
+    reply["facts"][0]["start"] = json!(0);
+    reply["facts"][0]["end"] = json!(TOPIC.len());
     assert_eq!(parse(&proposal.body.0), reply);
     write(&db.seat, hold(&db.seat, &second), proposal);
     same_prefix(&verify, &ask(&worker, &owner).1);
@@ -689,7 +700,14 @@ fn shortened_requests_only_support_whole_retained_messages() {
     let (worker, owner, _) = fixture(db.seat.clone());
     for verify in [false, true] {
         if verify {
-            run(&db.seat, &worker, &owner, false);
+            let (step, asked) = ask(&worker, &owner);
+            let draft = read_one(
+                &worker,
+                &step,
+                &asked,
+                &Json(json!({"facts":[facts()["facts"][1]]}).to_string()),
+            );
+            write(&db.seat, hold(&db.seat, &step), draft);
         }
         let (step, asked) = ask(&worker, &owner);
         let short = worker.shorter(&step, &asked).unwrap();
@@ -700,13 +718,30 @@ fn shortened_requests_only_support_whole_retained_messages() {
         assert_eq!(parse(&asked.input)["lines"], json!(lines));
         assert_eq!(parse(&short.input)["lines"], json!([lines[1]]));
         assert!(worker.shorter(&step, &short).is_none());
-        let proposal = read_one(&worker, &step, &short, &answer(verify));
+        let reply = if verify {
+            Json(json!({"keep":[0]}).to_string())
+        } else {
+            answer(false)
+        };
+        let proposal = read_one(&worker, &step, &short, &reply);
         assert_eq!(proposal.made_from, [line_ref("b", 1)]);
-        assert_eq!(
-            parse(&proposal.body.0),
-            json!({"facts":[facts()["facts"][1]]})
-        );
+        let mut expected = json!({"facts":[stored()["facts"][1]]});
+        if !verify {
+            expected["unread"] = json!(["a"]);
+        }
+        assert_eq!(parse(&proposal.body.0), expected);
     }
+}
+
+#[test]
+fn verification_cannot_shorten_away_either_cited_line() {
+    let db = Scratch::new();
+    let (worker, owner, _) = fixture(db.seat.clone());
+    run(&db.seat, &worker, &owner, false);
+    let (step, asked) = ask(&worker, &owner);
+    assert!(worker.shorter(&step, &asked).is_none());
+    let proposal = read_one(&worker, &step, &asked, &answer(true));
+    assert_eq!(parse(&proposal.body.0), stored());
 }
 
 #[test]

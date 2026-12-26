@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
 //! The replaceable drawing method. Only this adapter splits drawing across
 //! the driver's request, shortening and answer callbacks.
-use super::{ENGINE, Material, Moirai, VERSION, key};
+use super::{ENGINE, Material, Moirai, VERSION, part_key};
 use psyche_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Proposal, Step},
@@ -22,7 +22,11 @@ fn proposal(step: &Step, at: At, kind: &str, body: Value) -> Proposal {
     }
 }
 
-fn prepare(worker: &Moirai, material: Material) -> Result<Todo, WorkerError> {
+fn prepare(
+    worker: &Moirai,
+    material: Material,
+    replaced: &[(String, usize, usize)],
+) -> Result<Todo, WorkerError> {
     let Material {
         step,
         at,
@@ -30,6 +34,7 @@ fn prepare(worker: &Moirai, material: Material) -> Result<Todo, WorkerError> {
         draft,
         stretch,
         memories,
+        range,
     } = material;
     if stretch
         .lines
@@ -46,15 +51,27 @@ fn prepare(worker: &Moirai, material: Material) -> Result<Todo, WorkerError> {
     }
     let verify = draft.is_some();
     let stage = if verify { "verify" } else { "draw" };
-    let mut input = journal::bundle(stretch, &memories)?;
+    let mut input = journal::bundle(stretch, &memories, replaced)?;
+    input["range"] = json!(range);
     if recovering {
         input["recovering"] = json!(true);
     }
     input["step"] = json!(step.key.0);
     input["at"] = json!(at.0);
     if let Some(body) = draft {
-        input["draft"] = serde_json::from_str(&body.0)
+        let mut draft: Value = serde_json::from_str(&body.0)
             .map_err(|_| WorkerError("invalid recorded draft".into()))?;
+        if let Some(unread) = draft["unread"].as_array() {
+            input["lines"]
+                .as_array_mut()
+                .ok_or_else(|| WorkerError("missing lines".into()))?
+                .retain(|l| !unread.contains(&l["id"]));
+        }
+        draft
+            .as_object_mut()
+            .ok_or_else(|| WorkerError("invalid draft".into()))?
+            .remove("unread");
+        input["draft"] = draft;
     }
     let mut run = Private {
         owner: step.owner.clone(),
@@ -93,9 +110,10 @@ fn material(step: &Step, asked: &Private) -> Option<Value> {
     } else {
         "draw"
     };
+    let range: Vec<String> = serde_json::from_value(data["range"].clone()).ok()?;
     (step.owner == asked.owner
         && step.engine == ENGINE
-        && step.key == key(stage, source)
+        && step.key == part_key(stage, source, &range)
         && data["step"] == step.key.0
         && data["at"].is_u64())
     .then_some(data)
@@ -123,9 +141,10 @@ impl Worker for Moirai {
             if let Some(todo) = journal::replacement(&memories, &done)? {
                 return Ok(Some(todo));
             }
+            let replaced: Vec<_> = done.iter().filter_map(super::told::replaced).collect();
             self.oldest(owner, &done, memories)
                 .await?
-                .map(|m| prepare(self, m))
+                .map(|m| prepare(self, m, &replaced))
                 .transpose()
         })
     }
@@ -144,11 +163,33 @@ impl Worker for Moirai {
 
     fn shorter(&self, step: &Step, asked: &Private) -> Option<Private> {
         let mut input = material(step, asked)?;
-        let messages = input["lines"].as_array_mut()?;
+        let mut messages = input["lines"].take();
+        let messages = messages.as_array_mut()?;
         if messages.len() < 2 {
             return None;
         }
-        messages.drain(..messages.len() / 2);
+        if let Some(draft) = input.get("draft") {
+            let facts = draft["facts"].as_array()?;
+            let before = messages.len();
+            messages.retain(|line| {
+                facts.iter().any(|f| {
+                    f["message"] == line["id"]
+                        || (f.get("replaces").is_some() && line["by"] == "note")
+                })
+            });
+            if messages.len() == before || messages.is_empty() {
+                return None;
+            }
+        } else {
+            let mut unread = input["unread"].as_array().cloned().unwrap_or_default();
+            unread.extend(
+                messages
+                    .drain(..messages.len() / 2)
+                    .map(|l| l["id"].clone()),
+            );
+            input["unread"] = json!(unread);
+        }
+        input["lines"] = json!(messages);
         let mut run = asked.clone();
         run.input = input.to_string();
         Some(run)

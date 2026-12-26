@@ -16,7 +16,7 @@ mod drawing;
 mod notes;
 mod told;
 pub use notes::Recall;
-pub use told::Remember;
+pub use told::{FactPlace, Remember};
 
 const ENGINE: &str = "moirai";
 const VERSION: &str = "1";
@@ -112,6 +112,7 @@ struct Material {
     draft: Option<Json>,
     stretch: Stretch,
     memories: Vec<Record>,
+    range: Vec<String>,
 }
 
 /// A restart reconstructs progress from the host's receipts.
@@ -128,6 +129,65 @@ fn key(stage: &str, source: &SourceRef) -> StepKey {
         "{stage}/{VERSION}/{}/{}",
         source.id, source.revision
     ))
+}
+
+fn part_key(stage: &str, source: &SourceRef, lines: &[String]) -> StepKey {
+    match (lines.first(), lines.last()) {
+        (Some(first), Some(last)) => StepKey(format!(
+            "{stage}-part/{VERSION}/{}",
+            serde_json::json!([source.id, source.revision, first, last])
+        )),
+        _ => key(stage, source),
+    }
+}
+
+struct Pending {
+    key: StepKey,
+    range: Vec<String>,
+    draft: Option<Json>,
+}
+
+// The draw owns the continuation even if its check rejects every candidate.
+fn pending(
+    source: &SourceRef,
+    done: &HashSet<StepKey>,
+    records: &[Record],
+) -> Result<Option<Pending>, WorkerError> {
+    let mut range = Vec::new();
+    loop {
+        let draw = part_key("draw", source, &range);
+        if !done.contains(&draw) {
+            return Ok(Some(Pending {
+                key: draw,
+                range,
+                draft: None,
+            }));
+        }
+        let Some(row) = records.iter().find(|r| r.key == draw) else {
+            return Ok(None);
+        };
+        let verify = part_key("verify", source, &range);
+        if row.proposal.kind == "draft" && !done.contains(&verify) {
+            return Ok(Some(Pending {
+                key: verify,
+                range,
+                draft: Some(row.proposal.body.clone()),
+            }));
+        }
+        let body: serde_json::Value = serde_json::from_str(&row.proposal.body.0)
+            .map_err(|_| WorkerError("invalid draw record".into()))?;
+        let Some(unread) = body.get("unread") else {
+            return Ok(None);
+        };
+        let next: Vec<String> = serde_json::from_value(unread.clone())
+            .map_err(|_| WorkerError("invalid unread lines".into()))?;
+        if next.is_empty()
+            || (!range.is_empty() && (next.len() >= range.len() || !range.starts_with(&next)))
+        {
+            return Err(WorkerError("invalid draw continuation".into()));
+        }
+        range = next;
+    }
 }
 
 impl Moirai {
@@ -164,33 +224,34 @@ impl Moirai {
             .ended(owner)
             .await
             .map_err(|_| WorkerError("could not list past".into()))?;
+        let mut unavailable = None;
         for (source, at) in closed {
-            let draw = key("draw", &source);
-            let verify = key("verify", &source);
-            if done.contains(&verify) {
+            let Some(Pending { key, range, draft }) = pending(&source, done, &memories)? else {
                 continue;
-            }
-            let (key, draft) = if done.contains(&draw) {
-                let Some(p) = memories
-                    .iter()
-                    .find(|r| r.key == draw && r.proposal.kind == "draft")
-                    .map(|r| &r.proposal)
-                else {
-                    continue;
-                };
-                (verify, Some(p.body.clone()))
-            } else {
-                (draw, None)
             };
-            let Some(stretch) = past
-                .stretch(owner, &source)
-                .await
-                .map_err(|_| WorkerError("could not read past".into()))?
-            else {
-                continue;
+            let mut stretch = match past.stretch(owner, &source).await {
+                Ok(Some(stretch)) => stretch,
+                Ok(None) => continue,
+                Err(e) => {
+                    unavailable.get_or_insert(WorkerError(e.0));
+                    continue;
+                }
             };
             if stretch.source != source {
                 continue;
+            }
+            if !range.is_empty() {
+                if !stretch
+                    .lines
+                    .iter()
+                    .take(range.len())
+                    .map(|l| &l.source.id)
+                    .eq(&range)
+                {
+                    unavailable.get_or_insert(WorkerError("changed continuation".into()));
+                    continue;
+                }
+                stretch.lines.truncate(range.len());
             }
             // A withdrawal can hide a whole verified record even when one
             // of its original lines survives in the new revision.
@@ -212,9 +273,10 @@ impl Moirai {
                 draft,
                 stretch,
                 memories,
+                range,
             }));
         }
-        Ok(None)
+        unavailable.map_or(Ok(None), Err)
     }
 }
 

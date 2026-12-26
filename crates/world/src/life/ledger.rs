@@ -36,6 +36,7 @@ pub struct Setting {
     pub travel_min: Vec<(PlaceId, PlaceId, u32)>,
     pub ties: Vec<Tie>,
     pub seeds: Vec<Seed>,
+    pub promises: Vec<Promise>,
     pub rules: Rules,
 }
 
@@ -74,6 +75,33 @@ pub struct Seed {
     pub agent: AgentId,
     pub day: u32,
     pub aim: String,
+}
+
+/// An agreement that already stood when the first day began.
+#[derive(Clone, Debug)]
+pub struct Promise {
+    pub agents: Vec<AgentId>,
+    pub aim: String,
+    pub next: Next,
+}
+
+/// What reaches World from outside. The caller supplies all of it on every wake,
+/// and the record of each one keeps it from counting twice.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outside {
+    /// For everyone to read, or only for the characters in `to`.
+    Words {
+        source: SourceRef,
+        author: String,
+        to: Vec<AgentId>,
+        text: String,
+        at: Ms,
+    },
+    Talked {
+        agent: AgentId,
+        source: SourceRef,
+        until: Ms,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -427,12 +455,14 @@ pub struct Went {
     pub text: String,
 }
 
-/// A post by the person. The source can be withdrawn, and takes this with it.
+/// Words from outside. The source can be withdrawn, and takes this with it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct In {
     pub source: String,
     pub revision: u64,
     pub author: String,
+    /// Empty for a post on the timeline.
+    pub to: Vec<AgentId>,
     pub text: String,
     pub at: Ms,
 }
@@ -461,10 +491,14 @@ pub struct Life {
     pub now: Ms,
     /// `clock`
     pub days: BTreeMap<AgentId, DayState>,
+    /// `clock`: keys of the outside items already recorded.
+    pub outside: BTreeSet<String>,
     /// `judge`
     pub stays: BTreeMap<AgentId, Stay>,
     /// `judge`: pairs who have shared a sight or a meeting.
     pub met: BTreeSet<(AgentId, AgentId)>,
+    /// `judge`: when a pair, as `<a>+<b>`, last had an everyday encounter.
+    pub chatted: BTreeMap<String, Ms>,
     /// `meet`: encounters with neither a chat nor an opening yet, with their instant.
     pub waiting: Vec<(Ms, Encounter)>,
     /// `meet`
@@ -511,6 +545,10 @@ pub struct Plan {
     pub aim: String,
     pub next: Option<Next>,
     pub state: PlanState,
+    /// Ticks in which a step of it happened as meant.
+    pub kept: Vec<Seq>,
+    /// Wakes since the last miss without a new date or an end.
+    pub unanswered: Option<u32>,
     /// Why it ended, once it has.
     pub ended: Option<String>,
     /// Every record that made, moved, met, missed or ended it.
@@ -572,8 +610,17 @@ pub struct Known {
 pub enum How {
     TookPart,
     Saw,
-    Heard { from: AgentId, about: Seq },
-    Read { author: String },
+    Heard {
+        from: AgentId,
+        about: Seq,
+    },
+    Read {
+        author: String,
+    },
+    /// By someone outside, to this character.
+    Told {
+        by: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -621,17 +668,7 @@ pub enum Due {
         day: u32,
         at: Ms,
     },
-    In {
-        source: SourceRef,
-        author: String,
-        text: String,
-        at: Ms,
-    },
-    Talked {
-        agent: AgentId,
-        source: SourceRef,
-        until: Ms,
-    },
+    Outside(Outside),
     Gap {
         from: Ms,
         to: Ms,
@@ -653,8 +690,10 @@ impl Due {
             Self::Open { at, encounter } => format!("{}/open", meeting_id(*at, encounter)),
             Self::Turn { meeting, n, .. } => format!("{meeting}/{n}"),
             Self::Close { meeting } => format!("{meeting}/close"),
-            Self::In { source, .. } => format!("in/{}@{}", source.id, source.revision),
-            Self::Talked { agent, source, .. } => {
+            Self::Outside(Outside::Words { source, .. }) => {
+                format!("in/{}@{}", source.id, source.revision)
+            }
+            Self::Outside(Outside::Talked { agent, source, .. }) => {
                 format!("talked/{agent}/{}@{}", source.id, source.revision)
             }
             Self::Gap { from, to } => format!("gap/{from}/{to}"),

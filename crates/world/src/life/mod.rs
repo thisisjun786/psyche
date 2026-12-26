@@ -58,6 +58,14 @@ pub(crate) fn body(record: &Record) -> Result<Option<Body>, WorkerError> {
 }
 
 impl Life {
+    /// Before the first record: what the setting says already stood.
+    pub(crate) fn start(setting: &Setting) -> Self {
+        let mut life = Self::default();
+        plan::start(&mut life, setting);
+        bond::start(&mut life, setting);
+        life
+    }
+
     /// Adds one record. The same records give the same `Life`, however often it stopped.
     pub(crate) fn apply(&mut self, setting: &Setting, record: &Record) -> Result<(), WorkerError> {
         if record.seq <= self.seq {

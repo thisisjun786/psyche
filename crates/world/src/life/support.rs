@@ -79,6 +79,7 @@ pub fn setting() -> Setting {
             day: 0,
             aim: "Chart one full week of tides at the pier.".into(),
         }],
+        promises: vec![],
         rules: Rules::default(),
     }
 }
@@ -102,7 +103,7 @@ pub fn record(seq: Seq, key: &str, at: Ms, body: &Body) -> Record {
 
 /// Applies the bodies in order, numbered from 1.
 pub fn fold(setting: &Setting, bodies: &[(String, Ms, Body)]) -> Life {
-    let mut life = Life::default();
+    let mut life = Life::start(setting);
     for (n, (key, at, body)) in bodies.iter().enumerate() {
         life.apply(setting, &record(n as Seq + 1, key, *at, body))
             .unwrap();

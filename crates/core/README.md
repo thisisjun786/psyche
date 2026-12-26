@@ -187,11 +187,17 @@ open, `run` exits with code 4 and records nothing. An unfinished run keeps
 its recorded tools, instructions, model and effort. Until it finishes,
 specifying a different `--model` or `--effort` gives code 2.
 
-`run` records the new text first, then resumes the unfinished run. It uses
-the launch receipt to find and stop any surviving shell and its descendants
-before starting new work. The model reads the new text at the next safe
-boundary, after pending work settles and before the next model request.
+`run` records the new text first, then resumes the unfinished run.
+The model reads the new text at the next safe boundary, after pending
+work settles and before the next model request.
 One invocation waits for the run to finish and all input to be read.
+
+If a command you ran directly in the session outlives Psyche, reopening leaves it
+running and reports its outcome as unknown. You can send messages and
+read files. While the command is alive, Psyche refuses new outward actions
+and lists the surviving programs and their process IDs. Reopening never
+starts the command a second time. If a stop or interruption was already
+under way when Psyche died, reopening completes it and ends the command.
 
 If an act's outcome is unknown, a person must decide whether to repeat it.
 `run` never retries it, even with `--allow all`. It tells the model that

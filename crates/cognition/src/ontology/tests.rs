@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 use super::*;
 
 const READ: ReadId = ReadId(101);

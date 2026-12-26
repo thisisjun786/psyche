@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_model::wire::{affinity, cache_key, front, wire};
 use psyche_types::*;
 use serde_json::{Value, json};

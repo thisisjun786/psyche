@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_model::replay::{private_request, replay};
 use psyche_model::wire::{affinity, wire};
 use psyche_types::*;

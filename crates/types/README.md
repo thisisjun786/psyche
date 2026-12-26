@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 # psyche-types
 
 The run loop, permission gate, journal and model adapter share these values.

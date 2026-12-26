@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Cumulative provider observations for one send, including interrupted sends.
 use crate::wire;
 use psyche_types::{Format, Receipt, Reset, Usage, Wire};

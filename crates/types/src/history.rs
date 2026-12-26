@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Immutable journal entries and pure decisions for replay.
 
 use crate::{Limits, Note, SessionKey, SourceRef};

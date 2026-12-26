@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 # psyche-model
 
 This crate rebuilds model requests from a session journal, encodes them for

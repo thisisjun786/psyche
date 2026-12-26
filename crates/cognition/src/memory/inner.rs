@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
+// SPDX-License-Identifier: MIT
 //! Private per-agent inner layer notes stored under the memory domain (`docs/core/world.md`,
 //! lina#567).
 //!

@@ -14,7 +14,7 @@ Database-backed interpretation and recall in `crates/cognition/src/memory/` and 
 
 ## License
 
-The source files here, and the files of `core` that [LICENSES/module-files.txt](../../LICENSES/module-files.txt) covers, are under the [LINA Module License 1.1](../../LICENSES/LINA-Module-1.1.txt): use as part of Psyche or LINA only, unless a separate written grant allows more.
+Moirai is [MIT licensed](../../LICENSE), including the [engine files still in the core](../../docs/licenses.md#licence-policy).
 
 ## Verification
 

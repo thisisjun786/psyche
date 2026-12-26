@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! What an engine may read of past conversations. Reading only: it takes no lock and does not take a session over.
 //! The record implements it, so a run without Moirai leaves the same past, and an engine plugged in later finds it.
 use crate::{

@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use contracts::run::Private;
+
+fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
+    let mut notes = vec![];
+    for (seq, id) in [(41, "kite"), (42, "reed")] {
+        let p = s.cast.iter_mut().find(|p| p.id == id).unwrap();
+        p.character = format!("{id}-sheet");
+        p.knows = vec![format!("{id}-brief")];
+        s.ties.iter_mut().find(|t| t.from == id).unwrap().stance = format!("{id}-stance");
+        l.known.insert(
+            id.into(),
+            vec![Known {
+                seq,
+                event: seq,
+                how: How::TookPart,
+                occurred: AT,
+                learned: AT,
+                place: Some("pier".into()),
+                with: vec![],
+                what: format!("{id}-past"),
+                felt: Some(format!("{id}-side")),
+            }],
+        );
+        l.plans.insert(
+            id.into(),
+            Plan {
+                agents: vec![id.into()],
+                aim: format!("{id}-aim"),
+                next: None,
+                state: PlanState::Open,
+                kept: vec![],
+                unanswered: None,
+                ended: None,
+                trail: vec![],
+                changed: 0,
+            },
+        );
+        l.stays.insert(
+            id.into(),
+            Stay {
+                place: "pier".into(),
+                what: Some(format!("{id}-visible")),
+                from: AT,
+                busy_until: AT + 12345,
+                talk_until: 0,
+                plan: None,
+            },
+        );
+        l.days.insert(
+            id.into(),
+            DayState {
+                day: 0,
+                awake: true,
+                until: AT + HOUR,
+                tries: vec![Attempt {
+                    at: AT + MINUTE,
+                    until: AT + HOUR,
+                    place: "cafe".into(),
+                    what: format!("{id}-future"),
+                    with: vec![],
+                    plan: None,
+                }],
+            },
+        );
+        notes.push((id.into(), format!("{id}-memory")));
+    }
+    notes
+}
+
+fn private(run: &Private, own: &str, other: &str) {
+    let all = format!("{} {}", run.instructions, run.input);
+    assert!(run.lane.0.ends_with(&format!("/{own}")));
+    for field in ["sheet", "brief", "past", "side", "aim", "memory"] {
+        assert!(all.contains(&format!("{own}-{field}")), "missing {field}");
+    }
+    for field in [
+        "sheet", "brief", "past", "side", "aim", "memory", "stance", "future",
+    ] {
+        assert!(!all.contains(&format!("{other}-{field}")), "leaked {field}");
+    }
+    assert!(all.contains(&format!("{other}-visible")));
+    assert!(!all.contains(&(AT + 12345).to_string()));
+}
+
+#[test]
+fn everyday_is_one_public_exchange_with_two_sheets() {
+    let mut s = setting();
+    let mut l = fold(
+        &s,
+        &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
+    );
+    let notes = plant(&mut s, &mut l);
+    let step = due(&s, &l).unwrap();
+    let runs = ask(&s, &l, &step, &notes).unwrap();
+    assert!(runs.others.is_empty());
+    let input = &runs.first.input;
+    for id in ["kite", "reed"] {
+        assert!(input.contains(&format!("{id}-sheet")));
+        assert!(input.contains(&format!("{id}-visible")));
+        for field in ["brief", "past", "side", "aim", "memory", "stance", "future"] {
+            assert!(!input.contains(&format!("{id}-{field}")));
+        }
+    }
+    assert!(matches!(
+        give_up(&s, &l, &step),
+        Body::Chat(Chat { what: None, .. })
+    ));
+    let b = script(&s, &l, &[json!({"what":"They waved."})]).unwrap();
+    assert!(matches!(&b,Body::Chat(c) if c.what.as_deref()==Some("They waved.")));
+    push(&s, &mut l, &b);
+    assert_eq!(due(&s, &l), None);
+}
+
+#[test]
+fn turns_and_three_closing_runs_keep_minds_separate() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let mut l = start(&s);
+    let notes = plant(&mut s, &mut l);
+    for (id, other) in [("kite", "reed"), ("reed", "kite")] {
+        let runs = ask(&s, &l, &due(&s, &l).unwrap(), &notes).unwrap();
+        assert!(runs.others.is_empty());
+        private(&runs.first, id, other);
+        if id == "reed" {
+            assert!(runs.first.input.contains("first-line"));
+            assert!(runs.first.input.contains("waves"));
+        }
+        let mut v = say(if id == "kite" {
+            "first-line"
+        } else {
+            "second-line"
+        });
+        v["does"] = json!("waves");
+        speak(&s, &mut l, v);
+    }
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &notes).unwrap();
+    assert_eq!(runs.others.len(), 2);
+    private(&runs.others[0], "kite", "reed");
+    private(&runs.others[1], "reed", "kite");
+    for run in runs.iter() {
+        assert!(run.input.contains("second-line"));
+    }
+    let witness = format!("{} {}", runs.first.instructions, runs.first.input);
+    for field in [
+        "-sheet", "-brief", "-past", "-side", "-aim", "-memory", "-stance", "-future",
+    ] {
+        assert!(!witness.contains(field), "witness saw {field}");
+    }
+}
+
+fn side(felt: &str) -> Value {
+    json!({"felt":felt,"told":["I failed."," "],"heard":[{"about":41,"text":"Lost it."},{"about":42,"text":"Found it."}],
+        "shifts":[{"toward":"ghost","way":"closer","because":["this"],"note":"Hello."}],
+        "matters":{"held":[],"new":[{"toward":"ghost","text":"Missing."}]}})
+}
+
+#[test]
+fn judged_visit_schedules_both_only_after_close() {
+    use crate::life::{clock, judge};
+    let mut s = setting();
+    s.cast.retain(|p| matches!(p.id.as_str(), "kite" | "reed"));
+    s.rules.turns = 2;
+    for when in [AT + MINUTE, AT + 2 * MINUTE] {
+        let mut l = Life::start(&s);
+        for id in ["reed", "kite"] {
+            let wake = Body::Wake(Wake {
+                agent: id.into(),
+                day: 0,
+                at: AT - HOUR,
+                until: AT + 3 * HOUR,
+                tries: vec![Attempt {
+                    at: AT,
+                    until: AT + 1,
+                    place: "pier".into(),
+                    what: format!("{id} waves"),
+                    with: if id == "reed" {
+                        vec!["kite".into()]
+                    } else {
+                        vec![]
+                    },
+                    plan: None,
+                }],
+                plans: vec![],
+                read: vec![],
+                comments: vec![],
+                gave_up: false,
+            });
+            l.apply(
+                &s,
+                &record(l.seq + 1, &format!("life/{id}/0/wake"), AT - HOUR, &wake),
+            )
+            .unwrap();
+        }
+        let next = |life: &Life| clock::next(&s, life, due(&s, life), &[], AT).unwrap();
+        assert_eq!(next(&l), Due::Tick { at: AT });
+        let tick = Body::Tick(judge::tick(&s, &l, AT));
+        l.apply(&s, &record(3, &next(&l).key(), AT, &tick)).unwrap();
+        let step = next(&l);
+        assert!(matches!(step, Due::Open { .. }));
+        let o = read(&s, &l, &step, &[]).unwrap();
+        push(&s, &mut l, &o);
+        assert!(matches!(next(&l),Due::Turn{agent,n:1,..} if agent=="reed"));
+        speak(&s, &mut l, offer(when, "pier"));
+        assert!(matches!(next(&l),Due::Turn{agent,n:2,..} if agent=="kite"));
+        speak(&s, &mut l, answer(1, true));
+        let step = next(&l);
+        assert!(matches!(step, Due::Close { .. }));
+        assert_eq!(clock::instant(&l, &step), AT);
+        let b = script(
+            &s,
+            &l,
+            &[
+                json!({"what":"They picked a time."}),
+                side("Glad."),
+                side("Ready."),
+            ],
+        )
+        .unwrap();
+        push(&s, &mut l, &b);
+        assert_eq!(due(&s, &l), None);
+        assert_eq!(l.now, AT);
+        let plan = format!("{}#0", step.key());
+        assert_eq!(l.plans[&plan].aim, "check tide");
+        for (id, other) in [("kite", "reed"), ("reed", "kite")] {
+            assert_eq!(l.stays[id].busy_until, AT + MINUTE);
+            let tries = &l.days[id].tries;
+            assert_eq!(tries.len(), 1);
+            assert_eq!(tries[0].at, when);
+            assert_eq!(tries[0].plan.as_ref(), Some(&plan));
+            assert_eq!(tries[0].with, [other]);
+        }
+    }
+}
+
+#[test]
+fn only_known_mentions_become_the_listeners_hearsay() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let mut l = start(&s);
+    plant(&mut s, &mut l);
+    let mut v = say("Lost it.");
+    v["mentions"] = json!([41, 42, 999]);
+    assert_eq!(speak(&s, &mut l, v).mentions, [41]);
+    speak(&s, &mut l, say("Oh."));
+    let b = script(
+        &s,
+        &l,
+        &[
+            json!({"what":"They spoke."}),
+            side("Ashamed."),
+            side("Surprised."),
+        ],
+    )
+    .unwrap();
+    let Body::Close(c) = &b else { panic!() };
+    assert_eq!(c.what.as_deref(), Some("They spoke."));
+    assert_eq!(c.sides[0].felt, "Ashamed.");
+    assert_eq!(c.sides[0].told, ["I failed."]);
+    assert!(c.sides[0].heard.is_empty());
+    assert_eq!(
+        c.sides[1].heard,
+        [Heard {
+            from: "kite".into(),
+            about: 41,
+            text: "Lost it.".into()
+        }]
+    );
+    assert!(
+        c.sides
+            .iter()
+            .all(|side| side.shifts.is_empty() && side.matters.is_empty())
+    );
+    push(&s, &mut l, &b);
+    let brief = crate::life::known::brief(&s, &l, "reed").to_string();
+    assert!(brief.contains("Surprised.") && !brief.contains("Ashamed."));
+}
+
+#[test]
+fn every_schema_object_is_closed_and_requires_all_fields() {
+    fn check(node: &Value) {
+        match node {
+            Value::Object(m) => {
+                if node["type"] == "object" || m.contains_key("properties") {
+                    assert_eq!(node["additionalProperties"], false);
+                    let mut keys: Vec<_> = node["properties"].as_object().unwrap().keys().collect();
+                    keys.sort();
+                    let mut required: Vec<String> =
+                        serde_json::from_value(node["required"].clone()).unwrap();
+                    required.sort();
+                    assert_eq!(required, keys.into_iter().cloned().collect::<Vec<_>>());
+                }
+                m.values().for_each(check);
+            }
+            Value::Array(a) => a.iter().for_each(check),
+            _ => {}
+        }
+    }
+    let mut s = setting();
+    s.rules.turns = 1;
+    let mut l = start(&s);
+    let chat = fold(
+        &s,
+        &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
+    );
+    let verify = |l: &Life| {
+        for run in ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().iter() {
+            let schema: Value = serde_json::from_str(&run.shape.schema.0).unwrap();
+            assert_eq!(schema["type"], "object");
+            check(&schema);
+        }
+    };
+    verify(&chat);
+    verify(&l);
+    speak(&s, &mut l, say("Hi."));
+    verify(&l);
+}
+
+#[test]
+fn strangers_are_not_given_a_name_and_each_turn_knows_how_many_remain() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    for (why, met) in [(Meaning::First, false), (Meaning::Sought, true)] {
+        let e = encounter(why);
+        let o = open(&s, &Life::default(), AT, &e, &[]);
+        let mut l = fold(
+            &s,
+            &[
+                ("tick".into(), AT, tick(vec![e])),
+                ("open".into(), AT, Body::Open(o)),
+            ],
+        );
+        let mut numbers = String::new();
+        for left in [2, 1] {
+            let step = due(&s, &l).unwrap();
+            let runs = ask(&s, &l, &step, &[]).unwrap();
+            let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+            assert_eq!(input["turns_left"], left);
+            assert_eq!(input["scene"]["at"], "2026-03-02 Monday 12:00");
+            numbers.push_str(&input["scene"].to_string());
+            for person in input["scene"]["people"].as_array().unwrap() {
+                let own = person["id"] == input["you"];
+                assert_eq!(person["name"].is_string(), own || met);
+            }
+            speak(&s, &mut l, say("Hello."));
+        }
+        assert!(!numbers.contains(&AT.to_string()));
+    }
+}
+
+#[test]
+fn an_unsettled_matter_is_a_reason_only_for_the_one_who_holds_it() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let e = encounter(Meaning::Unsettled);
+    let o = open(&s, &Life::default(), AT, &e, &[]);
+    let mut l = fold(
+        &s,
+        &[
+            ("tick".into(), AT, tick(vec![e])),
+            ("open".into(), AT, Body::Open(o)),
+        ],
+    );
+    let mut reasons = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let step = due(&s, &l).unwrap();
+        let Due::Turn { agent, .. } = &step else {
+            panic!()
+        };
+        let runs = ask(&s, &l, &step, &[]).unwrap();
+        let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+        reasons.insert(agent.clone(), input["reason"].clone());
+        speak(&s, &mut l, say("Hello."));
+    }
+    // Reed holds the matter. Kite has not been told that anything is wrong.
+    assert_eq!(reasons["reed"], "unsettled");
+    assert_ne!(reasons["kite"], "unsettled");
+}

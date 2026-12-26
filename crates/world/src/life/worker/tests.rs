@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: MIT
+use super::{Living, News, check};
+use crate::life::{body, book::tests::Pages, ledger::*, support::*};
+use contracts::{
+    At, BoxFuture,
+    commit::Record,
+    outlets::SourceRef,
+    run::{Todo, Worker, WorkerError},
+    seat_test::block,
+};
+use std::sync::Arc;
+
+#[test]
+fn a_meeting_without_a_word_ends_without_a_model_however_often_it_restarts() {
+    let setting = setting();
+    let noon = at(0, 12, 0);
+    let encounter = Encounter {
+        place: "cafe".into(),
+        agents: ["kite".into(), "reed".into()],
+        why: Meaning::Unsettled,
+        sought_by: None,
+    };
+    let tick = Body::Tick(Tick {
+        at: noon,
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![encounter],
+    });
+    let mut seat = Pages {
+        rows: vec![record(1, "tick", noon, &tick)],
+        done: vec![1],
+        ..Pages::default()
+    };
+    let mut asked = Vec::new();
+    loop {
+        let living = Living::new(setting.clone(), Arc::new(seat.clone())).unwrap();
+        let todo = block(living.next(&setting.owner, At(noon)))
+            .unwrap()
+            .unwrap();
+        let (step, proposals, model) = match todo {
+            Todo::Ready(step, proposals) => (step, proposals, false),
+            Todo::Ask(step, _) => {
+                let nothing = living.give_up(&step);
+                (step, nothing, true)
+            }
+        };
+        let seq = seat.done.len() as Seq + 1;
+        assert_eq!(step.seen, Some(seq - 1));
+        let [proposal] = <[_; 1]>::try_from(proposals).unwrap();
+        let written = Record {
+            seq,
+            engine: step.engine,
+            owner: step.owner,
+            key: step.key,
+            proposal,
+        };
+        let done = body(&written).unwrap().unwrap();
+        seat.rows.push(written);
+        seat.done.push(seq);
+        asked.push(model);
+        if let Body::Close(close) = done {
+            assert_eq!(close.ending, Ending::Silent);
+            assert!(close.what.is_none() && close.sides.is_empty());
+            break;
+        }
+    }
+    assert_eq!(asked, [false, true, true, false]);
+    let living = Living::new(setting, Arc::new(seat)).unwrap();
+    assert!(block(living.life()).unwrap().meeting.is_none());
+}
+
+struct Talking;
+
+impl News for Talking {
+    fn items<'a>(&'a self, _: At) -> BoxFuture<'a, Result<Vec<Outside>, WorkerError>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn talking(&self) -> Vec<AgentId> {
+        vec!["reed".into()]
+    }
+}
+
+#[test]
+fn a_character_talking_with_the_person_joins_no_light_exchange() {
+    let setting = setting();
+    let noon = at(0, 12, 0);
+    let tick = Body::Tick(Tick {
+        at: noon,
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![Encounter {
+            place: "cafe".into(),
+            agents: ["kite".into(), "reed".into()],
+            why: Meaning::Everyday,
+            sought_by: None,
+        }],
+    });
+    let mut seat = Pages {
+        rows: vec![record(1, "tick", noon, &tick)],
+        done: vec![1],
+        ..Pages::default()
+    };
+    let open = |seat: &Pages| Living::new(setting.clone(), Arc::new(seat.clone())).unwrap();
+    let next = |living: &Living| block(living.next(&setting.owner, At(noon))).unwrap();
+    assert!(matches!(next(&open(&seat)), Some(Todo::Ask(..))));
+
+    let Some(Todo::Ready(step, proposals)) = next(&open(&seat).with_news(Arc::new(Talking))) else {
+        panic!("asked for words of someone who is busy talking");
+    };
+    let [proposal] = <[_; 1]>::try_from(proposals).unwrap();
+    let written = Record {
+        seq: 2,
+        engine: step.engine,
+        owner: step.owner,
+        key: step.key,
+        proposal,
+    };
+    let Some(Body::Open(passed)) = body(&written).unwrap() else {
+        panic!("expected a meeting that never opened");
+    };
+    assert!(!passed.held);
+    seat.rows.push(written);
+    seat.done.push(2);
+    let life = block(open(&seat).life()).unwrap();
+    assert!(life.waiting.is_empty() && life.meeting.is_none() && life.chatted.is_empty());
+}
+
+fn refused(why: &str, change: impl FnOnce(&mut Setting)) {
+    let mut setting = setting();
+    check(&setting).unwrap();
+    change(&mut setting);
+    assert!(check(&setting).is_err(), "accepted {why}");
+}
+
+struct Post(Outside);
+
+impl News for Post {
+    fn items<'a>(&'a self, _: At) -> BoxFuture<'a, Result<Vec<Outside>, WorkerError>> {
+        Box::pin(async { Ok(vec![self.0.clone()]) })
+    }
+}
+
+#[test]
+fn a_withdrawn_letter_the_product_still_offers_is_not_chosen_again() {
+    let setting = setting();
+    let source = SourceRef {
+        id: "letter".into(),
+        revision: 1,
+    };
+    let letter = Outside::Words {
+        source: source.clone(),
+        author: "visitor".into(),
+        to: vec!["reed".into()],
+        text: "The ferry is late.".into(),
+        at: at(0, 0, 30),
+    };
+    let next = |withdrawn| {
+        let seat = Pages {
+            withdrawn,
+            ..Pages::default()
+        };
+        let living = Living::new(setting.clone(), Arc::new(seat))
+            .unwrap()
+            .with_news(Arc::new(Post(letter.clone())));
+        block(living.next(&setting.owner, At(at(0, 1, 0)))).unwrap()
+    };
+    assert!(matches!(next(None), Some(Todo::Ready(..))));
+    assert!(next(Some(source)).is_none());
+}
+
+#[test]
+fn a_setting_whose_step_keys_could_collide_is_refused() {
+    for name in ["a/b", "a+b", "a#1", " a", ""] {
+        refused("a character id that breaks a key", |s| {
+            s.cast[0].id = name.into();
+        });
+        refused("a place id that breaks a key", |s| {
+            s.places[0].id = name.into();
+        });
+    }
+    refused("two characters with one id", |s| {
+        s.cast[1].id = s.cast[0].id.clone();
+    });
+    refused("two places with one id", |s| {
+        s.places[1].id = s.places[0].id.clone();
+    });
+}
+
+#[test]
+fn a_setting_that_points_at_nobody_or_nowhere_is_refused() {
+    refused("a home that is no place", |s| {
+        s.cast[0].home = "moon".into();
+    });
+    refused("a tie to a stranger", |s| s.ties[0].toward = "wren".into());
+    refused("a tie to oneself", |s| {
+        s.ties[0].toward = s.ties[0].from.clone();
+    });
+    refused("an aim of a stranger", |s| s.seeds[0].agent = "wren".into());
+    refused("a road to nowhere", |s| s.travel_min[0].1 = "moon".into());
+    let promise = |agents: &[&str], place: &str| Promise {
+        agents: agents.iter().map(|a| (*a).to_owned()).collect(),
+        aim: "Compare the charts.".into(),
+        next: Next {
+            at: at(1, 14, 0),
+            place: place.into(),
+            what: "Bring the old one.".into(),
+        },
+        since: at(0, 0, 0),
+    };
+    refused("a promise at no place", |s| {
+        s.promises = vec![promise(&["kite", "reed"], "moon")];
+    });
+    refused("a promise with a stranger", |s| {
+        s.promises = vec![promise(&["kite", "wren"], "pier")];
+    });
+    refused("a promise with oneself", |s| {
+        s.promises = vec![promise(&["kite", "kite"], "pier")];
+    });
+}
+
+#[test]
+fn a_setting_with_impossible_hours_is_refused() {
+    refused("a waking minute outside the day", |s| {
+        s.cast[0].wakes = 1440
+    });
+    refused("a bedtime at the waking time", |s| {
+        s.cast[0].sleeps = s.cast[0].wakes;
+    });
+    refused("a place that is never open", |s| {
+        s.places[0].open = vec![(600, 600)];
+    });
+    refused("an opening past the end of a day", |s| {
+        s.places[0].open = vec![(1320, 1560)];
+    });
+    let mut overnight = setting();
+    overnight.places[0].open = vec![(1320, 120)];
+    check(&overnight).unwrap();
+    refused("a meeting without a turn", |s| s.rules.turns = 0);
+}

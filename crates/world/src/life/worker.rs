@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: MIT
+//! Joins the parts into one worker for the runtime driver.
+use super::{KIND, bond, book::Book, clock, day, ledger::*, meet, reach};
+use crate::{Memories, draw::memory};
+use contracts::{
+    At, BoxFuture, Json, Owner,
+    commit::{Commit, Proposal, Step, StepKey},
+    outlets::{Note, SourceRef},
+    run::{Asked, Private, Todo, Worker, WorkerError},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
+
+/// What the product knows from outside World. Read on every wake.
+pub trait News: Send + Sync {
+    /// Everything so far, in any order. Items already recorded are recognized by their source.
+    fn items<'a>(&'a self, now: At) -> BoxFuture<'a, Result<Vec<Outside>, WorkerError>>;
+    /// Characters in a conversation with the person right now. They start no meeting.
+    fn talking(&self) -> Vec<AgentId> {
+        Vec::new()
+    }
+}
+
+/// The step last chosen, with everything needed to read its answer.
+struct Chosen {
+    key: StepKey,
+    life: Life,
+    due: Due,
+    at: Ms,
+    remembered: Vec<(AgentId, String)>,
+}
+
+pub struct Living {
+    setting: Arc<Setting>,
+    seat: Arc<dyn Commit>,
+    news: Option<Arc<dyn News>>,
+    memories: Option<Arc<dyn Memories>>,
+    // Taken out while reading. A cancelled read drops it, and the next one starts over.
+    book: Mutex<Option<Book>>,
+    chosen: Mutex<Option<Chosen>>,
+}
+
+fn lost<T>(_: T) -> WorkerError {
+    WorkerError("life state lost".into())
+}
+
+impl Living {
+    /// # Errors
+    /// Refuses a setting whose names could make two step keys alike or point nowhere.
+    pub fn new(setting: Setting, seat: Arc<dyn Commit>) -> Result<Self, WorkerError> {
+        check(&setting)?;
+        Ok(Self {
+            setting: Arc::new(setting),
+            seat,
+            news: None,
+            memories: None,
+            book: Mutex::new(None),
+            chosen: Mutex::new(None),
+        })
+    }
+
+    #[must_use]
+    pub fn with_news(mut self, news: Arc<dyn News>) -> Self {
+        self.news = Some(news);
+        self
+    }
+
+    #[must_use]
+    pub fn with_memories(mut self, memories: Arc<dyn Memories>) -> Self {
+        self.memories = Some(memories);
+        self
+    }
+
+    /// The world as its records have it, folded again from the first one.
+    pub async fn life(&self) -> Result<Life, WorkerError> {
+        let mut book = Book::new(self.setting.clone());
+        Ok(book.read(self.seat.as_ref()).await?.0)
+    }
+
+    /// What `agent` has to tell the person who comes back. `told` holds the
+    /// sources of the notes already given in earlier conversations.
+    pub fn tell(&self, life: &Life, agent: &str, told: &[SourceRef]) -> Option<Note> {
+        let told: BTreeSet<Seq> = told
+            .iter()
+            .filter_map(|s| s.id.strip_prefix("record:")?.parse().ok())
+            .collect();
+        reach::tell(&self.setting, life, agent, &told)
+    }
+
+    /// Where `agent` is and what they last did today, for a conversation that is about to start.
+    pub fn today(&self, life: &Life, agent: &str) -> Option<Note> {
+        reach::today(&self.setting, life, agent)
+    }
+
+    /// Every record behind how `from` stands toward `toward`, oldest first.
+    pub fn why(&self, life: &Life, from: &str, toward: &str) -> Vec<Seq> {
+        bond::trace(life, from, toward)
+    }
+
+    fn owned(&self, owner: &Owner) -> Result<(), WorkerError> {
+        if *owner == self.setting.owner {
+            Ok(())
+        } else {
+            Err(WorkerError("wrong world owner".into()))
+        }
+    }
+
+    async fn read_book(&self) -> Result<(Life, Seq), WorkerError> {
+        let held = self.book.lock().map_err(lost)?.take();
+        let mut book = held.unwrap_or_else(|| Book::new(self.setting.clone()));
+        let read = book.read(self.seat.as_ref()).await?;
+        *self.book.lock().map_err(lost)? = Some(book);
+        Ok(read)
+    }
+
+    async fn outside(&self, now: At) -> Result<Vec<Outside>, WorkerError> {
+        let Some(news) = &self.news else {
+            return Ok(Vec::new());
+        };
+        let mut items = news.items(now).await?;
+        let sources: Vec<_> = items.iter().map(|item| item.source().clone()).collect();
+        // The step of a withdrawn item is done but left no record, so it would be chosen for ever.
+        let fallen = self
+            .seat
+            .fallen(&sources)
+            .await
+            .map_err(|e| WorkerError(e.0))?;
+        items.retain(|item| !fallen.contains(item.source()));
+        Ok(items)
+    }
+
+    /// Prepared memories only. One that is late, empty or withdrawn is left out.
+    async fn remember(
+        &self,
+        minds: &[AgentId],
+        at: Ms,
+        basis: &mut Vec<SourceRef>,
+    ) -> Result<Vec<(AgentId, String)>, WorkerError> {
+        let Some(memories) = &self.memories else {
+            return Ok(Vec::new());
+        };
+        let mut remembered = Vec::new();
+        for agent in minds {
+            let owner = &self.setting.owner;
+            let character = Owner::new(owner.product(), owner.person(), agent)
+                .ok_or_else(|| WorkerError("invalid character".into()))?;
+            let mut recall = memories.recall(&character, At(at));
+            let answer =
+                std::future::poll_fn(|cx| std::task::Poll::Ready(recall.as_mut().poll(cx))).await;
+            let std::task::Poll::Ready(Ok(Some(note))) = answer else {
+                continue;
+            };
+            let fallen = self
+                .seat
+                .fallen(std::slice::from_ref(&note.source))
+                .await
+                .map_err(|e| WorkerError(e.0))?;
+            if fallen.is_empty() && !note.detail.trim().is_empty() && note.detail.len() <= 512 {
+                remembered.push((agent.clone(), note.detail));
+                basis.push(note.source);
+            }
+        }
+        Ok(remembered)
+    }
+
+    fn proposal(
+        &self,
+        body: &Body,
+        at: Ms,
+        made_from: Vec<SourceRef>,
+    ) -> Result<Proposal, WorkerError> {
+        let mut value = serde_json::to_value(body).map_err(|e| WorkerError(e.to_string()))?;
+        let kind = value["kind"]
+            .as_str()
+            .map(|kind| format!("{KIND}{kind}"))
+            .ok_or_else(|| WorkerError("record without a kind".into()))?;
+        value["v"] = json!(VERSION);
+        Ok(Proposal {
+            kind,
+            at: At(at),
+            body: Json(value.to_string()),
+            made_from,
+        })
+    }
+
+    async fn choose(&self, now: At) -> Result<Option<Todo>, WorkerError> {
+        let (life, seen) = self.read_book().await?;
+        let outside = self.outside(now).await?;
+        let meeting = meet::due(&self.setting, &life);
+        let Some(due) = clock::next(&self.setting, &life, meeting, &outside, now.0) else {
+            return Ok(None);
+        };
+        let at = clock::instant(&life, &due);
+        let mut step = Step {
+            engine: self.name().into(),
+            owner: self.setting.owner.clone(),
+            key: StepKey(due.key()),
+            basis: vec![],
+            seen: Some(seen),
+        };
+        let mut made_from = vec![];
+        let ready = match &due {
+            Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, &life, *at))),
+            Due::Open { at, encounter } | Due::Chat { at, encounter } => {
+                let talking = self.news.as_ref().map(|n| n.talking()).unwrap_or_default();
+                let open = meet::open(&self.setting, &life, *at, encounter, &talking);
+                // A light exchange that can happen is one question, with nothing to open.
+                let light = matches!(due, Due::Chat { .. }) && open.held;
+                (!light).then_some(Body::Open(open))
+            }
+            Due::Outside(Outside::Words {
+                source,
+                author,
+                to,
+                text,
+                at,
+            }) => {
+                made_from.push(source.clone());
+                Some(Body::In(In {
+                    source: source.id.clone(),
+                    revision: source.revision,
+                    author: author.clone(),
+                    to: to.clone(),
+                    text: text.clone(),
+                    at: *at,
+                }))
+            }
+            Due::Outside(Outside::Talked { agent, until, .. }) => Some(Body::Talked(Talked {
+                agent: agent.clone(),
+                until: *until,
+            })),
+            Due::Gap { from, to } => Some(Body::Gap(Gap {
+                from: *from,
+                to: *to,
+            })),
+            // Nobody said a word, so there is nothing to ask about.
+            Due::Close { .. } if !life.meeting.as_ref().is_some_and(meet::spoken) => {
+                Some(meet::give_up(&self.setting, &life, &due))
+            }
+            _ => None,
+        };
+        if let Some(body) = ready {
+            step.basis.clone_from(&made_from);
+            let proposal = self.proposal(&body, at, made_from)?;
+            return Ok(Some(Todo::Ready(step, vec![proposal])));
+        }
+        let minds = minds(&life, &due);
+        step.basis = outside_records(&life, &minds);
+        let remembered = self.remember(&minds, at, &mut step.basis).await?;
+        step.basis.sort();
+        step.basis.dedup();
+        let runs = match &due {
+            Due::Wake { .. } | Due::Rethink { .. } | Due::Sleep { .. } => {
+                day::ask(&self.setting, &life, &due, &remembered)?
+            }
+            _ => meet::ask(&self.setting, &life, &due, &remembered)?,
+        };
+        *self.chosen.lock().map_err(lost)? = Some(Chosen {
+            key: step.key.clone(),
+            life,
+            due,
+            at,
+            remembered,
+        });
+        Ok(Some(Todo::Ask(step, runs)))
+    }
+
+    fn answer(&self, step: &Step, asked: Option<&[Asked<'_>]>) -> Result<Proposal, WorkerError> {
+        let held = self.chosen.lock().map_err(lost)?;
+        let Chosen {
+            life,
+            due,
+            at,
+            remembered,
+            ..
+        } = held
+            .as_ref()
+            .filter(|chosen| chosen.key == step.key)
+            .ok_or_else(|| lost(()))?;
+        let daily = matches!(
+            due,
+            Due::Wake { .. } | Due::Rethink { .. } | Due::Sleep { .. }
+        );
+        let body = match (asked, daily) {
+            (Some(asked), true) => day::read(&self.setting, life, due, asked)?,
+            (Some(asked), false) => meet::read(&self.setting, life, due, asked)?,
+            (None, true) => day::give_up(&self.setting, life, due),
+            (None, false) => meet::give_up(&self.setting, life, due),
+        };
+        let notes: Vec<_> = remembered.iter().map(|(_, text)| text.as_str()).collect();
+        let written = serde_json::to_value(&body).map_err(|e| WorkerError(e.to_string()))?;
+        if memory::copied(&written, &notes, &[]) {
+            return Err(WorkerError(memory::REASON.into()));
+        }
+        self.proposal(&body, *at, vec![])
+    }
+}
+
+/// The characters whose own mind a step asks.
+fn minds(life: &Life, due: &Due) -> Vec<AgentId> {
+    match due {
+        Due::Wake { agent, .. }
+        | Due::Rethink { agent, .. }
+        | Due::Sleep { agent, .. }
+        | Due::Turn { agent, .. } => vec![agent.clone()],
+        Due::Close { .. } => life
+            .meeting
+            .iter()
+            .flat_map(|running| running.open.encounter.agents.clone())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Records of outside words these characters may be shown. Withdrawing one
+/// while a model reads it refuses the commit.
+fn outside_records(life: &Life, minds: &[AgentId]) -> Vec<SourceRef> {
+    let posts = life
+        .posts
+        .iter()
+        .filter(|(_, post)| post.source.is_some())
+        .map(|(seq, _)| *seq);
+    let told = minds
+        .iter()
+        .filter_map(|agent| life.known.get(agent))
+        .flatten()
+        .filter(|known| matches!(known.how, How::Told { .. }))
+        .map(|known| known.seq);
+    posts
+        .chain(told)
+        .map(|seq| SourceRef {
+            id: format!("record:{seq}"),
+            revision: 1,
+        })
+        .collect()
+}
+
+impl Worker for Living {
+    fn name(&self) -> &str {
+        "world"
+    }
+
+    fn next<'a>(
+        &'a self,
+        owner: &'a Owner,
+        now: At,
+    ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
+        Box::pin(async move {
+            self.owned(owner)?;
+            self.choose(now).await
+        })
+    }
+
+    fn wake_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        now: At,
+    ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
+        Box::pin(async move {
+            self.owned(owner)?;
+            let (life, _) = self.read_book().await?;
+            let outside = self.outside(now).await?;
+            let meeting = meet::due(&self.setting, &life);
+            Ok(clock::wake_at(&self.setting, &life, meeting.as_ref(), &outside, now.0).map(At))
+        })
+    }
+
+    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
+        Ok(vec![self.answer(step, Some(asked))?])
+    }
+
+    /// Drops the older half of what the character has in mind.
+    fn shorter(&self, _: &Step, asked: &Private) -> Option<Private> {
+        fn halve(value: &mut Value) -> bool {
+            match value {
+                Value::Object(fields) => fields.iter_mut().any(|(name, value)| match value {
+                    Value::Array(items) if name == "recent" && items.len() > 1 => {
+                        items.drain(..items.len().div_ceil(2));
+                        true
+                    }
+                    _ => halve(value),
+                }),
+                Value::Array(items) => items.iter_mut().any(halve),
+                _ => false,
+            }
+        }
+        let mut input: Value = serde_json::from_str(&asked.input).ok()?;
+        halve(&mut input).then(|| Private {
+            input: input.to_string(),
+            ..asked.clone()
+        })
+    }
+
+    fn give_up(&self, step: &Step) -> Vec<Proposal> {
+        // Without the chosen step there is nothing true to record, and an
+        // empty batch still finishes the key.
+        self.answer(step, None).into_iter().collect()
+    }
+}
+
+fn check(setting: &Setting) -> Result<(), WorkerError> {
+    let refuse = |why: &str| Err(WorkerError(format!("invalid setting: {why}")));
+    if setting.owner.agent() != "world" {
+        return refuse("expected world owner");
+    }
+    let sound = |id: &str| crate::schedule::valid_id(id) && !id.contains('#');
+    let mut people = BTreeSet::new();
+    let mut places = BTreeSet::new();
+    if !setting
+        .places
+        .iter()
+        .all(|p| sound(&p.id) && places.insert(p.id.as_str()))
+    {
+        return refuse("place id");
+    }
+    if !setting
+        .cast
+        .iter()
+        .all(|c| sound(&c.id) && people.insert(c.id.as_str()))
+    {
+        return refuse("character id");
+    }
+    if setting.cast.iter().any(|c| {
+        !places.contains(c.home.as_str())
+            || c.wakes >= 1440
+            || c.sleeps >= 1440
+            || c.wakes == c.sleeps
+    }) {
+        return refuse("home or hours of a character");
+    }
+    let windows = setting.places.iter().flat_map(|p| &p.open);
+    if windows
+        .into_iter()
+        .any(|(from, to)| *from >= 1440 || *to > 1440 || from == to)
+    {
+        return refuse("opening hours");
+    }
+    let known = |id: &String| people.contains(id.as_str());
+    let ties = setting
+        .ties
+        .iter()
+        .all(|t| known(&t.from) && known(&t.toward) && t.from != t.toward);
+    let promises = setting.promises.iter().all(|p| {
+        p.agents.len() > 1
+            && p.agents.iter().all(known)
+            && p.agents.iter().collect::<BTreeSet<_>>().len() == p.agents.len()
+            && places.contains(p.next.place.as_str())
+    });
+    let roads = setting
+        .travel_min
+        .iter()
+        .all(|(a, b, _)| places.contains(a.as_str()) && places.contains(b.as_str()));
+    if !ties || !promises || !roads || !setting.seeds.iter().all(|s| known(&s.agent)) {
+        return refuse("reference to someone or somewhere unknown");
+    }
+    if setting.rules.turns == 0 {
+        return refuse("a meeting needs a turn");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

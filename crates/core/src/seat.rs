@@ -20,8 +20,23 @@ impl MemorySeat for FileSeat {
 }
 
 pub(crate) fn open(path: PathBuf) -> Result<impl MemorySeat + DriverSeat + SessionSeat, Unsure> {
-    FileSeat::open(path)
+    Ok(
+        FileSeat::open(path)?.with_kind_policy(|engine, _, kind| match engine {
+            "world" => kind.starts_with("world_") || kind.starts_with("life_"),
+            "moirai" => {
+                // Keep the current journal and correction records until Moirai is replaced.
+                kind.starts_with("mind_")
+                    || matches!(
+                        kind,
+                        "memory" | "draft" | "give_up" | "selection" | "replace"
+                    )
+            }
+            _ => false,
+        }),
+    )
 }
 
 #[cfg(test)]
 pub(crate) mod alternate;
+#[cfg(test)]
+mod kinds;

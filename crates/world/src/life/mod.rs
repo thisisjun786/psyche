@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MIT
+//! A world that carries itself from day to day. `Life` is the committed records
+//! applied in order, and the next step follows from `Life` and the time alone.
+//! Models supply only what a character attempts, says and feels.
+//!
+//! Each part owns one or more fields of `Life` and changes them in its `apply`.
+//! A part reads the other fields as they stood before the record.
+pub mod ledger;
+
+mod ask;
+mod bond;
+mod book;
+mod clock;
+mod day;
+mod judge;
+mod known;
+mod meet;
+mod plan;
+mod post;
+mod reach;
+#[cfg(test)]
+mod support;
+#[cfg(test)]
+mod tests;
+mod worker;
+
+pub use worker::{Living, News};
+
+use contracts::{commit::Record, run::WorkerError};
+use ledger::{Body, Life, Seq, Setting, VERSION};
+use serde::Deserialize;
+
+/// A record as every part sees it.
+pub(crate) struct Entry<'a> {
+    pub seq: Seq,
+    /// The step key. Plans and matters are named after it.
+    pub key: &'a str,
+    pub body: &'a Body,
+}
+
+/// Prefix of every proposal kind. Older `world_*` records are not part of a life.
+pub(crate) const KIND: &str = "life_";
+
+pub(crate) fn body(record: &Record) -> Result<Option<Body>, WorkerError> {
+    #[derive(Deserialize)]
+    struct Recorded {
+        v: u32,
+        #[serde(flatten)]
+        body: Body,
+    }
+    if !record.proposal.kind.starts_with(KIND) {
+        return Ok(None);
+    }
+    let broken = |why: String| WorkerError(format!("record {}: {why}", record.seq));
+    let read: Recorded =
+        serde_json::from_str(&record.proposal.body.0).map_err(|e| broken(e.to_string()))?;
+    if read.v != VERSION {
+        return Err(broken(format!("unknown version {}", read.v)));
+    }
+    Ok(Some(read.body))
+}
+
+impl Life {
+    /// Before the first record: what the setting says already stood.
+    pub(crate) fn start(setting: &Setting) -> Self {
+        let mut life = Self::default();
+        plan::start(&mut life, setting);
+        bond::start(&mut life, setting);
+        life
+    }
+
+    /// Adds one record. The same records give the same `Life`, however often it stopped.
+    pub(crate) fn apply(&mut self, setting: &Setting, record: &Record) -> Result<(), WorkerError> {
+        if record.seq <= self.seq {
+            return Err(WorkerError("unordered world records".into()));
+        }
+        if let Some(body) = body(record)? {
+            let entry = Entry {
+                seq: record.seq,
+                key: &record.key.0,
+                body: &body,
+            };
+            let before = self.clone();
+            clock::apply(self, &before, setting, &entry);
+            judge::apply(self, &before, setting, &entry);
+            meet::apply(self, &before, setting, &entry);
+            plan::apply(self, &before, setting, &entry);
+            bond::apply(self, &before, setting, &entry);
+            known::apply(self, &before, setting, &entry);
+            post::apply(self, &before, setting, &entry);
+        }
+        self.seq = record.seq;
+        self.now = self.now.max(record.proposal.at.0);
+        for plan in self.plans.values_mut() {
+            if plan.trail.last() == Some(&record.seq) {
+                plan.changed = self.now;
+            }
+        }
+        Ok(())
+    }
+}

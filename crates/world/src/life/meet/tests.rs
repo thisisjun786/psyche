@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::life::support::*;
+use contracts::Json;
+use serde_json::{Value, json};
+
+#[path = "privacy.rs"]
+mod privacy;
+
+const AT: Ms = MIDNIGHT + 12 * HOUR;
+
+fn encounter(why: Meaning) -> Encounter {
+    Encounter {
+        place: "pier".into(),
+        agents: ["kite".into(), "reed".into()],
+        why,
+        sought_by: None,
+    }
+}
+
+fn tick(encounters: Vec<Encounter>) -> Body {
+    Body::Tick(Tick {
+        at: AT,
+        verdicts: vec![],
+        sights: vec![],
+        encounters,
+    })
+}
+
+fn start(s: &Setting) -> Life {
+    let mut e = encounter(Meaning::First);
+    e.sought_by = Some("kite".into());
+    let o = open(s, &Life::default(), AT, &e, &[]);
+    fold(
+        s,
+        &[
+            ("tick".into(), AT, tick(vec![e])),
+            ("open".into(), AT, Body::Open(o)),
+        ],
+    )
+}
+
+fn script(s: &Setting, l: &Life, values: &[Value]) -> Result<Body, WorkerError> {
+    let step = due(s, l).unwrap();
+    let runs = ask(s, l, &step, &[])?;
+    let raw: Vec<_> = values
+        .iter()
+        .map(|v| Json(format!("```json\n{v}\n```")))
+        .collect();
+    assert_eq!(runs.iter().count(), raw.len());
+    let asked: Vec<_> = runs
+        .iter()
+        .zip(&raw)
+        .map(|(run, answer)| Asked { run, answer })
+        .collect();
+    read(s, l, &step, &asked)
+}
+
+fn push(s: &Setting, l: &mut Life, b: &Body) {
+    let key = due(s, l).unwrap().key();
+    l.apply(s, &record(l.seq + 1, &key, AT, b)).unwrap();
+}
+
+fn say(line: &str) -> Value {
+    json!({"say":line,"does":null,"offer":null,"answer":null,"mentions":[],"leaves":false})
+}
+
+fn speak(s: &Setting, l: &mut Life, v: Value) -> Words {
+    let b = script(s, l, &[v]).unwrap();
+    push(s, l, &b);
+    let Body::Turn(t) = b else { panic!() };
+    t.words.unwrap()
+}
+
+fn finish(s: &Setting, l: &Life) -> Close {
+    let Body::Close(c) = give_up(s, l, &due(s, l).unwrap()) else {
+        panic!()
+    };
+    c
+}
+
+#[test]
+fn busy_open_consumes_only_its_encounter() {
+    let s = setting();
+    let e = encounter(Meaning::Sought);
+    let mut next = encounter(Meaning::Everyday);
+    next.agents = ["fern".into(), "moss".into()];
+    let mut l = fold(
+        &s,
+        &[("tick".into(), AT, tick(vec![e.clone(), next.clone()]))],
+    );
+    assert!(ask(&s, &l, &due(&s, &l).unwrap(), &[]).is_err());
+    let o = open(&s, &l, AT, &e, &["reed".into()]);
+    assert!(!o.held);
+    push(&s, &mut l, &Body::Open(o));
+    assert_eq!(
+        due(&s, &l),
+        Some(Due::Chat {
+            at: AT,
+            encounter: next
+        })
+    );
+}
+
+#[test]
+fn a_finished_activity_is_no_longer_what_someone_is_doing() {
+    let s = setting();
+    let mut l = fold(
+        &s,
+        &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
+    );
+    for (id, busy_until) in [("kite", AT), ("reed", AT + MINUTE)] {
+        let stay = Stay {
+            place: "pier".into(),
+            what: Some("Look for the book.".into()),
+            from: AT - HOUR,
+            busy_until,
+            talk_until: AT - HOUR,
+            plan: None,
+        };
+        l.stays.insert(id.into(), stay);
+    }
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let input: Value = serde_json::from_str(&runs.iter().next().unwrap().input).unwrap();
+    assert_eq!(input["people"][0]["doing"], Value::Null);
+    assert_eq!(input["people"][1]["doing"], "Look for the book.");
+}
+
+#[test]
+fn only_a_shared_plan_makes_two_people_do_something_together() {
+    let s = setting();
+    let together = |plans: [Option<&str>; 2]| {
+        let went = |(agent, plan): (&str, Option<&str>)| Verdict {
+            agent: agent.into(),
+            attempt: Attempt {
+                at: AT,
+                until: AT + HOUR,
+                place: "pier".into(),
+                what: "Reads the gauge.".into(),
+                with: vec![],
+                plan: plan.map(Into::into),
+            },
+            result: Outcome::Went,
+            missed: vec![],
+        };
+        let mut both = tick(vec![encounter(Meaning::Everyday)]);
+        if let Body::Tick(t) = &mut both {
+            t.verdicts = ["kite", "reed"].into_iter().zip(plans).map(went).collect();
+        }
+        let l = fold(&s, &[("tick".into(), AT, both)]);
+        let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+        let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+        assert_eq!(input["people"][0]["doing"], input["people"][1]["doing"]);
+        input["together"].clone()
+    };
+    assert_eq!(together([Some("promise#0"), Some("promise#0")]), true);
+    assert_eq!(together([Some("promise#0"), Some("promise#1")]), false);
+    assert_eq!(together([Some("promise#0"), None]), false);
+    assert_eq!(together([None, None]), false);
+}
+
+#[test]
+fn a_step_set_for_the_middle_of_a_talk_starts_when_it_is_over() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    for (minutes, starts) in [(1, 2), (2, 2), (3, 3)] {
+        let mut l = start(&s);
+        speak(&s, &mut l, offer(AT + minutes * MINUTE, "pier"));
+        speak(&s, &mut l, answer(1, true));
+        speak(&s, &mut l, say("Ready."));
+        speak(&s, &mut l, say("Coming."));
+        let c = finish(&s, &l);
+        assert_eq!(c.until, AT + 2 * MINUTE);
+        let next = c.agreed[0].next.as_ref().unwrap();
+        assert_eq!(next.at, AT + starts * MINUTE);
+    }
+}
+
+#[test]
+fn a_talk_ends_on_a_whole_minute() {
+    let mut s = setting();
+    s.rules.turns = 3;
+    let mut l = start(&s);
+    for line in ["One.", "Two.", "Three."] {
+        speak(&s, &mut l, say(line));
+    }
+    assert_eq!(finish(&s, &l).until, AT + 2 * MINUTE);
+    let chat = Due::Chat {
+        at: AT,
+        encounter: encounter(Meaning::Everyday),
+    };
+    let Body::Chat(chat) = give_up(&s, &l, &chat) else {
+        panic!()
+    };
+    assert_eq!(chat.until, AT + MINUTE);
+}
+
+#[test]
+fn running_meeting_excludes_another_until_close() {
+    let mut s = setting();
+    s.rules.turns = 1;
+    let mut l = start(&s);
+    let mut next = encounter(Meaning::Unsettled);
+    next.agents = ["fern".into(), "moss".into()];
+    l.waiting.push((AT, next.clone()));
+    let mut second = open(&s, &l, AT, &next, &[]);
+    assert!(!second.held);
+    second.held = true;
+    push(&s, &mut l, &Body::Open(second));
+    assert_eq!(due(&s, &l).unwrap().key(), format!("meet/{AT}/kite+reed/1"));
+    speak(&s, &mut l, say("transient-line"));
+    let c = finish(&s, &l);
+    push(&s, &mut l, &Body::Close(c));
+    assert_eq!(
+        due(&s, &l),
+        Some(Due::Open {
+            at: AT,
+            encounter: next
+        })
+    );
+    assert!(!json!(l).to_string().contains("transient-line"));
+}
+
+#[test]
+fn visitor_then_open_matter_then_first_id() {
+    let s = setting();
+    let mut l = start(&s);
+    l.meeting.as_mut().unwrap().open.encounter.sought_by = None;
+    l.matters.clear();
+    let first = |l: &Life| match due(&s, l).unwrap() {
+        Due::Turn { agent, .. } => agent,
+        _ => panic!(),
+    };
+    assert_eq!(first(&l), "kite");
+    l.matters.insert(
+        "lost".into(),
+        Matter {
+            of: "reed".into(),
+            toward: "kite".into(),
+            text: "lost".into(),
+            opened: 1,
+            settled: None,
+        },
+    );
+    assert_eq!(first(&l), "reed");
+    l.meeting.as_mut().unwrap().open.encounter.sought_by = Some("kite".into());
+    assert_eq!(first(&l), "kite");
+    l.meeting.as_mut().unwrap().open.encounter.sought_by = Some("reed".into());
+    l.matters.get_mut("lost").unwrap().settled = Some(2);
+    assert_eq!(first(&l), "reed");
+}
+
+#[test]
+fn replay_resumes_each_number_and_stops_at_limit() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    let mut e = encounter(Meaning::First);
+    e.sought_by = Some("reed".into());
+    let mut log = vec![("tick".into(), AT, tick(vec![e]))];
+    let mut l = fold(&s, &log);
+    let step = due(&s, &l).unwrap();
+    let o = read(&s, &l, &step, &[]).unwrap();
+    push(&s, &mut l, &o);
+    log.push((step.key(), AT, o));
+    for (n, id) in [(1, "reed"), (2, "kite"), (3, "reed"), (4, "kite")] {
+        let replay = fold(&s, &log);
+        let step = Due::Turn {
+            meeting: format!("meet/{AT}/kite+reed"),
+            n,
+            agent: id.into(),
+        };
+        assert_eq!(due(&s, &replay), Some(step.clone()));
+        let b = script(&s, &replay, &[say("Oh?")]).unwrap();
+        assert_eq!(b, script(&s, &l, &[say("Oh?")]).unwrap());
+        push(&s, &mut l, &b);
+        log.push((step.key(), AT, b));
+    }
+    assert_eq!(fold(&s, &log), l);
+    assert_eq!(finish(&s, &l).ending, Ending::Limit);
+}
+
+fn offer(at: Ms, place: &str) -> Value {
+    let mut v = say("Meet later?");
+    v["offer"] = json!({"aim":"check tide","next":{"what":"read scale","place":place,
+        "days":(at - MIDNIGHT) / (24 * HOUR),
+        "at":format!("{:02}:{:02}", (at - MIDNIGHT) / HOUR % 24, (at - MIDNIGHT) / MINUTE % 60)}});
+    v
+}
+
+fn answer(n: u32, yes: bool) -> Value {
+    let mut v = say("You already agreed.");
+    v["answer"] = json!({"offer":n,"yes":yes});
+    v
+}
+
+#[test]
+fn claims_wrong_numbers_self_answers_and_refusals_make_no_plan() {
+    let mut s = setting();
+    s.rules.turns = 6;
+    for reply in [say("You agreed."), answer(1, false)] {
+        let mut l = start(&s);
+        speak(&s, &mut l, offer(AT + HOUR, "pier"));
+        assert_eq!(speak(&s, &mut l, answer(9, true)).answer, None);
+        assert_eq!(speak(&s, &mut l, answer(1, true)).answer, None);
+        speak(&s, &mut l, reply.clone());
+        speak(&s, &mut l, say("Fine."));
+        speak(
+            &s,
+            &mut l,
+            if reply["answer"].is_null() {
+                say("Bye.")
+            } else {
+                answer(1, true)
+            },
+        );
+        assert!(finish(&s, &l).agreed.is_empty());
+    }
+}
+
+#[test]
+fn two_people_move_or_end_the_plan_they_share_only_together() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let step = |hour| Next {
+        at: at(0, hour, 0),
+        place: "pier".into(),
+        what: "Unroll the chart.".into(),
+    };
+    s.promises = [["reed", "kite"], ["reed", "fern"]]
+        .map(|pair| Promise {
+            agents: pair.map(Into::into).into(),
+            aim: "Compare the charts.".into(),
+            next: step(15),
+            since: MIDNIGHT,
+        })
+        .into();
+    let ask_for = |plan: &str, over: bool| {
+        let mut v = offer(at(0, 17, 0), "cafe");
+        v["offer"]["plan"] = json!(plan);
+        v["offer"]["over"] = json!(over);
+        v
+    };
+    let after = |line: Value, yes: bool| {
+        let mut l = start(&s);
+        speak(&s, &mut l, line);
+        speak(&s, &mut l, answer(1, yes));
+        for id in ["kite", "reed"] {
+            let tries = vec![Attempt {
+                at: at(0, 15, 0),
+                until: at(0, 16, 0),
+                place: "pier".into(),
+                what: "Unroll the chart.".into(),
+                with: vec![],
+                plan: Some("promise#0".into()),
+            }];
+            let day = DayState {
+                day: 0,
+                awake: true,
+                until: at(0, 23, 0),
+                tries,
+            };
+            l.days.insert(id.into(), day);
+        }
+        let b = Body::Close(finish(&s, &l));
+        push(&s, &mut l, &b);
+        l
+    };
+    let moved = after(ask_for("promise#0", false), true);
+    assert_eq!(moved.plans.len(), 3, "two promises and a seed, nothing new");
+    assert_eq!(
+        moved.plans["promise#0"].next.as_ref().unwrap().at,
+        at(0, 17, 0)
+    );
+    let ended = after(ask_for("promise#0", true), true);
+    assert_eq!(ended.plans["promise#0"].state, PlanState::Dropped);
+    let refused = after(ask_for("promise#0", true), false);
+    assert_eq!(refused.plans["promise#0"].next, Some(step(15)));
+    for id in ["kite", "reed"] {
+        let hours = |l: &Life| l.days[id].tries.iter().map(|a| a.at).collect::<Vec<_>>();
+        assert_eq!(hours(&moved), [at(0, 17, 0)]);
+        assert!(hours(&ended).is_empty());
+        assert_eq!(hours(&refused), [at(0, 15, 0)]);
+    }
+    // Reed's plan with Fern is not Kite's to end or move.
+    let others = after(ask_for("promise#1", true), true);
+    assert_eq!(others.plans["promise#1"].next, Some(step(15)));
+    let new = after(ask_for("promise#1", false), true);
+    assert_eq!(new.plans["promise#1"].next, Some(step(15)));
+    assert_eq!(new.plans.len(), 4);
+}
+
+#[test]
+fn a_gesture_without_a_word_is_a_turn_but_nothing_at_all_is_not() {
+    let s = setting();
+    let mut l = start(&s);
+    let mut v = say("");
+    v["does"] = json!("Holds up a note that reads: how hot?");
+    let words = speak(&s, &mut l, v);
+    assert!(words.say.is_empty() && words.does.is_some());
+    assert!(script(&s, &l, &[say("")]).is_err());
+    let mut broken = say("One line.\nAnother.");
+    broken["does"] = json!("Waves.");
+    assert!(script(&s, &l, &[broken]).is_err());
+}
+
+#[test]
+fn delayed_yes_survives_close_failure_with_same_day_step() {
+    let s = setting();
+    let mut l = start(&s);
+    speak(&s, &mut l, offer(AT + HOUR, "pier"));
+    speak(&s, &mut l, say("When?"));
+    let mut bye = say("In an hour.");
+    bye["leaves"] = json!(true);
+    speak(&s, &mut l, bye);
+    speak(&s, &mut l, answer(1, true));
+    let c = finish(&s, &l);
+    assert_eq!(c.ending, Ending::Left);
+    assert_eq!((l.now, c.at, c.until), (AT, AT, AT + 2 * MINUTE));
+    assert_eq!(c.agreed.len(), 1);
+    assert_eq!(c.agreed[0].next.as_ref().unwrap().at, AT + HOUR);
+}
+
+#[test]
+fn invalid_step_loses_only_the_step_and_bad_lines_retry() {
+    let s = setting();
+    let mut l = start(&s);
+    for bad in [" ", "two\nlines", "a\rb", &"é".repeat(1025)] {
+        assert!(script(&s, &l, &[say(bad)]).is_err());
+    }
+    for (at, place) in [(AT - 1, "pier"), (AT + HOUR, "nowhere")] {
+        let mut v = offer(at, place);
+        v["say"] = json!("\"Later?\"");
+        v["does"] = json!("\n");
+        let w = speak(&s, &mut l, v);
+        assert_eq!(w.say, "\"Later?\"");
+        assert_eq!(w.does, None);
+        assert_eq!(
+            w.offer,
+            Some(Offer {
+                plan: None,
+                over: false,
+                aim: "check tide".into(),
+                next: None
+            })
+        );
+    }
+}
+
+#[test]
+fn consecutive_silences_close_without_inventing_a_scene() {
+    let s = setting();
+    let mut l = start(&s);
+    for _ in 0..2 {
+        let b = give_up(&s, &l, &due(&s, &l).unwrap());
+        push(&s, &mut l, &b);
+    }
+    let step = due(&s, &l).unwrap();
+    assert!(ask(&s, &l, &step, &[]).is_err());
+    let Body::Close(c) = read(&s, &l, &step, &[]).unwrap() else {
+        panic!()
+    };
+    assert_eq!(c.ending, Ending::Silent);
+    assert_eq!(c.until, AT + MINUTE);
+    assert!(c.what.is_none() && c.sides.is_empty() && c.agreed.is_empty());
+}
+
+#[test]
+fn a_spoken_line_resets_silence_and_still_needs_three_accounts() {
+    let s = setting();
+    let mut l = start(&s);
+    for n in 1..=4 {
+        if n == 2 {
+            speak(&s, &mut l, say("Anyone?"));
+        } else {
+            let step = due(&s, &l).unwrap();
+            assert!(matches!(step, Due::Turn { .. }));
+            let silent = give_up(&s, &l, &step);
+            push(&s, &mut l, &silent);
+        }
+    }
+    assert_eq!(finish(&s, &l).ending, Ending::Silent);
+    let step = due(&s, &l).unwrap();
+    assert_eq!(ask(&s, &l, &step, &[]).unwrap().iter().count(), 3);
+    assert!(read(&s, &l, &step, &[]).is_err());
+}

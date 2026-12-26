@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: MIT
+//! An exchange between two characters, spoken turn by turn or told in one step.
+mod answers;
+mod requests;
+mod schema;
+#[cfg(test)]
+mod tests;
+
+use super::{Entry, ledger::*};
+use contracts::run::{Asked, Runs, WorkerError};
+
+const TURN_MS: Ms = 30_000;
+
+/// Talks end on a whole minute, the finest time a character is told or can name.
+fn ends(at: Ms, turns: usize) -> Ms {
+    at.saturating_add(TURN_MS.saturating_mul(turns as Ms).next_multiple_of(60_000))
+}
+
+pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+    match entry.body {
+        Body::Tick(tick) => life
+            .waiting
+            .extend(tick.encounters.iter().cloned().map(|e| (tick.at, e))),
+        Body::Open(o)
+            if before.meeting.is_none()
+                && (!o.held || o.encounter.why != Meaning::Everyday)
+                && pending(before, o.at, &o.encounter, &o.meeting) =>
+        {
+            life.waiting.remove(0);
+            if o.held {
+                life.meeting = Some(Running {
+                    open: o.clone(),
+                    turns: vec![],
+                });
+            }
+        }
+        Body::Chat(c)
+            if before.meeting.is_none()
+                && c.encounter.why == Meaning::Everyday
+                && pending(before, c.at, &c.encounter, &c.meeting) =>
+        {
+            life.waiting.remove(0);
+        }
+        Body::Turn(t) => {
+            if let Some(Due::Turn { meeting, n, agent }) = due(setting, before)
+                && meeting == t.meeting
+                && n == t.n
+                && agent == t.agent
+                && let Some(r) = &mut life.meeting
+            {
+                r.turns.push(t.clone());
+            }
+        }
+        Body::Close(c) => {
+            if before
+                .meeting
+                .as_ref()
+                .is_some_and(|r| r.open.meeting == c.meeting && r.open.at == c.at)
+            {
+                life.meeting = None;
+            }
+        }
+        Body::Open(_)
+        | Body::Chat(_)
+        | Body::Wake(_)
+        | Body::Rethink(_)
+        | Body::Sleep(_)
+        | Body::In(_)
+        | Body::Talked(_)
+        | Body::Gap(_) => {}
+    }
+}
+
+fn pending(life: &Life, at: Ms, encounter: &Encounter, meeting: &str) -> bool {
+    life.waiting
+        .first()
+        .is_some_and(|(time, e)| *time == at && e == encounter)
+        && meeting_id(at, encounter) == meeting
+}
+
+pub(super) fn open(
+    _setting: &Setting,
+    life: &Life,
+    at: Ms,
+    encounter: &Encounter,
+    talking: &[AgentId],
+) -> Open {
+    Open {
+        meeting: meeting_id(at, encounter),
+        at,
+        encounter: encounter.clone(),
+        held: life.meeting.is_none() && !encounter.agents.iter().any(|a| talking.contains(a)),
+    }
+}
+
+fn first(life: &Life, o: &Open) -> usize {
+    let pair = &o.encounter.agents;
+    if let Some(i) = pair
+        .iter()
+        .position(|a| Some(a) == o.encounter.sought_by.as_ref())
+    {
+        return i;
+    }
+    (0..2)
+        .find(|&i| {
+            life.matters
+                .values()
+                .any(|m| m.of == pair[i] && m.toward == pair[1 - i] && m.settled.is_none())
+        })
+        .unwrap_or_default()
+}
+
+fn ending(setting: &Setting, r: &Running) -> Option<Ending> {
+    match r.turns.as_slice() {
+        [.., a, b] if a.words.is_none() && b.words.is_none() => Some(Ending::Silent),
+        [.., a, _] if a.words.as_ref().is_some_and(|w| w.leaves) => Some(Ending::Left),
+        _ if r.turns.len() >= setting.rules.turns as usize => Some(Ending::Limit),
+        _ => None,
+    }
+}
+
+pub(super) fn due(setting: &Setting, life: &Life) -> Option<Due> {
+    if let Some(r) = &life.meeting {
+        let meeting = r.open.meeting.clone();
+        if ending(setting, r).is_some() {
+            return Some(Due::Close { meeting });
+        }
+        let pair = &r.open.encounter.agents;
+        let i = r
+            .turns
+            .last()
+            .map_or_else(|| first(life, &r.open), |t| usize::from(t.agent == pair[0]));
+        return Some(Due::Turn {
+            meeting,
+            n: u32::try_from(r.turns.len()).ok()?.checked_add(1)?,
+            agent: pair[i].clone(),
+        });
+    }
+    let (at, encounter) = life.waiting.first()?.clone();
+    Some(match encounter.why {
+        Meaning::Everyday => Due::Chat { at, encounter },
+        Meaning::Sought | Meaning::First | Meaning::Unsettled => Due::Open { at, encounter },
+    })
+}
+
+pub(super) fn ask(
+    setting: &Setting,
+    life: &Life,
+    step: &Due,
+    remembered: &[(AgentId, String)],
+) -> Result<Runs, WorkerError> {
+    requests::runs(setting, life, step, remembered)
+}
+
+fn close(setting: &Setting, r: &Running) -> Close {
+    let at = r.open.at;
+    let until = ends(at, r.turns.len());
+    let mut agreed = answers::agreements(&r.turns);
+    // Nobody can set out before the talk is over, so "right now" means its end.
+    for next in agreed.iter_mut().filter_map(|o| o.next.as_mut()) {
+        next.at = next.at.max(until);
+    }
+    Close {
+        meeting: r.open.meeting.clone(),
+        at,
+        until,
+        ending: ending(setting, r).unwrap_or(Ending::Limit),
+        what: None,
+        agreed,
+        sides: vec![],
+    }
+}
+
+pub(super) fn give_up(setting: &Setting, life: &Life, step: &Due) -> Body {
+    match step {
+        Due::Chat { at, encounter } => Body::Chat(Chat {
+            meeting: meeting_id(*at, encounter),
+            at: *at,
+            until: ends(*at, 1),
+            encounter: encounter.clone(),
+            what: None,
+        }),
+        Due::Open { at, encounter } => Body::Open(open(setting, life, *at, encounter, &[])),
+        Due::Turn { meeting, n, agent } => Body::Turn(Turn {
+            meeting: meeting.clone(),
+            n: *n,
+            agent: agent.clone(),
+            words: None,
+        }),
+        Due::Close { meeting } => life
+            .meeting
+            .as_ref()
+            .filter(|r| r.open.meeting == *meeting)
+            .map_or_else(
+                || {
+                    Body::Close(Close {
+                        meeting: meeting.clone(),
+                        at: life.now,
+                        until: life.now,
+                        ending: Ending::Silent,
+                        what: None,
+                        agreed: vec![],
+                        sides: vec![],
+                    })
+                },
+                |r| Body::Close(close(setting, r)),
+            ),
+        _ => Body::Gap(Gap {
+            from: life.now,
+            to: life.now,
+        }),
+    }
+}
+
+pub(super) fn read(
+    setting: &Setting,
+    life: &Life,
+    step: &Due,
+    asked: &[Asked<'_>],
+) -> Result<Body, WorkerError> {
+    if due(setting, life).as_ref() != Some(step) {
+        return Err(WorkerError("stale meeting step".into()));
+    }
+    let mut body = give_up(setting, life, step);
+    match (&mut body, asked, &life.meeting) {
+        (Body::Chat(chat), [one], _) => chat.what = Some(answers::what(one)?),
+        (Body::Open(_), [], _) => {}
+        (Body::Turn(t), [one], Some(r)) => {
+            t.words = Some(answers::words(setting, life, r, &t.agent, one)?)
+        }
+        (Body::Close(_), [], Some(r)) if !spoken(r) => {}
+        (Body::Close(c), [witness, a, b], Some(r)) if spoken(r) => {
+            c.what = Some(answers::what(witness)?);
+            c.sides = vec![answers::side(life, r, 0, a)?, answers::side(life, r, 1, b)?];
+        }
+        _ => return Err(WorkerError("wrong answers for meeting".into())),
+    }
+    Ok(body)
+}
+
+pub(super) fn spoken(r: &Running) -> bool {
+    r.turns.iter().any(|t| t.words.is_some())
+}

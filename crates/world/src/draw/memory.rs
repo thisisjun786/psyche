@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use serde_json::Value;
 
-pub(super) const REASON: &str =
+pub(crate) const REASON: &str =
     "The previous answer copied private memory. Use fresh wording without quoting it.";
 
 // Five words leave ordinary phrases like “wet stone steps” alone. A complete
@@ -91,7 +91,7 @@ fn visit(value: &Value, patterns: &[String]) -> bool {
     }
 }
 
-pub(super) fn copied(body: &Value, notes: &[&str], shared: &[&str]) -> bool {
+pub(crate) fn copied(body: &Value, notes: &[&str], shared: &[&str]) -> bool {
     let mut patterns = Vec::new();
     let notes: Vec<_> = notes
         .iter()

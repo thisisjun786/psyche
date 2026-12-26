@@ -3,3 +3,4 @@
 //! real driver and a seat on disk. Only the model is scripted.
 mod ledger;
 mod support;
+mod yielding;

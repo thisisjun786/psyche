@@ -90,6 +90,7 @@ fn send(
     let sent_ms = attempt * 100;
     let used = receipt(
         Attempt {
+            rejected: false,
             request: 1,
             attempt,
             model: &request.model,

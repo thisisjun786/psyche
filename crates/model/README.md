@@ -60,7 +60,12 @@ Never dispatch calls from the recording callback.
 `Gateway` emits a `Measurement` on completion, error or drop. Bind a
 nonblocking callback per attempt with `with_observer`. Use `Measurement::receipt`
 with the request and attempt numbers, wire, reset and previous wire and receipt.
-Keep this receipt even when the attempt failed. The caller schedules retries
+Keep this receipt even when the attempt failed. A provider refusal before any
+output sets `rejected`. Its reported counts remain available for diagnosis.
+Count rejected attempts separately and omit them from token totals and cache
+comparisons. For miss accounting, use the most recent non-rejected receipt.
+A cancellation or broken stream alone does not mark an attempt rejected.
+The caller schedules retries
 on `Later` using the same wire and account, respecting `after_ms`. The HTTP
 client never retries internally. A `Retry-After` delay above five minutes
 is reduced to five minutes, whether given in seconds or as an HTTP date.

@@ -214,6 +214,24 @@ async fn limits_for_shape_and_transport_are_independent() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn refusal_after_output_keeps_the_reported_usage() {
+    for started in [false, true] {
+        let mut pieces = vec![Piece::Usage(report())];
+        if started {
+            pieces.push(Piece::Text("partial".into()));
+        }
+        pieces.push(Piece::End(Stop::Refused));
+        let (host, _) = host(vec![Script::Stream(pieces)]);
+        let result = host.private(run(), None, &Cancel::default()).await;
+        assert!(matches!(result.end, PrivateEnd::Refused(_)));
+        assert_eq!(
+            result.usage,
+            [if started { report() } else { Usage::default() }]
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn model_errors_and_deadlines_keep_one_receipt_per_attempt() {
     for (error, expected) in [
         (ModelError::TooLong, PrivateEnd::TooLong),

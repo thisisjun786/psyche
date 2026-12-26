@@ -52,7 +52,7 @@ impl Driver {
             // A retry still has a preceding attempt for accounting, but
             // cannot use itself as the previous distinct cache breakpoint.
             previous: items.iter().rev().find_map(|i| match &i.event {
-                Entry::Used(r) => Some((**r).clone()),
+                Entry::Used(r) if !r.rejected => Some((**r).clone()),
                 _ => None,
             }),
             breakpoint: if reset.is_none() {

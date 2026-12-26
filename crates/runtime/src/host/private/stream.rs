@@ -16,11 +16,13 @@ pub(super) async fn answer(
     wire: &mut Option<Wire>,
     control: &Control<'_>,
     usage: &mut Vec<Usage>,
+    log: Option<&super::ClaimLog>,
 ) -> Result<Reply, ModelError> {
     if control.stopped().is_some() {
         return Err(ModelError::Cancelled);
     }
     // A transport retry resends exactly the same bytes.
+    let new_request = wire.is_none();
     let wire = match wire {
         Some(wire) => wire,
         None => wire.insert(model.wire(request)?),
@@ -28,8 +30,48 @@ pub(super) async fn answer(
     if control.stopped().is_some() {
         return Err(ModelError::Cancelled);
     }
-    let index = usage.len();
-    usage.push(Usage::default());
+    let mut attempt = Attempt {
+        usage,
+        counts: Usage::default(),
+        measurement: log.map(|log| log.begin(wire, new_request)),
+        direct: control.direct,
+        started: false,
+        declined: false,
+    };
+    let result = receive(model, wire, control, &mut attempt).await;
+    attempt.declined =
+        !attempt.started && matches!(result, Err(ModelError::TooLong | ModelError::Refused(_)));
+    result
+}
+
+// The stream drops first, so even a cancelled send has its final measurement.
+struct Attempt<'a> {
+    usage: &'a mut Vec<Usage>,
+    counts: Usage,
+    measurement: Option<crate::drive::receipts::SendGuard<'a>>,
+    direct: bool,
+    started: bool,
+    declined: bool,
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        let rejected = self.measurement.as_ref().and_then(|m| m.rejected());
+        if !rejected.unwrap_or(self.declined) {
+            self.usage.push(std::mem::take(&mut self.counts));
+        } else if self.direct {
+            // Direct private calls keep one slot per send, without rejected counts.
+            self.usage.push(Usage::default());
+        }
+    }
+}
+
+async fn receive(
+    model: &dyn Model,
+    wire: &Wire,
+    control: &Control<'_>,
+    attempt: &mut Attempt<'_>,
+) -> Result<Reply, ModelError> {
     let mut stream = model.send(wire, &control.admission.cancel).await?;
     let mut blocks = vec![];
     let mut preview = String::new();
@@ -45,8 +87,11 @@ pub(super) async fn answer(
         if !matches!(piece, Piece::Usage(_)) {
             control.received.store(true, Ordering::Relaxed);
         }
+        if matches!(piece, Piece::Text(_) | Piece::Block(_)) {
+            attempt.started = true;
+        }
         match piece {
-            Piece::Usage(update) => merge(&mut usage[index], update),
+            Piece::Usage(update) => psyche_model::usage::merge(&mut attempt.counts, update),
             Piece::Text(piece) => preview.push_str(&piece),
             Piece::Block(block) => {
                 match &block {
@@ -82,14 +127,4 @@ pub(super) async fn answer(
             }
         }
     }
-}
-
-// Observations are cumulative. A later partial report replaces only fields it names.
-fn merge(total: &mut Usage, update: Usage) {
-    total.input = update.input.or(total.input);
-    total.cache_read = update.cache_read.or(total.cache_read);
-    total.cache_write = update.cache_write.or(total.cache_write);
-    total.output = update.output.or(total.output);
-    total.model = update.model.or_else(|| total.model.take());
-    total.account = update.account.or_else(|| total.account.take());
 }

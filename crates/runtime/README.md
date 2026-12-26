@@ -88,7 +88,11 @@ requires a `Looks` handler. Use `Runs::one` with empty looks for normal work.
 
 Give a `drive::Driver` an `Arc<dyn DriverSeat>`, `Runner::Private`, owner,
 minimum hold in milliseconds and maximum attempts. Call `work` once per
-wake. The hold covers all run limits and a shortened retry. A failed model
+wake. A claim permits up to twelve strictly smaller retries across all runs.
+The hold covers all run limits plus the longest limit once. Each call gets
+at most the time left since the wake after reserving later runs. When less
+than one millisecond remains for a call, the worker gives up the step.
+Alternative hosts must enforce the supplied wall limit. A failed model
 connection, cancellation or yield releases the claim. Unusable answers and
 permanent refusals consume attempts. Wait until `Held` expires and recheck
 `Unsure` by key. Use `done` to find the next step even after withdrawal.
@@ -97,3 +101,41 @@ problem before explicitly calling `DriverSeat::resume`.
 
 The [file seat](src/drive/seat/README.md) is for tests and proofs. A
 replacement must pass both the outlet seat kit and `drive::seat_test`.
+
+### Engine receipts
+
+To keep engine usage across restarts, give `PrivateHost::recording` a
+shared `Gateway`, the output limit and an `Arc` containing
+`drive::receipts::FileReceipts::at(folder)`. Use that host with
+`Runner::Private`. Pass the same folder to `Sessions::at`. The default
+`PrivateHost::new` continues to return usage without writing receipts.
+
+The driver binds a fresh gateway observer to each claim. Each completed
+transport attempt appends a JSON line under `engine-receipts`, including
+failures, cancellations and retries. The line holds the engine, step key,
+claim fence, attempt number within the claim and the full model receipt.
+The receipt numbers attempts within a request. Unknown counts stay null.
+When a provider declines a request before producing output, the line keeps
+its reported counts with `rejected: true`. Older lines default to false.
+Skip rejected rows in all totals and when selecting the previous request
+for cache comparisons. `psyche_model::usage::total` returns `None` for
+them. The private driver omits them from `Work::usage` even if recording
+is disabled or writing fails. Alternative hosts must exclude rejected
+counts from their returned usage.
+Request and response bodies stay out of the file. Writes are serialized
+across processes without syncing each line. On Unix the receipt directories
+use mode `0700` and files use `0600`. Opening an existing receipt path
+removes broader permissions without granting new access.
+
+Check `Work::lost_receipts` on every wake. It counts failed writes and
+missing or unexpected measurements. The driver continues the step and
+returns its usual outcome and usage. Totals can be short when this count
+is nonzero, when the reader skips damaged lines or when power loss drops
+recent writes. Killing the process during a call leaves no receipt for
+that unfinished attempt. The loss count is local to the wake.
+
+Offline, `FileReceipts::at(folder).read(&owner)` returns `attempts` in
+append order and the number of `damaged` lines skipped. The reader does
+not open a conversation. `Outcome::Quiet` means idle. After a written
+step, wake again to find further work. Report failures separately.
+Cancellation releases the step for a later wake with a fresh token.

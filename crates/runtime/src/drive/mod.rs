@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
 //! Run at most one proposed step per wake.
+pub mod receipts;
 pub mod seat;
 pub mod seat_test;
 use crate::host::private::PrivateHost;
 use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,
-    commit::{Claim, Claimed, Commit, Committed, Proposal, Refusal, Step, StepKey, Unsure},
+    commit::{Claim, Claimed, Commit, Committed, Proposal, Refusal, StepKey, Unsure},
     model::Usage,
     run::{Asked, Host, PrivateEnd, Runs, Todo, Worker, WorkerError},
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+use tokio::time::Instant;
 
 /// A caller chooses when to wake again. No work is queued here.
 pub struct Driver<'a> {
@@ -30,6 +32,15 @@ pub enum Disposition {
 /// Commit and update the consecutive give-up count under the same fence.
 /// Only newly written steps count. The third give-up still commits.
 pub trait DriverSeat: Commit {
+    /// Recheck a claim before sending a shortened request. Seats that can
+    /// inspect the live fence should also reject a stop followed by a start.
+    fn retry_allowed<'a>(&'a self, claim: &'a Claim) -> BoxFuture<'a, Result<bool, Unsure>> {
+        Box::pin(async move {
+            let step = claim.step();
+            Ok(self.halted(&step.engine, &step.owner).await?.is_none())
+        })
+    }
+
     fn halted<'a>(
         &'a self,
         engine: &'a str,
@@ -45,24 +56,41 @@ pub trait DriverSeat: Commit {
     ) -> BoxFuture<'_, Result<Committed, Unsure>>;
 }
 
+// Twelve halvings fit a 4096-line batch down to one line. Share this
+// budget across the claim so a worker trimming one byte cannot monopolize it.
+const MAX_SHORTENINGS: u64 = 12;
+
 fn lease(todo: &Todo, minimum: u64) -> u64 {
     let Todo::Ask(_, runs) = todo else {
         return minimum.max(1);
     };
     // A run's wall limit includes its transport retries, waits and shape repairs.
-    // Only one run can be shortened. Reserve the longest run a second time.
+    // All reductions share one extra run, even if several runs need them.
     let mut total = 0u64;
     let mut longest = 0u64;
     for run in runs.iter() {
         longest = longest.max(run.limits.ms);
         total = total.saturating_add(run.limits.ms);
     }
-    minimum.max(total.saturating_add(longest).saturating_add(1))
+    minimum.max(total.saturating_add(longest)).max(1)
+}
+
+struct Budget {
+    started: Instant,
+    hold: Duration,
+}
+
+impl Budget {
+    fn left(&self, at: Instant, reserved_ms: u128) -> u64 {
+        let left = self.hold.saturating_sub(at.duration_since(self.started));
+        // Round down. A fraction of a millisecond cannot fund a call.
+        left.as_millis().saturating_sub(reserved_ms) as u64
+    }
 }
 
 pub enum Runner<'a> {
     Private(&'a PrivateHost),
-    /// Alternative extraction strategies must check sources on internal retries.
+    /// Alternative hosts must honor limits.ms and check sources on internal retries.
     Other(&'a dyn Host),
 }
 
@@ -88,16 +116,28 @@ pub enum Outcome {
 pub struct Work {
     pub outcome: Outcome,
     pub usage: Vec<Usage>,
+    /// Unwritten receipts or unexpected measurements during this wake.
+    pub lost_receipts: usize,
+}
+
+#[derive(Default)]
+struct Tally {
+    usage: Vec<Usage>,
+    log: Option<receipts::ClaimLog>,
 }
 
 impl Driver<'_> {
     pub async fn work(&self, worker: &dyn Worker, now: At, cancel: &Cancel) -> Work {
-        let mut usage = Vec::new();
+        let mut tally = Tally::default();
         let outcome = self
-            .step(worker, now, cancel, &mut usage)
+            .step(worker, now, cancel, &mut tally)
             .await
             .unwrap_or_else(Outcome::Unsure);
-        Work { outcome, usage }
+        Work {
+            outcome,
+            usage: tally.usage,
+            lost_receipts: tally.log.map_or(0, |log| log.lost()),
+        }
     }
 
     async fn step(
@@ -105,8 +145,11 @@ impl Driver<'_> {
         worker: &dyn Worker,
         now: At,
         cancel: &Cancel,
-        usage: &mut Vec<Usage>,
+        tally: &mut Tally,
     ) -> Result<Outcome, Unsure> {
+        // The seat's expiry is relative to the caller's wake time, even if
+        // selecting work or persisting the claim takes time.
+        let started = Instant::now();
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
@@ -130,14 +173,14 @@ impl Driver<'_> {
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
+        let hold = lease(&todo, self.hold_ms);
+        let budget = Budget {
+            started,
+            hold: Duration::from_millis(hold.min(u64::MAX - now.0)),
+        };
         let claim = match self
             .seat
-            .claim(
-                step.clone(),
-                now,
-                lease(&todo, self.hold_ms),
-                self.max_tries,
-            )
+            .claim(step.clone(), now, hold, self.max_tries)
             .await?
         {
             Claimed::Already => return Ok(Outcome::Already),
@@ -153,7 +196,7 @@ impl Driver<'_> {
         let proposal = match todo {
             Todo::Ready(_, p) => (p, Disposition::Ready),
             Todo::Ask(_, run) => {
-                match self.draw(worker, claim.step(), run, cancel, usage).await {
+                match self.draw(worker, &claim, run, cancel, tally, budget).await {
                     Ok(p) => p,
                     // Leave the counted attempt in place until the lease expires.
                     Err(reason @ (Outcome::Unreadable | Outcome::ModelRefused(_)))
@@ -195,22 +238,27 @@ impl Driver<'_> {
     async fn draw(
         &self,
         worker: &dyn Worker,
-        step: &Step,
+        claim: &Claim,
         runs: Runs,
         cancel: &Cancel,
-        usage: &mut Vec<Usage>,
+        tally: &mut Tally,
+        budget: Budget,
     ) -> Result<(Proposal, Disposition), Outcome> {
-        let mut shortened = false;
+        let step = claim.step();
+        let mut remaining = MAX_SHORTENINGS;
         let mut answers = Vec::new();
-        let guarded;
-        let host: &dyn Host = match self.host {
+        let mut guarded;
+        let host = match self.host {
             Runner::Private(host) => {
                 guarded = host.guarded(self.seat.clone(), step.basis.clone());
-                &guarded
+                tally.log = guarded.bind_receipts(claim);
+                Runner::Private(&guarded)
             }
-            Runner::Other(host) => host,
+            Runner::Other(host) => Runner::Other(host),
         };
+        let mut reserved: u128 = runs.iter().map(|run| u128::from(run.limits.ms)).sum();
         for mut asked in std::iter::once(*runs.first).chain(runs.others) {
+            reserved -= u128::from(asked.limits.ms);
             loop {
                 if asked.owner != *self.owner {
                     return Err(Outcome::Refused(Refusal::NotAllowed));
@@ -233,8 +281,20 @@ impl Driver<'_> {
                 if !asked.looks.is_empty() && looks.is_none() {
                     return Err(Outcome::ModelRefused("missing look handler".into()));
                 }
-                let result = host.private(asked.clone(), looks, cancel).await;
-                usage.extend(result.usage);
+                let mut request = asked.clone();
+                let at = Instant::now();
+                asked.limits.ms = asked.limits.ms.min(budget.left(at, reserved));
+                if asked.limits.ms == 0 {
+                    return Ok((worker.give_up(step), Disposition::GiveUp));
+                }
+                request.limits.ms = asked.limits.ms;
+                let result = match host {
+                    Runner::Private(host) => {
+                        host.private_at(request, looks, cancel, Some(at)).await
+                    }
+                    Runner::Other(host) => host.private(request, looks, cancel).await,
+                };
+                tally.usage.extend(result.usage);
                 if cancel.is_cancelled() {
                     return Err(Outcome::Cancelled);
                 }
@@ -249,14 +309,31 @@ impl Driver<'_> {
                     PrivateEnd::Yielded => return Err(Outcome::Yielded),
                     PrivateEnd::ModelFailed(reason) => return Err(Outcome::ModelFailed(reason)),
                     PrivateEnd::TooLong => {
-                        if shortened {
+                        if remaining == 0 {
                             return Ok((worker.give_up(step), Disposition::GiveUp));
                         }
                         let Some(mut smaller) = worker.shorter(step, &asked) else {
                             return Ok((worker.give_up(step), Disposition::GiveUp));
                         };
+                        if cancel.is_cancelled() {
+                            return Err(Outcome::Cancelled);
+                        }
+                        if smaller.input.len() >= asked.input.len() {
+                            return Ok((worker.give_up(step), Disposition::GiveUp));
+                        }
+                        if !self
+                            .seat
+                            .retry_allowed(claim)
+                            .await
+                            .map_err(Outcome::Unsure)?
+                        {
+                            return Err(Outcome::Refused(Refusal::Stopped));
+                        }
                         smaller.limits.ms = smaller.limits.ms.min(asked.limits.ms);
-                        shortened = true;
+                        if let Some(log) = &tally.log {
+                            log.shortened();
+                        }
+                        remaining -= 1;
                         asked = smaller;
                     }
                 }

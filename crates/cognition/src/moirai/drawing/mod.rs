@@ -52,12 +52,16 @@ fn prepare(
     }
     let verify = draft.is_some();
     let stage = if verify { "verify" } else { "draw" };
+    // The seat rechecks every exposed source at claim and commit, including
+    // context the model did not quote. Only quotations support stored facts.
+    step.basis
+        .extend(stretch.lines.iter().flat_map(super::sources).cloned());
     let mut input = journal::bundle(stretch, &memories, replaced)?;
     input["range"] = json!(range);
     input["step"] = json!(step.key.0);
     input["at"] = json!(at.0);
-    if let Some(body) = draft {
-        let mut draft: Value = serde_json::from_str(&body.0)
+    if let Some(row) = draft {
+        let mut draft: Value = serde_json::from_str(&row.proposal.body.0)
             .map_err(|_| WorkerError("invalid recorded draft".into()))?;
         // A word-free selection can survive withdrawal only after verification
         // commits. Until then its draft must still stand.
@@ -65,11 +69,6 @@ fn prepare(
             .as_array()
             .is_some_and(|facts| facts.iter().any(|f| f.get("replaces").is_some()))
         {
-            let draw = part_key("draw", &step.basis[0], &range);
-            let row = memories
-                .iter()
-                .find(|r| r.key == draw && r.proposal.kind == "draft")
-                .ok_or_else(|| WorkerError("missing correction draft".into()))?;
             step.basis.push(psyche_outlets::outlets::SourceRef {
                 id: format!("record:{}", row.seq),
                 revision: 1,
@@ -151,6 +150,21 @@ impl Worker for Moirai {
             let done = super::finished(self.seat.as_ref(), owner).await?;
             let memories = super::records(self.seat.as_ref(), owner).await?;
             if let Some(todo) = journal::settle_corrections(&memories, &done)? {
+                if let Todo::Ready(step, proposal) = &todo
+                    && proposal.kind == "memory"
+                {
+                    let mut batch = step.basis.clone();
+                    batch.extend_from_slice(&proposal.made_from);
+                    if !self
+                        .seat
+                        .fallen(&batch)
+                        .await
+                        .map_err(|_| WorkerError("publication check unavailable".into()))?
+                        .is_empty()
+                    {
+                        return Err(WorkerError("publication withdrawn during read".into()));
+                    }
+                }
                 return Ok(Some(todo));
             }
             let mut replaced = approved_ranges(&memories)?;
@@ -174,7 +188,24 @@ impl Worker for Moirai {
         draw(step, &input, answer)
     }
 
+    fn give_up(&self, step: &Step) -> Proposal {
+        let pending = self
+            .shortened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut body = json!({});
+        if let Some((key, unread)) = pending.get(&step.owner)
+            && *key == step.key
+        {
+            body["unread"] = json!(unread);
+        }
+        let mut receipt = proposal(step, At(0), "give_up", body);
+        receipt.made_from.truncate(1);
+        receipt
+    }
+
     fn shorter(&self, step: &Step, asked: &Private) -> Option<Private> {
+        // The host awaits the full claim basis again before dispatch.
         let mut input = material(step, asked)?;
         let mut messages = input["lines"].take();
         let messages = messages.as_array_mut()?;
@@ -213,20 +244,6 @@ impl Worker for Moirai {
         let mut run = asked.clone();
         run.input = input.to_string();
         Some(run)
-    }
-
-    fn give_up(&self, step: &Step) -> Proposal {
-        let pending = self
-            .shortened
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut body = json!({});
-        if let Some((key, unread)) = pending.get(&step.owner)
-            && *key == step.key
-        {
-            body["unread"] = json!(unread);
-        }
-        proposal(step, At(0), "give_up", body)
     }
 }
 

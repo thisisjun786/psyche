@@ -72,6 +72,42 @@ def _log(repo: str, row: dict) -> str:
     return re.sub(r"(?m)^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ", "", clean)
 
 
+def _tap_failures(log: str) -> list[tuple[str, str]]:
+    """Node prints failed children first, then a subtestsFailed summary per enclosing group."""
+    failures = []
+    child_indent = -1
+    lines = log.splitlines()
+    for index, line in enumerate(lines):
+        header = re.fullmatch(r"( *)not ok (.*)", line)
+        if not header:
+            continue
+        indent, result = header.groups()
+        name = re.fullmatch(r"\d+ - (.+)", result)
+        prefix = indent + "  "
+        if not name or index + 1 >= len(lines) or lines[index + 1] != prefix + "---":
+            raise Unproved("Incomplete TAP result.")
+        location = None
+        summary = False
+        for position in range(index + 2, len(lines)):
+            row = lines[position]
+            if not row.startswith(prefix) or row == prefix + "...":
+                break
+            field = row[len(prefix):]
+            if field == "failureType: 'subtestsFailed'":
+                summary = True
+            if match := re.fullmatch(r"location: '([^']+\.mjs:\d+:\d+)'", field):
+                location = match[1]
+        if summary:
+            if child_indent <= len(indent):
+                raise Unproved("Missing failed TAP child.")
+        elif location:
+            failures.append((name[1], location))
+        else:
+            raise Unproved("Incomplete TAP result.")
+        child_indent = len(indent)
+    return failures
+
+
 def _fingerprint(job: str, row: dict, log: str) -> str:
     steps = row.get("steps")
     if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
@@ -112,11 +148,7 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
         if len(evidence) != len(re.findall(r"(?m)^(?:FAILED|ERROR) ", log)):
             raise Unproved("Incomplete pytest result.")
     elif job == "toolbox" and step == "Tests of the skills":
-        evidence.extend(re.findall(
-            r"(?m)^not ok \d+ - (.+)\n  ---\n(?:  [^\n]*\n)*?  location: '([^'\n]+\.mjs:\d+:\d+)'$", log
-        ))
-        if len(evidence) != len(re.findall(r"(?m)^ *not ok ", log)):
-            raise Unproved("Incomplete TAP result.")
+        evidence.extend(_tap_failures(log))
     elif job == "toolbox" and step == "Run bun test watch-pr":
         evidence.extend(re.findall(r"(?m)^\(fail\) (.+?)(?: \[[\d.]+ms\])?$", log))
     if len(evidence) != 1:

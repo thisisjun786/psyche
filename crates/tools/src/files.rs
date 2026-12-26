@@ -47,10 +47,7 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
-fn result(
-    path: &str,
-    action: impl FnOnce(Deadline) -> io::Result<String>,
-) -> Result<String, String> {
+fn result<T>(path: &str, action: impl FnOnce(Deadline) -> io::Result<T>) -> Result<T, String> {
     if path.len() >= libc::PATH_MAX as usize {
         return Err("path exceeds the system path limit".into());
     }
@@ -66,12 +63,14 @@ fn notice() -> String {
 }
 
 // Keep the actual cut at the end for the journal's partial-value matcher.
-fn prepend_notice(text: &mut String, mut header: String) {
+fn prepend_notice(text: &mut String, mut header: String) -> bool {
     if !text.is_empty() {
         header.push('\n');
     }
+    let clipped = text.len() > MAX_BYTES - header.len();
     text.truncate(text.floor_char_boundary(MAX_BYTES - header.len()));
     text.insert_str(0, &header);
+    clipped
 }
 
 // Stop before growing the allocation past the cap, even for a single
@@ -282,7 +281,21 @@ fn load(dir: &File, name: &CStr) -> io::Result<Original> {
     open_regular(dir, name, libc::O_RDWR)
 }
 
-pub(crate) fn read(path: &str, offset: usize, limit: usize) -> Result<String, String> {
+pub(crate) struct Capture {
+    pub text: String,
+    pub cut: Option<usize>,
+}
+
+impl Capture {
+    fn new(text: String, limited: bool) -> Self {
+        Self {
+            cut: limited.then_some(text.len()),
+            text,
+        }
+    }
+}
+
+pub(crate) fn read_output(path: &str, offset: usize, limit: usize) -> Result<Capture, String> {
     result(path, |deadline| {
         if offset == 0 || limit == 0 {
             return Err(invalid("offset and limit must be positive"));
@@ -331,9 +344,10 @@ pub(crate) fn read(path: &str, offset: usize, limit: usize) -> Result<String, St
                     &mut page,
                     format!("{warning}{skipped}[next offset: {next}]"),
                 );
+                return Ok(Capture::new(page, true));
             }
         }
-        Ok(page)
+        Ok(Capture::new(page, false))
     })
 }
 
@@ -715,14 +729,15 @@ impl Output {
         true
     }
 
-    fn finish(mut self, pending: Pending) -> String {
-        let mut header = if pending
+    fn finish(mut self, pending: Pending) -> Capture {
+        let path_limit = pending
             .cutoff
             .as_deref()
-            .is_some_and(|p| p.len() >= libc::PATH_MAX as usize)
-        {
+            .is_some_and(|p| p.len() >= libc::PATH_MAX as usize);
+        let mut limited = self.partial || (!path_limit && pending.cutoff.is_some());
+        let mut header = if path_limit {
             "[Partial output: path length limit reached]".to_owned()
-        } else if self.partial || pending.cutoff.is_some() {
+        } else if limited {
             notice()
         } else {
             String::new()
@@ -739,21 +754,22 @@ impl Output {
             if header.is_empty() {
                 if self.text.len() + skipped.len() < MAX_BYTES {
                     self.row(&[&skipped]);
-                    return self.text;
+                    return Capture::new(self.text, false);
                 }
+                limited = true;
                 header = notice();
             }
             header.push('\n');
             header.push_str(&skipped);
         }
         if !header.is_empty() {
-            prepend_notice(&mut self.text, header);
+            limited |= prepend_notice(&mut self.text, header);
         }
-        self.text
+        Capture::new(self.text, limited)
     }
 }
 
-pub(crate) fn ls(path: &str) -> Result<String, String> {
+pub(crate) fn list_output(path: &str) -> Result<Capture, String> {
     result(path, |deadline| {
         let dir = directory(&components(path)?, false)?;
         let mut pending = Pending::new();
@@ -776,7 +792,7 @@ pub(crate) fn ls(path: &str) -> Result<String, String> {
 
 /// Search session-relative paths or UTF-8 lines. Skip links, special files
 /// and non-UTF-8 content during a walk. Explicit unsafe targets fail closed.
-pub(crate) fn search(path: &str, query: &str, names: bool) -> Result<String, String> {
+pub(crate) fn search_output(path: &str, query: &str, names: bool) -> Result<Capture, String> {
     result(path, |deadline| {
         if query.is_empty() {
             return Err(invalid("provide a nonempty search string"));
@@ -874,6 +890,21 @@ fn search_path(
         Ok(())
     })?;
     Ok(true)
+}
+
+#[cfg(test)]
+fn read(path: &str, offset: usize, limit: usize) -> Result<String, String> {
+    read_output(path, offset, limit).map(|output| output.text)
+}
+
+#[cfg(test)]
+fn search(path: &str, query: &str, names: bool) -> Result<String, String> {
+    search_output(path, query, names).map(|output| output.text)
+}
+
+#[cfg(test)]
+fn ls(path: &str) -> Result<String, String> {
+    list_output(path).map(|output| output.text)
 }
 
 #[cfg(test)]
@@ -1095,7 +1126,9 @@ mod tests {
             while let Some(name) = pending.pop() {
                 assert!(output.row(&[&name]));
             }
-            assert_eq!(output.finish(pending), format!("{}\na\nb", notice()));
+            let capture = output.finish(pending);
+            assert_eq!(capture.cut, Some(capture.text.len()));
+            assert_eq!(capture.text, format!("{}\na\nb", notice()));
         }
     }
 
@@ -1105,7 +1138,9 @@ mod tests {
         let part = "a".repeat(MAX_BYTES / 2);
         assert!(output.row(&[&part]));
         assert!(!output.row(&[&part]));
-        let result = output.finish(Pending::new());
+        let capture = output.finish(Pending::new());
+        assert_eq!(capture.cut, Some(capture.text.len()));
+        let result = capture.text;
         assert!(result.len() <= MAX_BYTES);
         assert!(result.starts_with(&format!("{}\n{part}", notice())));
         assert!(result.ends_with('a'));

@@ -62,10 +62,18 @@ pub(super) fn restore<'a>(
                 continue;
             }
             Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
-                if let Some(index) = calls.remove(id.as_str())
-                    && *how == How::Unknown
-                {
-                    unknown.push(index);
+                if let Some(index) = calls.remove(id.as_str()) {
+                    if *how == How::Unknown {
+                        unknown.push(index);
+                    } else if *how == How::Cut
+                        && let Some((act, mark)) = run.acts.get_mut(index)
+                        && act.kind == Kind::Read
+                        && matches!(mark, Mark::Started(_))
+                    {
+                        // An unconfirmed read may have been settled on open
+                        // without a worker Result. Never release it again.
+                        *mark = Mark::Cut;
+                    }
                 }
                 continue;
             }

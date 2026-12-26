@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from ruamel.yaml import YAML
@@ -95,6 +96,37 @@ def test_publish_refusal_reaches_issue(monkeypatch):
     device.handle(api, "o/r", api.run, "publish")
     assert "Manual investigation" in api.comments[-1]
     assert api.retries == 0
+
+
+@pytest.mark.parametrize("probes, repair", [(100, True), (100, False), (1200, False)])
+def test_probes_do_not_hide_a_green_base(probes, repair):
+    from tests.ci.test_revert_status import Api, RUN, SHA
+
+    api = Api()
+    api.responses[RUN].update(head_branch="main", run_number=5)
+    for job in api.jobs:
+        job["head_branch"] = "main"
+    history = Actions("a" * 40, "b" * 40)
+    history.run["run_number"] = 2000
+    runs = [dict(history.previous, event="workflow_dispatch", run_number=1500-i)
+            for i in range(probes)]
+    if repair:
+        runs.append(api.responses[RUN])
+    runs.append(history.previous)
+    pages = []
+
+    def request(path):
+        if "/workflows/ci.yml/runs?" not in path:
+            return api(path)
+        query = parse_qs(urlsplit(path).query)
+        page = int(query.get("page", ["1"])[0])
+        pages.append(page)
+        assert 1 <= page <= 10 and len(pages) <= 20
+        selected = [r for r in runs if "event" not in query or r["event"] in query["event"]]
+        return {"workflow_runs": selected[100 * (page - 1):100 * page]}
+
+    expected = SHA if repair else history.previous["head_sha"]
+    assert device.last_green(request, "o/r", history.run) == expected
 
 
 def test_dispatch_cannot_investigate(tmp_path, monkeypatch):

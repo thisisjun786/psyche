@@ -16,21 +16,34 @@ from scripts.ci.revert_run import failures, retry_once, trunk_of
 from scripts.ci.revert_search import Unproved, search
 
 
+def _earlier_successes(api, repo, run, event):
+    # GitHub caps filtered workflow searches at 1,000 results.
+    for page in range(1, 11):
+        query = urlencode({"branch": run["head_branch"], "event": event, "status": "success",
+                           "per_page": 100, "page": page})
+        runs = api(f"repos/{repo}/actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
+        for previous in sorted(runs, key=lambda r: r["run_number"], reverse=True):
+            if (previous["run_number"] < run["run_number"] and previous["conclusion"] == "success"
+                    and previous["head_branch"] == run["head_branch"] and previous["event"] == event):
+                yield previous
+        if len(runs) < 100:
+            break
+
+
 def last_green(api, repo, run):
-    query = urlencode({"branch": run["head_branch"], "status": "success", "per_page": 100})
-    runs = api(f"repos/{repo}/actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
-    for previous in sorted(runs, key=lambda r: r["run_number"], reverse=True):
-        if (previous["run_number"] >= run["run_number"] or previous["conclusion"] != "success"
-                or previous["head_branch"] != run["head_branch"]):
-            continue
+    # Keep probes out of the push history, but prefer a newer verified token merge.
+    baseline = next(_earlier_successes(api, repo, run, run["event"]), None)
+    for previous in _earlier_successes(api, repo, run, "workflow_dispatch"):
+        if baseline and previous["run_number"] <= baseline["run_number"]:
+            break
         sha = previous["head_sha"]
-        if previous["event"] == run["event"]:
+        if (previous.get("display_title") == f"Full CI {sha}"
+                and previous.get("actor", {}).get("id") == revert_status.BOT["id"]
+                and revert_status.verify(api, repo, run["head_branch"], sha, previous["id"])
+                == dict.fromkeys(revert_status.JOBS, "success")):
             return sha
-        if (previous["event"] == "workflow_dispatch" and previous.get("display_title") == f"Full CI {sha}"
-                and previous.get("actor", {}).get("id") == revert_status.BOT["id"]):
-            if revert_status.verify(api, repo, run["head_branch"], sha, previous["id"]) == dict.fromkeys(
-                    revert_status.JOBS, "success"):
-                return sha
+    if baseline:
+        return baseline["head_sha"]
     raise Unproved("No comparable green run. Investigate manually.")
 
 

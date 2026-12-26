@@ -185,6 +185,20 @@ fn owner_can_settle_an_existing_matter_once() {
 }
 
 #[test]
+fn the_same_matter_opens_again_only_after_it_is_settled() {
+    let opened = |life: &Life, moves| admit(life, "reed", &[], vec![], moves).1;
+    let start = Life::start(&setting());
+    let once = opened(&start, vec![open("kite"), open("kite")]);
+    assert_eq!(once, [open("kite")]);
+    let mut life = fold(&setting(), &[sleep(0, vec![], once)]);
+    assert!(opened(&life, vec![open("kite")]).is_empty());
+    for matter in life.matters.values_mut() {
+        matter.settled = Some(1);
+    }
+    assert_eq!(opened(&life, vec![open("kite")]), [open("kite")]);
+}
+
+#[test]
 fn trace_includes_changes_causes_and_matter_history_once_in_order() {
     let life = fold(
         &setting(),

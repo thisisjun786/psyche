@@ -10,8 +10,9 @@ fn object(fields: Value) -> Value {
     json!({"type":"object","additionalProperties":false,"properties":fields,"required":keys})
 }
 
+/// A model can repeat one item without end, so every list has a last place.
 fn list(item: Value) -> Value {
-    json!({"type":"array","items":item})
+    json!({"type":"array","items":item,"maxItems":24})
 }
 
 pub(super) fn morning(wake: bool) -> Value {

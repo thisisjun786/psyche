@@ -576,7 +576,7 @@ pub struct Life {
     pub stays: BTreeMap<AgentId, Stay>,
     /// `judge`: pairs who have shared a sight or a meeting.
     pub met: BTreeSet<(AgentId, AgentId)>,
-    /// `judge`: when a pair, as `<a>+<b>`, last had an everyday encounter.
+    /// `judge`: when a pair, as `<a>+<b>`, last had an everyday encounter or a talk.
     pub chatted: BTreeMap<String, Ms>,
     /// `meet`: encounters with neither a chat nor an opening yet, with their instant.
     pub waiting: Vec<(Ms, Encounter)>,

@@ -103,6 +103,29 @@ fn busy_open_consumes_only_its_encounter() {
 }
 
 #[test]
+fn a_finished_activity_is_no_longer_what_someone_is_doing() {
+    let s = setting();
+    let mut l = fold(
+        &s,
+        &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
+    );
+    for (id, busy_until) in [("kite", AT), ("reed", AT + MINUTE)] {
+        let stay = Stay {
+            place: "pier".into(),
+            what: Some("Look for the book.".into()),
+            from: AT - HOUR,
+            busy_until,
+            talk_until: AT - HOUR,
+        };
+        l.stays.insert(id.into(), stay);
+    }
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let input: Value = serde_json::from_str(&runs.iter().next().unwrap().input).unwrap();
+    assert_eq!(input["people"][0]["doing"], Value::Null);
+    assert_eq!(input["people"][1]["doing"], "Look for the book.");
+}
+
+#[test]
 fn running_meeting_excludes_another_until_close() {
     let mut s = setting();
     s.rules.turns = 1;

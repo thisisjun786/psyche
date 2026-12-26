@@ -89,6 +89,8 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Open(open) => {
             if open.held {
+                let [a, b] = &open.encounter.agents;
+                life.chatted.insert(format!("{a}+{b}"), open.at);
                 together(life, &open.encounter, open.at, open.at);
             }
         }
@@ -247,29 +249,29 @@ fn encounters(
     sights: &[Sight],
     sought: &BTreeMap<(&AgentId, &AgentId), &AgentId>,
 ) -> Vec<Encounter> {
-    let local_day = |time: Ms| {
-        (i128::from(time / 60_000) + i128::from(setting.utc_offset_min)).div_euclid(1440)
-    };
     let mut candidates = Vec::new();
     for sight in sights {
         for (a, b) in pairs(&sight.agents) {
             let known = setting.ties.iter().any(|tie| {
                 (&tie.from == a && &tie.toward == b) || (&tie.from == b && &tie.toward == a)
             });
+            // Within one local day only a deliberate visit starts another talk.
+            let talked = life
+                .chatted
+                .get(&format!("{a}+{b}"))
+                .is_some_and(|&last| setting.day(last) == setting.day(at));
             let (priority, why) = if !known && !life.met.contains(&(a.clone(), b.clone())) {
                 (0, Meaning::First)
-            } else if life.matters.values().any(|m| {
-                m.settled.is_none()
-                    && ((&m.of == a && &m.toward == b) || (&m.of == b && &m.toward == a))
-            }) {
+            } else if !talked
+                && life.matters.values().any(|m| {
+                    m.settled.is_none()
+                        && ((&m.of == a && &m.toward == b) || (&m.of == b && &m.toward == a))
+                })
+            {
                 (1, Meaning::Unsettled)
             } else if sought.contains_key(&(a, b)) {
                 (2, Meaning::Sought)
-            } else if life
-                .chatted
-                .get(&format!("{a}+{b}"))
-                .is_some_and(|&last| local_day(last) == local_day(at))
-            {
+            } else if talked {
                 continue;
             } else {
                 (3, Meaning::Everyday)

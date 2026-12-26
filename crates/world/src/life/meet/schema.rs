@@ -14,8 +14,9 @@ fn optional(value: Value) -> Value {
     json!({"anyOf":[value,{"type":"null"}]})
 }
 
+/// A model can repeat one item without end, so every list has a last place.
 fn list(item: Value) -> Value {
-    json!({"type":"array","items":item})
+    json!({"type":"array","items":item,"maxItems":24})
 }
 
 pub(super) fn what() -> Value {

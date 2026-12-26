@@ -136,8 +136,20 @@ pub(super) fn admit(
             })
     });
     let mut settling = BTreeSet::new();
+    let mut opening = BTreeSet::new();
     matters.retain(|change| match change {
-        MatterMove::Open { toward, text } => real(toward) && text_ok(text),
+        MatterMove::Open { toward, text } => {
+            let same = |m: &Matter| {
+                m.settled.is_none()
+                    && m.of == agent
+                    && m.toward == *toward
+                    && m.text.trim() == text.trim()
+            };
+            real(toward)
+                && text_ok(text)
+                && !life.matters.values().any(same)
+                && opening.insert((toward.clone(), text.trim().to_owned()))
+        }
         MatterMove::Settle { matter } => {
             life.matters
                 .get(matter)

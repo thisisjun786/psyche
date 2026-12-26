@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Restartable World progression. Only the host can claim and accept the proposals.
-mod draft;
+pub(crate) mod draft;
 mod history;
 mod memory;
 mod request;

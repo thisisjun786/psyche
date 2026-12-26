@@ -4,6 +4,7 @@
 
 mod context;
 mod draw;
+pub mod life;
 mod schedule;
 pub use context::{Memories, Memory, changed_hint};
 pub use draw::World;

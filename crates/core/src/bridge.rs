@@ -255,6 +255,27 @@ impl Bridge {
             journal: journal.clone(),
             questions: HashMap::new(),
         };
+        // Recovery can close a question while finishing Stop. The live feed
+        // starts at the old journal boundary, so only the close is ahead of
+        // the cursor. Restore pending identities without asking again.
+        if resumed && accepted.is_none() {
+            for event in snapshot(&live)
+                .take_while(|event| event.seq.is_some_and(|seq| seq <= live.opened_at()))
+            {
+                let run = event.run;
+                match event.kind {
+                    EventKind::Question { id, call, .. } => {
+                        projection
+                            .questions
+                            .insert((run, id), (call.act.id, call.act.rev));
+                    }
+                    EventKind::QuestionClosed { id, .. } => {
+                        projection.questions.remove(&(run, id));
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut stream = live.events();
         let wake = background.wake.clone();
         let cancel = background.cancel.clone();

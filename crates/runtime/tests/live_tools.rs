@@ -14,6 +14,8 @@ mod immediate;
 mod immediate_crash;
 #[path = "live_tools/interruptions.rs"]
 mod interruptions;
+#[path = "live_tools/known_cut.rs"]
+mod known_cut;
 #[path = "live_tools/masking.rs"]
 mod masking;
 #[path = "live_tools/storage.rs"]

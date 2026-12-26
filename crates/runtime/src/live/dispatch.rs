@@ -235,6 +235,16 @@ impl Driver {
             }
             Do::Check(a) => {
                 self.settled().await?;
+                // A normal worker reply can be durable with Gone even if
+                // the process died before Checked. Never replace that reply.
+                if self.run.interrupting() && self.has_worker_reply(a)? {
+                    return self
+                        .input(Input::Checked {
+                            id: a.id,
+                            found: Found::Happened,
+                        })
+                        .await;
+                }
                 let outcome = self
                     .workers
                     .as_ref()
@@ -283,5 +293,27 @@ impl Driver {
             _ => return Err(Error::Invalid("unsupported action")),
         }
         Ok(())
+    }
+
+    fn has_worker_reply(&self, act: Act) -> Result<bool, Error> {
+        let run = self.session.run();
+        let proposal = self
+            .session
+            .proposed(run, act.id)
+            .ok_or(Error::Invalid("missing proposal"))?;
+        let (call_id, _) = self.call(act)?;
+        Ok(self
+            .session
+            .items()?
+            .iter()
+            .rev()
+            .take_while(|item| item.seq > proposal)
+            .filter(|item| item.run == run)
+            .any(|item| match &item.event {
+                Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
+                    *id == call_id && matches!(how, Outcome::Done | Outcome::Failed)
+                }
+                _ => false,
+            }))
     }
 }

@@ -167,6 +167,32 @@ fn eight_byte_gateway_key_is_masked_in_the_read_result_and_journal() {
 }
 
 #[test]
+fn creation_and_fork_explain_the_new_identifier_limit() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("work")).unwrap();
+    let server = gateway(Format::Responses);
+    let source = "s".repeat(111);
+    let long = "t".repeat(112);
+    fs::write(root.path().join("work/note.txt"), "read this").unwrap();
+    assert!(
+        run(root.path(), &server, Format::Responses, "local", &source)
+            .status
+            .success()
+    );
+    let create = run(root.path(), &server, Format::Responses, "local", &long);
+    let fork = support::binary()
+        .env("PSYCHE_HOME", root.path().join("home"))
+        .args(["fork", &source, &long])
+        .output()
+        .unwrap();
+    for result in [create, fork] {
+        assert!(!result.status.success());
+        let message = String::from_utf8(result.stderr).unwrap();
+        assert!(message.contains("111 bytes"), "{message}");
+    }
+}
+
+#[test]
 fn hidden_session_name_is_refused_without_echoing_the_key() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir(root.path().join("work")).unwrap();

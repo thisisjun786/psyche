@@ -77,6 +77,10 @@ impl Plan {
     }
 }
 
+pub(crate) fn owner(person: &Owner) -> Owner {
+    Owner::new(person.product(), person.person(), "world").expect("valid owner with fixed agent")
+}
+
 /// `None` means idle. The caller drives the returned worker under the returned
 /// owner on the same seat, using the worker's engine name `world`.
 pub(crate) fn worker(
@@ -98,8 +102,7 @@ pub(crate) fn worker(
     if plan.is_empty() {
         return Ok(None);
     }
-    let world =
-        Owner::new(owner.product(), owner.person(), "world").ok_or("invalid world owner")?;
+    let world = self::owner(owner);
     let activities = plan
         .into_iter()
         .map(Plan::activity)

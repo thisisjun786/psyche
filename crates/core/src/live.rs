@@ -184,6 +184,18 @@ impl Backend for App {
     fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<listing::CacheReceipt>, Failure> {
         index::receipts(dir, session)
     }
+    fn engine_receipts(
+        &self,
+        dir: &Path,
+    ) -> Result<psyche_runtime::drive::receipts::Report, Failure> {
+        let files = psyche_runtime::drive::receipts::FileReceipts::at(dir);
+        let owner = index::owner();
+        let mut report = files.read(&owner)?;
+        let world = files.read(&crate::cradle::owner(&owner))?;
+        report.attempts.extend(world.attempts);
+        report.damaged += world.damaged;
+        Ok(report)
+    }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
         index::fork(dir, from, to)
     }

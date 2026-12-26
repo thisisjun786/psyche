@@ -72,6 +72,13 @@ pub trait Backend {
     type Live: Connection;
     fn list(&self, dir: &Path) -> Result<Vec<Row>, Failure>;
     fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<listing::CacheReceipt>, Failure>;
+    /// Backends without private workers have no additional usage.
+    fn engine_receipts(
+        &self,
+        _dir: &Path,
+    ) -> Result<psyche_runtime::drive::receipts::Report, Failure> {
+        Ok(Default::default())
+    }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure>;
     /// Queue Ready, then Accepted (ID 1) for Run after settling survivors.
     fn open(
@@ -156,6 +163,17 @@ pub fn execute(
             }
             if !jsonl {
                 summary.write(out, "conversation")?;
+            }
+            if all {
+                let report = backend.engine_receipts(&dir)?;
+                if report.damaged != 0 {
+                    writeln!(
+                        err,
+                        "psyche: skipped {} damaged engine receipts",
+                        report.damaged
+                    )?;
+                }
+                listing::engines(out, &report.attempts, jsonl)?;
             }
             out.flush()?;
             return Ok(Exit::Success);

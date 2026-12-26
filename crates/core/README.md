@@ -64,6 +64,8 @@ must resolve unambiguously. `--session` opens or creates an ID. `--name`
 sets a title. `--sessions DIR` selects the record directory. Use a fresh
 directory for experiments. `fork first second` copies recorded context to
 a new session with the same account affinity.
+New IDs, including fork targets, can contain up to 111 ASCII letters,
+digits, hyphens or underscores.
 
 `run` prints the final answer once. `--file`, `--stdin` and text contribute
 in argument order, separated by newlines. Use `--jsonl` for streamed events.
@@ -74,6 +76,56 @@ the caller's permission check. `--allow all` covers every tool. Both grants
 apply only to new acts in this invocation and expire when it ends. Policy
 and plug refusals still hold. `run` immediately denies other permission
 requests and tells the model so it can finish its answer.
+
+## Engines and memory
+
+Pieria and Moirai are on by default. Use `PSYCHE_ENGINES` to select a
+comma-separated list or `none`. The `--engines` option takes precedence
+in chat and run.
+
+```sh
+psyche run --engines none "Explain the main entry point."
+psyche run --engines moirai --allow remember "Remember that I prefer brief summaries."
+psyche run --engines pieria,moirai --wait-engines "What kind of summaries do I prefer?"
+psyche cache
+```
+
+Pieria supplies the default instructions. Moirai adds relevant private
+notes when it hears a message. Its `remember` and `correct` tools ask
+for permission and save before reporting success. A session keeps the
+instructions and tools it opened with. Turning off Moirai prevents new
+memory actions even when those tools remain in the recorded list.
+Use `/history` in chat to find a user message number, then `/forget 17`
+to withdraw message 17 and the memories that depend on it.
+
+Moirai can also read completed conversations in the selected sessions
+directory in the background. This can include earlier runs made with
+engines off. Use a separate `--sessions DIR` to keep experiments apart.
+By default `run` cancels pending work once the answer is recorded.
+The next start with that engine enabled resumes unfinished work.
+`--wait-engines` gives workers time to finish. A failed step does not
+change the conversation's exit code.
+
+Cradle is off by default. Select `--engines pieria,moirai,cradle` to
+include it. It stays idle without a plan. For a meeting, put a JSON
+array like this in `$PSYCHE_HOME/cradle.json`. Use an epoch time in
+milliseconds and keep it stable across restarts.
+
+```json
+[
+  {"kind":"meet","at":1893456000000,"place":"garden","topic":"seeds",
+   "participants":[
+     {"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":"curious"},
+     {"agent_id":"b","character":"Botanist","place":"garden","free":true,"stance":"friendly"}
+   ]}
+]
+```
+
+`psyche cache` reports conversation and engine totals separately when
+engine calls are present. `psyche cache --session first` shows only that
+conversation. Add `--jsonl` to inspect each attempt. Rejected attempts
+keep their reported counts for inspection and are excluded from totals
+and misses. A question mark indicates a missing count.
 
 ## Continuing after a forced end
 

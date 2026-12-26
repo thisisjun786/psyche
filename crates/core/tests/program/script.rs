@@ -296,9 +296,33 @@ fn offline_cache_reports_exact_positions_while_the_writer_is_open() {
     receipt.first_piece_ms = None;
     receipt.output = None;
     receipt.miss_reason = None;
-    let rejected = journal.append(Entry::Used(receipt));
+    let rejected = journal.append(Entry::Used(receipt.clone()));
     assert_eq!((rejected.seq, rejected.run), (6, RunId(27)));
 
+    use psyche_runtime::drive::receipts::{Attempt, FileReceipts, Outlet};
+    let files = FileReceipts::at(&script.dir);
+    for (agent, engine) in [("core", "moirai"), ("world", "world")] {
+        let owner = Owner::new("psyche", "local", agent).unwrap();
+        let mut attempt = Attempt {
+            engine: engine.into(),
+            step: "test-step".into(),
+            fence: 123,
+            attempt: 5,
+            receipt: *receipt.clone(),
+        };
+        attempt.receipt.rejected = agent == "world";
+        attempt.receipt.plain = Some(if agent == "world" { 999999 } else { 17 });
+        files.append(&owner, &attempt).unwrap();
+        if agent == "world" {
+            use std::io::Write;
+            fs::OpenOptions::new()
+                .append(true)
+                .open(files.path(&owner))
+                .unwrap()
+                .write_all(b"torn")
+                .unwrap();
+        }
+    }
     let mut out = Vec::new();
     let command = Command::Cache {
         sessions: Some(script.dir.clone()),
@@ -331,6 +355,53 @@ fn offline_cache_reports_exact_positions_while_the_writer_is_open() {
     assert!(rows.iter().all(|row| row["run"] == "27"));
     assert_eq!(rows[0]["rejected"], false);
     assert_eq!(rows[1]["rejected"], true);
+    for jsonl in [true, false] {
+        let mut all = Vec::new();
+        let mut warnings = Vec::new();
+        let command = Command::Cache {
+            sessions: Some(script.dir.clone()),
+            session: String::new(),
+            jsonl,
+        };
+        assert_eq!(
+            execute(
+                &App::default(),
+                command,
+                &script.dir,
+                io::empty(),
+                &mut all,
+                &mut warnings
+            )
+            .unwrap(),
+            Exit::Success
+        );
+        assert!(
+            String::from_utf8(warnings)
+                .unwrap()
+                .contains("1 damaged engine")
+        );
+        let output = String::from_utf8(all).unwrap();
+        if jsonl {
+            let all: Vec<serde_json::Value> = output
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert_eq!(all.len(), 4);
+            assert_eq!(all[..2], rows);
+            for (row, name) in all[2..].iter().zip(["moirai", "cradle"]) {
+                assert_eq!(row["engine"], name);
+                assert_eq!(row.get("session"), Some(&serde_json::Value::Null));
+                assert_eq!(row["step"], "test-step");
+                assert_eq!(row["claim_attempt"], 5);
+                assert_eq!(row["fence"], 123);
+                assert_eq!(row["rejected"], name == "cradle");
+            }
+        } else {
+            assert!(output.contains("conversation\taccepted=1\tplain=64"));
+            assert!(output.contains("engines\taccepted=1\tplain=17"));
+            assert!(output.ends_with("misses=0\trejected=1\n"));
+        }
+    }
 }
 
 #[test]

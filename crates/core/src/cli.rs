@@ -78,10 +78,13 @@ If several apply, the first of 1, 7, 6 wins. Run reports all problems on
 stderr, naming refused tools and tools with unknown outcomes. A complete
 answer still goes to stdout with exit code 6 or 7.
 
-Use --jsonl with cache for one JSON object per request.
+Use --jsonl with cache for one JSON object per attempt. A session filter
+shows just that conversation. Omit it to include private engine calls.
+Use /history in chat to find a user message number, then /forget SEQ.
 RPC reserves stdin for protocol requests.
 SESSION is an existing ID, name or list number.
-IDs use 1 to 128 ASCII letters, digits, hyphens or underscores.
+New and forked IDs use 1 to 111 ASCII letters, digits, hyphens or underscores.
+Existing IDs up to 128 bytes can still be opened.
 Names may contain spaces but no controls or path separators.
 ";
 

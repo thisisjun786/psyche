@@ -143,22 +143,23 @@ struct Task {
 }
 
 impl Task {
+    fn session(pid: u32) -> io::Result<u32> {
+        let pid = i32::try_from(pid).map_err(|_| invalid())?;
+        // SAFETY: getsid takes a scalar PID from the process listing.
+        u32::try_from(unsafe { libc::getsid(pid) }).map_err(|_| io::Error::last_os_error())
+    }
+
     fn live(row: &libc::proc_bsdinfo) -> io::Result<Self> {
         match row.pbi_status {
             libc::SRUN | libc::SSLEEP | libc::SSTOP => {}
-            libc::SZOMB => return Err(raced()),
+            libc::SIDL | libc::SZOMB => return Err(raced()),
             _ => return Err(invalid()),
-        }
-        // SAFETY: info validated this positive PID.
-        let session = unsafe { libc::getsid(row.pbi_pid as i32) };
-        if session < 0 {
-            return Err(io::Error::last_os_error());
         }
         Ok(Self {
             pid: row.pbi_pid,
             start: timestamp(row)?,
             parent: row.pbi_ppid,
-            session: session as u32,
+            session: Self::session(row.pbi_pid)?,
             uid: row.pbi_uid,
         })
     }
@@ -166,6 +167,26 @@ impl Task {
     fn verify(self) -> io::Result<()> {
         if Self::live(&info(self.pid)?)? != self {
             return Err(raced());
+        }
+        Ok(())
+    }
+
+    // The global walk may lack even the parent field of an unreadable
+    // process. Check each authenticated parent's children independently.
+    fn check_children(self, included: &HashSet<u32>, buffer: &mut [i32]) -> io::Result<()> {
+        let bytes = i32::try_from(size_of_val(buffer)).map_err(|_| invalid())?;
+        // SAFETY: the buffer is writable for bytes and the parent PID was verified.
+        let n =
+            unsafe { libc::proc_listchildpids(self.pid as i32, buffer.as_mut_ptr().cast(), bytes) };
+        let count = usize::try_from(n).map_err(|_| io::Error::last_os_error())?;
+        if count >= buffer.len() {
+            return Err(raced());
+        }
+        for &raw in &buffer[..count] {
+            let pid = u32::try_from(raw).map_err(|_| invalid())?;
+            if !included.contains(&pid) && info(pid)?.pbi_status != libc::SZOMB {
+                return Err(raced());
+            }
         }
         Ok(())
     }
@@ -180,36 +201,68 @@ struct Launch {
 
 impl Launch {
     fn snapshot(&self, data: &mut [u8], known: &HashMap<u32, u64>) -> io::Result<Vec<Task>> {
+        let rows = listed()?.into_iter().filter(|&pid| pid > 1).map(|raw| {
+            let pid = raw as u32;
+            (pid, info(pid))
+        });
+        self.collect(known, rows, |task| {
+            marked(task.pid, self.marker.as_bytes(), data)
+        })
+    }
+
+    fn collect(
+        &self,
+        known: &HashMap<u32, u64>,
+        rows: impl Iterator<Item = (u32, io::Result<libc::proc_bsdinfo>)>,
+        mut marker: impl FnMut(Task) -> io::Result<bool>,
+    ) -> io::Result<Vec<Task>> {
         let mut tasks = HashMap::new();
         let mut seen = HashSet::new();
+        let mut uncertain_parents = HashSet::new();
         // SAFETY: geteuid has no arguments.
         let uid = unsafe { libc::geteuid() };
-        for raw in listed()? {
+        for (pid, row) in rows {
             remaining(self.deadline)?;
-            let pid = u32::try_from(raw).map_err(|_| invalid())?;
-            if pid < 2 {
-                continue;
-            }
+            let required = pid == self.pid || known.contains_key(&pid);
             if !seen.insert(pid) {
                 return Err(invalid());
             }
-            let row = info(pid)?;
-            let start = timestamp(&row)?;
-            if pid == self.pid && (start != self.start || row.pbi_pgid != pid) {
+            // A failed lookup alone says nothing about ownership. The SID
+            // can still identify a member, even in a separate process group.
+            let row = match row {
+                Err(_) if !required && Task::session(pid).ok() != Some(self.pid) => continue,
+                result => result?,
+            };
+            if pid == self.pid && (timestamp(&row)? != self.start || row.pbi_pgid != pid) {
                 return Err(io::Error::other("worker identity changed"));
             }
             if row.pbi_status == libc::SZOMB {
                 continue;
             }
-            let task = Task::live(&row)?;
+            let task = match Task::live(&row) {
+                Err(_)
+                    if !required
+                        && row.pbi_pgid != self.pid
+                        && Task::session(pid).ok() != Some(self.pid) =>
+                {
+                    uncertain_parents.insert(row.pbi_ppid);
+                    continue;
+                }
+                result => result?,
+            };
             if (pid == self.pid || row.pbi_pgid == self.pid) && task.session != self.pid {
                 return Err(invalid());
             }
-            if task.session == self.pid && start < self.start {
+            if known.get(&pid).is_some_and(|&start| start != task.start) {
+                return Err(io::Error::other("descendant identity changed"));
+            }
+            if task.session == self.pid && task.start < self.start {
                 return Err(invalid());
             }
-            if start >= self.start {
+            if task.start >= self.start {
                 tasks.insert(pid, task);
+            } else {
+                uncertain_parents.insert(task.parent);
             }
         }
         // A missing leader or previously identified child must really be gone.
@@ -237,14 +290,23 @@ impl Launch {
             let inspect = task.pid == self.pid
                 || (original && !leader && !authenticated)
                 || (!original && task.uid == uid && !tasks.contains_key(&task.parent));
-            let marked = if inspect && (!remembered || task.pid == self.pid) {
-                let result = marked(task.pid, self.marker.as_bytes(), data);
-                task.verify()?;
-                result?
+            let marked = if inspect && !remembered {
+                // A positive match is verified with all the other members
+                // below. A failed probe of an unrelated root proves nothing.
+                match marker(task) {
+                    Err(_) if !original => false,
+                    Err(error) => {
+                        // An exiting leader can lose its arguments before
+                        // disappearing. Retry only if its identity raced.
+                        task.verify()?;
+                        return Err(error);
+                    }
+                    Ok(found) => found,
+                }
             } else {
                 false
             };
-            if task.pid == self.pid && !marked {
+            if task.pid == self.pid && !marked && !remembered {
                 return Err(io::Error::other("cannot verify worker launch marker"));
             }
             authenticated |= original && (marked || remembered);
@@ -269,12 +331,17 @@ impl Launch {
             }
             index += 1;
         }
+        let mut buffer = vec![0; seen.len() + 128];
         for task in members.iter().rev() {
             remaining(self.deadline)?;
             if task.pid == std::process::id() && task.pid != self.pid {
                 return Err(invalid());
             }
             task.verify()?;
+            if uncertain_parents.contains(&task.pid) {
+                return Err(raced());
+            }
+            task.check_children(&included, &mut buffer)?;
         }
         Ok(members)
     }
@@ -378,12 +445,122 @@ fn walk(pid: u32, start: u64, nonce: &str, stop: bool, inside: bool) -> io::Resu
                 return Ok(true);
             }
             empty = false;
-            known = members.iter().map(|t| (t.pid, t.start)).collect();
+            known.extend(members.iter().map(|t| (t.pid, t.start)));
             match launch.stop(&members, &mut ended) {
                 Err(e) if e.raw_os_error() == Some(libc::ESRCH) => continue,
                 result => result?,
             }
         }
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn launch() -> Launch {
+        Launch {
+            pid: i32::MAX as u32,
+            start: 1,
+            marker: String::from("PSYCHE_LAUNCH=test"),
+            deadline: Instant::now() + Duration::from_secs(1),
+        }
+    }
+
+    #[test]
+    fn inaccessible_foreign_pid_does_not_block_exit() {
+        let pid = std::process::id();
+        let rows = || std::iter::once((pid, Err(io::Error::from_raw_os_error(libc::EPERM))));
+        let launch = launch();
+        let known = HashMap::from([(pid, started(pid).unwrap())]);
+        assert!(launch.collect(&known, rows(), |_| Ok(false)).is_err());
+        assert!(
+            launch
+                .collect(&HashMap::new(), rows(), |_| Ok(false))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn unrelated_exit_does_not_restart_the_scan() {
+        let rows = std::iter::once((std::process::id(), Err(raced())));
+        assert!(
+            launch()
+                .collect(&HashMap::new(), rows, |_| Ok(false))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn initializing_foreign_process_does_not_hide_exit() {
+        let pid = std::process::id();
+        let mut row = info(pid).unwrap();
+        row.pbi_status = libc::SIDL;
+        let rows = std::iter::once((pid, Ok(row)));
+        assert!(
+            launch()
+                .collect(&HashMap::new(), rows, |_| Ok(false))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn unreadable_detached_candidate_does_not_restart_the_scan() {
+        let pid = std::process::id();
+        for code in [libc::EIO, libc::ESRCH, libc::EPERM] {
+            let rows = std::iter::once((pid, info(pid)));
+            let members = launch().collect(&HashMap::new(), rows, |_| {
+                Err(io::Error::from_raw_os_error(code))
+            });
+            assert!(members.unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn exiting_leader_is_rechecked_when_marker_read_fails() {
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+
+        let mut child = Command::new("python3")
+            .args([
+                "-c",
+                "import os; os.setsid(); os.write(1,b'x'); os.read(0,1)",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+        let pid = child.id();
+        let start = started(pid).unwrap();
+        let launch = Launch {
+            pid,
+            start,
+            ..launch()
+        };
+        let rows = std::iter::once((pid, info(pid)));
+        let result = launch.collect(&HashMap::new(), rows, |_| {
+            assert!(child.wait().unwrap().success());
+            Err(io::Error::from_raw_os_error(libc::EINVAL))
+        });
+        assert_eq!(result.err().unwrap().raw_os_error(), Some(libc::ESRCH));
+    }
+
+    #[test]
+    fn missing_live_child_prevents_confirmation() {
+        use std::process::{Command, Stdio};
+
+        let parent = Task::live(&info(std::process::id()).unwrap()).unwrap();
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let result = parent.check_children(&HashSet::new(), &mut [0; 128]);
+        assert!(child.wait().unwrap().success());
+        assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::ESRCH));
     }
 }

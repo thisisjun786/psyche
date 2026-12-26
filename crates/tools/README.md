@@ -39,8 +39,11 @@ Some metadata queries can still succeed.
 The foreground command determines success. When it exits, the worker ends
 remaining background jobs and reports that cleanup. Linux uses pidfds and
 a subreaper to track children even when they start a new session.
-macOS checks the session, ancestry and inherited launch marker and rechecks
-the start time before each signal. Darwin cannot pin the PID across the
+macOS checks the session, ancestry and inherited launch marker. Unreadable
+unrelated processes do not restart the scan. The worker cross-checks child
+lists and rechecks previously identified processes. Unresolved evidence of
+a survivor prevents confirmation. Each signal targets one PID after a fresh
+start time check. Darwin cannot pin the PID across the
 last check and signal. Detached orphans that discard the marker can be
 unidentifiable. Recovery assumes the worker survives a host
 crash. If identity or termination is uncertain, keep the act unresolved.

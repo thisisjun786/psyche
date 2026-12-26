@@ -94,6 +94,31 @@ fn every_cast_order_gives_the_same_two_pairs() {
 }
 
 #[test]
+fn a_dated_step_lasts_until_the_doors_close() {
+    let mut s = setting();
+    let (from, to) = (at(0, 10, 0), at(0, 10, 20));
+    let hours = (s.minute(from), s.minute(to));
+    let cafe = s.places.iter_mut().find(|p| p.id == "cafe").unwrap();
+    cafe.open = vec![hours];
+    use Outcome::*;
+    for (start, dated, result, ends) in [
+        (from, true, Went, to),
+        (to - MINUTE, true, Went, to),
+        (to, true, Closed, to + HOUR),
+        // An own try says itself how long it takes.
+        (from, false, Closed, from + HOUR),
+    ] {
+        let mut life = awake(&s, start - HOUR);
+        let mut step = visit("cafe", start, &[]);
+        step.until = start + HOUR;
+        step.plan = dated.then(|| "map".into());
+        plan(&mut life, "fern", step);
+        let verdict = &tick(&s, &life, start).verdicts[0];
+        assert_eq!((&verdict.result, verdict.attempt.until), (&result, ends));
+    }
+}
+
+#[test]
 fn only_a_valid_free_attempt_moves() {
     let s = setting();
     let t = at(0, 10, 0);

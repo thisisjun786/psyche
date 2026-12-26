@@ -116,24 +116,39 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
     }
 }
 
-fn open(setting: &Setting, place: &Place, attempt: &Attempt) -> bool {
+/// The first minute of the attempt at which the doors are closed.
+fn closed_at(setting: &Setting, place: &Place, attempt: &Attempt) -> Option<Ms> {
     if place.open.is_empty() {
-        return true;
+        return None;
     }
     // Check every touched local minute, at most one complete repeating day.
-    let start = setting.minute(attempt.at);
-    let last = (attempt.until - 1) / 60_000 - attempt.at / 60_000;
-    (0..=last.min(1439)).all(|offset| {
-        let minute = (u64::from(start) + offset) % 1440;
-        place.open.iter().any(|&(from, to)| {
-            let (from, to) = (u64::from(from), u64::from(to));
-            if from > to {
-                minute >= from || minute < to
-            } else {
-                (from..to).contains(&minute)
-            }
+    let start = attempt.at / 60_000;
+    let last = (attempt.until - 1) / 60_000 - start;
+    (0..=last.min(1439))
+        .map(|offset| (start + offset) * 60_000)
+        .find(|&at| {
+            let minute = setting.minute(at);
+            !place.open.iter().any(|&(from, to)| {
+                if from > to {
+                    minute >= from || minute < to
+                } else {
+                    (from..to).contains(&minute)
+                }
+            })
         })
-    })
+}
+
+/// The hour of a dated step is ours, not the character's: closing time ends it.
+fn clipped(setting: &Setting, attempt: &Attempt) -> Attempt {
+    let mut attempt = attempt.clone();
+    if attempt.plan.is_some()
+        && attempt.until > attempt.at
+        && let Some(place) = setting.place(&attempt.place)
+        && let Some(end) = closed_at(setting, place, &attempt).filter(|t| *t > attempt.at)
+    {
+        attempt.until = end;
+    }
+    attempt
 }
 
 fn outcome(setting: &Setting, (origin, free): (&str, Ms), attempt: &Attempt) -> Outcome {
@@ -143,7 +158,7 @@ fn outcome(setting: &Setting, (origin, free): (&str, Ms), attempt: &Attempt) -> 
     let Some(place) = setting.place(&attempt.place) else {
         return Outcome::UnknownPlace;
     };
-    if !open(setting, place, attempt) {
+    if closed_at(setting, place, attempt).is_some() {
         Outcome::Closed
     } else if attempt.at - free < setting.travel(origin, &place.id) {
         Outcome::TooFar
@@ -177,6 +192,7 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
         }
         let mut free = day.awake && running.is_none() && at >= life.now;
         for attempt in day.tries.iter().filter(|t| t.at == at) {
+            let step = clipped(setting, attempt);
             let result = if free {
                 // A promise ends an own activity early.
                 let leaves = if attempt.plan.is_some() {
@@ -184,7 +200,7 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
                 } else {
                     available
                 };
-                outcome(setting, (place, leaves), attempt)
+                outcome(setting, (place, leaves), &step)
             } else {
                 Outcome::NotFree
             };
@@ -201,7 +217,7 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
             }
             verdicts.push(Verdict {
                 agent: agent.clone(),
-                attempt: attempt.clone(),
+                attempt: step,
                 result,
                 missed: vec![],
             });

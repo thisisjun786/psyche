@@ -18,7 +18,7 @@ enum Pending {
     Judge(Act),
     Check(u64),
     Earlier(u64),
-    Cut,
+    Cut { cut: u64, targets: u8 },
 }
 
 // Three slots for this run and one unresolved outward request from the previous run.
@@ -50,6 +50,7 @@ struct World {
     stopped: bool,
     halt: bool,
     unheard: bool,
+    sent_with_pending_outcomes: bool,
     runs: u8,
 }
 
@@ -151,6 +152,7 @@ impl World {
             stopped: false,
             halt: false,
             unheard: false,
+            sent_with_pending_outcomes: false,
             runs: 1,
         }
     }
@@ -184,7 +186,8 @@ impl World {
         let blind = matches!(event, Event::Allowed { id, .. } if self.open.is_some()
             && run.acts[id as usize].0.kind == O && run.acts[id as usize].1 == Mark::Proposed);
         let was_live = run.state != State::Ended;
-        let confirmed = run.state == State::Stopping && event == Event::Gone { sure: true };
+        let confirmed = run.state == State::Stopping
+            && matches!(event, Event::Gone { cut, sure: true } if cut == run.cuts);
         let rejudge = match event {
             Event::Ask { id, rev } | Event::Unsure { id, rev }
                 if run.state == State::Judging
@@ -235,7 +238,7 @@ impl World {
                 }
         }) {
             Some("reused or lost a withdrawn approval")
-        } else if stopping && self.queue.front() != Some(&Do::Cut) {
+        } else if stopping && !matches!(self.queue.front(), Some(Do::Cut(_))) {
             Some("stop depends on a successful write")
         } else if stopping_crash
             && run.stop
@@ -266,7 +269,7 @@ impl World {
             && !self
                 .queue
                 .iter()
-                .any(|d| matches!(d, Do::Cut | Do::Checkpoint(_)))
+                .any(|d| matches!(d, Do::Cut(_) | Do::Checkpoint(_)))
         {
             Some("ended without cancellation")
         } else if self.unheard && run.state == State::Thinking && run.unread.is_empty() {
@@ -297,7 +300,10 @@ impl World {
             Do::Checkpoint(_) | Do::Write => {
                 if let Do::Checkpoint(shutdown) = effect {
                     shutdown
-                        .execute(|| Ok::<_, ()>(()), || n.queue.push_front(Do::Cut))
+                        .execute(
+                            || Ok::<_, ()>(()),
+                            || n.queue.push_front(Do::Cut(shutdown.cut())),
+                        )
                         .unwrap();
                 }
                 for (i, (a, m)) in run.acts.iter().enumerate() {
@@ -338,6 +344,12 @@ impl World {
                 if n.halt {
                     bad = Some("called model after stop");
                 }
+                // A request sent before a result exists cannot answer for it,
+                // even if every pending act has settled by the time it replies.
+                n.sent_with_pending_outcomes = run
+                    .acts
+                    .iter()
+                    .any(|(_, m)| matches!(m, Mark::Waiting | Mark::Handed | Mark::Answered));
                 n.pending.push(Pending::Model(attempt));
             }
             Do::Compact { attempt } => n.pending.push(Pending::Compact(attempt)),
@@ -385,16 +397,18 @@ impl World {
                 slot.ruled_out = false;
                 n.tools.push((a, false));
             }
-            Do::Cut => {
+            Do::Cut(cut) => {
                 if matches!(run.state, State::Stopping | State::Ended) {
                     n.children.clear();
                 }
-                if matches!(run.state, State::Reviving | State::Stopping) {
-                    if !n.pending.contains(&Pending::Cut) {
-                        n.pending.push(Pending::Cut);
-                    }
-                } else {
+                if !matches!(run.state, State::Reviving | State::Stopping) {
                     n.adrift();
+                }
+                // An interrupt can reply after a newer tool starts. Its reply
+                // describes only the workers targeted at dispatch.
+                if run.state != State::Ended {
+                    let targets = n.tools.iter().fold(0, |mask, (a, _)| mask | (1 << a.id));
+                    n.pending.push(Pending::Cut { cut, targets });
                 }
             }
             Do::AskPerson(a) => {
@@ -500,17 +514,33 @@ impl World {
                     ));
                 }
             }
-            Pending::Cut => {
+            Pending::Cut { cut, targets } => {
                 let mut n = self.clone();
-                n.tools.clear();
-                n.orphan = false;
-                n.unconfirmed = false;
-                edges.push(n.give(Event::Gone { sure: true }, Some(i)));
-                if !self.tools.is_empty() {
+                n.tools.retain(|(a, _)| targets & (1 << a.id) == 0);
+                let targeted = n.tools.len() < self.tools.len();
+                if n.tools.is_empty() {
+                    n.orphan = false;
+                }
+                // Confirmation covers the full set captured at dispatch, even
+                // if a previous uncertain reply moved a worker out of tools.
+                if cut == run.cuts && matches!(run.state, State::Stopping | State::Reviving) {
+                    n.unconfirmed = false;
+                }
+                let alive = !n.tools.is_empty();
+                let (label, next, mut bad) = n.give(Event::Gone { cut, sure: true }, Some(i));
+                if alive && next.queue.contains(&Do::TellStopped) {
+                    bad = Some("obsolete cut confirmed stop with a live tool");
+                }
+                edges.push((format!("cut {cut} replied: {label}"), next, bad));
+                if targeted {
                     let mut n = self.clone();
-                    n.adrift();
-                    n.unconfirmed = true;
-                    edges.push(n.give(Event::Gone { sure: false }, Some(i)));
+                    // A stale failure says nothing about the later cut. Keep
+                    // the worker available for either outcome of that cut.
+                    if cut == run.cuts {
+                        n.adrift();
+                        n.unconfirmed = true;
+                    }
+                    edges.push(n.give(Event::Gone { cut, sure: false }, Some(i)));
                 }
             }
         }
@@ -665,6 +695,9 @@ impl World {
             if run.why == Why::Answer && !run.unread.is_empty() {
                 return Some("answered with unread input");
             }
+            if run.why == Why::Answer && self.sent_with_pending_outcomes {
+                return Some("answered without seeing a pending outcome");
+            }
         }
         if run.state == State::Parked {
             if !self.tools.is_empty() {
@@ -778,6 +811,20 @@ fn explore(case: Case) -> Result<usize, String> {
 }
 
 #[test]
+fn delayed_cut_search() {
+    explore(Case {
+        name: "delayed cut",
+        batches: &[&[O]],
+        acts: 1,
+        crashes: 0,
+        runs: 1,
+        said: true,
+        fail: false,
+    })
+    .unwrap();
+}
+
+#[test]
 fn bounded_search() {
     for mut case in CASES {
         case.acts = case.acts.min(2);
@@ -870,11 +917,23 @@ fn words_survive_each_write_and_are_acknowledged_once() {
                         rev: run.acts[0].0.rev,
                     }],
                     State::Reviving => {
-                        vec![Event::Gone { sure: true }, Event::Gone { sure: false }]
+                        vec![
+                            Event::Gone {
+                                cut: run.cuts,
+                                sure: true,
+                            },
+                            Event::Gone {
+                                cut: run.cuts,
+                                sure: false,
+                            },
+                        ]
                     }
                     State::Acting => vec![Event::Result { id: 0 }],
                     State::Parked => vec![Event::Wake { attempt }],
-                    State::Stopping => vec![Event::Gone { sure: true }],
+                    State::Stopping => vec![Event::Gone {
+                        cut: run.cuts,
+                        sure: true,
+                    }],
                     other => panic!("unexpected {other:?}"),
                 };
                 if sent < messages.len() && run.state != State::Stopping {
@@ -957,6 +1016,108 @@ fn full_search() {
     assert!(total > 8_000_000);
 }
 
+// There are three linear extensions of two ordered dispatches and their
+// callbacks. The first cancellation cannot speak for the new outward tool.
+#[test]
+fn only_the_current_cut_can_confirm_stop() {
+    for order in [0, 1, 2] {
+        for old_sure in [true, false] {
+            for new_sure in [true, false] {
+                let mut log = vec![
+                    Event::Go,
+                    Event::Ready { attempt: 1 },
+                    Event::Said {
+                        id: MessageId(1),
+                        delivery: Delivery::Immediate,
+                    },
+                ];
+                let (mut run, first) = Run::restore(SMALL, log.clone());
+                assert_eq!(first[0], Do::Cut(1));
+                let old = first[0];
+                let stale = |r: &mut Run| {
+                    let before = r.clone();
+                    let reply = r.worker_reply(
+                        0,
+                        old,
+                        Event::Gone {
+                            cut: 1,
+                            sure: old_sure,
+                        },
+                    );
+                    assert!(reply.is_empty() && *r == before, "accepted an obsolete cut");
+                };
+                if order == 0 {
+                    stale(&mut run);
+                }
+                for event in [
+                    Event::Ready { attempt: 2 },
+                    Event::Called {
+                        attempt: 2,
+                        kinds: vec![O],
+                    },
+                    Event::Allowed { id: 0, rev: 0 },
+                ] {
+                    run.on(event.clone());
+                    log.push(event);
+                }
+                assert_eq!(run.acts[0].1, Mark::Started(false));
+                let stop = run.on(Event::Stop);
+                log.push(Event::Stop);
+                assert_eq!(stop[0], Do::Cut(2));
+                let current = stop[0];
+                let (restored, effects) = Run::restore(SMALL, log.clone());
+                assert_eq!((&restored, effects), (&run, stop));
+                for mut r in [run, restored] {
+                    if order == 1 {
+                        stale(&mut r);
+                    }
+                    let gone = Event::Gone {
+                        cut: 2,
+                        sure: new_sure,
+                    };
+                    let reply = r.worker_reply(0, current, gone.clone());
+                    assert_eq!(reply.contains(&Do::TellStopped), new_sure);
+                    assert_eq!(
+                        r.why,
+                        if new_sure {
+                            Why::Stopped
+                        } else {
+                            Why::StillRunning
+                        }
+                    );
+                    assert_eq!(r, Run::restore(SMALL, log.iter().cloned().chain([gone])).0);
+                    if order == 2 {
+                        stale(&mut r);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn checkpoint_replaces_the_stop_cut_on_replay() {
+    let (mut run, first) = Run::restore(SMALL, [Event::Go, Event::Stop]);
+    assert_eq!(first[0], Do::Cut(1));
+    let effects = run.on(Event::PowerOn);
+    let Do::Checkpoint(checkpoint) = effects[0] else {
+        panic!("missing checkpoint")
+    };
+    assert_eq!(checkpoint.cut(), 2);
+    let (mut restored, replayed) = Run::restore(SMALL, [Event::Go, Event::Stop, Event::PowerOn]);
+    assert_eq!(replayed, effects);
+    let stale = Event::Gone { cut: 1, sure: true };
+    assert!(restored.on(stale.clone()).is_empty());
+    assert!(restored.worker_reply(1, effects[0], stale).is_empty());
+    let gone = Event::Gone { cut: 2, sure: true };
+    assert!(restored.worker_reply(1, first[0], gone.clone()).is_empty());
+    assert!(
+        restored
+            .worker_reply(1, effects[0], gone)
+            .contains(&Do::TellStopped)
+    );
+}
+
 #[test]
 fn repeated_crashes() {
     for at in [
@@ -1013,9 +1174,15 @@ fn repeated_crashes() {
                                 || {},
                             )
                             .unwrap();
-                        (false, Event::Gone { sure: true })
+                        (
+                            false,
+                            Event::Gone {
+                                cut: shutdown.cut(),
+                                sure: true,
+                            },
+                        )
                     }
-                    Do::Cut => (false, Event::Gone { sure: true }),
+                    Do::Cut(cut) => (false, Event::Gone { cut, sure: true }),
                     Do::Check(a) => (
                         false,
                         Event::Checked {

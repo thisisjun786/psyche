@@ -69,7 +69,7 @@ pub(super) fn encode(event: &Event) -> Value {
             json!({"event":"said","id":id.0,"delivery":delivery})
         }
         Event::Stop => json!({"event":"stop"}),
-        Event::Gone { sure } => json!({"event":"gone","sure":sure}),
+        Event::Gone { cut, sure } => json!({"event":"gone","cut":cut,"sure":sure}),
         Event::PowerOn => json!({"event":"power_on"}),
         Event::Checked { id, found } => {
             let found = match found {
@@ -155,6 +155,7 @@ pub(super) fn decode(v: &Value) -> Result<Event, StoreError> {
         },
         "stop" => Event::Stop,
         "gone" => Event::Gone {
+            cut: get(v, "cut")?,
             sure: get(v, "sure")?,
         },
         "power_on" => Event::PowerOn,

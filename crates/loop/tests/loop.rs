@@ -62,7 +62,7 @@ fn a_yes_with_an_open_unknown_is_not_stuck() {
 fn dying_while_stopping_ends() {
     let mut r = to_judge(vec![Kind::Outward]);
     r.on(Event::Allowed { id: 0, rev: 0 });
-    assert_eq!(r.on(Event::Stop), [Do::Cut, Do::Write]);
+    assert_eq!(r.on(Event::Stop), [Do::Cut(1), Do::Write]);
     for _ in 0..500 {
         assert!(!r.on(Event::PowerOn).contains(&Do::TellStopped));
     }
@@ -79,7 +79,7 @@ fn new_words_end_the_old_model_call() {
         id: MessageId(1),
         delivery: Delivery::Immediate,
     });
-    assert!(d.contains(&Do::Cut), "the old call goes on: {d:?}");
+    assert!(d.contains(&Do::Cut(1)), "the old call goes on: {d:?}");
 }
 
 #[test]
@@ -114,11 +114,16 @@ fn interrupted_read_keeps_the_revision_and_rechecks_the_original_decision() {
         r.on(Event::Allowed { id: 0, rev: 0 });
         let act = r.acts[0].0;
         assert_eq!(r.acts[0].1, Mark::Started(approved));
-        for _ in 0..2 {
-            assert_eq!(r.on(Event::PowerOn), [Do::Write, Do::Cut]);
+        for cut in 1..=2 {
+            assert_eq!(r.on(Event::PowerOn), [Do::Write, Do::Cut(cut)]);
+        }
+        let before = r.clone();
+        for sure in [false, true] {
+            assert!(r.on(Event::Gone { cut: 1, sure }).is_empty());
+            assert_eq!(r, before);
         }
         assert_eq!(
-            r.on(Event::Gone { sure: true }),
+            r.on(Event::Gone { cut: 2, sure: true }),
             [Do::Write, Do::Judge(act)]
         );
         assert_eq!(
@@ -175,7 +180,10 @@ fn no_check_before_confirmed_termination() {
         .is_empty()
     );
     assert_eq!(
-        r.on(Event::Gone { sure: true }),
+        r.on(Event::Gone {
+            cut: r.cuts,
+            sure: true
+        }),
         [Do::Write, Do::Check(r.acts[0].0)]
     );
 }
@@ -299,7 +307,13 @@ fn exhaustion_requires_confirmation_or_lists_the_worker() {
     lost.on(Event::PowerOn);
     assert_eq!(lost.why, Why::StillRunning);
     assert_eq!(lost.survivors, [r.acts[0].0]);
-    assert_eq!(r.on(Event::Gone { sure: true }), [Do::Write]);
+    assert_eq!(
+        r.on(Event::Gone {
+            cut: r.cuts,
+            sure: true
+        }),
+        [Do::Write]
+    );
     assert_eq!((r.state, r.why), (State::Ended, Why::KeepsDying));
 }
 
@@ -325,7 +339,10 @@ fn pending_words_preserve_the_approved_read() {
     }
     assert_eq!(r.acts[0].1, Mark::Started(true));
     r.on(Event::PowerOn);
-    r.on(Event::Gone { sure: true });
+    r.on(Event::Gone {
+        cut: r.cuts,
+        sure: true,
+    });
     assert_eq!(r.acts[0].1, Mark::Answered);
     assert_eq!(r.reading, Some(MessageId(0)));
     r.on(Event::Ready { attempt: 3 });
@@ -340,7 +357,10 @@ fn recovery_rejects_old_worker_replies_and_reconstructs_notifications() {
     r.on(Event::Allowed { id: 0, rev: 0 });
     let old = Do::Run(r.acts[0].0);
     r.on(Event::PowerOn);
-    r.on(Event::Gone { sure: true });
+    r.on(Event::Gone {
+        cut: r.cuts,
+        sure: true,
+    });
     r.on(Event::Allowed { id: 0, rev: 0 });
     assert!(r.worker_reply(0, old, Event::Result { id: 0 }).is_empty());
     assert_eq!(r.acts[0].1, Mark::Started(false));
@@ -350,11 +370,25 @@ fn recovery_rejects_old_worker_replies_and_reconstructs_notifications() {
     });
     r.on(Event::Stop);
     assert!(
-        r.worker_reply(0, Do::Cut, Event::Gone { sure: true })
-            .is_empty()
+        r.worker_reply(
+            0,
+            Do::Cut(2),
+            Event::Gone {
+                cut: r.cuts,
+                sure: true
+            }
+        )
+        .is_empty()
     );
     assert_eq!(r.state, State::Stopping);
-    let effects = r.worker_reply(1, Do::Cut, Event::Gone { sure: true });
+    let effects = r.worker_reply(
+        1,
+        Do::Cut(2),
+        Event::Gone {
+            cut: r.cuts,
+            sure: true,
+        },
+    );
     assert_eq!(r.terminal_notifications(), effects[2..]);
     assert_eq!(r.terminal_notifications().len(), 2);
 }

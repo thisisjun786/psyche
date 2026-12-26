@@ -21,6 +21,10 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
   one message. Deduplicate by id on replay. Only a successful model response
   moves the id from `unread` to `consumed`. On a non-answer ending, retain
   `unread` in the durable record and handle `ReturnUnread` by id.
+* Include child results and refusals recorded through `Ready` in the request.
+  If either arrives while the model is answering, a plain answer counts as a
+  turn but cannot finish the run. Once pending work settles, the loop prepares
+  another request or ends with `Limit` if the turn budget is exhausted.
 * `Later` spends a retry and schedules a wake. `Fatal` ends the run unless
   pending work needs to survive. In that case `ReportFailure` tells the
   host about the failed attempt. `CutOff` discards every truncated call and
@@ -44,8 +48,10 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
   confirmed gone, rejudge an unfinished read at its original revision.
   A recorded yes stays bound to the same read. A new veto still applies.
   While waiting to retry, deliver queued boundary input before follow-ups.
-* For worker callbacks capture `all_deaths` and the issued effect at
-  dispatch. Use `worker_reply` to reject stale generations and revisions.
+* Capture `all_deaths` and the issued effect when dispatching work. Pass both
+  to `worker_reply`. Return the number from `Cut` or `Shutdown::cut()` in
+  `Gone`. Replay derives the same cut numbers from the recorded transitions.
+  An earlier interrupt cannot confirm a later stop in the same generation.
   For a run already ended, use `terminal_notifications` to recover unread
   message IDs and a confirmed stop without cutting again. Deduplicate
   notifications by run and message ID.
@@ -57,19 +63,19 @@ six bounded searches, six repeated-crash scenarios, and the following checks.
 
 ```sh
 cargo test -p psyche-loop --test mutations compile_boundaries -- --nocapture
-cargo test -p psyche-loop --test mutations all_eighteen_rules_have_witnesses -- --nocapture
+cargo test -p psyche-loop --test mutations all_twenty_rules_have_witnesses -- --nocapture
 cargo test --release -p psyche-loop --test explore full_search -- --ignored --nocapture
 ```
 
 The boundary test first compiles the unchanged library, then requires compiler
 errors for clock access, tool access and a state missing from recovery. The
-mutation test builds 16 altered loops and two altered environments with the
+mutation test builds 18 altered loops and two altered environments with the
 active `rustc` in temporary directories. It runs them serially and checks each
 diagnostic against the expected violation. Compiling the explorer for every
 variant accounts for much of the default test time.
 
 The default graph allows up to two acts and one crash, with midway input in
-the model failure case. Separate tests cover changes of policy, crashes during
+the model failure case. Separate tests cover all reply orders for two cuts, changes of policy, crashes during
 stop and all nine ordered pairs of delivery modes across durable prefixes.
 The release search also allows midway input in the
 mixed, parallel and child cases. The six full bounds for acts and crashes are

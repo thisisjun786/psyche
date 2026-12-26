@@ -99,6 +99,88 @@ fn every_delivery_wakes_a_waiter_without_losing_the_question() {
 }
 
 #[test]
+fn late_outcomes_need_one_more_request_within_the_turn_budget() {
+    for (kind, gate, outcome, mark) in [
+        (
+            Kind::Child,
+            Event::Allowed { id: 0, rev: 0 },
+            Event::ChildDone { id: 0 },
+            Mark::Done,
+        ),
+        (
+            Kind::Outward,
+            Event::Ask { id: 0, rev: 0 },
+            Event::No { id: 0, rev: 0 },
+            Mark::Blocked,
+        ),
+    ] {
+        let journal = [
+            Event::Go,
+            Event::Ready { attempt: 1 },
+            Event::Called {
+                attempt: 1,
+                kinds: vec![kind],
+            },
+            gate,
+            said(1, Delivery::Immediate),
+            Event::Ready { attempt: 2 },
+            outcome.clone(),
+            Event::Answered { attempt: 2 },
+        ];
+        let limits = Limits { turns: 3, ..LIMITS };
+        let (mut run, effects) = Run::restore(limits, journal.iter().cloned());
+        assert_eq!(effects, [Do::Write, Do::Prepare { attempt: 3 }]);
+        assert_eq!(run.acts[0].1, mark);
+        assert_eq!(run.consumed, [MessageId(1)]);
+        assert_eq!(run.reading, None);
+
+        let mut recovered = run.clone();
+        assert_eq!(
+            recovered.on(Event::PowerOn),
+            [Do::Write, Do::Prepare { attempt: 4 }]
+        );
+        assert!(recovered.on(Event::Ready { attempt: 3 }).is_empty());
+        for (r, attempt) in [(&mut run, 3), (&mut recovered, 4)] {
+            assert_eq!(
+                r.on(Event::Ready { attempt }),
+                [Do::Write, Do::CallModel { attempt }]
+            );
+            assert!(r.on(outcome.clone()).is_empty());
+            assert_eq!(r.on(Event::Answered { attempt }), [Do::Cut(1), Do::Write]);
+            assert_eq!((r.turns, r.why), (3, Why::Answer));
+        }
+
+        let (limited, effects) = Run::restore(Limits { turns: 2, ..LIMITS }, journal);
+        assert_eq!(effects, [Do::Cut(1), Do::Write]);
+        assert_eq!((limited.turns, limited.why), (2, Why::Limit));
+        assert_eq!(limited.acts[0].1, mark);
+    }
+}
+
+#[test]
+fn missing_child_result_keeps_the_run_parked_across_recovery() {
+    let mut run = thinking();
+    run.on(Event::Called {
+        attempt: 1,
+        kinds: vec![Kind::Child],
+    });
+    run.on(Event::Allowed { id: 0, rev: 0 });
+    run.on(said(1, Delivery::Immediate));
+    run.on(Event::Ready { attempt: 2 });
+    assert_eq!(run.on(Event::Answered { attempt: 2 }), [Do::Write]);
+    assert_eq!(run.state, State::Parked);
+    assert_eq!(run.on(Event::PowerOn), [Do::Spawn(run.acts[0].0)]);
+    assert_eq!(run.acts[0].1, Mark::Handed);
+    assert_eq!(
+        run.on(Event::ChildDone { id: 0 }),
+        [Do::Write, Do::Prepare { attempt: 3 }]
+    );
+    run.on(Event::Ready { attempt: 3 });
+    run.on(Event::Answered { attempt: 3 });
+    assert_eq!(run.why, Why::Answer);
+}
+
+#[test]
 fn immediate_waits_for_outward_and_blocks_unstarted_calls() {
     let mut run = thinking();
     run.on(Event::Called {
@@ -129,7 +211,7 @@ fn truncation_discards_every_call_and_returns_unread_words() {
     assert_eq!(
         effects,
         [
-            Do::Cut,
+            Do::Cut(1),
             Do::Write,
             Do::ReturnUnread {
                 id: MessageId(1),
@@ -150,7 +232,7 @@ fn turn_limit_returns_each_undelivered_message_in_arrival_order() {
     assert_eq!(
         effects,
         [
-            Do::Cut,
+            Do::Cut(1),
             Do::Write,
             Do::ReturnUnread {
                 id: MessageId(3),
@@ -280,9 +362,9 @@ fn replay_every_prefix_then_reconcile_before_retry() {
         );
     }
     let (mut run, _) = Run::restore(LIMITS, events);
-    assert_eq!(run.on(Event::PowerOn), [Do::Write, Do::Cut]);
+    assert_eq!(run.on(Event::PowerOn), [Do::Write, Do::Cut(1)]);
     assert_eq!(
-        run.on(Event::Gone { sure: true }),
+        run.on(Event::Gone { cut: 1, sure: true }),
         [Do::Write, Do::Check(run.acts[0].0)]
     );
     run.on(Event::Checked {

@@ -65,7 +65,9 @@ impl Scratch {
 
     fn run(&self, source: &str, case: usize) -> Output {
         let mut source = source.to_owned();
-        let test = if case == CRASHES {
+        let test = if case == CUTS {
+            "delayed_cut_search"
+        } else if case == CRASHES {
             "repeated_crashes"
         } else {
             // A shortest counterexample needs only one crash and at most two acts.
@@ -153,12 +155,26 @@ fn compile_boundaries() {
 
 const FAILURE: usize = 0;
 const MIXED: usize = 1;
+const CHILDREN: usize = 3;
 const UNKNOWN: usize = 4;
 const OUTWARD: usize = 5;
 const CRASHES: usize = 6;
+const CUTS: usize = 7;
 
 // Each entry replaces exactly one rule in either the loop or its simulated environment.
-const MUTATIONS: [(&str, &str, usize, &str); 18] = [
+const MUTATIONS: [(&str, &str, usize, &str); 20] = [
+    (
+        "self.unseen_outcome || !self.unread.is_empty()",
+        "!self.unread.is_empty()",
+        CHILDREN,
+        "answered without seeing a pending outcome",
+    ),
+    (
+        "*cut != self.cuts || self.confirmed_gone",
+        "self.confirmed_gone",
+        CUTS,
+        "obsolete cut confirmed stop with a live tool",
+    ),
     (
         "for (_, m) in &mut self.acts {\n                    if let Mark::Ready(said) = *m {",
         "for (_, m) in &mut self.acts { if *m == Mark::Answered { *m = Mark::Waiting; } if let Mark::Ready(said) = *m {",
@@ -202,7 +218,7 @@ const MUTATIONS: [(&str, &str, usize, &str); 18] = [
         "crash budget bypassed at alternating",
     ),
     (
-        "vec![Do::Write, Do::Cut]\n                } else",
+        "vec![Do::Write, Do::Cut(self.next_cut())]\n                } else",
         "self.confirmed_gone = true; vec![Do::Write, Do::Check(self.started().unwrap())]\n                } else",
         OUTWARD,
         "checked a surviving tool",
@@ -232,7 +248,7 @@ const MUTATIONS: [(&str, &str, usize, &str); 18] = [
         "ran before writing",
     ),
     (
-        "if self.state == State::Stopping {\n                    return vec![Do::Checkpoint(Shutdown(()))];",
+        "if self.state == State::Stopping {\n                    return vec![Do::Checkpoint(Shutdown(self.next_cut()))];",
         "if self.state == State::Stopping { self.stop = false; self.state = State::Preparing; return self.settle();",
         OUTWARD,
         "forgot durable stop",
@@ -256,8 +272,8 @@ const MUTATIONS: [(&str, &str, usize, &str); 18] = [
         "missing wake",
     ),
     (
-        "let mut effects = vec![Do::Cut, Do::Write];",
-        "let mut effects = vec![Do::Write];",
+        "let mut effects = self.finish(why);\n        effects.insert(0, Do::Cut(self.next_cut()));",
+        "let effects = self.finish(why);",
         OUTWARD,
         "ended without cancellation",
     ),
@@ -270,7 +286,7 @@ const MUTATIONS: [(&str, &str, usize, &str); 18] = [
 ];
 
 #[test]
-fn all_eighteen_rules_have_witnesses() {
+fn all_twenty_rules_have_witnesses() {
     let scratch = Scratch::new("mutations");
     for (from, to, case, expected) in MUTATIONS {
         let (core, explorer) = if CORE.contains(from) {

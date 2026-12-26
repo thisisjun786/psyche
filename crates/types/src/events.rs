@@ -83,6 +83,8 @@ pub enum Event {
     },
     Stop,
     Gone {
+        /// Number of the cut whose worker set was checked.
+        cut: u64,
         sure: bool,
     },
     PowerOn,

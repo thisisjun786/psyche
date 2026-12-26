@@ -124,10 +124,10 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
     assert_eq!(restored, live);
     assert_eq!(decisions, last);
     assert_eq!(restored.consumed, [message.id]);
-    assert_eq!(restored.on(Event::PowerOn), [Do::Write, Do::Cut]);
+    assert_eq!(restored.on(Event::PowerOn), [Do::Write, Do::Cut(1)]);
     assert_eq!(restored.state, State::Reviving);
     assert_eq!(
-        restored.on(Event::Gone { sure: true }),
+        restored.on(Event::Gone { cut: 1, sure: true }),
         [Do::Write, Do::Check(act)]
     );
     assert_eq!(
@@ -138,4 +138,28 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
         [Do::Write, Do::Prepare { attempt: 2 }]
     );
     assert_eq!(restored.acts, [(act, Mark::Unknown)]);
+    let mut session = open(run);
+    for event in [
+        Event::PowerOn,
+        Event::Gone { cut: 1, sure: true },
+        Event::Checked {
+            id: act.id,
+            found: Found::CannotTell,
+        },
+        Event::Stop,
+    ] {
+        block(session.record(Entry::Loop(event))).unwrap();
+    }
+    drop(session);
+    let items = open(run).items().unwrap();
+    let (mut again, stop) = Run::restore(limits, psyche_types::events::for_run(run, &items));
+    assert_eq!(stop, [Do::Cut(2), Do::Write]);
+    assert_eq!(restored.on(Event::Stop), stop);
+    assert_eq!(again, restored);
+    assert!(again.on(Event::Gone { cut: 1, sure: true }).is_empty());
+    assert!(
+        again
+            .on(Event::Gone { cut: 2, sure: true })
+            .contains(&Do::TellStopped)
+    );
 }

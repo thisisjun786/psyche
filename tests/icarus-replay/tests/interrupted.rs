@@ -252,7 +252,7 @@ fn repeated_partial_arguments_then_server_error_survive_as_one_retry() {
     assert_eq!(retry, first);
     let effects = step(&mut session, &mut restored, answered.clone());
     assert_eq!(effects, live.on(answered));
-    assert_eq!(effects, [Do::Cut, Do::Write]);
+    assert_eq!(effects, [Do::Cut(1), Do::Write]);
     assert_eq!(restored, live);
     assert_eq!(restored.why, Why::Answer);
     assert_eq!(restored.consumed, [MessageId(1)]);

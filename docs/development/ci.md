@@ -64,7 +64,7 @@ as each joins the workspace. `Checks` uses `cargo metadata --format-version 1 --
 to read declarations without fetching or building dependencies.
 
 The same check reads independent Cargo workspaces, including replay and the inherited runtime.
-No engine may depend on `core/` or the planned crates/core/ directory, including through build, development or
+No engine may depend on `core/` or `crates/core/`, including through build, development or
 target-specific dependencies. The showroom can depend on the engines it assembles.
 
 | Package | Allowed direct workspace dependencies | External libraries |

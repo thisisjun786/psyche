@@ -70,6 +70,7 @@ impl Driver {
         self.children.signal();
         for &(act, _) in &self.run.acts {
             if act.kind == Kind::Child
+                && !self.children.unconfirmed.contains(&act)
                 && self.call(act)?.1.tool == NAME
                 && self.was_started(act)?
                 && let Some(job) = self.child_job(act)?
@@ -104,7 +105,20 @@ impl Driver {
     ) -> Result<(), Error> {
         let Completion { act, start, items } = done;
         let delivered = match items {
+            // A child whose worker is still outstanding has no terminal
+            // receipt. Its original launch must be checked on the next stop.
+            Ok(items) if !items.iter().any(|i| matches!(i.event, Entry::Ended { .. })) => {
+                self.children.unconfirmed.push(act);
+                if !stopping {
+                    self.input(Input::Stop).await?;
+                }
+                return Ok(());
+            }
             Ok(items) => self.deliver_child(act, &start, items, stopping).await?,
+            Err(_) if stopping && !start.grant.tools.is_empty() => {
+                self.children.unconfirmed.push(act);
+                return Ok(());
+            }
             Err(_) => {
                 let end = ChildSettled {
                     call_id: start.call_id.clone(),

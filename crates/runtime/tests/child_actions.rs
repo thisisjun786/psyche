@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+#[path = "child_actions/unconfirmed.rs"]
+mod unconfirmed;
+
 use psyche_outlets::{
     BoxFuture,
     model::{Answering, Model},

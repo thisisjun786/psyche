@@ -33,6 +33,7 @@ enum Control {
 
 #[derive(Default)]
 pub(super) struct Group {
+    pub(super) unconfirmed: Vec<Act>,
     tasks: JoinSet<Completion>,
     control: watch::Sender<Control>,
     running: std::collections::HashSet<u64>,

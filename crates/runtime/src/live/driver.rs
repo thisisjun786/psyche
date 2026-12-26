@@ -206,6 +206,15 @@ impl Driver {
         }
         if self.active && self.run.state == State::Ended {
             self.stop_children().await?;
+            // Leave the journal open for recovery. An Ended entry would
+            // bypass launch reconciliation on the next child opening.
+            if !self.children.unconfirmed.is_empty()
+                || self.app.child && self.workers.as_ref().is_some_and(Workers::unconfirmed)
+            {
+                self.active = false;
+                self.wake = None;
+                return self.publish();
+            }
             let mut entries = self.complete_slots(vec![])?;
             // A child settlement is itself the parent's result. Keep the
             // start order and consume only settlements in this run, even

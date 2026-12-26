@@ -307,6 +307,8 @@ pub struct Encounter {
     /// Sorted by id.
     pub agents: [AgentId; 2],
     pub why: Meaning,
+    /// Who came there to see the other, whatever `why` says. The first id if both did.
+    pub sought_by: Option<AgentId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -549,6 +551,8 @@ pub struct DayState {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Stay {
     pub place: PlaceId,
+    /// The attempt that brought them, for others to see. Absent when they are just at home.
+    pub what: Option<String>,
     pub from: Ms,
     /// They stay on after this until something else starts.
     pub busy_until: Ms,

@@ -9,7 +9,7 @@ before changing a component.
 | Change | Start here |
 | --- | --- |
 | Sessions, model calls, tools and wire frames | `agent-runtime/` |
-| Instructions shared by products | `behavior-engine/prompts/base/` |
+| Agent instructions and product definitions | `crates/behavior/` |
 | Recall and ranking | `crates/cognition/` |
 | Simulation | `crates/world/` |
 | Database, migrations, files and recovery | `crates/storage/` |

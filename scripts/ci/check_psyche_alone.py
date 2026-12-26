@@ -26,7 +26,7 @@ CROSSINGS = ".github/psyche-crossings.txt"
 # Where LINA keeps or kept files. A path in here is LINA's when this repository does not have it, as with the half of core/
 # that was deleted. A first part alone, such as core/ or apps/, is too common in other projects.
 LINA = (
-    "agents/prompts", "behavior-engine/prompts",
+    "agents/prompts", "behavior-engine/prompts", "crates/behavior/base",
     "apps/client", "apps/dist", "apps/glasses", "apps/native", "apps/scripts", "apps/web", "contracts/openapi",
     "core/benches", "core/build.rs", "core/Cargo.toml", "core/src", "core/tests",
     "deploy/node", "deploy/server", "deploy/slot",

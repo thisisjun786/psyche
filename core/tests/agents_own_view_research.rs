@@ -1776,9 +1776,9 @@ fn ask9_all_kinds_and_secret_redaction_rules() {
 
 #[test]
 fn base_prompt_budget_snapshot_and_direction_delta() {
-    let how = include_str!("../../behavior-engine/prompts/base/how-lina-works.md").trim();
-    let talk = include_str!("../../behavior-engine/prompts/base/talking-to-the-person.md").trim();
-    let cards = include_str!("../../behavior-engine/prompts/base/cards-and-questions.md").trim();
+    let how = include_str!("../../crates/behavior/base/how-lina-works.md").trim();
+    let talk = include_str!("../../crates/behavior/base/talking-to-the-person.md").trim();
+    let cards = include_str!("../../crates/behavior/base/cards-and-questions.md").trim();
     let joined_len = [how, talk, cards].join("\n\n").chars().count();
     let ceiling = 19_970usize;
 

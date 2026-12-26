@@ -60,7 +60,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | Part | Today |
 | --- | --- |
 | **Icarus** | [`agent-runtime/`](agent-runtime/README.md) holds the runtime that LINA uses for sessions, model calls and tools. It builds here. Its checks do not run in this repository's CI yet |
-| **Pieria** | [`behavior-engine/`](behavior-engine/prompts/base/) holds the three base prompts that every agent of LINA starts from |
+| **Pieria** | [`crates/behavior/`](crates/behavior/) holds the [three base prompts](crates/behavior/base/) used by LINA |
 | **Moirai** | [`crates/cognition/`](crates/cognition/README.md) holds the trust ranking, the ontology rules and the packing of memories. Database-backed interpretation lives beside the crate and still uses core |
 | **Cradle** | [`crates/world/`](crates/world/README.md) holds the simulation and its runner tests. Agent identity stays in `core/src/world` |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |

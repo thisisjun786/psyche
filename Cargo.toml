@@ -10,6 +10,7 @@ members = [
     "crates/permission",
     "crates/model",
     "crates/record",
+    "crates/behavior",
 ]
 # Here with its history, but it does not build alone yet (docs/development/not-running-yet.md).
 exclude = ["core"]

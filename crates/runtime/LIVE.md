@@ -44,8 +44,11 @@ live.close().await?;
 ```
 
 `How::Create` requires an empty journal. `How::Resume` requires an existing
-opening. Supply the frozen settings on resume, including recorded instruction
-contributions and any explicit model change. New words on an unfinished run
+opening. Resume with the caller's original instructions and any explicit
+model change. The runtime reuses frozen plug contributions without calling
+the instruction outlets again. Older journals without caller boundaries
+still require the complete recorded instructions, including plug text.
+New words on an unfinished run
 arrive as `Boundary` before recovery. The writer reconciles recorded worker
 identities before publishing events. An unknown outward result stays in
 history. A repeat proposal with the same tool and arguments needs explicit

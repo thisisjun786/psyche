@@ -2,6 +2,8 @@
 mod common;
 #[path = "live/compact_mask.rs"]
 mod compact_mask;
+#[path = "live/instructions.rs"]
+mod instructions;
 #[path = "live/rebuild_mask.rs"]
 mod rebuild_mask;
 

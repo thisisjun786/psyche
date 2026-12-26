@@ -212,6 +212,20 @@ fn unknown_version_stops_even_on_retry() {
 }
 
 #[test]
+fn a_record_committed_during_a_read_waits_for_the_next_one() {
+    let full = history();
+    let mut pages = history();
+    pages.done.truncate(1);
+    let mut running = book();
+    let (life, seen) = block(running.read(&pages)).unwrap();
+    assert_eq!((life.seq, seen), (1, 1));
+    assert_eq!(
+        block(running.read(&full)).unwrap(),
+        block(book().read(&full)).unwrap()
+    );
+}
+
+#[test]
 fn interrupted_page_resumes_without_skipping() {
     let mut pages = history();
     let mut running = book();

@@ -93,7 +93,10 @@ the new entries. Requesting a snapshot with `items()` copies the journal.
 Use `record_batch` or `record_batch_at` for an opening with notes, placement
 with notes or withdrawal with replacement. All entries share a timestamp and
 one physical line. Resolve required hooks before creating a file. Optional
-failures become `PlugFailed` entries with a masked, single-line reason.
+failures become `PlugFailed` entries with a masked reason. Nonblank
+diagnostics retain their original whitespace. Free text, including partial
+JSON, is masked in place. Only call arguments and opaque provider items
+require complete JSON. A free-text match can span up to eight escape layers.
 `rebuild_progress(target)` selects a checkpoint whose inputs have survived
 withdrawal. Both positions are inclusive. Checkpoints are private to recovery.
 `proposed(run, id)` returns the sequence of the answer that first proposed

@@ -8,10 +8,6 @@ mod inspect;
 mod responses;
 use inspect::Inspect;
 
-fn folded(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 // Compare whitespace runs as one space without changing unrelated layout.
 // Return the matched byte length in the original string.
 fn matched(text: &str, value: &str, interrupted: bool) -> Option<usize> {
@@ -76,6 +72,9 @@ fn matches_in<'a>(
 fn configured(text: &str, hidden: &[String], cut: Option<usize>) -> String {
     if hidden.is_empty() {
         return text.to_owned();
+    }
+    if text.contains('\\') {
+        return escapes::mask(text, hidden, cut);
     }
     // A partial match applies only at the cut. Full matches may cross the
     // status boundary. Scan all starts so both participate in the same union.
@@ -162,21 +161,6 @@ pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<us
     Some((answer, blocked))
 }
 
-// An effect can already have happened. Keep its outcome even if its text
-// cannot be inspected safely, including malformed or over-nested JSON.
-fn output(text: &str, hidden: &[String], cut: Option<usize>) -> String {
-    let masked = if !hidden.is_empty() && text.contains('\\') {
-        stored(&escapes::mask(text, hidden, cut), hidden, None)
-    } else {
-        stored(text, hidden, cut)
-    };
-    if Inspect(hidden).readable_output(&masked) {
-        masked
-    } else {
-        psyche_masking::SECRET.into()
-    }
-}
-
 pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) -> Option<()> {
     let hidden = &session.hidden;
     let mask = |s: &mut String| *s = session.stored_text(s);
@@ -210,8 +194,15 @@ pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) -> Optio
                 (outlet, "unnamed"),
                 (why, "no reason given"),
             ] {
-                let line = folded(field);
-                *field = stored(if line.is_empty() { fallback } else { &line }, hidden, None);
+                *field = stored(
+                    if field.trim().is_empty() {
+                        fallback
+                    } else {
+                        field
+                    },
+                    hidden,
+                    None,
+                );
             }
         }
         Entry::RebuildProgress { summary, .. } => mask(summary),
@@ -228,14 +219,14 @@ pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) -> Optio
             };
             let cut = (!status.is_empty()).then_some(text.len());
             text.push_str(status);
-            *text = output(text, hidden, cut);
+            *text = stored(text, hidden, cut);
             view.start = text.ceil_char_boundary(view.start);
             view.end = text.floor_char_boundary(view.end);
             view.start = view.start.min(view.end);
         }
         Entry::ChildSettled(c) => {
             let cut = matches!(c.how, ChildHow::Cut | ChildHow::Unknown).then_some(c.result.len());
-            c.result = output(&c.result, hidden, cut);
+            c.result = stored(&c.result, hidden, cut);
         }
         Entry::Shortened(s) => {
             mask(&mut s.summary);

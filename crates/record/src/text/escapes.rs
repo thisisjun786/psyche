@@ -16,9 +16,16 @@ fn escape(text: &str) -> Option<(char, usize)> {
         };
         return Some((ch, 2));
     }
-    let first = u16::from_str_radix(text.get(2..6)?, 16).ok()?;
+    // Integer parsing accepts a leading plus. A JSON code unit never does.
+    let unit = |digits: &str| {
+        if !digits.as_bytes().iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        u16::from_str_radix(digits, 16).ok()
+    };
+    let first = unit(text.get(2..6)?)?;
     if (0xd800..=0xdbff).contains(&first) {
-        let second = u16::from_str_radix(text.get(6..12)?.strip_prefix("\\u")?, 16).ok()?;
+        let second = unit(text.get(6..12)?.strip_prefix("\\u")?)?;
         let ch = char::decode_utf16([first, second]).next()?.ok()?;
         Some((ch, 12))
     } else {
@@ -64,7 +71,7 @@ impl Decoded {
 
 pub(super) fn mask(text: &str, hidden: &[String], cut: Option<usize>) -> String {
     let mut spans: Vec<Range<usize>> = Vec::new();
-    let mut layers = Vec::new();
+    let mut layers: Vec<Decoded> = Vec::new();
     let mut current = text;
     let mut boundary = cut;
     loop {
@@ -72,21 +79,17 @@ pub(super) fn mask(text: &str, hidden: &[String], cut: Option<usize>) -> String 
             if end > at {
                 let mut span = at..end;
                 for layer in layers.iter().rev() {
-                    let layer: &Decoded = layer;
                     span = layer.original(span.start)..layer.original(span.end);
                 }
                 spans.push(span);
             }
         }
-        if !current.contains('\\') {
+        if layers.len() == 8 || !current.contains('\\') {
             break;
         }
         let decoded = Decoded::new(current);
         if decoded.offsets.is_empty() {
             break;
-        }
-        if layers.len() == 8 {
-            return psyche_masking::SECRET.into();
         }
         boundary = boundary.map(|pos| decoded.text.len() - (current.len() - pos));
         layers.push(decoded);

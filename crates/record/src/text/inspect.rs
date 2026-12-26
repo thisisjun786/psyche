@@ -5,27 +5,6 @@ use serde_json::{Value, value::RawValue};
 // Counts encodings inside strings, never structural array or object depth.
 const LAYERS: usize = 8;
 
-// Free text includes labels such as "[tool stopped]" and "{example}".
-// A quoted string, a container with JSON tokens, or a truncated opener
-// must survive a complete parse. Typed JSON never needs this distinction.
-fn looks_like_json(text: &str) -> bool {
-    let text = text.trim_start();
-    if text.starts_with('"') {
-        return true;
-    }
-    let Some(rest) = text.strip_prefix(['[', '{']) else {
-        return false;
-    };
-    let rest = rest.trim_start();
-    rest.is_empty()
-        || rest.starts_with(['[', '{', ']', '}', '-'])
-        || rest.starts_with(|c: char| c.is_ascii_digit())
-        || rest.contains(['"', '\\', ':'])
-        || ["null", "true", "false"]
-            .iter()
-            .any(|word| rest.starts_with(word))
-}
-
 pub(super) struct Inspect<'a>(pub(super) &'a [String]);
 
 impl Inspect<'_> {
@@ -34,8 +13,18 @@ impl Inspect<'_> {
     }
 
     fn field(&self, text: &str, remaining: usize) -> bool {
-        self.clear(text)
-            && (!looks_like_json(text) || (remaining > 0 && self.strings(text, remaining - 1)))
+        // A JSON string may hold arbitrary prose. Inspect its escape spans
+        // even when the decoded text is not itself a complete JSON document.
+        if !self.clear(text) {
+            return false;
+        }
+        if remaining == LAYERS || !text.trim_start().starts_with(['{', '[', '"']) {
+            return true;
+        }
+        if serde_json::from_str::<&RawValue>(text).is_err() {
+            return true;
+        }
+        remaining > 0 && self.strings(text, remaining - 1)
     }
 
     // RawValue checks the whole grammar iteratively. Walk the quoted spans
@@ -83,10 +72,6 @@ impl Inspect<'_> {
         self.clear(text) && self.strings(text, LAYERS - 1)
     }
 
-    pub(super) fn readable_output(&self, text: &str) -> bool {
-        self.field(text, LAYERS)
-    }
-
     pub(super) fn copied_entry(&self, text: &str) -> bool {
         self.strings(text, LAYERS)
     }
@@ -95,10 +80,10 @@ impl Inspect<'_> {
     // Provider bytes and argument JSON are still strings at this point.
     pub(super) fn entry(&self, value: &Value) -> bool {
         match value {
-            Value::String(text) => self.field(text, LAYERS),
+            Value::String(text) => self.clear(text),
             Value::Array(items) => items.iter().all(|item| self.entry(item)),
             Value::Object(map) => map.iter().all(|(name, field)| {
-                self.field(name, LAYERS)
+                self.clear(name)
                     && match (name.as_str(), field) {
                         ("raw", Value::String(raw)) => self.json(raw),
                         ("args", Value::String(args))

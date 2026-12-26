@@ -261,7 +261,7 @@ async fn every_byte_cut_discards_the_whole_typed_batch() {
         );
         assert_eq!(s.rebuild_progress(2).is_some(), cut != bytes.len());
         assert!(
-            matches!(&s.items().unwrap()[1].event,Entry::PlugFailed{why,..} if why=="bad reply")
+            matches!(&s.items().unwrap()[1].event,Entry::PlugFailed{why,..} if why=="bad\nreply")
         );
     }
 }

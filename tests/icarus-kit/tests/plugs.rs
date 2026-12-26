@@ -107,6 +107,7 @@ async fn moirai_and_combined_dispatch() {
     let path = dir.path().join("seat");
     let quote = "I prefer coastal trails";
     let line = Line {
+        of: None,
         source: SourceRef {
             id: "person-line".into(),
             revision: 1,

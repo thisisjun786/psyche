@@ -279,6 +279,7 @@ fn immediate(dir: &Path, mode: &str, child: bool) {
         ("two", "Tuesday")
     };
     let line = Line {
+        of: None,
         source: SourceRef {
             id: id.into(),
             revision: 1,
@@ -547,6 +548,7 @@ mod corrections {
             };
             let said = |(id, text): (&str, &str)| Line {
                 source: source(id),
+                of: None,
                 at: At(0),
                 what: What::Said {
                     by: By::Person,
@@ -560,6 +562,7 @@ mod corrections {
             let previous = heard(&seat, &owner, "Monday Friday").remove(0);
             let mut lines = vec![Line {
                 source: source("given"),
+                of: None,
                 at: At(0),
                 what: What::Noted {
                     plug: "moirai.heard".into(),

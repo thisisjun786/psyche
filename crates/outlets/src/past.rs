@@ -34,9 +34,20 @@ pub enum What {
         from: Vec<SourceRef>,
     },
 }
+/// Follow copies and relays to their root to count the same evidence once.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Of {
+    Copy(SourceRef),
+    Relay(SourceRef),
+}
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Line {
     pub source: SourceRef,
+    /// The host sets this only when it knows the source of a quoted reply, words
+    /// carried over from another conversation, or a child's words passed on unchanged.
+    /// Similar text alone is never enough. `None` means the origin is unknown and
+    /// does not establish originality. Withdrawing the original leaves its copy intact.
+    pub of: Option<Of>,
     pub at: At,
     pub what: What,
 }

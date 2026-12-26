@@ -91,6 +91,7 @@ fn supporting_line(
     let (item, text) = newest.ok_or("no placed person message contains the quote")?;
     Ok(Line {
         source: source(key, item, origins),
+        of: None,
         at: item.at,
         what: What::Said {
             by: By::Person,

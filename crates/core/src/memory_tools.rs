@@ -289,6 +289,7 @@ mod tests {
                         owner: begun.session().owner.clone(),
                         call: call.clone(),
                         line: Line {
+                            of: None,
                             source: SourceRef {
                                 id: "test".into(),
                                 revision: 1,

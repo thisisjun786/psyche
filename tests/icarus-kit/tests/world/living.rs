@@ -142,10 +142,20 @@ pub fn act(input: &Value) -> Value {
     // The one sought is never at this door.
     if agent == VILLAGERS[2] {
         tries.insert(0, call);
-        // A minute is not enough to get there.
-        let mut hurry = walk("11:01", "11:30");
-        hurry["place"] = json!("cafe");
-        tries.insert(1, hurry);
+        // A minute after waking is not enough to get there.
+        tries.insert(0, walk("08:01", "08:30"));
+    }
+    // One goes home early, and the other calls there a minute before bedtime.
+    let host = format!("{}-home", VILLAGERS[1]);
+    if agent == VILLAGERS[1] {
+        let mut rest = walk("21:00", "21:30");
+        rest["place"] = json!(host);
+        tries.push(rest);
+    } else if agent == VILLAGERS[0] {
+        let mut late = walk("21:59", "22:00");
+        late["place"] = json!(host);
+        late["with"] = json!([VILLAGERS[1]]);
+        tries.push(late);
     }
     let mut answer = json!({"tries": tries, "plans": plans});
     if step.ends_with("/wake") {
@@ -341,6 +351,22 @@ fn sound(records: &[Record], life: &Life) {
             let home = (at, at, format!("{who}-home"));
             visits.entry(who.into()).or_default().push(home);
         }
+        if record.proposal.kind == "life_rethink" {
+            // On second thought they may leave what they were doing.
+            let past = visits.get_mut(body["agent"].as_str().unwrap()).unwrap();
+            let last = past.last_mut().unwrap();
+            last.1 = last.1.min(body["at"].as_u64().unwrap()).max(last.0);
+        }
+        if record.proposal.kind == "life_sleep" {
+            let (who, at) = (
+                body["agent"].as_str().unwrap(),
+                body["at"].as_u64().unwrap(),
+            );
+            assert!(
+                talking.get(who).is_none_or(|until| *until <= at),
+                "{who} fell asleep while talking: {body}"
+            );
+        }
         for v in body["verdicts"].as_array().into_iter().flatten() {
             if v["result"] != "went" {
                 continue;
@@ -504,10 +530,14 @@ async fn days_follow_each_other_in_one_sound_world() {
     assert!(bodies(&records).iter().any(missed), "nobody was missed");
     let hurried = |b: &Value| {
         let mut went = b["verdicts"].as_array().into_iter().flatten();
-        let at = json!(START + DAY + 11 * HOUR + WAY);
-        went.any(|v| v["attempt"]["place"] == "cafe" && v["attempt"]["at"] == at)
+        went.any(|v| v["attempt"]["at"].as_u64().unwrap() % DAY == 8 * HOUR + WAY)
     };
     assert!(bodies(&records).iter().any(hurried), "nobody hurried");
+    let bedtime = |b: &Value| {
+        let until = b["until"].as_u64().filter(|_| b["meeting"].is_string());
+        until.is_some_and(|until| (until - START) % DAY == 22 * HOUR + 60_000)
+    };
+    assert!(bodies(&records).iter().any(bedtime), "nobody talked late");
     let bond = &life.bonds[0];
     let why = town
         .worker(town.seat())

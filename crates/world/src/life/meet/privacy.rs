@@ -226,14 +226,10 @@ fn judged_visit_schedules_both_only_after_close() {
         for (id, other) in [("kite", "reed"), ("reed", "kite")] {
             assert_eq!(l.stays[id].busy_until, AT + MINUTE);
             let tries = &l.days[id].tries;
-            if when == AT + MINUTE {
-                assert!(tries.is_empty());
-            } else {
-                assert_eq!(tries.len(), 1);
-                assert_eq!(tries[0].at, when);
-                assert_eq!(tries[0].plan.as_ref(), Some(&plan));
-                assert_eq!(tries[0].with, [other]);
-            }
+            assert_eq!(tries.len(), 1);
+            assert_eq!(tries[0].at, when);
+            assert_eq!(tries[0].plan.as_ref(), Some(&plan));
+            assert_eq!(tries[0].with, [other]);
         }
     }
 }

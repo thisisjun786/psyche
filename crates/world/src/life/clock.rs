@@ -129,7 +129,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         }
                     }
                     if let Some(step) = &offer.next
-                        && step.at > c.until
+                        && step.at >= c.until
                     {
                         let new = || format!("{}#{n}", entry.key);
                         let id = offer.plan.clone().unwrap_or_else(new);

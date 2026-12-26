@@ -257,7 +257,7 @@ fn timeline_is_atomic_with_the_event_and_survives_outside_withdrawal() {
     assert_eq!(kept.len(), 5);
     assert_eq!(kept[4].proposal.body, records[0].proposal.body);
     assert_eq!(block(p.1.done("world", &owner(), 0, 9)).unwrap().len(), 5);
-    assert_eq!(step(&next(&p.1)).key.0, "day/reed/0/close");
+    assert_eq!(step(&next(&p.1)).key.0, "day/reed/named/watch/close");
 }
 
 struct Recall;
@@ -352,6 +352,7 @@ fn restarted_character_gets_recent_unposted_backstory_across_days() {
         let Activity::Journal(mut d) = plan().remove(0) else {
             panic!()
         };
+        d.name = format!("watch-{day}");
         d.slots[0].0 += day * 24 * HOUR;
         d.close.0 += day * 24 * HOUR;
         days.push(Activity::Journal(d));

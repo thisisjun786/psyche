@@ -382,3 +382,100 @@ fn memory_retry_explains_the_refusal_then_the_seat_exhausts_the_step() {
     assert_eq!(rows[1].proposal.kind, "world_give_up");
     assert_eq!(rows[1].proposal.body.0, "{}");
 }
+#[test]
+fn ignorable_characters_cannot_hide_a_copy() {
+    const PRIVATE: &str = "An invented brass compass";
+    let mut accepted = Vec::new();
+    for c in [
+        '\u{200b}',
+        '\u{200c}',
+        '\u{200d}',
+        '\u{ad}',
+        '\u{2060}',
+        '\u{fe0f}',
+        '\u{e0100}',
+        '\u{200f}',
+        '\u{202e}',
+        '\u{2066}',
+        '\u{61c}',
+        '\u{feff}',
+        '\u{3164}',
+        '\u{34f}',
+        '\u{e0061}',
+    ] {
+        let draft = format!("An in{c}vented brass compass");
+        if check(1, "/event", &draft, Notes(PRIVATE, KITE)).is_ok() {
+            accepted.push(c);
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+}
+
+#[test]
+fn ignorable_characters_in_sources_are_removed_before_counting_words() {
+    assert!(
+        check(
+            4,
+            "/post/text",
+            "An invented brass compass",
+            Notes("An in\u{200b}vented brass compass", KITE)
+        )
+        .is_err()
+    );
+    check(1, "/event", "Reed waited.", Notes("Re\u{200d}ed", KITE)).unwrap();
+    check(1, "/event", "Reed waited.", Notes("\u{200b}", KITE)).unwrap();
+    assert!(check(1, "/event", "👩🚀", Notes("👩\u{200d}🚀", KITE)).is_err());
+}
+
+#[test]
+fn ignorable_only_prose_is_refused_without_memories() {
+    let p = start();
+    let mut accepted = Vec::new();
+    for (n, paths) in [
+        (1, &["/event"][..]),
+        (
+            3,
+            &[
+                "/summary",
+                "/tags/0",
+                "/agreement",
+                "/mood_shift",
+                "/participant_views/0/view",
+                "/peer_updates/1/note",
+            ][..],
+        ),
+        (4, &["/cause", "/summary", "/detail", "/post/text"][..]),
+    ] {
+        while block(p.1.done("world", &owner(), 0, 9)).unwrap().len() < n {
+            advance(&p.1, n as u64);
+        }
+        let Todo::Ask(s, runs) = next(&p.1) else {
+            panic!()
+        };
+        for path in paths {
+            let mut body: Value = serde_json::from_str(&answer(&s).0).unwrap();
+            *body.pointer_mut(path).unwrap() = json!(" \u{200b}\u{200d} \u{feff}\u{fe0f} ");
+            if world(&p.1)
+                .read(
+                    &s,
+                    &[Asked {
+                        run: &runs.first,
+                        answer: &Json(body.to_string()),
+                    }],
+                )
+                .is_ok()
+            {
+                accepted.push((n, *path));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+}
+
+#[test]
+fn ignorable_characters_survive_in_accepted_prose() {
+    let text = "👩\u{200d}🚀 ✈\u{fe0f} می\u{200c}روم";
+    let proposal = check(4, "/detail", text, Notes(REED, KITE)).unwrap();
+    let body: Value = serde_json::from_str(&proposal.body.0).unwrap();
+    assert_eq!(body["detail"], text);
+}

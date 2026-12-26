@@ -100,7 +100,7 @@ fn exhausted_meeting_stays_closed_after_restart_and_clock_rollback() {
             .unwrap()
             .is_none()
     );
-    assert_eq!(step(&next(&p.1)).key.0, "day/reed/0/54000000");
+    assert_eq!(step(&next(&p.1)).key.0, "day/reed/named/watch/54000000");
 }
 
 #[test]

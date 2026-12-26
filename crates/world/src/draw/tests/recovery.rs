@@ -109,6 +109,8 @@ fn killed_workers_resume_every_transition_once() {
                 println!("{strategy} {boundary} {seq}: {status}");
             }
             let records = block(p.1.read("world", &owner(), 0, 99)).unwrap();
+            assert_eq!(records[4].key.0, "day/reed/named/watch/54000000");
+            assert_eq!(records[5].key.0, "day/reed/named/watch/close");
             if strategy == "one" {
                 let posts: Vec<_> = records
                     .iter()

@@ -13,7 +13,7 @@ function fixture(provider: GeneratedProvider, predicate?: (candidate: Model) => 
 
 test("transports that cannot encode output limits are omitted", () => {
 	expect(supportsOutputTokenLimit(fixture("openai-codex", m => m.api === "openai-codex-responses"))).toBe(false);
-	expect(supportsOutputTokenLimit(fixture("cursor", m => m.api === "cursor-agent"))).toBe(false);
+	expect(supportsOutputTokenLimit(fixture("antigravity-cli", m => m.api === "antigravity-acp"))).toBe(false);
 	expect(supportsOutputTokenLimit(fixture("gitlab-duo-agent"))).toBe(false);
 	// Model-level omitMaxOutputTokens still vetoes through the same helper.
 	expect(supportsOutputTokenLimit(fixture("ollama-cloud"))).toBe(false);
@@ -22,8 +22,8 @@ test("transports that cannot encode output limits are omitted", () => {
 	expect(supportsOutputTokenLimit(getBundledModel("anthropic", "claude-sonnet-4-6")!)).toBe(true);
 });
 
-test("requiresNativeTools marks only cursor-agent transports", () => {
-	expect(requiresNativeTools(fixture("cursor", m => m.api === "cursor-agent"))).toBe(true);
+test("requiresNativeTools marks the Antigravity transport", () => {
+	expect(requiresNativeTools(fixture("antigravity-cli", m => m.api === "antigravity-acp"))).toBe(true);
 	expect(requiresNativeTools(fixture("gitlab-duo", m => m.api === "anthropic-messages"))).toBe(false);
 });
 

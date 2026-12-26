@@ -952,10 +952,9 @@ describe("loopGuardLevel", () => {
 		["openrouter", "google/gemini-3.5-flash", "semantic"],
 		["deepseek", "deepseek-reasoner", "semantic"],
 		["venice", "grok-4-6", "semantic"],
-		// Cursor's per-tier Grok ids carry structured xai identity (`taxonomy/xai.kdl` cursor-grok- prefix).
-		["cursor", "cursor-grok-4.6-high", "semantic"],
+		["openrouter", "x-ai/grok-4.6-high", "semantic"],
 		["venice", "grok-4.60", "semantic"],
-		["cursor", "cursor-grok-4.5-high", "semantic"],
+		["openrouter", "x-ai/grok-4.5-high", "semantic"],
 		["custom", "openai/gemini-pro", "semantic"],
 		["custom", "openai/deepseek-r1", "semantic"],
 		["custom", "openai/grok-4.6", "semantic"],
@@ -981,7 +980,7 @@ describe("loopGuardLevel", () => {
 		for (const [provider, id] of [
 			["openrouter", "google/gemini-3.5-flash"],
 			["deepseek", "deepseek-reasoner"],
-			["cursor", "cursor-grok-4.5-high"],
+			["openrouter", "x-ai/grok-4.5-high"],
 			["minimax-code", "MiniMax-M4"],
 		]) {
 			expect(level(provider, id, { enabled: false })).toBe("off");

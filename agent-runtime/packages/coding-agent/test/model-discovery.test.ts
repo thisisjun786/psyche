@@ -16,7 +16,6 @@ import { writeModelCache } from "@lina-agent-runtime/catalog/model-cache";
 import { fingerprintStaticModels } from "@lina-agent-runtime/catalog/model-manager";
 import { getBundledModel, getBundledModels } from "@lina-agent-runtime/catalog/models";
 import {
-	cursorModelManagerOptions,
 	resolveModelCacheProviderId,
 	resolveOllamaModelCacheProviderId,
 } from "@lina-agent-runtime/catalog/provider-models";

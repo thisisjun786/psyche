@@ -8,8 +8,8 @@
  * non-empty collapse, at most one discovery).
  */
 
-import { isEffortTier, isThinkingMode } from "../../src/compat/axes";
-import { formatRevision, parseRevision, parseRevisionConstraint } from "../../src/compat/revision";
+import { isEffortTier } from "../../src/compat/axes";
+import { formatRevision, parseRevision } from "../../src/compat/revision";
 import {
 	type CompiledClass,
 	type CompiledCollapse,
@@ -18,9 +18,6 @@ import {
 	type CompiledIdentityOverride,
 	type CompiledMatcher,
 	type CompiledTaxonomy,
-	type CompiledVariantFamily,
-	REVISION_PLACEHOLDER,
-	type VariantTier,
 } from "../../src/compat/types";
 import type { Effort } from "../../src/effort";
 import {
@@ -177,20 +174,12 @@ function parseCollapse(node: KdlNodeView): CompiledCollapse {
 	const collapse: CompiledCollapse = {
 		suffixes: [],
 		pairTokens: [],
-		lanes: [],
 		routingVariants: [],
-		effortFamilies: [],
-		variantFamilies: [],
 		providerAliases: {},
 	};
 	const suffixes = new Set<string>();
-	const familyKeys = new Set<string>();
-	const aliasKeys = new Set<string>();
 	for (const child of node.children) {
 		switch (child.name) {
-			case "variant-family":
-				collapse.variantFamilies.push(parseVariantFamily(child));
-				break;
 			case "provider-alias": {
 				validateProps(child, []);
 				const args = positionalStrings(child);
@@ -233,26 +222,6 @@ function parseCollapse(node: KdlNodeView): CompiledCollapse {
 				collapse.suffixes.push(rule);
 				break;
 			}
-			case "effort-lane-suffix": {
-				validateProps(child, ["bare-prefix"]);
-				const [suffix, ...providers] = positionalStrings(child);
-				if (!suffix || providers.length === 0 || providers.some(value => !value) || child.children)
-					malformed(child);
-				const lower = suffix.toLowerCase();
-				if (suffixes.has(lower)) malformed(child);
-				suffixes.add(lower);
-				const lane: CompiledCollapse["lanes"][number] = {
-					suffix: lower,
-					providers: providers.map(value => value.toLowerCase()),
-				};
-				const barePrefix = propString(child, "bare-prefix");
-				if (barePrefix !== undefined) {
-					if (!barePrefix) malformed(child);
-					lane.barePrefix = barePrefix.toLowerCase();
-				}
-				collapse.lanes.push(lane);
-				break;
-			}
 			case "routing-variant-suffix": {
 				validateProps(child, []);
 				const [suffix, ...providers] = positionalStrings(child);
@@ -264,148 +233,11 @@ function parseCollapse(node: KdlNodeView): CompiledCollapse {
 				collapse.routingVariants.push({ suffix: lower, providers: providers.map(value => value.toLowerCase()) });
 				break;
 			}
-			case "effort-family": {
-				validateProps(child, []);
-				const args = positionalStrings(child).map(value => value.toLowerCase());
-				const [provider, logical, ...aliases] = args;
-				if (!provider || !logical || child.children) malformed(child);
-				const key = `${provider}\0${logical}`;
-				if (familyKeys.has(key) || aliasKeys.has(key)) malformed(child);
-				for (const alias of aliases) {
-					const aliasKey = `${provider}\0${alias}`;
-					if (!alias || alias === logical || familyKeys.has(aliasKey) || aliasKeys.has(aliasKey)) malformed(child);
-					aliasKeys.add(aliasKey);
-				}
-				familyKeys.add(key);
-				collapse.effortFamilies.push({ provider, logical, aliases });
-				break;
-			}
 			default:
 				unexpected(child, "collapse");
 		}
 	}
 	return collapse;
-}
-
-function parseVariantTier(node: KdlNodeView, value: string): VariantTier {
-	if (!isEffortTier(value)) malformed(node);
-	return value;
-}
-
-/**
- * `variant-family "<provider>" "<logical id>" name="…" [revision="…"] { … }`
- * — reviewed per-provider effort/thinking sibling routing (see
- * `rules/README.md`). A `{rev}` in the logical id makes the node a template:
- * every wire id in the body must carry the placeholder too, and `revision=`
- * bounds the generations it instantiates for.
- */
-function parseVariantFamily(node: KdlNodeView): CompiledVariantFamily {
-	validateProps(node, ["name", "revision"]);
-	const args = positionalStrings(node);
-	if (args.length !== 2 || args.some(value => !value) || !node.children) malformed(node);
-	const family: CompiledVariantFamily = {
-		provider: args[0].toLowerCase(),
-		id: args[1],
-		name: requiredProp(node, "name"),
-		members: [],
-		routing: {},
-	};
-	const templated = family.id.includes(REVISION_PLACEHOLDER);
-	const revision = propString(node, "revision");
-	if (revision !== undefined) {
-		if (!templated || parseRevisionConstraint(revision) === undefined) malformed(node);
-		family.revision = revision;
-	}
-	for (const child of node.children) {
-		validateProps(child, []);
-		if (child.children) malformed(child);
-		if (
-			child.name === "requires-effort" ||
-			child.name === "suppress-when-off" ||
-			child.name === "no-thinking" ||
-			child.name === "preserve-absent-effort-routes"
-		) {
-			if (child.args.length !== 1 || typeof child.args[0] !== "boolean") malformed(child);
-			const flag = child.args[0];
-			if (child.name === "requires-effort") family.requiresEffort = flag;
-			else if (child.name === "suppress-when-off") family.suppressWhenOff = flag;
-			else if (child.name === "no-thinking") family.noThinking = flag;
-			else family.preserveAbsentEffortRoutes = flag;
-			continue;
-		}
-		const values = positionalStrings(child);
-		switch (child.name) {
-			case "members":
-				if (values.length === 0 || values.some(value => !value)) malformed(child);
-				family.members.push(...values);
-				break;
-			case "route": {
-				if (values.length !== 2 || !values[1]) malformed(child);
-				const tier = parseVariantTier(child, values[0]);
-				if (tier in family.routing) malformed(child);
-				family.routing[tier] = values[1];
-				break;
-			}
-			case "budget": {
-				if (values.length !== 2) malformed(child);
-				const tier = parseVariantTier(child, values[0]);
-				if (tier === "off") malformed(child);
-				const amount = Number(values[1]);
-				if (!Number.isSafeInteger(amount) || amount < 0) malformed(child);
-				family.effortBudgets ??= {};
-				if (tier in family.effortBudgets) malformed(child);
-				family.effortBudgets[tier] = amount;
-				break;
-			}
-			case "mode":
-				if (values.length !== 1 || !values[0] || family.mode !== undefined) malformed(child);
-				if (!isThinkingMode(values[0])) malformed(child);
-				family.mode = values[0];
-				break;
-			case "efforts":
-				if (values.length === 0 || family.efforts !== undefined) malformed(child);
-				family.efforts = values.map(value => {
-					const tier = parseVariantTier(child, value);
-					if (tier === "off") malformed(child);
-					return tier;
-				});
-				break;
-			case "default-level":
-				if (values.length !== 1 || family.defaultLevel !== undefined) malformed(child);
-				{
-					const tier = parseVariantTier(child, values[0]);
-					if (tier === "off") malformed(child);
-					family.defaultLevel = tier;
-				}
-				break;
-			case "default-member":
-				if (values.length !== 1 || !values[0] || family.defaultMember !== undefined) malformed(child);
-				family.defaultMember = values[0];
-				break;
-			case "retired":
-				if (values.length === 0 || values.some(value => !value)) malformed(child);
-				family.retiredMembers ??= [];
-				family.retiredMembers.push(...values);
-				break;
-			case "aliases":
-				if (values.length === 0 || values.some(value => !value)) malformed(child);
-				family.extraAliases ??= [];
-				family.extraAliases.push(...values);
-				break;
-			default:
-				unexpected(child, "variant-family");
-		}
-	}
-	if (family.members.length === 0) malformed(node);
-	const wireIds = [
-		...family.members,
-		...Object.values(family.routing),
-		...(family.retiredMembers ?? []),
-		...(family.extraAliases ?? []),
-		...(family.defaultMember !== undefined ? [family.defaultMember] : []),
-	];
-	if (wireIds.some(id => id.includes(REVISION_PLACEHOLDER) !== templated)) malformed(node);
-	return family;
 }
 
 function parseDiscovery(node: KdlNodeView): CompiledDiscovery {

@@ -13,7 +13,6 @@ import type {
 	TextContent,
 	ThinkingContent,
 	ToolCall,
-	ToolResultMessage,
 } from "@lina-agent-runtime/ai";
 import { unregisterCustomApis } from "@lina-agent-runtime/ai/api-registry";
 import * as envApiKey from "@lina-agent-runtime/ai/env-api-key";
@@ -26,7 +25,7 @@ import {
 } from "@lina-agent-runtime/ai/providers/mock";
 import * as aiStream from "@lina-agent-runtime/ai/stream";
 import { opencodeGoUsageProvider } from "@lina-agent-runtime/ai/usage/opencode-go";
-import { kCursorExecResolved, kStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
+import { kStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
 import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
 import type { Model } from "@lina-agent-runtime/catalog/types";
 import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
@@ -100,17 +99,16 @@ type Block = TextContent | ThinkingContent | ToolCall;
 
 /**
  * A stream emitting `blocks` (indexes in `open` get no `*_end` event), then a terminal error carrying `end`,
- * or `done` when `end` is omitted. `before` runs ahead of the first event.
+ * or `done` when `end` is omitted.
  */
 function scriptedStream(
 	model: Model,
 	blocks: readonly Block[],
 	end?: Partial<AssistantMessage>,
-	options: { open?: readonly number[]; before?: () => unknown } = {},
+	options: { open?: readonly number[] } = {},
 ): AssistantMessageEventStream {
 	const stream = new AssistantMessageEventStream();
-	queueMicrotask(async () => {
-		if (options.before) await options.before();
+	queueMicrotask(() => {
 		const partial: AssistantMessage = {
 			role: "assistant",
 			content: [...blocks],
@@ -224,7 +222,6 @@ describe("AgentSession retry delay cap", () => {
 			"github-copilot",
 			"zai",
 			"cc-switch-zhipu-glm",
-			"cursor",
 		]) {
 			authStorage.keys.removeRuntime(provider);
 		}
@@ -1108,24 +1105,22 @@ describe("AgentSession retry delay cap", () => {
 		});
 	});
 
-	it("moves a Devin session off a login whose weekly quota is spent", async () => {
-		// No usage provider: the rotation must come from the refusal alone, with no GetUserStatus call.
+	it("moves an Anthropic session off a login whose weekly quota is spent", async () => {
+		// No usage provider: the rotation must come from the refusal alone, with no usage lookup.
 		const storage = await isolatedStorage({ usageProviderResolver: () => undefined });
-		await storage.credentials.set("devin", apiKeys(["devin-key-1", "devin-key-2"]));
+		await storage.credentials.set("anthropic", apiKeys(["anthropic-key-1", "anthropic-key-2"]));
 		const keys: string[] = [];
 		const { session } = await run({
-			model: "devin/swe-1-6",
+			model: SONNET,
 			registry: new ModelRegistry(storage, path.join(tempDir.path(), "models.yml")),
 			pool: true,
 			replies: ({ options }) => {
 				const key = keyOf(options);
 				keys.push(key);
-				// Whichever login the session starts on is the spent one: Devin refuses it every time.
-				// Devin's end-of-stream Connect trailer carries no HTTP status and no reset time.
+				// Whichever login the session starts on is the spent one.
+				// The refusal carries neither an HTTP status nor a reset time.
 				return key === keys[0]
-					? {
-							throw: "Devin stream error failed_precondition: Your weekly usage quota has been exhausted. Visit https://app.devin.ai/settings/usage to purchase on-demand usage or turn on auto-reload.",
-						}
+					? { throw: "Your weekly usage quota has been exhausted." }
 					: { content: ["answered on the other login"] };
 			},
 		});
@@ -1134,7 +1129,7 @@ describe("AgentSession retry delay cap", () => {
 			stopReason: "stop",
 			content: [{ type: "text", text: "answered on the other login" }],
 		});
-		expect([...keys].sort()).toEqual(["devin-key-1", "devin-key-2"]);
+		expect([...keys].sort()).toEqual(["anthropic-key-1", "anthropic-key-2"]);
 	});
 
 	it("tries every Codex account before the configured model fallback on cyber-policy denials", async () => {
@@ -1317,20 +1312,11 @@ describe("AgentSession retry delay cap", () => {
 		expect(lastAssistant(session).content).toContainEqual({ type: "text", text: "Recovered after transport error" });
 	});
 
-	const STALL = "Provider stream stalled while waiting for the next event";
-	const mcpCall = (id: string): ToolCall => ({
-		type: "toolCall",
-		id,
-		name: "mcp__databricks_production_execute_sql",
-		arguments: { query: "SELECT 1" },
-	});
 	interface ResumeCase {
 		name: string;
 		error: string;
 		stopReason?: "error" | "aborted";
 		errorId?: number;
-		/** A Cursor call whose real result arrives through `cursorOnToolResult` before the stream dies. */
-		cursor?: ToolCall;
 	}
 
 	it.each<ResumeCase>([
@@ -1352,52 +1338,20 @@ describe("AgentSession retry delay cap", () => {
 			error: "Request was aborted",
 			stopReason: "aborted",
 		},
-		{
-			name: "stalled Cursor stream after its exec tool result",
-			error: STALL,
-			cursor: Object.assign(
-				{ type: "toolCall" as const, id: "cursor-shell-1", name: "shell", arguments: { command: "pwd" } },
-				{ [kCursorExecResolved]: true as const },
-			),
-		},
-		{
-			name: "Cursor HTTP/2 stream reset after an unmarked MCP tool result",
-			error: "Stream closed with error code NGHTTP2_INTERNAL_ERROR",
-			cursor: mcpCall("cursor-mcp-1"),
-		},
-		{
-			name: "Cursor idle stall after an unmarked MCP tool result",
-			error: STALL,
-			cursor: mcpCall("cursor-mcp-idle-1"),
-		},
-	])("resumes a $name", async ({ error, stopReason = "error", errorId, cursor }) => {
-		const toolCall: ToolCall = cursor ?? {
+	])("resumes a $name", async ({ error, stopReason = "error", errorId }) => {
+		const toolCall: ToolCall = {
 			type: "toolCall",
 			id: "grok-write-1",
 			name: "write",
 			arguments: { path: "review.md", content: "partial review" },
 		};
-		const model = createMockModel(
-			cursor ? { id: "composer-2.5", provider: "cursor" } : { id: "grok-4", provider: "openrouter" },
-		);
-		const toolResult: ToolResultMessage = {
-			role: "toolResult",
-			toolCallId: toolCall.id,
-			toolName: toolCall.name,
-			content: [{ type: "text", text: "tool output" }],
-			isError: false,
-			timestamp: Date.now(),
-		};
+		const model = createMockModel({ id: "grok-4", provider: "openrouter" });
 		let resumedWith: unknown;
 		const { session, requested, events } = await run({
 			model,
 			settings: { "retry.baseDelayMs": 5, "retry.maxRetries": 1 },
-			agent: cursor ? { cursorOnToolResult: message => message } : {},
-			replies: ({ n, context, options }) => {
-				if (n === 1) {
-					const before = cursor ? () => options?.cursorOnToolResult?.(toolResult) : undefined;
-					return scriptedStream(model, [toolCall], { stopReason, errorMessage: error, errorId }, { before });
-				}
+			replies: ({ n, context }) => {
+				if (n === 1) return scriptedStream(model, [toolCall], { stopReason, errorMessage: error, errorId });
 				resumedWith = context.messages.find(
 					message => message.role === "toolResult" && message.toolCallId === toolCall.id,
 				);
@@ -1406,13 +1360,11 @@ describe("AgentSession retry delay cap", () => {
 		});
 
 		expect(requested).toHaveLength(2);
-		expect(resumedWith).toMatchObject(cursor ? { content: toolResult.content } : { details: { executed: false } });
+		expect(resumedWith).toMatchObject({ details: { executed: false } });
 		const results = session.messages.filter(
 			message => message.role === "toolResult" && message.toolCallId === toolCall.id,
 		);
-		// An unmarked MCP result only has to be present; exec-resolved and synthetic results appear exactly once.
-		if (cursor && !(kCursorExecResolved in cursor)) expect(results.length).toBeGreaterThan(0);
-		else expect(results).toHaveLength(1);
+		expect(results).toHaveLength(1);
 		expect(events("auto_retry_start")).toHaveLength(1);
 		expect(events("auto_retry_end")).toContainEqual(expect.objectContaining({ success: true, attempt: 1 }));
 		expect(lastAssistant(session).content).toContainEqual({

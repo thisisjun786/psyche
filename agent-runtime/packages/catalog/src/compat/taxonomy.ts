@@ -338,18 +338,10 @@ export interface CollapsedVariant {
 
 /**
  * Collapses a declared thinking or effort suffix from a model identifier.
- * Exact `effort-family` aliases collapse to the family's logical model
- * without assigning an effort; provider-scoped effort lanes additionally
- * collapse an effort suffix wedged before the lane token.
  */
-export function collapseVariantId(provider: string, model: string): CollapsedVariant {
+export function collapseVariantId(_provider: string, model: string): CollapsedVariant {
 	const { collapse } = rules.taxonomy;
 	const lower = model.toLowerCase();
-	for (const family of collapse.effortFamilies) {
-		if (family.provider === provider.toLowerCase() && family.aliases.includes(lower)) {
-			return { logicalId: family.logical, thinkingVariant: false };
-		}
-	}
 	const bare = bareOf(lower);
 	let winner: (typeof collapse.suffixes)[number] | undefined;
 	for (const rule of collapse.suffixes) {
@@ -364,30 +356,6 @@ export function collapseVariantId(provider: string, model: string): CollapsedVar
 		};
 		if (winner.effort !== undefined) collapsed.effort = winner.effort;
 		return collapsed;
-	}
-	for (const lane of collapse.lanes) {
-		if (!lane.providers.some(candidate => candidate === provider.toLowerCase()) || !lower.endsWith(lane.suffix)) {
-			continue;
-		}
-		const trimmed = lower.slice(0, lower.length - lane.suffix.length);
-		const trimmedBare = bareOf(trimmed);
-		if (lane.barePrefix !== undefined && !trimmedBare.startsWith(lane.barePrefix)) continue;
-		// The lane wraps effort tiers only; thinking variants never lane.
-		let effortRule: (typeof collapse.suffixes)[number] | undefined;
-		for (const rule of collapse.suffixes) {
-			if (rule.effort === undefined || !trimmed.endsWith(rule.suffix)) continue;
-			if (rule.exceptBarePrefix !== undefined && trimmedBare.startsWith(rule.exceptBarePrefix)) continue;
-			if (!effortRule || rule.suffix.length > effortRule.suffix.length) effortRule = rule;
-		}
-		if (!effortRule) continue;
-		const base = model.slice(0, trimmed.length - effortRule.suffix.length);
-		if (!base || base.endsWith("/")) continue;
-		// Preserve the caller's original lane bytes on the logical id.
-		return {
-			logicalId: `${base}${model.slice(trimmed.length)}`,
-			effort: effortRule.effort,
-			thinkingVariant: false,
-		};
 	}
 	return { logicalId: model, thinkingVariant: false };
 }

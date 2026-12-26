@@ -9,7 +9,7 @@ export const replaceEditSchema = type({
 
 export type ReplaceParams = typeof replaceEditSchema.infer;
 
-/** Internal batch form produced only by the Cursor exec bridge. */
+/** Internal batch form used by magic edits. */
 export interface ReplaceBatchParams {
 	path: string;
 	edits: Omit<ReplaceParams, "path">[];

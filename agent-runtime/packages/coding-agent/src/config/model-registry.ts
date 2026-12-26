@@ -30,7 +30,7 @@ import {
 	setRuntimeProviderRule,
 } from "@lina-agent-runtime/catalog/compat/cascade";
 import { setFallbackProviderImageBudget } from "../session/provider-image-budget";
-import { collapseBuiltVariants, reviewedCollapseTable } from "@lina-agent-runtime/catalog/compat/collapse";
+import { collapseBuiltVariants } from "@lina-agent-runtime/catalog/compat/collapse";
 import {
 	readEndpointTypeDetection,
 	writeEndpointTypeDetection,
@@ -3946,7 +3946,7 @@ export class ModelRegistry {
 		}
 		if (strategy === "offline") {
 			// Offline discovery only reads the cache. An expired access token still
-			// names its account (Cursor scopes rows on the JWT subject), so it keys
+			// names its account, so it keys
 			// the same row the last online pass wrote with the then-live token.
 			if (cacheProviderId !== undefined) return peekedKey;
 			return (await this.#peekApiKeyForProvider(providerId, { includeExpired: true })) ?? peekedKey;
@@ -5074,13 +5074,9 @@ export class ModelRegistry {
 				continue;
 			}
 			if (!this.#canUseDescriptorWithoutAuth(descriptor)) continue;
-			const table = reviewedCollapseTable(other);
-			if (table && (table.families.length > 0 || table.templates?.length))
-				return `conservative:reviewed-table:${other}`;
 			const options = this.#createDescriptorModelManagerOptions(descriptor, undefined);
-			// Without a reviewed collapse table the offline roster contributes
-			// only input IDs and recorded wire IDs as aliases. Read persisted
-			// rows directly, not the manager's merge, policies, or landing.
+			// The offline roster contributes only input IDs and recorded wire IDs
+			// as aliases. Read persisted rows directly.
 			const staticCollision = startupRoleRowCollision(
 				options.staticModels ?? getBundledModelSlice(other),
 				selectorIds,
@@ -5137,16 +5133,9 @@ export class ModelRegistry {
 				continue;
 			}
 			if (!isAvailable(other)) continue;
-			// Reviewed renames, Cursor's synthesized families and per-model
-			// overrides can contribute spellings beyond those on the input rows.
+			// Per-model overrides can contribute spellings beyond the input rows.
 			// Ordinary derived thinking pairs only combine two existing IDs.
-			const table = reviewedCollapseTable(other);
-			if (
-				other === "cursor" ||
-				table?.families.length ||
-				table?.templates?.length ||
-				this.#modelOverrides.has(other)
-			) {
+			if (this.#modelOverrides.has(other)) {
 				const collision = startupRoleRowCollision(this.#modelsForProviderLookup(other), selectors);
 				if (collision) return collision;
 				continue;

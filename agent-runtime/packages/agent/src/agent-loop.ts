@@ -37,12 +37,7 @@ import {
 } from "@lina-agent-runtime/ai/dialect";
 import * as AIError from "@lina-agent-runtime/ai/error";
 import { appendDuplicateSuffix, MAX_TOOL_CALL_ID_LENGTH } from "@lina-agent-runtime/ai/providers/transform-messages";
-import {
-	type CursorExecResolvedCarrier,
-	copyCursorExecResolved,
-	getStreamingPartialJson,
-	kCursorExecResolved,
-} from "@lina-agent-runtime/ai/utils/block-symbols";
+import { getStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
 import { isDsmlLeakRecoveryTarget, removeDsmlToolMarkupLeak } from "@lina-agent-runtime/ai/utils/dsml-leak";
 import {
 	createHarmonyAuditEvent,
@@ -85,8 +80,6 @@ import {
 	createAdditionalContextMessage,
 	isNonBlankContext,
 	joinAdditionalContext,
-	TOOL_RESULT_ADDITIONAL_CONTEXT,
-	type ToolResultWithAdditionalContext,
 	transformToolResultMessage,
 } from "./tool-context";
 import type {
@@ -243,14 +236,10 @@ function isFiniteNum(v: unknown): v is number {
 	return typeof v === "number" && Number.isFinite(v);
 }
 
-function isCursorResolved(block: AssistantContentBlock): boolean {
-	return (block as CursorExecResolvedCarrier)[kCursorExecResolved] === true;
-}
-
 function runnableToolCalls(message: AssistantMessage): AssistantToolCallBlock[] {
 	const out: AssistantToolCallBlock[] = [];
 	for (const block of message.content) {
-		if (block.type === "toolCall" && !isCursorResolved(block)) out.push(block);
+		if (block.type === "toolCall") out.push(block);
 	}
 	return out;
 }
@@ -441,14 +430,11 @@ function snapshotBlock(block: AssistantContentBlock): AssistantContentBlock {
 	if (block.type === "anthropicServerTool") return { ...block, block: cloneJsonTree(block.block) };
 	if (block.type === "fallback") return { ...block, from: { ...block.from }, to: { ...block.to } };
 	if (block.type !== "toolCall") return { ...block };
-	const snap = {
+	return {
 		...block,
 		arguments: cloneJsonTree(block.arguments),
 		providerMetadata: snapshotToolCallProviderMetadata(block.providerMetadata),
 	};
-	// Copy Cursor's non-enumerable/symbol exec-resolved marker explicitly so dispatch skips it.
-	copyCursorExecResolved(snap, block);
-	return snap;
 }
 
 function snapshotUsage(live: AssistantMessage["usage"]): AssistantMessage["usage"] {
@@ -469,7 +455,7 @@ function snapshotAssistantMessage(message: AssistantMessage): AssistantMessage {
 
 /**
  * Incremental delta snapshot: re-clones only appended blocks, `changedIndex`,
- * and still-open blocks (Cursor mutates live blocks without an event), sharing
+ * and still-open blocks, sharing
  * finalized blocks by reference because finalized blocks are never mutated after
  * their end event. This keeps per-delta cost O(open blocks) instead of
  * quadratic over long turns (issue #10605).
@@ -1765,48 +1751,6 @@ async function streamAssistantResponse(
 				}
 			: undefined;
 
-	const cursorResults = config.cursorOnToolResult
-		? ([] as { result: ToolResultMessage; additionalContext: string | undefined; pending: Promise<void> }[])
-		: undefined;
-	const userCursorOnToolResult = config.cursorOnToolResult;
-	// Entries are reserved synchronously so concurrent transforms keep arrival order.
-	// When the server re-sends a call it already ran (issue #15749), the newer result
-	// replaces the earlier one to match the single result the host persists.
-	const collectCursorToolResult: AgentLoopConfig["cursorOnToolResult"] =
-		userCursorOnToolResult && cursorResults
-			? async rawResult => {
-					const result = transformToolResultMessage(
-						rawResult,
-						config.transformToolResult,
-						config.sanitizeToolText,
-					);
-					const superseded = cursorResults.findIndex(e => e.result.toolCallId === result.toolCallId);
-					if (superseded >= 0) cursorResults.splice(superseded, 1);
-					const additionalContext = (result as ToolResultWithAdditionalContext)[TOOL_RESULT_ADDITIONAL_CONTEXT];
-					const { promise: pending, resolve: settle } = Promise.withResolvers<void>();
-					const entry = { result, additionalContext, pending };
-					cursorResults.push(entry);
-					try {
-						const settled = await userCursorOnToolResult(result);
-						entry.result = transformToolResultMessage(
-							settled ?? result,
-							config.transformToolResult,
-							config.sanitizeToolText,
-						);
-						return settled ? entry.result : settled;
-					} finally {
-						settle();
-					}
-				}
-			: undefined;
-	const appendCursorResults = async () => {
-		await Promise.all(cursorResults ? cursorResults.map(e => e.pending) : []);
-		if (!cursorResults || cursorResults.length === 0) return;
-		for (const { result } of cursorResults) context.messages.push(result);
-		const extra = joinAdditionalContext(cursorResults.map(e => e.additionalContext));
-		if (extra !== undefined) context.messages.push(createAdditionalContextMessage(extra));
-	};
-
 	const finishChat = async (message: AssistantMessage): Promise<void> => {
 		await finishChatSpan(telemetry, chatSpan, message, {
 			stepNumber: chatStepNumber,
@@ -1818,9 +1762,6 @@ async function streamAssistantResponse(
 	};
 
 	const executeStream = async (): Promise<AssistantMessage> => {
-		if (model.api === "cursor-agent" && !config.cursorExecHandlers && config.loadCursorExecHandlers) {
-			config.cursorExecHandlers = await config.loadCursorExecHandlers();
-		}
 		onProviderStart?.();
 		let response = await streamFunction(model, llmContext, {
 			...config,
@@ -1834,7 +1775,6 @@ async function streamAssistantResponse(
 			cwd: effectiveCwd,
 			signal: finalRequestSignal,
 			onResponse,
-			cursorOnToolResult: collectCursorToolResult,
 			liveSteering: providerCall.liveSteering,
 		});
 		if (promptToolWireTools && ownedDialect) {
@@ -2116,7 +2056,6 @@ async function streamAssistantResponse(
 				await config.redactToolCalls?.(msg);
 				if (addedPartial) context.messages[context.messages.length - 1] = msg;
 				else context.messages.push(msg);
-				await appendCursorResults();
 				if (!addedPartial) stream.push({ type: "message_start", message: snapshotAssistantMessage(msg) });
 				stream.push({ type: "message_end", message: snapshotAssistantMessage(msg) });
 				// Keep the microtask yield after message_end so session persistence commits before tool execution starts.
@@ -2202,7 +2141,6 @@ async function streamAssistantResponse(
 				context.messages.push(trailing);
 				stream.push({ type: "message_start", message: snapshotAssistantMessage(trailing) });
 			}
-			await appendCursorResults();
 			stream.push({ type: "message_end", message: snapshotAssistantMessage(trailing) });
 			await finishChat(trailing);
 			speculationSettled = true;
@@ -2399,8 +2337,7 @@ function toolCallIdsDispatchedUnder(context: AgentContext): Set<string> {
 
 /**
  * Enforce the run-wide invariant that every `toolCall.id` is unique and non-empty
- * across the entire run (not just within one message). Cursor server-resolved blocks
- * are never re-keyed because the provider correlates them by original id.
+ * across the entire run (not just within one message).
  */
 function ensureUniqueToolCallIds(
 	message: AssistantMessage & { [kToolCallIdsRepaired]?: true },
@@ -2413,10 +2350,6 @@ function ensureUniqueToolCallIds(
 	let firstId: string | undefined;
 	for (const b of message.content) {
 		if (b.type !== "toolCall") continue;
-		if (isCursorResolved(b)) {
-			clean = false;
-			break;
-		}
 		const id = b.id;
 		if (!id?.trim() || dispatchedIds.has(id) || (count > 0 && (count > 1 || id === firstId))) {
 			clean = false;
@@ -2438,10 +2371,6 @@ function ensureUniqueToolCallIds(
 	const seen = new Set<string>();
 	for (const b of message.content) {
 		if (b.type !== "toolCall") continue;
-		if (isCursorResolved(b)) {
-			if (b.id?.trim()) dispatchedIds.add(b.id);
-			continue;
-		}
 		if (b.id?.trim() && !seen.has(b.id) && !dispatchedIds.has(b.id)) {
 			seen.add(b.id);
 			dispatchedIds.add(b.id);
@@ -2544,7 +2473,7 @@ async function prepareToolCallDispatch(
 	const prepared = new Map<string, PreparedToolCall>();
 	const toolLookup = buildToolLookup(context.tools);
 	for (const toolCall of assistantMessage.content) {
-		if (toolCall.type !== "toolCall" || isCursorResolved(toolCall)) continue;
+		if (toolCall.type !== "toolCall") continue;
 		const tool = resolveToolForCall(context.tools, toolCall, resolveFallbackTool, toolLookup);
 		if (tool && toolCall.name !== tool.name && toolCall.name !== tool.customWireName) toolCall.name = tool.name;
 		const entry: PreparedToolCall = { tool, args: toolCall.arguments as Record<string, unknown> };
@@ -2636,7 +2565,7 @@ function speculativeFinalCalls(
 ): Map<string, AgentToolCall> {
 	const calls = new Map<string, AgentToolCall>();
 	for (const block of assistantMessage.content) {
-		if (block.type !== "toolCall" || isCursorResolved(block)) continue;
+		if (block.type !== "toolCall") continue;
 		const p = preparedDispatch.get(block.id);
 		if (
 			!p ||

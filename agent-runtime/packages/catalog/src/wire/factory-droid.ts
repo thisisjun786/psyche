@@ -6,9 +6,8 @@
 import { isRecord } from "../utils";
 
 /**
- * Client version reported to Factory's API. When bumping it, recapture the
- * native request corpus with `packages/ai/scripts/capture-factory-droid-native.ts`
- * against the matching CLI binary and make `factory-droid-native-parity.test.ts` pass.
+ * Client version reported to Factory's API. When bumping it, verify the
+ * request format against traffic from the matching CLI binary.
  */
 export const FACTORY_DROID_CLIENT_VERSION = "1.7.1";
 

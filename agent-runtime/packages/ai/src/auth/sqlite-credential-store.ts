@@ -1963,7 +1963,7 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	 * id is the only identity). {@link replaceAuthCredentials} declares the provider's
 	 * complete credential set, so such a row is superseded just as an unmatched active
 	 * row is. Additive writes (upsert, refresh) never call this: a sibling identity-less
-	 * login there, such as a second Devin browser login, is not a replacement.
+	 * login there is not a replacement.
 	 */
 	#purgeAnonymousOAuthTombstones(provider: string, stored: StoredAuthCredential[]): void {
 		const storedAnonymous = stored.some(

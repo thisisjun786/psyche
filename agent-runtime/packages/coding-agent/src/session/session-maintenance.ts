@@ -3407,7 +3407,7 @@ export class SessionMaintenance {
 			// The cut output is dropped before the next request, so only the prompt
 			// counts against the configured trigger (#15870). Subtract the output from
 			// occupancy rather than reading prompt buckets: an authoritative
-			// `usage.contextTokens` (Cursor checkpoints) already includes this turn's
+			// `usage.contextTokens` already includes this turn's
 			// output. Prompt + output still marks the window itself as what ran out
 			// (e.g. Anthropic `model_context_window_exceeded`), measured against the
 			// window's own prompt budget rather than a trigger the user may have set

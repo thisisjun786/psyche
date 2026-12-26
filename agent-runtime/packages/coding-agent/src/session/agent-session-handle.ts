@@ -9,7 +9,7 @@
  * view additionally reads {@link AgentViewSession}.
  */
 import type { AgentMessage, AgentTool, ThinkingLevel } from "@lina-agent-runtime/agent-core";
-import type { Effort, ImageContent, Model, ServiceTier, ToolResultMessage, UsageReport } from "@lina-agent-runtime/ai";
+import type { Effort, ImageContent, Model, ServiceTier, UsageReport } from "@lina-agent-runtime/ai";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
 import type { IrcMessage } from "../irc/irc-types";
 import type { TodoPhase } from "../tools/details/todo";
@@ -236,8 +236,6 @@ export interface AgentViewLoopState extends AgentSessionLoopStateHandle {
 export interface AgentViewLoop extends AgentSessionLoopHandle {
 	/** Live loop state, including registered tools. */
 	readonly state: AgentViewLoopState;
-	/** Tool results recorded for calls not yet folded into the transcript. */
-	getPendingToolResults(): readonly ToolResultMessage[];
 }
 
 /** Agent state the status line reads on the session it shows. */

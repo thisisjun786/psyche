@@ -1475,15 +1475,15 @@ describe("ModelRegistry", () => {
 			expect(create().find(...ASTRA)?.contextWindow).toBe(272_000);
 		});
 
-		test("keeps Cursor's explicit 500K Grok 4.7 lane at its served window with extended context off", () => {
-			// The KDL `long-context-window-uncapped` rule matches by provider and id,
+		test("keeps xAI OAuth's explicit 500K Grok 4.7 lane at its served window with extended context off", () => {
+			// The KDL `long-context-window-uncapped` rule matches by provider,
 			// so the served window survives the registry's premium-tier cap.
 			const longContext = { inputThreshold: 256_000, input: 4, output: 12, cacheRead: 1, cacheWrite: 0 };
 			const cost = { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 0, longContext };
 			const lane = { id: "grok-4.7-500k", reasoning: true, contextWindow: 500_000, maxTokens: 64_000, cost };
-			const cursor = { ...customProvider("openai-completions", "https://example.com/v1", lane), auth: "none" };
-			const registry = create({ cursor }, { settings: extendedSettings(false) });
-			expect(registry.find("cursor", lane.id)?.contextWindow).toBe(500_000);
+			const oauth = { ...customProvider("openai-completions", "https://example.com/v1", lane), auth: "none" };
+			const registry = create({ "xai-oauth": oauth }, { settings: extendedSettings(false) });
+			expect(registry.find("xai-oauth", lane.id)?.contextWindow).toBe(500_000);
 		});
 
 		test("custom provider models follow the extended-context toggle without retaining an earlier window", async () => {

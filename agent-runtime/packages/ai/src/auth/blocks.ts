@@ -59,7 +59,7 @@ const MODEL_USAGE_LIMIT_BLOCK_SCOPE_PREFIX = "model-limit:";
 
 /**
  * Scope key for a usage or rate limit the provider stated for one model only
- * (Devin "rate limit for this model"), keyed like {@link modelAccountPolicyBlockScope}.
+ * ("rate limit for this model"), keyed like {@link modelAccountPolicyBlockScope}.
  * Unlike a policy refusal it carries a reset, so a sibling blocked under it
  * still offers a retry time.
  */

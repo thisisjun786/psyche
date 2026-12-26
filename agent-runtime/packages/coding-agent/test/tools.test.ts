@@ -1241,8 +1241,7 @@ describe("Coding Agent Tools", () => {
 			expect(await Bun.file(testFile).text()).toBe("function greet() {\n  return 'bye';\n}\n");
 		});
 
-		it("applies the bridge's internal edits batch form as one aggregate result", async () => {
-			// Only the Cursor exec bridge produces this shape (multi-replacement pi_edit frames).
+		it("applies the internal magic edits batch form as one aggregate result", async () => {
 			const testFile = put("edit-batch.txt", "alpha\nbeta\n");
 
 			const result = await editTool.execute("edit", {

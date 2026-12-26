@@ -35,11 +35,6 @@ export function isLikelyOpenAIResponsesId(model: string): boolean {
 	return rule.includePrefixes.some(prefix => model.startsWith(prefix));
 }
 
-/** Fixed Cursor `requestedModel` parameters declared for an exact wire model. */
-export function cursorModelParameters(model: string): readonly { id: string; value: string }[] {
-	return behavior.cursorParameters.filter(parameter => parameter.model === model);
-}
-
 /**
  * The catalog-declared quota scope or display tier for a provider model id.
  * Exact authored memberships win; provider-authored substring fallbacks

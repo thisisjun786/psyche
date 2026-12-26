@@ -336,7 +336,6 @@ export function useRetryFallbackHarness(): RetryFallbackHarness {
 			"google",
 			"google-vertex",
 			"openrouter",
-			"devin",
 			"openai-codex",
 		]) {
 			authStorage.keys.setRuntime(provider, `${provider}-test-key`);

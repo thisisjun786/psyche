@@ -70,8 +70,7 @@ import { cfgRetryFallbackChains } from "../session/settings";
 
 /**
  * Pick the first auto-selectable provider-default model in availability order.
- * A provider's default is the model its discovery marks as the account default
- * (`isProviderDefault`), else its bundled `default-model`.
+ * Each provider declares its default in the bundled catalog.
  *
  * When `hasConcreteCredential` is supplied and at least one available model
  * belongs to a provider with a concrete credential, the candidate pool is
@@ -107,13 +106,7 @@ export function pickDefaultAvailableModel(
 					});
 					return concrete.length > 0 ? concrete : autoSelectable;
 				})();
-	const accountDefaultProviders = new Set(
-		models.filter(model => model.isProviderDefault).map(model => model.provider),
-	);
-	const isDefaultForProvider = (model: Model<Api>): boolean =>
-		accountDefaultProviders.has(model.provider)
-			? model.isProviderDefault === true
-			: DEFAULT_MODEL_PER_PROVIDER[model.provider] === model.id;
+	const isDefaultForProvider = (model: Model<Api>): boolean => DEFAULT_MODEL_PER_PROVIDER[model.provider] === model.id;
 	const firstDefault = models.find(isDefaultForProvider);
 	if (!firstDefault) return models[0];
 
@@ -492,7 +485,7 @@ type ModelsWithWireRouteIndex = readonly Model<Api>[] & {
 /**
  * Reverse index over collapsed models' `thinking.effortRouting`:
  * `provider\0wireId` → the logical model that routes to it. Families collapsed
- * at discovery time (Devin's dynamic catalog) carry no hand-table alias, so
+ * at discovery time carry no registered alias, so
  * their raw upstream uids would otherwise be unselectable. Ambiguous wire ids
  * (two logical models routing to one uid) map to the `null` sentinel and
  * resolve to nothing, exactly like the exact-id index.
@@ -600,7 +593,7 @@ export function resolveProviderModelReference(
 	}
 
 	// Retired effort-tier variant ids resolve to their collapsed logical
-	// model: hand-table aliases first, then the `X-thinking` → `X` grammar
+	// model: registered aliases first, then the `X-thinking` → `X` grammar
 	// for auto-derived pairs. Exact lookup above always wins while raw is live.
 	const collapsedVariant = collapseVariantId(normalizedProvider, normalizedModelId);
 	const variantAliasId =
@@ -613,7 +606,7 @@ export function resolveProviderModelReference(
 		}
 	}
 
-	// Dynamically collapsed families have no hand-table alias: fall back to the
+	// A live family may lack a registered alias: fall back to the
 	// per-effort wire ids the live model routes to, so a raw upstream uid still
 	// selects its logical model. The exact lookup above keeps a live raw model
 	// winning over the collapsed carrier.
@@ -952,8 +945,8 @@ function matchModel(
 	}
 
 	// Retired effort-tier variant ids (bare, no provider prefix) resolve to
-	// their collapsed logical model; models from the providers whose table
-	// declared the alias win ties. Auto-derived `X-thinking` pairs resolve
+	// their collapsed logical model. Providers that registered the alias win
+	// ties. Auto-derived `X-thinking` pairs resolve
 	// through the grammar fallback.
 	const bareAlias = resolveBareVariantSelector(modelPattern);
 	const bareAliasTargetId = bareAlias?.id ?? stripThinkingVariantSuffix(modelPattern);
@@ -2394,7 +2387,7 @@ function findExactCliModel(
 	const preferred = availableModels.filter(m => isFlatMatch(m) && !isProviderLockedCrossMatch(selector, m));
 	if (preferred.length > 0) return pickPreferredModel(preferred, buildPreferenceContext(availableModels, preferences));
 	// The unauthenticated catalog fallback is a weak match: a bare id like
-	// `default` collides with the bundled `cursor/default` model, which must not
+	// `default` collides with a bundled model, which must not
 	// shadow a configured `modelRoles.default` role the user can actually run.
 	// Callers resolving a possible role name pass `catalogFallback: false` so the
 	// role gets a chance first; the deferred fuzzy fallback below still recovers
@@ -2450,8 +2443,7 @@ interface CliModelScope {
  *
  * Explicit `provider/id` references and authenticated bare ids take precedence
  * over configured role names, which in turn take precedence over an
- * unauthenticated catalog-only id (so a bundled `cursor/default` never shadows a
- * configured `modelRoles.default`).
+ * unauthenticated catalog-only id.
  *
  * Disabled providers are dropped from both halves of the scope before matching,
  * so a selector naming one is refused rather than silently spending on it

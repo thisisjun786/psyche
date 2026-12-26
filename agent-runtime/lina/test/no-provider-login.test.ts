@@ -14,7 +14,7 @@ import type { Context } from "../../packages/ai/src/types";
 import { buildModel } from "../../packages/catalog/src/build";
 
 const CLI = path.join(import.meta.dir, "..", "bin.ts");
-const SUBSCRIPTION_ONLY = "antigravity-cli cursor devin factory-droid github-copilot gitlab-duo kiro openai-codex xai-oauth".split(" ");
+const SUBSCRIPTION_ONLY = "antigravity-cli factory-droid github-copilot gitlab-duo kiro openai-codex xai-oauth".split(" ");
 
 const isolatedEnv = (root: string): Record<string, string> => ({
 	PATH: process.env.PATH ?? "", HOME: root,

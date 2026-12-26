@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { AgentBusyError, type AgentTelemetryConfig, type Tracer } from "@lina-agent-runtime/agent-core";
 import { type AssistantMessage, Effort } from "@lina-agent-runtime/ai";
-import { kCursorExecResolved } from "@lina-agent-runtime/ai/utils/block-symbols";
 import type { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
 import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
 import type {
@@ -346,23 +345,6 @@ describe("runSubprocess", () => {
 		expect(opts?.toolNames).toEqual(["read"]);
 		expect(systemPromptOf(opts, ["system"]).at(-1)).toContain("your final message is your result");
 		expect(prompts).toBe(1);
-		expect(result.exitCode).toBe(0);
-		expect(result.output).toBe(report);
-	});
-
-	it("returns only the text after Cursor's last server-resolved tool call", async () => {
-		const report = "## Result\nThe auth lookup is complete.";
-		const session = createMockSession(ctx => {
-			const final = assistant("Checking auth.", { api: "cursor-agent", provider: "cursor" });
-			for (const name of ["edit", "read"]) {
-				const call = { type: "toolCall" as const, id: name, name, arguments: {}, [kCursorExecResolved]: true };
-				final.content.push(call);
-			}
-			final.content.push({ type: "text", text: report });
-			stop(ctx, final);
-			ctx.emit({ type: "agent_end", messages: [final] });
-		});
-		const { result } = await run(session);
 		expect(result.exitCode).toBe(0);
 		expect(result.output).toBe(report);
 	});

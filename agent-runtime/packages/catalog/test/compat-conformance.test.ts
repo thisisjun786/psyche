@@ -45,14 +45,10 @@ function collectReferencedProviders(): Map<string, string> {
 			if (override.provider) referenced.set(override.provider, `override ${override.id}`);
 		}
 	}
-	for (const lane of taxonomy.collapse.lanes) {
-		for (const provider of lane.providers) referenced.set(provider, `effort-lane ${lane.suffix}`);
-	}
 	for (const variant of taxonomy.collapse.routingVariants) {
 		for (const provider of variant.providers) referenced.set(provider, `routing-variant ${variant.suffix}`);
 	}
-	for (const family of taxonomy.collapse.effortFamilies)
-		referenced.set(family.provider, `effort-family ${family.logical}`);
+	for (const provider in taxonomy.collapse.providerAliases) referenced.set(provider, "provider-alias");
 	for (const provider of taxonomy.discovery.canonicalRecovery) referenced.set(provider, "recover-canonical-params");
 	for (const group of taxonomy.discovery.responsesHintGroups) {
 		for (const provider of group) referenced.set(provider, "borrow-responses-route");

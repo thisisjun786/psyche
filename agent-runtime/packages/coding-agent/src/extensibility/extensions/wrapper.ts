@@ -307,7 +307,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		// scheduling and `tool_execution_start`. Consume the marker
 		// unconditionally so it cannot go stale; emit here only for dispatches
 		// the loop never saw — tool commands run inside bash and direct
-		// (non-loop) execution such as Cursor exec handlers.
+		// (non-loop) execution.
 		const inheritedLoopDispatch = (context as LoopAwareToolContext | undefined)?.[LOOP_DISPATCH_CONTEXT] === true;
 		const loopDispatchedToolCall =
 			(this.runner.consumeLoopToolCall?.(toolCallId, this.tool.name) ?? false) || inheritedLoopDispatch;

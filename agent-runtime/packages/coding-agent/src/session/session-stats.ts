@@ -4,7 +4,6 @@ import {
 	findTranscriptUsageAnchor,
 	isTranscriptUsageAnchor,
 	type SessionMessageEntry,
-	usageTailStart,
 } from "@lina-agent-runtime/agent-core/compaction";
 import type { AssistantMessage, Model, ProviderResponseMetadata, Usage } from "@lina-agent-runtime/ai";
 import { type } from "@lina-agent-runtime/schema";
@@ -15,7 +14,7 @@ import type { ContextUsage } from "../extensibility/extensions/types";
 import {
 	computeNonMessageBreakdown,
 	computeNonMessageTokens,
-	estimateContextToolSchemaTokens,
+	estimateToolSchemaTokens,
 	type NonMessageTokenSource,
 } from "./context-usage";
 import type { ContextUsageBreakdown, SessionStats } from "./agent-session-types";
@@ -110,7 +109,7 @@ export class SessionStatsTracker {
 	/** Tool-schema tokens the active model carries in its prompt. */
 	#currentToolSchemaTokens(tokenizer = this.#tokenizer): number {
 		const session = this.#host.session;
-		return estimateContextToolSchemaTokens(session.agent?.state?.tools ?? [], tokenizer, session.model, {
+		return estimateToolSchemaTokens(session.agent?.state?.tools ?? [], tokenizer, {
 			sourceRevision: session.settings?.revision,
 			pruneDescriptions: session.agent?.prunesToolDescriptions?.(session.model),
 		});
@@ -327,7 +326,7 @@ export class SessionStatsTracker {
 				correctedPromptTokens(anchorAssistant),
 				anchorAssistant.contextSnapshot ?? current,
 				current,
-				usageTailStart(activeMessages, anchorIndex),
+				anchorIndex + 1,
 				activeMessages,
 				pendingTokens,
 				tokenizer,
@@ -352,7 +351,7 @@ export class SessionStatsTracker {
 					correctedPromptTokens(liveAnchor.message),
 					liveAnchor.message.contextSnapshot ?? current,
 					current,
-					usageTailStart(activeMessages, liveAnchor.index),
+					liveAnchor.index + 1,
 					activeMessages,
 					pendingTokens,
 					tokenizer,

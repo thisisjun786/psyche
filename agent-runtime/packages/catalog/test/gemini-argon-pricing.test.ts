@@ -49,8 +49,7 @@ describe("Gemini 4 Argon list-price schedule", () => {
 			// stencil.so's introductory price, or a list price it already caught up to.
 			argon("google", "google-generative-ai", INTRO),
 			argon("google-vertex", "google-vertex", LIST),
-			// Cursor bills Other Models at the model's API price.
-			argon("cursor", "cursor-agent", UNPRICED),
+			argon("google", "google-generative-ai", UNPRICED),
 		];
 		for (const spec of hosts) {
 			expect(costAt(SWITCH - 1, spec), `${spec.provider} before`).toEqual(INTRO);

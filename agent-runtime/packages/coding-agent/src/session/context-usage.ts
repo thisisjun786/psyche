@@ -295,34 +295,22 @@ export function estimateToolSchemaTokens(
 	return tokens;
 }
 
-/** Count schemas carried on every request, excluding server-side deferred catalogs. */
-export function estimateContextToolSchemaTokens(
-	tools: ToolSchemaSource,
-	tokenizer: Tokenizer,
-	model: Model | undefined,
-	options: ToolSchemaEstimateOptions = {},
-): number {
-	return model?.toolSchemasInContext === false ? 0 : estimateToolSchemaTokens(tools, tokenizer, options);
-}
-
 /**
  * Compute just the NON-MESSAGE token total: system prompt (with its skills
  * section subtracted, since skills are tokenized separately) + system context
  * (the rest of the system-prompt array) + tools + skills.
  *
  * Exposed so callers like `StatusLineComponent` can cache the non-message
- * total separately from the growing message total. A model switch can change
- * which tool schemas occupy context without changing the roster; a prune-mode
- * change (`Agent.prunesToolDescriptions`) changes how much of each spec ships.
+ * total separately from the growing message total. Pruning tool descriptions
+ * changes how much of each spec ships.
  */
 // The per-turn threshold and compaction paths call these helpers repeatedly.
-// Cache by prompt, prompt sources, roster, tokenizer, revision, model schema policy,
+// Cache by prompt, prompt sources, roster, tokenizer, revision,
 // and prune mode; setSystemPrompt/setTools replace their arrays rather than mutating them.
 interface NonMessageTokenCache {
 	systemPromptRef: readonly string[];
 	promptSourcesRef: SystemPromptSources | undefined;
 	toolsRef: ToolSchemaSource;
-	toolSchemasInContext: boolean;
 	pruneToolDescriptions: boolean;
 	toolsRevision: number;
 	sourceRevision: number;
@@ -358,7 +346,6 @@ function nonMessageTokenCacheEntry(
 	const cachedSession: CachedNonMessageTokenSource = session;
 	const systemPromptRef = session.systemPrompt ?? EMPTY_STRING_PARTS;
 	const toolsRef = session.agent?.state?.tools ?? EMPTY_TOOLS;
-	const toolSchemasInContext = session.model?.toolSchemasInContext !== false;
 	const pruneToolDescriptions = session.agent?.prunesToolDescriptions?.(session.model) === true;
 	const toolsRevision = getToolSchemaMetadataRevision(toolsRef);
 	let entry = cachedSession[NON_MESSAGE_TOKEN_CACHE];
@@ -366,7 +353,6 @@ function nonMessageTokenCacheEntry(
 		entry &&
 		entry.systemPromptRef === systemPromptRef &&
 		entry.toolsRef === toolsRef &&
-		entry.toolSchemasInContext === toolSchemasInContext &&
 		entry.pruneToolDescriptions === pruneToolDescriptions &&
 		entry.toolsRevision === toolsRevision &&
 		entry.sourceRevision === sourceRevision &&
@@ -378,7 +364,6 @@ function nonMessageTokenCacheEntry(
 		systemPromptRef,
 		promptSourcesRef: undefined,
 		toolsRef,
-		toolSchemasInContext,
 		pruneToolDescriptions,
 		toolsRevision,
 		sourceRevision,
@@ -401,7 +386,7 @@ export function computeNonMessageTokens(
 	const tools = session.agent?.state?.tools ?? EMPTY_TOOLS;
 	const tokens =
 		tokenizer.countTokens(Array.from(systemPromptParts, part => part ?? "")) +
-		estimateContextToolSchemaTokens(tools, tokenizer, session.model, {
+		estimateToolSchemaTokens(tools, tokenizer, {
 			sourceRevision,
 			pruneDescriptions: entry.pruneToolDescriptions,
 		});
@@ -425,7 +410,7 @@ export function computeNonMessageBreakdown(
 	if (entry.breakdown && entry.promptSourcesRef === promptSourcesRef) return entry.breakdown;
 	entry.promptSourcesRef = promptSourcesRef;
 	const tools = session.agent?.state?.tools ?? EMPTY_TOOLS;
-	const toolsTokens = estimateContextToolSchemaTokens(tools, tokenizer, session.model, {
+	const toolsTokens = estimateToolSchemaTokens(tools, tokenizer, {
 		sourceRevision,
 		pruneDescriptions: entry.pruneToolDescriptions,
 	});

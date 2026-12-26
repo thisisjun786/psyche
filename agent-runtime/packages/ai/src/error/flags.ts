@@ -306,12 +306,6 @@ export function isSignedContentRejection(
 const CODEX_CHATGPT_ACCOUNT_MODEL_POLICY_PATTERN =
 	/\bThe ['"]([^'"\r\n]+)['"] model is not supported when using Codex with a ChatGPT account\./i;
 const CODEX_CHATGPT_ACCOUNT_MODEL_MAX_LENGTH = 256;
-const CURSOR_PLAN_POLICY_MARKER_PATTERN = /\bERROR_RATE_LIMITED_CHANGEABLE\b/i;
-const CURSOR_PLAN_POLICY_PATTERN = /\bNamed models unavailable\b|\bModel unavailable on\b|\bFree plans can only use\b/i;
-
-function isCursorPlanPolicyText(text: string): boolean {
-	return CURSOR_PLAN_POLICY_MARKER_PATTERN.test(text) && CURSOR_PLAN_POLICY_PATTERN.test(text);
-}
 
 function normalizeCodexChatGPTAccountPolicyModel(modelId: string | undefined): string | undefined {
 	if (typeof modelId !== "string") return undefined;
@@ -721,8 +715,7 @@ function classifyText(
 
 		if (
 			ACCOUNT_POLICY_PATTERN.test(errorMessage) ||
-			isCodexChatGPTAccountPolicyText(errorMessage, provider, modelId) ||
-			(provider === "cursor" && isCursorPlanPolicyText(errorMessage))
+			isCodexChatGPTAccountPolicyText(errorMessage, provider, modelId)
 		) {
 			kinds |= Flag.AccountPolicy | Flag.ContentBlocked;
 		}
@@ -1066,31 +1059,15 @@ function perUserQuotaDeniedModelId(error: unknown, depth = 0): string | undefine
 	return "cause" in error ? perUserQuotaDeniedModelId(error.cause, depth + 1) : undefined;
 }
 
-/** Whether Cursor returned a non-retryable plan entitlement denial for this account. */
-function isCursorPlanAccountPolicyError(error: unknown, provider: string, depth = 0): boolean {
-	if (provider !== "cursor" || depth > 6) return false;
-	if (typeof error === "string") return isCursorPlanPolicyText(error);
-	if (!error || typeof error !== "object") return false;
-	if (
-		"errorMessage" in error &&
-		typeof error.errorMessage === "string" &&
-		isCursorPlanPolicyText(error.errorMessage)
-	) {
-		return true;
-	}
-	if ("message" in error && typeof error.message === "string" && isCursorPlanPolicyText(error.message)) return true;
-	return "cause" in error && isCursorPlanAccountPolicyError(error.cause, provider, depth + 1);
-}
-
 /**
  * Flags for a rejection that denies this credential only the requested model
- * (Codex ChatGPT-account entitlement, Cursor plan, Anthropic model-not-found
+ * (Codex ChatGPT-account entitlement, Anthropic model-not-found
  * 404, agy `Unknown model ID`, Gemini per-user quota model refusal), or 0. A denial that names a model must match
  * `provider` and the requested `modelId`, so provider-controlled text cannot
  * block another model.
  */
 export function modelEntitlementDenialKinds(error: unknown, provider: string, modelId: string | undefined): number {
-	if (isCodexChatGPTAccountPolicyError(error, provider, modelId) || isCursorPlanAccountPolicyError(error, provider)) {
+	if (isCodexChatGPTAccountPolicyError(error, provider, modelId)) {
 		return Flag.AccountPolicy | Flag.ContentBlocked;
 	}
 	return isAnthropicModelNotFoundError(error, provider, modelId) ||
@@ -1276,7 +1253,7 @@ export interface ContextOverflowMessage extends Pick<
  * Provider-reported usage proves context-window excess — authoritative, compaction-owned (#9235).
  *
  * Prefers `contextTokens` when the provider reports it: providers that run
- * several model calls per turn (Cursor's server-side tool loop) report
+ * several model calls per turn report
  * `input`/`cacheRead` summed across those calls, which can exceed the window
  * many times over while the conversation itself stays small.
  */

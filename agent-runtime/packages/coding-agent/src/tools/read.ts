@@ -981,7 +981,6 @@ interface FilesystemReadOptions {
 	/** Model-facing path for `?q=` hints; defaults to the displayed file path. */
 	questionPath?: string;
 	signal?: AbortSignal;
-	/** The read's tool context: `rawImages` keeps image routing under `:raw`, and split reads pass it on. */
 	toolContext?: AgentToolContext;
 	/** Page a whole-file read as the plain result does, though the session shapes output (a held-out result). */
 	plainWindow?: boolean;
@@ -1440,7 +1439,6 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 
 	/**
 	 * Read each part as its own read, unshaped: {@link execute} shapes the parts as blocks of the list's one call.
-	 * `toolContext` carries flags such as `rawImages` into every part.
 	 */
 	async #readDelimitedParts(
 		parts: string[],
@@ -2281,7 +2279,6 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 	): Promise<AgentToolResult<ReadToolDetails>> {
 		const { located, questionPath, signal, toolContext, plainWindow } = options;
 		let { question } = options;
-		const rawImages = toolContext?.rawImages === true;
 		const programmatic = toolContext?.programmatic === true;
 		const immutable = located?.spec.immutable === true;
 		const displayMode = resolveFileDisplayMode(this.session, { immutable });
@@ -2553,11 +2550,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		// unbuffered files keep one centralized 256KB peek regardless of
 		// extension, since only magic bytes — never the name — decide.
 		const wholeFileBytes = fileSize <= SNAPSHOT_MAX_BYTES ? await readWholeFile(absolutePath) : undefined;
-		const imageHeader =
-			isRawSelector(parsed) && !rawImages
-				? undefined
-				: (wholeFileBytes?.subarray(0, IMAGE_METADATA_HEADER_BYTES) ??
-					(await peekFile(absolutePath, IMAGE_METADATA_HEADER_BYTES, header => header)));
+		const imageHeader = isRawSelector(parsed)
+			? undefined
+			: (wholeFileBytes?.subarray(0, IMAGE_METADATA_HEADER_BYTES) ??
+				(await peekFile(absolutePath, IMAGE_METADATA_HEADER_BYTES, header => header)));
 		const imageMetadata = imageHeader ? parseImageMetadata(imageHeader) : null;
 		const mimeType = imageMetadata?.mimeType;
 		// HEIC, AVIF and other HEIF stills reach the model decoded by ffmpeg instead of as binary.

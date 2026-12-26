@@ -128,12 +128,6 @@ describe("grep file pagination", () => {
 		for (const name of ["a.txt", "b.txt"]) {
 			await Bun.write(path.join(cwd, name), Array.from({ length: 30 }, (_, index) => `needle ${index}`).join("\n"));
 		}
-		// A caller's total limit (the Cursor `pi_grep` bridge) leaves the capped files short.
-		const limited = textOf(
-			await newTool({ totalMatchLimit: 1 }).execute("limited", { pattern: "needle", path: "." }),
-		);
-		expect(limited).not.toContain("More than");
-
 		const both = textOf(await newTool().execute("both", { pattern: "needle", path: "." }));
 		expect(both).toContain(`More than ${MULTI_FILE_PER_FILE_MATCHES} matches in a.txt, b.txt;`);
 	});

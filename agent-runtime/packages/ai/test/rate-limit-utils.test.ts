@@ -62,20 +62,20 @@ const XAI_CREDITS =
 const CLAUDE_EXTRA_USAGE =
 	'400 {"type":"error","error":{"type":"invalid_request_error","message":"You\'re out of extra usage. Add more at claude.ai/settings/usage and keep going."}}';
 const SUBSCRIPTION_QUOTA_CN = "403 订阅额度不足或未配置订阅: subscription quota insufficient, need=14447";
-const CURSOR_PREPAID =
-	"Cursor USAGE_PRICING_REQUIRED: Your prepaid balance is used up: Add funds or enable auto top-up in your billing settings to keep going.";
+const PREPAID_BALANCE =
+	"Your prepaid balance is used up: Add funds or enable auto top-up in your billing settings to keep going.";
 const SUBSCRIPTION_CAP =
 	"429 You've exceeded your subscription rate limits. Upgrade, or try again later. You can view your usage at https://api.synthetic.new/usage";
 const PLAN_PER_MINUTE = "429 Your plan has a rate limit of 60 requests per minute";
 const OPENROUTER_INFLIGHT =
 	"402 This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits. retry-after-ms=120000";
-// Devin's Connect trailers carry no HTTP status.
-const DEVIN_TRAILER =
-	"Devin stream error permission_denied: Reached overall message rate limit. Please try again later. Your limit will reset in 13 minutes.";
-const DEVIN_WEEKLY =
-	"Devin stream error failed_precondition: Your weekly usage quota has been exhausted. Visit https://app.devin.ai/settings/usage to purchase on-demand usage or turn on auto-reload.";
-const DEVIN_DAILY = "Devin stream error failed_precondition: Your daily usage quota has been exhausted.";
-const DEVIN_LIKE_PER_MINUTE = "Usage quota has been exhausted for this per minute window. Please retry in 30 seconds.";
+// Connect trailers carry no HTTP status.
+const ACCOUNT_TRAILER =
+	"Gateway stream error permission_denied: Reached overall message rate limit. Please try again later. Your limit will reset in 13 minutes.";
+const WEEKLY_QUOTA =
+	"Gateway stream error failed_precondition: Your weekly usage quota has been exhausted. Visit https://gateway.example/settings/usage to purchase on-demand usage or turn on auto-reload.";
+const DAILY_QUOTA = "Gateway stream error failed_precondition: Your daily usage quota has been exhausted.";
+const PER_MINUTE_QUOTA = "Usage quota has been exhausted for this per minute window. Please retry in 30 seconds.";
 const MUSE_BILLING =
 	"Billing verification failed. Billing Issue. To use this API key, your team needs to resolve a billing issue first. (type=billing_error param=billing_not_configured)";
 const KIMI_TERMINATED =
@@ -189,7 +189,7 @@ describe("parseRateLimitReason", () => {
 		[OPENCODE_BALANCE, "QUOTA_EXHAUSTED"],
 		[OPENCODE_GO_WINDOW, "QUOTA_EXHAUSTED"],
 		[XAI_CREDITS, "QUOTA_EXHAUSTED"],
-		[CURSOR_PREPAID, "QUOTA_EXHAUSTED"],
+		[PREPAID_BALANCE, "QUOTA_EXHAUSTED"],
 		[SUBSCRIPTION_CAP, "QUOTA_EXHAUSTED"],
 		["429 Rate limit exceeded, too many requests", "RATE_LIMIT_EXCEEDED"],
 		[PLAN_PER_MINUTE, "RATE_LIMIT_EXCEEDED"],
@@ -318,15 +318,15 @@ describe("isUsageLimit", () => {
 			false,
 		],
 		["credit balance required 402", http(CREDIT_BALANCE_REQUIRED, 402), true],
-		["Cursor prepaid balance", http(CURSOR_PREPAID, 429), true],
+		["prepaid balance", http(PREPAID_BALANCE, 429), true],
 		["subscription cap", withStatus(SUBSCRIPTION_CAP, 429), true],
 		["generic rate limit", withStatus("429 Rate limit exceeded, too many requests", 429), false],
 		["plan per-minute limit", withStatus(PLAN_PER_MINUTE, 429), false],
 		["OpenRouter in-flight credits", OPENROUTER_INFLIGHT, true],
-		["Devin trailer", DEVIN_TRAILER, true],
-		["Devin weekly", DEVIN_WEEKLY, true],
-		["Devin daily", DEVIN_DAILY, true],
-		["Devin-like per-minute throttle", DEVIN_LIKE_PER_MINUTE, false],
+		["statusless trailer", ACCOUNT_TRAILER, true],
+		["statusless weekly", WEEKLY_QUOTA, true],
+		["statusless daily", DAILY_QUOTA, true],
+		["per-minute throttle", PER_MINUTE_QUOTA, false],
 		["statusless reset-window transient", "Rate limit will reset in 30 seconds", false],
 		["Grok Build balance", "402 Grok Build usage balance exhausted", true],
 		["muse billing 402", http(MUSE_BILLING, 402), true],
@@ -356,8 +356,7 @@ describe("isUsageLimitOutcome", () => {
 		[429, "clinepass limit reached for this window. please try again later.", true],
 		[undefined, "clinepass limit reached for this window. please try again later.", true],
 		[undefined, "free limit reached on model x/y. try again in 5 minutes", true],
-		[429, CURSOR_PREPAID, true],
-		[429, "Cursor USAGE_PRICING_REQUIRED: Usage-based pricing required", true],
+		[429, PREPAID_BALANCE, true],
 		// Informative transient 429s stay in the backoff lane.
 		[429, "Google API error (429): Too many requests", false],
 		[429, "Requests per minute limit reached", false],
@@ -392,12 +391,12 @@ describe("isUsageLimitOutcome", () => {
 		...[403, undefined, 429].map(status => [status, XAI_CREDITS, true] as const),
 		[402, OPENROUTER_INFLIGHT, true],
 		[402, "Insufficient credits. Add more using https://openrouter.ai/settings/credits", true],
-		[403, DEVIN_TRAILER, true],
-		[undefined, DEVIN_TRAILER, true],
+		[403, ACCOUNT_TRAILER, true],
+		[undefined, ACCOUNT_TRAILER, true],
 		[403, "Forbidden", false],
-		[undefined, DEVIN_WEEKLY, true],
-		[undefined, DEVIN_DAILY, true],
-		[429, DEVIN_LIKE_PER_MINUTE, false],
+		[undefined, WEEKLY_QUOTA, true],
+		[undefined, DAILY_QUOTA, true],
+		[429, PER_MINUTE_QUOTA, false],
 		[undefined, "Rate limit will reset in 30 seconds", false],
 		[402, "402 Grok Build usage balance exhausted", true],
 		[undefined, "402 Grok Build usage balance exhausted", true],
@@ -438,26 +437,23 @@ describe("isUsageLimitOutcome", () => {
 		expect(isUsageLimitOutcome(status, body)).toBe(expected);
 	});
 
-	it("keeps rolling throttles, the changeable pricing gate and billing diagnostics out of usage-limit text", () => {
+	it("keeps rolling throttles and billing diagnostics out of usage-limit text", () => {
 		expect(matchesUsageLimitText(TPM_EXHAUSTED)).toBe(false);
-		expect(matchesUsageLimitText("Cursor USAGE_PRICING_REQUIRED_CHANGEABLE: Switch to a different model")).toBe(
-			false,
-		);
 		expect(matchesUsageLimitText("500 Failed to fetch usage credits from billing service")).toBe(false);
 		expect(calculateRateLimitBackoffMs(parseRateLimitReason(TPM_EXHAUSTED))).toBeLessThanOrEqual(60_000);
 	});
 
-	it("model-scopes only Devin's per-model rate limit, not its free-model limit of unstated breadth", () => {
+	it("model-scopes an explicit per-model cap and leaves an ambiguous free-model cap account-wide", () => {
 		const perModel =
-			"Devin stream error resource_exhausted: You have reached the rate limit for this model. Please try again later or switch to a different model. Your limit will reset in 20 hours 2 minutes (at Nov 30 18:01 UTC).";
+			"Gateway stream error resource_exhausted: You have reached the rate limit for this model. Please try again later or switch to a different model. Your limit will reset in 20 hours 2 minutes (at Nov 30 18:01 UTC).";
 		const freeModel =
-			"Devin stream error resource_exhausted: Reached free model rate limit. Please switch to a different model. Your limit will reset in 3 minutes (at 16:56 UTC).";
+			"Gateway stream error resource_exhausted: Reached free model rate limit. Please switch to a different model. Your limit will reset in 3 minutes (at 16:56 UTC).";
 		for (const message of [perModel, freeModel]) {
 			// Still a statusless cap that rotates and blocks; only the block's breadth differs.
 			expect(isUsageLimitOutcome(undefined, message)).toBe(true);
 		}
 		expect(isModelScopedLimitText(perModel)).toBe(true);
-		for (const accountCap of [freeModel, DEVIN_TRAILER, DEVIN_WEEKLY, DEVIN_DAILY, ACCOUNT_RATE_LIMIT]) {
+		for (const accountCap of [freeModel, ACCOUNT_TRAILER, WEEKLY_QUOTA, DAILY_QUOTA, ACCOUNT_RATE_LIMIT]) {
 			expect(isModelScopedLimitText(accountCap)).toBe(false);
 		}
 	});

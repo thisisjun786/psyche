@@ -1443,7 +1443,7 @@ export class SessionTools {
 					// dialog then simply waits, and the message injects at the
 					// next boundary). Racing it instead of a session-level third
 					// signal keeps the gate on the loop's own policy. Direct
-					// executors without a loop context (e.g. the Cursor bridge)
+					// executors without a loop context
 					// fall back to the session's steering-arrival signal.
 					const steeringSignal = ctx?.toolCall?.steeringSignal ?? this.#host.steeringArrivalSignal();
 					// Park marker: only arrivals fired after this snapshot

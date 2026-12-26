@@ -31,7 +31,7 @@ test("lightweight cache resolver matches every descriptor default and scoped inp
 test.each([
 	["litellm", "https://proxy.example/team/v1", "https://proxy.example/team/v1/", "https://proxy.example/other/v1"],
 	["muse-code", "https://api.meta.ai/v1", "https://api.meta.ai/v1", "https://proxy.example/meta/v1"],
-	["cursor", "https://api2.cursor.sh/", "https://api2.cursor.sh", "https://cursor-proxy.example"],
+	["openrouter", "https://openrouter.ai/api/v1/", "https://openrouter.ai/api/v1", "https://proxy.example/v1"],
 ])(
 	"%s cache scope isolates credentials and endpoints without exposing the key",
 	(providerId, url, sameUrl, otherUrl) => {
@@ -40,7 +40,7 @@ test.each([
 		expect(accountA).not.toBe(scope(providerId, "account-b-key", url));
 		expect(accountA).not.toBe(scope(providerId, "account-a-key", otherUrl));
 		expect(accountA).not.toContain("account-a-key");
-		if (providerId === "cursor") expect(accountA).not.toContain("api2.cursor.sh");
+		if (providerId === "openrouter") expect(accountA).not.toContain("openrouter.ai");
 	},
 );
 
@@ -58,7 +58,7 @@ test("ollama cache scope preserves reverse-proxy path prefixes", () => {
 });
 
 test.each([
-	["cursor", "https://api2.cursor.sh", { sub: "auth0|user_a" }, { sub: "auth0|user_b" }],
+	["kimi-code-global", "https://api.kimi.com/coding/v1", { sub: "auth0|user_a" }, { sub: "auth0|user_b" }],
 	["kimi-code", undefined, { sub: "user-a", jti: "token-1" }, { sub: "user-b", jti: "token-1" }],
 ])("%s cache scope survives access-token refresh for the same account", (providerId, baseUrl, userA, userB) => {
 	const issued = { exp: 1_900_000_000, iat: 1_800_000_000 };

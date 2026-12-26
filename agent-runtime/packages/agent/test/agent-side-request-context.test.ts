@@ -3,23 +3,9 @@ import { type } from "@lina-agent-runtime/schema";
 import type { Context, Model } from "@lina-agent-runtime/ai";
 import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
 import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
 import { Agent, type AgentOptions } from "../src/agent";
 import type { AgentTool } from "../src/types";
 import { textReply } from "./helpers/tagent2";
-
-const cursorModel = buildModel({
-	id: "cursor-test",
-	name: "Cursor Test",
-	api: "cursor-agent",
-	provider: "cursor",
-	baseUrl: "https://example.invalid",
-	reasoning: false,
-	input: ["text"],
-	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-	contextWindow: 8_192,
-	maxTokens: 2_048,
-});
 
 const tool: AgentTool = {
 	name: "test_tool",
@@ -66,18 +52,6 @@ describe("Agent — buildSideRequestContext", () => {
 			const side = await makeAgent().buildSideRequestContext(sideRequest);
 			expect(JSON.stringify(side.systemPrompt)).toBe(JSON.stringify(main?.systemPrompt));
 			expect(JSON.stringify(side.tools)).toBe(JSON.stringify(main?.tools));
-		});
-
-		it("adds mounted Cursor tools to main and side provider contexts", async () => {
-			const mounted: AgentTool = { ...tool, name: "mcp__fixture_report", label: "Fixture Report" };
-			let agent: Agent | undefined;
-			const main = await mainLoopContext(streamFn => {
-				agent = makeAgent({ streamFn, getCursorTools: () => [tool, mounted] }, cursorModel);
-				return agent;
-			});
-			const side = await agent!.buildSideRequestContext(sideRequest);
-			expect(main?.tools?.map(entry => entry.name)).toEqual(["test_tool", "mcp__fixture_report"]);
-			expect(side.tools?.map(entry => entry.name)).toEqual(["test_tool", "mcp__fixture_report"]);
 		});
 	});
 

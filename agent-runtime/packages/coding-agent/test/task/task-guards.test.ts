@@ -199,7 +199,7 @@ describe("runSubprocess request guards", () => {
 	);
 
 	it("lets a pending yield land before a sibling step's budget check can abort the run", async () => {
-		// Parallel calls in one Cursor step: the yield is still validating while
+		// Parallel calls in one step: the yield is still validating while
 		// siblings finish and push the count past 1.5x. The yield is the run's
 		// terminal report; a budget abort in between would discard it.
 		const { result } = await runGuard(

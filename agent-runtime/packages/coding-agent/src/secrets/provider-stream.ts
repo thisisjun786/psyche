@@ -8,7 +8,6 @@ import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-
 import * as AIError from "@lina-agent-runtime/ai/error";
 import {
 	clearStreamingPartialJson,
-	copyCursorExecResolved,
 	getStreamingPartialJson,
 	setStreamingPartialJson,
 } from "@lina-agent-runtime/ai/utils/block-symbols";
@@ -347,7 +346,7 @@ class StreamProjector {
 
 /** A tool call's identity with `args`, before its arguments are known to be safe to show. */
 function pendingCall(block: ToolCall, args: ToolCall["arguments"]): ToolCall {
-	const call: ToolCall = {
+	return {
 		type: "toolCall",
 		id: block.id,
 		name: block.name,
@@ -355,8 +354,6 @@ function pendingCall(block: ToolCall, args: ToolCall["arguments"]): ToolCall {
 		customWireName: block.customWireName,
 		namespace: block.namespace,
 	};
-	copyCursorExecResolved(call, block);
-	return call;
 }
 
 /** The growing text a streaming block's deltas come from: text, thinking, or a tool call's input/JSON. */
@@ -557,11 +554,6 @@ export function maskAssistantMessage(
 		// contains secrets, omit the native state and replay the projected blocks.
 		const hasSecret = (value: unknown) => redactData(value) !== value;
 		switch (providerPayload?.type) {
-			case "cursorHistory":
-				if (providerPayload.records.some(record => cursorRecordHasSecret(record, hasSecret))) {
-					providerPayload = undefined;
-				}
-				break;
 			case "geminiNativeContent":
 				if (providerPayload.content.parts.some(part => geminiPartHasSecret(part, hasSecret))) {
 					providerPayload = undefined;
@@ -642,31 +634,6 @@ function mapChanged<T>(items: T[], project: (item: T) => T): T[] {
 		if (next !== item) (result ??= items.slice())[index] = next;
 	}
 	return result ?? items;
-}
-
-function cursorRecordHasSecret(record: string, hasSecret: (value: unknown) => boolean): boolean {
-	const parsed = tryParseJson(record);
-	if (parsed === null) return hasSecret(record);
-	if (!isRecord(parsed)) return typeof parsed === "string" && hasSecret(parsed);
-	const { content } = parsed;
-	if (typeof content === "string") return hasSecret(content);
-	return (
-		Array.isArray(content) &&
-		content.some(part => {
-			if (!isRecord(part)) return typeof part === "string" && hasSecret(part);
-			switch (part.type) {
-				case "text":
-				case "reasoning":
-					return hasSecret(part.text);
-				case "tool-call":
-					return hasSecret(part.args);
-				case "tool-result":
-					return hasSecret(part.result);
-				default:
-					return false;
-			}
-		})
-	);
 }
 
 function geminiPartHasSecret(part: Record<string, unknown>, hasSecret: (value: unknown) => boolean): boolean {

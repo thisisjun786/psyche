@@ -187,9 +187,7 @@ export function minimumSupportedEffort<TApi extends Api>(model: ApiModel<TApi>):
  * Clamp target for effort-less requests on `thinking.requiresEffort` models:
  * the effort whose wire route equals the model's default wire id
  * (`requestModelId`), so a collapsed row clamps to the tier it already
- * advertises as its default rather than the numerically lowest supported tier
- * (e.g. Cursor Grok 4.5/4.6 default to `medium`, the only tier the Start plan
- * serves). Falls back to {@link minimumSupportedEffort} when no route matches
+ * advertises as its default. Falls back to {@link minimumSupportedEffort} when no route matches
  * the default id — families whose default already is the minimum, or that
  * expose no routing, are unaffected.
  */

@@ -1,7 +1,7 @@
 import type { Context, Model, Tool } from "@lina-agent-runtime/ai";
 import { stopsOutputAtContextWindow } from "@lina-agent-runtime/catalog/compat/output-limits";
 import { stringifyJson } from "@lina-agent-runtime/utils";
-import { findRequestUsageAnchor, usageTailStart } from "./compaction/transcript-tokens";
+import { findRequestUsageAnchor } from "./compaction/transcript-tokens";
 import type { Tokenizer } from "./tokenizer";
 
 export const MIN_FITTED_OUTPUT_TOKENS = 1024;
@@ -68,7 +68,7 @@ export function fitOutputTokensToContextWindow(
 			withMargin(countFramingTokens(context, tokenizer) + tokenizer.countMessages(context.messages)) +
 			context.messages.length * MESSAGE_FRAMING_TOKENS;
 	} else {
-		const tailStart = usageTailStart(context.messages, anchor.index);
+		const tailStart = anchor.index + 1;
 		let tail = 0;
 		for (let i = tailStart; i < context.messages.length; i++) tail += tokenizer.countMessage(context.messages[i]);
 		promptTokens = anchor.tokens + withMargin(tail) + (context.messages.length - tailStart) * MESSAGE_FRAMING_TOKENS;

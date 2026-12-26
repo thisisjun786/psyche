@@ -2,13 +2,11 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { clearCustomApis } from "@lina-agent-runtime/ai/api-registry";
 import { createMockModel, registerMockApi } from "@lina-agent-runtime/ai/providers/mock";
 import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { Context, CursorExecHandlers, ToolCall, ToolResultMessage } from "@lina-agent-runtime/ai/types";
+import type { Context, ToolCall } from "@lina-agent-runtime/ai/types";
 import { getStreamingPartialJson, setStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
 import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
 import { applyGlyphCodec, decodeGlyphText, encodeGlyphText } from "@lina-agent-runtime/ai/utils/glyph-codec";
 import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { PiEditExecArgsSchema, PiEditReplacementSchema } from "@lina-agent-runtime/catalog/discovery/cursor-proto";
-import { create } from "@lina-agent-runtime/catalog/discovery/protobuf";
 
 import { assistant } from "./helpers/uai5";
 
@@ -233,41 +231,6 @@ describe("glyph stream decode", () => {
 		}
 		expect(streamed).toBe(JSON.stringify({ content: `${glyph} key` }));
 		expect(completed?.arguments).toEqual({ content: `${glyph} key` });
-	});
-
-	it("decodes Cursor Pi args and encodes new glyphs in returned results", async () => {
-		const glyph = "\ue0a0";
-		const newGlyph = String.fromCodePoint(0xf0000);
-		let received = "";
-		let localResult: ToolResultMessage | undefined;
-		const handlers: CursorExecHandlers = {
-			async piEdit(call) {
-				received = call.args.edits[0]?.newText ?? "";
-				localResult = {
-					role: "toolResult",
-					toolCallId: call.toolCallId,
-					toolName: "edit",
-					content: [{ type: "text", text: `new ${newGlyph}` }],
-					isError: false,
-					timestamp: 0,
-				};
-				return localResult;
-			},
-		};
-		const wrapped = activate(glyph).wrapCursorExecHandlers(handlers);
-		if (wrapped.piEdit === undefined) throw new Error("expected wrapped piEdit handler");
-		const result = await wrapped.piEdit({
-			toolCallId: "tool-1",
-			args: create(PiEditExecArgsSchema, {
-				path: "file.ts",
-				edits: [create(PiEditReplacementSchema, { oldText: "before", newText: "⟦Ue0a0⟧" })],
-			}),
-		});
-
-		expect(received).toBe(glyph);
-		expect(localResult?.content[0]).toEqual({ type: "text", text: `new ${newGlyph}` });
-		if (!("role" in result) || result.role !== "toolResult") throw new Error("expected encoded tool result");
-		expect(result.content[0]).toEqual({ type: "text", text: "new ⟦Uf0000⟧" });
 	});
 });
 describe("streamSimple glyph boundary", () => {

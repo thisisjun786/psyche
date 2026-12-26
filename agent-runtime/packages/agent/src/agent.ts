@@ -1,6 +1,5 @@
 /**
- * Stateful Agent wrapper over agent-loop with steering, follow-up, and Cursor
- * exec-channel result buffering.
+ * Stateful Agent wrapper over agent-loop with steering and follow-up.
  */
 import { isPromise } from "node:util/types";
 import {
@@ -8,8 +7,6 @@ import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
 	type Context,
-	type CursorExecHandlers,
-	type CursorToolResultHandler,
 	type Effort,
 	type ImageContent,
 	type Message,
@@ -50,13 +47,7 @@ import { agentPauseGate } from "./pause";
 import { filterProviderReplayMessages } from "./replay-policy";
 import { SentToolDefinitions } from "./sent-tool-definitions";
 import { Tokenizer } from "./tokenizer";
-import {
-	createAdditionalContextMessage,
-	joinAdditionalContext,
-	TOOL_RESULT_ADDITIONAL_CONTEXT,
-	type ToolResultWithAdditionalContext,
-	transformToolResultMessage,
-} from "./tool-context";
+import { transformToolResultMessage } from "./tool-context";
 import type {
 	AgentBeforeModelCall,
 	AgentContext,
@@ -143,9 +134,6 @@ export interface AgentOptions extends AgentToolCallingOptions {
 	abortOnFabricatedToolResult?: boolean;
 	getToolChoice?: () => ToolChoiceDirective | undefined;
 	onToolChoiceUnavailable?: () => void;
-	cursorExecHandlers?: CursorExecHandlers | (() => Promise<CursorExecHandlers>);
-	getCursorTools?: () => AgentTool[];
-	cursorOnToolResult?: CursorToolResultHandler;
 	cwd?: string;
 	cwdResolver?: () => string | undefined;
 	beforeToolCall?: AgentLoopConfig["beforeToolCall"];
@@ -159,12 +147,6 @@ export interface AgentOptions extends AgentToolCallingOptions {
 
 export interface AgentPromptOptions {
 	toolChoice?: ToolChoice;
-}
-
-interface CursorToolResultEntry {
-	toolResult: ToolResultMessage;
-	pending?: Promise<void>;
-	additionalContext?: string;
 }
 
 interface LiveSteeredEntry {
@@ -222,10 +204,6 @@ export class Agent {
 	#metadata?: Record<string, unknown>;
 	#metadataResolver?: (provider: string) => Record<string, unknown> | undefined;
 	#modelResolver?: (model: Model) => Model;
-	#cursorExecHandlers?: CursorExecHandlers;
-	#loadCursorExecHandlers?: () => Promise<CursorExecHandlers>;
-	#getCursorTools?: () => AgentTool[];
-	#cursorOnToolResult?: CursorToolResultHandler;
 	#getToolContext?: (toolCall?: ToolCallContext) => AgentToolContext | undefined;
 	#cwd?: string;
 	#cwdResolver?: () => string | undefined;
@@ -262,8 +240,6 @@ export class Agent {
 	#appendOnlyContext?: AppendOnlyContextManager;
 	#beforeDequeueHooks = new Set<(signal?: AbortSignal) => Promise<void> | void>();
 	#beforeModelCallHooks = new Set<(signal: AbortSignal | undefined, context: AgentContext) => Promise<void> | void>();
-	#cursorBuffer: CursorToolResultEntry[] = [];
-	#cursorDrain: CursorToolResultEntry[] | undefined;
 
 	#sessionId?: string;
 	#promptCacheKey?: string;
@@ -345,14 +321,6 @@ export class Agent {
 		this.#onResponse = opts.onResponse;
 		this.#onSseEvent = opts.onSseEvent;
 		this.#getToolContext = opts.getToolContext;
-		if (typeof opts.cursorExecHandlers === "function") {
-			const load = opts.cursorExecHandlers;
-			this.#loadCursorExecHandlers = async () => (this.#cursorExecHandlers ??= await load());
-		} else {
-			this.#cursorExecHandlers = opts.cursorExecHandlers;
-		}
-		this.#getCursorTools = opts.getCursorTools;
-		this.#cursorOnToolResult = opts.cursorOnToolResult;
 		this.#cwd = opts.cwd;
 		this.#cwdResolver = opts.cwdResolver;
 		this.#kimiApiFormat = opts.kimiApiFormat;
@@ -585,20 +553,6 @@ export class Agent {
 		};
 	}
 
-	#toolsForModel(model: Model): AgentTool[] {
-		if (model.api !== "cursor-agent" || !this.#getCursorTools) return this.#state.tools;
-		const cursorTools = this.#getCursorTools();
-		if (cursorTools.length === 0) return this.#state.tools;
-		const names = new Set(this.#state.tools.map(t => t.name));
-		let merged: AgentTool[] | undefined;
-		for (const t of cursorTools) {
-			if (names.has(t.name)) continue;
-			(merged ??= this.#state.tools.slice()).push(t);
-			names.add(t.name);
-		}
-		return merged ?? this.#state.tools;
-	}
-
 	prunesToolDescriptions(model: Model | undefined): boolean {
 		// Owned dialects render full definitions in-band, so they never prune.
 		return this.#pruneToolDescriptions && model !== undefined && !this.#ownedDialect(model);
@@ -611,7 +565,7 @@ export class Agent {
 	normalizedTools(): Tool[] {
 		const model = this.#state.model;
 		if (!model || this.#ownedDialect(model)) return [];
-		return normalizeTools(this.#toolsForModel(model), this.#toolOptions()) ?? [];
+		return normalizeTools(this.#state.tools, this.#toolOptions()) ?? [];
 	}
 
 	inheritToolDescriptions(owner: readonly Tool[]): void {
@@ -628,7 +582,7 @@ export class Agent {
 		if (!model) throw new Error("No active model on agent");
 		const owned = this.#ownedDialect(model);
 		const toolOpts = this.#toolOptions();
-		const tools = owned ? [] : (normalizeTools(this.#toolsForModel(model), toolOpts) ?? []);
+		const tools = owned ? [] : (normalizeTools(this.#state.tools, toolOpts) ?? []);
 		const standby = owned ? undefined : normalizeTools(this.#standbyTools, toolOpts);
 		let ctx: Context = { systemPrompt, messages: normalizeMessagesForProvider(llmMessages, model), tools };
 		ctx = this.#sentToolDefinitions.withInactiveTools(ctx, standby);
@@ -1122,12 +1076,6 @@ export class Agent {
 		return removed;
 	}
 
-	getPendingToolResults(): readonly ToolResultMessage[] {
-		const results = this.#cursorDrain?.map(e => e.toolResult) ?? [];
-		for (const e of this.#cursorBuffer) results.push(e.toolResult);
-		return results;
-	}
-
 	abort(reason?: unknown, options?: { detachTools?: boolean }): void {
 		if (options?.detachTools) this.#detachController?.abort();
 		this.#abortController?.abort(reason);
@@ -1276,19 +1224,6 @@ export class Agent {
 		}
 	}
 
-	// Awaits in-flight async `cursorOnToolResult` transforms before persisting so a
-	// late rewrite is not lost when `message_end` or a provider error arrives mid-transform.
-	// Keeping `#cursorDrain` populated keeps the latest provisional result observable
-	// through `message_end` emission.
-	async #drainCursorBuffer(trackDrain = false): Promise<CursorToolResultEntry[]> {
-		const buffer = this.#cursorBuffer;
-		this.#cursorBuffer = [];
-		if (trackDrain) this.#cursorDrain = buffer;
-		const pending = buffer.filter(e => e.pending !== undefined).map(e => e.pending);
-		if (pending.length > 0) await Promise.all(pending);
-		return buffer;
-	}
-
 	async #runLoop(
 		messages?: AgentMessage[],
 		options?: AgentPromptOptions & { skipInitialSteeringPoll?: boolean },
@@ -1311,46 +1246,12 @@ export class Agent {
 		this.#state.streamMessage = null;
 		this.#state.error = undefined;
 		this.#isPaused = false;
-		this.#cursorBuffer = [];
 
 		const context: AgentContext = {
 			systemPrompt: this.#state.systemPrompt,
 			messages: this.#state.messages.slice(),
 			tools: this.#state.tools,
 			standbyTools: this.#standbyTools,
-		};
-
-		const cursorOnToolResult = async (message: ToolResultMessage) => {
-			const entry: CursorToolResultEntry = {
-				toolResult: message,
-				additionalContext: (message as ToolResultWithAdditionalContext)[TOOL_RESULT_ADDITIONAL_CONTEXT],
-			};
-			const superseded = this.#cursorBuffer.findIndex(e => e.toolResult.toolCallId === message.toolCallId);
-			if (superseded >= 0) this.#cursorBuffer.splice(superseded, 1);
-			this.#cursorBuffer.push(entry);
-			const transform = this.#cursorOnToolResult;
-			if (transform) {
-				const pending = (async () => {
-					let updated = message;
-					try {
-						updated = (await transform(message)) ?? message;
-					} catch (error) {
-						const text = error instanceof Error ? error.message : String(error);
-						logger.warn("agent: cursor tool result transform failed", {
-							error: this.#sanitizeToolText?.(text) ?? text,
-						});
-					}
-					entry.toolResult = transformToolResultMessage(
-						updated,
-						this.#transformToolResult,
-						this.#sanitizeToolText,
-					);
-				})();
-				entry.pending = pending;
-				await pending;
-				entry.pending = undefined;
-			}
-			return entry.toolResult;
 		};
 
 		let claimedToolChoice: ToolChoice | undefined;
@@ -1418,7 +1319,7 @@ export class Agent {
 				if (this.#listeners.size > 0) await Bun.sleep(0);
 				ctx.systemPrompt = this.#state.systemPrompt;
 				this.#onModelCallSystemPrompt?.(ctx.systemPrompt);
-				ctx.tools = this.#toolsForModel(this.#state.model ?? model);
+				ctx.tools = this.#state.tools;
 				ctx.standbyTools = this.#standbyTools;
 			},
 			beforeModelCall:
@@ -1433,9 +1334,6 @@ export class Agent {
 							return undefined;
 						}
 					: undefined,
-			cursorExecHandlers: this.#cursorExecHandlers,
-			loadCursorExecHandlers: this.#loadCursorExecHandlers,
-			cursorOnToolResult,
 			cwd: this.#cwd,
 			getCwd: this.#cwdResolver,
 			transformToolCallArguments: this.#transformToolCallArguments,
@@ -1512,13 +1410,6 @@ export class Agent {
 		const completedIds = new Set<string>();
 		let turnOpen = false;
 		const emit = (e: AgentEvent) => this.#notify(this.#listeners, "listener", e);
-		const emitExtraContext = (text: string): AgentMessage => {
-			const msg = createAdditionalContextMessage(text);
-			emit({ type: "message_start", message: msg });
-			this.appendMessage(msg);
-			emit({ type: "message_end", message: msg });
-			return msg;
-		};
 
 		try {
 			const stream = messages
@@ -1550,24 +1441,6 @@ export class Agent {
 					}
 				} else if (event.type === "message_end") {
 					partial = null;
-					if (event.message.role === "assistant" && this.#cursorBuffer.length > 0) {
-						try {
-							const buffer = await this.#drainCursorBuffer(true);
-							this.#state.streamMessage = null;
-							this.appendMessage(event.message);
-							emit({ type: "message_end", message: event.message });
-							for (const { toolResult } of buffer) {
-								emit({ type: "message_start", message: toolResult });
-								this.appendMessage(toolResult);
-								emit({ type: "message_end", message: toolResult });
-							}
-							const extra = joinAdditionalContext(buffer.map(e => e.additionalContext));
-							if (extra !== undefined) emitExtraContext(extra);
-						} finally {
-							this.#cursorDrain = undefined;
-						}
-						continue;
-					}
 					this.#state.streamMessage = null;
 					this.appendMessage(event.message);
 				} else if (event.type === "tool_execution_start") {
@@ -1604,25 +1477,11 @@ export class Agent {
 				: AIError.classify(err, errorModel.api) || undefined;
 			const errorFromAgentLoop = (!aborted && err instanceof AgentLoopError) || undefined;
 			const assistantPartial = partial?.role === "assistant" ? partial : undefined;
-			// Same contract as message_end: await in-flight transforms before snapshotting.
-			// Keep #cursorBuffer in place during the await so late results arriving mid-wait
-			// are retained and emitted as real results; do not expose them via #cursorDrain
-			// while emitting results, and preserve #cursorBuffer across aborts.
-			const pendingTransforms = this.#cursorBuffer
-				.filter(entry => entry.pending !== undefined)
-				.map(entry => entry.pending);
-			if (pendingTransforms.length > 0) await Promise.all(pendingTransforms);
-			const buffered = this.#cursorBuffer.map(({ toolResult }) => toolResult);
-			const cursorContext = joinAdditionalContext(
-				this.#cursorBuffer.map(({ additionalContext }) => additionalContext),
-			);
-			const retainedIds = new Set(completedIds);
-			for (const { toolCallId } of buffered) retainedIds.add(toolCallId);
 			const errorMsg: AssistantMessage =
 				!aborted && assistantPartial
 					? {
 							...assistantPartial,
-							content: assistantPartial.content.filter(b => b.type !== "toolCall" || retainedIds.has(b.id)),
+							content: assistantPartial.content.filter(b => b.type !== "toolCall" || completedIds.has(b.id)),
 							stopReason: "error",
 							errorMessage,
 							errorStatus,
@@ -1664,16 +1523,8 @@ export class Agent {
 				emit({ type: "agent_end", messages: [errorMsg] });
 			} else {
 				const toolResults: ToolResultMessage[] = [];
-				this.#cursorBuffer = [];
-				const bufferedIds = new Set(buffered.map(({ toolCallId }) => toolCallId));
-				for (const toolResult of buffered) {
-					this.appendMessage(toolResult);
-					emit({ type: "message_start", message: toolResult });
-					emit({ type: "message_end", message: toolResult });
-					toolResults.push(toolResult);
-				}
 				for (const block of errorMsg.content) {
-					if (block.type !== "toolCall" || bufferedIds.has(block.id)) continue;
+					if (block.type !== "toolCall") continue;
 					const tr = transformToolResultMessage(
 						createSyntheticToolResultMessage(block, "error", errorMessage),
 						this.#transformToolResult,
@@ -1698,7 +1549,6 @@ export class Agent {
 					toolResults.push(tr);
 				}
 				const endMsgs: AgentMessage[] = [errorMsg, ...toolResults];
-				if (cursorContext !== undefined) endMsgs.push(emitExtraContext(cursorContext));
 				emit({ type: "turn_end", message: errorMsg, toolResults });
 				emit({ type: "agent_end", messages: endMsgs });
 			}

@@ -766,7 +766,7 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
 			open.resolveContext.signal = signal;
 		} else {
 			// No deltas were streamed (non-streaming provider, inline recovery,
-			// Cursor batch frames), or a pre-execution hook revised the arguments:
+			// magic edits), or a pre-execution hook revised the arguments:
 			// the parsed args are the whole effective payload.
 			open = this.#openSession(false, signal);
 			open.native.setArgsJson(argsJson);

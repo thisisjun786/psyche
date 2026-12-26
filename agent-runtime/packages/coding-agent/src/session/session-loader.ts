@@ -504,24 +504,6 @@ function collectBlobRefSites(value: unknown, sites: BlobRefSite[], key?: string)
 	if (typeof holder.image_url === "string" && isBlobRef(holder.image_url)) {
 		sites.push(fieldSite(holder, "image_url", holder.image_url, true));
 	}
-	if (holder.role === "assistant") {
-		const payload = holder.providerPayload;
-		if (isRecord(payload) && payload.type === "cursorHistory" && Array.isArray(payload.records)) {
-			const records = payload.records as unknown[];
-			for (let i = 0; i < records.length; i++) {
-				const ref = records[i];
-				if (typeof ref !== "string" || !isBlobRef(ref)) continue;
-				sites.push({
-					ref,
-					asDataUrl: true,
-					settle: data => {
-						if (isBlobRef(data)) delete holder.providerPayload;
-						else records[i] = data;
-					},
-				});
-			}
-		}
-	}
 	for (const childKey in holder) collectBlobRefSites(holder[childKey], sites, childKey);
 }
 

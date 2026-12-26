@@ -142,7 +142,7 @@ describe("AgentSession mid-run todo reconciliation nudge", () => {
 	] as const)("%s: only a todo state write re-arms the nudge budget", (mode, runways) => {
 		cfgTodoMidRunNudges.set(settings, mode);
 		expect(ignoreNudges([...runways])).toBe(2);
-		// Neither a view, a failed attempt, nor a details-less (Cursor read snapshot) result wrote
+		// Neither a view, a failed attempt, nor a details-less result wrote
 		// state; for backoff each check stays below the next runway (48).
 		for (const result of [
 			{ details: { op: "view", phases: [] } },
@@ -153,7 +153,7 @@ describe("AgentSession mid-run todo reconciliation nudge", () => {
 			emit("edit", THRESHOLD);
 			expect(drainNudges()).toEqual([]);
 		}
-		// The agent acted on a nudge and wrote todo state — the path native, Cursor, and bridged calls share.
+		// The agent acted on a nudge and wrote todo state — the path native and bridged calls share.
 		session.setTodoPhases([{ name: "Refactor pass", tasks: [{ content: "Sweep call sites", status: "pending" }] }]);
 		emit("edit", THRESHOLD);
 		expect(drainNudges().length).toBe(1);

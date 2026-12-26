@@ -31,8 +31,6 @@ declare module "@lina-agent-runtime/agent-core" {
 		toolCommandTierResolved?(tier: "read" | "write" | "exec"): void;
 		/** Set only after an interactive prompt approves provider computer safety checks. */
 		providerSafetyApproved?: boolean;
-		/** Cursor exec bridge: `:raw` reads still return images as images, not decoded bytes Cursor rejects (#15630). */
-		rawImages?: boolean;
 		/** A program consumes the result (eval's tool bridge, tool commands): no artifact spill or display notices; `:raw` reads whole. */
 		programmatic?: boolean;
 		/** Enclosing eval or `bash` invocation for a host-dispatched session tool. */
@@ -64,7 +62,6 @@ export class ToolContextStore {
 			hasUI: this.#hasUI,
 			toolNames: this.#toolNames,
 			toolCall,
-			// Direct (non-loop) executors such as the Cursor bridge install their own sink.
 			addAdditionalContext: toolCall?.addAdditionalContext,
 		};
 	}

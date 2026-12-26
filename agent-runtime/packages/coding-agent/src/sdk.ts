@@ -1,7 +1,6 @@
 import * as path from "node:path";
 import {
 	Agent,
-	type AgentEvent,
 	type AgentMessage,
 	type AgentOptions,
 	type AgentTelemetryConfig,
@@ -3635,9 +3634,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			return { added, removed, toolCommands: toolSession.toolCommands };
 		};
 
-		// oxlint-disable-next-line prefer-const -- captured by tool command closures before assignment
-		let cursorEventEmitter: ((event: AgentEvent) => void) | undefined;
-		// Cursor and the agent loop may call a mounted tool command by its tool
+		// The agent loop may call a mounted tool command by its tool
 		// name. Resolve that name from the canonical map and apply the same
 		// execution-only ACP decorator the command handler uses; docs and
 		// renderer lookup continue to use the undecorated canonical instance.
@@ -3648,8 +3645,6 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// live state can hold a roster the model never saw for this request, and
 		// recovering a name against it would dispatch a tool that was never
 		// advertised while exact dispatch still answered from the snapshot.
-		// Callers with no request snapshot (the Cursor exec bridge) pass none and
-		// get tool command resolution only.
 		const resolveToolCommandTool = (name: string, advertised: readonly AgentTool[] = []): AgentTool | undefined => {
 			const state = toolSession.toolCommands;
 			// An exact mounted name is the name itself, not a guess.
@@ -4431,7 +4426,6 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				session.startCacheWarming(streamModel, context, merged);
 				return stream;
 			},
-			getCursorTools: () => (toolSession.toolCommands ? listToolCommands(toolSession.toolCommands) : []),
 			transformToolCallArguments,
 			prepareToolExecutionArguments,
 			transformToolResult,
@@ -4442,7 +4436,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				if (cfgEditRecoverInlineEdits.get(settings)) {
 					// The live tool is an ExtensionToolWrapper whose proxy forwards the
 					// EditTool `mode` getter; a bridge/custom edit tool without a sloppy
-					// mode (e.g. Cursor's replace-pinned pi_edit) never recovers.
+					// mode never recovers.
 					const editTool = agent.state.tools.find(tool => tool.name === "edit") as { mode?: EditMode } | undefined;
 					if (editTool?.mode === "sloppy") {
 						const recovered = recoverInlineSloppyEdit(message);
@@ -4511,8 +4505,6 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// session adopts every model with the window its own settings select (a
 		// subagent with a compaction override must not inherit the parent's).
 		agent.setModelResolver(next => modelRegistry.fitContextWindow(next, settings));
-
-		cursorEventEmitter = event => agent.emitExternalEvent(event);
 
 		// The retry role follows the explicit default entry, as the task executor records it,
 		// so chain lookup prefers the role's chain while resume still restores this model as the default.

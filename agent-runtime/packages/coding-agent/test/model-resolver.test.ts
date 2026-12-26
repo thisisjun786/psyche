@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from "bun:test";
 import { type Api, Effort, type Model, type ModelSpec } from "@lina-agent-runtime/ai";
 import { buildModel } from "@lina-agent-runtime/catalog/build";
 import { setRuntimeProviderRule } from "@lina-agent-runtime/catalog/compat/cascade";
+import { collapseBuiltVariants } from "@lina-agent-runtime/catalog/compat/collapse";
 import { getBundledModel } from "@lina-agent-runtime/catalog/models";
 import { DEFAULT_MODEL_PER_PROVIDER } from "@lina-agent-runtime/catalog/provider-models";
 import type { ThinkingConfig } from "@lina-agent-runtime/catalog/types";
@@ -999,12 +1000,12 @@ describe("resolveCliModel", () => {
 		});
 
 		test("a configured role beats an unauthenticated catalog id collision that still resolves alone (#6508)", () => {
-			// The bundled `cursor/default` id collides with the reserved `default` role selector.
-			const modelRegistry = registryOf([...allModels, mk("cursor", "default")], allModels);
+			// The fixture `example/default` id collides with the reserved `default` role selector.
+			const modelRegistry = registryOf([...allModels, mk("example", "default")], allModels);
 			const withRole = cli("default", { modelRegistry, settings: roles({ default: "openai/gpt-4o" }) });
 			expect(withRole.error).toBeUndefined();
 			expect(route(withRole.model)).toBe("openai/gpt-4o");
-			expect(route(cli("default", { modelRegistry, settings: roles({}) }).model)).toBe("cursor/default");
+			expect(route(cli("default", { modelRegistry, settings: roles({}) }).model)).toBe("example/default");
 		});
 	});
 
@@ -1470,16 +1471,16 @@ describe("effort-tier variant aliases", () => {
 	});
 });
 
-describe("Devin selector parity", () => {
-	/** Collapsed Devin family; its request model id is the first effort route. */
-	const devin = (
+describe("Effort-routed model selectors", () => {
+	/** Collapsed family; its request model id is the first effort route. */
+	const routed = (
 		id: string,
 		efforts?: Effort[],
 		effortRouting?: Partial<Record<Effort, string>>,
 		defaultLevel?: Effort,
 	) =>
-		mk("devin", id, {
-			api: "devin-agent",
+		mk("example", id, {
+			api: "openai-completions",
 			reasoning: true,
 			supportsTools: true,
 			...(efforts &&
@@ -1488,51 +1489,56 @@ describe("Devin selector parity", () => {
 					thinking: { mode: "effort", efforts, effortRouting, defaultLevel, requiresEffort: true },
 				}),
 		});
-	const devinModels = [
-		devin("claude-opus-5", [...LOW_XHIGH, Effort.Max], {
-			[Effort.Low]: "claude-opus-5-low",
-			[Effort.XHigh]: "claude-opus-5-xhigh",
-		}),
-		// Fuzzy-match decoy: `opus` must not land here.
-		devin("claude-opus-4-6"),
-		devin(
-			"swe-1-7-lightning",
+	const models = [
+		...collapseBuiltVariants([
+			routed("claude-opus-5", [...LOW_XHIGH, Effort.Max], {
+				[Effort.Low]: "claude-opus-5-low",
+				[Effort.XHigh]: "claude-opus-5-xhigh",
+			}),
+		]),
+		// A native alias must win over a fuzzy match, including with an effort suffix.
+		mk("openai-codex", "gpt-image-2", think("effort", LOW_XHIGH)),
+		mk("openai-codex", "gpt-image-1-mini"),
+		routed(
+			"nova-1-7-lightning",
 			[Effort.Medium, Effort.Max],
-			{ [Effort.Medium]: "swe-1-7-lightning-medium", [Effort.Max]: "swe-1-7-lightning" },
+			{ [Effort.Medium]: "nova", [Effort.Max]: "nova-1-7-lightning" },
 			Effort.Medium,
 		),
-		devin(
+		routed(
 			"gemini-3-7-flash",
 			MIN_HIGH,
-			{ [Effort.Medium]: "gemini-3-7-flash-medium", [Effort.High]: "gemini-3-7-flash-high" },
+			{ [Effort.Medium]: "gemini", [Effort.High]: "gemini-3-7-flash-high" },
 			Effort.Medium,
 		),
-		// Live-catalog-only family collapsed at discovery: no hand-table alias covers its wire ids.
-		devin("claude-mythos-9", [Effort.Medium, Effort.High], {
+		// Live-catalog-only family collapsed at discovery: no registered alias covers its wire ids.
+		routed("claude-mythos-9", [Effort.Medium, Effort.High], {
 			[Effort.Medium]: "claude-mythos-9-medium",
 			[Effort.High]: "claude-mythos-9-high",
 		}),
 	];
 
 	test("bare retired tier ids, native aliases and dotted spellings resolve to the logical id", () => {
-		expect(route(parseModelPattern("claude-opus-5-xhigh", devinModels).model)).toBe("devin/claude-opus-5");
+		expect(route(parseModelPattern("claude-opus-5-xhigh", models).model)).toBe("example/claude-opus-5");
 		// Provider-scoped native aliases beat fuzzy id matches.
-		expect(parseModelPattern("devin/opus", devinModels).model?.id).toBe("claude-opus-5");
-		expect(parseModelPattern("devin/swe", devinModels).model?.id).toBe("swe-1-7-lightning");
-		expect(parseModelPattern("devin/gemini", devinModels).model?.id).toBe("gemini-3-7-flash");
-		expect(parseModelPattern("devin/opus:high", devinModels)).toMatchObject({
-			model: { id: "claude-opus-5" },
+		expect(parseModelPattern("openai-codex/gpt-image-1", models).model?.id).toBe("gpt-image-2");
+		expect(parseModelPattern("example/nova", models).model?.id).toBe("nova-1-7-lightning");
+		expect(parseModelPattern("example/gemini", models).model?.id).toBe("gemini-3-7-flash");
+		expect(parseModelPattern("openai-codex/gpt-image-1:high", models)).toMatchObject({
+			model: { id: "gpt-image-2" },
 			thinkingLevel: Effort.High,
 		});
-		expect(parseModelPattern("devin/gemini-3.7-flash", devinModels).model?.id).toBe("gemini-3-7-flash");
-		expect(parseModelPattern("devin/swe-1.7-lightning", devinModels).model?.id).toBe("swe-1-7-lightning");
+		expect(parseModelPattern("example/gemini-3.7-flash", models).model?.id).toBe("gemini-3-7-flash");
+		expect(parseModelPattern("example/nova-1.7-lightning", models).model?.id).toBe("nova-1-7-lightning");
 	});
 
 	test("raw effort-route wire ids resolve to their collapsed model, provider-scoped, unless a live raw model exists", () => {
-		expect(resolveProviderModelReference("devin", "claude-mythos-9-high", devinModels)?.id).toBe("claude-mythos-9");
-		expect(resolveProviderModelReference("devin", "gemini-3-7-flash-high", devinModels)?.id).toBe("gemini-3-7-flash");
-		expect(resolveProviderModelReference("openai", "claude-mythos-9-high", devinModels)).toBeUndefined();
-		const withRaw = [...devinModels, devin("claude-mythos-9-high")];
-		expect(resolveProviderModelReference("devin", "claude-mythos-9-high", withRaw)?.id).toBe("claude-mythos-9-high");
+		expect(resolveProviderModelReference("example", "claude-mythos-9-high", models)?.id).toBe("claude-mythos-9");
+		expect(resolveProviderModelReference("example", "gemini-3-7-flash-high", models)?.id).toBe("gemini-3-7-flash");
+		expect(resolveProviderModelReference("openai", "claude-mythos-9-high", models)).toBeUndefined();
+		const withRaw = [...models, routed("claude-mythos-9-high")];
+		expect(resolveProviderModelReference("example", "claude-mythos-9-high", withRaw)?.id).toBe(
+			"claude-mythos-9-high",
+		);
 	});
 });

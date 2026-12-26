@@ -5,7 +5,7 @@
  * `behavior.ts`, `resolve.ts`) exposes to consumers.
  */
 import type { Effort } from "../effort";
-import type { Api, KindApiKind, ModelTokenizer, ThinkingControlMode, TokenCost } from "../types";
+import type { Api, KindApiKind, ModelTokenizer, TokenCost } from "../types";
 import type { RevisionOp } from "./revision";
 
 /** Class-membership matcher kinds, most to least specific. */
@@ -82,72 +82,10 @@ export interface CompiledCollapseSuffix {
 	exceptBarePrefix?: string;
 }
 
-/** One provider-scoped effort-lane suffix rule. */
-export interface CompiledEffortLane {
-	suffix: string;
-	providers: string[];
-	barePrefix?: string;
-}
-
 /** One provider-scoped routing-variant suffix rule. */
 export interface CompiledRoutingVariant {
 	suffix: string;
 	providers: string[];
-}
-
-/** One reviewed provider-scoped effort-sibling family seed. */
-export interface CompiledEffortFamily {
-	provider: string;
-	logical: string;
-	aliases: string[];
-}
-/** Per-effort routing tier keys (`"off"` = thinking disabled). */
-export type VariantTier = Effort | "off";
-
-/**
- * Revision placeholder in a templated `variant-family` (`gemini-{rev}-flash`).
- * A family whose id carries it is instantiated once per live revision that
- * discovery advertises, so new generations of a lineage collapse without a
- * new reviewed entry.
- */
-export const REVISION_PLACEHOLDER = "{rev}";
-
-/**
- * One reviewed provider-scoped variant family: a logical model whose provider
- * serves per-effort/thinking sibling wire ids, with explicit routing, ladder,
- * and wire facts. Compiled from `variant-family` nodes in `_collapse.kdl`.
- */
-export interface CompiledVariantFamily {
-	provider: string;
-	id: string;
-	name: string;
-	/**
-	 * Revision constraint (`">=3.6"`) gating instantiation of a
-	 * {@link REVISION_PLACEHOLDER} template; absent on concrete families.
-	 */
-	revision?: string;
-	/** Member wire ids in priority order. */
-	members: string[];
-	/** Preferred default wire id when live. */
-	defaultMember?: string;
-	/** Wire ids upstream no longer serves. */
-	retiredMembers?: string[];
-	/** Per-effort upstream wire id. */
-	routing: Partial<Record<VariantTier, string>>;
-	/** Explicit per-effort thinking budgets (budget-mode families). */
-	effortBudgets?: Partial<Record<Effort, number>>;
-	/** Thinking control mode of the collapsed surface. */
-	mode?: ThinkingControlMode;
-	/** Effort ladder of the collapsed surface, least → most intensive. */
-	efforts?: Effort[];
-	defaultLevel?: Effort;
-	requiresEffort?: boolean;
-	suppressWhenOff?: boolean;
-	/** Collapsed spec carries no thinking surface (single-wire-id renames). */
-	noThinking?: boolean;
-	preserveAbsentEffortRoutes?: boolean;
-	/** Retired/recycled selector ids aliasing to this family without membership. */
-	extraAliases?: string[];
 }
 
 /** The single collapse vocabulary. */
@@ -155,11 +93,7 @@ export interface CompiledCollapse {
 	suffixes: CompiledCollapseSuffix[];
 	/** Bounded (possibly infix) tokens naming the thinking sibling of a bare twin; pair derivation only. */
 	pairTokens: string[];
-	lanes: CompiledEffortLane[];
 	routingVariants: CompiledRoutingVariant[];
-	effortFamilies: CompiledEffortFamily[];
-	/** Reviewed per-provider variant families (hand-curated routing). */
-	variantFamilies: CompiledVariantFamily[];
 	/** Provider-scoped selector aliases: `provider → { alias → logical id }`. */
 	providerAliases: Record<string, Record<string, string>>;
 }
@@ -256,19 +190,6 @@ export interface CompiledModelOperations {
 	operations: string[];
 }
 
-/** Cursor effort-suffix sibling vocabulary. */
-export interface CompiledCursorEffort {
-	familyMarker: string;
-	tiers: string[];
-}
-
-/** One fixed Cursor `requestedModel` parameter. */
-export interface CompiledCursorParameter {
-	model: string;
-	id: string;
-	value: string;
-}
-
 /** One provider quota-scope table. */
 export interface CompiledQuotaRule {
 	provider: string;
@@ -343,8 +264,6 @@ export interface CompiledBehavior {
 	modelTokenizers: Record<string, ModelTokenizer>;
 	openaiResponsesHeuristic?: CompiledResponsesHeuristic;
 	modelOperations: CompiledModelOperations[];
-	cursorEffort?: CompiledCursorEffort;
-	cursorParameters: CompiledCursorParameter[];
 	quotaTiers: CompiledQuotaRule[];
 	hostedDefaults: CompiledHostedDefault[];
 	apiRoutes: CompiledApiRoutes[];

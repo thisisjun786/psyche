@@ -9,7 +9,7 @@ describe("subagentErrorText", () => {
 		["   ", "Subagent failed"],
 		// The provider's original text is preserved verbatim.
 		["  first line\nsecond line  ", "  first line\nsecond line  "],
-		["Cursor stream ended before turnEnded", "Cursor stream ended before turnEnded"],
+		["Codex stream ended before terminal completion event", "Codex stream ended before terminal completion event"],
 	])("%p → %p", (message, expected) => {
 		expect(subagentErrorText(message)).toBe(expected);
 	});

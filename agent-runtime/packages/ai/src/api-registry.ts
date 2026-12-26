@@ -29,10 +29,8 @@ const BUILTIN_API_IDS = [
 	"google-interactions",
 	"kiro-api",
 	"ollama-chat",
-	"cursor-agent",
 	"factory-droid-agent",
 	"gitlab-duo-agent",
-	"devin-agent",
 	"antigravity-acp",
 	"apple-foundation-models",
 ] as const satisfies readonly KnownApi[];

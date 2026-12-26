@@ -1,19 +1,12 @@
 import type { ToolResultMessage } from "@lina-agent-runtime/ai";
 import type { AgentMessage, AgentToolCallingOptions } from "./types";
 
-export const TOOL_RESULT_ADDITIONAL_CONTEXT = Symbol("tool-result-additional-context");
-
-export type ToolResultWithAdditionalContext = ToolResultMessage & { [TOOL_RESULT_ADDITIONAL_CONTEXT]?: string };
-
 export function transformToolResultMessage(
-	message: ToolResultWithAdditionalContext,
+	message: ToolResultMessage,
 	transformResult: AgentToolCallingOptions["transformToolResult"],
-	sanitizeText?: AgentToolCallingOptions["sanitizeToolText"],
-): ToolResultWithAdditionalContext {
+): ToolResultMessage {
 	const transformed = transformResult?.(message, message.toolName) ?? message;
-	const ctx = message[TOOL_RESULT_ADDITIONAL_CONTEXT];
-	const safeCtx = ctx !== undefined && sanitizeText ? sanitizeText(ctx) : ctx;
-	if (transformed === message && safeCtx === ctx) return message;
+	if (transformed === message) return message;
 	return {
 		...message,
 		content: transformed.content,
@@ -22,7 +15,6 @@ export function transformToolResultMessage(
 		isError: transformed.isError ?? message.isError,
 		useless: transformed.useless,
 		noop: transformed.noop,
-		...(safeCtx !== undefined ? { [TOOL_RESULT_ADDITIONAL_CONTEXT]: safeCtx } : {}),
 	};
 }
 

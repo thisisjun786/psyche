@@ -9,7 +9,6 @@ import type { AgentEvent, AgentIdentity, AgentMessage, AgentTelemetryConfig } fr
 import { AgentBusyError, extractIntent, recordHandoff, resolveTelemetry } from "@lina-agent-runtime/agent-core";
 import type { Api, AssistantMessageEvent, Model, ServiceTierByFamily, ToolCall, Usage } from "@lina-agent-runtime/ai";
 import { SERVICE_TIER_FAMILIES } from "@lina-agent-runtime/ai/types";
-import { isCursorExecResolved } from "@lina-agent-runtime/ai/utils/block-symbols";
 import {
 	flattenLine,
 	isRecord,
@@ -1256,7 +1255,6 @@ export function createSubagentSettings(
 			"tier.openai": subagentTiers.openai ?? "none",
 			"tier.anthropic": subagentTiers.anthropic ?? "none",
 			"tier.google": subagentTiers.google ?? "none",
-			"tier.devin": subagentTiers.devin ?? "none",
 			// Headless subagents authorize through the parent call; user `tools.approval` policies still apply.
 			"tools.approvalMode": "yolo",
 			// Subagents run one turn, so proactive mid-turn compaction is the only threshold check they reach.
@@ -1538,10 +1536,8 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 	let terminalError: string | undefined;
 	let consecutiveYieldToolErrors = 0;
 	let lastAssistantSalvageText: string | undefined;
-	// The latest prose that can describe completed work. Locally runnable work
-	// invalidates it; after tools Cursor already ran server-side, only text
-	// following the last such call qualifies. A text-less yield turn may still
-	// finalize the preceding report.
+	// Starting new work invalidates the latest report. A text-less yield
+	// turn may still finalize the preceding report.
 	let lastReportTurnText: string | undefined;
 	// Set by a todo reminder until the reply to it does work, or new input (a
 	// prompt or a message) arrives. The reminder restarts a run the model had
@@ -1553,12 +1549,8 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 	// call), so only the reply's last prose closes it.
 	let reminderClosingText: string | undefined;
 	let sawAssistantMessage = false;
-	// Providers that run the tool loop server-side (Cursor) execute tools while
-	// the assistant message is still streaming. Each such tool result feeds
-	// another model step that never surfaces as its own message, so it counts
-	// as a request; otherwise one message could run hundreds of steps unbudgeted.
-	// Parallel calls of one step count separately: Cursor's stream does not mark
-	// step boundaries, so such a turn reaches its budget early.
+	// A tool result during streaming can feed a step without a separate
+	// assistant message. Count each such step against the request budget.
 	let assistantStreaming = false;
 	let visibleToolCallId: string | undefined;
 	let lastProgressEmitMs = 0;
@@ -2098,7 +2090,6 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 					if (Array.isArray(content)) {
 						const turnText: string[] = [];
 						let startedMoreWork = false;
-						let completedServerWork = false;
 						let reconciledTodos = false;
 						for (const block of content) {
 							if (!isRecord(block)) continue;
@@ -2116,13 +2107,12 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 								continue;
 							}
 							if (answeringTodoReminder && block.name === "todo") reconciledTodos = true;
-							else if (isCursorExecResolved(block)) completedServerWork = true;
 							else startedMoreWork = true;
 							turnText.length = 0;
 						}
 						const text = turnText.join("\n");
 						const failedAttempt = msgRecord?.stopReason === "error" || msgRecord?.stopReason === "aborted";
-						const didWork = completedServerWork || (startedMoreWork && !(answeringTodoReminder && failedAttempt));
+						const didWork = startedMoreWork && !(answeringTodoReminder && failedAttempt);
 						if (answeringTodoReminder && !didWork) {
 							if (!failedAttempt && (reconciledTodos || text.trim()))
 								reminderClosingText = text.trim() ? text : undefined;
@@ -2132,7 +2122,7 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 								answeringTodoReminder = false;
 								reminderClosingText = undefined;
 							}
-							if (startedMoreWork || (!text.trim() && completedServerWork)) lastReportTurnText = undefined;
+							if (startedMoreWork) lastReportTurnText = undefined;
 							else if (text.trim()) lastReportTurnText = text;
 						}
 					}

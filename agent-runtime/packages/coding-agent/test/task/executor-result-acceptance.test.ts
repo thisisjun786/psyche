@@ -9,7 +9,6 @@ import * as path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { AgentBusyError, type AgentMessage } from "@lina-agent-runtime/agent-core";
 import type { AssistantMessage, ToolCall } from "@lina-agent-runtime/ai";
-import { type CursorExecResolvedCarrier, kCursorExecResolved } from "@lina-agent-runtime/ai/utils/block-symbols";
 import { AsyncJobManager, type AsyncJobManagerOptions } from "@lina-agent-runtime/coding-agent/async/job-manager";
 import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
 import { InternalUrlRouter } from "@lina-agent-runtime/coding-agent/internal-urls";
@@ -740,25 +739,6 @@ describe("runSubprocess result acceptance", () => {
 		expect(body).toBe("Line 42 is fine; nothing else changed.");
 	});
 
-	// Regression: a failed reminder-reply message was skipped whole, so a Cursor-resolved call it had
-	// already run kept the reply open and the continuation's report was appended to the stale one.
-	it("relays only the continuation's report after a failed todo-reminder reply ran a Cursor-resolved call", async () => {
-		const body = await peerWakeRelay(harness => {
-			const resolvedCall: ToolCall & CursorExecResolvedCarrier = {
-				type: "toolCall",
-				id: "exec-1",
-				name: "edit",
-				arguments: { path: "src/a.ts" },
-			};
-			resolvedCall[kCursorExecResolved] = true;
-			harness.emitAssistantText("Line 42 is fine.");
-			harness.emitTodoReminder();
-			harness.emitAssistantContent([resolvedCall], "error");
-			harness.emitAssistantText("Line 42 now handles empty input.");
-		});
-		expect(body).toBe("Line 42 now handles empty input.");
-	});
-
 	it("relays a todo-reminder reply's new report once the reply does more work", async () => {
 		const body = await peerWakeRelay(harness => {
 			harness.emitAssistantText("Line 42 is fine.");
@@ -772,16 +752,15 @@ describe("runSubprocess result acceptance", () => {
 		expect(body).toBe("Line 42 overflows on empty input.");
 	});
 
-	it("does not relay narration that preceded a woken agent's last Cursor-resolved call", async () => {
+	it("does not relay narration that preceded a woken agent's last call", async () => {
 		const body = await peerWakeRelay(harness => {
-			const resolvedCall: ToolCall & CursorExecResolvedCarrier = {
+			const call: ToolCall = {
 				type: "toolCall",
 				id: "exec-1",
 				name: "bash",
 				arguments: { command: "bun test" },
 			};
-			resolvedCall[kCursorExecResolved] = true;
-			harness.emitAssistantContent([{ type: "text", text: "Running the tests." }, resolvedCall]);
+			harness.emitAssistantContent([{ type: "text", text: "Running the tests." }, call]);
 		});
 		expect(body).not.toContain("Running the tests.");
 		expect(body).toContain("produced no output");

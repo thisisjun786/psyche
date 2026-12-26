@@ -295,13 +295,8 @@ function streamUnguarded<TApi extends Api>(
 		return withProviderInFlightLimit(model, options, limited => streamDispatch(model, context, options, limited));
 	}
 	const codec = applyGlyphCodec(context);
-	const execHandlers = options?.execHandlers;
-	const wireOptions: OptionsForApi<TApi> | undefined =
-		execHandlers === undefined ? options : { ...options, execHandlers: codec.wrapCursorExecHandlers(execHandlers) };
 	return codec.wrap(
-		withProviderInFlightLimit(model, wireOptions, limited =>
-			streamDispatch(model, codec.context, wireOptions, limited),
-		),
+		withProviderInFlightLimit(model, options, limited => streamDispatch(model, codec.context, options, limited)),
 	);
 }
 
@@ -436,7 +431,7 @@ function isRetryableUpstreamError(
 	// denied by plan, model policy, or org restriction — a sibling account may
 	// not share it). Explicit account-scoped policy errors such as Codex
 	// `cyber_policy` are likewise rotatable. A denial of only the requested
-	// model (Codex ChatGPT account, Cursor plan, Anthropic model-not-found 404,
+	// model (Codex ChatGPT account, Anthropic model-not-found 404,
 	// agy `Unknown model ID`, Gemini per-user quota model refusal) is rotatable
 	// when its provider and requested model match.
 	// Usage-limit phrasing (Codex's
@@ -552,17 +547,7 @@ function streamSimpleAttempt<TApi extends Api>(
 		return streamSimpleRequest(model, context, options);
 	}
 	const codec = applyGlyphCodec(context);
-	const execHandlers = options.cursorExecHandlers ?? options.execHandlers;
-	const wrappedExecHandlers = execHandlers === undefined ? undefined : codec.wrapCursorExecHandlers(execHandlers);
-	const wireOptions =
-		wrappedExecHandlers === undefined
-			? options
-			: {
-					...options,
-					execHandlers: wrappedExecHandlers,
-					cursorExecHandlers: wrappedExecHandlers,
-				};
-	return codec.wrap(streamSimpleRequest(model, codec.context, wireOptions));
+	return codec.wrap(streamSimpleRequest(model, codec.context, options));
 }
 
 function streamSimpleRequest<TApi extends Api>(
@@ -1003,7 +988,6 @@ function mapOptionsForApi<TApi extends Api>(
 		onPayload: options?.onPayload,
 		onResponse: options?.onResponse,
 		onSseEvent: options?.onSseEvent,
-		execHandlers: options?.execHandlers,
 		fetch: options?.fetch,
 		fallbacks: options?.fallbacks,
 		acceptEmptyResponse: options?.acceptEmptyResponse,

@@ -18,7 +18,7 @@ export type FastServiceTier = "priority" | "ultrafast";
  * sentinel; the rest mirror the wire {@link ServiceTier} values each provider
  * family actually realizes. OpenAI accepts the full set; Anthropic realizes
  * only `priority` (fast mode); Google (Gemini API + Vertex) realizes
- * `flex`/`priority`; Devin realizes only `priority` (its models' fast lanes).
+ * `flex`/`priority`.
  */
 export const SERVICE_TIER_OPENAI_VALUES = [
 	"none",
@@ -31,12 +31,10 @@ export const SERVICE_TIER_OPENAI_VALUES = [
 ] as const;
 export const SERVICE_TIER_ANTHROPIC_VALUES = ["none", "priority"] as const;
 export const SERVICE_TIER_GOOGLE_VALUES = ["none", "flex", "priority"] as const;
-export const SERVICE_TIER_DEVIN_VALUES = ["none", "priority"] as const;
 
 export type ServiceTierOpenAISettingValue = (typeof SERVICE_TIER_OPENAI_VALUES)[number];
 export type ServiceTierAnthropicSettingValue = (typeof SERVICE_TIER_ANTHROPIC_VALUES)[number];
 export type ServiceTierGoogleSettingValue = (typeof SERVICE_TIER_GOOGLE_VALUES)[number];
-export type ServiceTierDevinSettingValue = (typeof SERVICE_TIER_DEVIN_VALUES)[number];
 
 /** Whether a runtime value is a supported OpenAI service-tier setting. */
 export function isServiceTierOpenAISettingValue(value: string): value is ServiceTierOpenAISettingValue {
@@ -61,9 +59,6 @@ export function isServiceTierForFamily(family: string, tier: unknown): tier is S
 			break;
 		case "google":
 			values = SERVICE_TIER_GOOGLE_VALUES;
-			break;
-		case "devin":
-			values = SERVICE_TIER_DEVIN_VALUES;
 			break;
 		default:
 			return false;
@@ -148,15 +143,6 @@ export const SERVICE_TIER_GOOGLE_OPTIONS: ReadonlyArray<SubmenuOption<ServiceTie
 	{ value: "priority", label: "Priority", description: "Faster, higher reliability (Gemini API + Vertex)" },
 ];
 
-export const SERVICE_TIER_DEVIN_OPTIONS: ReadonlyArray<SubmenuOption<ServiceTierDevinSettingValue>> = [
-	{ value: "none", label: "None", description: "Standard lanes" },
-	{
-		value: "priority",
-		label: "Priority",
-		description: "Fast lanes (`-fast`/`-priority`/`-lightning`) where a model has one",
-	},
-];
-
 export const SERVICE_TIER_INHERIT_OPTIONS: ReadonlyArray<SubmenuOption<ServiceTierInheritSettingValue>> = [
 	{ value: "inherit", label: "Inherit", description: "Match the main agent's live per-family tiers" },
 	{ value: "none", label: "None", description: "Standard processing" },
@@ -186,7 +172,7 @@ export function buildServiceTierByFamily(values: Readonly<Record<ServiceTierFami
 
 /**
  * Broadcast a single chosen tier across families, clamped to what each family
- * realizes: OpenAI takes any tier, Anthropic and Devin only `priority`, Google only
+ * realizes: OpenAI takes any tier, Anthropic only `priority`, Google only
  * `flex`/`priority`. Used by the subagent/advisor single-value settings and the
  * `omp bench --service-tier` flag, which apply one tier to whatever family the
  * target model belongs to.
@@ -194,10 +180,7 @@ export function buildServiceTierByFamily(values: Readonly<Record<ServiceTierFami
 export function serviceTierForAllFamilies(tier: ServiceTier | undefined): ServiceTierByFamily {
 	if (!tier) return {};
 	const out: ServiceTierByFamily = { openai: tier };
-	if (tier === "priority") {
-		out.anthropic = "priority";
-		out.devin = "priority";
-	}
+	if (tier === "priority") out.anthropic = "priority";
 	if (tier === "flex" || tier === "priority") out.google = tier;
 	return out;
 }

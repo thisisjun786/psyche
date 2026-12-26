@@ -2,7 +2,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, mock, spyOn } fro
 import type { AgentMessage, SyntheticToolResultDetails } from "@lina-agent-runtime/agent-core";
 import type { AssistantMessage, ToolResultMessage } from "@lina-agent-runtime/ai";
 import * as AIError from "@lina-agent-runtime/ai/error";
-import { kCursorExecResolved } from "@lina-agent-runtime/ai/utils/block-symbols";
 import { getBundledModel } from "@lina-agent-runtime/catalog/models";
 import type { Model, Usage } from "@lina-agent-runtime/catalog/types";
 import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
@@ -54,10 +53,8 @@ const MALFORMED = { errorId: AIError.create(AIError.Flag.MalformedFunctionCall) 
 const REFUSAL: Partial<AssistantMessage> = { stopDetails: { type: "refusal" } };
 const QUOTA = "429 usage_limit_reached: You've reached your ChatGPT plan limit. Try again in ~9701 min.";
 
-function call(id = "call-1", name = "bash", resolved = false): Block {
-	const block: Block = { type: "toolCall", id, name, arguments: { command: "pwd" } };
-	if (resolved) (block as { [kCursorExecResolved]?: true })[kCursorExecResolved] = true;
-	return block;
+function call(id = "call-1", name = "bash"): Block {
+	return { type: "toolCall", id, name, arguments: { command: "pwd" } };
 }
 
 function synthetic(toolCallId = "call-1"): ToolResultMessage<SyntheticToolResultDetails> {
@@ -566,7 +563,10 @@ describe("TurnRecovery replay-unsafe output classification", () => {
 	});
 
 	describe("resolved interrupted tool turns", () => {
-		const cursor = (errorMessage: string): Partial<AssistantMessage> => ({ provider: "cursor", errorMessage });
+		const openrouter = (errorMessage: string): Partial<AssistantMessage> => ({
+			provider: "openrouter",
+			errorMessage,
+		});
 		// Production persists the Transient flag that ProviderResponseError(kind: "incomplete-stream") attaches.
 		const gateway = (errorMessage: string): Partial<AssistantMessage> => ({
 			provider: "opencode-go",
@@ -599,16 +599,16 @@ describe("TurnRecovery replay-unsafe output classification", () => {
 				[`unresolved tool: ${e}`, python(e), [call()], [], undefined],
 			]),
 			[
-				"Cursor NGHTTP2_INTERNAL_ERROR after a marked exec",
-				cursor(INTERNAL),
-				[call("call-1", "bash", true)],
+				"OpenRouter NGHTTP2_INTERNAL_ERROR after a completed tool",
+				openrouter(INTERNAL),
+				[call()],
 				[real()],
 				"stream-stall",
 			],
 			[
-				"Cursor NGHTTP2_REFUSED_STREAM after a marked exec",
-				cursor("Stream closed with error code NGHTTP2_REFUSED_STREAM"),
-				[call("call-1", "bash", true)],
+				"OpenRouter NGHTTP2_REFUSED_STREAM after a completed tool",
+				openrouter("Stream closed with error code NGHTTP2_REFUSED_STREAM"),
+				[call()],
 				[real()],
 				"stream-stall",
 			],
@@ -617,33 +617,33 @@ describe("TurnRecovery replay-unsafe output classification", () => {
 				"Request was aborted.",
 				"The operation was aborted",
 				"The operation was aborted.",
-			].map((e): Row => [`generic abort: ${e}`, cursor(e), [call()], [real()], "reasonless-abort"]),
+			].map((e): Row => [`generic abort: ${e}`, openrouter(e), [call()], [real()], "reasonless-abort"]),
 			[
-				"Cursor HTTP/2 reset after an unmarked MCP result",
-				cursor(INTERNAL),
+				"OpenRouter HTTP/2 reset after an MCP result",
+				openrouter(INTERNAL),
 				[call("m", MCP)],
 				[real("m", MCP)],
 				"stream-stall",
 			],
 			[
-				"Cursor idle stall after an unmarked MCP call",
-				cursor("Provider stream stalled while waiting for the next event"),
+				"OpenRouter idle stall after an MCP call",
+				openrouter("Provider stream stalled while waiting for the next event"),
 				[call("m", MCP)],
 				[real("m", MCP)],
 				"stream-stall",
 			],
 			[
 				"Connect-wrapped NGHTTP2 close",
-				cursor(`Connect error failed_precondition: Error: ${INTERNAL}`),
+				openrouter(`Connect error failed_precondition: Error: ${INTERNAL}`),
 				[call("m", MCP)],
 				[real("m", MCP)],
 				"stream-stall",
 			],
-			["HTTP/2 reset without a result", cursor(INTERNAL), [call("call-1", "bash", true)], [], undefined],
+			["HTTP/2 reset without a result", openrouter(INTERNAL), [call()], [], undefined],
 			[
 				"HTTP/2 CANCEL reset",
-				cursor("Stream closed with error code NGHTTP2_CANCEL"),
-				[call("call-1", "bash", true)],
+				openrouter("Stream closed with error code NGHTTP2_CANCEL"),
+				[call()],
 				[real()],
 				undefined,
 			],
@@ -651,7 +651,6 @@ describe("TurnRecovery replay-unsafe output classification", () => {
 				"OpenAI completions stream closed before a finish_reason was received",
 				"OpenAI responses stream closed before a terminal response event was received",
 				"Codex stream ended before terminal completion event",
-				"Cursor stream ended before turnEnded",
 			].map((e): Row => [`premature close: ${e}`, gateway(e), [call()], [synthetic()], "stream-stall"]),
 			[
 				"premature close without a result",
@@ -667,10 +666,10 @@ describe("TurnRecovery replay-unsafe output classification", () => {
 		});
 
 		it.each([...PYTHON, INTERNAL])("never replays %s", errorMessage => {
-			const extra = errorMessage === INTERNAL ? cursor(INTERNAL) : python(errorMessage);
+			const extra = errorMessage === INTERNAL ? openrouter(INTERNAL) : python(errorMessage);
 			for (const [content, tail] of [
 				[[TEXT], []],
-				[[call("call-1", "bash", true)], [real()]],
+				[[call()], [real()]],
 				[[call()], []],
 			] as [Block[], AgentMessage[]][]) {
 				const message = msg(content, extra);

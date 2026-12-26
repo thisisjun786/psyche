@@ -145,7 +145,7 @@ describe("error-id classification", () => {
 
 	it("does not retry a TLS handshake that completed without negotiating HTTP/2", () => {
 		const errorMessage =
-			'Cursor run transport could not negotiate HTTP/2 with https://api2.cursor.sh: "h2 is not supported". The TLS handshake did not negotiate h2 via ALPN, typically because a TLS-intercepting proxy stripped ALPN.';
+			'Gateway transport could not negotiate HTTP/2 with https://gateway.example: "h2 is not supported". The TLS handshake did not negotiate h2 via ALPN, typically because a TLS-intercepting proxy stripped ALPN.';
 		expect(AIError.retriable(AIError.classifyMessage(message({ errorMessage })))).toBe(false);
 		expect(AIError.isProviderRetryableError(new Error(errorMessage))).toBe(false);
 	});
@@ -284,27 +284,11 @@ describe("error-id classification", () => {
 		expect(AIError.isAuthRetryableError(typedError)).toBe(true);
 	});
 
-	it("classifies only Cursor plan-gate resource exhaustion as account policy", () => {
-		for (const errorMessage of [
-			'Connect error resource_exhausted: Error [details: {"error":"ERROR_RATE_LIMITED_CHANGEABLE","details":{"title":"Named models unavailable","detail":"Free plans can only use Auto."}}]',
-			'Connect error resource_exhausted: Error [details: {"error":"ERROR_RATE_LIMITED_CHANGEABLE","details":{"title":"Model unavailable on Start","detail":"Switch to an included model to continue."}}]',
-		]) {
-			const id = AIError.classifyMessage(
-				message({
-					provider: "cursor",
-					model: "cursor-grok-4.6",
-					errorMessage,
-				}),
-			);
-			expect(AIError.is(id, AIError.Flag.AccountPolicy)).toBe(true);
-			expect(AIError.is(id, AIError.Flag.ContentBlocked)).toBe(true);
-			expect(AIError.retriable(id)).toBe(false);
-		}
-
+	it("does not classify relayed resource exhaustion as account policy", () => {
 		const relayedMessage =
-			'Connect error resource_exhausted: Error [details: {"error":"ERROR_RATE_LIMITED_CHANGEABLE","details":{"title":"Named models unavailable","detail":"Free plans can only use Auto."}}]';
+			'Connect error resource_exhausted: Error [details: {"error":"RESOURCE_EXHAUSTED","details":{"title":"Named models unavailable","detail":"Free plans can only use Auto."}}]';
 		const relayedId = AIError.classifyMessage(
-			message({ provider: "openrouter", model: "cursor-grok-4.6", errorMessage: relayedMessage }),
+			message({ provider: "openrouter", model: "x-ai/grok-4.6", errorMessage: relayedMessage }),
 		);
 		expect(AIError.is(relayedId, AIError.Flag.AccountPolicy)).toBe(false);
 		expect(AIError.is(relayedId, AIError.Flag.ContentBlocked)).toBe(false);
@@ -312,9 +296,9 @@ describe("error-id classification", () => {
 		for (const errorMessage of [
 			"Connect error resource_exhausted: Error",
 			'Connect error resource_exhausted: Error [details: {"details":{"title":"Named models unavailable"}}]',
-			'Connect error resource_exhausted: Error [details: {"error":"ERROR_RATE_LIMITED_CHANGEABLE","details":{"title":"Temporary capacity unavailable"}}]',
+			'Connect error resource_exhausted: Error [details: {"error":"RESOURCE_EXHAUSTED","details":{"title":"Temporary capacity unavailable"}}]',
 		]) {
-			const id = AIError.classifyMessage(message({ provider: "cursor", model: "cursor-grok-4.6", errorMessage }));
+			const id = AIError.classifyMessage(message({ provider: "openrouter", model: "x-ai/grok-4.6", errorMessage }));
 			expect(AIError.is(id, AIError.Flag.AccountPolicy)).toBe(false);
 		}
 	});
@@ -355,16 +339,16 @@ describe("error-id classification", () => {
 		expect(assistant.errorId).toBe(id);
 	});
 
-	it("classifies Cursor NGHTTP2 stream resets as transient", () => {
+	it("classifies gateway NGHTTP2 stream resets as transient", () => {
 		for (const errorMessage of [
 			"Stream closed with error code NGHTTP2_INTERNAL_ERROR",
 			"Stream closed with error code NGHTTP2_REFUSED_STREAM",
 			"Connect error failed_precondition: Error: Stream closed with error code NGHTTP2_REFUSED_STREAM",
 		]) {
 			const assistant = message({
-				api: "cursor-agent",
-				provider: "cursor",
-				model: "composer-2.5",
+				api: "openai-completions",
+				provider: "custom-gateway",
+				model: "mimo",
 				errorMessage,
 			});
 			const id = AIError.classifyMessage(assistant);

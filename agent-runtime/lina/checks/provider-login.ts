@@ -9,7 +9,7 @@ export interface Finding { file: string; rule: string; why: string }
 
 const DROP = "delete the file; LINA reaches models only through the gateway (base URL + key)";
 // Shared OAuth/provider helpers still imported by MCP OAuth or the request path.
-const KEPT_OAUTH = "anthropic|anthropic-constants|callback-server|cursor|device-code|dpop|index|kimi|muse-code|native-scheme-callback|openai-codex|pkce|types|xai-oauth|xiaomi";
+const KEPT_OAUTH = "anthropic|anthropic-constants|callback-server|device-code|dpop|index|kimi|muse-code|native-scheme-callback|openai-codex|pkce|types|xai-oauth|xiaomi";
 
 export const RULES: readonly Rule[] = [
 	{ id: "provider-oauth-flow", why: `${DROP}; a provider sign-in or token refresh flow`, paths: new RegExp(`^packages/ai/src/registry/oauth/(?!(${KEPT_OAUTH})\\.ts$)[^/]+\\.ts$`) },

@@ -51,8 +51,10 @@ A two-word memory such as 비가 왔다 still blocks 아침부터 비가 왔다.
 
 In a meeting the same check protects each participant's earlier views, day
 entries and last note about the other participant. Only the writer's own
-view, note and post may repeat those passages. The meeting's place, topic
-and observed events are shared. When a request is shortened, the worker
+view, note and post may repeat those passages. When both histories contain
+one passage, either writer may reuse it in their own prose. Shared fields
+still reject it unless it appears in the meeting's place, topic or observed
+events. When a request is shortened, the worker
 keeps one original meeting history and its observations locally for this check.
 **The check cannot detect a paraphrase of private history or recalled memory.**
 On the same worker, a retry of that step gets a brief explanation without

@@ -6,10 +6,26 @@ const VIEW: &str = "A tide mark was missing.";
 const NOTE: &str = "Careful eye.";
 
 fn returning() -> (Place, World) {
+    return_with_view("The coast had shifted.")
+}
+
+fn return_with_view(kite: &str) -> (Place, World) {
     let p = start();
-    for t in 0..5 {
+    for t in 0..3 {
         advance(&p.1, t);
     }
+    let todo = next(&p.1);
+    let c = claim(&p.1, &todo, 3);
+    let Todo::Ask(s, runs) = todo else { panic!() };
+    let mut close: Value = serde_json::from_str(&answer(&s).0).unwrap();
+    assert_eq!(close["participant_views"][1]["agent_id"], "kite");
+    close["participant_views"][1]["view"] = json!(kite);
+    let proposal = check(&world(&p.1), &s, &runs.first, close).unwrap();
+    assert_eq!(
+        block(p.1.commit(c, proposal)).unwrap(),
+        Committed::Written(4)
+    );
+    advance(&p.1, 4);
     let Activity::Meet(mut m) = plan().remove(1) else {
         panic!()
     };
@@ -85,20 +101,24 @@ fn history_post_belongs_to_its_author() {
     refused(&w, &s, &run, beat("kite"));
 }
 
-#[test]
-fn history_views_and_notes_follow_the_writer_and_shared_fields_are_checked() {
-    let (p, w) = returning();
+fn develop(p: &Place, w: &World) {
     for (t, event) in [(6, "A chart unfolded."), (7, "A mark emerged.")] {
-        let (s, run) = ask(&w);
+        let (s, run) = ask(w);
         let Claimed::Yours(c) = block(p.1.claim(s.clone(), At(t), 10, 3)).unwrap() else {
             panic!()
         };
-        let proposal = check(&w, &s, &run, json!({"event":event})).unwrap();
+        let proposal = check(w, &s, &run, json!({"event":event})).unwrap();
         assert_eq!(
             block(p.1.commit(c, proposal)).unwrap(),
             Committed::Written(t + 1)
         );
     }
+}
+
+#[test]
+fn history_views_and_notes_follow_the_writer_and_shared_fields_are_checked() {
+    let (p, w) = returning();
+    develop(&p, &w);
     let (s, run) = ask(&w);
     let first = block(p.1.read("world", &owner(), 3, 1)).unwrap();
     let original: Value = serde_json::from_str(&first[0].proposal.body.0).unwrap();
@@ -180,4 +200,55 @@ fn history_accepts_the_original_script_at_a_return_meeting() {
         );
     }
     assert!(block(w.next(&owner(), END)).unwrap().is_none());
+}
+
+const BOTH: &str = "A tide mark was missing. I still feared the storm.";
+#[test]
+fn overlap_never_makes_a_private_passage_a_shared_event() {
+    let (_p, w) = return_with_view(BOTH);
+    let (s, run) = ask(&w);
+    let input: Value = serde_json::from_str(&run.input).unwrap();
+    for person in input["history"].as_array().unwrap() {
+        assert!(
+            person["events"][0]["detail"]
+                .as_str()
+                .unwrap()
+                .contains(VIEW)
+        );
+    }
+    refused(&w, &s, &run, json!({"event":VIEW}));
+}
+
+#[test]
+fn overlap_allows_a_prior_view_in_personal_prose_only() {
+    let (p, w) = return_with_view(BOTH);
+    develop(&p, &w);
+    let (s, run) = ask(&w);
+    let mut minimal = run.clone();
+    while let Some(short) = w.shorter(&s, &minimal) {
+        minimal = short;
+    }
+    assert!(!minimal.input.contains(VIEW));
+    let rows = block(p.1.read("world", &owner(), 3, 1)).unwrap();
+    let first: Value = serde_json::from_str(&rows[0].proposal.body.0).unwrap();
+    let close = json!({"summary":"They compared charts.","participant_views":first["participant_views"],"peer_updates":first["peer_updates"]});
+    for q in [&run, &minimal] {
+        check(&w, &s, q, close.clone()).unwrap();
+        for id in ["reed", "kite"] {
+            let mut own = close.clone();
+            own["post"] = json!({"who":id,"text":VIEW});
+            for update in own["peer_updates"].as_array_mut().unwrap() {
+                if update["agent_id"] == id {
+                    update["note"] = json!(VIEW);
+                }
+            }
+            check(&w, &s, q, own).unwrap();
+        }
+        let mut leaked = close.clone();
+        leaked["participant_views"]["reed"] = json!(BOTH);
+        refused(&w, &s, q, leaked);
+        let mut shared = close.clone();
+        shared["summary"] = json!(VIEW);
+        refused(&w, &s, q, shared);
+    }
 }

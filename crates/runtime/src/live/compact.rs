@@ -5,7 +5,7 @@ use self::cost::Costs;
 use super::{Commit, Error, driver::Driver, stream::Report};
 use crate::host::history;
 use psyche_compact::{Accepted, Budget, Recovery, Reduction, Trigger, plan, recover};
-use psyche_loop::{Do, Event as Input, ModelError as Failure};
+use psyche_loop::{Do, Event as Input};
 use psyche_model::replay::replay;
 use psyche_types::{
     Anchors, Answer, Block, ChildHow, ConversationItem, Entry, Format, How, Item, ModelError,
@@ -262,6 +262,19 @@ impl Driver {
         let attempt = self.run.attempt;
         let overflow = matches!(summary, Summary::Overflow(..));
         self.sync_withdrawals(None).await?;
+        // A change in history invalidates summary text, never a provider wait.
+        if let Some(error) = report.error.take_if(|e| !matches!(e, ModelError::TooLong)) {
+            if !overflow && matches!(error, ModelError::Later { .. }) && !self.run.can_retry() {
+                return self.send_unshortened(report).await;
+            }
+            let failed = self.model_failure(error);
+            let entries = report
+                .receipt
+                .into_iter()
+                .map(|r| Entry::Used(Box::new(r)))
+                .collect();
+            return self.transition(failed, entries).await;
+        }
         let items = self.session.items()?;
         let through = match &summary {
             Summary::Automatic(r) => r.through,
@@ -281,34 +294,6 @@ impl Driver {
                 Do::CallModel { attempt }
             });
             return Ok(());
-        }
-        if !overflow
-            && let Some(error) = report.error.take_if(|e| !matches!(e, ModelError::TooLong))
-        {
-            let failed = self.model_failure(error);
-            // Ask the reducer whether this optional send has another retry.
-            // Exhaustion must leave the ordinary request in Thinking.
-            if !matches!(
-                failed,
-                Input::Failed {
-                    error: Failure::Later,
-                    ..
-                }
-            ) || self
-                .run
-                .clone()
-                .on(failed.clone())
-                .iter()
-                .any(|d| matches!(d, Do::WakeLater { .. }))
-            {
-                let entries = report
-                    .receipt
-                    .into_iter()
-                    .map(|r| Entry::Used(Box::new(r)))
-                    .collect();
-                return self.transition(failed, entries).await;
-            }
-            return self.send_unshortened(report).await;
         }
         let text = match report.error.take() {
             Some(ModelError::TooLong) => None,

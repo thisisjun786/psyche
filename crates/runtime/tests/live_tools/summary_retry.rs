@@ -2,7 +2,7 @@
 use super::*;
 use tokio::time::Instant;
 
-const WINDOWS: [Option<u64>; 1] = [WINDOW];
+const WINDOWS: [Option<u64>; 2] = [WINDOW, None];
 
 fn script(window: Option<u64>, replies: impl IntoIterator<Item = Step>) -> Vec<Step> {
     let mut steps = vec![Batch("one")];

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 mod common;
+#[path = "live/compact_mask.rs"]
+mod compact_mask;
+#[path = "live/rebuild_mask.rs"]
+mod rebuild_mask;
 
 use psyche_outlets::{
     BoxFuture,

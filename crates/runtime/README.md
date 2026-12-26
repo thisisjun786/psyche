@@ -70,6 +70,7 @@ share one durable batch, as do withdrawal and replacement.
 
 Call `host::history::prepare` before **every** send. Supply an async
 compactor that accepts surviving originals and returns a completed summary.
+Summary extraction masks each block before cutting it, so a hidden value split across two blocks can still go undetected.
 The compactor owns chunk boundaries and progress. A failed rebuild leaves
 the original record intact. A changed source set invalidates the result.
 Two failed source checks stop the request. An absent seat is

@@ -106,3 +106,26 @@ def test_extensionless_paths_and_directories(tmp_path):
     assert "README.md:1: pkg/build/" in result.stdout
     assert "README.md:2: pkg/missing" in result.stdout
     assert "README.md:3: former-engine/" in result.stdout
+
+
+def test_a_link_may_escape_punctuation(tmp_path):
+    put(tmp_path, "README.md", "[guide](guide\\(one\\).md)\n[gone](gone\\(one\\).md)\n[ref]: guide\\(one\\).md\n")
+    put(tmp_path, "guide(one).md")
+    result = check(tmp_path)
+    assert result.returncode == 1
+    assert [line for line in result.stdout.splitlines() if line.startswith("README.md")] == ["README.md:2: gone(one).md"]
+
+
+def test_a_question_mark_in_code_is_a_pattern_and_in_a_link_a_query(tmp_path):
+    put(tmp_path, "docs/part1.md")
+    put(tmp_path, "README.md", "`docs/part?.md`\n[one](docs/part1.md?raw=true)\n[two](docs/part2.md?raw=true)\n")
+    result = check(tmp_path)
+    assert result.returncode == 1
+    assert [line for line in result.stdout.splitlines() if line.startswith("README.md")] == ["README.md:3: docs/part2.md"]
+
+
+def test_nothing_inside_a_comment_of_several_lines_is_read(tmp_path):
+    put(tmp_path, "README.md", "<!-- [a](a.md)\n[b](b.md) `docs/b.md`\n[c](c.md) --> [d](d.md)\n")
+    result = check(tmp_path)
+    assert result.returncode == 1
+    assert [line for line in result.stdout.splitlines() if line.startswith("README.md")] == ["README.md:3: d.md"]

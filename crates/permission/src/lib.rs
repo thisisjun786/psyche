@@ -9,6 +9,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The host's policy. Return `None` to request a human decision.
 pub trait Rules: Send + Sync {
     fn may(&self, who: &SessionKey, call: &Call, said_yes: bool) -> Option<bool>;
+
+    /// Does this invocation independently grant a previously approved,
+    /// unstarted action? Interactive hosts ask again by default.
+    fn may_resume(&self, _who: &SessionKey, _call: &Call) -> bool {
+        false
+    }
 }
 
 /// The act number and revision are checked separately from the content digest.
@@ -96,6 +102,10 @@ impl Gate {
 
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    pub fn may_resume(&self, who: &SessionKey, call: &Call) -> bool {
+        self.rules.may_resume(who, call)
     }
 
     pub fn decide(

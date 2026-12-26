@@ -37,8 +37,11 @@ of each refusal and can finish its answer. If any action was refused, `run`
 names the refused tools on stderr and exits with code 6.
 With an unfinished session, `run` records the new words before revival.
 The same run reads them after earlier work settles and before the next
-request. Only acts first proposed after this invocation opened the session
-can use its grant. `run` refuses older permission requests (code 6).
+request. A grant normally covers only acts first proposed after this
+invocation opened the session. An earlier outward act can proceed if the
+journal already records approval for that exact proposal, recovery confirms
+it never started and the current `--allow` covers it. The same rule applies
+in a child. `run` refuses unanswered older permission requests (code 6).
 It always answers `unknown` questions with No, even with `--allow all`,
 and reports the unknown outcome to the model and stderr (code 7). A complete
 answer still prints. Failure (1) takes precedence over unknown outcome (7),

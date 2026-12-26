@@ -20,6 +20,8 @@ mod interruptions;
 mod known_cut;
 #[path = "live_tools/masking.rs"]
 mod masking;
+#[path = "live_tools/renew.rs"]
+mod renew;
 #[path = "live_tools/storage.rs"]
 mod storage;
 #[path = "live_tools/survivors.rs"]

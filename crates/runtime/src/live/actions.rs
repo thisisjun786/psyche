@@ -190,6 +190,13 @@ impl Driver {
                 Mark::Blocked => Outcome::Blocked,
                 Mark::Cut => Outcome::Cut,
                 Mark::Unknown => Outcome::Unknown,
+                // Recovery can return a deferred call to Proposed after a later
+                // sibling was approved. Its placeholder already keeps the order.
+                Mark::Started(_) | Mark::Ready(_) | Mark::Proposed
+                    if self.deferred(&items, &id, a)? =>
+                {
+                    continue;
+                }
                 Mark::Started(_) | Mark::Ready(_) | Mark::Proposed => break,
                 // After a crash Ask may be durable before AskPerson has
                 // written the question that permits a Pending placeholder.
@@ -238,6 +245,17 @@ impl Driver {
         }
         Ok(entries)
     }
+    // Providers may reuse a call ID, so only a placeholder after this
+    // proposal belongs to it.
+    fn deferred(&self, items: &[Item], id: &str, act: Act) -> Result<bool, Error> {
+        let proposal = self
+            .session
+            .proposed(self.session.run(), act.id)
+            .ok_or(Error::Invalid("missing proposal"))?;
+        Ok(items.iter().any(|i| {
+            i.seq > proposal && matches!(&i.event, Entry::Pending { id: other } if other == id)
+        }))
+    }
     pub(super) async fn settled(&mut self) -> Result<(), Error> {
         let entries = self.complete_slots(vec![])?;
         self.session.record_batch(entries).await?;
@@ -254,16 +272,11 @@ impl Driver {
         self.settled().await?;
         let items = self.session.items()?;
         for (id, c) in self.calls()? {
-            let proposal = self
-                .session
-                .proposed(self.session.run(), c.act.id)
-                .ok_or(Error::Invalid("missing proposal"))?;
             if matches!(
                 self.run.acts[c.act.id as usize].1,
                 Mark::Waiting | Mark::Answered | Mark::Handed
-            ) && !items.iter().any(|i| {
-                i.seq > proposal && matches!(&i.event, Entry::Pending { id: other } if *other == id)
-            }) {
+            ) && !self.deferred(&items, &id, c.act)?
+            {
                 self.session.record(Entry::Pending { id }).await?;
             }
         }

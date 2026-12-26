@@ -145,7 +145,7 @@ fn a_light_exchange_goes_on_from_what_both_went_through() {
         occurred: AT - minutes * MINUTE,
         learned: AT - minutes * MINUTE,
         place: None,
-        with: vec![],
+        with: vec!["kite".into(), "reed".into()],
         what: what.into(),
         felt: Some("Private worry.".into()),
     };
@@ -154,6 +154,11 @@ fn a_light_exchange_goes_on_from_what_both_went_through() {
         known(12, 20, "Kite apologized."),
         known(13, 10, "They shook hands."),
     ];
+    // The same words at the same minute, but in two places.
+    let apart = Known {
+        with: vec![],
+        ..known(17, 3, "Swept the floor.")
+    };
     l.known.insert(
         "kite".into(),
         [
@@ -161,6 +166,7 @@ fn a_light_exchange_goes_on_from_what_both_went_through() {
             &[
                 known(14, 5, "Kite sulked."),
                 known(16, 4, "Kite came to pry."),
+                apart.clone(),
             ],
         ]
         .concat(),
@@ -172,6 +178,7 @@ fn a_light_exchange_goes_on_from_what_both_went_through() {
             &[
                 known(15, 5, "Reed sighed."),
                 known(16, 4, "Reed came to hide."),
+                apart,
             ],
         ]
         .concat(),
@@ -191,6 +198,7 @@ fn a_light_exchange_goes_on_from_what_both_went_through() {
         "Reed sighed.",
         "Kite came to pry.",
         "Reed came to hide.",
+        "Swept the floor.",
     ] {
         assert!(!runs.first.input.contains(private));
     }

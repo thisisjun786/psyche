@@ -31,8 +31,13 @@ fn earlier(life: &Life, at: Ms, e: &Encounter) -> Vec<Value> {
         k.how == How::TookPart
             && k.occurred < at
             && !k.what.is_empty()
-            && b.iter()
-                .any(|o| o.seq == k.seq && o.how == How::TookPart && o.what == k.what)
+            && k.with.contains(&e.agents[1])
+            && b.iter().any(|o| {
+                o.seq == k.seq
+                    && o.how == How::TookPart
+                    && o.with.contains(&e.agents[0])
+                    && o.what == k.what
+            })
     };
     let mut last: Vec<_> = a
         .iter()

@@ -88,6 +88,31 @@ async fn with_waiter(db: &mut Client, cfg: &Config, id: i64) {
 }
 
 pub async fn plan(db: &mut Client, id: i64, root: &str, expected: i64) {
+    if expected == 3 {
+        // The isolated benchmark and the full sweep leave different data
+        // distributions. Compare the original plan on this very same seat.
+        explain(
+            db,
+            id,
+            root,
+            expected,
+            "baseline",
+            include_str!("baseline.sql"),
+        )
+        .await;
+    }
+    explain(
+        db,
+        id,
+        root,
+        expected,
+        "current",
+        include_str!("../../src/withdraw.sql"),
+    )
+    .await;
+}
+
+async fn explain(db: &mut Client, id: i64, root: &str, expected: i64, label: &str, sql: &str) {
     let tx = db.transaction().await.unwrap();
     tx.query_one(
         "SELECT id FROM psyche_seat.seats WHERE id=$1 FOR UPDATE",
@@ -95,8 +120,7 @@ pub async fn plan(db: &mut Client, id: i64, root: &str, expected: i64) {
     )
     .await
     .unwrap();
-    let sql = include_str!("../../src/withdraw.sql");
-    println!("withdraw plan affected={expected}");
+    println!("withdraw plan {label} affected={expected}");
     let explain = format!("EXPLAIN (ANALYZE, BUFFERS) {sql}");
     let start = Instant::now();
     let rows = tx.query(&explain, &[&id, &root]).await.unwrap();
@@ -120,28 +144,35 @@ pub async fn plan(db: &mut Client, id: i64, root: &str, expected: i64) {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable databases for fresh withdrawal plans"]
-async fn fresh_fanout() {
+#[ignore = "requires disposable databases for withdrawal plans"]
+async fn fanout() {
     let admin = client().await;
-    for descendants in [4_000_i64, 8_000, 16_000, 16_386] {
-        let database = name("fanout");
-        admin
-            .batch_execute(&format!("CREATE DATABASE {database}"))
-            .await
-            .unwrap();
-        let mut cfg = config();
-        cfg.dbname(&database);
-        let (mut db, driver) = cfg.connect(NoTls).await.unwrap();
-        tokio::spawn(driver);
-        let seat = PostgresSeat::open(cfg.clone(), "fanout").await.unwrap();
-        let id: i64 = db
-            .query_one("SELECT id FROM psyche_seat.seats WHERE name='fanout'", &[])
-            .await
-            .unwrap()
-            .get(0);
-        // Same root, line, copy, fan-out and independent record as the server
-        // sweep. Prevent an automatic statistics refresh racing the first query.
-        db.batch_execute(&format!(
+    for descendants in [2_i64, 4_000, 8_000, 16_000, 16_386] {
+        for stats in ["fresh", "analyzed"] {
+            compare(&admin, descendants, stats).await;
+        }
+    }
+}
+
+async fn compare(admin: &Client, descendants: i64, stats: &str) {
+    let database = name("fanout");
+    admin
+        .batch_execute(&format!("CREATE DATABASE {database}"))
+        .await
+        .unwrap();
+    let mut cfg = config();
+    cfg.dbname(&database);
+    let (mut db, driver) = cfg.connect(NoTls).await.unwrap();
+    tokio::spawn(driver);
+    let seat = PostgresSeat::open(cfg.clone(), "fanout").await.unwrap();
+    let id: i64 = db
+        .query_one("SELECT id FROM psyche_seat.seats WHERE name='fanout'", &[])
+        .await
+        .unwrap()
+        .get(0);
+    // Same root, line, copy, fan-out and independent record as the server
+    // sweep. Prevent an automatic statistics refresh racing the first query.
+    db.batch_execute(&format!(
             "ALTER TABLE psyche_seat.sources SET (autovacuum_enabled=false);
              ALTER TABLE psyche_seat.edges SET (autovacuum_enabled=false);
              ALTER TABLE psyche_seat.seats SET (autovacuum_enabled=false);
@@ -166,30 +197,41 @@ async fn fresh_fanout() {
              SELECT seat,parents[1],seq FROM psyche_seat.records WHERE seq<={descendants};
              COMMIT;"
         )).await.unwrap();
-        println!("fresh descendants={descendants}");
-        plan(&mut db, id, "journal", descendants + 1).await;
-        if descendants == 16_000 {
-            with_waiter(&mut db, &cfg, id).await;
-        } else {
-            let start = Instant::now();
-            seat.withdraw("journal").await.unwrap();
-            println!("descendants={descendants} withdrawal={:?}", start.elapsed());
-        }
-        let falls = seat
-            .fallen_since(0, descendants as usize + 2)
-            .await
-            .unwrap();
-        assert_eq!(falls.len(), descendants as usize + 1);
-        assert_eq!(falls[0].1.id, "journal");
-        for (i, (cursor, source)) in falls.iter().enumerate().skip(1) {
-            assert_eq!(*cursor, i as u64 + 1);
-            assert_eq!(source.id, format!("record:{i}"));
-        }
-        drop(seat);
-        drop(db);
-        admin
-            .batch_execute(&format!("DROP DATABASE {database} WITH (FORCE)"))
-            .await
-            .unwrap();
+    if descendants == 2 {
+        seat.start("measure").await.unwrap();
+        super::fill(&db, id, 4).await;
+        println!("three affected rows among 200000 records");
     }
+    if stats == "analyzed" {
+        db.batch_execute(
+            "ANALYZE psyche_seat.sources; ANALYZE psyche_seat.edges; ANALYZE psyche_seat.seats",
+        )
+        .await
+        .unwrap();
+    }
+    println!("{stats} descendants={descendants}");
+    plan(&mut db, id, "journal", descendants + 1).await;
+    if descendants == 16_000 {
+        with_waiter(&mut db, &cfg, id).await;
+    } else {
+        let start = Instant::now();
+        seat.withdraw("journal").await.unwrap();
+        println!("descendants={descendants} withdrawal={:?}", start.elapsed());
+    }
+    let falls = seat
+        .fallen_since(0, descendants as usize + 2)
+        .await
+        .unwrap();
+    assert_eq!(falls.len(), descendants as usize + 1);
+    assert_eq!(falls[0].1.id, "journal");
+    for (i, (cursor, source)) in falls.iter().enumerate().skip(1) {
+        assert_eq!(*cursor, i as u64 + 1);
+        assert_eq!(source.id, format!("record:{i}"));
+    }
+    drop(seat);
+    drop(db);
+    admin
+        .batch_execute(&format!("DROP DATABASE {database} WITH (FORCE)"))
+        .await
+        .unwrap();
 }

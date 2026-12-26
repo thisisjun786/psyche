@@ -139,6 +139,29 @@ async fn sparse_owner_pages() {
         .unwrap();
 }
 
+async fn fill(db: &Client, id: i64, first: i64) {
+    // Load the same tables and indexes as a one-record commit, without
+    // including setup round trips in operation timings.
+    db.batch_execute(&format!(
+        "BEGIN;
+         UPDATE psyche_seat.seats SET last_record=200000 WHERE id={id};
+         INSERT INTO psyche_seat.completions
+         SELECT {id},'measure',ARRAY['bench','p','a'],'step:'||n,n,ARRAY[n::bigint]
+         FROM generate_series({first},200000) n;
+         INSERT INTO psyche_seat.sources(seat,id,revision)
+         SELECT {id}, prefix||n,1 FROM generate_series({first},200000) n
+         CROSS JOIN unnest(ARRAY['record:','source:']) prefix;
+         INSERT INTO psyche_seat.records
+         SELECT {id},n,'measure',ARRAY['bench','p','a'],'step:'||n,'note',1,'{{}}',
+                ARRAY['source:'||n],ARRAY[1::bigint] FROM generate_series({first},200000) n;
+         INSERT INTO psyche_seat.edges
+         SELECT {id},'source:'||n,n FROM generate_series({first},200000) n;
+         COMMIT;"
+    ))
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires a disposable database and 200000 records"]
 async fn indexed_withdrawal_at_scale() {
@@ -154,28 +177,31 @@ async fn indexed_withdrawal_at_scale() {
         .await
         .unwrap()
         .get(0);
-    // Load the same tables and indexes as a one-record commit, without
-    // including setup round trips in operation timings.
-    db.batch_execute(&format!(
-        "BEGIN;
-         UPDATE psyche_seat.seats SET last_record=200000 WHERE id={id};
-         INSERT INTO psyche_seat.completions
-         SELECT {id},'measure',ARRAY['bench','p','a'],'step:'||n,n,ARRAY[n::bigint]
-         FROM generate_series(1,200000) n;
-         INSERT INTO psyche_seat.sources(seat,id,revision)
-         SELECT {id}, prefix||n,1 FROM generate_series(1,200000) n
-         CROSS JOIN unnest(ARRAY['record:','source:']) prefix;
-         INSERT INTO psyche_seat.records
-         SELECT {id},n,'measure',ARRAY['bench','p','a'],'step:'||n,'note',1,'{{}}',
-                ARRAY['source:'||n],ARRAY[1::bigint] FROM generate_series(1,200000) n;
-         INSERT INTO psyche_seat.edges
-         SELECT {id},'source:'||n,n FROM generate_series(1,200000) n;
-         COMMIT;
-         ANALYZE psyche_seat.sources; ANALYZE psyche_seat.records;
-         ANALYZE psyche_seat.completions; ANALYZE psyche_seat.edges;"
-    ))
+    fill(&db, id, 1).await;
+    db.batch_execute(
+        "ANALYZE psyche_seat.sources; ANALYZE psyche_seat.records;
+         ANALYZE psyche_seat.completions; ANALYZE psyche_seat.edges;",
+    )
     .await
     .unwrap();
+    for row in db
+        .query(
+            "SELECT tablename,attname,n_distinct,most_common_freqs[1] FROM pg_stats
+         WHERE schemaname='psyche_seat' AND tablename IN ('edges','sources')
+         AND attname IN ('id','parent','seat','fallen') ORDER BY 1,2",
+            &[],
+        )
+        .await
+        .unwrap()
+    {
+        println!(
+            "{}.{} n_distinct={} top_frequency={:?}",
+            row.get::<_, String>(0),
+            row.get::<_, String>(1),
+            row.get::<_, f32>(2),
+            row.get::<_, Option<f32>>(3)
+        );
+    }
     let who = Owner::new("bench", "p", "a").unwrap();
     assert_eq!(
         seat.read("measure", &who, 199999, 2).await.unwrap().len(),

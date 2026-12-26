@@ -139,12 +139,7 @@ pub struct Moirai {
     urgency: Urgency,
     // The driver calls shorter and give_up on the same worker. Only the
     // committed proposal owns progress across processes.
-    shortened: Mutex<HashMap<Owner, (StepKey, Shortening)>>,
-}
-
-enum Shortening {
-    Unread(Vec<String>),
-    Deferred,
+    shortened: Mutex<HashMap<Owner, (StepKey, Vec<String>)>>,
 }
 
 fn sources(line: &Line) -> impl Iterator<Item = &SourceRef> {
@@ -178,18 +173,6 @@ struct Pending {
     draft: Option<Record>,
 }
 
-// The synchronous shorter callback cannot await a seat. A word-free
-// deferral receipt leaves the same stage pending under a fresh claim.
-fn attempt(base: StepKey, records: &[Record]) -> StepKey {
-    let mut key = base.clone();
-    for row in records {
-        if row.key == key && row.proposal.kind == "defer" {
-            key = StepKey(format!("retry/{}/{}", row.seq, base.0));
-        }
-    }
-    key
-}
-
 // The draw owns the continuation even if its check rejects every candidate.
 fn pending(
     source: &SourceRef,
@@ -198,7 +181,7 @@ fn pending(
 ) -> Result<Option<Pending>, WorkerError> {
     let mut range = Vec::new();
     loop {
-        let draw = attempt(part_key("draw", source, &range), records);
+        let draw = part_key("draw", source, &range);
         if !done.contains(&draw) {
             return Ok(Some(Pending {
                 key: draw,
@@ -209,7 +192,7 @@ fn pending(
         let Some(row) = records.iter().find(|r| r.key == draw) else {
             return Ok(None);
         };
-        let verify = attempt(part_key("verify", source, &range), records);
+        let verify = part_key("verify", source, &range);
         if row.proposal.kind == "draft" && !done.contains(&verify) {
             return Ok(Some(Pending {
                 key: verify,

@@ -26,10 +26,10 @@ the request. If no lines survive, an empty result advances the stretch.
 The claim guards the stretch and all exposed sources until commit. Only
 quoted lines remain dependencies of the settled facts.
 
-Shortening rechecks the batch. A withdrawal invalidates the claim. If the
-seat cannot immediately answer the synchronous callback, the driver records
-a word-free `defer` receipt. The next worker awaits the check and prepares
-the shorter request under a fresh key, including after a restart.
+Shortening keeps the original claim and its full basis. The driver and
+private host must await the source check before sending a shortened
+request. A pending check never counts as a failed shortening. Withdrawal
+invalidates the claim even if it happens after dispatch.
 
 The host can also offer `Remember` as an outward tool during a session.
 Pass the original person line to `keep` or `replace`. For `replace`, select

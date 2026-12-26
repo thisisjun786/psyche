@@ -714,7 +714,7 @@ fn fallen_uncertain_retries_and_commit_refuses_a_late_withdrawal() {
 }
 
 #[test]
-fn fallen_after_draw_never_reaches_shorter_or_its_continuation() {
+fn fallen_after_draw_blocks_shortened_dispatch_and_leaves_the_continuation() {
     let dir = Scratch::new();
     let seat = dir.open();
     let owner = Owner::new("app", "person", "agent").unwrap();
@@ -734,7 +734,10 @@ fn fallen_after_draw_never_reaches_shorter_or_its_continuation() {
         panic!()
     };
     seat.withdraw("e");
-    assert!(w.shorter(&step, &run).is_none());
+    let short = w.shorter(&step, &run).unwrap();
+    assert!(short.input.contains("Forgotten."));
+    // The host checks the original basis before sending the shortened run.
+    assert_eq!(block(seat.fallen(&step.basis)).unwrap(), [source("e")]);
     assert_eq!(
         block(seat.commit(c, w.give_up(&step))).unwrap(),
         Committed::Refused(psyche_outlets::commit::Refusal::Withdrawn)
@@ -764,7 +767,96 @@ fn fallen_after_draw_never_reaches_shorter_or_its_continuation() {
 }
 
 #[test]
-fn fallen_unavailable_at_shorter_defers_across_reopen() {
+fn long_stretch_progress_is_independent_of_first_poll_readiness() {
+    for pending in [true, false] {
+        let dir = Scratch::new();
+        let mut seat = Seat::open(&dir.0);
+        seat.pending_first = pending;
+        let seat = Arc::new(seat);
+        block(seat.start("moirai")).unwrap();
+        let owner = Owner::new("app", "person", "agent").unwrap();
+        let s = stretch_of(
+            "long",
+            (0..24)
+                .map(|i| {
+                    said(
+                        &format!("line-{i}"),
+                        if i % 3 == 2 { By::Agent } else { By::Person },
+                        "I sail.",
+                    )
+                })
+                .collect(),
+        );
+        let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
+        let mut outcomes = Vec::new();
+        let mut consecutive = 0;
+        while let Some(todo) = block(w.next(&owner, END)).unwrap() {
+            let Todo::Ask(step, runs) = todo else {
+                panic!("expected a request")
+            };
+            let Claimed::Yours(c) = block(seat.claim(step.clone(), END, 100, 3)).unwrap() else {
+                panic!()
+            };
+            let mut run = *runs.first;
+            let mut data: Value = serde_json::from_str(&run.input).unwrap();
+            // The driver allows a single shortening per claim.
+            if data["lines"].as_array().unwrap().len() > 8
+                && let Some(short) = w.shorter(&step, &run)
+            {
+                run = short;
+                data = serde_json::from_str(&run.input).unwrap();
+            }
+            let lines = data["lines"].as_array().unwrap();
+            let proposal = if lines.len() > 8 {
+                consecutive += 1;
+                w.give_up(&step)
+            } else {
+                consecutive = 0;
+                let answer = if let Some(draft) = data.get("draft") {
+                    json!({"keep":(0..draft["facts"].as_array().unwrap().len()).collect::<Vec<_>>()})
+                } else {
+                    let facts: Vec<_> = lines
+                        .iter()
+                        .filter(|l| l["by"] == "person")
+                        .map(|l| {
+                            fact(
+                                &said(l["id"].as_str().unwrap(), By::Person, "I sail."),
+                                "I sail.",
+                            )
+                        })
+                        .collect();
+                    json!({"facts": facts})
+                };
+                w.read(
+                    &step,
+                    &[Asked {
+                        run: &run,
+                        answer: &Json(answer.to_string()),
+                    }],
+                )
+                .unwrap()
+            };
+            outcomes.push(proposal.kind.clone());
+            assert!(matches!(
+                block(seat.commit(c, proposal)).unwrap(),
+                Committed::Written(_)
+            ));
+            assert!(
+                consecutive < 3,
+                "halted with pending={pending}: {outcomes:?}"
+            );
+            assert!(outcomes.len() <= 5);
+        }
+        assert_eq!(outcomes, ["give_up", "draft", "memory", "draft", "memory"]);
+        assert_eq!(
+            seat.fallen_calls.load(std::sync::atomic::Ordering::Relaxed),
+            5
+        );
+    }
+}
+
+#[test]
+fn unavailable_dispatch_guard_leaves_the_same_step_across_reopen() {
     use std::sync::atomic::Ordering::Relaxed;
     for verify in [false, true] {
         let dir = Scratch::new();
@@ -790,16 +882,17 @@ fn fallen_unavailable_at_shorter_defers_across_reopen() {
             panic!()
         };
         seat.unavailable.store(true, Relaxed);
-        assert!(w.shorter(&step, &run).is_none());
-        assert!(matches!(
-            block(seat.commit(c, w.give_up(&step))).unwrap(),
-            Committed::Written(_)
-        ));
+        let short = w.shorter(&step, &run).unwrap();
+        assert!(block(seat.fallen(&step.basis)).is_err());
+        block(seat.release(c)).unwrap();
         let reopened = dir.open();
         let resumed = worker_on(&reopened, vec![(s.source.clone(), Some(s))]);
         let (again, request) = next_ask(&resumed, &owner);
-        assert_ne!(step.key, again.key);
-        assert_eq!(run.label, request.label);
+        assert_eq!(step, again);
+        assert_eq!(run.input, request.input);
+        let request = resumed.shorter(&again, &request).unwrap();
+        assert_eq!(short.input, request.input);
+        assert!(block(reopened.fallen(&again.basis)).unwrap().is_empty());
         assert!(request.input.contains("I sail."));
         assert!(!request.input.contains("Context."));
         settle_with(
@@ -811,7 +904,7 @@ fn fallen_unavailable_at_shorter_defers_across_reopen() {
             } else {
                 json!({"facts":[]})
             },
-            false,
+            true,
         );
         if !verify {
             let (_, rest) = next_ask(&resumed, &owner);

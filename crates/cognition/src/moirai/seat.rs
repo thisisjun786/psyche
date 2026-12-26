@@ -123,6 +123,7 @@ pub struct Seat {
     pause: bool,
     pub fallen_calls: std::sync::atomic::AtomicUsize,
     pub unavailable: std::sync::atomic::AtomicBool,
+    pub pending_first: bool,
 }
 
 impl Seat {
@@ -133,6 +134,7 @@ impl Seat {
             pause: false,
             fallen_calls: Default::default(),
             unavailable: Default::default(),
+            pending_first: false,
         }
     }
 
@@ -391,6 +393,18 @@ impl Commit for Seat {
         Box::pin(async move {
             use std::sync::atomic::Ordering::Relaxed;
             self.fallen_calls.fetch_add(1, Relaxed);
+            if self.pending_first {
+                let mut first = true;
+                std::future::poll_fn(|cx| {
+                    if std::mem::take(&mut first) {
+                        cx.waker().wake_by_ref();
+                        std::task::Poll::Pending
+                    } else {
+                        std::task::Poll::Ready(())
+                    }
+                })
+                .await;
+            }
             if self.unavailable.load(Relaxed) {
                 return Err(Unsure("source check unavailable".into()));
             }

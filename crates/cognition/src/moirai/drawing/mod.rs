@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
 //! The replaceable drawing method. Only this adapter splits drawing across
 //! the driver's request, shortening and answer callbacks.
-use super::{ENGINE, Material, Moirai, Shortening, VERSION, part_key};
+use super::{ENGINE, Material, Moirai, VERSION, part_key};
 use psyche_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Proposal, Step},
@@ -69,7 +69,6 @@ fn prepare(
             .as_array()
             .is_some_and(|facts| facts.iter().any(|f| f.get("replaces").is_some()))
         {
-            input["draw"] = json!(row.key.0);
             step.basis.push(psyche_outlets::outlets::SourceRef {
                 id: format!("record:{}", row.seq),
                 revision: 1,
@@ -111,13 +110,6 @@ fn prepare(
         },
     };
     journal::configure(&mut run, verify);
-    // A deferred TooLong reply already asked for the smaller request.
-    // Do that here under next's awaited check, even on an asynchronous seat.
-    if step.key.0.starts_with("retry/")
-        && let Some(smaller) = worker.reduce(&step, &run, input)
-    {
-        run = smaller;
-    }
     Ok(Todo::Ask(step, Runs::one(run)))
 }
 
@@ -130,16 +122,9 @@ fn material(step: &Step, asked: &Private) -> Option<Value> {
         "draw"
     };
     let range: Vec<String> = serde_json::from_value(data["range"].clone()).ok()?;
-    let base = part_key(stage, source, &range);
-    let key = step
-        .key
-        .0
-        .strip_prefix("retry/")
-        .and_then(|s| s.split_once('/'))
-        .map_or(step.key.0.as_str(), |(_, key)| key);
     (step.owner == asked.owner
         && step.engine == ENGINE
-        && key == base.0
+        && step.key == part_key(stage, source, &range)
         && data["step"] == step.key.0
         && data["at"].is_u64())
     .then_some(data)
@@ -203,59 +188,25 @@ impl Worker for Moirai {
         draw(step, &input, answer)
     }
 
-    fn shorter(&self, step: &Step, asked: &Private) -> Option<Private> {
-        use std::task::{Context, Poll, Waker};
-        let input = material(step, asked)?;
-        if step.key.0.starts_with("retry/") {
-            return None;
-        }
-        // Never block the driver's executor. A stale claim will be refused
-        // by commit. An uncertain check needs another asynchronous next.
-        match self
-            .seat
-            .fallen(&step.basis)
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(Ok(gone)) if gone.is_empty() => {}
-            Poll::Ready(Ok(_)) => return None,
-            Poll::Pending | Poll::Ready(Err(_)) => {
-                self.shortened
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(step.owner.clone(), (step.key.clone(), Shortening::Deferred));
-                return None;
-            }
-        }
-        self.reduce(step, asked, input)
-    }
-
     fn give_up(&self, step: &Step) -> Proposal {
         let pending = self
             .shortened
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut body = json!({});
-        if let Some((key, outcome)) = pending.get(&step.owner)
+        if let Some((key, unread)) = pending.get(&step.owner)
             && *key == step.key
         {
-            match outcome {
-                Shortening::Unread(unread) => body["unread"] = json!(unread),
-                Shortening::Deferred => {
-                    let mut receipt = proposal(step, At(0), "defer", body);
-                    receipt.made_from.clear();
-                    return receipt;
-                }
-            }
+            body["unread"] = json!(unread);
         }
         let mut receipt = proposal(step, At(0), "give_up", body);
         receipt.made_from.truncate(1);
         receipt
     }
-}
 
-impl Moirai {
-    fn reduce(&self, step: &Step, asked: &Private, mut input: Value) -> Option<Private> {
+    fn shorter(&self, step: &Step, asked: &Private) -> Option<Private> {
+        // The host awaits the full claim basis again before dispatch.
+        let mut input = material(step, asked)?;
         let mut messages = input["lines"].take();
         let messages = messages.as_array_mut()?;
         if messages.len() < 2 {
@@ -287,10 +238,7 @@ impl Moirai {
             self.shortened
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(
-                    step.owner.clone(),
-                    (step.key.clone(), Shortening::Unread(unread)),
-                );
+                .insert(step.owner.clone(), (step.key.clone(), unread));
         }
         input["lines"] = json!(messages);
         let mut run = asked.clone();

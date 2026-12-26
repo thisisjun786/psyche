@@ -271,7 +271,13 @@ impl Backend for App {
         let journal = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
+        let journal = journal.with_hidden(hidden.clone());
         let items = journal.items().map_err(storage)?;
+        let mut update = if items.is_empty() {
+            None
+        } else {
+            crate::guides::on_resume(&items, &folder.guides, |s| journal.stored_text(s))
+        };
         drop(journal);
         let resumed = !items.is_empty();
         let mut opening = settings(&key, &options, &folder, &items)?;
@@ -346,11 +352,23 @@ impl Backend for App {
                 &mut folder.instructions,
             )?;
         }
-        let plugs = assembly::assemble(
-            plugs,
-            folder.instructions,
-            input::opening_notes(&folder.guides),
-        );
+        let active = items.last().is_some_and(|last| {
+            let mut run = items.iter().rev().take_while(|i| i.run == last.run);
+            !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
+                && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
+        });
+        if active && matches!(start, Start::Run(_)) && update.is_some() {
+            let pending = std::sync::Mutex::new(update.take());
+            plugs
+                .heard
+                .push(Box::new(assembly::RecoveredFolder(pending)));
+        }
+        let guides = if resumed {
+            Vec::new()
+        } else {
+            input::opening_notes(&folder.guides)
+        };
+        let plugs = assembly::assemble(plugs, folder.instructions, guides);
         parts.plugs = Dispatcher::new(plugs)
             .map_err(|_| Failure::new(Exit::Config, "invalid plug registration"))?;
         let how = if resumed || matches!(start, Start::Resume) {
@@ -373,9 +391,23 @@ impl Backend for App {
         let mut background = crate::background::Background::new(options.wait_engines);
         let model = opening.model.clone();
         let effort = opening.effort.clone();
+        let mut first = first;
+        let delayed = if !active && update.is_some() {
+            first.take()
+        } else {
+            None
+        };
         let live = rt
             .block_on(app.open(key.clone(), opening, how, first))
             .map_err(|e| runtime_failure(e, &hidden))?;
+        if !active && let Some(note) = update.take() {
+            rt.block_on(live.add_note("folder".into(), input::guide_note(note)))
+                .map_err(|e| runtime_failure(e, &hidden))?;
+            if let Some((words, delivery)) = delayed {
+                rt.block_on(live.say(words, delivery))
+                    .map_err(|e| runtime_failure(e, &hidden))?;
+            }
+        }
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;
         }
@@ -399,7 +431,7 @@ impl Backend for App {
             db,
             key,
             events,
-            (resumed, with_words, background),
+            (resumed, with_words, background, update),
             interrupted,
         )
     }

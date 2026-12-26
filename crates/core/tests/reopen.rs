@@ -32,7 +32,183 @@ fn reply(format: Format, text: &str) -> String {
     events.iter().map(|e| format!("data: {e}\n\n")).collect()
 }
 
+struct Fixture {
+    root: tempfile::TempDir,
+    gateway: Gateway,
+}
+
+impl Fixture {
+    fn new(replies: usize) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("work")).unwrap();
+        Self {
+            root,
+            gateway: Gateway::new(vec![reply(Format::Responses, "DONE"); replies]),
+        }
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = binary();
+        cmd.current_dir(self.root.path().join("work"))
+            .env("PSYCHE_HOME", self.root.path());
+        cmd
+    }
+
+    fn run(&self, session: &str) {
+        let output = self
+            .command()
+            .env("ICARUS_BASE_URL", self.gateway.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .env("PSYCHE_FORMAT", Format::Responses.name())
+            .args(["run", "--model", "fixture", "--session", session])
+            .args(["--engines", "none", "Hello"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    fn fork(&self, target: &str, code: i32) {
+        let output = self
+            .command()
+            .args(["fork", "source", target])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+    }
+}
+
+#[test]
+fn fork_missing_source_is_a_session_error() {
+    Fixture::new(0).fork("copy", 4);
+}
+
+#[test]
+fn fork_unreadable_directory_is_a_session_error() {
+    let fixture = Fixture::new(0);
+    std::fs::write(fixture.root.path().join("sessions"), "not a directory").unwrap();
+    fixture.fork("copy", 4);
+}
+
+#[tokio::test]
+async fn fork_busy_source_is_a_session_error() {
+    use psyche_outlets::Store;
+    let fixture = Fixture::new(1);
+    fixture.run("source");
+    let db = psyche_record::Sessions::at(fixture.root.path().join("sessions"));
+    let key = psyche_types::SessionKey {
+        owner: psyche_types::Owner::new("psyche", "local", "core").unwrap(),
+        name: "source".into(),
+    };
+    let lock = db.resume(&key).unwrap();
+    lock.open(key).await.unwrap();
+    fixture.fork("copy", 4);
+    drop(lock);
+    fixture.fork("copy", 0);
+}
+
+#[test]
+fn fork_target_over_111_bytes_is_bad_input() {
+    let fixture = Fixture::new(1);
+    fixture.run("source");
+    fixture.fork(&"a".repeat(111), 0);
+    fixture.fork(&"a".repeat(112), 2);
+}
+
+#[test]
+fn changed_guides_survive_a_fork_and_unchanged_reopens() {
+    let fixture = Fixture::new(5);
+    let guide = fixture.root.path().join("work/AGENTS.md");
+    std::fs::write(&guide, "first-guide").unwrap();
+    fixture.run("source");
+    std::fs::write(&guide, "second-guide").unwrap();
+    fixture.run("source");
+    fixture.run("source");
+    fixture.fork("copy", 0);
+    fixture.run("copy");
+    std::fs::write(&guide, "third-guide").unwrap();
+    fixture.run("copy");
+    let requests = fixture.gateway.requests();
+    assert_eq!(requests.len(), 5);
+    for (index, request) in requests.iter().enumerate() {
+        let body = request.to_string();
+        assert_eq!(body.matches("first-guide").count(), 1);
+        assert_eq!(body.matches("second-guide").count(), usize::from(index > 0));
+        assert_eq!(body.matches("third-guide").count(), usize::from(index == 4));
+        assert_eq!(request["instructions"], requests[0]["instructions"]);
+    }
+}
+
+#[test]
+fn guide_move_is_visible_once_the_replacement_records_paths() {
+    let fixture = Fixture::new(5);
+    let root = fixture.root.path();
+    std::fs::create_dir(root.join(".git")).unwrap();
+    let parent = root.join("AGENTS.md");
+    let child = root.join("work/AGENTS.md");
+    std::fs::write(&parent, "opening-guide").unwrap();
+    fixture.run("source");
+    std::fs::rename(&parent, &child).unwrap();
+    fixture.run("source");
+    std::fs::write(&child, "same-text").unwrap();
+    fixture.run("source");
+    std::fs::rename(&child, &parent).unwrap();
+    fixture.run("source");
+    fixture.run("source");
+    let counts: Vec<_> = fixture
+        .gateway
+        .requests()
+        .iter()
+        .map(|r| r.to_string().matches("Folder instructions updated").count())
+        .collect();
+    assert_eq!(counts, [0, 0, 1, 2, 2]);
+}
+
+#[test]
+fn removed_guide_after_fork_is_recorded_once_before_new_work() {
+    use psyche_types::{Entry, Owner, SessionKey};
+    let fixture = Fixture::new(3);
+    let guide = fixture.root.path().join("work/AGENTS.md");
+    std::fs::write(&guide, "obsolete-guide").unwrap();
+    fixture.run("source");
+    fixture.fork("copy", 0);
+    std::fs::remove_file(&guide).unwrap();
+    fixture.run("copy");
+    fixture.run("copy");
+    let db = psyche_record::Sessions::at(fixture.root.path().join("sessions"));
+    let entries = db
+        .entries(&SessionKey {
+            owner: Owner::new("psyche", "local", "core").unwrap(),
+            name: "copy".into(),
+        })
+        .unwrap();
+    let mut order = Vec::new();
+    for item in entries.items {
+        match item.event {
+            Entry::Words(_) => order.push("words"),
+            Entry::Note(name, note) if name == "folder" => {
+                if note.text == "obsolete-guide" {
+                    order.push("opening");
+                } else {
+                    assert!(note.text.contains("Removed"), "{}", note.text);
+                    order.push("removed");
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(order, ["opening", "words", "removed", "words", "words"]);
+}
+
 fn reopen(format: Format, defaults: bool, kill: bool) {
+    reopen_with_guide(format, defaults, kill, false);
+}
+
+#[test]
+fn guide_change_after_kill_is_absent_from_retry_and_present_for_next_prompt() {
+    reopen_with_guide(Format::Responses, false, true, true);
+}
+
+fn reopen_with_guide(format: Format, defaults: bool, kill: bool, change: bool) {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");
     std::fs::create_dir(&work).unwrap();
@@ -80,6 +256,9 @@ fn reopen(format: Format, defaults: bool, kill: bool) {
         let interrupted = receive();
         child.kill().unwrap();
         assert!(!child.wait().unwrap().success());
+        if change {
+            std::fs::write(work.join("AGENTS.md"), "after-kill-guide").unwrap();
+        }
         release.send(()).unwrap();
         send("next-marker", "SECOND");
         assert_eq!(receive(), interrupted);
@@ -89,6 +268,9 @@ fn reopen(format: Format, defaults: bool, kill: bool) {
         send("next-marker", "SECOND");
     }
     let body = String::from_utf8(receive()).unwrap();
+    if change {
+        assert_eq!(body.matches("after-kill-guide").count(), 1);
+    }
     for text in ["initial-marker", "FIRST", "next-marker"] {
         assert_eq!(body.matches(text).count(), 1, "{body}");
     }

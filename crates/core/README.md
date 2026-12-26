@@ -214,8 +214,10 @@ At opening, applicable AGENTS.md files become notes in order
 from the repository root to the current directory. Links within the checkout
 work. Links outside it are skipped with a warning. If a guide becomes
 unreadable during chat, the previous snapshot stays in effect and the
-message still goes through. Later changes append
-new notes. Changing a file never edits earlier instructions. Use
+message still goes through. Later changes append a replacement note
+with the current paths and contents. Until a note records the paths,
+moving a guide without changing its contents can go unnoticed.
+Changing a file never edits earlier instructions. Use
 `--instructions` and repeated `--append-instructions` at creation.
 
 History excludes model-only notes and withdrawn notes. Withdrawal cannot

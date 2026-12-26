@@ -64,15 +64,16 @@ pub fn fork(dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
     let source = key(from);
     let store = sessions
         .resume(&source)
-        .map_err(|e| Failure(Exit::Failed, e.to_string()))?;
+        .map_err(|e| Failure(Exit::Session, e.to_string()))?;
+    let source_error = |error| Failure(Exit::Session, failure(error).1);
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     // Opening requires a run ID. No events are appended to the source.
     let locked = runtime
         .block_on(Session::open(source, RunId(1), &hands::gate(), store))
-        .map_err(failure)?;
+        .map_err(source_error)?;
     let seq = locked
         .items()
-        .map_err(failure)?
+        .map_err(source_error)?
         .last()
         .ok_or_else(|| Failure::new(Exit::Session, "empty session"))?
         .seq;

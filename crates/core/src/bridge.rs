@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
+    pending_folder: Option<String>,
     background: crate::background::Background,
     interrupted: Option<crate::signals::Interrupted>,
     live: Live,
@@ -200,7 +201,12 @@ impl Bridge {
         db: Sessions,
         key: SessionKey,
         events: SyncSender<Input>,
-        (resumed, first, background): (bool, bool, crate::background::Background),
+        (resumed, first, background, pending_folder): (
+            bool,
+            bool,
+            crate::background::Background,
+            Option<String>,
+        ),
         interrupted: Option<crate::signals::Interrupted>,
     ) -> Result<Self, Failure> {
         let journal = Journal { db, key };
@@ -296,6 +302,7 @@ impl Bridge {
             }
         });
         Ok(Self {
+            pending_folder,
             background,
             interrupted,
             rt,
@@ -457,6 +464,16 @@ impl Connection for Bridge {
     }
 
     fn send(&mut self, request: Request) -> io::Result<Vec<Event>> {
+        if matches!(request, Request::Prompt { .. })
+            && let Some(note) = self.pending_folder.take()
+        {
+            self.rt
+                .block_on(
+                    self.live
+                        .add_note("folder".into(), crate::input::guide_note(note)),
+                )
+                .map_err(io::Error::other)?;
+        }
         let id = request.id();
         match self.rt.block_on(self.request(request)) {
             Ok(events) => Ok(events),
@@ -475,7 +492,9 @@ impl Connection for Bridge {
         }
     }
 
-    fn add_note(&mut self, note: String, _guides: &Snapshot) -> io::Result<()> {
+    fn add_note(&mut self, _note: String, guides: &Snapshot) -> io::Result<()> {
+        self.pending_folder = None;
+        let note = crate::guides::replacement(guides);
         self.rt
             .block_on(
                 self.live

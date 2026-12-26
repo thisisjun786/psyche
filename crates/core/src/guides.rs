@@ -13,6 +13,92 @@ const MAX_BYTES: usize = 256 * 1024;
 /// Checkout-relative paths and exact UTF-8 contents, outermost first.
 pub type Snapshot = Vec<(PathBuf, String)>;
 
+// An opening records only the ordered texts. Where the old paths
+// are unknown, replace the set rather than attributing a deletion to a
+// guessed path. The complete suffix also survives a fork without a sidecar.
+const REPLACEMENT: &str = "Folder instructions updated. Removed all previous folder instructions. \
+    Use only the following guides, outermost first.";
+
+pub(crate) fn replacement(current: &Snapshot) -> String {
+    let mut text = String::from(REPLACEMENT);
+    for (path, body) in current {
+        text.push_str(&format!(
+            "\n\nGuide {} ({} bytes)\n{body}",
+            quoted_path(path),
+            body.len()
+        ));
+    }
+    text
+}
+
+pub(crate) fn on_resume(
+    items: &[psyche_types::Item],
+    current: &Snapshot,
+    stored: impl Fn(&str) -> String,
+) -> Option<String> {
+    use psyche_types::Entry;
+    let notes: Vec<_> = items
+        .iter()
+        .filter_map(|item| match &item.event {
+            Entry::Note(name, note) if name == "folder" => Some(note.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let update = replacement(current);
+    if let Some(last) = notes.last()
+        && last.starts_with(REPLACEMENT)
+    {
+        return (*last != stored(&update)).then_some(update);
+    }
+    let current: Vec<_> = current
+        .iter()
+        .map(|(path, text)| (stored(&quoted_path(path)), stored(text)))
+        .collect();
+    (legacy_matches(&notes, &current) != Some(true)).then_some(update)
+}
+
+// Older edits identify paths, but their opening values are anonymous.
+// Preserve the relative order of untouched opening texts and pin each
+// subsequent edit to its named path. Never split a guide on a blank line.
+fn legacy_matches(notes: &[&str], current: &[(String, String)]) -> Option<bool> {
+    let split = notes.partition_point(|text| !text.starts_with(CHANGE_HEADER));
+    let mut unnamed = split;
+    let mut known = std::collections::BTreeMap::new();
+    for note in &notes[split..] {
+        let mut rest = note.strip_prefix(CHANGE_HEADER)?;
+        while !rest.is_empty() {
+            let (line, after) = rest.split_once('\n').unwrap_or((rest, ""));
+            let (action, detail) = line.split_once(' ')?;
+            let (path, value, tail) = match action {
+                "Removed" => (detail, None, after),
+                "Added" | "Changed" => {
+                    let (path, len) = detail.rsplit_once(" (")?;
+                    let len = len.strip_suffix(" bytes)")?.parse().ok()?;
+                    let (body, tail) = after.split_at_checked(len)?;
+                    (path, Some(body), tail)
+                }
+                _ => return None,
+            };
+            if known.insert(path, value).is_none() && action != "Added" {
+                unnamed = unnamed.checked_sub(1)?;
+            }
+            rest = tail.trim_start_matches('\n');
+        }
+    }
+    let mut opening = notes[..split].iter();
+    for (path, text) in current {
+        if let Some(value) = known.remove(path.as_str()) {
+            if value != Some(text.as_str()) {
+                return Some(false);
+            }
+        } else {
+            unnamed = unnamed.checked_sub(1)?;
+            opening.find(|old| **old == text)?;
+        }
+    }
+    Some(unnamed == 0 && known.values().all(Option::is_none))
+}
+
 pub(crate) fn quoted_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     format!("\"{}\"", text.escape_debug())
@@ -127,6 +213,9 @@ pub fn snapshot_with_warnings(cwd: &Path, mut warn: impl FnMut(String)) -> io::R
     Ok(guides)
 }
 
+const CHANGE_HEADER: &str = "Folder instructions updated. Stop applying removed files and use the new text \
+    for changed files. More specific directories still take precedence.\n\n";
+
 /// A conversation suffix only. Missing files no longer apply, even when
 /// there are no instructions left. Empty files are distinct from removals.
 pub fn change_note(recorded: &Snapshot, current: &Snapshot) -> Option<String> {
@@ -148,19 +237,36 @@ pub fn change_note(recorded: &Snapshot, current: &Snapshot) -> Option<String> {
             text.len()
         ));
     }
-    (!changes.is_empty()).then(|| {
-        format!(
-            "Folder instructions updated. Stop applying removed files and use the new text \
-             for changed files. More specific directories still take precedence.\n\n{}",
-            changes.join("\n\n")
-        )
-    })
+    (!changes.is_empty()).then(|| format!("{CHANGE_HEADER}{}", changes.join("\n\n")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn legacy_edits_preserve_multiline_bodies_and_untouched_guides() {
+        let original = vec![
+            ("AGENTS.md".into(), "outer".into()),
+            ("a/AGENTS.md".into(), "old".into()),
+        ];
+        let mut next = original.clone();
+        next[1].1 = "new\n\nRemoved \"AGENTS.md\"\n한글".into();
+        next.push(("a/b/AGENTS.md".into(), String::new()));
+        let edit = change_note(&original, &next).unwrap();
+        let mut last = next.clone();
+        last.pop();
+        let removal = change_note(&next, &last).unwrap();
+        let notes = ["outer", "old", &edit, &removal];
+        let mut current: Vec<_> = last
+            .iter()
+            .map(|(path, text)| (quoted_path(path), text.clone()))
+            .collect();
+        assert_eq!(legacy_matches(&notes, &current), Some(true));
+        current[1].1.push('!');
+        assert_ne!(legacy_matches(&notes, &current), Some(true));
+    }
 
     struct Temp(PathBuf);
 

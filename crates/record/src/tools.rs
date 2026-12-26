@@ -127,7 +127,7 @@ pub trait Tools: Send + Sync {
     fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened>;
 
     /// Inspect the recorded launch without waiting for exit, taking the folder
-    /// lock or ending anything. `Some(nonempty)` lists verified descendants
+    /// lock or ending anything. `Some(nonempty)` lists likely descendants
     /// by PID and executable basename. A marker alone is insufficient.
     /// `Some(empty)` confirms the tree is gone. `None` means unsupported
     /// or uncertain.

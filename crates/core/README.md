@@ -77,6 +77,13 @@ apply only to new acts in this invocation and expire when it ends. Policy
 and plug refusals still hold. `run` immediately denies other permission
 requests and tells the model so it can finish its answer.
 
+## Known limit with Opus through Magpie
+
+If a request is cut off while it is being sent, for example by a forced
+end, the gateway can show Opus the result of a finished tool as unknown
+when the session goes on. The session record and the request Psyche sends
+keep the real result. Astra did not show this in our checks.
+
 ## Engines and memory
 
 Pieria and Moirai are on by default. Use `PSYCHE_ENGINES` to select a

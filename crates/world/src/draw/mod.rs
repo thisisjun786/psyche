@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
 //! Restartable World progression. Only the host can claim and accept the proposals.
 mod draft;
+mod history;
 mod request;
 #[cfg(test)]
 mod tests;
@@ -23,7 +24,7 @@ fn ready(step: Step, at: At, kind: &str, body: Value) -> Todo {
         kind: kind.into(),
         at,
         body: Json(body.to_string()),
-        made_from: step.basis.clone(),
+        made_from: vec![],
     };
     Todo::Ready(step, p)
 }
@@ -262,7 +263,7 @@ fn draw(step: &Step, material: Material<'_>) -> Result<Proposal, WorkerError> {
         _ => return Err(WorkerError("unexpected model answer".into())),
     };
     let witnesses = cast(activity);
-    draft::check_post(&body["post"], &witnesses, slot.at.0)?;
+    draft::check_post(&mut body["post"], &witnesses, slot.at.0)?;
     let memories = input["remembers"]
         .as_array()
         .ok_or_else(|| WorkerError("missing memory slot".into()))?;
@@ -282,10 +283,22 @@ fn draw(step: &Step, material: Material<'_>) -> Result<Proposal, WorkerError> {
     body["occurred_at"] = json!(slot.at.0);
     body["learned_at"] = json!(slot.at.0);
     body["event_key"] = json!(slot.key);
+    let made_from: Vec<_> = step.basis[..durable]
+        .iter()
+        .filter(|source| history::is_record(source))
+        .cloned()
+        .collect();
+    if let Some(citations) = body.get_mut("made_from").and_then(Value::as_array_mut) {
+        citations.retain(|citation| {
+            made_from
+                .iter()
+                .any(|s| citation == &format!("{}@{}", s.id, s.revision))
+        });
+    }
     Ok(Proposal {
         kind: kind.into(),
         at: slot.at,
         body: Json(body.to_string()),
-        made_from: step.basis[..durable].to_vec(),
+        made_from,
     })
 }

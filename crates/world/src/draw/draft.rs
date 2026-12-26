@@ -86,20 +86,22 @@ pub(crate) struct Beat {
 struct Post {
     who: String,
     text: String,
-    posted_at: u64,
+    #[serde(default, rename = "posted_at", skip_serializing)]
+    _legacy_time: Option<serde::de::IgnoredAny>,
 }
 
 pub(super) fn check_post(
-    value: &serde_json::Value,
+    value: &mut serde_json::Value,
     cast: &[&str],
     at: u64,
 ) -> Result<(), WorkerError> {
     if !value.is_null() {
         let post: Post = serde_json::from_value(value.clone())
             .map_err(|_| WorkerError("invalid post".into()))?;
-        if !cast.contains(&post.who.as_str()) || !text(&post.text) || post.posted_at < at {
-            return Err(WorkerError("invalid post author, text or time".into()));
+        if !cast.contains(&post.who.as_str()) || !text(&post.text) {
+            return Err(WorkerError("invalid post author or text".into()));
         }
+        value["posted_at"] = at.into();
     }
     Ok(())
 }
@@ -135,9 +137,11 @@ impl Beat {
         let sentence = beat.event.trim().trim_end_matches(['.', '!', '?', '。']);
         if !text(&beat.event)
             || sentence.is_empty()
-            || [". ", "! ", "? ", "。"]
-                .iter()
-                .any(|p| sentence.contains(p))
+            || sentence.contains(['!', '?', '。'])
+            || sentence.split_whitespace().any(|word| {
+                word.ends_with('.')
+                    && !matches!(word, "Dr." | "Mr." | "Mrs." | "Ms." | "Prof." | "St.")
+            })
         {
             return Err(WorkerError("expected one development".into()));
         }

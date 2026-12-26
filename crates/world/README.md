@@ -18,16 +18,22 @@ performs no external action and grants no permission. Run its offline tests with
 3. A meeting opens without a model, records two developments and closes with
    both views and directional impressions. Absence ends it at opening. The
    caller chooses the day slots and close. A long absence leaves one gap and
-   no invented events. An open meeting finishes before new work.
+   no invented events. An open meeting finishes before new work. The catch-up
+   limit counts three distinct waiting times per character. One shared cutoff
+   closes the older interval. Slots at least a day old also form a gap.
 
 Each optional timeline post belongs to its event and shares its commit. It has
-an author, text and posting time at or after occurrence. The product decides
+an author and text. The worker assigns the event time as posting time. The product decides
 whether to show it. A day draws on at most eight recent observations, including
-unposted events. Only the character's own view enters that character's record.
+unposted events. Each participant brings their own recent entries, views and
+last impression of the other participant to the next meeting. Prose follows
+the language of the character material.
 
 `Memories` supplies an optional prepared snapshot per participant. Empty, failed
 or pending snapshots leave the step usable. Memory references are checked at
-claim and commit. They do not become permanent dependencies of the event.
+claim and commit. The same applies to outside plans and observations. A lost
+observation is omitted, a lost plan skips the step, and a completed event
+depends only on World records.
 `changed_hint` offers a short model-only atmosphere note for the caller to
 append when it changes. Supply the last recorded note after a restart.
 

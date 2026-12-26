@@ -64,7 +64,7 @@ fn withdrawn_observation_leaves_the_other_two_for_the_next_entry() {
             }],
         )
         .unwrap();
-    assert_eq!(proposal.made_from, step.basis);
+    assert!(proposal.made_from.is_empty());
     assert_eq!(
         block(p.1.commit(c, proposal)).unwrap(),
         Committed::Written(1)
@@ -98,7 +98,7 @@ fn a_withdrawn_plan_still_skips_a_day_or_meeting() {
 }
 
 #[test]
-fn timeline_is_atomic_with_the_event_and_inherits_withdrawal() {
+fn timeline_is_atomic_with_the_event_and_survives_outside_withdrawal() {
     let p = start();
     p.put(&src("chart"));
     let mut activities = plan();
@@ -125,7 +125,7 @@ fn timeline_is_atomic_with_the_event_and_inherits_withdrawal() {
     };
     let run = &q.first;
     for bad in [
-        answer(&s).0.replace("54000100", "53000000"),
+        answer(&s).0.replace("A recovered tide mark.", " "),
         answer(&s).0.replace("reed", "outsider"),
     ] {
         assert!(
@@ -146,9 +146,11 @@ fn timeline_is_atomic_with_the_event_and_inherits_withdrawal() {
     assert_eq!(v["witnesses"], json!(["reed"]));
     assert_eq!(v["occurred_at"], 15 * HOUR);
     assert_eq!(v["learned_at"], 15 * HOUR);
-    assert_eq!(v["post"]["posted_at"], 15 * HOUR + 100);
+    assert_eq!(v["post"]["posted_at"], 15 * HOUR);
     p.withdraw("chart");
-    assert!(block(p.1.read("world", &owner(), 0, 9)).unwrap().is_empty());
+    let kept = block(p.1.read("world", &owner(), 0, 9)).unwrap();
+    assert_eq!(kept.len(), 5);
+    assert_eq!(kept[4].proposal.body, records[0].proposal.body);
     assert_eq!(block(p.1.done("world", &owner(), 0, 9)).unwrap().len(), 5);
     assert_eq!(step(&next(&p.1)).key.0, "day/reed/0/close");
 }

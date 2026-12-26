@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
 use super::*;
+use std::collections::BTreeMap;
 pub(crate) struct Due<'a> {
     pub step: Step,
     pub slot: &'a Slot,
@@ -8,6 +9,29 @@ pub(crate) struct Due<'a> {
 }
 
 impl Schedule {
+    fn gap_end(&self, pending: &[&Slot], now: At) -> Option<At> {
+        const CATCH_UP: usize = 3;
+        let mut times = BTreeMap::<&str, BTreeSet<At>>::new();
+        for slot in pending.iter().rev() {
+            if now.0 - slot.at.0 >= DAY {
+                return Some(slot.at);
+            }
+            let mut over = |id| {
+                let slots = times.entry(id).or_default();
+                slots.insert(slot.at);
+                slots.len() > CATCH_UP
+            };
+            let excess = match &self.activities[slot.activity] {
+                Activity::Journal(d) => over(d.agent.agent_id.as_str()),
+                Activity::Meet(m) => m.ids().into_iter().any(over),
+            };
+            if excess {
+                return Some(slot.at);
+            }
+        }
+        None
+    }
+
     pub(crate) fn occupied(&self, meeting: &Meeting, records: &[Record]) -> bool {
         let cast = meeting.ids();
         self.slots
@@ -100,12 +124,11 @@ impl Schedule {
             return Ok(None);
         };
         let continuing = matches!(slot.phase, Phase::Beat | Phase::Views);
-        let backlog = now.0 - slot.at.0 >= DAY
-            || pending.iter().map(|s| s.at).collect::<BTreeSet<_>>().len() > 3;
-        let gap = pending
-            .last()
-            .filter(|_| !continuing && backlog)
-            .map(|s| s.at);
+        let gap = if continuing {
+            None
+        } else {
+            self.gap_end(&pending, now)
+        };
         let key = gap.map_or_else(
             || slot.key.clone(),
             |end| format!("gap/{}/{}", slot.at.0, end.0),

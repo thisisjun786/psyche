@@ -122,7 +122,7 @@ fn killed_workers_resume_every_transition_once() {
                     posts,
                     [(
                         5,
-                        serde_json::json!({"who":"reed","posted_at":54000100,"text":"A recovered tide mark."})
+                        serde_json::json!({"who":"reed","posted_at":54000000,"text":"A recovered tide mark."})
                     )]
                 );
             }

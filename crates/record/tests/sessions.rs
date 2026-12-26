@@ -178,6 +178,28 @@ async fn start(db: &Sessions) -> Session<FileStore> {
 }
 
 #[tokio::test]
+async fn heard_note_comparison_matches_the_reopened_journal() {
+    let folder = Folder::new("heard");
+    let db = Sessions::at(&folder.0);
+    let hidden = vec!["violet meadow".to_owned()];
+    let mut s = start(&db).await.with_hidden(hidden.clone());
+    let input = "visible violet\nmeadow\nPASSWORD=\"hunter2\"";
+    let expected = format!("visible {0}\nPASSWORD=\"{0}\"", psyche_masking::SECRET);
+    assert_eq!(s.stored_text(input), expected);
+    let item = s.record(note(input, 3, Seen::ModelOnly)).await.unwrap();
+    assert_eq!(item.event, note(&expected, 3, Seen::ModelOnly));
+    drop(s);
+    let s = resume(&db, &key()).await.with_hidden(hidden);
+    let items = s.items().unwrap();
+    let Entry::Note(_, last) = &items.last().unwrap().event else {
+        panic!("missing note")
+    };
+    assert_eq!(last.text, s.stored_text(input));
+    assert_ne!(last.text, s.stored_text("changed violet meadow"));
+    assert_eq!(s.read().len(), 12);
+}
+
+#[tokio::test]
 async fn titles_are_masked_before_publication() {
     let folder = Folder::new("titles");
     let db = Sessions::at(&folder.0);

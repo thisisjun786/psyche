@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Final text policy shared by the typed and untyped writers.
-use crate::StoreError;
+use crate::{Session, Store, StoreError};
 use psyche_types::*;
 use serde_json::Value;
 
@@ -115,8 +115,9 @@ pub(super) fn check(value: &Value, hidden: &[String], seq: u64) -> Result<(), St
     Ok(())
 }
 
-pub(super) fn prepare(event: &mut Entry, hidden: &[String]) {
-    let mask = |s: &mut String| *s = stored(s, hidden, None);
+pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) {
+    let hidden = &session.hidden;
+    let mask = |s: &mut String| *s = session.stored_text(s);
     match event {
         Entry::Opened(o) => {
             o.tools.sort_by(|a, b| a.name.cmp(&b.name));

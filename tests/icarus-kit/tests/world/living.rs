@@ -62,16 +62,17 @@ pub fn act(input: &Value) -> Value {
         return json!({"what": "They nodded at each other."});
     }
     if let Some(you) = input["you"].as_str() {
-        let at = input["scene"]["at"].as_u64().unwrap();
+        let at = input["scene"]["at"].as_str().unwrap();
         let Some(turn) = input["turn"].as_u64() else {
             let private = format!("secret-{you}-{at}");
             return json!({"felt": private, "told": [], "heard": [], "matters": [],
                 "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private}]});
         };
-        let next = json!({"at": at + DAY, "place": "cafe", "what": "Lays out a chart."});
+        let (_, time) = at.rsplit_once(' ').unwrap();
+        let next = json!({"days": 1, "at": time, "place": "cafe", "what": "Lays out a chart."});
         return json!({
             "say": format!("Line {turn} of {at}."), "does": null, "mentions": [],
-            "offer": (turn == 1).then(|| json!({"aim": format!("Compare charts of {at}."), "next": next})),
+            "offer": (turn == 1).then(|| json!({"plan": null, "over": false, "aim": format!("Compare charts of {at}."), "next": next})),
             "answer": (turn == 2).then(|| json!({"offer": 1, "yes": true})),
             "leaves": turn == 3
         });

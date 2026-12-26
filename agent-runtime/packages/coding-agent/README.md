@@ -1,18 +1,13 @@
 # @psyche-agent-runtime/coding-agent
 
-Core implementation package for the `omp` coding agent in the `omp` monorepo.
+This package implements the headless runtime's agent session. See the [runtime README](../../README.md) for the build and [MCP servers](../../../docs/core/mcp.md) for the host configuration.
 
-For installation, setup, provider configuration, model roles, slash commands, and full CLI reference, see:
+The terminal features and examples below describe upstream `omp`. For installation, setup, provider configuration, model roles, slash commands and the CLI reference, see the [upstream README](https://github.com/can1357/oh-my-pi#readme).
 
-- [Monorepo README (local)](../../README.md)
-- [Monorepo README (GitHub)](https://github.com/can1357/oh-my-pi#readme)
-
-Package-specific references:
-
-- [CHANGELOG](./CHANGELOG.md)
-- [MCP configuration guide](../../docs/mcp-config.md)
-- [MCP runtime lifecycle](../../docs/mcp-runtime-lifecycle.md)
-- [MCP server/tool authoring](../../docs/mcp-server-tool-authoring.md)
+- [Upstream changelog](https://github.com/can1357/oh-my-pi/blob/e8c09171198f8efaff4aefd54c8ce892a529b742/packages/coding-agent/CHANGELOG.md)
+- [Upstream MCP configuration guide](https://github.com/can1357/oh-my-pi/blob/e8c09171198f8efaff4aefd54c8ce892a529b742/docs/mcp-config.md)
+- [Upstream MCP runtime lifecycle](https://github.com/can1357/oh-my-pi/blob/e8c09171198f8efaff4aefd54c8ce892a529b742/docs/mcp-runtime-lifecycle.md)
+- [Upstream MCP server/tool authoring](https://github.com/can1357/oh-my-pi/blob/e8c09171198f8efaff4aefd54c8ce892a529b742/docs/mcp-server-tool-authoring.md)
 - [DEVELOPMENT](./DEVELOPMENT.md)
 
 ## Bash visualization

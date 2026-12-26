@@ -1,6 +1,6 @@
-# LINA entry
+# Runtime entry (`lina`)
 
-LINA's own layer over the forked packages: the program's entry, the frames it exchanges with the core, and the host that runs one session under the core's rules. [engine.md](../../docs/core/engine.md) describes every frame and limit. Rules for all runtime code are in [agent-runtime/AGENTS.md](../AGENTS.md).
+This layer over the forked packages contains the program's entry, the frames it exchanges with the core, and the host that runs one session under the core's rules. [engine.md](../../docs/core/engine.md) describes every frame and limit. Rules for all runtime code are in [agent-runtime/AGENTS.md](../AGENTS.md).
 
 ## Where to look
 

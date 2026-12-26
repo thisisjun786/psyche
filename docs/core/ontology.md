@@ -1,6 +1,6 @@
 # Proposal for a personal and shared ontology
 
-> Architecture: [Cognition engine (Moirai)](../ARCHITECTURE.md#cognition-engine-moirai)
+> [Cognition engine (Moirai)](../../cognition-engine/README.md) · [Record ownership](../development/modules.md#record-ownership)
 
 > Design proposal for review. The types, calls, and checks below describe proposed behavior. This document changes no runtime behavior.
 
@@ -10,17 +10,17 @@ An ontology defines which things exist in a domain, how they relate, and what a 
 
 ## Ownership and existing behavior
 
-Follow [Cognition engine (Moirai)](../ARCHITECTURE.md#cognition-engine-moirai). Keep one authority for each change.
+Keep one authority for each change. The proposal uses LINA's product roles as examples. A [host core](../development/modules.md#core-and-terminal) would supply the goal and scheduling integrations.
 
-| Owner | Existing responsibility | Proposed connection |
+| Owner | Responsibility | Proposed connection |
 | --- | --- | --- |
 | [Memory and Brain](pages.md) | Source passages, aliases, protected lines, conflicts, search, and read receipts | Own definitions, entity references, evidence, and the resolution of claims within scope. |
 | [Talk](talk.md) | Interpret requests and attach relevant guidance | Ask Memory for the meaning and evidence behind an answer or a proposed change. |
-| [Goals](goals.md) | Decisions, tasks, to-do due dates, and proof | Own the operational deadline. Bind it to the milestone and the evidence used to set it. |
-| [Routines](routines.md) and core delivery | Scheduled checks and notifications | Reconcile affected occurrences against the latest authorized decision before delivery. |
+| Goals (host integration) | Decisions, tasks, to-do due dates, and proof | Own the operational deadline. Bind it to the milestone and the evidence used to set it. |
+| Routines and delivery (host integration) | Scheduled checks and notifications | Reconcile affected occurrences against the latest authorized decision before delivery. |
 | [Permissions](permissions.md) | Authority, approval, and decision records | Check the actual action, recipient, and content at execution. A resolved fact grants no authority. |
 
-[Playbooks and skills](../WORKFLOWS.md) describe how to judge or perform work. They can refer to the same milestone type. Storing a separate definition in each playbook would leave scheduled work and direct queries with different answers. Keep the definitions in Memory. Keep task procedures in the library and execution checks in the kit. The agent world continues to own subjective state.
+[Playbooks and skills](../../method-engine/README.md) describe how to judge or perform work. They can refer to the same milestone type. Storing a separate definition in each playbook would leave scheduled work and direct queries with different answers. Keep the definitions in Memory. Keep task procedures in the library and execution checks in the kit. The agent world continues to own subjective state.
 
 The target design uses PostgreSQL and [Neo4j](#trace-the-impact-of-a-correction-with-neo4j) together from the first integration. PostgreSQL alone owns facts, evidence, amounts, bindings, and approvals. Keep keyword and pgvector search in PostgreSQL for finding candidates. The resolver checks identity, scope, dates, and constraints. The separate [embedding migration](https://github.com/lina-system/lina/issues/1533) targets 2,048 dimensions. This design must work before and after it. Neo4j follows dependencies between identified records. Changing vector width never changes a relationship.
 
@@ -28,10 +28,12 @@ The target design uses PostgreSQL and [Neo4j](#trace-the-impact-of-a-correction-
 
 The [reconciliation code](../../cognition-engine/src/ontology.rs) compares supplied reads. Its [tests](../../cognition-engine/src/ontology/tests.rs) cover the calculation in isolation. Reading the stores, [retaining prior uses and empty selections](https://github.com/lina-system/lina/issues/1543), and [updating a deadline and reminder](https://github.com/lina-system/lina/issues/1544) require separate integration checks.
 
-In the proposed design, a [judgment](goals.md#proposed-use-of-judgment-candidates) may put two passages first for comparison. Check the original revision, subject, scope, effective time, and time of recording. Count several summaries of the same passage once. A read receipt alone cannot establish which claim a decision used. If a source is withdrawn, check what independent support remains. Replaying a prior decision must preserve withdrawals and deletions.
+In the proposed design, a host may prioritize two passages for comparison. Check the original revision, subject, scope, effective time, and time of recording. Count several summaries of the same passage once. A read receipt alone cannot establish which claim a decision used. If a source is withdrawn, check what independent support remains. Replaying a prior decision must preserve withdrawals and deletions.
+
+The following LINA issues document precedents for the proposal. They do not establish test coverage in Psyche.
 
 - [Contested facts](https://github.com/lina-system/lina/issues/152) preserve disagreements on the same page and subject. A free-text subject key alone cannot tell a demo from final delivery. Resolve the milestone first. Under the same key, a later dated value ends the earlier one. An exception recorded that way would end its general rule, so this proposal stores the exception as a separate rule.
-- [Area corrections](https://github.com/lina-system/lina/issues/118) check certain agent decisions against current owner lines on a shared area page. The [watcher](goals.md#how-the-watcher-checks-area-decisions) keeps the decision history. It does not update due dates or send notifications. Use the same decision history for changes that affect a goal.
+- [Area corrections](https://github.com/lina-system/lina/issues/118) compare agent decisions with current owner lines on a shared area page. A proposed deadline integration would also need to preserve decision history, update due dates and reconcile notifications.
 - [Scheduled checks](https://github.com/lina-system/lina/issues/671) can avoid unnecessary work. [Period recovery](https://github.com/lina-system/lina/issues/1454) tracks missing results. Neither establishes the project or milestone a correction refers to.
 - [Decisions on the person's behalf](https://github.com/lina-system/lina/issues/607) belong to Permissions. This proposal supplies scoped evidence. It assumes no additional delegation rights.
 - Open issues own the neighboring writes: [area pages](https://github.com/lina-system/lina/issues/116) in the person's words, [fixed rules](https://github.com/lina-system/lina/issues/89), [record corrections](https://github.com/lina-system/lina/issues/11), and [notes on people](https://github.com/lina-system/lina/issues/533). Link to the rows they define. Add no second store for them.
@@ -73,7 +75,7 @@ recheck(context, binding, intendedAction) -> Current | Replan | Hold
 ```
 
 1. A refiner proposes the subject, relation, value, dates, and supporting passage. The core rereads the source in scope. It verifies the typed fields, source identity, and permitted use. External text remains evidence. Only a direct authenticated instruction can change the person's instructions.
-2. Match an exact scoped ID first. Use aliases and search to find candidates. Keep ambiguous matches separate. Follow [identity linking](channels.md#identity-linking-roster) for external accounts. Retain the original IDs and evidence when a confirmed link is later split.
+2. Match an exact scoped ID first. Use aliases and search to find candidates. Keep ambiguous matches separate. Require the host to confirm links between external accounts. Retain the original IDs and evidence when a confirmed link is later split.
 3. Deduplicate retries by source revision and normalized statement in scope. Attach additional independent evidence to the same statement. A forwarded copy adds no independent vote. Conflicting values for the same key and overlapping effective intervals remain visible as alternatives. Different milestones can coexist.
 4. Apply the existing [trust and protection rules](pages.md#contested-facts). An unambiguous owner correction can replace the specified value for the specified interval. A model cannot overwrite protected text. An external claim needs the existing confirmation or corroboration before briefing. An inferred pattern goes through [learning review](learn.md#learning-review-gate). One correction stays local to its case.
 5. Validate rules against known types and units. Reject circular exceptions or a scope wider than the author's authority. An explicit, applicable exception overrides its named rule only within its stated scope and interval. Two incompatible applicable exceptions leave a conflict. An unknown condition cannot establish an exception. If the outcome could change, follow [Act on an unsettled meaning](#act-on-an-unsettled-meaning).
@@ -107,7 +109,7 @@ A handoff conveys only authorized facts, remaining conditions, and references th
 
 Ask the person when two plausible interpretations would change a consequential result and permitted sources cannot settle the choice. Ask once for the smallest missing distinction. For example, ask which of two projects the Wednesday deadline belongs to. A clear correction of one date needs no repeat question.
 
-A question outside the gate carries a recommendation. Follow [Questions nobody answers](goals.md#questions-nobody-answers). When a claim is contested, unknown, or partial, or its evidence ranks equally, the recommendation is to keep the current value and deadline. A change that depends on the claim does not go ahead, even if it can be undone. Send no notice or message based on it. Continue only permitted preparation that does not depend on the claim. This adds no question or confirmation beyond the existing rules. A later answer is a correction. Approval cards, matching of people's accounts, and [decisions on the person's ground](goals.md#held-judgements-and-linked-goals) wait for the person. An approval permits the action shown. It neither settles the claim nor adds authority.
+When a claim is contested, unknown, or partial, or its evidence ranks equally, recommend keeping the current value and deadline. A change that depends on the claim does not go ahead, even if it can be undone. Send no notice or message based on it. Continue only permitted preparation that does not depend on the claim. A later answer is a correction. Account matches and decisions reserved for the person wait for their answer. An [approval](permissions.md) permits the action shown. It neither settles the claim nor adds authority.
 
 ## Trace the impact of a correction with Neo4j
 
@@ -120,7 +122,7 @@ A question outside the gate carries a recommendation. Follow [Questions nobody a
 | What applied at an earlier cutoff? | Read the relevant versions in PostgreSQL under current access and erasure rules. |
 | May a reminder change or go out? | Each owner reads current PostgreSQL records. Goals checks the deadline and its binding. Routines and core delivery reconcile the pending occurrence and prevent duplicates. They never resend a completed occurrence. Permissions checks the actual action, recipient, and content. |
 
-LINA must start without Neo4j. When the graph cannot answer completely, PostgreSQL must supply the same authorized result. This recovery path must preserve service during bootstrap, repair, and outages.
+The proposed integration must allow startup without Neo4j. When the graph cannot answer completely, PostgreSQL must supply the same authorized result. This recovery path must preserve service during bootstrap, repair, and outages.
 
 A person corrects the final deadline for an original recording. Follow incoming `DEPENDS_ON` edges from that claim to the final delivery milestone, then to its preparation task and the reminder for that task. The milestone is an intermediate record. Return exactly two pending consumers, one task and one reminder. Exclude the demo and the remix even when they share the same project and date.
 
@@ -233,4 +235,4 @@ A withdrawal ends the claim's applicability and invalidates its dependents. A co
 
 - **Invariant.** A definition, claim, or exception applies only within its stated scope and interval. It supplies evidence and grants no access or approval. Memory holds this boundary. Permissions decides each action.
 - **Forcing failure.** [The proposal issue](https://github.com/lina-system/lina/issues/1534) records the gap. A page and a free-text subject key cannot express which person, milestone, or period a term covers.
-- **Proof.** Existing tests cover only the behavior this proposal reuses: [contested facts](../../core/tests/store_rules/contested_facts.rs), [trusted sides in search and briefings](../../core/tests/talk/contested.rs), and [area corrections](../../core/tests/goal_suite/goal_watch.rs). The seven acceptance cases above are design examples. No test has run them. Each implementation issue must turn the cases it covers into tests. [The graph lookup issue](https://github.com/lina-system/lina/issues/1536) must report its integration evidence separately.
+- **Proof.** Existing test sources cover [contested facts](../../core/tests/store_rules/contested_facts.rs) and [trusted sides in search and briefings](../../core/tests/talk/contested.rs). The seven acceptance cases above are design examples. No test has run them. Each implementation issue must turn the cases it covers into tests. [The graph lookup issue](https://github.com/lina-system/lina/issues/1536) must report its integration evidence separately.

@@ -1,6 +1,6 @@
-# LINA agent runtime
+# Psyche agent runtime (Icarus)
 
-The LINA agent runtime: LINA's own entry in `lina/`, a Bun workspace (`packages/*`) and a Cargo workspace (`crates/*`) that build one headless program. It was forked from oh-my-pi `19.4.6` at `e8c09171198f8efaff4aefd54c8ce892a529b742` and is maintained directly for LINA: modify it freely to fit LINA. Read [README.md](README.md) for the build and [engine.md](../docs/core/engine.md) for behaviour and the protocol.
+The entry in `lina/`, a Bun workspace (`packages/*`) and a Cargo workspace (`crates/*`) build one headless program. The runtime was forked from oh-my-pi `19.4.6` at `e8c09171198f8efaff4aefd54c8ce892a529b742` for LINA and is now maintained here. Read [README.md](README.md) for the build and [engine.md](../docs/core/engine.md) for behaviour and the protocol.
 
 ## Structure
 
@@ -8,7 +8,7 @@ Read the `AGENTS.md` of the folder you change, where it has one.
 
 | Folder | Holds |
 | --- | --- |
-| `lina/` | LINA's entry, wire frames, session host, build, checks and integration tests |
+| `lina/` | Runtime entry, wire frames, session host, build, checks and integration tests |
 | `packages/coding-agent/` | Agent session, built-in tools, subagents, MCP, settings |
 | `packages/agent/` | Agent loop, tool dispatch, compaction (`@psyche-agent-runtime/agent-core`) |
 | `packages/ai/` | Streaming model client |
@@ -49,7 +49,7 @@ Use the Bun API where one exists, and `node:*` only for the rest:
 
 ## Anti-patterns
 
-- **A model-provider sign-in or a stored provider token.** `lina/checks/provider-login.ts` fails CI.
+- **A model-provider sign-in or a stored provider token.** Run `bun lina/checks/provider-login.ts` to check for these.
 - **A request before the first model call.** `lina/test/startup-requests.test.ts` holds this.
 - **`console.log`, `console.error` or `console.warn` in engine code.** The engine's output streams are for frames and diagnostics. Use `logger` from `@psyche-agent-runtime/utils`.
 - **Model or provider names in TypeScript conditions.** No `id.includes("claude")`, name patterns or per-model tables. The policy belongs in KDL ([catalog guide](packages/catalog/AGENTS.md)).

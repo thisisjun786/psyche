@@ -5,22 +5,11 @@
 .github/actions/linux-rust-tests/action.yml deploy/server/lina-node.apparmor
 .github/domain-boundary-allowlist.txt core/src/main.rs 2
 agent-runtime/packages/coding-agent/src/tools/browser.ts services/browser/src/protocol.ts
-contracts/README.md apps/client/src/api 2
-contracts/masking/README.md services/helper/macos
-contracts/masking/README.md services/helper/macos/app/Sources/HelperCore/CaptureMask.swift
 core/build.rs docs/releases 2
-core/src/adapters/AGENTS.md contracts/openapi/talk.yaml
-core/src/adapters/AGENTS.md core/src/talk/routes.rs
 core/src/adapters/tools.rs contracts/openapi/talk.yaml
 core/src/application/upkeep/backup.rs deploy/server/install.sh
 core/src/permissions/policy.rs apps/web/index.html
-core/src/platform/AGENTS.md contracts/openapi/platform.yaml
 core/src/platform/models/model/magpie.rs contracts/openapi/platform-node.yaml
-core/src/talk/AGENTS.md contracts/openapi/talk.yaml 2
-core/src/talk/AGENTS.md core/src/adapters/serve/talk.rs
-core/src/talk/AGENTS.md core/src/talk.rs
-core/src/talk/AGENTS.md core/tests/talk/failure.rs
-core/src/talk/AGENTS.md core/tests/talk_queued_edits.rs
 core/tests/fixtures/judge/world-eval.md core/src/adapters/serve.rs 3
 core/tests/fixtures/judge/world-eval.md core/src/platform/outgoing/dispatch.rs
 core/tests/fixtures/judge/world-eval.md core/src/talk/awaiting.rs
@@ -33,67 +22,6 @@ core/tests/talk/reads.rs contracts/openapi/channels.yaml
 core/tests/talk/reads.rs contracts/openapi/goals.yaml
 core/tests/talk/reads.rs contracts/openapi/platform.yaml
 core/tests/talk/reads.rs contracts/openapi/talk.yaml
-docs/core/README.md contracts/openapi/capture.yaml
-docs/core/README.md contracts/openapi/channels.yaml
-docs/core/README.md contracts/openapi/goals.yaml
-docs/core/README.md contracts/openapi/platform-node.yaml
-docs/core/README.md contracts/openapi/platform.yaml 3
-docs/core/README.md contracts/openapi/talk.yaml
-docs/core/README.md core/src/adapters/push.rs
-docs/core/README.md core/src/adapters/serve/devices.rs
-docs/core/README.md core/src/platform/events.rs
-docs/core/README.md core/src/platform/outgoing.rs
-docs/core/README.md services/telegram
-docs/core/bench.md core/benches/concurrent_admission.rs
-docs/core/bench.md core/benches/turn_path.rs
-docs/core/bench.md core/src/talk/run.rs 2
-docs/core/bench.md core/tests/engine_local/admission.rs
-docs/core/engine.md contracts/openapi/platform-node.yaml
-docs/core/engine.md core/src/serve/node/model.rs
-docs/core/engine.md core/src/talk/cold.rs
-docs/core/engine.md core/src/talk/figures.rs
-docs/core/engine.md core/src/talk/repeats.rs
-docs/core/engine.md core/src/talk/run.rs
-docs/core/engine.md services/node/src/drive.rs
-docs/core/events.md contracts/openapi/platform.yaml
-docs/core/events.md core/src/platform/events.rs
-docs/core/learn.md contracts/openapi/talk.yaml
-docs/core/mcp.md contracts/openapi/goals.yaml
-docs/core/mock.md apps/web/tests 2
-docs/core/mock.md apps/web/tests/core-talk.spec.ts
-docs/core/mock.md apps/web/tests/todo-detail-core.mock.json
-docs/core/model-uses.md contracts/openapi/platform.yaml
-docs/core/model-uses.md core/src/goals/requests.rs
-docs/core/ontology.md core/tests/goal_suite/goal_watch.rs
-docs/core/pages.md core/src/goals/session.md
-docs/core/pages.md core/src/goals/session.rs
-docs/core/pages.md core/src/model/magpie.rs
-docs/core/pages.md core/src/prompt.rs
-docs/core/pages.md core/src/talk.rs
-docs/core/pages.md core/src/talk/compact.rs
-docs/core/permissions.md services/helper/macos/README.md
-docs/core/secrets.md services/node/src/drive.rs
-docs/core/storage.md contracts/openapi/goals.yaml 2
-docs/core/storage.md contracts/openapi/platform-node.yaml 2
-docs/core/storage.md contracts/openapi/talk.yaml
-docs/core/storage.md core/src/forge.rs 2
-docs/core/storage.md core/src/forge/ci.rs
-docs/core/storage.md core/src/forge/pulls.rs 2
-docs/core/storage.md core/src/forge/serving.rs
-docs/core/storage.md core/src/forge/sign_in.rs
-docs/core/storage.md core/src/forge/sync.rs
-docs/core/storage.md core/src/goals/forge_issue.rs
-docs/core/storage.md core/src/removal.rs
-docs/core/storage.md deploy/server/install.sh
-docs/core/talk.md apps/web/src/screens/talk.tsx
-docs/core/talk.md contracts/openapi/talk.yaml 4
-docs/core/talk.md contracts/openapi/talk.yaml]
-docs/core/talk.md core/src/quoted.rs
-docs/core/talk.md core/src/talk.rs 2
-docs/core/talk.md core/src/talk/input.rs
-docs/core/talk.md core/src/talk/run.rs
-docs/core/world.md core/src/platform/outgoing.rs
-docs/core/world.md core/src/prompt.rs
 docs/decisions/0010-conversation-goal-task.md core/src/talk/background.rs
 docs/decisions/0011-acceptance-moves-responsibility.md core/src/talk/consult.rs
 docs/decisions/0011-acceptance-moves-responsibility.md core/tests/transfer_general.rs
@@ -104,10 +32,6 @@ docs/decisions/0026-return-to-the-same-place.md apps/web/src/chrome.test.tsx
 docs/decisions/0026-return-to-the-same-place.md apps/web/src/desk-edit-recovery.test.tsx
 docs/decisions/0026-return-to-the-same-place.md apps/web/src/kept-drafts.test.tsx
 docs/decisions/0029-team-authority.md core/src/adapters/serve/gate.rs
-docs/development/modules.md docs/releases
-docs/development/not-running-yet.md apps/client/src/words.ts
-docs/development/not-running-yet.md apps/web/src/markdown.tsx
-docs/development/not-running-yet.md deploy/slot/Dockerfile
 docs/store.md core/src/data_report.rs
 ruff.toml services/helper/macos/unlock/tools/installer.py
 scripts/ci/check_domain_boundaries.py services/node/src
@@ -232,10 +156,6 @@ tests/ci/test_release_notices.py core/src/application/inner_new.rs 4
 tests/ci/test_release_notices.py core/src/application/intake.rs
 tests/ci/test_release_notices.py core/src/application/intake/new.rs
 tests/ci/test_release_notices.py core/src/application/refiner/new.rs 2
-method-engine/AGENTS.md core/src/adapters/tools/report/length.rs
-method-engine/README.md behavior-engine/prompts/workers 4
-method-engine/README.md core/src/goals/assign.rs
-method-engine/kits/README.md core/src/kits.rs
 method-engine/skills/container-image/scripts/check.test.mjs deploy/slot/Dockerfile
 method-engine/skills/report-document/references/maintaining.md apps/web/src/markdown.tsx
 method-engine/skills/report-document/references/maintaining.md core/src/adapters/tools/report.rs

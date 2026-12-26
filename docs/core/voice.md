@@ -1,8 +1,10 @@
-# Persona voice check (`lina-core voice check`)
+# Persona voice check
+
+The [imported evaluation code](../../core/src/application/evaluation/voice.rs) and [fixtures](../../core/tests/fixtures/voice/) preserve the checks below. The commands describe the original LINA harness. [Psyche Core is planned](../../README.md#what-exists-today) and does not yet provide a runnable voice CLI.
 
 `lina-core voice check [--briefing none|before|after] [--briefing-cap <chars>] [--transcripts] [--secrets <vault>] [--call-limit <seconds>] --engine <psyche-agent-runtime> <set folder> <output folder> [--all-tools on|off]` evaluates an agent's responses against its persona using deterministic checks and a blind second-model judge (`core/tests/fixtures/voice` holds the CI mock set). `--briefing` omits the briefing or places it before (default) or after the persona; `--briefing-cap` sets the combined character cap for the person and relationship cards at the default 3:1 split (default `8,000`).
 
-## Running it
+## Original harness requirements
 
 - Requires `LINA_STORE_DSN`, `LINA_STORE_OWNER_DSN`, `MAGPIE_API_KEY`, `MAGPIE_BASE_URL`, `LINA_HOME`, and the exclusive core database lock. Both `<set folder>` and `<output folder>` must sit outside any Git checkout.
 - Offers `clarify`, `goal_open`, `kind`, `todo_open`, `search`, `open`, and `remember` (plus `secrets` when `--secrets` and `LINA_SECRETS_TOKEN` are set; `--all-tools on` adds engine tools and MCP servers). Does not run background refiners or goal sessions.
@@ -33,7 +35,7 @@ A situation's own `rubric` questions follow the set's; the total's `positions` c
 | --- | --- |
 | `address` (`forms`) | response contains one required address form (excluding short option labels on question cards) |
 | `register` (`sentence`, `endings`) | all statements/questions (excluding code, names, quotes, and short option labels on question cards) end with listed suffixes |
-| `language` (`letters`) | majority of non-quote, non-code letters match the configured `letters` regex (with Hangul/Korean and Spanish helpers in `voice/checks.rs`) |
+| `language` (`letters`) | majority of non-quote, non-code letters match the configured `letters` regex (with Hangul/Korean and Spanish helpers in `core/src/application/evaluation/voice/checks.rs`) |
 | `never` (`patterns`) | none of the regexes match |
 | `no_lookup` | turn emits no tool call before the first message or card |
 | `bubbles` (`at_most`) | the agent sends at most that many messages of its own, cards and questions apart |
@@ -115,11 +117,11 @@ The record has one entry for each group and state. `below` lists the counts that
 - Results are written after every answer. `unfinished: true` marks a file whose check is still running or ended early. A turn, or a call that scores an answer, that takes longer than `--call-limit` (default 300 seconds) fails its own situation and the check goes on. Each failure's reason goes to standard error, never into the scores.
 - `asked` marks a situation whose answer was a question card. Count these per agent and per model (`agent.model` in its `set.json`), and compare their `score` with that of the answers without a card. The count moves between runs of the same text, and one agent or model can hold most of it, so a total over all agents is not a pass mark for a change of the base text.
 
-**Proposed long-term evaluation.** Start with the written persona and the engine's initial temperament. Compare voices across situations without prescribing lines or reactions. Hold the model fixed when varying experience and the history fixed when comparing models. Include stable histories, changes within one relationship and substantial changes across relationships over years. Look for evidence in later behavior. A stated intention alone cannot prove growth, and distance from the starting persona alone cannot establish failure. Require neither change nor a reset. Check [work quality and permissions](../AGENT-ROLES.md#check-whether-the-arrangement-helps) separately.
+**Proposed long-term evaluation.** Start with the written persona and the engine's initial temperament. Compare voices across situations without prescribing lines or reactions. Hold the model fixed when varying experience and the history fixed when comparing models. Include stable histories, changes within one relationship and substantial changes across relationships over years. Look for evidence in later behavior. A stated intention alone cannot prove growth, and distance from the starting persona alone cannot establish failure. Require neither change nor a reset. Check work quality and [permissions](permissions.md) separately.
 
 ## Where the code lives
 
-The check is an offline tool, not part of a core domain, so it sits outside the five domain modules in `core/src/application/evaluation/voice.rs` (re-exported as `lina_core::voice`). To set up a situation it writes rows into `world`, `memory`, `talk` and `goals` and drives a `talk` turn, which no domain may do across another's boundary. `core/src/application/evaluation/voice/checks.rs` holds the language, script, one-sentence, and assistant-style tell helpers that `talk`, `goals`, `memory`, the core tools, and the blind review also use.
+The offline harness in `core/src/application/evaluation/voice.rs` sets up a situation by writing rows into `world`, `memory`, `talk` and `goals` and driving a `talk` turn. `core/src/application/evaluation/voice/checks.rs` holds the shared language, script, one-sentence, and assistant-style checks.
 
 ## Blind conversation review (`lina#565`)
 

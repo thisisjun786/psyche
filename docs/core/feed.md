@@ -1,6 +1,8 @@
 # Information feed
 
-> Architecture: [Cognition engine (Moirai)](../ARCHITECTURE.md#cognition-engine-moirai)
+> [Cognition engine (Moirai)](../../cognition-engine/README.md) · [Core status](../development/not-running-yet.md)
+
+This describes the retained feed store and [API contract](../../contracts/openapi/memory.yaml). The planned Psyche Core does not serve these routes yet.
 
 An agent can propose an announcement it read on a public web page or in an RSS or Atom feed for the person's information feed. `memory.feed_contributions` (migration `0413`) keeps one row for each contributing agent and announcement. A contribution is not a learned fact or a rule. It never enters [Brain pages](pages.md), a notice, a to-do, a goal or the [World Timeline](world.md#world-timeline-and-information-feed).
 
@@ -120,7 +122,7 @@ The rule compares figures, dates and quoted names. It does not read meaning, and
 - a year that the page names for something else, where the passage stops just before its own: "Harbor opens on 5 March", cut from "Harbor opens on 5 March 2026.", carries 5 March 2027 if the page names 2027. The text after the passage is checked for the day only;
 - the year of another day in the same month: "Held on 5 March 2026. Next on 12 March 2027." carries 5 March 2027;
 - a count from 1900 to 2099 as the year of the date before it: "March 5, 2026 seats are free" carries 5 March 2026;
-- a page on a public address that is itself wrong, or that is LINA served on the person's own domain.
+- a page on a public address that is itself wrong, or a private service published on the person's own domain.
 
 It also refuses some true summaries: a day in `event_on` when a count from 1900 to 2099 after the date is taken for another year, as in "March 5, 2000 people can come", "5 March. 2000 seats are free" or `3월 5일 2000 포인트`, a summary with such a count directly after the date when the passage gives that month another year ("On March 5, 2000 seats are free." for "On March 5, 2027 there are 2000 seats."), "March 5" for `3/5`, "55 thousand" for `55,000`, a large Korean unit for another notation (`250만` for `2.5 million`, `12,000` for `1만 2천`), a digit for a number word ("3" for "three") and a derived number ("50%" for "half price"). It refuses a passage that starts or ends between a Latin letter and `×` or `÷`, which it takes for letters. The agent can repeat the page's own form or cite a longer passage. A reader sees the passage beside the summary.
 
@@ -241,7 +243,7 @@ A public page, or an RSS 2.0, Atom or RSS 1.0 feed, needs no code and no setting
 
 ## What the person chooses
 
-The person chooses the topics and sources their agents follow, and says what they think of single items. Migration `0443` keeps both. Every row belongs to the person (`holder`), so the choices stay when the person changes agents. A name that gives the value of a detail the person asked LINA not to keep ([pages.md](pages.md)), such as "my room number is 1207", is refused, and the answer says how to lift that. "Room number signs" is accepted, and a value without the name of its detail is not recognized. Neither is a number of fewer than four signs ("my room number is 312"), or a value without "is" or ":" before it ("wifi password sunflower").
+The person chooses the topics and sources their agents follow, and says what they think of single items. Migration `0443` keeps both. Every row belongs to the person (`holder`), so the choices stay when the person changes agents. A name that gives the value of a detail the person [excluded from memory](pages.md#forgetting-the-past-and-excluding-the-future), such as "my room number is 1207", is refused, and the answer says how to lift that. "Room number signs" is accepted, and a value without the name of its detail is not recognized. Neither is a number of fewer than four signs ("my room number is 312"), or a value without "is" or ":" before it ("wifi password sunflower").
 
 | Table | Holds |
 | --- | --- |
@@ -256,7 +258,7 @@ An item is a [card](#cards), and its id is the card's.
 
 ### Check interval
 
-A follow with no chosen interval is checked every 6 hours, at any hour. That default is provisional and is set only in `memory.feed_default_check_minutes()`. The shortest interval is 15 minutes, the same spacing as [routines](routines.md). The settings response returns the interval in effect for each follow.
+A follow with no chosen interval is checked every 6 hours, at any hour. That default is provisional and is set only in `memory.feed_default_check_minutes()`. The shortest interval is 15 minutes. The settings response returns the interval in effect for each follow.
 
 ## Signals and how they combine
 

@@ -20,7 +20,7 @@ reviewer reads every text for them, and for real names and street addresses.
 | `search_words` | At least one in `ko` and in `en`. |
 | `inputs` | What a run asks for: `key`, `type`, `label`, `required` and the constraints of the type below. |
 | `playbook` | `how` and optionally `what`, keys of [`index.yaml`](../workflows/index.yaml). |
-| `kits` | Kinds of work with a folder in [`kits/`](../kits/). Empty when the conversation finishes the work. |
+| `kits` | Kinds of work with a folder in [the kit library](../kits/). Empty when the conversation finishes the work. |
 | `connections` | Services the person must have connected: `calendar`, `discord`, `mail`, `slack`. |
 | `effects` | `reads` (`given_documents`, `public_web`), `changes_source`, `writes`, `delivers`, `charges`. The last three say exactly what the named kits declare. `changes_source` is `false` when no kit writes; when one does, the reviewer judges whether it changes what the person handed over. |
 | `modes` | One or more of `once`, `recurring`, `conditional`. |

@@ -1,17 +1,17 @@
-# LINA agent runtime (`psyche-agent-runtime`)
+# Psyche agent runtime (`psyche-agent-runtime`)
 
-> Architecture: [Agent runtime (Icarus)](../docs/ARCHITECTURE.md#agent-runtime-icarus)
+> [How Icarus fits into Psyche](../README.md#how-it-fits-together)
 
-`agent-runtime/` builds `psyche-agent-runtime`, the headless agent runtime. `lina-core` starts one process per conversation turn or goal wake. `lina-node` starts one per worker run (#111). A node can also run an external coding tool with its own protocol. [Session lifetimes](../docs/core/engine.md#who-runs-a-session) describe the current launchers. The agent runtime isolates inputs and cancellation. The core and runtime exchange UTF-8 JSON lines over `stdin` and `stdout`. See the [protocol](../docs/core/engine.md) and #163 for worker bundles.
+`agent-runtime/` builds `psyche-agent-runtime`, the headless agent runtime. Each process isolates a session's inputs and cancellation. The host and runtime exchange UTF-8 JSON lines over `stdin` and `stdout`. See the [protocol](../docs/core/engine.md) and the [session lifetimes used by LINA](../docs/core/engine.md#who-runs-a-session).
 
 The `psyche-agent-runtime` workspace uses the `@psyche-agent-runtime` package scope. On first start, the engine moves its previous state directory to `state/lina-agent-runtime` under `LINA_AGENT_RUNTIME_HOME`. [Upgrade and rollback](../docs/core/engine.md#engine-state) cover existing installations.
 
-## How `lina-core` runs it
+## Running a session
 
 `psyche-agent-runtime` exposes two commands in [`lina/bin.ts`](lina/bin.ts):
 
 - `psyche-agent-runtime --version`: prints the engine version and exits.
-- `psyche-agent-runtime lina`: starts the headless JSON-line protocol session. It requires `LINA_AGENT_RUNTIME_HOME` (set by `lina-core` to `$LINA_HOME/engine`) and receives models, tools, MCP servers, and session history from `lina-core` over `stdin`.
+- `psyche-agent-runtime lina`: starts the headless JSON-line protocol session. The host sets `LINA_AGENT_RUNTIME_HOME` and sends models, tools, MCP servers, and session history over `stdin`.
 
 The engine has no interactive CLI, no provider sign-in path, and stores no provider token. It sends no outbound network request before the first model call.
 
@@ -21,7 +21,7 @@ The engine has no interactive CLI, no provider sign-in path, and stores no provi
 
 | Path | Role |
 | --- | --- |
-| [`lina/`](lina/) | LINA entrypoint (`bin.ts`), binary builder (`build.ts`), compliance checks, and integration tests |
+| [`lina/`](lina/) | Entrypoint (`lina/bin.ts`), binary builder (`lina/build.ts`), compliance checks, and integration tests |
 | [`packages/coding-agent/`](packages/coding-agent/) | Core agent session runtime and built-in tools |
 | [`packages/agent/`](packages/agent/) | Agent loop, tool dispatch, and context compaction |
 | [`packages/ai/`](packages/ai/) | Streaming model client and provider wire adapters |
@@ -48,11 +48,11 @@ Checks and tests:
 
 ```sh
 bun run check:ts             # Bun version check, oxlint, oxfmt, prompts, and TypeScript types
-bun test lina/test           # LINA protocol, session-line, startup, and no-login tests
+bun test lina/test           # protocol, session-line, startup, and no-login tests
 bun run test:rs              # Rust workspace tests
 ```
 
-Development conventions live in [AGENTS.md](AGENTS.md). Protocol frames, environment isolation, and CI contract jobs are in [docs/core/engine.md](../docs/core/engine.md).
+Development conventions live in [AGENTS.md](AGENTS.md). Protocol frames and environment isolation are in [docs/core/engine.md](../docs/core/engine.md).
 
 ## Attribution and licence
 

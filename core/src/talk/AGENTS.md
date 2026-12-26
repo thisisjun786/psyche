@@ -1,57 +1,22 @@
 # Talk
 
-Conversations with an agent: owner input, the turn queue, running a turn on the engine, history and notices. Read the [core guide](../../AGENTS.md) first, then the [talk page](../../../docs/core/talk.md). The frames between core and engine are on the [engine page](../../../docs/core/engine.md).
+This folder holds conversation records and reply checks used by memory and the core. The product owns the conversation loop. See the [core guide](../../AGENTS.md) for build status and the [engine page](../../../docs/core/engine.md) for frames.
 
-The module root is `core/src/talk.rs`. It holds the turn state changes and most shared SQL.
-
-## WHERE TO LOOK
+## Where to look
 
 | Task | Path |
 | --- | --- |
-| Parse, limit and mask what the owner sends | `input.rs`, `references.rs` |
-| Run a turn on the engine | `run.rs`, `calls.rs` |
-| Queue and dispatch of turns | `core/src/adapters/serve/talk.rs` |
-| Message sent while a turn runs | `steer.rs` |
-| Edit of a queued message | `queued_edit.rs` |
-| Stored session lines | `kept.rs`, `lines.rs` |
-| Hold a reply until a check passes | `presend.rs` |
-| Messages that got no reply | `awaiting.rs`, `attempts.rs` |
-| History and its search | `history.rs`, `history/search.rs` |
-| Compaction and old tool results | `compact.rs`, `cold.rs` |
-| Limits of a subagent | `subagent.rs` |
-| Stream events for clients | `frames.rs`, `contracts/openapi/talk.yaml` |
-| Tools `calculate`, `clarify`, `kind`, `notice` | `tools/` |
-| Which agent answers in a group | `routing.rs`, `routing/panel.rs` |
-| Check of figures in an answer | `figures.rs` |
+| Read conversation records for memory | `records.rs` |
+| Separate the person's words from attachments and fetched pages | `said.rs` |
+| Find stored session lines | `kept.rs`, `lines.rs` |
+| Split a streamed reply into messages | `split.rs` |
+| Hold a reply until a check passes | `presend.rs`, `bond_guard.rs` |
+| Review subagent limits | `subagent.rs` |
+| Map a turn failure to a client-visible cause | `failure.rs` |
 
-## CONVENTIONS
+## Conventions
 
-- **Goals and memory enter by one module each:** goals through `goals.rs` in this folder, memory through `records.rs`. `scripts/ci/check_domain_boundaries.py` fails on any other path. Code in `core/src/adapters/` and `core/src/application/` finds shared `talk` SQL in `queries.rs`.
-- **The person's own words come from `said.rs`.** The stored text also holds attached files, fetched pages and the question of a card.
-- **An `Input` is built only in `input.rs`,** so every client's message gets the same limits and masking before it is stored or sent to a model.
-- **Lock order for queued edits** is in the header of `queued_edit.rs`: the edit, turns by `seq`, messages, then `events::LOCK`. Forget locks come before all of them. `core/tests/talk_queued_edits.rs` tests this against deadlocks.
-- **Tool calls run beside the turn's loop** in `calls.rs`. A call can hold a lock, a row or a store connection that the loop needs, so never make the loop wait for one call alone.
-- **A known model limit is not a failed try.** Use the `at_known_limit!` macro when you count failed turns.
-- **A new notice kind with fixed words** gets an entry in `speech.rs`. Other kinds are written in the agent's voice.
-
-## ANTI-PATTERNS
-
-- **A turn loop, MCP client or hook runner in the core.** Turns run on the engine. `scripts/ci/check_core_loop_stays_deleted.sh` fails if the old modules return.
-- **Sending or storing part of a reply that waits for a pre-send check.** That includes history, notices and session lines. `core/tests/presend_check.rs` covers it.
-- **Adding a `Step` in `frames.rs` alone.** A unit test in `core/src/adapters/tools.rs` compares the list with `ToolStep` in `contracts/openapi/talk.yaml`.
-- **Giving a subagent a tool that writes or asks the person.** The list in `subagent.rs` is read-only on purpose. `core/tests/talk/subagent_rules.rs` covers the refusals.
-- **Keeping the text of a provider's error.** It can repeat what the request held, so `failure.rs` keeps only the status, the size and the core's own reason. `core/tests/talk/failure.rs` covers it.
-- **Changing the first line of a message (`FIRST_LINE`) alone.** The stored function `memory.bond_without_quotes` strips that line, so it needs a migration too.
-
-## COMMANDS
-
-Run from the repository root. The files in `core/tests/talk/` are one target, `engine_talk`, and need the [engine binary](../../../docs/core/engine.md#build):
-
-```sh
-# The channel tests start the Telegram bridge.
-cargo build --locked --bin lina-telegram
-LINA_AGENT_RUNTIME=<absolute path to lina-agent-runtime> \
-  cargo test --locked --package lina-core --features engine --test engine_talk <test name>
-```
-
-`core/build.rs` finds new files in that folder, so they need no `mod` line. These targets need no engine build: `talk_queued_edits`, `talk_routing`, `presend_check`.
+- Read the person's own words through `said.rs`. The stored text may also hold attached files, fetched pages and the question of a card.
+- Hold the entire reply during a pre-send check, including history, notices and session lines. See `core/tests/presend_check.rs` and `core/tests/bond_guard.rs`.
+- Keep the tools in `subagent.rs` read-only. `core/tests/talk/subagent_rules.rs` covers the refusals.
+- Discard provider error text because it can repeat the request. Keep only the status, size and the core's own reason.

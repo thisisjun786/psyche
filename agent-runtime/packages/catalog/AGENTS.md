@@ -2,6 +2,8 @@
 
 What the runtime knows about models: bundled data, provider discovery, and the KDL rules that decide how each model is called. The [README](README.md) lists the modules. The [rules README](src/compat/rules/README.md) is the grammar: read it before you edit a `.kdl` file. Shared rules are in [agent-runtime/AGENTS.md](../../AGENTS.md).
 
+The vendored grammar describes upstream login hooks and a compilation test omitted here. The [runtime hook registry](../ai/src/registry/hooks/index.ts) keeps only environment hooks. Use the tests below and review `git diff -- src/compat/rules.json` from this package after regeneration.
+
 ## Structure
 
 | Folder | Holds |

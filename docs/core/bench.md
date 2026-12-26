@@ -1,29 +1,10 @@
-# Turn-path benchmark
+# Core benchmarks
 
-`core/benches/turn_path.rs` times what a turn costs apart from the model. It runs `lina-core serve` on the real `psyche-agent-runtime` against a throwaway test store and the mock gateway ([mock.md](mock.md)), so it reaches no live service and no paid model. Use it to measure a change before and after.
+The [hybrid recall benchmark](#hybrid-recall-and-index-cutover-benchmark) is the only workload retained here. It depends on the [excluded core package](../development/not-running-yet.md) and cannot run in this workspace yet. The turn-path and concurrent admission sections document how earlier measurements were made in LINA so archived reports can still be interpreted.
 
-## Run it
+## Turn-path benchmark
 
-Build `psyche-agent-runtime` under `agent-runtime/` first, and name it by its absolute path in `LINA_AGENT_RUNTIME`. The store is a temporary cluster of the machine's own Postgres when `pg_config` finds one with `pgvector`, otherwise a container of the store's image, as in the core's tests. The cluster and every folder the run makes are removed when it ends. The engine's native add-on stays unpacked in the target directory's `tmp/engine-natives`, which the core's tests share, so the first run after a build unpacks it during warmup.
-
-```sh
-LINA_AGENT_RUNTIME="$PWD/agent-runtime/packages/coding-agent/dist/psyche-agent-runtime" \
-  cargo bench --locked -p lina-core --features engine --bench turn_path -- --json before.json
-```
-
-After the change, run it again with `--compare before.json` to print each metric's p50 and p95 beside the earlier report. `cargo bench` builds the core with the release profile.
-
-| Option | Default | Meaning |
-| --- | --- | --- |
-| `--turns N` | 30 | Timed rounds. Each round runs one turn of each of the three scenarios below. |
-| `--warmup N` | 3 | Rounds run first and not timed. They start the core's engines and fill its caches. |
-| `--cold N` | 5 | Engine starts on an empty engine home. |
-| `--warm N` | 20 | Engine starts on one engine home that an engine has already used. |
-| `--corpus N` | 5000 | Lines put in the seeded agent's memory before the core starts. It must hold 10 lines for each round. |
-| `--json PATH` | none | Writes the report, with every sample, as JSON. |
-| `--compare PATH` | none | Prints the change from an earlier JSON report. |
-
-The run exits with status 1 when any error is counted. A run with errors has no valid timings.
+The historical workload timed a real `psyche-agent-runtime` against a throwaway PostgreSQL store and the [mock gateway](mock.md). The default run used 3 warmup rounds, 30 timed rounds, 5 cold and 20 warm starts, and a 5,000-line corpus. Each timed round ran all three turn scenarios. A report with errors has no valid timings.
 
 ## What each metric times
 
@@ -61,25 +42,7 @@ A sample that fails a check is not timed. It counts as an error, and the run pri
 
 ## Concurrent admission benchmark
 
-`core/benches/concurrent_admission.rs` is an opt-in workload that leaves `turn_path` unchanged and measures queueing delay, runtime readiness, context handoff, first visible text, and completion when multiple separate conversations compete for the default `--engine-limit` of 4. It runs `lina-core serve` against a disposable test store, the real `psyche-agent-runtime` wrapped by a transparent timing proxy, and `Magpie::concurrent` so competing model requests are served in parallel.
-
-```sh
-LINA_AGENT_RUNTIME="$PWD/agent-runtime/packages/coding-agent/dist/psyche-agent-runtime" \
-  cargo bench --locked -p lina-core --features engine --bench concurrent_admission -- --json concurrent.json
-```
-
-Pass `--compare concurrent.json` on a later run to print p50 and p95 deltas per class and stage.
-
-| Option | Default | Meaning |
-| --- | --- | --- |
-| `--cold-waves N` | 1 | Cold waves; each cold scenario runs on its own fresh `LINA_HOME` with an unshared empty `engine/natives` directory. |
-| `--warm-waves N` | 3 | Warm waves run after one untimed warmup wave on a reused `LINA_HOME`. |
-| `--corpus N` | 5000 | Memory lines seeded for each agent before its wave runs. |
-| `--engine-limit N` | 4 | Concurrent engine places passed to `lina-core serve`; currently only the default `4` (`DEFAULT_ENGINE_LIMIT`) is supported by the mixed and cancellation fixtures. |
-| `--hold-ms N` | 50 | Controlled hold duration after a wave reaches target saturation before releasing its gates. |
-| `--skip-invariants` | false | Skips the separate serialization, cancel, and failed-start invariant checks. |
-| `--json PATH` | none | Writes the full report (versions, fixture config, per-class samples, request attribution, pool stats, invariants) as JSON. |
-| `--compare PATH` | none | Prints p50 and p95 changes against an earlier JSON report. |
+The historical admission workload measured queueing delay, runtime readiness, context handoff, first visible text and completion at a limit of four engine processes. A transparent timing proxy wrapped the runtime and `Magpie::concurrent` served model requests in parallel. The defaults were one cold wave on an empty home, three warm waves after an untimed warmup, 5,000 memory lines per agent and a 50 ms hold at saturation.
 
 Each wave runs separate conversations with synchronized admission (`Barrier`) and controlled gate release on the mock gateway:
 
@@ -89,23 +52,15 @@ Each wave runs separate conversations with synchronized admission (`Barrier`) an
 
 Every report records exact version metadata (`git_sha`, `core_version`, `rustc_version`, `postgres_version`, `runtime_version`, `os_arch`), fixture sizes (`engine_limit`, `store_pool`, `corpus_lines_per_agent`, `natives_files_after_cold_start`), throughput, peak `running`/`waiting` places from `/api/lina/status/checks`, `pg_stat_activity` backend wait samples, request counts attributed by turn and purpose (separating refiners and `/embeddings`), cancellations, and errors.
 
-Boundary notes (without modifying `core/src/talk/run.rs`, `core/src/adapters/wire/*`, or `storage-engine/src/store.rs`):
+Timing boundaries in the archived reports
 
-- `core/src/talk/run.rs` acquires the engine place immediately before pre-spawn prompt assembly and process spawn, so `send_to_spawn` covers admission, `enqueue_to_place`, and pre-spawn setup; `spawn_to_hello`, `hello_to_open`, `open_to_say`, `say_to_first_model_req`, `send_to_first_text`, and `send_to_done` are reported separately.
+- `send_to_spawn` covers admission, `enqueue_to_place` and pre-spawn setup. `spawn_to_hello`, `hello_to_open`, `open_to_say`, `say_to_first_model_req`, `send_to_first_text` and `send_to_done` are reported separately.
 - Within-process spans use monotonic `Instant`; cross-process spans (`send_to_spawn`, `say_to_first_model_req`) use `UNIX_EPOCH` nanoseconds on the same host.
 - `pg_stat_activity` samples Postgres backend waits and active `lina_app` connections; client-side `deadpool-postgres` checkout wait duration is not instrumented without storage changes.
 
-When `LINA_AGENT_RUNTIME` is not built locally, `core/tests/engine_local/admission.rs` verifies the deterministic priority, single-conversation serialization, cancellation/failed-start place return, queued routine completion, reply, 6-hit `search` result, and persisted `usage` invariants at the default limit of 4 against the stand-in engine.
-
 ## Hybrid recall and index cutover benchmark
 
-`core/benches/hybrid_recall.rs` is an opt-in workload using only synthetic text and deterministic orthogonal mock vectors. It runs `lina-core serve` with a self-hosted timing stand-in engine (`--stand-in-engine`) and `Magpie::concurrent`, so it needs no built `psyche-agent-runtime` and reaches no live service.
-
-```sh
-cargo bench --locked -p lina-core --bench hybrid_recall -- --json hybrid_recall.json
-```
-
-Pass `--compare hybrid_recall.json` on a later run to print p50 and p95 changes per dataset and mode.
+[`core/benches/hybrid_recall.rs`](../../core/benches/hybrid_recall.rs) uses synthetic text, deterministic orthogonal mock vectors, a timing stand-in (`--stand-in-engine`) and `Magpie::concurrent`. It needs no built `psyche-agent-runtime` or live model. It still needs a core server binary, which this repository lacks. The options below describe the retained source.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -125,4 +80,4 @@ Each report covers:
 - An offline-only correction comparison (`offline_comparison_only: true`) with a correction buried past the lexical top-50 window, reporting `lost_corrections`, `false_certainty`, and `unnecessary_abstentions` separately without altering production search or access checks.
 - Speed-claim gating: `valid_for_speed_claim` is `false` (and `speed_claim_status` is `WITHHELD`) whenever any error occurred or coverage is reduced (such as PostgreSQL 15 not run locally).
 
-`core/tests/engine_local/hybrid_recall.rs` runs the deterministic parity, Korean, tie-group, source-ref, receipt, cutover, refused-embedding, and offline-comparison checks on every CI store lane (PostgreSQL 15 in Linux Docker and PostgreSQL 18 on macOS).
+[`core/tests/engine_local/hybrid_recall.rs`](../../core/tests/engine_local/hybrid_recall.rs) contains the parity, Korean, tie-group, source-reference, receipt, cutover, refused-embedding and offline comparison checks. These core tests are outside current CI.

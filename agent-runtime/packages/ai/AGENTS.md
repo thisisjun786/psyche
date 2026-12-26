@@ -1,6 +1,6 @@
 # ai
 
-The streaming model client: it turns a context into a provider request and the reply into one event stream. The [README](README.md) shows the public API, but its sign-in sections describe the fork: LINA reaches models only through its gateway. Shared rules are in [agent-runtime/AGENTS.md](../../AGENTS.md).
+The streaming model client turns a context into a provider request and the reply into one event stream. The [README](README.md) shows the public API. Its sign-in sections describe upstream features omitted from this runtime. Shared rules are in [agent-runtime/AGENTS.md](../../AGENTS.md).
 
 ## Structure
 

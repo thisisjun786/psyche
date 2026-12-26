@@ -28,11 +28,26 @@ The device opens an issue and retries failed jobs once. A successful retry is re
 
 The device opens a draft that restores only the affected files. It dispatches full CI on the draft head. Only the `mirror` job can post the three commit statuses, after checking the run, job outcomes, repository, PR and both live refs. It marks a green draft ready and requests a normal merge at the verified head. A second full dispatch checks the resulting `main` commit before the issue closes. If any step fails, inspect the issue and run before intervening.
 
+What the device has not shown yet: a first failure on `main` itself, where GitHub wakes it through `workflow_run` (seen only for a green run, which it skips), two merges that fail together, and a merge with a migration. The cases it has shown ran on a protected branch: #155 was taken back by #157, and #158, which failed once, stayed. Watch the first real failure on `main`.
+
 For a future review gate, require the same repository, PR author `github-actions[bot]` (ID `41898282`), head `revert/<culprit SHA>-<base SHA>`, matching parent and the verified device run for that exact head. A branch name or commit author alone is insufficient.
 
 ## The crates
 
-`Cargo.toml` names the crates that build alone. `core/` is here with its history and stands under `exclude`. `agent-runtime/` is a workspace of its own. LINA's `services/` are not here.
+`Cargo.toml` names the crates that build alone. `core/` is here with its history and stands under `exclude`. `agent-runtime/` is a workspace of its own.
+
+## Guide paths
+
+Run `python3 scripts/ci/check_doc_paths.py` before and after moving a folder.
+Checks reads AGENTS.md and README.md anywhere and Markdown under `docs/core/`
+and `docs/development/`. It checks local link targets and single paths in
+code spans. Include a slash in a code path, including a trailing slash for
+a directory. Use `./` or `../` for a path relative to the guide. An
+unprefixed path can also start at the repository root.
+
+Use prose for historical names and mark planned parts explicitly.
+The optional `--audit` also reports paths in the decision records,
+manifesto and architecture documents.
 
 ## Nothing of LINA comes back
 

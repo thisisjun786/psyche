@@ -56,9 +56,9 @@ The other tests of these files run.
 | --- | --- |
 | `tests/ci/test_cargo_test_parallel.py::test_engine_jobs_cover_full_targets_and_feature_gated_cases` | the engine jobs of LINA's `ci.yml` |
 | `tests/ci/test_cargo_test_parallel.py::test_the_macos_archive_holds_the_whole_workspace` | the macOS job of LINA's `ci.yml` |
-| `tests/ci/test_check_anti_slop.py::test_regex_with_backtick_in_real_product_file_does_not_hide_later_code` | `apps/web/src/markdown.tsx` |
+| `tests/ci/test_check_anti_slop.py::test_regex_with_backtick_in_real_product_file_does_not_hide_later_code` | LINA's web Markdown renderer |
 | `tests/ci/test_check_module_graph.py::test_real_repository_checkout_passes` | the folders `apps` and `services` |
 | `tests/ci/test_check_release_migrations.py::test_real_repository_checkout_passes` | a release tag. Psyche has no release |
 | `tests/ci/test_check_rust_fmt.py::CheckRustFmtTest::test_ci_format_command_rejects_unformatted_talk_files` | the format step of LINA's `ci.yml` |
-| `method-engine/skills/container-image/scripts/check.test.mjs`: "the base slot image recipe holds the base contract" | `deploy/slot/Dockerfile` |
-| `method-engine/skills/report-document/scripts/check.test.mjs`: "the word list is the app's" | `apps/client/src/words.ts` |
+| `method-engine/skills/container-image/scripts/check.test.mjs`: "the base slot image recipe holds the base contract" | LINA's slot image recipe |
+| `method-engine/skills/report-document/scripts/check.test.mjs`: "the word list is the app's" | LINA's client word list |

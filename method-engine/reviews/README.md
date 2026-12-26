@@ -1,6 +1,6 @@
 # Service reviews
 
-> Architecture: [Library](../../docs/ARCHITECTURE.md#library)
+> [Method engine](../README.md)
 
 One record for each action LINA might take on an outside service, kept beside the kits so a reader can see why a kit is on or off. A record holds what [Evidence for each service](../README.md#evidence-for-each-service) asks for. It describes a service and grants nothing: a kit's [manifest](../kits/README.md#the-manifest) and the core decide what runs.
 

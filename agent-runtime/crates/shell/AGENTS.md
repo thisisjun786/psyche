@@ -24,7 +24,7 @@ programs and the agent. General crate rules are in the [crates guide](../AGENTS.
 | Change which command wins for a name | `src/extras.rs` (its header gives the full order) |
 | Change `timeout`, `nohup`, `git` or `urlmap` | `src/tools/` |
 | Change an engine error message | `src/bash/diag.rs` |
-| Change the write limit set by the LINA core | `src/confine.rs`, tested in `src/shell/tests/confine.rs` |
+| Change the write limit set by the core | `src/confine.rs`, tested in `src/shell/tests/confine.rs` |
 | Change the command analysis behind `bash` approval | `src/approval.rs` |
 | Shorten the output of one more program | `src/minimizer/defs/` (TOML) or `src/minimizer/filters/` (Rust) |
 | Change persistent sessions or cancellation | `src/session.rs`, `src/cancel.rs` |

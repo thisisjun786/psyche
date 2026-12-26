@@ -1,8 +1,8 @@
 # Domain strings, hybrid signatures and data at rest
 
-> Architecture: [Authority and recovery](../ARCHITECTURE.md#authority-and-recovery)
+> [Core cryptography](../../core/src/platform/crypto/) retains the original domain strings for compatibility with stored data and signed messages.
 
-Everything LINA itself signs, seals, or authenticates with a key names its purpose, except the [contexts listed at the end](#contexts-without-a-lina-string). A signature or ciphertext made for one purpose is refused for another, even under the same key. The strings live in `core/src/platform/crypto/domain.rs`. A test compares that registry with the list below.
+The inherited formats name the purpose of each signature, envelope or keyed authenticator, except the [contexts listed at the end](#contexts-without-a-lina-string). A signature or ciphertext made for one purpose is refused for another, even under the same key. The strings live in `core/src/platform/crypto/domain.rs`. A test compares that registry with the list below.
 
 ## Domain strings
 
@@ -44,7 +44,7 @@ To add a context:
 
 ## Data at rest
 
-`core/src/platform/crypto/envelope.rs` seals bytes into one versioned envelope. Nothing stored uses it yet: the vault store (#2140), OAuth grant files, node state and end reports move to it in #2147.
+`core/src/platform/crypto/envelope.rs` seals bytes into one versioned envelope. The original migration plan (#2147) covered vault items, OAuth grant files, node state and end reports. Support for the envelope alone does not establish that a store uses it.
 
 | Part | Bytes | Content |
 | --- | --- | --- |
@@ -79,7 +79,6 @@ What it does not do:
 
 ## Contexts without a LINA string
 
-- **Defined by a standard.** Web push uses the `info` strings of RFC 8291 and RFC 8188 and signs a VAPID token (RFC 8292). S3 addresses use AWS Signature Version 4. MCP sign-in uses PKCE (RFC 7636). One-time codes follow RFC 6238. The agent runtime signs DPoP proofs (RFC 9449). The node's outbound gate signs X.509 certificates. An owner's passkey signs a WebAuthn challenge, which the core checks. A LINA string would break each of them.
-- **End reports.** A node and the core each seal [end reports](nodes.md) with AES-256-GCM under a key of their own, and the AAD names the report. A node later seals the state of the report's check under the same key and name. Sealed reports are on disk and in the database, so the format stays until #2147 moves them to the envelope and can still read the old ones.
+- **Defined by a standard.** Web push uses the `info` strings of RFC 8291 and RFC 8188 and signs a VAPID token (RFC 8292). S3 addresses use AWS Signature Version 4. MCP sign-in uses PKCE (RFC 7636). One-time codes follow RFC 6238. The agent runtime signs DPoP proofs (RFC 9449). An owner's passkey signs a WebAuthn challenge, which the core checks. A LINA string would break each of them.
 - **The agent runtime's stored credentials.** `agent-runtime/packages/ai/src/auth/credential-cipher.ts` derives its keys with the HKDF info `omp credential v1`, which it has from upstream. Stored rows depend on it.
 - **Plain checksums and lookup keys.** SHA-256 of a file, page, message or token identifies bytes. No key is involved, and stored rows depend on the values.

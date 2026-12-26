@@ -2,17 +2,116 @@
 use super::interruptions::{scenarios::scenario, settings};
 use super::*;
 use std::sync::{Mutex, atomic::AtomicBool};
+use std::time::Instant;
 
 const TOOLS: &[&str] = &["notify", "read", "send"];
 
-async fn crash_at_release(path: &Path) -> PathBuf {
+const IDLE: Duration = Duration::from_secs(5);
+
+struct Progress {
+    step: &'static str,
+    last: Instant,
+    journal: Option<Arc<Counts>>,
+    syncs: usize,
+}
+
+struct Clock(Mutex<Progress>);
+
+impl Clock {
+    fn step(&self, step: &'static str) {
+        self.0.lock().unwrap().step = step;
+    }
+
+    fn watch(&self, counts: Arc<Counts>) {
+        let mut progress = self.0.lock().unwrap();
+        progress.journal = Some(counts);
+        progress.syncs = 0;
+    }
+
+    fn events(&self, live: &psyche_runtime::Live) -> Stream<'_> {
+        Stream {
+            events: live.events(),
+            clock: self,
+        }
+    }
+}
+
+struct Stream<'a> {
+    events: Events,
+    clock: &'a Clock,
+}
+
+impl Stream<'_> {
+    async fn recv(&mut self) -> psyche_runtime::Event {
+        let event = self.events.recv().await.expect("event stream closed");
+        self.clock.0.lock().unwrap().last = Instant::now();
+        event
+    }
+}
+
+async fn next_action(events: &mut Stream<'_>) -> EventKind {
+    loop {
+        match events.recv().await.kind {
+            EventKind::Used(_) | EventKind::Text(_) | EventKind::ToolOutput { .. } => {}
+            action => return action,
+        }
+    }
+}
+
+// FileStore syncs on the executor thread. Keep the deadline independent
+// of that executor and count only received events and successful appends.
+fn scene(run: impl AsyncFnOnce(&Clock) + Send + 'static) {
+    let clock = Arc::new(Clock(Mutex::new(Progress {
+        step: "starting scene",
+        last: Instant::now(),
+        journal: None,
+        syncs: 0,
+    })));
+    let worker = clock.clone();
+    let task = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(run(&worker));
+    });
+    while !task.is_finished() {
+        let remaining = {
+            let mut progress = clock.0.lock().unwrap();
+            if let Some(journal) = &progress.journal {
+                let syncs = journal.syncs.load(SeqCst);
+                if syncs > progress.syncs {
+                    progress.syncs = syncs;
+                    progress.last = Instant::now();
+                }
+            }
+            let remaining = IDLE.saturating_sub(progress.last.elapsed());
+            assert!(
+                !remaining.is_zero(),
+                "stalled at {}: no event or journal growth for {IDLE:?} ({} syncs)",
+                progress.step,
+                progress.syncs
+            );
+            remaining
+        };
+        std::thread::sleep(remaining.min(Duration::from_millis(10)));
+    }
+    if let Err(error) = task.join() {
+        std::panic::resume_unwind(error);
+    }
+}
+
+async fn crash_at_release(clock: &Clock, path: &Path) -> PathBuf {
+    clock.step("open notify session");
     let (parts, counts) = scenario(path, &[&["notify"]], false);
+    clock.watch(counts.clone());
     let first = Some(("go".into(), Delivery::Immediate));
     let live = Icarus::new(parts)
         .open(key(), settings(TOOLS), How::Create, first)
         .await
         .unwrap();
-    let mut events = live.events();
+    clock.step("notify release");
+    let mut events = clock.events(&live);
     assert!(matches!(
         next_action(&mut events).await,
         EventKind::ToolStarted { .. }
@@ -24,6 +123,7 @@ async fn crash_at_release(path: &Path) -> PathBuf {
             how: Outcome::Unknown,
         }
     );
+    clock.step("close notify session");
     live.close().await.unwrap();
     assert_eq!(*counts.ledger.lock().unwrap(), ["notify"]);
     // Waiting::release copied the receipt before the original worker finished.
@@ -161,10 +261,11 @@ impl Model for Conversation {
     }
 }
 
-async fn result(events: &mut Events, id: &str, expected: Outcome) {
+async fn result(events: &mut Stream<'_>, id: &'static str, expected: Outcome) {
+    events.clock.step(id);
     let mut output = String::new();
     loop {
-        match events.recv().await.unwrap().kind {
+        match events.recv().await.kind {
             EventKind::Used(_) => {}
             EventKind::ToolStarted { call_id, .. } => assert_eq!(call_id, id),
             EventKind::ToolOutput { call_id, text } => {
@@ -190,17 +291,19 @@ async fn result(events: &mut Events, id: &str, expected: Outcome) {
     ));
 }
 
-#[tokio::test]
-async fn surviving_worker_blocks_only_outward_calls_until_it_exits() {
-    timeout(Duration::from_secs(5), async {
+#[test]
+fn surviving_worker_blocks_only_outward_calls_until_it_exits() {
+    scene(async |clock| {
         let dir = tempfile::tempdir().unwrap();
-        let crash = crash_at_release(&dir.path().join("chat")).await;
+        let crash = crash_at_release(clock, &dir.path().join("chat")).await;
         let tree = Arc::new(Tree {
             alive: AtomicBool::new(true),
             ..Tree::default()
         });
         let reopen = || async {
-            let (mut parts, _, _) = fixture(&crash, Conversation, false);
+            clock.step("reopen surviving worker");
+            let (mut parts, _, counts) = fixture(&crash, Conversation, false);
+            clock.watch(counts);
             parts.hands = Some(tree.clone());
             Icarus::new(parts)
                 .open(key(), settings(TOOLS), How::Resume, None)
@@ -208,66 +311,79 @@ async fn surviving_worker_blocks_only_outward_calls_until_it_exits() {
                 .unwrap()
         };
         let live = reopen().await;
-        let mut events = live.events();
+        let mut events = clock.events(&live);
         result(&mut events, "a_0", Outcome::Unknown).await;
         assert!(tree.launches.lock().unwrap().is_empty());
 
+        clock.step("hello");
         live.say("hello", Delivery::Immediate).await.unwrap();
         assert!(matches!(
             next_action(&mut events).await,
             EventKind::Ended { answer: Some(answer), .. } if answer == "hello back"
         ));
+        clock.step("read");
         live.say("read", Delivery::Immediate).await.unwrap();
         result(&mut events, "read", Outcome::Done).await;
+        clock.step("before");
         live.say("before", Delivery::Immediate).await.unwrap();
         result(&mut events, "before", Outcome::Blocked).await;
+        clock.step("stop with survivor");
         assert_survivor(&live.stop().await.unwrap_err().to_string());
         assert_eq!(*tree.launches.lock().unwrap(), ["read"]);
+        clock.step("close before reopen");
         live.close().await.unwrap();
 
         let live = reopen().await;
-        let mut events = live.events();
+        let mut events = clock.events(&live);
+        clock.step("after");
         live.say("after", Delivery::Immediate).await.unwrap();
         result(&mut events, "after", Outcome::Blocked).await;
         assert_eq!(*tree.launches.lock().unwrap(), ["read"]);
 
         tree.uncertain.store(true, SeqCst);
+        clock.step("uncertain");
         live.say("uncertain", Delivery::Immediate).await.unwrap();
         result(&mut events, "uncertain", Outcome::Blocked).await;
         tree.uncertain.store(false, SeqCst);
         tree.alive.store(false, SeqCst);
+        clock.step("retry");
         live.say("retry", Delivery::Immediate).await.unwrap();
         result(&mut events, "retry", Outcome::Done).await;
+        clock.step("stop after exit");
         assert_eq!(live.stop().await, Ok(psyche_runtime::Stopped::Stopped));
+        clock.step("close after exit");
         live.close().await.unwrap();
         assert_eq!(*tree.launches.lock().unwrap(), ["read", "send"]);
-    })
-    .await
-    .expect("survivor recovery stalled");
+    });
 }
 
 const CUT_TOOLS: &[&str] = &["send_slow", "read", "send"];
 const WORDS: &str = "change the destination";
 
-async fn crash_during_cut(path: &Path) -> (PathBuf, RunId, MessageId) {
+async fn crash_during_cut(clock: &Clock, path: &Path) -> (PathBuf, RunId, MessageId) {
+    clock.step("open interrupted session");
     let (parts, counts) = scenario(path, &[&["send_slow"]], false);
+    clock.watch(counts.clone());
     let first = Some(("go".into(), Delivery::Immediate));
     let live = Icarus::new(parts)
         .open(key(), settings(CUT_TOOLS), How::Create, first)
         .await
         .unwrap();
-    let mut events = live.events();
+    let mut events = clock.events(&live);
+    clock.step("start send_slow");
     counts.first_started.notified().await;
     let run = loop {
-        let event = events.recv().await.unwrap();
+        let event = events.recv().await;
         match event.kind {
             EventKind::Used(_) => {}
             EventKind::ToolStarted { call_id, .. } if call_id == "a_0" => break event.run,
             other => panic!("unexpected event before cut: {other:?}"),
         }
     };
+    clock.step("interrupt send_slow");
     let id = live.say(WORDS, Delivery::Immediate).await.unwrap();
     while !matches!(next_action(&mut events).await, EventKind::Ended { .. }) {}
+    clock.step("close interrupted session");
     live.close().await.unwrap();
     assert_eq!(*counts.ledger.lock().unwrap(), ["send_slow"]);
 
@@ -391,17 +507,18 @@ impl Model for CutRecovery {
     }
 }
 
-async fn recover_cut(
+async fn recover_cut<'a>(
+    clock: &'a Clock,
     path: &Path,
     can_stop: bool,
 ) -> (
     psyche_runtime::Live,
-    Events,
+    Stream<'a>,
     Arc<CutRecovery>,
     RunId,
     MessageId,
 ) {
-    let (crash, run, id) = crash_during_cut(path).await;
+    let (crash, run, id) = crash_during_cut(clock, path).await;
     let recovery = Arc::new(CutRecovery {
         tree: Arc::new(Tree {
             alive: AtomicBool::new(true),
@@ -413,14 +530,17 @@ async fn recover_cut(
         checks: AtomicUsize::new(0),
         requests: AtomicUsize::new(0),
     });
-    let (mut parts, _, _) = fixture(&crash, Conversation, false);
+    clock.step("reopen interrupted worker");
+    let (mut parts, _, counts) = fixture(&crash, Conversation, false);
+    clock.watch(counts);
     parts.hands = Some(recovery.clone());
     parts.model = recovery.clone();
     let live = Icarus::new(parts)
         .open(key(), settings(CUT_TOOLS), How::Resume, None)
         .await
         .unwrap();
-    let mut events = live.events();
+    clock.step("interrupted worker result");
+    let mut events = clock.events(&live);
     assert_eq!(
         next_action(&mut events).await,
         EventKind::ToolEnded {
@@ -433,9 +553,10 @@ async fn recover_cut(
     (live, events, recovery, run, id)
 }
 
-async fn received(events: &mut Events) -> RunId {
+async fn received(events: &mut Stream<'_>) -> RunId {
+    events.clock.step("deliver immediate words");
     loop {
-        let event = events.recv().await.unwrap();
+        let event = events.recv().await;
         match event.kind {
             EventKind::Used(_) | EventKind::Text(_) => {}
             EventKind::Ended {
@@ -446,28 +567,28 @@ async fn received(events: &mut Events) -> RunId {
     }
 }
 
-#[tokio::test]
-async fn stopping_a_survivor_on_reopen_delivers_immediate_words_in_the_same_run() {
-    timeout(Duration::from_secs(5), async {
+#[test]
+fn stopping_a_survivor_on_reopen_delivers_immediate_words_in_the_same_run() {
+    scene(async |clock| {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chat");
-        let (live, mut events, recovery, run, _) = recover_cut(&path, true).await;
+        let (live, mut events, recovery, run, _) = recover_cut(clock, &path, true).await;
         assert_eq!(received(&mut events).await, run);
+        clock.step("close confirmed recovery");
         live.close().await.unwrap();
         assert_eq!(recovery.checks.load(SeqCst), 1);
         assert_eq!(recovery.requests.load(SeqCst), 1);
         assert!(recovery.tree.launches.lock().unwrap().is_empty());
-    })
-    .await
-    .expect("recovery did not resume after confirming Gone");
+    });
 }
 
-#[tokio::test]
-async fn an_unconfirmed_cut_returns_immediate_words_and_guards_later_outward_calls() {
-    timeout(Duration::from_secs(5), async {
+#[test]
+fn an_unconfirmed_cut_returns_immediate_words_and_guards_later_outward_calls() {
+    scene(async |clock| {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chat");
-        let (live, mut events, recovery, run, id) = recover_cut(&path, false).await;
+        let (live, mut events, recovery, run, id) = recover_cut(clock, &path, false).await;
+        clock.step("return unread words");
         assert_eq!(
             next_action(&mut events).await,
             EventKind::Unread {
@@ -488,56 +609,64 @@ async fn an_unconfirmed_cut_returns_immediate_words_and_guards_later_outward_cal
         assert_eq!(journal.matches(WORDS).count(), 1);
 
         // The app resends the returned words. The old arrival stays unplaced.
+        clock.step("resend returned words");
         assert_ne!(live.say(WORDS, Delivery::Immediate).await.unwrap(), id);
         assert_ne!(received(&mut events).await, run);
         assert_eq!(recovery.requests.load(SeqCst), 1);
+        clock.step("read");
         live.say("read", Delivery::Immediate).await.unwrap();
         result(&mut events, "read", Outcome::Done).await;
+        clock.step("before");
         live.say("before", Delivery::Immediate).await.unwrap();
         result(&mut events, "before", Outcome::Blocked).await;
         assert_eq!(*recovery.tree.launches.lock().unwrap(), ["read"]);
 
         recovery.tree.alive.store(false, SeqCst);
+        clock.step("retry");
         live.say("retry", Delivery::Immediate).await.unwrap();
         result(&mut events, "retry", Outcome::Done).await;
+        clock.step("close unconfirmed recovery");
         live.close().await.unwrap();
         assert_eq!(recovery.checks.load(SeqCst), 0);
         assert_eq!(*recovery.tree.launches.lock().unwrap(), ["read", "send"]);
-    })
-    .await
-    .expect("unconfirmed cut stalled recovery or a later run");
+    });
 }
 
-#[tokio::test]
-async fn unlisted_worker_blocks_only_outward_calls_until_reopened_as_gone() {
-    timeout(Duration::from_secs(5), async {
+#[test]
+fn unlisted_worker_blocks_only_outward_calls_until_reopened_as_gone() {
+    scene(async |clock| {
         let dir = tempfile::tempdir().unwrap();
-        let crash = crash_at_release(&dir.path().join("chat")).await;
+        let crash = crash_at_release(clock, &dir.path().join("chat")).await;
         let tree = Arc::new(Tree {
             uncertain: AtomicBool::new(true),
             ..Tree::default()
         });
-        let (mut parts, _, _) = fixture(&crash, Conversation, false);
+        clock.step("reopen unlisted worker");
+        let (mut parts, _, counts) = fixture(&crash, Conversation, false);
+        clock.watch(counts);
         parts.hands = Some(tree.clone());
         let live = Icarus::new(parts)
             .open(key(), settings(TOOLS), How::Resume, None)
             .await
             .unwrap();
-        let mut events = live.events();
+        let mut events = clock.events(&live);
         result(&mut events, "a_0", Outcome::Unknown).await;
         assert!(tree.probes.load(SeqCst) > 0);
         assert!(tree.launches.lock().unwrap().is_empty());
 
+        clock.step("hello");
         live.say("hello", Delivery::Immediate).await.unwrap();
         assert!(matches!(
             next_action(&mut events).await,
             EventKind::Ended { answer: Some(answer), .. } if answer == "hello back"
         ));
+        clock.step("read");
         live.say("read", Delivery::Immediate).await.unwrap();
         result(&mut events, "read", Outcome::Done).await;
 
         for id in ["uncertain", "again"] {
             let before = tree.probes.load(SeqCst);
+            clock.step(id);
             live.say(id, Delivery::Immediate).await.unwrap();
             result(&mut events, id, Outcome::Blocked).await;
             assert!(tree.probes.load(SeqCst) > before);
@@ -546,12 +675,12 @@ async fn unlisted_worker_blocks_only_outward_calls_until_reopened_as_gone() {
 
         let before = tree.probes.load(SeqCst);
         tree.gone.store(true, SeqCst);
+        clock.step("retry");
         live.say("retry", Delivery::Immediate).await.unwrap();
         result(&mut events, "retry", Outcome::Done).await;
         assert!(tree.probes.load(SeqCst) > before);
+        clock.step("close unlisted worker");
         live.close().await.unwrap();
         assert_eq!(*tree.launches.lock().unwrap(), ["read", "send"]);
-    })
-    .await
-    .expect("unlisted worker recovery stalled");
+    });
 }

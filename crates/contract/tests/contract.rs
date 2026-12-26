@@ -216,3 +216,19 @@ fn a_contract_fits_the_version_it_was_made_for_and_later_ones_of_the_same_minor(
     let (_, text) = refused(&[("product.yaml", &other)]);
     assert!(text.contains("this core reads \"unstable-1\""), "{text}");
 }
+
+#[test]
+fn stable_and_unstable_version_boundaries() {
+    for (made_for, version, fits) in [
+        ("1.5.0", "1.4.0", false),
+        ("0.4.9", "0.5.0", false),
+        ("2.0.0", "1.5.0", false),
+        ("1.4.0", "2.0.0", false),
+        ("1.4.0", "1.5.0", true),
+    ] {
+        let product = PRODUCT.replace("0.1.0-alpha.2", made_for);
+        let folder = Folder::new(&[("product.yaml", &product)]);
+        let read = Contract::read(&folder.0, &running(version));
+        assert_eq!(read.is_ok(), fits, "{made_for} on {version}: {read:?}");
+    }
+}

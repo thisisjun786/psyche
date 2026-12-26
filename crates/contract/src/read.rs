@@ -393,15 +393,21 @@ fn duty_named(value: &Value) -> Option<String> {
     }
 }
 
-/// What to raise when a product made for one version does not run on another. A version fits when major and minor are
-/// the same and it is not older. What stands after a `+` names a build and does not count.
+/// A later minor is compatible within a stable major. Build metadata does not count.
 fn misfit(made_for: &Version, running: &Version) -> Option<String> {
     if running.cmp_precedence(made_for).is_lt() {
         let Version { major, minor, .. } = made_for;
+        if *major != 0 {
+            return Some(format!(
+                "raise the running version to {made_for} or later within major version {major}"
+            ));
+        }
         Some(format!(
             "raise the running version to {made_for} or a later one of {major}.{minor}"
         ))
-    } else if (made_for.major, made_for.minor) != (running.major, running.minor) {
+    } else if made_for.major != running.major
+        || (made_for.major == 0 && made_for.minor != running.minor)
+    {
         let Version { major, minor, .. } = running;
         Some(format!(
             "check the contract against {major}.{minor}, then raise made_for to {running} or an earlier one of {major}.{minor}"

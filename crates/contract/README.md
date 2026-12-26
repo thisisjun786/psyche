@@ -36,5 +36,9 @@ It skips the example's leading MIT notice in each Markdown text file.
 ## Version compatibility
 
 The running version must be at least `made_for` and have the same major
-and minor versions. Build metadata
+version. For `0.x` the minor version must also match. Build metadata
 after `+` does not affect the comparison.
+
+For example, a contract made for `1.4.0` works with `1.5.0`. The reverse
+fails, as do a contract made for `0.4.2` on `0.5.0` and one made for
+`2.0.0` on `1.5.0`.

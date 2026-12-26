@@ -95,7 +95,7 @@ fn only_shifts_with_entirely_known_causes_survive() {
     let seen = shift("fern", vec![Cause::Record(3), Cause::Record(7)]);
     let unseen = shift("fern", vec![Cause::Record(8)]);
     let mixed = shift("fern", vec![Cause::Record(3), Cause::Record(8)]);
-    let (shifts, matters) = admit_with(
+    let (shifts, matters) = admit(
         &life,
         "reed",
         &[],
@@ -106,11 +106,6 @@ fn only_shifts_with_entirely_known_causes_survive() {
             shift("ghost", vec![Cause::Record(3)]),
         ],
         vec![open("fern")],
-        |life, who, seq| {
-            life.known[who]
-                .iter()
-                .any(|k| k.seq == seq || k.event == seq)
-        },
     );
     assert_eq!(shifts, [seen]);
     assert_eq!(matters, [open("fern")]);

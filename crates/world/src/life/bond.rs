@@ -108,19 +108,8 @@ pub(super) fn admit(
     life: &Life,
     agent: &str,
     others: &[AgentId],
-    shifts: Vec<Shift>,
-    matters: Vec<MatterMove>,
-) -> (Vec<Shift>, Vec<MatterMove>) {
-    admit_with(life, agent, others, shifts, matters, known::knows)
-}
-
-fn admit_with(
-    life: &Life,
-    agent: &str,
-    others: &[AgentId],
     mut shifts: Vec<Shift>,
     mut matters: Vec<MatterMove>,
-    knows: impl Fn(&Life, &str, Seq) -> bool,
 ) -> (Vec<Shift>, Vec<MatterMove>) {
     let real = |to: &AgentId| {
         to != agent
@@ -143,7 +132,7 @@ fn admit_with(
             && !s.because.is_empty()
             && s.because.iter().all(|cause| match cause {
                 Cause::This => others.contains(&s.toward),
-                Cause::Record(seq) => knows(life, agent, *seq),
+                Cause::Record(seq) => known::knows(life, agent, *seq),
             })
     });
     let mut settling = BTreeSet::new();

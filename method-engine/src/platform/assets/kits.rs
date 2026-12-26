@@ -1,7 +1,9 @@
 //! Work kits: the manifest every kit declares in `method-engine/kits/<kind>/manifest.yaml` (method-engine/kits/README.md), parsed
 //! from the text the build holds. Nothing here reads a file, so a manifest written at runtime is never one.
 
+#[path = "kits/evidence.rs"]
 pub mod evidence;
+#[path = "kits/refs.rs"]
 pub mod refs;
 
 use std::collections::HashSet;

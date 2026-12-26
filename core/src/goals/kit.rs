@@ -1,12 +1,18 @@
 //! The code kit (#538): every library skill a worker may hold but the ones another kit enters through, chosen by the
 //! task's kind of work and never by the goal agent's role, so `disable-model-invocation` does not keep a skill out.
 
+#[path = "../../../method-engine/src/goals/kit/browser.rs"]
 pub mod browser;
 pub mod image;
+#[path = "../../../method-engine/src/goals/kit/operations.rs"]
 pub mod operations;
+#[path = "../../../method-engine/src/goals/kit/rerun.rs"]
 pub(crate) mod rerun;
+#[path = "../../../method-engine/src/goals/kit/research.rs"]
 pub mod research;
+#[path = "../../../method-engine/src/goals/kit/steps.rs"]
 pub mod steps;
+#[path = "../../../method-engine/src/goals/kit/timetable.rs"]
 pub mod timetable;
 
 use std::sync::LazyLock;

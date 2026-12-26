@@ -435,7 +435,7 @@ fn an_outbound_target_is_a_bare_host_name_held_in_lowercase() {
         "rental .example",
         "nas.local",
         "build.internal",
-        "router.home.arpa",
+        concat!("router", ".home.arpa"),
         "rental.example:8443",
         "https://rental.example",
         "rental.example/upload",

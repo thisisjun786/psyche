@@ -9,10 +9,20 @@ edition = "2024"
 publish = false
 license = "MIT"
 
+[features]
+postgres = []
+
+[[test]]
+name = "postgres"
+required-features = ["postgres"]
+
 [dependencies]
 psyche-outlets = { path = "../../crates/outlets" }
 tempfile = "3"
 
 [dev-dependencies]
 psyche-runtime = { path = "../../crates/runtime" }
+psyche-seat-pg = { path = "../../crates/seat-pg" }
 serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "time"] }
+tokio-postgres = "0.7"

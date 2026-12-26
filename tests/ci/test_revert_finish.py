@@ -49,6 +49,14 @@ def test_followup_is_required(outcome):
     assert api.writes == ["graphql", PR + "/merge", ROOT + "/actions/workflows/ci.yml/dispatches"]
 
 
+def test_an_unfinished_optional_check_does_not_stop_the_merge(monkeypatch):
+    monkeypatch.setattr(revert_finish.time, "sleep", lambda _: None)
+    # GitHub adds a run that waits for approval to every pull request of the bot, so the state never becomes clean.
+    api = Finish()
+    api.responses[PR]["mergeable_state"] = "unstable"
+    assert revert_finish.merge(api, *ARGS) == (MERGED, 43)
+
+
 @pytest.mark.parametrize("change", ["head", "actor", "tip", "blocked", "cancelled"])
 def test_drift_and_unmet_rules_stop_merge(change, monkeypatch):
     api = Finish()

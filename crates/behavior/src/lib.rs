@@ -1,7 +1,10 @@
-//! Compile product definitions once, independently of the session and the clock.
+#![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
 use std::fmt;
+
+mod plugs;
+pub use plugs::{Behavior, Context};
 
 const SHARED: &str = include_str!("../shared.md");
 const SLOT: &str = "{{shared}}";

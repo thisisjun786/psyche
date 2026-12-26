@@ -1,7 +1,24 @@
 // SPDX-License-Identifier: MIT
-use psyche_loop::{Event, Limits, Run, State};
-use psyche_types::{Entry, Item, MessageId, RunId};
-use std::collections::HashSet;
+use psyche_loop::{Event, Limits, Mark, Run, State};
+use psyche_types::{Block, Entry, How, Item, Kind, MessageId, RunId, Stop};
+use std::collections::{HashMap, HashSet};
+
+// Worker outcomes normally have a paired reducer event. A doubtful-tail
+// settlement has no worker reply. Only reconcile marks still unresolved
+// after playing those events, before PowerOn can select another effect.
+fn reconcile(run: &mut Run, unknown: &mut Vec<usize>) {
+    for index in unknown.drain(..) {
+        if let Some((act, mark)) = run.acts.get_mut(index)
+            && act.kind == Kind::Outward
+            && matches!(
+                mark,
+                Mark::Proposed | Mark::Waiting | Mark::Answered | Mark::Ready(_) | Mark::Started(_)
+            )
+        {
+            *mark = Mark::Unknown;
+        }
+    }
+}
 
 // A replacement request also contains placed words from the interrupted
 // request. The reducer itself only knows the most recent reservation.
@@ -21,17 +38,41 @@ pub(super) fn acknowledge(run: &mut Run, event: &Event, placed: impl Iterator<It
     }
 }
 
-pub(super) fn restore(
+pub(super) fn restore<'a>(
     bounds: Limits,
     run_id: RunId,
-    items: &[Item],
+    items: &'a [Item],
     withdrawn: &HashSet<u64>,
     parked: &HashSet<u64>,
-) -> Run {
+) -> (Run, HashMap<&'a str, usize>) {
     let mut run = Run::new(bounds);
     let mut placed = vec![];
+    let mut calls = HashMap::new();
+    let mut unknown = vec![];
     for item in items.iter().filter(|i| i.run == run_id) {
         let event = match &item.event {
+            Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
+                let mut index = run.acts.len();
+                for block in &answer.blocks {
+                    if let Block::Call { id, .. } = block {
+                        calls.insert(id.as_str(), index);
+                        index += 1;
+                    }
+                }
+                continue;
+            }
+            Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
+                if let Some(index) = calls.remove(id.as_str())
+                    && *how == How::Unknown
+                {
+                    unknown.push(index);
+                }
+                continue;
+            }
+            Entry::ChildSettled(child) => {
+                calls.remove(child.call_id.as_str());
+                continue;
+            }
             Entry::Placed(id) => {
                 placed.push(*id);
                 continue;
@@ -47,6 +88,9 @@ pub(super) fn restore(
             continue;
         }
         acknowledge(&mut run, &event, placed.iter().copied());
+        if event == Event::PowerOn {
+            reconcile(&mut run, &mut unknown);
+        }
         if parked.contains(&item.seq) && event == Event::PowerOn {
             let deaths = (run.deaths, run.all_deaths);
             run.deaths = 0;
@@ -60,5 +104,69 @@ pub(super) fn restore(
             run.on(event);
         }
     }
-    run
+    reconcile(&mut run, &mut unknown);
+    (run, calls)
+}
+
+#[test]
+fn a_settled_unknown_survives_replay_without_settling_a_reused_call_id() {
+    use psyche_types::{ActResult, Answer, At, Json};
+
+    let proposal = |request| Entry::Answer {
+        request,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![Block::Call {
+                id: "same".into(),
+                item_id: None,
+                tool: "send".into(),
+                args: Json("{}".into()),
+            }],
+            end: Some(Stop::Calls),
+            native_stop: None,
+        },
+    };
+    let called = |attempt| {
+        Entry::Loop(Event::Called {
+            attempt,
+            kinds: vec![Kind::Outward],
+        })
+    };
+    let items: Vec<_> = [
+        Entry::Loop(Event::Go),
+        Entry::Loop(Event::Ready { attempt: 1 }),
+        proposal(1),
+        called(1),
+        Entry::Loop(Event::Allowed { id: 0, rev: 0 }),
+        // The settlement precedes PowerOn without a normal worker reply.
+        ActResult::Unknown.into_entry("same".into()),
+        Entry::Loop(Event::PowerOn),
+        Entry::Loop(Event::Ready { attempt: 2 }),
+        proposal(2),
+        called(2),
+        Entry::Loop(Event::PowerOn),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, event)| Item {
+        seq: i as u64 + 1,
+        at: At(0),
+        revision: 1,
+        run: RunId(1),
+        event,
+    })
+    .collect();
+    let bounds = Limits {
+        turns: 4,
+        retries: 1,
+        deaths: 4,
+        all_deaths: 8,
+    };
+    let (run, calls) = restore(bounds, RunId(1), &items, &HashSet::new(), &HashSet::new());
+    assert_eq!(calls.get("same"), Some(&1));
+    assert_eq!(run.state, State::Judging);
+    assert_eq!(run.acts.len(), 2);
+    assert_eq!(run.acts[0].1, Mark::Unknown);
+    assert_eq!(run.acts[1].1, Mark::Proposed);
+    assert_eq!(run.cur, 1);
 }

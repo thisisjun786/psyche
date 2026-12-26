@@ -115,7 +115,7 @@ impl Driver {
             deaths: limits.deaths,
             all_deaths: limits.all_deaths,
         };
-        let (run, clean) = recovery::restore(bounds, &session, &items)?;
+        let (run, clean) = recovery::restore(bounds, &mut session, &items).await?;
         let workers = parts.hands.clone().map(Workers::new);
         let mut d = Self {
             app,

@@ -106,8 +106,17 @@ pub struct Call {
 pub enum ActResult {
     Completed(String),
     Failed(String),
+    /// Trusted byte boundary where the tool stopped collecting output.
+    Truncated {
+        text: String,
+        cut: usize,
+        failed: bool,
+    },
     Interrupted,
-    Stopped { gone: bool, text: String },
+    Stopped {
+        gone: bool,
+        text: String,
+    },
     Unknown,
 }
 

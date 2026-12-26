@@ -15,6 +15,8 @@ pub struct Entries {
     pub items: Vec<Item>,
     /// Inclusive end and original session of each copied range.
     pub origins: Vec<(u64, SessionKey)>,
+    /// Withdrawn or unconfirmable, including copied lines whose original
+    /// journal is missing, damaged or shorter than the copied sequence.
     pub withdrawn: BTreeSet<u64>,
     pub launches: Vec<Launch>,
 }

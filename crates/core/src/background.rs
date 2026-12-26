@@ -7,7 +7,7 @@ use psyche_runtime::{
     drive::{Driver, Outcome, Runner, seat::FileSeat},
     host::private::PrivateHost,
 };
-use psyche_types::{At, Cancel, Committed, Owner};
+use psyche_types::{At, Cancel, Committed, Owner, Refusal};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     runtime::Runtime,
@@ -18,6 +18,9 @@ use tokio::{
 
 #[cfg(test)]
 mod tests;
+
+// Independent of the seat's try limit: an unavailable model refunds its try.
+const DRAIN_FAILURES: u32 = 3;
 
 // The driver's cancellation flag alone cannot wake a sleeping job.
 #[derive(Clone, Default)]
@@ -94,6 +97,7 @@ impl Background {
             };
             let mut held: Option<(At, Instant)> = None;
             loop {
+                let mut failures = 0_u32;
                 while !cancel.token.is_cancelled() {
                     let started = Instant::now();
                     let mut now = clock.now();
@@ -112,9 +116,14 @@ impl Background {
                         );
                     }
                     let previous = held.take();
-                    match result.outcome {
+                    let exhausted = failures >= DRAIN_FAILURES - 1;
+                    let (reason, stop_on_close) = match result.outcome {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
-                        | Outcome::Already => tokio::task::yield_now().await,
+                        | Outcome::Already => {
+                            failures = 0;
+                            tokio::task::yield_now().await;
+                            continue;
+                        }
                         Outcome::Quiet | Outcome::Yielded => break,
                         Outcome::Held(until) => {
                             let mut deadline = started + Duration::from_millis(until.0 - now.0);
@@ -137,6 +146,7 @@ impl Background {
                                 Ok(()) = wakes.changed() => {},
                                 _ = sleep_until(deadline) => {},
                             }
+                            continue;
                         }
                         Outcome::TimedOut => {
                             eprintln!(
@@ -145,12 +155,45 @@ impl Background {
                             );
                             // Reclaim if expired, otherwise Held supplies the deadline.
                             tokio::task::yield_now().await;
+                            continue;
                         }
                         Outcome::Cancelled => return,
-                        _ => {
-                            eprintln!("psyche: {} could not finish its step", worker.name());
+                        Outcome::Halted(_) => {
+                            eprintln!("psyche: {} halted after repeated give-ups", worker.name());
                             return;
                         }
+                        // The seat counts unreadable answers through to give-up.
+                        Outcome::Unreadable => ("unreadable answer", false),
+                        // Leave a refused request pending rather than holding up exit.
+                        Outcome::ModelRefused(_) => ("model refused the request", true),
+                        Outcome::ModelFailed(_) => ("model unavailable", exhausted),
+                        Outcome::Worker(_) => ("worker could not select work", exhausted),
+                        Outcome::Unsure(_) => ("uncertain step state", exhausted),
+                        // Ask for fresh work, never replay a rejected or uncertain write.
+                        Outcome::Refused(reason)
+                        | Outcome::Committed(Committed::Refused(reason)) => match reason {
+                            Refusal::Stopped => return,
+                            Refusal::Changed
+                            | Refusal::NotHeld
+                            | Refusal::Withdrawn
+                            | Refusal::NotAllowed
+                            | Refusal::Invalid => ("step refused", exhausted),
+                        },
+                    };
+                    let delay = Duration::from_secs((1 << failures.min(6)).min(60));
+                    failures = failures.saturating_add(1);
+                    // Wakes coalesce during backoff. Only shutdown may cut it short.
+                    tokio::select! {
+                        _ = cancel.cancelled() => return,
+                        _ = async { while wakes.changed().await.is_ok() {} },
+                            if report_wait && stop_on_close => {
+                            eprintln!(
+                                "psyche: {} could not finish its step ({reason}, attempts: {failures}). Leaving work pending.",
+                                worker.name()
+                            );
+                            return;
+                        }
+                        _ = sleep_until(Instant::now() + delay) => {}
                     }
                 }
                 // A wake during a step is retained, even if the sender has

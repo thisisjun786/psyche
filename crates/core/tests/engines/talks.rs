@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use super::*;
+use psyche_outlets::{
+    At, Json,
+    commit::{Claimed, Committed},
+    run::{Asked, Todo, Worker},
+};
+use psyche_world::life::{
+    Living,
+    ledger::{Rules, Setting},
+};
+use std::{fs, sync::Arc};
+
+// Start the CLI at 08:05 with a completed morning action and a dropped plan.
+async fn morning(root: &Path) -> Value {
+    let minute = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 60;
+    let offset = 485 - (minute % 1440) as i32;
+    let begin = (minute - 65) * 60_000;
+    let file = json!({
+        "begin":begin,"utc_offset_min":offset,
+        "cast":[{"id":"core","name":"Ari","character":"Gardener","voice":"plain",
+            "home":"here","wakes":420,"sleeps":1380}],
+        "places":[{"id":"here","name":"Garden"}],
+        "seeds":[{"agent":"core","day":0,"aim":"Map the garden."}]
+    });
+    let owner = Owner::new("psyche", "local", "world").unwrap();
+    fs::create_dir(root.join("sessions")).unwrap();
+    let seat = Arc::new(FileSeat::open(root.join("sessions/engines.json")).unwrap());
+    seat.start("world").await.unwrap();
+    let living = Living::new(
+        Setting {
+            owner: owner.clone(),
+            model: "fixture".into(),
+            begin,
+            utc_offset_min: offset,
+            cast: serde_json::from_value(file["cast"].clone()).unwrap(),
+            places: serde_json::from_value(file["places"].clone()).unwrap(),
+            seeds: serde_json::from_value(file["seeds"].clone()).unwrap(),
+            travel_min: vec![],
+            ties: vec![],
+            promises: vec![],
+            rules: Rules::default(),
+        },
+        seat.clone(),
+    )
+    .unwrap();
+    let answer = Json(json!({
+        "tries":[{"at":"08:00","until":"09:00","place":"here","what":"Waters the roses.","with":[]}],
+        "plans":[{"move":"drop","plan":"seed#0","why":"It rained."}],"comments":[]
+    }).to_string());
+    for now in [At(begin), At(begin + 3_600_000)] {
+        let (step, proposals) = match living.next(&owner, now).await.unwrap().unwrap() {
+            Todo::Ready(step, proposals) => (step, proposals),
+            Todo::Ask(step, runs) => {
+                let read = living
+                    .read(
+                        &step,
+                        &[Asked {
+                            run: &runs.first,
+                            answer: &answer,
+                        }],
+                    )
+                    .unwrap();
+                (step, read)
+            }
+        };
+        let Claimed::Yours(claim) = seat.claim(step, now, 100, 3).await.unwrap() else {
+            panic!("missing morning step");
+        };
+        assert!(matches!(
+            seat.commit(claim, proposals).await.unwrap(),
+            Committed::Written(_)
+        ));
+    }
+    file
+}
+
+fn work(root: &Path, session: &str, engines: &str) -> Vec<Value> {
+    let call = response(
+        json!({"type":"function_call","call_id":"work","name":"shell",
+        "arguments":json!({"command":"printf pears"}).to_string()}),
+    );
+    let gateway = Gateway::new(vec![call, answer()]);
+    let output = run(root, &gateway, session)
+        .args(["--engines", engines, "--allow", "shell", "Count fruit"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "DONE");
+    let requests = gateway.requests();
+    let result = requests[1]["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|part| part["type"] == "function_call_output")
+        .unwrap();
+    assert_eq!(result["output"], "pears\n[exit status: 0]");
+    requests
+}
+
+fn key(session: &str) -> SessionKey {
+    SessionKey {
+        owner: Owner::new("psyche", "local", "core").unwrap(),
+        name: session.into(),
+    }
+}
+
+fn notes(root: &Path, session: &str) -> Vec<(String, psyche_types::Note)> {
+    Sessions::at(root.join("sessions"))
+        .entries(&key(session))
+        .unwrap()
+        .items
+        .into_iter()
+        .filter_map(|item| match item.event {
+            Entry::Note(name, note) if name.starts_with("cradle.") => Some((name, note)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn village_notes_are_optional_and_never_change_the_work() {
+    for mode in ["off", "broken", "absent", "on"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut file = morning(root).await;
+        if mode == "broken" {
+            file["cast"][0]["home"] = json!("missing");
+        } else if mode == "absent" {
+            file["cast"][0]["id"] = json!("visitor");
+            file["seeds"] = json!([]);
+        }
+        fs::write(root.join("cradle.json"), file.to_string()).unwrap();
+        let requests = work(root, "first", if mode == "off" { "none" } else { "cradle" });
+        let saved = notes(root, "first");
+        if mode == "on" {
+            assert_eq!(saved.len(), 2);
+            assert_eq!(saved[0].0, "cradle.today");
+            assert!(saved[0].1.text.contains("Waters the roses."));
+            assert_eq!(saved[1].0, "cradle.heard");
+            assert!(saved[1].1.text.contains("Dropped: Map the garden."));
+            for (_, note) in saved {
+                assert_eq!(note.seen, Seen::ModelOnly);
+                assert!(!note.from.is_empty());
+                assert!(requests[0]["input"].as_array().unwrap().iter().any(|part| {
+                    part["content"]
+                        .as_array()
+                        .is_some_and(|blocks| blocks.iter().any(|block| block["text"] == note.text))
+                }));
+            }
+        } else {
+            assert!(saved.is_empty(), "{mode}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn reopening_preserves_bytes_and_another_session_knows_what_was_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("cradle.json"), morning(root).await.to_string()).unwrap();
+    work(root, "first", "cradle");
+    let first = notes(root, "first");
+    assert_eq!(first.len(), 2);
+    let journal = fs::read_dir(root.join("sessions"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_dir())
+        .flat_map(|p| fs::read_dir(p).unwrap())
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .unwrap();
+    let prefix = fs::read(&journal).unwrap();
+    work(root, "first", "cradle");
+    let after = fs::read(journal).unwrap();
+    assert!(after.len() > prefix.len() && after.starts_with(&prefix));
+    assert_eq!(notes(root, "first"), first);
+    work(root, "second", "cradle");
+    assert_eq!(notes(root, "second"), first[..1]);
+}
+
+#[test]
+fn blocked_village_configuration_does_not_block_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("cradle.json");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // Keep a writer open without supplying any bytes. A synchronous load
+    // would still be waiting when the watchdog releases the pipe.
+    let pipe = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    let (release, wait) = std::sync::mpsc::channel();
+    let watchdog = std::thread::spawn(move || {
+        let result = wait.recv_timeout(std::time::Duration::from_secs(15));
+        drop(pipe);
+        result
+    });
+    work(root, "slow", "cradle");
+    release.send(()).unwrap();
+    watchdog.join().unwrap().unwrap();
+    assert!(notes(root, "slow").is_empty());
+}

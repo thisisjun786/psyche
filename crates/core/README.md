@@ -114,7 +114,10 @@ answer still goes to stdout with exit code 6 or 7.
 ## Context and privacy
 
 Only the caller supplies permission policy. Folder guides cannot grant
-permissions. At opening, applicable AGENTS.md files become notes in order
+permissions. On creation, one line in the session instructions names the
+tools' working directory. It is sent to the model. The fixed instructions
+stay the same across folders. A resumed session keeps the original line.
+At opening, applicable AGENTS.md files become notes in order
 from the repository root to the current directory. Links within the checkout
 work. Links outside it are skipped with a warning. If a guide becomes
 unreadable during chat, the previous snapshot stays in effect and the

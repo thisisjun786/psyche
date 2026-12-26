@@ -4,7 +4,7 @@ use psyche_core::cli::{Exit, Options};
 use psyche_core::guides::Snapshot;
 use psyche_core::input;
 use psyche_core::listing::Row;
-use psyche_core::program::{Backend, Connection, Failure, Start};
+use psyche_core::program::{Backend, Connection, Failure, Folder, Start};
 use psyche_core::protocol::{self, Event, Outcome, QuestionReason, Request};
 use psyche_core::session::Input;
 use psyche_model::{replay::replay, usage, wire};
@@ -106,7 +106,11 @@ impl Script {
             effort: Some("E".into()),
             ..Options::default()
         };
-        journal.opening(&options, self.format, Vec::new());
+        journal.opening(
+            &options,
+            self.format,
+            &Folder::at(&self.dir, vec![], &options).unwrap(),
+        );
         journal.words("Publish".into(), Delivery::Immediate);
         journal.append(Entry::Placed(MessageId(1)));
         let trace = Arc::new(Mutex::new(Trace::default()));
@@ -138,13 +142,13 @@ impl Journal {
         self.runtime.block_on(self.session.record(entry)).unwrap()
     }
 
-    fn opening(&mut self, options: &Options, format: Format, guides: Vec<String>) {
+    fn opening(&mut self, options: &Options, format: Format, folder: &Folder) {
         use psyche_outlets::outlets::{Cx, OpeningIn, Plugs};
         use psyche_types::{At, Cancel};
         let plugs = psyche_core::assembly::assemble(
             Plugs::default(),
-            input::instructions(options, ""),
-            guides,
+            folder.instructions.clone(),
+            input::opening_notes(&folder.guides),
         );
         let opening = OpeningIn {
             owner: self.session.key().owner.clone(),
@@ -173,7 +177,7 @@ impl Journal {
             shape: None,
             grant: ChildGrant {
                 tools: vec![],
-                folder: ".".into(),
+                folder: folder.path.clone(),
                 limits: Limits {
                     turns: 10,
                     retries: 0,
@@ -378,7 +382,7 @@ impl Backend for Script {
         dir: &Path,
         options: Options,
         start: Start,
-        guides: Snapshot,
+        folder: Folder,
         events: SyncSender<Input>,
     ) -> Result<Live, Failure> {
         assert_eq!(dir, Path::new("DIR"));
@@ -418,8 +422,9 @@ impl Backend for Script {
                 assert_eq!(journal.items(), items);
             }
         } else {
-            journal.opening(&options, self.format, input::opening_notes(&guides));
+            journal.opening(&options, self.format, &folder);
         }
+        let guides = folder.guides;
         let trace = self
             .traces
             .lock()

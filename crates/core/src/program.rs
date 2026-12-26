@@ -37,6 +37,30 @@ pub enum Start {
     Run(String),
 }
 
+/// Use the same resolved directory for the tools and the instruction tail.
+/// Resuming a session keeps its recorded opening.
+pub struct Folder {
+    pub path: String,
+    pub guides: Snapshot,
+    pub instructions: psyche_types::Instructions,
+}
+
+impl Folder {
+    pub fn at(cwd: &Path, guides: Snapshot, options: &Options) -> Result<Self, Failure> {
+        let path = cwd
+            .canonicalize()?
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Failure(Exit::Config, "working directory must be UTF-8"))?;
+        let instructions = input::instructions(options, "", &path);
+        Ok(Self {
+            path,
+            guides,
+            instructions,
+        })
+    }
+}
+
 /// The adapter owns all record access, including opening and resuming atomically.
 pub trait Backend {
     type Live: Connection;
@@ -49,7 +73,7 @@ pub trait Backend {
         dir: &Path,
         options: Options,
         start: Start,
-        guides: Snapshot,
+        folder: Folder,
         events: SyncSender<Input>,
     ) -> Result<Self::Live, Failure>;
 }
@@ -165,7 +189,8 @@ pub fn execute(
     } else {
         Start::Either
     };
-    let mut live = backend.open(&dir, options, start, guides.clone(), tx.clone())?;
+    let folder = Folder::at(cwd, guides.clone(), &options)?;
+    let mut live = backend.open(&dir, options, start, folder, tx.clone())?;
     let drive = || -> Result<Exit, Failure> {
         if let Some(text) = first {
             tx.send(Input::Command(Request::Prompt { id: 1, text }))

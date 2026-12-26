@@ -406,6 +406,84 @@ fn one_hundred_parallel_sessions_keep_prompts_events_and_receipts_separate() {
 }
 
 #[test]
+fn working_directory_is_only_in_the_recorded_tail_on_both_wires() {
+    for format in [Format::Messages, Format::Responses] {
+        let script = Script::new(format);
+        let a = script.dir.join("first folder");
+        let b = script.dir.join("second folder");
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        let run = |session: &str, dir: &Path| {
+            let args = [
+                "run",
+                "--sessions",
+                "DIR",
+                "--session",
+                session,
+                "--instructions",
+                "Stable.",
+                "go",
+            ];
+            let command = cli::parse(args.into_iter().map(String::from)).unwrap();
+            assert_eq!(
+                execute(
+                    &script,
+                    command,
+                    dir,
+                    io::empty(),
+                    &mut io::sink(),
+                    &mut io::sink()
+                )
+                .unwrap(),
+                Exit::Success
+            );
+        };
+        run("one", &a);
+        let original = script.items("one");
+        run("two", &b);
+        run("one", &b);
+        assert!(script.items("one").starts_with(&original));
+        let traces = script.traces.lock().unwrap();
+        let first = traces["one"].lock().unwrap();
+        let other = traces["two"].lock().unwrap();
+        assert_eq!(first.sent.len(), 2);
+        assert_eq!(other.sent.len(), 1);
+        assert!(first.sent[0].is_continued_by(&first.sent[1]));
+        let request = |wire: &Wire| serde_json::from_slice::<Value>(&wire.bytes).unwrap();
+        let initial = request(&first.sent[0]);
+        let second = request(&other.sent[0]);
+        let resumed = request(&first.sent[1]);
+        for (name, dir, sent) in [
+            ("one", &a, &initial),
+            ("two", &b, &second),
+            ("one", &a, &resumed),
+        ] {
+            let path = dir.canonicalize().unwrap();
+            let tail = format!("Working directory: {}", path.display());
+            let items = script.items(name);
+            let Entry::Opened(open) = &items[0].event else {
+                panic!("missing opening")
+            };
+            assert_eq!(open.fixed, "Stable.");
+            assert_eq!(open.tail, tail);
+            assert_eq!(Path::new(&open.grant.folder), path);
+            match format {
+                Format::Messages => {
+                    assert_eq!(sent["system"].as_array().unwrap().len(), 2);
+                    assert_eq!(sent["system"][0]["text"], "Stable.");
+                    assert_eq!(sent["system"][1]["text"], tail);
+                }
+                Format::Responses => {
+                    assert_eq!(sent["instructions"], format!("Stable.\n\n{tail}"));
+                    assert!(sent["prompt_cache_key"].is_string());
+                    assert_eq!(sent["prompt_cache_key"], initial["prompt_cache_key"]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn reopened_folder_notes_follow_the_original_registered_order_and_keep_the_front() {
     let script = Script::default();
     let child = script.dir.join("child");
@@ -443,7 +521,11 @@ fn reopened_folder_notes_follow_the_original_registered_order_and_keep_the_front
     run("updated", "second");
     let items = script.items("local");
     assert!(items.starts_with(&original));
-    assert!(matches!(&items[0].event, Entry::Opened(o) if o.fixed == "fixed" && o.tail.is_empty()));
+    let tail = format!(
+        "Working directory: {}",
+        child.canonicalize().unwrap().display()
+    );
+    assert!(matches!(&items[0].event, Entry::Opened(o) if o.fixed == "fixed" && o.tail == tail));
     let notes: Vec<_> = items
         .iter()
         .filter_map(|item| match &item.event {

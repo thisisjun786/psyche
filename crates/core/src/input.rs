@@ -88,7 +88,7 @@ pub fn first_message(
 
 /// Only CLI options can replace or extend the default fixed instructions.
 /// Use once at creation. Resumes reuse the recorded fixed text and tail.
-pub fn instructions(options: &Options, default: &str) -> Instructions {
+pub fn instructions(options: &Options, default: &str, folder: &str) -> Instructions {
     let mut text = options
         .instructions
         .as_deref()
@@ -102,7 +102,11 @@ pub fn instructions(options: &Options, default: &str) -> Instructions {
     }
     Instructions {
         fixed: text,
-        session: String::new(),
+        session: if folder.contains(char::is_control) {
+            format!("Working directory: {folder:?}")
+        } else {
+            format!("Working directory: {folder}")
+        },
     }
 }
 
@@ -233,17 +237,17 @@ mod tests {
 
     #[test]
     fn fixed_instructions_keep_only_the_override_and_ordered_cli_additions() {
-        let initial = instructions(&Options::default(), "default");
+        let initial = instructions(&Options::default(), "default", "project");
         assert_eq!(initial.fixed, "default");
-        assert!(initial.session.is_empty());
+        assert_eq!(initial.session, "Working directory: project");
         let options = Options {
             instructions: Some("base".into()),
             append_instructions: vec!["first".into(), " second ".into()],
             ..Options::default()
         };
-        let front = instructions(&options, "default");
+        let front = instructions(&options, "default", "project");
         assert_eq!(front.fixed, "base\nfirst\n second ");
-        assert!(front.session.is_empty());
+        assert_eq!(front.session, initial.session);
     }
 
     #[test]

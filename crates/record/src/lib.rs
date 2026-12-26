@@ -49,6 +49,8 @@ pub struct Session<S> {
     begun: HashSet<(RunId, u64, u64)>,
     pub(crate) hidden: Vec<String>,
     lines: Vec<Json>,
+    checked: entries::State,
+    items: Vec<psyche_types::Item>,
     torn: bool,
     failed: Option<StoreError>,
     gate: u64,
@@ -98,11 +100,28 @@ impl<S: Store> Session<S> {
             return Err(StoreError::Taken);
         }
         let mut begun = HashSet::new();
+        let mut checked = entries::State::default();
+        let mut items = Vec::new();
         for (index, line) in lines.iter().enumerate() {
             let damaged = || StoreError::Damaged {
                 seq: index as u64 + 1,
             };
             let entry: Value = serde_json::from_str(&line.0).map_err(|_| damaged())?;
+            if let Some(raw) = entry.get("item") {
+                let item = codec::decode(raw).map_err(|error| match error {
+                    StoreError::Damaged { .. } => damaged(),
+                    other => other,
+                })?;
+                if item.seq != index as u64 + 1 || !checked.check(&key, &item) {
+                    return Err(damaged());
+                }
+                items.push(item);
+            } else if !["allowed", "launched", "note"]
+                .iter()
+                .any(|k| entry.get(k).is_some())
+            {
+                return Err(damaged());
+            }
             let Some(batch) = entry.get("allowed") else {
                 continue;
             };
@@ -124,6 +143,8 @@ impl<S: Store> Session<S> {
             begun,
             hidden: Vec::new(),
             lines,
+            checked,
+            items,
             torn,
             failed: None,
             gate: gate.id(),
@@ -149,20 +170,19 @@ impl<S: Store> Session<S> {
     }
 
     async fn append(&mut self, entry: Value) -> Result<(), StoreError> {
+        self.append_batch(vec![Json(entry.to_string())]).await
+    }
+
+    async fn append_batch(&mut self, lines: Vec<Json>) -> Result<(), StoreError> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
         let after = self.lines.len() as u64;
-        let line = Json(entry.to_string());
         // Cancellation during the await also requires reopening before continuing.
         self.failed = Some(StoreError::Unsure("append interrupted".into()));
-        match self
-            .store
-            .append(&mut self.writer, after, std::slice::from_ref(&line))
-            .await
-        {
-            Ok(seq) if seq == after + 1 => {
-                self.lines.push(line);
+        match self.store.append(&mut self.writer, after, &lines).await {
+            Ok(seq) if seq == after + lines.len() as u64 => {
+                self.lines.extend(lines);
                 self.failed = None;
                 Ok(())
             }

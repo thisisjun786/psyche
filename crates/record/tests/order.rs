@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use psyche_outlets::{
+    BoxFuture, Store,
+    store::{Opened, StoreError, Writer},
+};
+use psyche_permission::{Gate, Rules};
+use psyche_record::Session;
+use psyche_types::*;
+struct Yes;
+impl Rules for Yes {
+    fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+        Some(true)
+    }
+}
+struct Memory;
+impl Store for Memory {
+    fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
+        Box::pin(async move {
+            Ok(Opened {
+                writer: Writer::issue(key, 1),
+                lines: vec![],
+                torn: false,
+            })
+        })
+    }
+    fn append<'a>(
+        &'a self,
+        _: &'a mut Writer,
+        after: u64,
+        lines: &'a [Json],
+    ) -> BoxFuture<'a, Result<u64, StoreError>> {
+        Box::pin(async move { Ok(after + lines.len() as u64) })
+    }
+}
+fn key(n: &str) -> SessionKey {
+    SessionKey {
+        owner: Owner::new("app", "p", "a").unwrap(),
+        name: n.into(),
+    }
+}
+fn grant() -> ChildGrant {
+    ChildGrant {
+        tools: vec![],
+        folder: "/work".into(),
+        limits: Limits {
+            turns: 9,
+            retries: 1,
+            deaths: 2,
+            all_deaths: 3,
+            ms: 1000,
+        },
+    }
+}
+async fn session() -> Session<Memory> {
+    let mut s = Session::open(key("s"), RunId(1), &Gate::new(Box::new(Yes)), Memory)
+        .await
+        .unwrap();
+    s.record(Entry::Opened(Box::new(Opening {
+        affinity: key("s"),
+        format: Format::Messages,
+        model: "m".into(),
+        effort: "e".into(),
+        thinking: None,
+        max_output: 9,
+        lane: Lane("l".into()),
+        fixed: "f".into(),
+        tail: "".into(),
+        tools: vec![],
+        shape: None,
+        grant: grant(),
+        parent: None,
+    })))
+    .await
+    .unwrap();
+    s
+}
+fn words(id: u64) -> Entry {
+    Entry::Words(Message {
+        id: MessageId(id),
+        delivery: Delivery::Immediate,
+        text: "wait, one more thing".into(),
+    })
+}
+fn calls(ids: &[&str]) -> Entry {
+    Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: Answer {
+            blocks: ids
+                .iter()
+                .map(|i| Block::Call {
+                    item_id: None,
+                    id: (*i).into(),
+                    tool: "t".into(),
+                    args: Json("{}".into()),
+                })
+                .collect(),
+            end: Some(Stop::Calls),
+            native_stop: None,
+        },
+    }
+}
+fn done() -> Entry {
+    Entry::Answer {
+        request: 2,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![Block::Text("ok".into())],
+            end: Some(Stop::Done),
+            native_stop: None,
+        },
+    }
+}
+fn result(id: &str, text: &str) -> Entry {
+    Entry::ToolResult {
+        id: id.into(),
+        text: text.into(),
+        how: How::Done,
+        view: 0..text.len(),
+    }
+}
+fn started(id: &str) -> Entry {
+    Entry::ChildStarted(ChildStarted {
+        call_id: id.into(),
+        child: key("child"),
+        grant: grant(),
+    })
+}
+fn settled(id: &str) -> Entry {
+    Entry::ChildSettled(ChildSettled {
+        call_id: id.into(),
+        how: ChildHow::Done,
+        result: "found it".into(),
+    })
+}
+#[tokio::test]
+async fn words_that_come_while_a_tool_runs_are_kept_at_once() {
+    let mut s = session().await;
+    s.record(words(1)).await.unwrap();
+    s.record(calls(&["c1"])).await.unwrap();
+    assert!(
+        s.record(words(2)).await.is_ok(),
+        "a power cut now loses words the person was told are taken"
+    );
+}
+#[tokio::test]
+async fn words_can_be_read_while_a_person_is_asked() {
+    let mut s = session().await;
+    s.record(words(1)).await.unwrap();
+    s.record(calls(&["c1"])).await.unwrap();
+    s.record(Entry::Question {
+        id: QuestionId(1),
+        call_id: "c1".into(),
+        call: Call {
+            act: Act {
+                id: 0,
+                rev: 0,
+                kind: Kind::Outward,
+            },
+            tool: "t".into(),
+            args: "{}".into(),
+        },
+    })
+    .await
+    .unwrap();
+    assert!(
+        s.record(words(2)).await.is_ok(),
+        "the question may stay open for days"
+    );
+}
+#[tokio::test]
+async fn a_child_may_end_after_the_conversation_went_on() {
+    let mut s = session().await;
+    s.record(words(1)).await.unwrap();
+    s.record(calls(&["c1"])).await.unwrap();
+    s.record(started("c1")).await.unwrap();
+    s.record(Entry::Pending { id: "c1".into() }).await.unwrap();
+    s.record(words(2)).await.unwrap();
+    s.record(done()).await.unwrap();
+    assert!(
+        s.record(settled("c1")).await.is_ok(),
+        "the result of the child cannot be recorded"
+    );
+}
+#[tokio::test]
+async fn a_done_act_is_kept_although_a_child_before_it_still_runs() {
+    let mut s = session().await;
+    s.record(words(1)).await.unwrap();
+    s.record(calls(&["c1", "c2"])).await.unwrap();
+    s.record(started("c1")).await.unwrap();
+    assert!(
+        s.record(result("c2", "sent")).await.is_ok(),
+        "a power cut now leaves an outward act without its result"
+    );
+}
+
+#[tokio::test]
+async fn a_long_session_does_not_get_slower() {
+    let mut s = session().await;
+    let text = "x".repeat(2000);
+    s.record(words(1)).await.unwrap();
+    for size in [150, 3000] {
+        while s.read().len() < size {
+            let id = format!("c{}", s.read().len());
+            s.record(calls(&[&id])).await.unwrap();
+            s.record(result(&id, &text)).await.unwrap();
+        }
+        assert_eq!(s.validation_visits(), size);
+        let before = s.validation_visits();
+        s.record(words(size as u64)).await.unwrap();
+        assert_eq!(s.validation_visits() - before, 1);
+        s.record(Entry::Placed(MessageId(size as u64)))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn placement_waits_for_ordered_results_and_happens_once() {
+    let mut s = session().await;
+    s.record(calls(&["a", "b"])).await.unwrap();
+    s.record(words(1)).await.unwrap();
+    let place = Entry::Placed(MessageId(1));
+    assert!(s.record(place.clone()).await.is_err());
+    assert!(s.record(result("b", "early")).await.is_err());
+    s.record(result("a", "first")).await.unwrap();
+    s.record(result("b", "second")).await.unwrap();
+    s.record(place.clone()).await.unwrap();
+    assert!(s.record(place).await.is_err());
+    assert!(s.record(Entry::Placed(MessageId(2))).await.is_err());
+}
+
+#[tokio::test]
+async fn a_question_gets_one_placeholder_and_one_masked_late_message() {
+    let mut s = session().await.with_hidden(vec!["private-value".into()]);
+    s.record(calls(&["a", "b"])).await.unwrap();
+    s.record(Entry::Question {
+        id: QuestionId(1),
+        call_id: "a".into(),
+        call: Call {
+            act: Act {
+                id: 0,
+                rev: 0,
+                kind: Kind::Outward,
+            },
+            tool: "t".into(),
+            args: "{}".into(),
+        },
+    })
+    .await
+    .unwrap();
+    assert!(s.record(result("absent", "bad")).await.is_err());
+    let actual = s.record(result("b", "sent")).await.unwrap();
+    assert_eq!(actual.seq, 5);
+    assert_eq!(
+        s.items().unwrap()[3].event,
+        Entry::Pending { id: "a".into() }
+    );
+    s.record(Entry::QuestionClosed {
+        id: QuestionId(1),
+        yes: true,
+    })
+    .await
+    .unwrap();
+    let late = s.record(result("a", "private-value")).await.unwrap();
+    let Entry::LateTool { id, text, view, .. } = late.event else {
+        panic!("missing late result");
+    };
+    assert_eq!(id, "a");
+    assert_eq!(text, psyche_masking::SECRET);
+    assert!(text.get(view).is_some());
+    assert!(s.record(result("a", "again")).await.is_err());
+}
+
+#[tokio::test]
+async fn shortening_keeps_unknown_child_and_tool_outcomes_at_the_cut() {
+    let mut s = session().await;
+    s.record(calls(&["child", "tool"])).await.unwrap();
+    s.record(started("child")).await.unwrap();
+    s.record(Entry::ToolResult {
+        id: "tool".into(),
+        text: String::new(),
+        how: How::Unknown,
+        view: 0..0,
+    })
+    .await
+    .unwrap();
+    let end = Entry::ChildSettled(ChildSettled {
+        call_id: "child".into(),
+        how: ChildHow::Unknown,
+        result: String::new(),
+    });
+    let cut = s.record(end.clone()).await.unwrap().seq;
+    assert!(s.record(end).await.is_err());
+    let mut summary = Shortened {
+        cut,
+        summary: "summary".into(),
+        from: vec![],
+        notes: vec![],
+        anchors: Anchors::default(),
+        reason: "full".into(),
+    };
+    for id in ["tool", "child"] {
+        assert!(s.record(Entry::Shortened(summary.clone())).await.is_err());
+        summary.anchors.unknown_outcomes.push(id.into());
+    }
+    s.record(Entry::Shortened(summary)).await.unwrap();
+}

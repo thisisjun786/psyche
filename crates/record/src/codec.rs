@@ -61,6 +61,8 @@ pub(super) fn encode(item: &Item) -> Value {
             "words",
             json!({"id":m.id.0,"text":m.text,"delivery":match m.delivery {Delivery::Immediate=>"immediate",Delivery::Boundary=>"boundary",Delivery::FollowUp=>"follow_up"}}),
         ),
+        Entry::Placed(id) => ("placed", json!({"id":id.0})),
+        Entry::Pending { id } => ("pending", json!({"id":id})),
         Entry::Note(plug, n) => ("note", json!({"plug":plug,"note":encode_note(n)})),
         Entry::Answer {
             request,
@@ -76,8 +78,18 @@ pub(super) fn encode(item: &Item) -> Value {
             text,
             how,
             view,
+        }
+        | Entry::LateTool {
+            id,
+            text,
+            how,
+            view,
         } => (
-            "tool_result",
+            if matches!(item.event, Entry::LateTool { .. }) {
+                "late_tool"
+            } else {
+                "tool_result"
+            },
             json!({"id":id,"text":text,"how":match how { How::Done=>"done",How::Failed=>"failed",How::Blocked=>"blocked",How::Cut=>"cut",How::Unknown=>"unknown" },"start":view.start,"end":view.end}),
         ),
         Entry::Question { id, call_id, call } => (
@@ -128,6 +140,8 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                 _ => return Err(BAD),
             },
         }),
+        "placed" => Entry::Placed(MessageId(get(d, "id")?)),
+        "pending" => Entry::Pending { id: get(d, "id")? },
         "note" => Entry::Note(get(d, "plug")?, decode_note(&d["note"])?),
         "answer" => Entry::Answer {
             request: get(d, "request")?,
@@ -135,19 +149,34 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
             answer: decode_answer(&d["answer"])?,
         },
         "used" => Entry::Used(Box::new(decode_receipt(d)?)),
-        "tool_result" => Entry::ToolResult {
-            id: get(d, "id")?,
-            text: get(d, "text")?,
-            how: match get(d, "how")? {
+        kind @ ("tool_result" | "late_tool") => {
+            let id = get(d, "id")?;
+            let text = get(d, "text")?;
+            let how = match get(d, "how")? {
                 "done" => How::Done,
                 "failed" => How::Failed,
                 "blocked" => How::Blocked,
                 "cut" => How::Cut,
                 "unknown" => How::Unknown,
                 _ => return Err(BAD),
-            },
-            view: get(d, "start")?..get(d, "end")?,
-        },
+            };
+            let view = get(d, "start")?..get(d, "end")?;
+            if kind == "late_tool" {
+                Entry::LateTool {
+                    id,
+                    text,
+                    how,
+                    view,
+                }
+            } else {
+                Entry::ToolResult {
+                    id,
+                    text,
+                    how,
+                    view,
+                }
+            }
+        }
         "question" => Entry::Question {
             id: QuestionId(get(d, "id")?),
             call_id: get(d, "call_id")?,

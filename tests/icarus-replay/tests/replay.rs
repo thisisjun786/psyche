@@ -96,6 +96,7 @@ fn start(file: &Journal, format: Format) -> Session<FileStore> {
     };
     block(session.record(Entry::Opened(Box::new(opening)))).unwrap();
     block(session.record(words(1, "Compare the two files."))).unwrap();
+    block(session.record(Entry::Placed(MessageId(1)))).unwrap();
     session
 }
 
@@ -108,10 +109,10 @@ fn rebuild(file: &Journal) -> Wire {
     let items = session.items().unwrap();
     let (format, request, reset) = replay(session.key(), &items).unwrap();
     assert_eq!(reset, None);
-    let Entry::Used(receipt) = &items[2].event else {
+    let Entry::Used(receipt) = &items[3].event else {
         panic!("missing receipt")
     };
-    let (_, original, _) = replay(session.key(), &items[..2]).unwrap();
+    let (_, original, _) = replay(session.key(), &items[..3]).unwrap();
     assert_eq!(receipt.format, format);
     assert_eq!(
         (receipt.front_len, receipt.front),
@@ -194,7 +195,7 @@ fn round_trip(format: Format) {
     };
     assert_eq!(
         block(session.record(second.clone())),
-        Err(StoreError::Damaged { seq: 5 })
+        Err(StoreError::Damaged { seq: 6 })
     );
     let follow_up = words(2, "Include the dates.");
     block(session.record(Entry::ToolResult {
@@ -204,9 +205,13 @@ fn round_trip(format: Format) {
         view: 0.."found «redacted-secret»".len(),
     }))
     .unwrap();
+    block(session.record(follow_up.clone())).unwrap();
+    drop(session);
+    let mut session = file.open();
+    assert_eq!(session.items().unwrap()[6].event, follow_up);
     assert_eq!(
-        block(session.record(follow_up.clone())),
-        Err(StoreError::Damaged { seq: 6 })
+        block(session.record(Entry::Placed(MessageId(2)))),
+        Err(StoreError::Damaged { seq: 8 })
     );
     block(session.record(second)).unwrap();
     block(session.record(Entry::Note(
@@ -221,7 +226,7 @@ fn round_trip(format: Format) {
         },
     )))
     .unwrap();
-    block(session.record(follow_up)).unwrap();
+    block(session.record(Entry::Placed(MessageId(2)))).unwrap();
 
     // Continue the original request independently of the journal decoder.
     request.messages.extend([
@@ -258,15 +263,15 @@ fn round_trip(format: Format) {
     let journal = file.open().items().unwrap();
     let Entry::ToolResult {
         text, view, how, ..
-    } = &journal[4].event
+    } = &journal[5].event
     else {
         panic!("missing first result")
     };
     assert_eq!(text, "found «redacted-secret» end-of-page");
     assert_eq!(view, &(0..cutoff));
     assert_eq!(*how, How::Done);
-    assert_eq!(journal[4].revision, 1);
-    assert!(journal[4].at.0 > 0);
+    assert_eq!(journal[5].revision, 1);
+    assert!(journal[5].at.0 > 0);
     assert!(!fs::read_to_string(&file.0).unwrap().contains(fragment));
     let next = rebuild(&file);
     assert_eq!(next.bytes, uninterrupted.bytes);
@@ -335,12 +340,12 @@ fn duplicate_child_settlement_never_reaches_disk_even_after_reopen() {
     let reject = |session: &mut Session<FileStore>| {
         assert_eq!(
             block(session.record(settled.clone())),
-            Err(StoreError::Damaged { seq: 6 })
+            Err(StoreError::Damaged { seq: 7 })
         );
         assert_eq!(fs::read(&file.0).unwrap(), committed);
         let items = session.items().unwrap();
-        assert_eq!(items.len(), 5);
-        assert_eq!(items[4].event, settled);
+        assert_eq!(items.len(), 6);
+        assert_eq!(items[5].event, settled);
     };
     reject(&mut session);
     drop(session);
@@ -348,6 +353,6 @@ fn duplicate_child_settlement_never_reaches_disk_even_after_reopen() {
     reject(&mut reopened);
     assert_eq!(
         block(reopened.record(words(2, "Continue."))).unwrap().seq,
-        6
+        7
     );
 }

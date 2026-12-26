@@ -10,6 +10,8 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct QuestionId(pub u64);
 
+pub const PENDING_RESULT: &str = "Not finished. The result comes later as a message.";
+
 /// The first logical entry. On resume the journal supplies every setting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opening {
@@ -42,7 +44,18 @@ pub struct Item {
 pub enum Entry {
     Opened(Box<Opening>),
     Loop(crate::events::Event),
+    /// Arrival is durable before acknowledgement. Only Placed enters a request.
     Words(Message),
+    Placed(crate::MessageId),
+    Pending {
+        id: String,
+    },
+    LateTool {
+        id: String,
+        text: String,
+        how: How,
+        view: core::ops::Range<usize>,
+    },
     Note(String, Note),
     Answer {
         request: u64,

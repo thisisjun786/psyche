@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Project a durable journal into the next request without running any outlets.
 use psyche_types::*;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 fn invalid(reason: &str) -> ModelError {
     ModelError::Fatal(reason.into())
@@ -16,7 +16,15 @@ pub fn private_request(run: &Private, max_output: u32) -> Request {
         max_output,
         lane: run.lane.clone(),
         affinity: Affinity::Lane(run.lane.clone()),
-        tools: vec![],
+        tools: run
+            .looks
+            .iter()
+            .map(|look| Tool {
+                name: look.name.clone(),
+                about: look.about.clone(),
+                schema: look.schema.clone(),
+            })
+            .collect(),
         instructions: Instructions {
             fixed: run.instructions.clone(),
             session: String::new(),
@@ -108,7 +116,9 @@ fn complete(answer: &Answer) -> bool {
 /// The provider requires the result group to follow that message intact.
 fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelError> {
     let mut keep = HashSet::new();
-    let mut calls = VecDeque::new();
+    let mut calls = Vec::new();
+    let mut deferred = HashSet::new();
+    let mut unknown = Vec::new();
     let mut questions = Vec::new();
     let mut groups = Vec::new();
     for item in items.iter().take_while(|item| item.seq <= summary.cut) {
@@ -127,10 +137,38 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
                     groups.push((ids, vec![item.seq]));
                 }
             }
-            Entry::ToolResult { .. } | Entry::ChildSettled(_) => {
-                calls.pop_front();
+            // A placeholder fills a wire slot, but the work is still open.
+            Entry::Pending { id } => {
+                deferred.insert(id);
                 if let Some((_, entries)) = groups.last_mut() {
                     entries.push(item.seq);
+                }
+            }
+            Entry::ToolResult { id, .. }
+            | Entry::LateTool { id, .. }
+            | Entry::ChildSettled(ChildSettled { call_id: id, .. }) => {
+                calls.retain(|call| *call != id);
+                let late = deferred.remove(id);
+                if !late && let Some((_, entries)) = groups.last_mut() {
+                    entries.push(item.seq);
+                }
+                if matches!(
+                    &item.event,
+                    Entry::ToolResult {
+                        how: How::Unknown,
+                        ..
+                    } | Entry::LateTool {
+                        how: How::Unknown,
+                        ..
+                    } | Entry::ChildSettled(ChildSettled {
+                        how: ChildHow::Unknown,
+                        ..
+                    })
+                ) {
+                    unknown.push(id);
+                    if late {
+                        keep.insert(item.seq);
+                    }
                 }
             }
             Entry::Question { id, call_id, .. } => questions.push((*id, call_id)),
@@ -140,6 +178,7 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
     }
     let anchors = &summary.anchors;
     if !calls.iter().copied().eq(&anchors.open_calls)
+        || !unknown.iter().copied().eq(&anchors.unknown_outcomes)
         || !questions
             .iter()
             .map(|(id, _)| id.0)
@@ -152,7 +191,7 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
     let mut required: HashSet<_> = calls
         .into_iter()
         .chain(questions.into_iter().map(|(_, id)| id))
-        .chain(&anchors.unknown_outcomes)
+        .chain(unknown)
         .collect();
     for (ids, entries) in groups {
         let mut anchored = false;
@@ -177,6 +216,9 @@ fn conversation(
 ) -> Result<Vec<ConversationItem>, ModelError> {
     let mut c = Conversation::default();
     let mut pending = VecDeque::new();
+    let mut deferred = HashMap::new();
+    let mut arrivals = HashMap::new();
+    let mut late_messages = Vec::new();
     let mut keep = HashSet::new();
     if let Some(s) = summary {
         keep = retained(items, s)?;
@@ -194,11 +236,12 @@ fn conversation(
                     return Err(invalid("answer before all tool results"));
                 }
                 for block in &answer.blocks {
-                    if let Block::Call { id, .. } = block {
-                        if pending.contains(&id) {
+                    if let Block::Call { id, tool, .. } = block {
+                        if pending.iter().any(|(call, _)| *call == id) || deferred.contains_key(id)
+                        {
                             return Err(invalid("duplicate call identifier"));
                         }
-                        pending.push_back(id);
+                        pending.push_back((id, tool));
                     }
                 }
                 if include {
@@ -216,29 +259,57 @@ fn conversation(
                     }
                 }
             }
-            Entry::ToolResult { id, text, .. }
-            | Entry::ChildSettled(ChildSettled {
-                call_id: id,
-                result: text,
-                ..
-            }) => {
-                if pending.pop_front() != Some(id) {
+            Entry::LateTool { id, .. } | Entry::ChildSettled(ChildSettled { call_id: id, .. })
+                if deferred.contains_key(id) =>
+            {
+                let tool = deferred.remove(id).unwrap();
+                if include {
+                    let message = match &item.event {
+                        Entry::LateTool {
+                            text, how, view, ..
+                        } => {
+                            let shown = text
+                                .get(view.clone())
+                                .ok_or_else(|| invalid("invalid tool view"))?;
+                            format!("{tool} ({id}) {how:?}\n{shown}")
+                        }
+                        Entry::ChildSettled(child) => {
+                            format!("{tool} ({id}) {:?}\n{}", child.how, child.result)
+                        }
+                        _ => unreachable!(),
+                    };
+                    // A child can settle during a newer batch. Its recorded
+                    // message follows that batch's last provider result slot.
+                    late_messages.push(message);
+                }
+            }
+            Entry::LateTool { .. } => return Err(invalid("late result without pending call")),
+            Entry::Pending { id }
+            | Entry::ToolResult { id, .. }
+            | Entry::ChildSettled(ChildSettled { call_id: id, .. }) => {
+                let Some((call, tool)) = pending.pop_front() else {
+                    return Err(invalid("tool result without call"));
+                };
+                if call != id {
                     return Err(invalid("tool result does not match the next call"));
                 }
+                if matches!(item.event, Entry::Pending { .. }) {
+                    deferred.insert(id, tool);
+                }
                 if include {
-                    let error = !matches!(
-                        &item.event,
-                        Entry::ToolResult { how: How::Done, .. }
-                            | Entry::ChildSettled(ChildSettled {
-                                how: ChildHow::Done,
-                                ..
-                            })
-                    );
-                    let text = match &item.event {
-                        Entry::ToolResult { view, .. } => text
-                            .get(view.clone())
-                            .ok_or_else(|| invalid("invalid tool view"))?,
-                        _ => text.as_str(),
+                    let (text, error) = match &item.event {
+                        Entry::Pending { .. } => (PENDING_RESULT, false),
+                        Entry::ToolResult {
+                            text, how, view, ..
+                        } => (
+                            text.get(view.clone())
+                                .ok_or_else(|| invalid("invalid tool view"))?,
+                            *how != How::Done,
+                        ),
+                        Entry::ChildSettled(child) => {
+                            (child.result.as_str(), child.how != ChildHow::Done)
+                        }
+                        _ => unreachable!(),
                     };
                     c.user.push(Block::Result {
                         id: id.clone(),
@@ -247,13 +318,32 @@ fn conversation(
                     });
                 }
             }
-            Entry::Words(_) | Entry::Note(_, _) if !pending.is_empty() => {
+            Entry::Words(words) => {
+                if arrivals.insert(words.id, Some(&words.text)).is_some() {
+                    return Err(invalid("duplicate message identifier"));
+                }
+            }
+            Entry::Placed(_) | Entry::Note(_, _) if !pending.is_empty() => {
                 return Err(invalid("words or notes before all tool results"));
             }
-            Entry::Words(words) if include => c.words(&words.text),
+            Entry::Placed(id) => {
+                let text = arrivals
+                    .get_mut(id)
+                    .and_then(Option::take)
+                    .ok_or_else(|| invalid("placement without unplaced words"))?;
+                if include {
+                    c.words(text);
+                }
+            }
             Entry::Note(_, note) if include => c.note(note, fallen),
             Entry::Used(_) | Entry::Ended { .. } => c.flush(),
             _ => {}
+        }
+        if pending.is_empty() {
+            for message in late_messages.drain(..) {
+                c.flush();
+                c.words(&message);
+            }
         }
     }
     if !pending.is_empty() {

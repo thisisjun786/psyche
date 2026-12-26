@@ -61,12 +61,21 @@ fn journal() -> Vec<Item> {
     items
 }
 
-fn words(s: &str) -> Entry {
-    Entry::Words(Message {
-        id: MessageId(1),
-        delivery: Delivery::Immediate,
-        text: s.into(),
-    })
+fn arrive(items: &mut Vec<Item>, s: &str) -> MessageId {
+    let id = MessageId(items.len() as u64);
+    push(
+        items,
+        Entry::Words(Message {
+            id,
+            delivery: Delivery::Immediate,
+            text: s.into(),
+        }),
+    );
+    id
+}
+fn words(items: &mut Vec<Item>, s: &str) {
+    let id = arrive(items, s);
+    push(items, Entry::Placed(id));
 }
 fn source(id: &str) -> SourceRef {
     SourceRef {
@@ -114,6 +123,21 @@ fn result(id: &str) -> Entry {
         view: 0..6,
     }
 }
+fn question(call_id: &str) -> Entry {
+    Entry::Question {
+        id: QuestionId(42),
+        call_id: call_id.into(),
+        call: Call {
+            act: Act {
+                id: 2,
+                rev: 1,
+                kind: Kind::Read,
+            },
+            tool: "read".into(),
+            args: "{}".into(),
+        },
+    }
+}
 fn used() -> Entry {
     Entry::Used(Box::new(Receipt {
         request: 1,
@@ -154,7 +178,7 @@ fn projected(items: &[Item]) -> (Request, Option<Reset>) {
 fn fork_replays_exact_opening_and_receipts_seal_messages() {
     let mut items = journal();
     push(&mut items, Entry::Note("fixture".into(), note("opening")));
-    push(&mut items, words("question"));
+    words(&mut items, "question");
     push(&mut items, Entry::Note("fixture".into(), note("heard")));
     let (before, reset) = projected(&items);
     assert_eq!(reset, None);
@@ -188,7 +212,7 @@ fn fork_replays_exact_opening_and_receipts_seal_messages() {
 #[test]
 fn results_must_finish_in_call_order_before_notes_and_words() {
     let mut items = journal();
-    push(&mut items, words("go"));
+    words(&mut items, "go");
     push(
         &mut items,
         answer(vec![call("z"), call("a")], Some(Stop::Calls)),
@@ -197,10 +221,11 @@ fn results_must_finish_in_call_order_before_notes_and_words() {
         replay(&key("parent"), &items),
         Err(ModelError::Later { .. })
     ));
+    let queued = arrive(&mut items, "queued");
     for invalid in [
         result("a"),
         result("unknown"),
-        words("too soon"),
+        Entry::Placed(queued),
         Entry::Note("fixture".into(), note("too soon")),
     ] {
         let mut broken = items.clone();
@@ -213,7 +238,8 @@ fn results_must_finish_in_call_order_before_notes_and_words() {
     push(&mut items, result("z"));
     push(&mut items, result("a"));
     push(&mut items, Entry::Note("fixture".into(), note("after")));
-    push(&mut items, words("queued"));
+    assert_eq!(projected(&items).0.messages.len(), 3);
+    push(&mut items, Entry::Placed(queued));
     let (r, _) = projected(&items);
     assert_eq!(r.messages[1].blocks, [call("z"), call("a")]);
     assert!(
@@ -225,16 +251,164 @@ fn results_must_finish_in_call_order_before_notes_and_words() {
 }
 
 #[test]
+fn arrival_is_invisible_and_placement_can_cross_a_cut() {
+    let mut items = journal();
+    words(&mut items, "first");
+    let before = projected(&items);
+    let id = arrive(&mut items, "second");
+    assert_eq!(projected(&items), before);
+    push(&mut items, Entry::Shortened(shorten(4)));
+    push(&mut items, Entry::Placed(id));
+    assert_eq!(projected(&items).0.messages[1].blocks, [text("second")]);
+    push(&mut items, Entry::Placed(id));
+    assert!(matches!(
+        replay(&key("fork"), &items),
+        Err(ModelError::Fatal(_))
+    ));
+}
+
+#[test]
+fn deferred_child_and_permission_append_messages_on_both_wires() {
+    let mut items = journal();
+    words(&mut items, "go");
+    push(
+        &mut items,
+        answer(
+            vec![call("child"), call("permission"), call("last")],
+            Some(Stop::Calls),
+        ),
+    );
+    push(&mut items, question("permission"));
+    for id in ["child", "permission"] {
+        push(&mut items, Entry::Pending { id: id.into() });
+    }
+    push(&mut items, result("last"));
+    push(&mut items, Entry::Note("fixture".into(), note("after")));
+    let before = projected(&items).0;
+    for (i, id) in ["child", "permission"].into_iter().enumerate() {
+        assert_eq!(
+            before.messages[2].blocks[i],
+            Block::Result {
+                id: id.into(),
+                text: PENDING_RESULT.into(),
+                error: false,
+            }
+        );
+    }
+    assert_eq!(before.messages[2].blocks[3], text("after"));
+    push(&mut items, used());
+    push(
+        &mut items,
+        answer(vec![text("continuing")], Some(Stop::Done)),
+    );
+    push(
+        &mut items,
+        Entry::QuestionClosed {
+            id: QuestionId(42),
+            yes: false,
+        },
+    );
+    push(
+        &mut items,
+        Entry::LateTool {
+            id: "permission".into(),
+            how: How::Blocked,
+            text: "hidden denied hidden".into(),
+            view: 7..13,
+        },
+    );
+    let middle = projected(&items).0;
+    assert_eq!(
+        middle.messages[4].blocks,
+        [text("read (permission) Blocked\ndenied")]
+    );
+    push(
+        &mut items,
+        Entry::ChildSettled(ChildSettled {
+            call_id: "child".into(),
+            how: ChildHow::Done,
+            result: "finished".into(),
+        }),
+    );
+    let after = projected(&items).0;
+    assert_eq!(
+        after.messages[5].blocks,
+        [text("read (child) Done\nfinished")]
+    );
+    for format in [Format::Messages, Format::Responses] {
+        let encode = |r: &Request| wire(r, format, &affinity(r, b"salt")).unwrap();
+        assert!(encode(&before).is_continued_by(&encode(&middle)));
+        assert!(encode(&middle).is_continued_by(&encode(&after)));
+    }
+}
+
+#[test]
+fn unknown_tool_outcomes_are_required_at_the_cut_in_journal_order() {
+    let mut items = journal();
+    words(&mut items, "go");
+    push(
+        &mut items,
+        answer(vec![call("later"), call("now")], Some(Stop::Calls)),
+    );
+    push(&mut items, Entry::Pending { id: "later".into() });
+    push(
+        &mut items,
+        Entry::ToolResult {
+            id: "now".into(),
+            how: How::Unknown,
+            text: "uncertain".into(),
+            view: 0..9,
+        },
+    );
+    push(
+        &mut items,
+        Entry::LateTool {
+            id: "later".into(),
+            how: How::Unknown,
+            text: "lost".into(),
+            view: 0..4,
+        },
+    );
+    let mut summary = shorten(6);
+    summary.anchors.open_calls.push("later".into());
+    push(&mut items, Entry::Shortened(summary.clone()));
+    assert!(matches!(
+        replay(&key("fork"), &items),
+        Err(ModelError::Fatal(_))
+    ));
+    items.pop();
+    summary.anchors.unknown_outcomes.push("now".into());
+    push(&mut items, Entry::Shortened(summary.clone()));
+    let expected = projected(&items).0;
+    assert_eq!(
+        expected.messages[3].blocks,
+        [text("read (later) Unknown\nlost")]
+    );
+    items.pop();
+    summary.cut = 7;
+    summary.anchors.open_calls.clear();
+    push(&mut items, Entry::Shortened(summary.clone()));
+    assert!(matches!(
+        replay(&key("fork"), &items),
+        Err(ModelError::Fatal(_))
+    ));
+    items.pop();
+    summary.anchors.unknown_outcomes.push("later".into());
+    push(&mut items, Entry::Shortened(summary));
+    assert_eq!(projected(&items).0, expected);
+}
+
+#[test]
 fn cut_replaces_only_the_recorded_prefix_and_withdrawal_restores_originals() {
     let mut items = journal();
     push(&mut items, Entry::Note("fixture".into(), note("memory")));
-    push(&mut items, words("original"));
+    words(&mut items, "original");
     push(
         &mut items,
         answer(vec![text("original answer")], Some(Stop::Done)),
     );
-    push(&mut items, words("tail"));
-    push(&mut items, Entry::Shortened(shorten(4)));
+    words(&mut items, "tail");
+    push(&mut items, Entry::Shortened(shorten(5)));
     let (r, reset) = projected(&items);
     assert_eq!(reset, Some(Reset::Shortened));
     assert_eq!(
@@ -266,7 +440,7 @@ fn cut_replaces_only_the_recorded_prefix_and_withdrawal_restores_originals() {
 #[test]
 fn partial_group_at_cut_preserves_the_assistant_and_every_result() {
     let mut items = journal();
-    push(&mut items, words("before"));
+    words(&mut items, "before");
     push(
         &mut items,
         answer(vec![call("a"), call("b")], Some(Stop::Calls)),
@@ -279,22 +453,7 @@ fn partial_group_at_cut_preserves_the_assistant_and_every_result() {
             result: "outcome unknown".into(),
         }),
     );
-    push(
-        &mut items,
-        Entry::Question {
-            id: QuestionId(42),
-            call_id: "b".into(),
-            call: Call {
-                act: Act {
-                    id: 2,
-                    rev: 1,
-                    kind: Kind::Read,
-                },
-                tool: "read".into(),
-                args: "{}".into(),
-            },
-        },
-    );
+    push(&mut items, question("b"));
     push(
         &mut items,
         Entry::QuestionClosed {
@@ -303,9 +462,16 @@ fn partial_group_at_cut_preserves_the_assistant_and_every_result() {
         },
     );
     push(&mut items, result("b"));
-    let mut summary = shorten(5);
+    let mut summary = shorten(6);
     summary.anchors.open_calls.push("b".into());
     summary.anchors.unanswered_questions.push(42);
+    push(&mut items, Entry::Shortened(summary.clone()));
+    assert!(matches!(
+        replay(&key("fork"), &items),
+        Err(ModelError::Fatal(_))
+    ));
+    items.pop();
+    summary.anchors.unknown_outcomes.push("a".into());
     push(&mut items, Entry::Shortened(summary.clone()));
     let r = projected(&items).0;
     assert_eq!(r.messages[1].blocks, [call("a"), call("b")]);
@@ -323,7 +489,7 @@ fn partial_group_at_cut_preserves_the_assistant_and_every_result() {
     push(&mut items, Entry::Shortened(summary));
     assert!(replay(&key("fork"), &items).is_err());
     items.pop();
-    let mut summary = shorten(7);
+    let mut summary = shorten(8);
     summary.anchors.unknown_outcomes.push("a".into());
     push(&mut items, Entry::Shortened(summary));
     assert_eq!(projected(&items).0, r);
@@ -339,7 +505,7 @@ fn child_settlement_occupies_one_ordered_tool_result_slot() {
         ChildHow::Unknown,
     ] {
         let mut items = journal();
-        push(&mut items, words("go"));
+        words(&mut items, "go");
         push(
             &mut items,
             answer(vec![call("a"), call("child")], Some(Stop::Calls)),
@@ -374,7 +540,7 @@ fn child_settlement_occupies_one_ordered_tool_result_slot() {
 #[test]
 fn changing_models_and_back_cannot_restore_private_items() {
     let mut items = journal();
-    push(&mut items, words("question"));
+    words(&mut items, "question");
     let opaque = |s: &str| Block::Opaque {
         provider: Format::Responses.name().into(),
         model: "old".into(),
@@ -445,12 +611,56 @@ fn private_input_is_separate_from_both_lane_keys() {
     assert_eq!(first.affinity, Affinity::Lane(run.lane.clone()));
     assert_eq!(first.lane, run.lane);
     assert_eq!(first.tools, vec![]);
-    assert_eq!(first.shape, Some(run.shape));
+    assert_eq!(first.shape, Some(run.shape.clone()));
     assert_eq!(first.instructions.fixed, "task");
     assert_eq!(second.messages[0].blocks, [text("second")]);
     assert_eq!(affinity(&first, b"salt"), affinity(&second, b"salt"));
     assert_eq!(
         psyche_model::wire::cache_key(&first),
         psyche_model::wire::cache_key(&second)
+    );
+    run.looks.push(Look {
+        name: "ledger".into(),
+        about: "read ledger".into(),
+        schema: Json("{}".into()),
+    });
+    assert_eq!(
+        private_request(&run, 256).tools,
+        [Tool {
+            name: "ledger".into(),
+            about: "read ledger".into(),
+            schema: Json("{}".into()),
+        }]
+    );
+}
+
+#[test]
+fn deferred_child_can_finish_during_a_new_tool_batch() {
+    let mut items = journal();
+    words(&mut items, "go");
+    push(&mut items, answer(vec![call("child")], Some(Stop::Calls)));
+    push(&mut items, Entry::Pending { id: "child".into() });
+    let first = projected(&items).0;
+    push(&mut items, used());
+    push(&mut items, answer(vec![call("new")], Some(Stop::Calls)));
+    push(
+        &mut items,
+        Entry::ChildSettled(ChildSettled {
+            call_id: "child".into(),
+            how: ChildHow::Done,
+            result: "finished".into(),
+        }),
+    );
+    assert!(matches!(
+        replay(&key("parent"), &items),
+        Err(ModelError::Later { .. })
+    ));
+    push(&mut items, result("new"));
+    let next = projected(&items).0;
+    assert_eq!(&next.messages[..3], first.messages);
+    assert!(matches!(&next.messages[4].blocks[..],[Block::Result{id,..}] if id=="new"));
+    assert_eq!(
+        next.messages[5].blocks,
+        [text("read (child) Done\nfinished")]
     );
 }

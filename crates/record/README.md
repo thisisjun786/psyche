@@ -25,6 +25,16 @@ to its call in the preceding answer by ID to recover the tool and arguments.
 Use `How` for the actual outcome and `Ended` for the time and reason a run
 finished. `events::for_run` selects the inputs for `Run::restore`.
 
+Record `Words` at arrival before acknowledging it. Only `Placed` puts
+the message into the request. Record `Pending` to reserve an unanswered
+question or child's result slot when the conversation continues. Recording
+a later result fills any such earlier slots in the same durable batch.
+`LateTool` and deferred `ChildSettled` append the outcome as a new message.
+The original placeholder stays unchanged.
+
+Opening rebuilds the validator once. Each subsequent append validates only
+the new entries. Requesting a snapshot with `items()` copies the journal.
+
 Pass the full tool output to `record`. It masks the whole string before
 clamping the requested byte range inward to UTF-8 boundaries. Use
 `0..usize::MAX` for the whole string. Paging uses the full masked text.

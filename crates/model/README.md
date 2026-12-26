@@ -22,15 +22,24 @@ for usage. The host supplies the [transport](../outlets/src/model.rs).
    that message boundary. An identical retry can pass this check.
 
 For a private run, `replay::private_request` builds a request from the run's
-instructions, input and answer schema. It uses lane affinity and sets the
-tool list to empty.
+instructions, input and answer schema. It uses lane affinity. The optional
+read-only lookups default to an empty list.
+
+Withdrawal removes notes from the named source and invalidates summaries
+that depend on it. Earlier assistant replies, signed reasoning, tool output
+and human text remain as recorded. An answer may repeat a withdrawn fact.
+Start a new session to avoid carrying those replies forward.
 
 ## Handle one attempt
 
 [`collect`](src/lib.rs) passes each received piece to the caller's recording
 callback. Only `Stop::Done` and `Stop::Calls` return the collected pieces
 successfully. A stream that ends early or reports `CutOff` returns
-`ModelError::Later`. Never dispatch calls from the recording callback.
+`ModelError::Later`. An explicit `Stop::Refused` returns `ModelError::Refused`.
+The transport should report `Refused` only when the provider would reject
+the same request again. Use `ModelError::Fatal` for an unavailable model or
+when the cause is unclear. `collect` preserves errors from the transport.
+Never dispatch calls from the recording callback.
 
 Feed each provider usage object to a fresh [`usage::Observations`](src/usage.rs)
 for that attempt. Later counts replace earlier readings. Responses includes

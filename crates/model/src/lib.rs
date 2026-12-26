@@ -30,7 +30,7 @@ pub async fn collect(
         match piece {
             Piece::End(Stop::CutOff) => return Err(ModelError::Later { after_ms: None }),
             Piece::End(Stop::Refused) => {
-                return Err(ModelError::Fatal("model refused request".into()));
+                return Err(ModelError::Refused("model refused request".into()));
             }
             Piece::End(Stop::Done | Stop::Calls) => {
                 pieces.push(piece);

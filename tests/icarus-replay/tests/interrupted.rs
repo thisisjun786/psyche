@@ -189,6 +189,7 @@ fn repeated_partial_arguments_then_server_error_survive_as_one_retry() {
         delivery: message.delivery,
     };
     block(session.record(Entry::Words(message))).unwrap();
+    block(session.record(Entry::Placed(MessageId(1)))).unwrap();
     let mut live = Run::new(limits);
     assert_eq!(step(&mut session, &mut live, said), [Do::Write]);
     assert_eq!(
@@ -270,7 +271,7 @@ fn repeated_partial_arguments_then_server_error_survive_as_one_retry() {
     let mut answers = vec![];
     for item in &items {
         match &item.event {
-            Entry::Opened(_) | Entry::Words(_) | Entry::Loop(_) => {}
+            Entry::Opened(_) | Entry::Words(_) | Entry::Placed(_) | Entry::Loop(_) => {}
             Entry::Used(r) => attempts.push((r.request, r.attempt)),
             Entry::Answer {
                 attempt, answer, ..

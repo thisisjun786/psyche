@@ -2,50 +2,156 @@
 //! Typed entries share the session sequence with starts and launch receipts.
 use crate::{Session, Store, StoreError, codec};
 use psyche_types::*;
-use serde_json::{Value, json};
-use std::collections::{HashSet, VecDeque};
+use serde_json::json;
+use std::collections::{HashMap, HashSet, VecDeque};
 
-struct State {
-    children: ChildHistory,
-    questions: HashSet<(RunId, QuestionId)>,
+#[derive(Default)]
+pub(super) struct State {
+    visits: usize,
+    children: Option<ChildHistory>,
+    running: HashSet<String>,
+    questions: HashMap<(RunId, QuestionId), String>,
     closed: HashSet<(RunId, QuestionId)>,
+    asking: HashSet<String>,
     pending: VecDeque<String>,
+    deferred: HashSet<String>,
+    arrived: HashSet<MessageId>,
+    placed: HashSet<MessageId>,
+    unknown: Vec<(u64, String)>,
 }
 impl State {
-    fn check(&mut self, item: &Item) -> bool {
+    fn can_defer(&self, id: &str) -> bool {
+        self.running.contains(id) || self.asking.contains(id)
+    }
+
+    // A rejected item must leave the order intact for the next attempt.
+    pub(super) fn check(&mut self, key: &SessionKey, item: &Item) -> bool {
+        self.visits += 1;
+        let Some(children) = &mut self.children else {
+            let Entry::Opened(o) = &item.event else {
+                return false;
+            };
+            if item.seq != 1
+                || o.affinity.owner != key.owner
+                || o.tools.windows(2).any(|t| t[0].name >= t[1].name)
+                || o.parent
+                    .as_ref()
+                    .is_some_and(|p| p.grant != o.grant || p.parent.owner != key.owner)
+            {
+                return false;
+            }
+            self.children = Some(ChildHistory::new(key.clone(), o.grant.clone()));
+            return true;
+        };
         match &item.event {
             Entry::Opened(_) => false,
-            Entry::Question { id, .. } => self.questions.insert((item.run, *id)),
+            Entry::Question { id, call_id, .. } => {
+                if self.questions.contains_key(&(item.run, *id)) {
+                    return false;
+                }
+                self.questions.insert((item.run, *id), call_id.clone());
+                self.asking.insert(call_id.clone());
+                true
+            }
             Entry::QuestionClosed { id, .. } => {
-                self.questions.contains(&(item.run, *id)) && self.closed.insert((item.run, *id))
+                let Some(call) = self.questions.get(&(item.run, *id)) else {
+                    return false;
+                };
+                if !self.closed.insert((item.run, *id)) {
+                    return false;
+                }
+                self.asking.remove(call);
+                true
             }
-            Entry::ChildStarted(start) => self.children.start(start.clone()).is_ok(),
+            Entry::ChildStarted(start) => {
+                children.start(start.clone()).is_ok() && self.running.insert(start.call_id.clone())
+            }
             Entry::ChildSettled(end) => {
-                self.children.settle(end.clone()).is_ok()
-                    && self.pending.pop_front().as_ref() == Some(&end.call_id)
+                let id = &end.call_id;
+                if (!self.deferred.contains(id) && self.pending.front() != Some(id))
+                    || children.settle(end.clone()).is_err()
+                {
+                    return false;
+                }
+                self.running.remove(id);
+                if !self.deferred.remove(id) {
+                    self.pending.pop_front();
+                }
+                if end.how == ChildHow::Unknown {
+                    self.unknown.push((item.seq, id.clone()));
+                }
+                true
             }
-            Entry::ToolResult { id, text, view, .. } => {
-                text.get(view.clone()).is_some() && self.pending.pop_front().as_ref() == Some(id)
+            Entry::Pending { id } => {
+                if self.pending.front() != Some(id) || !self.can_defer(id) {
+                    return false;
+                }
+                self.pending.pop_front();
+                self.deferred.insert(id.clone())
             }
-            Entry::Words(_) | Entry::Note(_, _) => self.pending.is_empty(),
+            Entry::ToolResult {
+                id,
+                text,
+                view,
+                how,
+            }
+            | Entry::LateTool {
+                id,
+                text,
+                view,
+                how,
+            } => {
+                if text.get(view.clone()).is_none() || self.running.contains(id) {
+                    return false;
+                }
+                if matches!(item.event, Entry::LateTool { .. }) {
+                    if !self.deferred.remove(id) {
+                        return false;
+                    }
+                } else if self.pending.front() == Some(id) {
+                    self.pending.pop_front();
+                } else {
+                    return false;
+                }
+                if *how == How::Unknown {
+                    self.unknown.push((item.seq, id.clone()));
+                }
+                true
+            }
+            Entry::Words(m) => self.arrived.insert(m.id),
+            Entry::Placed(id) => {
+                self.pending.is_empty() && self.arrived.contains(id) && self.placed.insert(*id)
+            }
+            Entry::Note(_, _) => self.pending.is_empty(),
             Entry::Answer { answer, .. } => {
                 if !self.pending.is_empty() {
                     return false;
                 }
                 if answer.end == Some(Stop::Calls) {
+                    let mut calls = VecDeque::new();
+                    let mut seen = HashSet::new();
                     for b in &answer.blocks {
                         if let Block::Call { id, .. } = b {
-                            if id.is_empty() || self.pending.contains(id) {
+                            if id.is_empty() || self.deferred.contains(id) || !seen.insert(id) {
                                 return false;
                             }
-                            self.pending.push_back(id.clone())
+                            calls.push_back(id.clone())
                         }
                     }
+                    self.pending = calls;
                     return !self.pending.is_empty();
                 }
                 true
             }
-            Entry::Shortened(s) => s.cut < item.seq && !s.reason.is_empty(),
+            Entry::Shortened(s) => {
+                s.cut < item.seq
+                    && !s.reason.is_empty()
+                    && self
+                        .unknown
+                        .iter()
+                        .take_while(|(seq, _)| *seq <= s.cut)
+                        .all(|(_, id)| s.anchors.unknown_outcomes.contains(id))
+            }
             Entry::ModelChanged { reason, .. } => !reason.is_empty(),
             Entry::Loop(_)
             | Entry::Withdrawn { .. }
@@ -55,64 +161,17 @@ impl State {
         }
     }
 }
-fn validate(key: &SessionKey, items: &[Item]) -> Result<(), StoreError> {
-    let Some(first) = items.first() else {
-        return Ok(());
-    };
-    let bad = StoreError::Damaged { seq: 1 };
-    let Entry::Opened(o) = &first.event else {
-        return Err(bad);
-    };
-    if first.seq != 1
-        || o.affinity.owner != key.owner
-        || o.tools.windows(2).any(|t| t[0].name >= t[1].name)
-        || o.parent
-            .as_ref()
-            .is_some_and(|p| p.grant != o.grant || p.parent.owner != key.owner)
-    {
-        return Err(bad);
-    }
-    let mut state = State {
-        children: ChildHistory::new(key.clone(), o.grant.clone()),
-        questions: HashSet::new(),
-        closed: HashSet::new(),
-        pending: VecDeque::new(),
-    };
-    for item in &items[1..] {
-        if !state.check(item) {
-            return Err(StoreError::Damaged { seq: item.seq });
-        }
-    }
-    Ok(())
-}
 impl<S: Store> Session<S> {
     pub fn items(&self) -> Result<Vec<Item>, StoreError> {
-        let mut items = vec![];
-        for (index, line) in self.read().iter().enumerate() {
-            let seq = index as u64 + 1;
-            let bad = StoreError::Damaged { seq };
-            let value: Value = serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
-            if let Some(raw) = value.get("item") {
-                let item = codec::decode(raw).map_err(|e| match e {
-                    StoreError::Damaged { .. } => bad.clone(),
-                    other => other,
-                })?;
-                if item.seq != seq {
-                    return Err(bad);
-                }
-                items.push(item);
-            } else if !["allowed", "launched", "note"]
-                .iter()
-                .any(|k| value.get(k).is_some())
-            {
-                return Err(bad);
-            }
-        }
-        validate(self.key(), &items)?;
-        Ok(items)
+        Ok(self.items.clone())
     }
-    /// Callers group parallel results by call order before appending. Refuse a
-    /// misplaced result or intervening text instead of moving it during replay.
+
+    /// Number of typed items visited by the journal validator since open.
+    pub fn validation_visits(&self) -> usize {
+        self.checked.visits
+    }
+
+    /// Return the requested item, including any conversion to a late result.
     pub async fn record(&mut self, event: Entry) -> Result<Item, StoreError> {
         let elapsed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -127,13 +186,30 @@ impl<S: Store> Session<S> {
         .await
     }
     pub async fn record_at(&mut self, at: At, mut event: Entry) -> Result<Item, StoreError> {
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
+        event = match event {
+            Entry::ToolResult {
+                id,
+                text,
+                how,
+                view,
+            } if self.checked.deferred.contains(&id) => Entry::LateTool {
+                id,
+                text,
+                how,
+                view,
+            },
+            other => other,
+        };
         let mask = |s: &mut String| {
             *s = psyche_masking::file_content(&psyche_masking::exact(&self.hidden, s), false)
         };
         match &mut event {
             Entry::Opened(o) => o.tools.sort_by(|a, b| a.name.cmp(&b.name)),
             Entry::Note(_, n) => mask(&mut n.text),
-            Entry::ToolResult { text, view, .. } => {
+            Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. } => {
                 mask(text);
                 view.start = text.ceil_char_boundary(view.start);
                 view.end = text.floor_char_boundary(view.end);
@@ -149,6 +225,8 @@ impl<S: Store> Session<S> {
             }
             Entry::Loop(_)
             | Entry::Words(_)
+            | Entry::Placed(_)
+            | Entry::Pending { .. }
             | Entry::Answer { .. }
             | Entry::Used(_)
             | Entry::Question { .. }
@@ -159,21 +237,57 @@ impl<S: Store> Session<S> {
             | Entry::Retrying { .. }
             | Entry::Ended { .. } => {}
         }
-        let item = Item {
-            at,
-            revision: 1,
-            seq: self.read().len() as u64 + 1,
-            run: self.run,
-            event,
+        let first = self.lines.len() as u64 + 1;
+        let mut batch = Vec::new();
+        let mut push = |event| {
+            batch.push(Item {
+                at,
+                revision: 1,
+                seq: first + batch.len() as u64,
+                run: self.run,
+                event,
+            })
         };
-        let data = codec::encode(&item);
-        if codec::decode(&data).as_ref() != Ok(&item) {
-            return Err(StoreError::Damaged { seq: item.seq });
+        let target = match &event {
+            Entry::ToolResult { id, .. } => Some(id),
+            Entry::ChildSettled(end) if !self.checked.deferred.contains(&end.call_id) => {
+                Some(&end.call_id)
+            }
+            _ => None,
+        };
+        if let Some(target) = target {
+            for id in &self.checked.pending {
+                if id == target {
+                    break;
+                }
+                if !self.checked.can_defer(id) {
+                    return Err(StoreError::Damaged { seq: first });
+                }
+                push(Entry::Pending { id: id.clone() });
+            }
         }
-        let mut items = self.items()?;
-        items.push(item.clone());
-        validate(self.key(), &items)?;
-        self.append(json!({"item":data})).await?;
+        push(event);
+        let mut lines = Vec::with_capacity(batch.len());
+        for (index, item) in batch.iter().enumerate() {
+            let data = codec::encode(item);
+            if codec::decode(&data).as_ref() != Ok(item)
+                || !self.checked.check(self.writer.key(), item)
+            {
+                // Only generated placeholders can precede a rejected item.
+                for previous in batch[..index].iter().rev() {
+                    if let Entry::Pending { id } = &previous.event {
+                        self.checked.deferred.remove(id);
+                        self.checked.pending.push_front(id.clone());
+                    }
+                }
+                return Err(StoreError::Damaged { seq: item.seq });
+            }
+            lines.push(Json(json!({"item":data}).to_string()));
+        }
+        // Failed or cancelled writes fence this validator until reopen.
+        self.append_batch(lines).await?;
+        let item = batch.last().expect("requested item").clone();
+        self.items.extend(batch);
         Ok(item)
     }
 }

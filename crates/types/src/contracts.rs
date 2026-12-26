@@ -143,6 +143,10 @@ pub enum PrivateEnd {
     TooLong,
     Cancelled,
     Yielded,
+    /// The provider refused the request or the answer was still arriving
+    /// when `limits.ms` elapsed. The step keeps the counted try.
+    Refused(String),
+    /// The model was unreachable or never began answering. Return the try.
     ModelFailed(String),
 }
 pub struct Finished {
@@ -277,8 +281,14 @@ pub enum Piece {
 }
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ModelError {
-    Later { after_ms: Option<u64> },
+    Later {
+        after_ms: Option<u64>,
+    },
     TooLong,
+    /// The provider read this request and would refuse the same bytes again.
+    Refused(String),
+    /// The model is unavailable due to its key, address, account or gateway.
+    /// Also use this when the failure cannot be distinguished from a refusal.
     Fatal(String),
     Cancelled,
 }

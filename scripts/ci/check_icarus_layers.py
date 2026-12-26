@@ -21,7 +21,7 @@ ALLOWED = {
     "psyche-behavior": {"psyche-types", "psyche-outlets"},
     "psyche-record": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-masking"},
 }
-OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior"}
+OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-cognition"}
 
 
 def check_repo(root: Path) -> list[str]:

@@ -31,6 +31,6 @@ Psyche Core is planned. `core/` holds parts of the original server that it can b
 - **Agent scope.** Queries for one agent run inside `Store::scoped`. Goal and dispatch queries across agents run inside `Store::shared`, where row security hides private rows. An empty result can be this rule at work and not a bug.
 - **Model calls are one question and one answer.** The core calls a chat model only through `core/src/platform/models/model/`, without tools or a loop. Work that needs either runs on the agent runtime. `scripts/ci/check_core_calls.py` holds this.
 - **Pure memory logic** (ranking, recall budgets, relation rules) belongs in `crates/cognition/`. Core still compiles the database adapters from that folder.
-- **Prompts** shared by agents are files under `behavior-engine/prompts/`, compiled into the binary. The judge keeps its own under `core/src/platform/models/judge/prompts/`.
+- **Prompts** shared by LINA agents are files under `crates/behavior/base/`, compiled into the binary. The judge keeps its own under `core/src/platform/models/judge/prompts/`.
 - **HTTP clients** come from `crate::http_client`. `clippy.toml` refuses the `reqwest` constructors, which panic without a TLS provider.
 - **Schema changes.** For a table, column or stored function, follow the [store migration skill](../.agents/skills/store-migration/SKILL.md).

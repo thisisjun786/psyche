@@ -62,6 +62,53 @@ fn encode(r: &Request, format: Format) -> Wire {
 fn body(w: &Wire) -> Value {
     serde_json::from_slice(&w.bytes).unwrap()
 }
+
+#[test]
+fn previous_tail_walks_back_over_thinking_only_on_an_exact_prefix() {
+    use psyche_model::usage::{Attempt, receipt};
+    use psyche_model::wire::wire_after;
+    let mut r = request();
+    let thinking = Block::Opaque {
+        model: r.model.clone(),
+        provider: Format::Messages.name().into(),
+        raw: Json(r#"{"type":"thinking","thinking":"한","signature":"sig"}"#.into()),
+    };
+    r.messages.push(assistant(vec![text("eligible"), thinking]));
+    let before = encode(&r, Format::Messages);
+    let mut prior = receipt(
+        Attempt {
+            request: 1,
+            attempt: 1,
+            model: &r.model,
+            format: Format::Messages,
+            sent_ms: 1,
+            first_piece_ms: None,
+            ended_ms: 2,
+            reset: None,
+        },
+        &before,
+        Usage::default(),
+        None,
+    );
+    r.messages.push(user(vec![text("new"); 25]));
+    let encode_after = |p: &Receipt| {
+        wire_after(
+            &r,
+            Format::Messages,
+            &affinity(&r, b"installation"),
+            Some(p),
+        )
+        .unwrap()
+    };
+    let after = encode_after(&prior);
+    assert_eq!(after.marks.len(), 4);
+    assert_eq!(after.plain, encode(&r, Format::Messages).plain);
+    let blocks = &body(&after)["messages"][1]["content"];
+    assert_eq!(blocks[0]["cache_control"], json!({"type":"ephemeral"}));
+    assert!(blocks[1].get("cache_control").is_none());
+    prior.front[0] ^= 1;
+    assert_eq!(encode_after(&prior).marks.len(), 3);
+}
 fn call(id: &str, args: &str) -> Block {
     Block::Call {
         id: id.into(),

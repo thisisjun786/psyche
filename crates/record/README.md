@@ -5,6 +5,46 @@ Give each session a dedicated file. `FileStore::open` opens the handle and
 Keep the same file in place while it is open. The lock lasts until drop.
 Only trusted host code should select the store, policy and session identity.
 
+## Session directory
+
+`Sessions::at(folder)` works for a chat client or a batch review service.
+Use `create(&key)` for a new file or `resume(&key)` for an existing one,
+then pass that `FileStore` to `Session::open` with the run and gate.
+The host checks required opening hooks first. Use a private directory.
+Each owner has a separate directory. Session names are hex-encoded UTF-8
+and must fit in a filename with the extension and recovery suffix.
+
+`set_title(&key, title)` replaces a title separately from the conversation.
+Use `Sessions::with_hidden` for titles, session keys and fork publication.
+Also configure `Session::with_hidden` on every live writer. The directory
+and the writer can be used separately and do not share configuration.
+`list(&owner)` includes damaged sessions. `history(&key)` returns original
+words, visible notes, answers and full masked results. It excludes internal
+reasoning, private notes, checkpoints and withdrawn notes. `receipts(&key)`
+returns attempts unchanged, including missing counts and times.
+Readers take no lock, read up to the initial file length and leave an
+unterminated batch untouched. A damaged complete line fails the read.
+
+`fork(&key, seq, name).await` publishes a complete prefix under a new key.
+Choose a settled point. The fork retains the original affinity and sequence
+positions, omits private recovery state and carries later withdrawals forward.
+The opening stores the inclusive end and original session name of each
+copied segment. A nested fork clips this list at its own cut. Copied lines
+keep their source IDs, and only the session that recorded the end offers
+the completed run to `Past`.
+The host checks for newly fallen sources before sending. Independent words,
+assistant replies and tool output are unaffected by note withdrawals.
+
+`Past` reads ended runs in end-time order, even if no engine was attached.
+This trusted view includes the original notes given to the model. It pairs
+actual results with recorded calls. A withdrawal changes the stretch revision
+without changing the source of surviving words. Ask again for `ended` when
+`stretch` returns `None`.
+
+`Past` and `history` collect withdrawals from the owner's readable journals.
+`Past` skips damaged files individually. Check `list` for those files.
+A withdrawal stored only in an unreadable file is unavailable until recovery.
+
 Each physical line is a v1 JSON object with `v`, `session`, the first
 logical sequence number `seq` (starting at 1), and `lines`, an array of
 JSON texts preserved byte for byte. A newline completes the whole batch.
@@ -31,6 +71,12 @@ question or child's result slot when the conversation continues. Recording
 a later result fills any such earlier slots in the same durable batch.
 `LateTool` and deferred `ChildSettled` append the outcome as a new message.
 The original placeholder stays unchanged.
+
+Only the run that started a child can record `ChildSettled`. Settle every
+child before `Ended`, including when the run keeps dying. Use `Unknown`
+when recovery cannot establish an outcome. On reopen, a premature end
+from an older writer keeps its raw sequence but is omitted from `items()`.
+Resume the original run to record the missing settlements and a valid end.
 
 Opening rebuilds the validator once. Each subsequent append validates only
 the new entries. Requesting a snapshot with `items()` copies the journal.

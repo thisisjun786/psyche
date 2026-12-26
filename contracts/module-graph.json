@@ -33,7 +33,7 @@
       ]
     },
     "behavior-engine": {
-      "path": "behavior-engine",
+      "path": "crates/behavior",
       "allowed_dependencies": [
         "contracts",
         "agent-runtime"

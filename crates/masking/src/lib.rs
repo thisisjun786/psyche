@@ -14,10 +14,33 @@ pub use numbers::luhn;
 
 pub const SECRET: &str = "«redacted-secret»";
 
-/// `text` with every occurrence of each of `values`, in the order given, as [`SECRET`]; an empty value masks nothing.
+/// Replace each connected group of hidden values with one [`SECRET`].
 pub fn exact(values: &[String], text: &str) -> String {
+    replace_exact(values, text, Boundary::End)
+}
+
+/// Also hide a terminal prefix of a value containing at least four characters.
+pub fn interrupted(values: &[String], text: &str) -> String {
+    let boundary = text
+        .char_indices()
+        .rev()
+        .nth(3)
+        .map_or(Boundary::End, |(last, _)| Boundary::Cut(last));
+    replace_exact(values, text, boundary)
+}
+
+enum Boundary {
+    More,
+    End,
+    Cut(usize),
+}
+
+fn replace_exact(values: &[String], text: &str, boundary: Boundary) -> String {
+    if values.is_empty() {
+        return text.to_owned();
+    }
     let pairs: Vec<(&str, &str)> = values.iter().map(|v| (v.as_str(), SECRET)).collect();
-    let (out, _) = masked(&pairs, text.as_bytes(), true);
+    let (out, _) = masked(&pairs, text.as_bytes(), boundary, &mut None);
     String::from_utf8(out).expect("whole UTF-8 values replaced in UTF-8 text leave UTF-8")
 }
 
@@ -38,6 +61,8 @@ pub struct Exact {
     /// Longest value first so a value containing another is masked whole.
     values: Vec<(Vec<u8>, Vec<u8>)>,
     held: Vec<u8>,
+    // Bytes already masked at the start of held. Zero still joins a touching match.
+    covered: Option<usize>,
 }
 
 impl Exact {
@@ -52,12 +77,13 @@ impl Exact {
         Self {
             values,
             held: Vec::new(),
+            covered: None,
         }
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.held.extend_from_slice(bytes);
-        let (out, read) = masked(&self.values, &self.held, false);
+        let (out, read) = masked(&self.values, &self.held, Boundary::More, &mut self.covered);
         self.held.drain(..read);
         out
     }
@@ -66,35 +92,54 @@ impl Exact {
         &self.held
     }
     pub fn end(&self) -> Vec<u8> {
-        masked(&self.values, &self.held, true).0
+        let mut covered = self.covered;
+        masked(&self.values, &self.held, Boundary::End, &mut covered).0
     }
 }
 
 fn masked(
     values: &[(impl AsRef<[u8]>, impl AsRef<[u8]>)],
     text: &[u8],
-    end: bool,
+    boundary: Boundary,
+    covered: &mut Option<usize>,
 ) -> (Vec<u8>, usize) {
     let mut out = Vec::with_capacity(text.len());
     let mut at = 0;
     'scan: while at < text.len() {
         let rest = &text[at..];
+        // Visit starts inside earlier matches too. The first label covers the
+        // entire union, including any extensions discovered in later chunks.
+        let mut span = None;
         for (val, mask) in values
             .iter()
             .map(|(v, m)| (v.as_ref(), m.as_ref()))
             .filter(|(v, _)| !v.is_empty())
         {
-            if rest.starts_with(val) {
-                out.extend_from_slice(mask);
-                at += val.len();
-                continue 'scan;
-            }
-            // Hold back a prefix in case more bytes complete a longer secret before a shorter one matches.
-            if !end && val.starts_with(rest) {
-                break 'scan;
+            let len = if rest.starts_with(val) {
+                val.len()
+            } else if val.starts_with(rest) {
+                match boundary {
+                    Boundary::More => break 'scan,
+                    Boundary::Cut(last) if at <= last => rest.len(),
+                    _ => continue,
+                }
+            } else {
+                continue;
+            };
+            if span.is_none_or(|(n, _)| len > n) {
+                span = Some((len, mask));
             }
         }
-        out.push(text[at]);
+        if let Some((len, mask)) = span {
+            if covered.is_none() {
+                out.extend_from_slice(mask);
+            }
+            *covered = Some(covered.unwrap_or(0).max(len));
+        }
+        if covered.unwrap_or(0) == 0 {
+            out.push(text[at]);
+        }
+        *covered = covered.and_then(|n| n.checked_sub(1));
         at += 1;
     }
     (out, at)
@@ -1594,6 +1639,24 @@ mod tests {
         assert_eq!(exact(&secrets, "sent Bearer abc and abc"), format!("sent {SECRET} and {SECRET}"));
         assert_eq!(exact(&[], "abc"), "abc");
         assert_eq!(exact(&[String::new()], "abc"), "abc");
+    }
+
+    #[test]
+    fn exact_covers_the_longer_value_even_when_its_prefix_is_first() {
+        assert_eq!(exact(&["abcd".into(), "abcdefghij".into()], "abcdefghij"), SECRET);
+    }
+
+    #[test]
+    fn overlapping_exact_values_are_one_mask_at_every_split() {
+        let values = ["abcdefghij","hijKLMNOP","Pπ日","日abc"];
+        let input = "ok abcdefghijKLMNOPπ日abc end";
+        let expected = format!("ok {SECRET} end");
+        assert_eq!(exact(&values.map(String::from),input),expected);
+        for split in 0..=input.len() {
+            let mut stream = Exact::new(values);
+            let (a,b) = input.as_bytes().split_at(split);
+            assert_eq!([stream.push(a),stream.push(b),stream.end()].concat(),expected.as_bytes(), "split {split}");
+        }
     }
 
     #[test]

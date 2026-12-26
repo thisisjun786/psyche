@@ -28,6 +28,20 @@ pub(super) struct State {
     unknown: Vec<(u64, String)>,
 }
 impl State {
+    pub(super) fn premature_end(&self, item: &Item) -> bool {
+        matches!(item.event, Entry::Ended { .. })
+            && self
+                .children
+                .as_ref()
+                .is_some_and(|children| children.has_open(item.run))
+    }
+
+    pub(super) fn settled(&self) -> bool {
+        self.pending.is_empty()
+            && self.deferred.is_empty()
+            && self.running.is_empty()
+            && self.questions.len() == self.closed.len()
+    }
     pub(super) fn completed(&self, run: RunId, id: u64) -> bool {
         self.results.contains(&(run, id))
     }
@@ -85,12 +99,13 @@ impl State {
                 true
             }
             Entry::ChildStarted(start) => {
-                children.start(start.clone()).is_ok() && self.running.insert(start.call_id.clone())
+                children.start_in(item.run, start.clone()).is_ok()
+                    && self.running.insert(start.call_id.clone())
             }
             Entry::ChildSettled(end) => {
                 let id = &end.call_id;
                 if (!self.deferred.contains(id) && self.pending.front() != Some(id))
-                    || children.settle(end.clone()).is_err()
+                    || children.settle_in(item.run, end.clone()).is_err()
                 {
                     return false;
                 }
@@ -200,7 +215,8 @@ impl State {
             Entry::PlugFailed { plug, outlet, why } => [plug, outlet, why]
                 .iter()
                 .all(|s| !s.trim().is_empty() && !s.contains(['\n', '\r'])),
-            Entry::Loop(_) | Entry::Ended { .. } | Entry::Used(_) | Entry::Retrying { .. } => true,
+            Entry::Ended { .. } => !children.has_open(item.run),
+            Entry::Loop(_) | Entry::Used(_) | Entry::Retrying { .. } => true,
         }
     }
 }
@@ -339,69 +355,11 @@ impl<S: Store> Session<S> {
             },
             other => other,
         };
-        let mask = |s: &mut String| {
-            *s = psyche_masking::file_content(&psyche_masking::exact(&self.hidden, s), false)
-        };
-        match &mut event {
-            Entry::Opened(o) => o.tools.sort_by(|a, b| a.name.cmp(&b.name)),
-            Entry::Note(_, n) => mask(&mut n.text),
-            Entry::PlugFailed { plug, outlet, why } => {
-                for (field, fallback) in [
-                    (plug, "unnamed"),
-                    (outlet, "unnamed"),
-                    (why, "no reason given"),
-                ] {
-                    mask(field);
-                    *field = field.split_whitespace().collect::<Vec<_>>().join(" ");
-                    if field.is_empty() {
-                        field.push_str(fallback);
-                    }
-                }
-            }
-            Entry::RebuildProgress { summary, .. } => mask(summary),
-            Entry::ToolResult {
-                text, view, how, ..
-            }
-            | Entry::LateTool {
-                text, view, how, ..
-            } => {
-                let status = match how {
-                    How::Cut => "\n[tool stopped]",
-                    How::Unknown => "\n[tool outcome unknown]",
-                    How::Done | How::Blocked | How::Failed => "",
-                };
-                if !status.is_empty() {
-                    mask_tail(text, &self.hidden);
-                }
-                mask(text);
-                text.push_str(status);
-                view.start = text.ceil_char_boundary(view.start);
-                view.end = text.floor_char_boundary(view.end);
-                if view.start > view.end {
-                    view.start = view.end;
-                }
-            }
-            Entry::ChildSettled(c) => mask(&mut c.result),
-            Entry::Shortened(s) => {
-                for n in &mut s.notes {
-                    mask(&mut n.text)
-                }
-            }
-            Entry::Loop(_)
-            | Entry::Words(_)
-            | Entry::Placed(_)
-            | Entry::Pending { .. }
-            | Entry::Answer { .. }
-            | Entry::Used(_)
-            | Entry::Question { .. }
-            | Entry::QuestionClosed { .. }
-            | Entry::Withdrawn { .. }
-            | Entry::ModelChanged { .. }
-            | Entry::ChildStarted(_)
-            | Entry::Retrying { .. }
-            | Entry::Ended { .. } => {}
-        }
+        crate::text::prepare(&mut event, &self.hidden);
         let base = self.lines.len() as u64 + 1;
+        if batch.is_empty() && !self.hidden.is_empty() {
+            crate::text::check(&crate::identity(self.key()), &self.hidden, base)?;
+        }
         let start = batch.len();
         let first = base + start as u64;
         let mut push = |event| {
@@ -434,7 +392,8 @@ impl<S: Store> Session<S> {
         push(event);
         for (index, item) in batch.iter().enumerate().skip(start) {
             let data = codec::encode(item);
-            if codec::decode(&data).as_ref() != Ok(item)
+            if crate::text::check(&data["data"], &self.hidden, item.seq).is_err()
+                || codec::decode(&data).as_ref() != Ok(item)
                 || !self
                     .checked
                     .check(self.writer.key(), item, &self.items, &batch[..index])
@@ -451,22 +410,5 @@ impl<S: Store> Session<S> {
             lines.push(Json(json!({"item":data}).to_string()));
         }
         Ok(())
-    }
-}
-
-fn mask_tail(text: &mut String, hidden: &[String]) {
-    let limit = hidden.iter().map(String::len).max().unwrap_or(0);
-    let start = text.ceil_char_boundary(text.len().saturating_sub(limit));
-    for (offset, _) in text[start..].char_indices() {
-        let index = start + offset;
-        let suffix = &text[index..];
-        if suffix.chars().nth(3).is_none() {
-            break;
-        }
-        if hidden.iter().any(|value| value.starts_with(suffix)) {
-            text.truncate(index);
-            text.push_str(psyche_masking::SECRET);
-            break;
-        }
     }
 }

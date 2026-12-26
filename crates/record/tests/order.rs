@@ -135,6 +135,138 @@ fn settled(id: &str) -> Entry {
         result: "found it".into(),
     })
 }
+
+fn ended() -> Entry {
+    Entry::Ended {
+        why: "keeps dying".into(),
+        answer: None,
+    }
+}
+
+#[tokio::test]
+async fn child_blocks_end_until_the_last_settlement() {
+    let mut s = session().await;
+    let Entry::ChildStarted(mut second) = started("b") else {
+        unreachable!()
+    };
+    second.child = key("other");
+    s.record_batch(vec![
+        calls(&["a", "b"]),
+        started("a"),
+        Entry::ChildStarted(second),
+    ])
+    .await
+    .unwrap();
+    let before = s.read().to_vec();
+    assert_eq!(s.record(ended()).await, Err(StoreError::Damaged { seq: 5 }));
+    assert_eq!(
+        s.record_batch(vec![settled("a"), ended()]).await,
+        Err(StoreError::Damaged { seq: 6 })
+    );
+    assert_eq!(s.read(), before);
+    s.record_batch(vec![settled("a"), settled("b"), ended()])
+        .await
+        .unwrap();
+}
+
+async fn child_file(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("child-{tag}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("parent.jsonl");
+    let mut s = session().await;
+    s.record_batch(vec![
+        calls(&["a"]),
+        started("a"),
+        Entry::Pending { id: "a".into() },
+    ])
+    .await
+    .unwrap();
+    let store = psyche_record::FileStore::open(&path).unwrap();
+    let mut writer = store.open(key("s")).await.unwrap().writer;
+    store.append(&mut writer, 0, s.read()).await.unwrap();
+    (dir, path)
+}
+
+async fn reopen(path: &std::path::Path, run: u64) -> Session<psyche_record::FileStore> {
+    Session::open(
+        key("s"),
+        RunId(run),
+        &Gate::new(Box::new(Yes)),
+        psyche_record::FileStore::open(path).unwrap(),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn child_cannot_be_settled_by_another_run() {
+    let (dir, path) = child_file("wrong-run").await;
+    let mut other = reopen(&path, 2).await;
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(
+        other.record(settled("a")).await,
+        Err(StoreError::Damaged { seq: 5 })
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    other.record(ended()).await.unwrap();
+    drop(other);
+    let mut original = reopen(&path, 1).await;
+    original
+        .record_batch(vec![settled("a"), ended()])
+        .await
+        .unwrap();
+    drop(original);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn child_survives_a_torn_or_premature_legacy_end() {
+    for torn in [true, false] {
+        let (dir, path) = child_file("legacy").await;
+        let store = psyche_record::FileStore::open(&path).unwrap();
+        let mut writer = store.open(key("s")).await.unwrap().writer;
+        let old = Json(
+            serde_json::json!({"item":{
+                "v":1,"seq":5,"revision":1,"at":10,"run":1,"kind":"ended",
+                "data":{"why":"keeps dying","answer":null}
+            }})
+            .to_string(),
+        );
+        store.append(&mut writer, 4, &[old]).await.unwrap();
+        drop(store);
+        if torn {
+            let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_len(file.metadata().unwrap().len() - 1).unwrap();
+        }
+        let mut s = reopen(&path, 1).await;
+        assert_eq!(s.torn(), torn);
+        assert_eq!(s.items().unwrap().len(), 4);
+        let next = if torn { 5 } else { 6 };
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(
+            s.record(ended()).await,
+            Err(StoreError::Damaged { seq: next })
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let unknown = Entry::ChildSettled(ChildSettled {
+            call_id: "a".into(),
+            how: ChildHow::Unknown,
+            result: "unknown".into(),
+        });
+        let saved = s
+            .record_batch(vec![unknown.clone(), ended()])
+            .await
+            .unwrap();
+        assert_eq!(saved[0].seq, next);
+        drop(s);
+        let items = reopen(&path, 2).await.items().unwrap();
+        assert_eq!(items.len(), 6);
+        assert_eq!(items[4].event, unknown);
+        assert_eq!(items[4].run, RunId(1));
+        assert_eq!(items[5].event, ended());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
 #[tokio::test]
 async fn words_that_come_while_a_tool_runs_are_kept_at_once() {
     let mut s = session().await;
@@ -445,6 +577,25 @@ async fn rejected_batch_leaves_arrival_and_placement_retryable() {
     let batch = s.record_batch(vec![words(7), placed]).await.unwrap();
     assert_eq!(s.validation_visits() - before, 2);
     assert_eq!(batch[1].seq, 3);
+}
+
+#[tokio::test]
+async fn only_the_interrupted_suffix_is_a_partial_value() {
+    let mut s = session().await.with_hidden(vec!["violet meadow".into()]);
+    s.record(calls(&["a"])).await.unwrap();
+    let item = s
+        .record(Entry::ToolResult {
+            id: "a".into(),
+            text: "violet sky\nviolet".into(),
+            how: How::Cut,
+            view: 0..usize::MAX,
+        })
+        .await
+        .unwrap();
+    let Entry::ToolResult { text, .. } = item.event else {
+        unreachable!()
+    };
+    assert_eq!(text, "violet sky\n«redacted-secret»\n[tool stopped]");
 }
 
 #[tokio::test]

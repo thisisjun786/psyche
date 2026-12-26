@@ -664,6 +664,342 @@ fn protected_result_view_survives_restart_on_both_wires() {
 }
 
 #[test]
+fn seeded_whitespace_across_every_entry_kind() {
+    let gaps = [" ", "  ", "\n", "\t", "\r\n", "\u{2003}"];
+    let mut seed = 0x1742_0166_u64;
+    for (i, gap) in gaps.iter().cycle().take(36).enumerate() {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let other = gaps[(seed >> 32) as usize % gaps.len()];
+        let marker = format!("꽃{i}雪");
+        let secret = format!("{marker}{gap}βπ");
+        let value = format!("visible {marker}{other}βπ");
+        for format in [Format::Messages, Format::Responses] {
+            let file = Journal::new("all-fields");
+            let mut s = file
+                .open()
+                .with_hidden(vec![secret.clone(), "azure [tool stopped]".into()]);
+            let key = s.key().clone();
+            let note = Note {
+                text: value.clone(),
+                seen: Seen::Everyone,
+                from: vec![],
+            };
+            let id = QuestionId(1);
+            let question = |args: String| Entry::Question {
+                id,
+                why: QuestionWhy::Permission,
+                call_id: "late".into(),
+                call: Call {
+                    act: Act {
+                        id: 0,
+                        rev: 0,
+                        kind: Kind::Read,
+                    },
+                    tool: "read".into(),
+                    args,
+                },
+            };
+            let opening = Opening {
+                affinity: key.clone(),
+                format,
+                model: "model-a".into(),
+                effort: "high".into(),
+                thinking: None,
+                max_output: 4096,
+                lane: Lane("review".into()),
+                fixed: value.clone(),
+                tail: value.clone(),
+                tools: vec![Tool {
+                    name: "read".into(),
+                    about: value.clone(),
+                    schema: Json("{}".into()),
+                }],
+                shape: None,
+                grant: grant(),
+                parent: None,
+            };
+            block(s.record(Entry::Opened(Box::new(opening)))).unwrap();
+            let before = fs::read(&file.0).unwrap();
+            for rejected in [
+                question(value.clone()),
+                question(format!(r#"{{"text":"{marker}\tβπ"}}"#)),
+                Entry::Withdrawn {
+                    source: SourceRef {
+                        id: value.clone(),
+                        revision: 1,
+                    },
+                },
+                Entry::ChildStarted(ChildStarted {
+                    call_id: "child".into(),
+                    child: SessionKey {
+                        name: value.clone(),
+                        ..key.clone()
+                    },
+                    grant: grant(),
+                }),
+            ] {
+                assert_eq!(
+                    block(s.record(rejected)),
+                    Err(StoreError::Damaged { seq: 2 })
+                );
+            }
+            assert_eq!(fs::read(&file.0).unwrap(), before);
+            let mut blocks = vec![Block::Text(value.clone())];
+            blocks.extend(["late", "now", "child"].map(|id| Block::Call {
+                id: id.into(),
+                item_id: None,
+                tool: "read".into(),
+                args: Json("{}".into()),
+            }));
+            block(s.record_batch(vec![
+                words(1, &value),
+                Entry::Placed(MessageId(1)),
+                Entry::Loop(events::Event::Go),
+                Entry::Note(value.clone(), note.clone()),
+                Entry::PlugFailed {
+                    plug: value.clone(),
+                    outlet: value.clone(),
+                    why: value.clone(),
+                },
+                Entry::Used(Box::new(Receipt {
+                    request: 1,
+                    attempt: 1,
+                    model: value.clone(),
+                    actual_model: Some(value.clone()),
+                    format,
+                    sent_ms: 0,
+                    first_piece_ms: None,
+                    ended_ms: 1,
+                    plain: None,
+                    read: None,
+                    written: None,
+                    output: None,
+                    account: Some(value.clone()),
+                    front_len: 0,
+                    front: [0; 32],
+                    reset: None,
+                    miss_reason: Some(value.clone()),
+                })),
+                Entry::Answer {
+                    request: 1,
+                    attempt: 1,
+                    answer: Answer {
+                        blocks,
+                        end: Some(Stop::Calls),
+                        native_stop: Some(value.clone()),
+                    },
+                },
+                question("{}".into()),
+                Entry::Pending { id: "late".into() },
+                Entry::ToolResult {
+                    id: "now".into(),
+                    text: format!("{value} azure"),
+                    how: How::Cut,
+                    view: 0..usize::MAX,
+                },
+                Entry::ChildStarted(ChildStarted {
+                    call_id: "child".into(),
+                    child: SessionKey {
+                        name: "child".into(),
+                        ..key
+                    },
+                    grant: grant(),
+                }),
+                Entry::ChildSettled(ChildSettled {
+                    call_id: "child".into(),
+                    how: ChildHow::Done,
+                    result: value.clone(),
+                }),
+                Entry::QuestionClosed { id, yes: false },
+                Entry::LateTool {
+                    id: "late".into(),
+                    text: value.clone(),
+                    view: 0..usize::MAX,
+                    how: How::Blocked,
+                },
+                Entry::Retrying {
+                    after_ms: 0,
+                    reason: value.clone(),
+                },
+                Entry::RebuildProgress {
+                    target: 3,
+                    upto: 2,
+                    summary: value.clone(),
+                    from: vec![],
+                },
+                Entry::Withdrawn {
+                    source: SourceRef {
+                        id: "unused".into(),
+                        revision: 1,
+                    },
+                },
+                Entry::ModelChanged {
+                    model: "model-a".into(),
+                    format,
+                    effort: "high".into(),
+                    thinking: None,
+                    reason: value.clone(),
+                },
+                Entry::Shortened(Shortened {
+                    cut: 3,
+                    summary: value.clone(),
+                    notes: vec![note],
+                    reason: value.clone(),
+                    views: vec![],
+                    anchors: Anchors::default(),
+                    from: vec![],
+                }),
+                Entry::Ended {
+                    why: value.clone(),
+                    answer: Some(value.clone()),
+                },
+            ]))
+            .unwrap();
+            block(s.note(&value)).unwrap();
+            drop(s);
+            let s = file.open();
+            let items = s.items().unwrap();
+            assert_eq!(items.len(), 21);
+            assert!(!format!("{items:?}").contains(&marker));
+            let disk = fs::read_to_string(&file.0).unwrap();
+            assert!(!disk.contains(&marker) && !disk.contains("azure"));
+            for history in [&items[..18], items.as_slice()] {
+                let (_, request, _) = replay(s.key(), history).unwrap();
+                let bytes = String::from_utf8(render(format, &request).bytes).unwrap();
+                assert!(bytes.contains("visible «redacted-secret»"));
+                assert!(!bytes.contains(&marker) && !bytes.contains("azure"));
+            }
+        }
+    }
+}
+
+#[test]
+fn folded_diagnostic_never_stores_the_hidden_value() {
+    let file = Journal::new("folded");
+    let mut s = start(&file, Format::Messages).with_hidden(vec!["violet meadow".into()]);
+    block(s.record(Entry::PlugFailed {
+        plug: "source".into(),
+        outlet: "words.heard".into(),
+        why: "violet\nmeadow".into(),
+    }))
+    .unwrap();
+    assert!(
+        !fs::read_to_string(&file.0)
+            .unwrap()
+            .contains("violet meadow")
+    );
+    drop(s);
+    assert!(
+        matches!(&file.open().items().unwrap().last().unwrap().event,
+        Entry::PlugFailed{why,..} if why=="«redacted-secret»")
+    );
+}
+
+#[test]
+fn overlapping_output_is_masked_on_disk_and_both_wires() {
+    let cases: &[(&str, &[&str])] = &[
+        ("abcdefghijKLMN", &["abcdefghij", "hijKLMNOP"]),
+        ("abcdefghij", &["abcdefghij", "fghijXYZ"]),
+        ("abcdefghij", &["abcdefgh", "efghij", "ghijXYZ"]),
+        ("abcdefghijklmnop", &["abcdefgh", "efghijkl", "ijklmnopqr"]),
+        ("가나다라마바🔑ζηθ", &["가나다라마바🔑", "바🔑ζηθ끝"]),
+        ("abcdefghij", &["abcd", "abcdefghij"]),
+        ("abcdefghij", &["abcdef", "ghijklmn"]),
+    ];
+    let mut failures = vec![];
+    for (index, (text, hidden)) in cases.iter().enumerate() {
+        let mut values: Vec<_> = hidden.iter().map(|s| s.to_string()).collect();
+        for _ in 0..2 {
+            for format in [Format::Messages, Format::Responses] {
+                for how in [How::Cut, How::Unknown] {
+                    if !masked_run(text, &values, format, how) {
+                        failures.push((index, format, how));
+                    }
+                }
+            }
+            values.reverse();
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn seeded_overlaps_leave_no_four_character_fragment() {
+    let mut seed = 0x05ee_d166_u64;
+    let mut draw = |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 32) as usize % n
+    };
+    // Build a connected chain of covered positions, then interrupt the last value.
+    for i in 0..64 {
+        let text: String = (0..32).map(|_| char::from(b'A' + draw(26) as u8)).collect();
+        let end = 20 + draw(9);
+        let mut covered = 6 + draw(6);
+        let mut values = vec![text[..covered].to_owned()];
+        while end - covered > 8 {
+            let start = draw(covered + 1);
+            covered += 1 + draw(5);
+            values.push(text[start..covered].to_owned());
+        }
+        let start = draw(covered.min(end - 4) + 1);
+        values.push(text[start..].to_owned());
+        for format in [Format::Messages, Format::Responses] {
+            assert!(
+                masked_run(&text[..end], &values, format, How::Cut),
+                "case {i} {format:?}"
+            );
+        }
+    }
+}
+
+fn masked_run(text: &str, hidden: &[String], format: Format, how: How) -> bool {
+    let file = Journal::new(&format!("overlap-{:?}", std::thread::current().id()));
+    let mut session = start(&file, format).with_hidden(hidden.to_vec());
+    block(session.record_batch(vec![
+        Entry::Answer {
+            request: 1,
+            attempt: 1,
+            answer: Answer {
+                blocks: vec![Block::Call {
+                    id: "call".into(),
+                    item_id: None,
+                    tool: "read".into(),
+                    args: Json("{}".into()),
+                }],
+                end: Some(Stop::Calls),
+                native_stop: None,
+            },
+        },
+        Entry::ToolResult {
+            id: "call".into(),
+            text: format!("safe |{text}"),
+            how,
+            view: 0..usize::MAX,
+        },
+    ]))
+    .unwrap();
+    drop(session);
+    let session = file.open();
+    let items = session.items().unwrap();
+    let (_, request, _) = replay(session.key(), &items).unwrap();
+    let wire = String::from_utf8(render(format, &request).bytes).unwrap();
+    let disk = fs::read_to_string(&file.0).unwrap();
+    let expected = "safe |«redacted-secret»";
+    let chars: Vec<_> = text.chars().collect();
+    // Check the output field itself. A checksum can coincidentally contain "abcd".
+    [disk, wire].iter().all(|s| {
+        let Some((_, tail)) = s.split_once("safe |") else {
+            return false;
+        };
+        let shown = tail.split('\\').next().unwrap();
+        chars
+            .windows(4)
+            .all(|w| !shown.contains(&w.iter().collect::<String>()))
+            && shown == "«redacted-secret»"
+    }) && matches!(&items[4].event,Entry::ToolResult{text,..} if text.split_once('\n').unwrap().0==expected)
+}
+
+#[test]
 fn interrupted_output_is_safe_at_every_character_boundary() {
     let hidden = "ab日πfixture";
     for format in [Format::Responses, Format::Messages] {

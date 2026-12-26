@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Final text policy shared by the typed and untyped writers.
+use crate::StoreError;
+use psyche_types::*;
+use serde_json::Value;
+
+fn folded(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+// Compare whitespace runs as one space without changing unrelated layout.
+// Return the matched byte length in the original string.
+fn matched(text: &str, value: &str, interrupted: bool) -> Option<usize> {
+    if text.starts_with(value) {
+        return Some(value.len());
+    }
+    if interrupted && value.starts_with(text) {
+        return Some(text.len());
+    }
+    let mut rest = text;
+    for (i, word) in value.split_whitespace().enumerate() {
+        if i != 0 {
+            let next = rest.trim_start();
+            if next.len() == rest.len() {
+                return (interrupted && rest.is_empty()).then_some(text.len());
+            }
+            rest = next;
+        }
+        if interrupted && word.starts_with(rest) {
+            return Some(text.len());
+        }
+        rest = rest.strip_prefix(word)?;
+    }
+    Some(text.len() - rest.len())
+}
+
+fn configured(text: &str, hidden: &[String], cut: Option<usize>) -> String {
+    if hidden.is_empty() {
+        return text.to_owned();
+    }
+    // A partial match applies only at the cut. Full matches may cross the
+    // status boundary. Scan all starts so both participate in the same union.
+    let last_start = cut.and_then(|end| text[..end].char_indices().rev().nth(3));
+    let mut out = String::with_capacity(text.len());
+    let mut covered = 0;
+    for (at, ch) in text.char_indices() {
+        let mut end = covered;
+        for value in hidden {
+            if !value.starts_with(ch) && !value.trim_start().starts_with(ch) {
+                continue;
+            }
+            if let Some(len) = matched(&text[at..], value, false) {
+                end = end.max(at + len);
+            }
+            if let (Some(cut), Some((last, _))) = (cut, last_start)
+                && at <= last
+                && matched(&text[at..cut], value, true) == Some(cut - at)
+            {
+                end = end.max(cut);
+            }
+        }
+        if end <= at {
+            out.push(ch)
+        } else if at == 0 || covered < at {
+            out.push_str(psyche_masking::SECRET)
+        }
+        covered = end;
+    }
+    out
+}
+
+pub(super) fn stored(text: &str, hidden: &[String], cut: Option<usize>) -> String {
+    let masked = configured(text, hidden, cut);
+    let recognized = psyche_masking::file_content(&masked, false);
+    if recognized == masked {
+        masked
+    } else {
+        configured(&recognized, hidden, None)
+    }
+}
+
+// An identifier, approval target or signed fragment must never silently
+// acquire a different meaning. Check nested JSON strings without rewriting
+// any provider bytes or changing the permission fingerprint.
+pub(super) fn check(value: &Value, hidden: &[String], seq: u64) -> Result<(), StoreError> {
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    match value {
+        Value::String(s) => {
+            if configured(s, hidden, None) != *s {
+                return Err(StoreError::Damaged { seq });
+            }
+            if s.trim_start().starts_with(['{', '[', '"'])
+                && let Ok(json) = serde_json::from_str::<Value>(s)
+            {
+                check(&json, hidden, seq)?;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                check(item, hidden, seq)?
+            }
+        }
+        Value::Object(map) => {
+            for (name, field) in map {
+                if configured(name, hidden, None) != *name {
+                    return Err(StoreError::Damaged { seq });
+                }
+                check(field, hidden, seq)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn prepare(event: &mut Entry, hidden: &[String]) {
+    let mask = |s: &mut String| *s = stored(s, hidden, None);
+    match event {
+        Entry::Opened(o) => {
+            o.tools.sort_by(|a, b| a.name.cmp(&b.name));
+            mask(&mut o.fixed);
+            mask(&mut o.tail);
+            for t in &mut o.tools {
+                mask(&mut t.about)
+            }
+        }
+        Entry::Words(m) => mask(&mut m.text),
+        Entry::Note(plug, n) => {
+            mask(plug);
+            mask(&mut n.text)
+        }
+        Entry::Answer { answer, .. } => {
+            for block in &mut answer.blocks {
+                match block {
+                    Block::Text(s) | Block::Result { text: s, .. } => mask(s),
+                    Block::Call { .. } | Block::Image { .. } | Block::Opaque { .. } => {}
+                }
+            }
+            if let Some(stop) = &mut answer.native_stop {
+                mask(stop)
+            }
+        }
+        Entry::Used(r) => {
+            mask(&mut r.model);
+            for field in [&mut r.actual_model, &mut r.account, &mut r.miss_reason]
+                .into_iter()
+                .flatten()
+            {
+                mask(field)
+            }
+        }
+        Entry::PlugFailed { plug, outlet, why } => {
+            for (field, fallback) in [
+                (plug, "unnamed"),
+                (outlet, "unnamed"),
+                (why, "no reason given"),
+            ] {
+                let line = folded(field);
+                *field = stored(if line.is_empty() { fallback } else { &line }, hidden, None);
+            }
+        }
+        Entry::RebuildProgress { summary, .. } => mask(summary),
+        Entry::ToolResult {
+            text, view, how, ..
+        }
+        | Entry::LateTool {
+            text, view, how, ..
+        } => {
+            let status = match how {
+                How::Cut => "\n[tool stopped]",
+                How::Unknown => "\n[tool outcome unknown]",
+                How::Done | How::Failed | How::Blocked => "",
+            };
+            let cut = (!status.is_empty()).then_some(text.len());
+            text.push_str(status);
+            *text = stored(text, hidden, cut);
+            view.start = text.ceil_char_boundary(view.start);
+            view.end = text.floor_char_boundary(view.end);
+            view.start = view.start.min(view.end);
+        }
+        Entry::ChildSettled(c) => mask(&mut c.result),
+        Entry::Shortened(s) => {
+            mask(&mut s.summary);
+            mask(&mut s.reason);
+            for note in &mut s.notes {
+                mask(&mut note.text)
+            }
+        }
+        Entry::ModelChanged { reason, .. } | Entry::Retrying { reason, .. } => mask(reason),
+        Entry::Ended { why, answer } => {
+            mask(why);
+            if let Some(s) = answer {
+                mask(s)
+            }
+        }
+        Entry::Loop(_)
+        | Entry::Placed(_)
+        | Entry::Pending { .. }
+        | Entry::Question { .. }
+        | Entry::QuestionClosed { .. }
+        | Entry::Withdrawn { .. }
+        | Entry::ChildStarted(_) => {}
+    }
+}

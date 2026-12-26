@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use crate::{
+    FileStore, Store, StoreError,
+    file::{snapshot, sync_parent, unsure},
+    validate,
+};
+use psyche_types::*;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+#[derive(Clone)]
+pub struct Sessions {
+    root: PathBuf,
+    hidden: Vec<String>,
+}
+
+impl std::fmt::Debug for Sessions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sessions")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionInfo {
+    pub key: SessionKey,
+    pub title: Option<String>,
+    pub started: Option<At>,
+    pub last: Option<At>,
+    pub ended: Option<String>,
+    pub damaged: bool,
+}
+
+fn name(key: &SessionKey) -> String {
+    use std::fmt::Write;
+    let mut name = String::from("s");
+    for byte in key.name.bytes() {
+        write!(name, "{byte:02x}").expect("writing to a string");
+    }
+    name
+}
+fn decode(path: &Path) -> Option<String> {
+    if path.extension()? != "jsonl" {
+        return None;
+    }
+    let hex = path.file_stem()?.to_str()?.strip_prefix('s')?;
+    if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+pub(super) fn owner_id(owner: &Owner) -> String {
+    let mut hash = Sha256::new();
+    for part in [owner.product(), owner.person(), owner.agent()] {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part.as_bytes());
+    }
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Sessions {
+    pub fn at(folder: impl Into<PathBuf>) -> Self {
+        Self {
+            root: folder.into(),
+            hidden: vec![],
+        }
+    }
+    /// Directory operations have no live writer from which to read hidden values.
+    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
+        self.hidden = hidden;
+        self
+    }
+    fn check_key(&self, key: &SessionKey) -> io::Result<()> {
+        crate::text::check(&crate::identity(key), &self.hidden, 1)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "sensitive session key"))
+    }
+    fn path(&self, key: &SessionKey) -> PathBuf {
+        self.root
+            .join(owner_id(&key.owner))
+            .join(name(key))
+            .with_extension("jsonl")
+    }
+    pub fn create(&self, key: &SessionKey) -> io::Result<FileStore> {
+        self.check_key(key)?;
+        let path = self.path(key);
+        let dir = self.root.join(owner_id(&key.owner));
+        fs::create_dir_all(&dir)?;
+        sync_parent(&dir)?;
+        FileStore::options(&path, true, true)
+    }
+    pub fn resume(&self, key: &SessionKey) -> io::Result<FileStore> {
+        self.check_key(key)?;
+        FileStore::options(&self.path(key), false, false)
+    }
+    pub(super) fn keys(&self, owner: &Owner) -> Result<Vec<SessionKey>, StoreError> {
+        let dir = match fs::read_dir(self.root.join(owner_id(owner))) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            other => other.map_err(unsure)?,
+        };
+        let mut keys = Vec::new();
+        for file in dir {
+            let path = file.map_err(unsure)?.path();
+            if let Some(name) = decode(&path) {
+                keys.push(SessionKey {
+                    owner: owner.clone(),
+                    name,
+                });
+            }
+        }
+        keys.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(keys)
+    }
+    pub(super) fn journal(&self, key: &SessionKey) -> Result<crate::Validated, StoreError> {
+        let lines = snapshot(&self.path(key), key)?;
+        validate(key, &lines)
+    }
+    fn items(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
+        Ok(self.journal(key)?.items)
+    }
+    pub fn list(&self, owner: &Owner) -> Result<Vec<SessionInfo>, StoreError> {
+        let mut result = Vec::new();
+        for key in self.keys(owner)? {
+            let title = match fs::read_to_string(self.path(&key).with_extension("title")) {
+                Ok(value) => Ok(Some(value)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e),
+            };
+            let snapshot = self.items(&key);
+            let damaged = snapshot.is_err() || title.is_err();
+            let items = snapshot.unwrap_or_default();
+            let last = items.last();
+            let ended = last.and_then(|last| {
+                items
+                    .iter()
+                    .rev()
+                    .filter(|i| i.run == last.run)
+                    .find_map(|i| match &i.event {
+                        Entry::Ended { why, .. } => Some(why.clone()),
+                        _ => None,
+                    })
+            });
+            result.push(SessionInfo {
+                key,
+                title: title.unwrap_or_default(),
+                started: items.first().map(|i| i.at),
+                last: last.map(|i| i.at),
+                ended,
+                damaged,
+            });
+        }
+        Ok(result)
+    }
+    pub fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
+        self.check_key(key)?;
+        let title = crate::text::stored(title, &self.hidden, None);
+        let path = self.path(key);
+        fs::metadata(&path)?;
+        let temp = Temporary::path(&path);
+        let mut options = fs::File::options();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp)?;
+        let guard = Temporary(temp);
+        file.write_all(title.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&guard.0, path.with_extension("title"))?;
+        sync_parent(&path)
+    }
+    pub fn receipts(&self, key: &SessionKey) -> Result<Vec<Receipt>, StoreError> {
+        Ok(self
+            .items(key)?
+            .into_iter()
+            .filter_map(|i| match i.event {
+                Entry::Used(r) => Some(*r),
+                _ => None,
+            })
+            .collect())
+    }
+    pub fn history(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
+        let items = self.items(key)?;
+        let mut fallen = crate::past::withdrawals(&items);
+        for other in self.keys(&key.owner)? {
+            if other != *key
+                && let Ok(other_items) = self.items(&other)
+            {
+                fallen.extend(crate::past::withdrawals(&other_items));
+            }
+        }
+        Ok(items
+            .into_iter()
+            .filter_map(|mut item| {
+                match &mut item.event {
+                    Entry::Words(_)
+                    | Entry::ToolResult { .. }
+                    | Entry::LateTool { .. }
+                    | Entry::ChildSettled(_) => {}
+                    Entry::Note(_, n)
+                        if n.seen == Seen::Everyone
+                            && !n.from.iter().any(|s| fallen.contains(s)) => {}
+                    Entry::Answer { answer, .. } => {
+                        crate::past::visible(answer);
+                        if answer.blocks.is_empty() {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+                Some(item)
+            })
+            .collect())
+    }
+    /// Publish only after the complete prefix is synced. Never transfer
+    /// dispatch authorizations, launch receipts or private checkpoints.
+    pub async fn fork(
+        &self,
+        from: &SessionKey,
+        seq: u64,
+        new_name: &str,
+    ) -> Result<SessionKey, StoreError> {
+        let lines = snapshot(&self.path(from), from)?;
+        let journal = validate(from, &lines)?;
+        let all = journal.items;
+        let bad = StoreError::Damaged { seq };
+        if !all.iter().any(|i| i.seq == seq) {
+            return Err(bad);
+        }
+        let key = SessionKey {
+            owner: from.owner.clone(),
+            name: new_name.into(),
+        };
+        crate::text::check(&crate::identity(&key), &self.hidden, seq)?;
+        let mut prefix = Vec::new();
+        let mut position = 0;
+        for item in all {
+            if item.seq <= seq {
+                while position + 1 < item.seq {
+                    prefix.push(Json(r#"{"note":""}"#.into()));
+                    position += 1;
+                }
+                position += 1;
+                if matches!(
+                    item.event,
+                    Entry::RebuildProgress { .. } | Entry::PlugFailed { .. }
+                ) {
+                    prefix.push(Json(r#"{"note":""}"#.into()));
+                } else {
+                    prefix.push(lines[prefix.len()].clone());
+                }
+            } else if matches!(item.event, Entry::Withdrawn { .. }) {
+                let mut withdrawal = item;
+                withdrawal.seq = prefix.len() as u64 + 1;
+                prefix.push(Json(
+                    serde_json::json!({"item":crate::codec::encode(&withdrawal)}).to_string(),
+                ));
+            }
+        }
+        // Keep the copied ranges in the same synced batch as the prefix.
+        // A nested cut can fall inside any ancestor's segment.
+        let mut origins = journal.origins;
+        let inherited = origins.partition_point(|(end, _)| *end < seq);
+        if inherited < origins.len() {
+            origins.truncate(inherited + 1);
+            origins[inherited].0 = seq;
+        } else {
+            origins.push((seq, from.name.clone()));
+        }
+        let mut opening: serde_json::Value =
+            serde_json::from_str(&prefix[0].0).map_err(|_| bad.clone())?;
+        opening["origins"] = serde_json::json!(origins);
+        prefix[0] = Json(opening.to_string());
+        if !self.hidden.is_empty() {
+            for line in &prefix {
+                let value = serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
+                crate::text::check(&value, &self.hidden, seq)?;
+            }
+        }
+        if !validate(&key, &prefix)?.checked.settled() {
+            return Err(bad);
+        }
+        let path = self.path(&key);
+        let temp = Temporary::path(&path);
+        let store = FileStore::options(&temp, true, true).map_err(unsure)?;
+        let guard = Temporary(temp);
+        let mut writer = store.open(key.clone()).await?.writer;
+        store.append(&mut writer, 0, &prefix).await?;
+        fs::hard_link(&guard.0, &path).map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                StoreError::Taken
+            } else {
+                unsure(e)
+            }
+        })?;
+        sync_parent(&path).map_err(unsure)?;
+        Ok(key)
+    }
+}
+
+struct Temporary(PathBuf);
+impl Temporary {
+    fn path(path: &Path) -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        path.with_file_name(format!(
+            ".writing-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+}
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        if let Err(e) = fs::remove_file(&self.0)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!("temporary file cleanup failed: {e}");
+        }
+    }
+}

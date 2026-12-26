@@ -7,7 +7,11 @@ mod entries;
 mod events;
 mod family;
 mod file;
+mod past;
 mod pieces;
+mod sessions;
+mod text;
+pub use sessions::{SessionInfo, Sessions};
 pub mod tools;
 pub use file::FileStore;
 pub use psyche_outlets::Store;
@@ -102,69 +106,12 @@ impl<S: Store> Session<S> {
         if writer.key() != &key {
             return Err(StoreError::Taken);
         }
-        let mut begun = HashMap::new();
-        let mut checked = entries::State::default();
-        let mut items = Vec::new();
-        for (index, line) in lines.iter().enumerate() {
-            let damaged = || StoreError::Damaged {
-                seq: index as u64 + 1,
-            };
-            let entry: Value = serde_json::from_str(&line.0).map_err(|_| damaged())?;
-            if let Some(raw) = entry.get("item") {
-                let item = codec::decode(raw).map_err(|error| match error {
-                    StoreError::Damaged { .. } => damaged(),
-                    other => other,
-                })?;
-                if item.seq != index as u64 + 1 || !checked.check(&key, &item, &items, &[]) {
-                    return Err(damaged());
-                }
-                items.push(item);
-            } else if !["allowed", "launched", "note"]
-                .iter()
-                .any(|k| entry.get(k).is_some())
-            {
-                return Err(damaged());
-            }
-            let Some(batch) = entry.get("allowed") else {
-                continue;
-            };
-            if entry["session"] != identity(&key) {
-                return Err(damaged());
-            }
-            let mut seen = HashSet::new();
-            for act in batch.as_array().ok_or_else(damaged)? {
-                let run = RunId(act["run"].as_u64().ok_or_else(damaged)?);
-                let id = act["id"].as_u64().ok_or_else(damaged)?;
-                let rev = act["rev"].as_u64().ok_or_else(damaged)?;
-                let start = (run, id, rev);
-                if !seen.insert(start) {
-                    return Err(damaged());
-                }
-                let print = if act["kind"] == "read" {
-                    let call = Call {
-                        act: Act {
-                            id,
-                            rev,
-                            kind: Kind::Read,
-                        },
-                        tool: act["tool"].as_str().ok_or_else(damaged)?.into(),
-                        args: act["args"].as_str().ok_or_else(damaged)?.into(),
-                    };
-                    let print = fingerprint(run, &call);
-                    if act["print"] != json!(print) {
-                        return Err(damaged());
-                    }
-                    Some(print)
-                } else {
-                    None
-                };
-                if let Some(previous) = begun.insert(start, print)
-                    && (print.is_none() || previous != print || checked.completed(run, id))
-                {
-                    return Err(damaged());
-                }
-            }
-        }
+        let Validated {
+            begun,
+            checked,
+            items,
+            ..
+        } = validate(&key, &lines)?;
         Ok(Self {
             writer,
             run,
@@ -179,7 +126,109 @@ impl<S: Store> Session<S> {
             store,
         })
     }
+}
 
+struct Validated {
+    begun: HashMap<Start, Option<[u8; 32]>>,
+    checked: entries::State,
+    items: Vec<psyche_types::Item>,
+    // Inclusive ends of copied segments, with the original session name.
+    origins: Vec<(u64, String)>,
+}
+fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
+    let mut begun = HashMap::new();
+    let mut checked = entries::State::default();
+    let mut items = Vec::new();
+    let mut origins = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let damaged = || StoreError::Damaged {
+            seq: index as u64 + 1,
+        };
+        let entry: Value = serde_json::from_str(&line.0).map_err(|_| damaged())?;
+        if index == 0
+            && let Some(raw) = entry.get("origins")
+        {
+            origins =
+                serde_json::from_value::<Vec<(u64, String)>>(raw.clone()).map_err(|_| damaged())?;
+            let mut previous = 0;
+            for (end, _) in &origins {
+                if *end <= previous || *end > lines.len() as u64 {
+                    return Err(damaged());
+                }
+                previous = *end;
+            }
+        }
+        if let Some(raw) = entry.get("item") {
+            let item = codec::decode(raw).map_err(|error| match error {
+                StoreError::Damaged { .. } => damaged(),
+                other => other,
+            })?;
+            if item.seq != index as u64 + 1 {
+                return Err(damaged());
+            }
+            // Old writers could end a run with a child still open. Preserve
+            // that raw sequence but let the runtime resume the owning run.
+            if !checked.premature_end(&item) {
+                if !checked.check(key, &item, &items, &[]) {
+                    return Err(damaged());
+                }
+                items.push(item);
+            }
+        } else if !["allowed", "launched", "note"]
+            .iter()
+            .any(|k| entry.get(k).is_some())
+        {
+            return Err(damaged());
+        }
+        let Some(batch) = entry.get("allowed") else {
+            continue;
+        };
+        if entry["session"] != identity(key) {
+            return Err(damaged());
+        }
+        let mut seen = HashSet::new();
+        for act in batch.as_array().ok_or_else(damaged)? {
+            let run = RunId(act["run"].as_u64().ok_or_else(damaged)?);
+            let id = act["id"].as_u64().ok_or_else(damaged)?;
+            let rev = act["rev"].as_u64().ok_or_else(damaged)?;
+            let start = (run, id, rev);
+            if !seen.insert(start) {
+                return Err(damaged());
+            }
+            let print = if act["kind"] == "read" {
+                let call = Call {
+                    act: Act {
+                        id,
+                        rev,
+                        kind: Kind::Read,
+                    },
+                    tool: act["tool"].as_str().ok_or_else(damaged)?.into(),
+                    args: act["args"].as_str().ok_or_else(damaged)?.into(),
+                };
+                let print = fingerprint(run, &call);
+                if act["print"] != json!(print) {
+                    return Err(damaged());
+                }
+                Some(print)
+            } else {
+                None
+            };
+            if let Some(previous) = begun.insert(start, print)
+                && (print.is_none() || previous != print || checked.completed(run, id))
+            {
+                return Err(damaged());
+            }
+        }
+    }
+    Ok(Validated {
+        begun,
+        checked,
+        items,
+        origins,
+    })
+}
+
+impl<S: Store> Session<S> {
     pub fn key(&self) -> &SessionKey {
         self.writer.key()
     }
@@ -198,6 +247,7 @@ impl<S: Store> Session<S> {
     }
 
     async fn append(&mut self, entry: Value) -> Result<(), StoreError> {
+        text::check(&entry, &self.hidden, self.lines.len() as u64 + 1)?;
         self.append_batch(vec![Json(entry.to_string())]).await
     }
 
@@ -225,8 +275,7 @@ impl<S: Store> Session<S> {
     }
 
     pub async fn note(&mut self, line: &str) -> Result<(), StoreError> {
-        let masked =
-            psyche_masking::file_content(&psyche_masking::exact(&self.hidden, line), false);
+        let masked = text::stored(line, &self.hidden, None);
         self.append(json!({"session": identity(self.key()), "run": self.run.0, "note": masked}))
             .await
     }

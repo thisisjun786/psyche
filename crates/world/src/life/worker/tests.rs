@@ -69,6 +69,62 @@ fn a_meeting_without_a_word_ends_without_a_model_however_often_it_restarts() {
     assert!(block(living.life()).unwrap().meeting.is_none());
 }
 
+struct Talking;
+
+impl News for Talking {
+    fn items<'a>(&'a self, _: At) -> BoxFuture<'a, Result<Vec<Outside>, WorkerError>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn talking(&self) -> Vec<AgentId> {
+        vec!["reed".into()]
+    }
+}
+
+#[test]
+fn a_character_talking_with_the_person_joins_no_light_exchange() {
+    let setting = setting();
+    let noon = at(0, 12, 0);
+    let tick = Body::Tick(Tick {
+        at: noon,
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![Encounter {
+            place: "cafe".into(),
+            agents: ["kite".into(), "reed".into()],
+            why: Meaning::Everyday,
+            sought_by: None,
+        }],
+    });
+    let mut seat = Pages {
+        rows: vec![record(1, "tick", noon, &tick)],
+        done: vec![1],
+        ..Pages::default()
+    };
+    let open = |seat: &Pages| Living::new(setting.clone(), Arc::new(seat.clone())).unwrap();
+    let next = |living: &Living| block(living.next(&setting.owner, At(noon))).unwrap();
+    assert!(matches!(next(&open(&seat)), Some(Todo::Ask(..))));
+
+    let Some(Todo::Ready(step, proposals)) = next(&open(&seat).with_news(Arc::new(Talking))) else {
+        panic!("asked for words of someone who is busy talking");
+    };
+    let [proposal] = <[_; 1]>::try_from(proposals).unwrap();
+    let written = Record {
+        seq: 2,
+        engine: step.engine,
+        owner: step.owner,
+        key: step.key,
+        proposal,
+    };
+    let Some(Body::Open(passed)) = body(&written).unwrap() else {
+        panic!("expected a meeting that never opened");
+    };
+    assert!(!passed.held);
+    seat.rows.push(written);
+    seat.done.push(2);
+    let life = block(open(&seat).life()).unwrap();
+    assert!(life.waiting.is_empty() && life.meeting.is_none() && life.chatted.is_empty());
+}
+
 fn refused(why: &str, change: impl FnOnce(&mut Setting)) {
     let mut setting = setting();
     check(&setting).unwrap();

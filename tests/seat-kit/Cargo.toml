@@ -10,7 +10,7 @@ publish = false
 license = "MIT"
 
 [features]
-postgres = ["dep:psyche-seat-pg", "dep:tokio", "dep:tokio-postgres"]
+postgres = []
 
 [[test]]
 name = "postgres"
@@ -18,11 +18,11 @@ required-features = ["postgres"]
 
 [dependencies]
 psyche-outlets = { path = "../../crates/outlets" }
-psyche-seat-pg = { path = "../../crates/seat-pg", optional = true }
 tempfile = "3"
-tokio = { version = "1", features = ["rt", "net", "time"], optional = true }
-tokio-postgres = { version = "0.7", optional = true }
 
 [dev-dependencies]
 psyche-runtime = { path = "../../crates/runtime" }
+psyche-seat-pg = { path = "../../crates/seat-pg" }
 serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "time"] }
+tokio-postgres = "0.7"

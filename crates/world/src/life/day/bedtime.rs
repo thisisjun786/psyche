@@ -45,7 +45,18 @@ impl Day<'_> {
             .filter(|(_, m)| m.of == *id && m.settled.is_none())
             .map(|(key, m)| json!({"id":key,"toward":m.toward,"text":m.text}))
             .collect();
-        json!({"ticks":ticks,"meetings":today.map_or(&[][..],|t|&t.meetings),
+        // What they put up lately, so that nobody says the same thing twice.
+        let mut posted: Vec<_> = self
+            .life
+            .posts
+            .values()
+            .rev()
+            .filter(|p| p.author == *id)
+            .take(3)
+            .map(|p| json!({"at":p.at,"text":p.text}))
+            .collect();
+        posted.reverse();
+        json!({"posted":posted,"ticks":ticks,"meetings":today.map_or(&[][..],|t|&t.meetings),
             "told":today.map_or(&[][..],|t|&t.told),"matters":matters})
     }
 

@@ -19,9 +19,11 @@ nested mounts and concurrent moves out of the folder. The file tools open
 one component at a time without following links. Writes publish by rename.
 Interrupted writes may leave a staging file. Edits match the original UTF-8
 text exactly, including line endings. Search includes ignored files.
-`grep` and `find` continue past permission-denied files and folders and
-report the number of skipped paths in one line. A skipped directory
-counts once because its contents are unknown.
+`find` matches regular file names without opening the files, so a name
+can appear even when `grep` cannot read the contents. Both tools report
+permission-denied paths they had to skip in one line. A skipped directory
+counts once. `read` and `grep` allow appends to the same single-link
+regular file while opening it.
 
 ## File tool limits
 

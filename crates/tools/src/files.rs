@@ -93,6 +93,10 @@ fn components(path: &str) -> io::Result<Vec<CString>> {
 }
 
 fn open(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
+    #[cfg(test)]
+    if flags & libc::O_DIRECTORY == 0 {
+        changes::before_open();
+    }
     let flags = flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOCTTY;
     #[cfg(target_os = "linux")]
     let fd = {
@@ -178,12 +182,20 @@ fn regular(info: &libc::stat) -> bool {
     info.st_mode & libc::S_IFMT == libc::S_IFREG && info.st_nlink == 1
 }
 
-fn unchanged(before: &libc::stat, now: &libc::stat) -> io::Result<()> {
+fn same_file(before: &libc::stat, now: &libc::stat) -> io::Result<()> {
     if !regular(before)
         || !regular(now)
         || before.st_dev != now.st_dev
         || before.st_ino != now.st_ino
-        || before.st_size != now.st_size
+    {
+        return Err(invalid("file changed or is not a single-link regular file"));
+    }
+    Ok(())
+}
+
+fn unchanged(before: &libc::stat, now: &libc::stat) -> io::Result<()> {
+    same_file(before, now)?;
+    if before.st_size != now.st_size
         || before.st_mtime != now.st_mtime
         || before.st_mtime_nsec != now.st_mtime_nsec
         || before.st_ctime != now.st_ctime
@@ -196,15 +208,14 @@ fn unchanged(before: &libc::stat, now: &libc::stat) -> io::Result<()> {
     Ok(())
 }
 
-fn verify(file: &File, expected: &libc::stat) -> io::Result<()> {
+fn descriptor_stat(file: &File) -> io::Result<libc::stat> {
     let mut info = std::mem::MaybeUninit::uninit();
     // SAFETY: fstat initializes info on success for this live descriptor.
     if unsafe { libc::fstat(file.as_raw_fd(), info.as_mut_ptr()) } < 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: fstat succeeded.
-    let meta = unsafe { info.assume_init() };
-    unchanged(expected, &meta)
+    Ok(unsafe { info.assume_init() })
 }
 
 struct Original {
@@ -218,7 +229,12 @@ fn open_regular(dir: &File, name: &CStr, access: i32) -> io::Result<Original> {
         return Err(invalid("expected a single-link regular file"));
     }
     let file = open(dir, name, access)?;
-    verify(&file, &info)?;
+    let opened = descriptor_stat(&file)?;
+    if access == libc::O_RDONLY {
+        same_file(&info, &opened)?;
+    } else {
+        unchanged(&info, &opened)?;
+    }
     Ok(Original { file, before: info })
 }
 
@@ -282,7 +298,7 @@ fn replace(dir: &File, name: &CStr, original: Option<&Original>, text: &str) -> 
         file.sync_all()?;
         #[cfg(test)]
         changes::after_staging();
-        verify(&file, &stat(dir, &temp)?)?;
+        unchanged(&descriptor_stat(&file)?, &stat(dir, &temp)?)?;
         let fd = dir.as_raw_fd();
         let rc = if let Some(old) = original {
             // A fresh fstat of the original descriptor would also see an
@@ -653,11 +669,11 @@ fn search_path(
         let (parent, name) = parent(base.trim_end_matches('/'), false)?;
         let info = stat(&parent, &name)?;
         if regular(&info) {
-            let file = open(&parent, &name, libc::O_RDONLY)?;
-            verify(&file, &info)?;
             if names {
                 return Ok(!base.contains(query) || output.row(&[base]));
             }
+            let file = open(&parent, &name, libc::O_RDONLY)?;
+            same_file(&info, &descriptor_stat(&file)?)?;
             let (text, more) = match prefix(&mut BufReader::new(file), usize::MAX) {
                 Ok(page) => page,
                 Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(true),

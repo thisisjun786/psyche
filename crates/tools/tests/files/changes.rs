@@ -2,9 +2,16 @@ use super::*;
 use std::cell::Cell;
 use std::fs;
 
-// Make the second writer run only after staging, without timing the filesystem.
+// Run a second writer at an exact boundary without timing the filesystem.
 thread_local! {
     static SAVE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    static BEFORE_OPEN: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+}
+
+pub(super) fn before_open() {
+    if let Some(change) = BEFORE_OPEN.take() {
+        change();
+    }
 }
 
 pub(super) fn after_staging() {
@@ -30,7 +37,89 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         SAVE.take();
+        BEFORE_OPEN.take();
         fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn append_on_open(path: &str) {
+    let mut writer = File::options().append(true).open(path).unwrap();
+    BEFORE_OPEN.set(Some(Box::new(move || {
+        writer.write_all(b"new entry\n").unwrap()
+    })));
+}
+
+#[test]
+fn read_accepts_an_append_between_stat_and_open() {
+    let folder = Folder::new();
+    let path = folder.path("live.log");
+    fs::write(&path, "initial\n").unwrap();
+    append_on_open(&path);
+    assert_eq!(read(&path, 1, usize::MAX).unwrap(), "initial\nnew entry\n");
+}
+
+#[test]
+fn grep_accepts_an_append_and_continues_to_siblings() {
+    let folder = Folder::new();
+    let log = folder.path("live.log");
+    let sibling = folder.path("other.log");
+    fs::write(&log, "initial\n").unwrap();
+    fs::write(&sibling, "other entry\n").unwrap();
+    append_on_open(&log);
+    assert_eq!(
+        search(&folder.0, "entry", false).unwrap(),
+        format!("{log}:2:new entry\n{sibling}:1:other entry")
+    );
+}
+
+#[test]
+fn readers_still_reject_a_different_inode_between_stat_and_open() {
+    for grep in [false, true] {
+        let folder = Folder::new();
+        let path = folder.path("live.log");
+        let other = folder.path("replacement");
+        fs::write(&path, "initial").unwrap();
+        fs::write(&other, "changed").unwrap();
+        let destination = path.clone();
+        BEFORE_OPEN.set(Some(Box::new(move || {
+            fs::rename(other, destination).unwrap()
+        })));
+        let result = if grep {
+            search(&path, "changed", false)
+        } else {
+            read(&path, 1, usize::MAX)
+        };
+        assert!(result.unwrap_err().contains("changed"));
+    }
+}
+
+#[test]
+fn find_lists_a_mode_zero_file_without_opening_it() {
+    let folder = Folder::new();
+    let path = folder.path("locked.txt");
+    fs::write(&path, "needle").unwrap();
+    fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+    BEFORE_OPEN.set(Some(Box::new(|| panic!("find opened a regular file"))));
+    assert_eq!(search(&folder.0, "locked.txt", true).unwrap(), path);
+    assert!(BEFORE_OPEN.take().is_some());
+    let hits = search(&folder.0, "needle", false).unwrap();
+    if permission_denied(File::open(&path)) {
+        assert_eq!(hits, "[Skipped 1 unreadable path]");
+    } else {
+        assert_eq!(hits, format!("{path}:1:needle"));
+    }
+}
+
+fn permission_denied<T>(attempt: io::Result<T>) -> bool {
+    match attempt {
+        Err(e) => {
+            assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+            true
+        }
+        Ok(_) => {
+            eprintln!("File mode did not deny access (e.g. root). Checking privileged behavior.");
+            false
+        }
     }
 }
 
@@ -88,15 +177,21 @@ fn read_only_files_survive_both_replacements() {
     fs::write(&path, "draft").unwrap();
     fs::set_permissions(&path, Permissions::from_mode(0o444)).unwrap();
     let ino = fs::metadata(&path).unwrap().ino();
-    assert!(File::options().write(true).open(&path).is_err());
+    let denied = permission_denied(File::options().write(true).open(&path));
     let written = write(&path, "draft");
     let edited = edit(&path, &[("draft", "edited")]);
-    assert!(
-        written.is_err() && edited.is_err(),
-        "{written:?}, {edited:?}"
-    );
-    assert_eq!(fs::metadata(&path).unwrap().ino(), ino);
-    assert_eq!(fs::read_to_string(path).unwrap(), "draft");
+    if denied {
+        assert!(
+            written.is_err() && edited.is_err(),
+            "{written:?}, {edited:?}"
+        );
+        assert_eq!(fs::metadata(&path).unwrap().ino(), ino);
+        assert_eq!(fs::read_to_string(path).unwrap(), "draft");
+    } else {
+        written.unwrap();
+        edited.unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), "edited");
+    }
     assert_eq!(ls(&folder.0).unwrap(), "locked");
 }
 
@@ -109,11 +204,21 @@ fn grep_keeps_matches_around_unreadable_paths() {
     for leaf in ["b", "d"] {
         fs::set_permissions(folder.path(leaf), Permissions::from_mode(0o000)).unwrap();
     }
-    assert_eq!(
-        search(&folder.0, "absent", true).unwrap(),
-        "[Skipped 2 unreadable paths]"
-    );
+    assert_eq!(search(&folder.0, "absent", true).unwrap(), "");
+    let denied = permission_denied(File::open(folder.path("b")));
+    let missing = search(&folder.0, "absent", false).unwrap();
     let hits = search(&folder.0, "needle", false).unwrap();
+    if !denied {
+        assert!(missing.is_empty());
+        assert_eq!(
+            hits,
+            ["a", "b", "d", "z"]
+                .map(|name| format!("{}:1:needle", folder.path(name)))
+                .join("\n")
+        );
+        return;
+    }
+    assert_eq!(missing, "[Skipped 2 unreadable paths]");
     assert_eq!(
         hits,
         format!(
@@ -129,12 +234,16 @@ fn skipped_count_and_partial_notice_fit_in_one_utf8_result() {
     let folder = Folder::new();
     let denied = folder.path("a");
     fs::write(&denied, "private").unwrap();
-    fs::set_permissions(denied, Permissions::from_mode(0o000)).unwrap();
+    fs::set_permissions(&denied, Permissions::from_mode(0o000)).unwrap();
     fs::write(folder.path("z"), "é".repeat(MAX_BYTES / 2)).unwrap();
     let text = search(&folder.0, "é", false).unwrap();
     assert!(text.len() <= MAX_BYTES);
     assert!(text.starts_with(&format!("{}:1:é", folder.path("z"))));
-    assert!(text.ends_with(&format!("{}\n[Skipped 1 unreadable path]", notice())));
+    if permission_denied(File::open(denied)) {
+        assert!(text.ends_with(&format!("{}\n[Skipped 1 unreadable path]", notice())));
+    } else {
+        assert!(text.ends_with(&notice()));
+    }
 }
 
 #[test]
@@ -144,10 +253,16 @@ fn find_and_grep_keep_accessible_siblings_of_a_locked_folder() {
     fs::create_dir(&locked).unwrap();
     fs::write(folder.path("visible.txt"), "needle").unwrap();
     fs::set_permissions(&locked, Permissions::from_mode(0o000)).unwrap();
+    let denied = permission_denied(fs::read_dir(&locked));
     let names = search(&folder.0, ".txt", true);
     let lines = search(&folder.0, "needle", false);
     fs::set_permissions(locked, Permissions::from_mode(0o700)).unwrap();
     let path = folder.path("visible.txt");
+    if !denied {
+        assert_eq!(names.unwrap(), path);
+        assert_eq!(lines.unwrap(), format!("{path}:1:needle"));
+        return;
+    }
     assert_eq!(
         names.unwrap(),
         format!("{path}\n[Skipped 1 unreadable path]")

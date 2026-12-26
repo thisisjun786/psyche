@@ -11,6 +11,9 @@ use psyche_world::life::{
 };
 use std::{fs, sync::Arc};
 
+#[path = "talks/review.rs"]
+mod review;
+
 // Start the CLI at 08:05 with a completed morning action and a dropped plan.
 async fn morning(root: &Path) -> Value {
     let minute = SystemTime::now()

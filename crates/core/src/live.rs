@@ -5,6 +5,7 @@ use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
 use psyche_model::{Clock, Gateway};
 use psyche_outlets::commit::Commit;
+use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
@@ -87,6 +88,30 @@ impl crate::cradle::Talks for JournalTalks {
     }
 }
 
+// Delegated tasks share the application's plugs and owner. Only the
+// session opened for the person can receive the character's news.
+struct ConversationNews {
+    key: SessionKey,
+    talk: crate::cradle::Talk,
+}
+
+impl Plug<Heard> for ConversationNews {
+    fn name(&self) -> &str {
+        Plug::<Heard>::name(&self.talk)
+    }
+
+    fn at<'a>(
+        &'a self,
+        input: &'a HeardIn,
+        cx: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        if input.session != self.key.name || input.owner != self.key.owner {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        Plug::<Heard>::at(&self.talk, input, cx)
+    }
+}
+
 fn attach_cradle(
     talks: JournalTalks,
     seat: Arc<dyn Commit>,
@@ -96,6 +121,7 @@ fn attach_cradle(
 ) -> Option<(psyche_types::Owner, crate::cradle::Engine)> {
     use crate::cradle::{Engine, Talk, worker};
     use psyche_outlets::outlets::{Opening, Outlet};
+    let key = talks.key.clone();
     // Dispatch bounds the note calls, but reading the configuration happens
     // before dispatch. A stalled read must not hold up startup or shutdown.
     let load = move || {
@@ -132,7 +158,7 @@ fn attach_cradle(
                 if !resumed {
                     plugs.opening.push(Box::new(talk.clone()));
                 }
-                plugs.heard.push(Box::new(talk));
+                plugs.heard.push(Box::new(ConversationNews { key, talk }));
             }
             engine
         }

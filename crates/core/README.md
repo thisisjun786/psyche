@@ -209,13 +209,15 @@ village. The original example runs independently of your conversations.
 
 On a new session, `cradle.today` can describe the character's day. After
 your words, `cradle.heard` can add news whose sources have not already
-been shared in this owner's sessions. These private model notes are
+been shared in this owner's conversations. Delegated tasks receive no
+village notes and their journals do not count as delivery. These private model notes are
 appended to the journal. Reopening preserves the recorded prefix and
 does not add another opening note. A missing, broken or slow village
 does not prevent a reply.
 
 The village receives the time of each exchange's first end and a stable
-identifier, without the words or answer. Exchanges less than 30 minutes
+identifier, without the words or answer. A fork can finish an exchange
+it inherited, but copied ends do not count again. Exchanges less than 30 minutes
 apart form one conversation. After 30 quiet minutes the worker records
 it on its next wake. This can include earlier exchanges with Cradle off.
 While you are talking, the character stays out of new village meetings.

@@ -25,6 +25,7 @@ SPDX = re.compile(r"SPDX-Licen[cs]e-Identifier:\s*([^\n]*?)\s*(?:-->|\*/)?\s*$",
 CORE = ("core/", "crates/core/")
 SUL = "LicenseRef-Sustainable-Use-1.0"
 RETIRED = "LicenseRef-LINA-Module-1.1"
+MIT_SHA256 = "83fb719678bf5598f0d141fb5a9afca1d30825e25498760af1cf3cd0dd5aa726"
 TERMS = b"## Sustainable Use License\n"
 TERMS_SHA256 = "919f3c042e934ce1f258c85c6f99f0aa57c34e20cccb023dd95b0c41ebed564e"
 MIT_EXCEPTIONS = {
@@ -47,6 +48,11 @@ ORIGIN = re.compile(
 
 def check_terms(root: Path, tracked: set[str]) -> list[str]:
     errors = []
+    licence = root / "LICENSE"
+    if "LICENSE" not in tracked or not licence.is_file() or licence.is_symlink():
+        errors.append("LICENSE is missing: commit the plain MIT licence at the repository root")
+    elif hashlib.sha256(licence.read_bytes()).hexdigest() != MIT_SHA256:
+        errors.append("LICENSE: expected plain MIT text. Restore it and keep scope notes in README.md and docs/licenses.md.")
     for folder in CORE:
         if folder == "crates/core/" and not any(p.startswith(folder) for p in tracked):
             continue

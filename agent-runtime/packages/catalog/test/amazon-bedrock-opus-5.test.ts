@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { resolveModelPolicy } from "@lina-agent-runtime/catalog/compat/resolve";
-import { MODELS_DEV_PROVIDER_DESCRIPTORS, mapModelsDevToModels } from "@lina-agent-runtime/catalog/provider-models";
-import { filterModelsDevCatalogRows } from "@lina-agent-runtime/catalog/provider-models/models-dev-policies";
+import { resolveModelPolicy } from "@psyche-agent-runtime/catalog/compat/resolve";
+import { MODELS_DEV_PROVIDER_DESCRIPTORS, mapModelsDevToModels } from "@psyche-agent-runtime/catalog/provider-models";
+import { filterModelsDevCatalogRows } from "@psyche-agent-runtime/catalog/provider-models/models-dev-policies";
 import { fixtureModel } from "./helpers/ucatalog1";
 
 const bedrock = "amazon-bedrock";

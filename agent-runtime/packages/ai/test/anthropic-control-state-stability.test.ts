@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import type { AssistantMessage, Context, Message } from "@lina-agent-runtime/ai/types";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { AssistantMessage, Context, Message } from "@psyche-agent-runtime/ai/types";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
 import { assistantMessage, testModel, toolResultMessage } from "./helpers/uai2";
 
 const MODEL = testModel("anthropic-messages", "anthropic", "claude-fable-5-1", {

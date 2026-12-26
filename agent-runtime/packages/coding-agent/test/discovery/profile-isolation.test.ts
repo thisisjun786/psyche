@@ -7,13 +7,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { clearCache as clearFsCache } from "@lina-agent-runtime/coding-agent/capability/fs";
-import { mcpCapability } from "@lina-agent-runtime/coding-agent/capability/mcp";
-import { skillCapability } from "@lina-agent-runtime/coding-agent/capability/skill";
-import { slashCommandCapability } from "@lina-agent-runtime/coding-agent/capability/slash-command";
-import type { SourceMeta } from "@lina-agent-runtime/coding-agent/capability/types";
-import { loadCapability } from "@lina-agent-runtime/coding-agent/discovery";
-import { setAgentDir, TempDir } from "@lina-agent-runtime/utils";
+import { clearCache as clearFsCache } from "@psyche-agent-runtime/coding-agent/capability/fs";
+import { mcpCapability } from "@psyche-agent-runtime/coding-agent/capability/mcp";
+import { skillCapability } from "@psyche-agent-runtime/coding-agent/capability/skill";
+import { slashCommandCapability } from "@psyche-agent-runtime/coding-agent/capability/slash-command";
+import type { SourceMeta } from "@psyche-agent-runtime/coding-agent/capability/types";
+import { loadCapability } from "@psyche-agent-runtime/coding-agent/discovery";
+import { setAgentDir, TempDir } from "@psyche-agent-runtime/utils";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
 import { writeFiles } from "../helpers/tcodingagen30-discovery-context";
 

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import type { ApiKeyResolution, ApiKeyResolveContext } from "@lina-agent-runtime/ai";
-import { registerCustomApi, resolveApiKeyOnce, seedApiKeyResolver, unregisterCustomApis } from "@lina-agent-runtime/ai";
-import { isModelScopedLimit, OAuthError, ProviderHttpError } from "@lina-agent-runtime/ai/error";
-import { classify } from "@lina-agent-runtime/ai/error/flags";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
+import type { ApiKeyResolution, ApiKeyResolveContext } from "@psyche-agent-runtime/ai";
+import { registerCustomApi, resolveApiKeyOnce, seedApiKeyResolver, unregisterCustomApis } from "@psyche-agent-runtime/ai";
+import { isModelScopedLimit, OAuthError, ProviderHttpError } from "@psyche-agent-runtime/ai/error";
+import { classify } from "@psyche-agent-runtime/ai/error/flags";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
 import type {
 	Api,
 	AssistantMessage,
@@ -11,9 +11,9 @@ import type {
 	Context,
 	Model,
 	SimpleStreamOptions,
-} from "@lina-agent-runtime/ai/types";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { classifyModel } from "@lina-agent-runtime/catalog/compat/taxonomy";
+} from "@psyche-agent-runtime/ai/types";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { classifyModel } from "@psyche-agent-runtime/catalog/compat/taxonomy";
 import { assistantMessage } from "./helpers/uai2";
 
 const SOURCE_ID = "stream-auth-retry-test";

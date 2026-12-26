@@ -1,12 +1,12 @@
 import { afterEach, expect, it, spyOn, vi } from "bun:test";
 import * as path from "node:path";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { resolveMaxContextWindow } from "@lina-agent-runtime/catalog/compat/context-window";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import * as bundledReferences from "@lina-agent-runtime/catalog/provider-models/bundled-references";
-import { githubCopilotModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { resolveMaxContextWindow } from "@psyche-agent-runtime/catalog/compat/context-window";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import * as bundledReferences from "@psyche-agent-runtime/catalog/provider-models/bundled-references";
+import { githubCopilotModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import { withTempDir } from "./helpers/ucatalog1";
 
 const opus = "claude-opus-5";

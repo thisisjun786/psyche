@@ -5,7 +5,7 @@
  *
  * @example
  * ```ts
- * import { isEnoent, isFsError } from "@lina-agent-runtime/utils";
+ * import { isEnoent, isFsError } from "@psyche-agent-runtime/utils";
  *
  * try {
  *     return await Bun.file(path).text();

@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
-import { openAIResponsesReplaysNativeHistory } from "@lina-agent-runtime/ai/providers/openai-responses-state";
+import { type } from "@psyche-agent-runtime/schema";
+import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import { openAIResponsesReplaysNativeHistory } from "@psyche-agent-runtime/ai/providers/openai-responses-state";
 import {
 	type BuildResponsesInputOptions,
 	buildResponsesInput,
 	convertResponsesAssistantMessage,
 	SYNTHETIC_REASONING_REPLAY_PLACEHOLDER,
-} from "@lina-agent-runtime/ai/providers/openai-shared";
+} from "@psyche-agent-runtime/ai/providers/openai-shared";
 import type {
 	AssistantMessage,
 	Context,
@@ -19,16 +19,16 @@ import type {
 	Tool,
 	ToolResultMessage,
 	UserMessage,
-} from "@lina-agent-runtime/ai/types";
+} from "@psyche-agent-runtime/ai/types";
 import {
 	createOpenAIResponsesHistoryPayload as historyPayload,
 	sanitizeOpenAIResponsesHistoryItemsForReplay,
 	syncOpenAIResponsesHistoryTexts,
-} from "@lina-agent-runtime/ai/utils";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { type GeneratedProvider, getBundledModel } from "@lina-agent-runtime/catalog/models";
-import * as piUtils from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/utils";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { type GeneratedProvider, getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import * as piUtils from "@psyche-agent-runtime/utils";
 
 beforeEach(() => {
 	vi.spyOn(piUtils, "getInstallId").mockReturnValue("00000000-0000-4000-8000-000000000001");

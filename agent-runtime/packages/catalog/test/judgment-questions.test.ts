@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { resolveJudgmentQuestionsMax } from "@lina-agent-runtime/catalog/compat/judgment-questions";
-import type { Api } from "@lina-agent-runtime/catalog/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { resolveJudgmentQuestionsMax } from "@psyche-agent-runtime/catalog/compat/judgment-questions";
+import type { Api } from "@psyche-agent-runtime/catalog/types";
 import { spec } from "./helpers/ucatalog2";
 
 test.each<[string, Api, string, number | undefined]>([

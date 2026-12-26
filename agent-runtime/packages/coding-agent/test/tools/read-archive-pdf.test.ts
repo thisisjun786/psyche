@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import * as piNatives from "@lina-agent-runtime/natives";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import * as pdfRead from "@lina-agent-runtime/coding-agent/tools/read-pdf";
-import { ToolAbortError } from "@lina-agent-runtime/coding-agent/tools/tool-errors";
-import * as markit from "@lina-agent-runtime/coding-agent/utils/markit";
-import type { ReadToolDetails } from "@lina-agent-runtime/coding-agent/tools/details/read";
-import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@lina-agent-runtime/utils";
-import * as ar from "@lina-agent-runtime/utils/ar";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import * as piNatives from "@psyche-agent-runtime/natives";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import * as pdfRead from "@psyche-agent-runtime/coding-agent/tools/read-pdf";
+import { ToolAbortError } from "@psyche-agent-runtime/coding-agent/tools/tool-errors";
+import * as markit from "@psyche-agent-runtime/coding-agent/utils/markit";
+import type { ReadToolDetails } from "@psyche-agent-runtime/coding-agent/tools/details/read";
+import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@psyche-agent-runtime/utils";
+import * as ar from "@psyche-agent-runtime/utils/ar";
 import { restoreEnvValue } from "../helpers/settings-test-state";
 
 const MEMBER = "folder/sample document.pdf";

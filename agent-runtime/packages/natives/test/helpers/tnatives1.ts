@@ -1,5 +1,5 @@
 import { afterEach } from "bun:test";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 export interface SpawnTextOptions {
 	cwd?: string;

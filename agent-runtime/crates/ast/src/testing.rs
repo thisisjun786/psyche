@@ -9,7 +9,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use lina_agent_runtime_vfs::{
+use psyche_agent_runtime_vfs::{
 	DirEntry, File, FileHandle, FileKind, FileSystem, FileType, Fs, Metadata, OpenOptions,
 	Permissions, ReadDir,
 };
@@ -36,10 +36,10 @@ impl MemFs {
 		let mut nodes = BTreeMap::new();
 		for &(path, contents) in files {
 			let path = Path::new(path);
-			let mut dir = lina_agent_runtime_vfs::parent_path(path);
+			let mut dir = psyche_agent_runtime_vfs::parent_path(path);
 			while let Some(parent) = dir {
 				nodes.insert(parent.to_path_buf(), MemNode::Dir);
-				dir = lina_agent_runtime_vfs::parent_path(parent);
+				dir = psyche_agent_runtime_vfs::parent_path(parent);
 			}
 			nodes.insert(
 				path.to_path_buf(),
@@ -86,7 +86,7 @@ impl FileHandle for MemHandle {
 	async fn write(&self, buf: &[u8]) -> io::Result<usize> {
 		let mut data = self.data.lock();
 		let mut pos = self.pos.lock();
-		let start = usize::try_from(*pos).map_err(|_| lina_agent_runtime_vfs::invalid_argument())?;
+		let start = usize::try_from(*pos).map_err(|_| psyche_agent_runtime_vfs::invalid_argument())?;
 		if data.len() < start + buf.len() {
 			data.resize(start + buf.len(), 0);
 		}
@@ -100,12 +100,12 @@ impl FileHandle for MemHandle {
 		let mut pos = self.pos.lock();
 		let next = match seek {
 			SeekFrom::Start(n) => {
-				i64::try_from(n).map_err(|_| lina_agent_runtime_vfs::invalid_argument())?
+				i64::try_from(n).map_err(|_| psyche_agent_runtime_vfs::invalid_argument())?
 			},
 			SeekFrom::End(n) => len + n,
 			SeekFrom::Current(n) => *pos as i64 + n,
 		};
-		*pos = u64::try_from(next).map_err(|_| lina_agent_runtime_vfs::invalid_argument())?;
+		*pos = u64::try_from(next).map_err(|_| psyche_agent_runtime_vfs::invalid_argument())?;
 		Ok(*pos)
 	}
 
@@ -119,11 +119,11 @@ impl FileSystem for MemFs {
 	async fn open(&self, path: &Path, options: &OpenOptions) -> io::Result<File> {
 		let mut nodes = self.nodes.lock();
 		let data = match nodes.get(path) {
-			Some(MemNode::Dir) => return Err(lina_agent_runtime_vfs::is_a_directory()),
+			Some(MemNode::Dir) => return Err(psyche_agent_runtime_vfs::is_a_directory()),
 			Some(MemNode::File(data)) => Arc::clone(data),
 			None if options.is_create() || options.is_create_new() => {
 				let parent =
-					lina_agent_runtime_vfs::parent_path(path).ok_or(io::ErrorKind::NotFound)?;
+					psyche_agent_runtime_vfs::parent_path(path).ok_or(io::ErrorKind::NotFound)?;
 				if !matches!(nodes.get(parent), Some(MemNode::Dir)) {
 					return Err(io::ErrorKind::NotFound.into());
 				}
@@ -150,13 +150,13 @@ impl FileSystem for MemFs {
 		let nodes = self.nodes.lock();
 		match nodes.get(path) {
 			Some(MemNode::Dir) => {},
-			Some(MemNode::File(_)) => return Err(lina_agent_runtime_vfs::not_a_directory()),
+			Some(MemNode::File(_)) => return Err(psyche_agent_runtime_vfs::not_a_directory()),
 			None => return Err(io::ErrorKind::NotFound.into()),
 		}
 		let entries: Vec<_> = nodes
 			.iter()
 			.filter(|(child, _)| {
-				child.as_path() != path && lina_agent_runtime_vfs::parent_path(child) == Some(path)
+				child.as_path() != path && psyche_agent_runtime_vfs::parent_path(child) == Some(path)
 			})
 			.map(|(child, node)| {
 				let kind = match node {
@@ -164,7 +164,7 @@ impl FileSystem for MemFs {
 					MemNode::File(_) => FileKind::File,
 				};
 				let name =
-					lina_agent_runtime_vfs::file_name(child).map_or_default(|name| name.into_owned());
+					psyche_agent_runtime_vfs::file_name(child).map_or_default(|name| name.into_owned());
 				Ok(DirEntry::new(child.clone(), name, Some(FileType::from_kind(kind))))
 			})
 			.collect();

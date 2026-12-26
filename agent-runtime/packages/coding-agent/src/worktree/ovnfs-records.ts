@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getWorktreeDir, isEnoent, isRecord } from "@lina-agent-runtime/utils";
+import { getWorktreeDir, isEnoent, isRecord } from "@psyche-agent-runtime/utils";
 import type { OvnfsCheckout } from "./backend";
 
 const OVNFS_RECORD_DIR = ".ovnfs";

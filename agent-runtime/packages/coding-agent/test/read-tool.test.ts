@@ -1,9 +1,9 @@
 import { expect, it } from "bun:test";
-import type { ImageContent } from "@lina-agent-runtime/ai";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { TempDir } from "@lina-agent-runtime/utils";
+import type { ImageContent } from "@psyche-agent-runtime/ai";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const TINY_PNG_BASE64 =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";

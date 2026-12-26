@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { type AuthStorage, type FetchImpl, type Model } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { serializeCloudflareCredential } from "@lina-agent-runtime/catalog/wire/cloudflare";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { GeminiProvider, searchGemini } from "@lina-agent-runtime/coding-agent/web/search/providers/gemini";
+import { type AuthStorage, type FetchImpl, type Model } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { serializeCloudflareCredential } from "@psyche-agent-runtime/catalog/wire/cloudflare";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { GeminiProvider, searchGemini } from "@psyche-agent-runtime/coding-agent/web/search/providers/gemini";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 const devBase = "https://generativelanguage.googleapis.com/v1beta";

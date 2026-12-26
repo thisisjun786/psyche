@@ -3,27 +3,27 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { Effort } from "@lina-agent-runtime/ai";
-import { clearCustomApis } from "@lina-agent-runtime/ai/api-registry";
-import { createMockModel, registerMockApi } from "@lina-agent-runtime/ai/providers/mock";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { Context } from "@lina-agent-runtime/ai/types";
+import { Effort } from "@psyche-agent-runtime/ai";
+import { clearCustomApis } from "@psyche-agent-runtime/ai/api-registry";
+import { createMockModel, registerMockApi } from "@psyche-agent-runtime/ai/providers/mock";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import type { Context } from "@psyche-agent-runtime/ai/types";
 import {
 	__physicalTargetSegmentsForTesting,
 	resetSettingsForTest,
 	Settings,
 	type SettingsOptions,
-} from "@lina-agent-runtime/coding-agent/config/settings";
-import { bindEffects, lookup } from "@lina-agent-runtime/coding-agent/config/registry";
+} from "@psyche-agent-runtime/coding-agent/config/settings";
+import { bindEffects, lookup } from "@psyche-agent-runtime/coding-agent/config/registry";
 
-import * as discovery from "@lina-agent-runtime/coding-agent/discovery";
-import { editVariantForModel } from "@lina-agent-runtime/coding-agent/utils/edit-mode";
-import { roleDefaultModels } from "@lina-agent-runtime/catalog/compat/behavior";
-import { getBundledModels } from "@lina-agent-runtime/catalog/models";
-import { resolveRoleChain } from "@lina-agent-runtime/coding-agent/config/model-resolver";
-import { AgentStorage } from "@lina-agent-runtime/coding-agent/session/agent-storage";
-import { getAgentDbPath, getProjectAgentDir, logger, TempDir } from "@lina-agent-runtime/utils";
-import * as fileLock from "@lina-agent-runtime/utils/file-lock";
+import * as discovery from "@psyche-agent-runtime/coding-agent/discovery";
+import { editVariantForModel } from "@psyche-agent-runtime/coding-agent/utils/edit-mode";
+import { roleDefaultModels } from "@psyche-agent-runtime/catalog/compat/behavior";
+import { getBundledModels } from "@psyche-agent-runtime/catalog/models";
+import { resolveRoleChain } from "@psyche-agent-runtime/coding-agent/config/model-resolver";
+import { AgentStorage } from "@psyche-agent-runtime/coding-agent/session/agent-storage";
+import { getAgentDbPath, getProjectAgentDir, logger, TempDir } from "@psyche-agent-runtime/utils";
+import * as fileLock from "@psyche-agent-runtime/utils/file-lock";
 import { YAML } from "bun";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 import {
@@ -35,27 +35,27 @@ import {
 	cfgProviderAppendOnlyContext,
 	cfgSteeringMode,
 	cfgThemeDark,
-} from "@lina-agent-runtime/coding-agent/session/settings";
-import { cfgExtensions } from "@lina-agent-runtime/coding-agent/extensibility/settings";
+} from "@psyche-agent-runtime/coding-agent/session/settings";
+import { cfgExtensions } from "@psyche-agent-runtime/coding-agent/extensibility/settings";
 import {
 	cfgDevAutoqa,
 	cfgDevAutoqaConsent,
 	cfgReadLineNumbers,
 	cfgTodoReminders,
 	cfgTodoRemindersMax,
-} from "@lina-agent-runtime/coding-agent/tools/settings";
+} from "@psyche-agent-runtime/coding-agent/tools/settings";
 import {
 	cfgTaskAgentModelOverrides,
 	cfgTaskEnableEffort,
 	cfgTaskMaxConcurrency,
-} from "@lina-agent-runtime/coding-agent/task/settings";
-import { cfgEditMode } from "@lina-agent-runtime/coding-agent/edit/settings";
+} from "@psyche-agent-runtime/coding-agent/task/settings";
+import { cfgEditMode } from "@psyche-agent-runtime/coding-agent/edit/settings";
 import {
 	cfgModelRoles,
 	cfgDisabledProviders,
 	cfgEnabledModels,
-} from "@lina-agent-runtime/coding-agent/config/model-settings";
-import { cfgShellPath } from "@lina-agent-runtime/coding-agent/exec/settings";
+} from "@psyche-agent-runtime/coding-agent/config/model-settings";
+import { cfgShellPath } from "@psyche-agent-runtime/coding-agent/exec/settings";
 
 /** Lets microtask-coalesced setting listeners run. */
 const tick = () => Promise.resolve();

@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
-import { Effort } from "@lina-agent-runtime/ai";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { Model, SimpleStreamOptions } from "@lina-agent-runtime/ai/types";
-import type { ThinkingConfig } from "@lina-agent-runtime/catalog/types";
+import { Effort } from "@psyche-agent-runtime/ai";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import type { Model, SimpleStreamOptions } from "@psyche-agent-runtime/ai/types";
+import type { ThinkingConfig } from "@psyche-agent-runtime/catalog/types";
 import { bodyFetch } from "./helpers/tai12";
 import { testModel, userMessage } from "./helpers/uai7";
 

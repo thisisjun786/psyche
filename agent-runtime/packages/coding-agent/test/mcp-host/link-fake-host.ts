@@ -2,7 +2,7 @@
  * A scripted MCP host for `HostLink` tests: every attach hands out an
  * in-memory tunnel whose far end the test plays, message by message.
  */
-import { MCPTransportError } from "@lina-agent-runtime/coding-agent/mcp/errors";
+import { MCPTransportError } from "@psyche-agent-runtime/coding-agent/mcp/errors";
 import {
 	encodeJsonLine,
 	type McpAttachment,
@@ -13,8 +13,8 @@ import {
 	type McpResolveResult,
 	type McpServerSpec,
 	type McpTunnel,
-} from "@lina-agent-runtime/coding-agent/mcp/host/contract";
-import { MCP_SUBSCRIPTION_ACKNOWLEDGED, MCPMeta } from "@lina-agent-runtime/coding-agent/mcp/protocol";
+} from "@psyche-agent-runtime/coding-agent/mcp/host/contract";
+import { MCP_SUBSCRIPTION_ACKNOWLEDGED, MCPMeta } from "@psyche-agent-runtime/coding-agent/mcp/protocol";
 
 export type Message = Record<string, unknown>;
 

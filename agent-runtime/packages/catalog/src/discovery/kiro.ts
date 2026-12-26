@@ -4,8 +4,8 @@
  * missing its id or token limits is skipped, an unrecognised request schema
  * leaves the model without thinking controls.
  */
-import { isRecord, logger } from "@lina-agent-runtime/utils";
-import { readBoundedJson } from "@lina-agent-runtime/utils/bounded-json";
+import { isRecord, logger } from "@psyche-agent-runtime/utils";
+import { readBoundedJson } from "@psyche-agent-runtime/utils/bounded-json";
 import { Effort } from "../effort";
 import type { FetchImpl, ModelSpec, ThinkingConfig } from "../types";
 import { discoveryFetch } from "../utils";

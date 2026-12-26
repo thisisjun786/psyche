@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import * as AIError from "@lina-agent-runtime/ai/error";
+import * as AIError from "@psyche-agent-runtime/ai/error";
 import {
 	type AnthropicOptions,
 	convertAnthropicMessages,
 	streamAnthropic,
-} from "@lina-agent-runtime/ai/providers/anthropic";
-import { AnthropicMessages, type AnthropicRequestOptions } from "@lina-agent-runtime/ai/providers/anthropic-client";
+} from "@psyche-agent-runtime/ai/providers/anthropic";
+import { AnthropicMessages, type AnthropicRequestOptions } from "@psyche-agent-runtime/ai/providers/anthropic-client";
 import type {
 	ToolSearchToolResultBlockParam,
 	WebSearchToolResultBlockParam,
-} from "@lina-agent-runtime/ai/providers/anthropic-wire";
+} from "@psyche-agent-runtime/ai/providers/anthropic-wire";
 import type {
 	AnthropicFallbackCreditHandle,
 	AssistantMessage,
@@ -20,10 +20,10 @@ import type {
 	ModelSpec,
 	ProviderSessionState,
 	StopReason,
-} from "@lina-agent-runtime/ai/types";
-import { validateToolArguments } from "@lina-agent-runtime/ai/utils/validation";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { structuredCloneJSON } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/types";
+import { validateToolArguments } from "@psyche-agent-runtime/ai/utils/validation";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { structuredCloneJSON } from "@psyche-agent-runtime/utils";
 import { withEnv, withOfficialAnthropicEndpoint } from "./helpers";
 import {
 	type AnthropicEvent,

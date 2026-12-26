@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { AgentMessage } from "@lina-agent-runtime/agent-core";
-import type { AssistantMessage } from "@lina-agent-runtime/ai";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai";
 import { INTERRUPTED_THINKING_MESSAGE_TYPE } from "../../src/session/messages";
 import {
 	buildSessionContext,

@@ -1,15 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent, type AgentMessage } from "@lina-agent-runtime/agent-core";
-import type { AssistantMessage, Message, Model } from "@lina-agent-runtime/ai";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { computeSessionContextBreakdown } from "@lina-agent-runtime/coding-agent/session/context-usage-runtime";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { Agent, type AgentMessage } from "@psyche-agent-runtime/agent-core";
+import type { AssistantMessage, Message, Model } from "@psyche-agent-runtime/ai";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { computeSessionContextBreakdown } from "@psyche-agent-runtime/coding-agent/session/context-usage-runtime";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 

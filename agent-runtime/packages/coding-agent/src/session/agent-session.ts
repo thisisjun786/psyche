@@ -46,7 +46,7 @@ import {
 	type ThinkingLevel,
 	type ToolChoiceDirective,
 	wireToolsFingerprint,
-} from "@lina-agent-runtime/agent-core";
+} from "@psyche-agent-runtime/agent-core";
 import {
 	type CompactionPreparation,
 	type CompactionResult,
@@ -56,7 +56,7 @@ import {
 	getMessageFromEntry,
 	type ShakeConfig,
 	messageEstimateVersion,
-} from "@lina-agent-runtime/agent-core/compaction";
+} from "@psyche-agent-runtime/agent-core/compaction";
 import type {
 	AnthropicFallbackCreditHandle,
 	AssistantMessage,
@@ -81,18 +81,18 @@ import type {
 	ToolResultMessage,
 	UsageReport,
 	UserMessage,
-} from "@lina-agent-runtime/ai";
-import { type Effort, SERVICE_TIER_UNAVAILABLE_FEATURE, streamSimple } from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { clearAnthropicFastModeFallback } from "@lina-agent-runtime/ai/providers/anthropic-state";
-import { markPerCallContextMessage } from "@lina-agent-runtime/ai/utils/block-symbols";
-import { presentNarrationAsAnswer } from "@lina-agent-runtime/ai/utils/narration";
-import { resolveCatalogPolicy } from "@lina-agent-runtime/catalog/compat/catalog-policy";
-import { supportsOutputTokenLimit } from "@lina-agent-runtime/catalog/compat/output-limits";
-import { requiresNativeTools, requiresToolFreeHistoryForToolOptOut } from "@lina-agent-runtime/catalog/compat/tools";
-import { modelsAreEqual, routedModelsAreEqual } from "@lina-agent-runtime/catalog/models";
-import type { CatalogPolicyInputs } from "@lina-agent-runtime/catalog/types";
-import { EditStore } from "@lina-agent-runtime/natives";
+} from "@psyche-agent-runtime/ai";
+import { type Effort, SERVICE_TIER_UNAVAILABLE_FEATURE, streamSimple } from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { clearAnthropicFastModeFallback } from "@psyche-agent-runtime/ai/providers/anthropic-state";
+import { markPerCallContextMessage } from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { presentNarrationAsAnswer } from "@psyche-agent-runtime/ai/utils/narration";
+import { resolveCatalogPolicy } from "@psyche-agent-runtime/catalog/compat/catalog-policy";
+import { supportsOutputTokenLimit } from "@psyche-agent-runtime/catalog/compat/output-limits";
+import { requiresNativeTools, requiresToolFreeHistoryForToolOptOut } from "@psyche-agent-runtime/catalog/compat/tools";
+import { modelsAreEqual, routedModelsAreEqual } from "@psyche-agent-runtime/catalog/models";
+import type { CatalogPolicyInputs } from "@psyche-agent-runtime/catalog/types";
+import { EditStore } from "@psyche-agent-runtime/natives";
 import {
 	formatDuration,
 	getAgentDbPath,
@@ -108,8 +108,8 @@ import {
 	withTimeout,
 	spillUrl,
 	withFileLock,
-} from "@lina-agent-runtime/utils";
-import { flattenRichText, type RichText, type RichTextPart } from "@lina-agent-runtime/wire";
+} from "@psyche-agent-runtime/utils";
+import { flattenRichText, type RichText, type RichTextPart } from "@psyche-agent-runtime/wire";
 import { readerIncludesThinking } from "./messages";
 import {
 	expandUnwrappedPastes,

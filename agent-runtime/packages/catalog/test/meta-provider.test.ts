@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { seedModels } from "@lina-agent-runtime/catalog/compat/providers";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { seedModels } from "@psyche-agent-runtime/catalog/compat/providers";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import {
 	metaModelManagerOptions,
 	museCodeModelManagerOptions,
-} from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { FetchImpl } from "@lina-agent-runtime/catalog/types";
+} from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { FetchImpl } from "@psyche-agent-runtime/catalog/types";
 
 const efforts = [Effort.Minimal, Effort.Low, Effort.Medium, Effort.High, Effort.XHigh];
 const max = [...efforts, Effort.Max];

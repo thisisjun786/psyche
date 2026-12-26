@@ -116,7 +116,7 @@ enum Place {
 enum OutKind {
 	Stdout,
 	Stderr,
-	File(BufWriter<lina_agent_runtime_vfs::File>),
+	File(BufWriter<psyche_agent_runtime_vfs::File>),
 	/// `print | cmd`: collected, run when closed.
 	Pipe(Vec<u8>),
 }
@@ -876,7 +876,7 @@ impl<'a> Interp<'a> {
 			(_, b"-" | b"/dev/stdout") => OutKind::Stdout,
 			(_, b"/dev/stderr") => OutKind::Stderr,
 			(_, path) => {
-				let mut options = lina_agent_runtime_vfs::OpenOptions::new();
+				let mut options = psyche_agent_runtime_vfs::OpenOptions::new();
 				if kind == Redirect::Append {
 					options.append(true);
 				} else {

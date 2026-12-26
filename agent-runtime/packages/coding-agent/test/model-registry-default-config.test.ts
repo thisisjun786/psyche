@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import type { SimpleStreamOptions } from "@lina-agent-runtime/ai";
-import type { Model } from "@lina-agent-runtime/catalog/types";
-import { ModelRegistry, type ProviderConfigInput } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { getAgentDir, setAgentDir } from "@lina-agent-runtime/utils";
+import type { SimpleStreamOptions } from "@psyche-agent-runtime/ai";
+import type { Model } from "@psyche-agent-runtime/catalog/types";
+import { ModelRegistry, type ProviderConfigInput } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { getAgentDir, setAgentDir } from "@psyche-agent-runtime/utils";
 import { CacheWarmer, getPromptCacheTtlMs } from "../src/session/cache-warmer";
 import { offlineFetch, useRegistryFixture, writeProviders } from "./helpers/t-model-3";
 

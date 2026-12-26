@@ -29,7 +29,7 @@ import {
 	getBaseConfigRoot,
 	isBunTestRuntime,
 	logger,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 
 /** The master key's vault entry, shared by every agent dir and profile on this machine. */
 const VAULT_ENTRY = { service: "sh.omp.agent", name: "credential-key" } as const;

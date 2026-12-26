@@ -8,10 +8,10 @@
  * (`tp-...`/`ttp-...`) keys, probing the regional Token Plan clusters in fallback order.
  */
 
-import { authPolicyFor } from "@lina-agent-runtime/catalog/compat/auth";
-import { providerEntry } from "@lina-agent-runtime/catalog/compat/providers";
-import { isXiaomiTokenPlanKey } from "@lina-agent-runtime/catalog/wire/xiaomi-token-plan";
-import { toError } from "@lina-agent-runtime/utils";
+import { authPolicyFor } from "@psyche-agent-runtime/catalog/compat/auth";
+import { providerEntry } from "@psyche-agent-runtime/catalog/compat/providers";
+import { isXiaomiTokenPlanKey } from "@psyche-agent-runtime/catalog/wire/xiaomi-token-plan";
+import { toError } from "@psyche-agent-runtime/utils";
 import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import type { OAuthController } from "./types";

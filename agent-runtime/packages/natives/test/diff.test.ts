@@ -10,7 +10,7 @@ import {
 	diffWords,
 	type PatchHunk,
 	structuredPatchHunks,
-} from "@lina-agent-runtime/natives";
+} from "@psyche-agent-runtime/natives";
 import { useTempDirs } from "./helpers/tnatives1";
 
 const tempDir = useTempDirs();

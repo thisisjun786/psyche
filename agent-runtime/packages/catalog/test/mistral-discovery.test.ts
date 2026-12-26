@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { getBundledModels } from "@lina-agent-runtime/catalog/models";
-import { mistralModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { ModelSpec } from "@lina-agent-runtime/catalog/types";
+import { getBundledModels } from "@psyche-agent-runtime/catalog/models";
+import { mistralModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { ModelSpec } from "@psyche-agent-runtime/catalog/types";
 import { discoverById, listFetch } from "./helpers/ucatalog2";
 
 /** Every capability flag false except `on`. */

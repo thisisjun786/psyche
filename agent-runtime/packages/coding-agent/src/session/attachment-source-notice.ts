@@ -1,5 +1,5 @@
-import type { ImageContent } from "@lina-agent-runtime/ai";
-import { prompt } from "@lina-agent-runtime/utils";
+import type { ImageContent } from "@psyche-agent-runtime/ai";
+import { prompt } from "@psyche-agent-runtime/utils";
 import { formatWireReference } from "../atoms/wire-reference";
 import imageAttachmentPrompt from "../prompts/system/image-attachment.md" with { type: "text" };
 import videoAttachmentPrompt from "../prompts/system/video-attachment.md" with { type: "text" };

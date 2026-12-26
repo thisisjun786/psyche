@@ -1,7 +1,7 @@
-import type { Agent, AgentPreModelCallStop, AgentToolResult } from "@lina-agent-runtime/agent-core";
-import type { Tool } from "@lina-agent-runtime/ai";
-import { type BaseType, type FluentType, type } from "@lina-agent-runtime/schema";
-import { $env, isRecord } from "@lina-agent-runtime/utils";
+import type { Agent, AgentPreModelCallStop, AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import type { Tool } from "@psyche-agent-runtime/ai";
+import { type BaseType, type FluentType, type } from "@psyche-agent-runtime/schema";
+import { $env, isRecord } from "@psyche-agent-runtime/utils";
 import type { ServiceTierInheritSettingValue } from "../config/service-tier";
 import type { CustomTool } from "../extensibility/custom-tools/types";
 import type { AgentSessionEvent } from "../session/agent-session";

@@ -4,8 +4,8 @@
     python3 scripts/ci/check_old_names.py [--root <checkout>]
 
 The old names are the store names of storage-engine/postgres/renames.tsv and the rules below: the work machine program, the
-header, the routes and API fields, the settings key, the module paths, engines other than lina-agent-runtime, and the
-engine program's names before lina-agent-runtime. The engine's stored tool name stays lina-engine and is no old name.
+header, the routes and API fields, the settings key, the module paths, engines other than psyche-agent-runtime, and the
+engine program's names before psyche-agent-runtime. The engine's stored tool name stays lina-engine and is no old name.
 Migrations that already ran, the changelog, release notes, the frozen ARCHITECTURE and MANIFESTO and the map itself
 keep the old names. A file that must name one (the one-time moves and their tests) is listed in ALLOWED with why.
 
@@ -43,18 +43,18 @@ class Rule(NamedTuple):
 
 RULES = [
     Rule("engine package", re.compile(r'@oh-my-pi/(?:pi-(?:agent(?:-core)?|ai|catalog|coding-agent|natives|utils|wire)|omptype)\b|"name"\s*:\s*"omp"'),
-         "use lina-agent-runtime and its @lina-agent-runtime workspace packages"),
+         "use psyche-agent-runtime and its @psyche-agent-runtime workspace packages"),
     Rule("engine variable", re.compile(r"\b(?:PI_NATIVES_DIR|OMP_NATIVE_CARGO_PROFILE)\b"),
          "use LINA_AGENT_RUNTIME_NATIVES_DIR or LINA_AGENT_RUNTIME_NATIVE_CARGO_PROFILE"),
     Rule("engine state", re.compile(r'''(?:\bstate|XDG_STATE_HOME)(?:/|["']?,\s*["'])(?:omp|lina-engine)\b'''),
          "the engine stores state under state/lina-agent-runtime"),
     Rule("runtime package", re.compile(r'@lina-engine\b|"name"\s*:\s*"lina-engine"'),
-         "the workspace is lina-agent-runtime and its packages are @lina-agent-runtime/*"),
+         "the workspace is psyche-agent-runtime and its packages are @psyche-agent-runtime/*"),
     Rule("runtime variable", re.compile(r"\bLINA_ENGINE(?:_[A-Z]+)*\b"),
          "the variables are LINA_AGENT_RUNTIME and LINA_AGENT_RUNTIME_*"),
     Rule("runtime program", re.compile(r"\bdist/lina-engine\b|\blina-engine (?:lina|--version)\b|<lina-engine>"
                                        r"|\blina-engine-(?:\$|<|\d)|(?<![\w-])/lina-engine\b(?!/test)"),
-         "the program is lina-agent-runtime; lina-engine stays only as the stored tool name"),
+         "the program is psyche-agent-runtime; lina-engine stays only as the stored tool name"),
     Rule("program", re.compile(r"lina-runner|lina_runner|LINA_RUNNER|runner_tools|runner_suite|serve/runner|(?i:\brunner protocol\b)"),
          "the program is lina-node (docs/core/nodes.md)"),
     Rule("worker", re.compile(r"lina-worker|lina_worker|LINA_WORKER|LINA Worker(?= \(| machines?\b| programs?\b| /)"),
@@ -72,7 +72,7 @@ RULES = [
     # cognition-engine and world-engine are module names (docs/development/modules.md), Moirai and Cradle their aliases.
     Rule("engine", re.compile(r"(?i)\b(context|memory|brain|refine|refiner|goal|work|policy|dream) engine\b"
                               r"|(?i:\b(lachesis|clotho|atropos)\b)"),
-         "the one runner is lina-agent-runtime and the engine modules are cognition-engine and world-engine; "
+         "the one runner is psyche-agent-runtime and the engine modules are cognition-engine and world-engine; "
          "name the domain or the module", ("agent-runtime/",)),
     Rule("placeholder", re.compile(r"HERMES_SKILL_DIR|HERMES_SESSION_ID"),
          "a skill's placeholders are ${LINA_SKILL_DIR} and ${LINA_SESSION_ID}"),

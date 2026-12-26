@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
 	mapWithConcurrencyLimit,
 	mapWithConcurrencyLimitAllSettled,
-} from "@lina-agent-runtime/coding-agent/task/parallel";
+} from "@psyche-agent-runtime/coding-agent/task/parallel";
 
 describe("mapWithConcurrencyLimitAllSettled", () => {
 	it("waits for valid siblings after one item rejects and keeps input order", async () => {

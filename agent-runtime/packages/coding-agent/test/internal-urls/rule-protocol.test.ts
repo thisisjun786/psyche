@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "bun:test";
-import type { Rule } from "@lina-agent-runtime/coding-agent/capability/rule";
-import { resetActiveRulesForTests, setActiveRules } from "@lina-agent-runtime/coding-agent/capability/rule";
-import { parseInternalUrl } from "@lina-agent-runtime/coding-agent/internal-urls/parse";
-import { RuleProtocolHandler } from "@lina-agent-runtime/coding-agent/internal-urls/rule-protocol";
+import type { Rule } from "@psyche-agent-runtime/coding-agent/capability/rule";
+import { resetActiveRulesForTests, setActiveRules } from "@psyche-agent-runtime/coding-agent/capability/rule";
+import { parseInternalUrl } from "@psyche-agent-runtime/coding-agent/internal-urls/parse";
+import { RuleProtocolHandler } from "@psyche-agent-runtime/coding-agent/internal-urls/rule-protocol";
 
 function makeRule(name: string, content: string): Rule {
 	return {

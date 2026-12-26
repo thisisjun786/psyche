@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { InternalUrlRouter } from "@lina-agent-runtime/coding-agent/internal-urls";
-import { resetRegisteredArtifactDirsForTests } from "@lina-agent-runtime/coding-agent/internal-urls/registry-helpers";
-import * as mesh from "@lina-agent-runtime/coding-agent/irc/mesh";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { InternalUrlRouter } from "@psyche-agent-runtime/coding-agent/internal-urls";
+import { resetRegisteredArtifactDirsForTests } from "@psyche-agent-runtime/coding-agent/internal-urls/registry-helpers";
+import * as mesh from "@psyche-agent-runtime/coding-agent/irc/mesh";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { readText, sessionJsonl, userMessage } from "../helpers/ucodingagen8";
 
 let tempDir: TempDir;

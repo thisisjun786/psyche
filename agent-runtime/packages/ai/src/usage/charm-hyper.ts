@@ -1,4 +1,4 @@
-import { normalizeCharmHyperBaseUrl } from "@lina-agent-runtime/catalog/wire/charm-hyper";
+import { normalizeCharmHyperBaseUrl } from "@psyche-agent-runtime/catalog/wire/charm-hyper";
 import { ProviderHttpError } from "../error";
 import type { UsageFetchContext, UsageFetchParams, UsageLimit, UsageProvider, UsageReport } from "../usage";
 import { isRecord } from "../utils";

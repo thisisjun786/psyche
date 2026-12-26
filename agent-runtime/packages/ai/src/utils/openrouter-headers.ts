@@ -1,4 +1,4 @@
-import { APP_NAME, APP_URL, USER_AGENT } from "@lina-agent-runtime/utils";
+import { APP_NAME, APP_URL, USER_AGENT } from "@psyche-agent-runtime/utils";
 
 export function getOpenRouterHeaders(): Record<string, string> {
 	return {

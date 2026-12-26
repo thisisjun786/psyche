@@ -6,7 +6,7 @@ import {
 	isJsonObject,
 	mergeCompatibleEnumSchemas,
 	mergePropertySchemas,
-} from "@lina-agent-runtime/ai/utils/schema";
+} from "@psyche-agent-runtime/ai/utils/schema";
 
 it.each([
 	[{}, true],

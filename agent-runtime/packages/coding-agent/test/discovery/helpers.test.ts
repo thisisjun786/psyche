@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { clearCache } from "@lina-agent-runtime/coding-agent/capability/fs";
-import { loadFilesFromDir } from "@lina-agent-runtime/coding-agent/discovery/helpers";
-import { parseFrontmatter, TempDir } from "@lina-agent-runtime/utils";
+import { clearCache } from "@psyche-agent-runtime/coding-agent/capability/fs";
+import { loadFilesFromDir } from "@psyche-agent-runtime/coding-agent/discovery/helpers";
+import { parseFrontmatter, TempDir } from "@psyche-agent-runtime/utils";
 import { writeFiles } from "../helpers/tcodingagen30-discovery-context";
 
 describe("parseFrontmatter", () => {

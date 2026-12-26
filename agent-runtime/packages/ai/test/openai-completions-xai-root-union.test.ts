@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import type { Tool, ToolChoice } from "@lina-agent-runtime/ai/types";
+import { type } from "@psyche-agent-runtime/schema";
+import type { Tool, ToolChoice } from "@psyche-agent-runtime/ai/types";
 import { capturePayload, completionsModel, userContext } from "./helpers/tai8";
 
 const coverageTool: Tool = {

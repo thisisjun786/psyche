@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import { outputMeta } from "@lina-agent-runtime/coding-agent/tools/output-meta";
-import { formatOutputNotice } from "@lina-agent-runtime/coding-agent/tools/output-meta-format";
-import { OutputSink, type OutputSummary } from "@lina-agent-runtime/coding-agent/tools/streaming-output";
-import { sanitizeText, TempDir } from "@lina-agent-runtime/utils";
+import { outputMeta } from "@psyche-agent-runtime/coding-agent/tools/output-meta";
+import { formatOutputNotice } from "@psyche-agent-runtime/coding-agent/tools/output-meta-format";
+import { OutputSink, type OutputSummary } from "@psyche-agent-runtime/coding-agent/tools/streaming-output";
+import { sanitizeText, TempDir } from "@psyche-agent-runtime/utils";
 import { flush } from "./helpers/fake-clock";
 import { spillTo } from "./helpers/spill";
 

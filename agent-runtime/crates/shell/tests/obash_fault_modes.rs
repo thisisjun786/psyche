@@ -8,7 +8,7 @@ mod obash_support;
 
 use std::{collections::HashMap, fs, path::Path, process::Output};
 
-use lina_agent_runtime_shell::testkit::golden;
+use psyche_agent_runtime_shell::testkit::golden;
 
 use crate::obash_support::open_fds;
 

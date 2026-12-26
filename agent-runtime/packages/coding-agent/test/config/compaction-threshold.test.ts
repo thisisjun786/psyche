@@ -2,22 +2,22 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { resolveThresholdTokens } from "@lina-agent-runtime/agent-core/compaction";
-import type { Model } from "@lina-agent-runtime/ai";
-import { getProjectAgentDir } from "@lina-agent-runtime/utils";
+import { resolveThresholdTokens } from "@psyche-agent-runtime/agent-core/compaction";
+import type { Model } from "@psyche-agent-runtime/ai";
+import { getProjectAgentDir } from "@psyche-agent-runtime/utils";
 import {
 	matchModelCompactionThreshold,
 	parseCompactionPointInput,
 	validateAgentCompactionThresholdOverrides as validate,
-} from "@lina-agent-runtime/coding-agent/config/compaction-threshold";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgCompactionModelThresholds as modelThresholds } from "@lina-agent-runtime/coding-agent/session/context-settings";
+} from "@psyche-agent-runtime/coding-agent/config/compaction-threshold";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgCompactionModelThresholds as modelThresholds } from "@psyche-agent-runtime/coding-agent/session/context-settings";
 import {
 	resolveModelCompactionSettings as resolve,
 	setModelCompactionPoint as setPoint,
-} from "@lina-agent-runtime/coding-agent/session/model-compaction-threshold";
-import { compactionThresholdSettings, createSubagentSettings } from "@lina-agent-runtime/coding-agent/task/executor";
-import { cfgTaskAgentCompactionThresholdOverrides as agentOverrides } from "@lina-agent-runtime/coding-agent/task/settings";
+} from "@psyche-agent-runtime/coding-agent/session/model-compaction-threshold";
+import { compactionThresholdSettings, createSubagentSettings } from "@psyche-agent-runtime/coding-agent/task/executor";
+import { cfgTaskAgentCompactionThresholdOverrides as agentOverrides } from "@psyche-agent-runtime/coding-agent/task/settings";
 
 const OVERRIDES = "task.agentCompactionThresholdOverrides";
 const tiers = { standard: 272_000, extended: 1_050_000 };

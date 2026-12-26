@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import type { CustomToolContext } from "@lina-agent-runtime/coding-agent/extensibility/custom-tools/types";
-import { connectToServer } from "@lina-agent-runtime/coding-agent/mcp/client";
-import { MCPTool } from "@lina-agent-runtime/coding-agent/mcp/tool-bridge";
-import type { MCPServerConnection } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import type { CustomToolContext } from "@psyche-agent-runtime/coding-agent/extensibility/custom-tools/types";
+import { connectToServer } from "@psyche-agent-runtime/coding-agent/mcp/client";
+import { MCPTool } from "@psyche-agent-runtime/coding-agent/mcp/tool-bridge";
+import type { MCPServerConnection } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const TOOL_DEF = { name: "record_effect", inputSchema: { type: "object" as const } };
 const connections: MCPServerConnection[] = [];

@@ -1,8 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { fixtureModel, withTempDir } from "./helpers/ucatalog1";
 import * as path from "node:path";
-import { applyCatalogCorrections, buildModel } from "@lina-agent-runtime/catalog/build";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
+import { applyCatalogCorrections, buildModel } from "@psyche-agent-runtime/catalog/build";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
 import {
 	calculateCost,
 	calculateUncachedInputCost,
@@ -11,9 +11,9 @@ import {
 	getEffectiveTokenCost,
 	getNextTimeBasedPricingTransition,
 	getTimeBasedPricingPeriod,
-} from "@lina-agent-runtime/catalog/models";
-import type { ModelCost, ModelSpec, TokenCost, Usage } from "@lina-agent-runtime/catalog/types";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
+} from "@psyche-agent-runtime/catalog/models";
+import type { ModelCost, ModelSpec, TokenCost, Usage } from "@psyche-agent-runtime/catalog/types";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
 import { isTimeBasedCost, materializeTimeBasedCost } from "../src/pricing";
 
 const card = (input: number, output: number, cacheRead: number, cacheWrite = 0): TokenCost => ({

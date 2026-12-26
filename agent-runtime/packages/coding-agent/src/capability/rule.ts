@@ -4,8 +4,8 @@
  * Rules from `.omp/rules`, `.agent(s)/rules`, and plugin rule directories
  * (Markdown with optional frontmatter), translated to a canonical shape.
  */
-import { logger } from "@lina-agent-runtime/utils";
-import { LinearRegExp } from "@lina-agent-runtime/utils/regex";
+import { logger } from "@psyche-agent-runtime/utils";
+import { LinearRegExp } from "@psyche-agent-runtime/utils/regex";
 import { defineCapability } from ".";
 import type { SourceMeta } from "./types";
 

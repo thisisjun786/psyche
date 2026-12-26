@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { type AgentMessage, Tokenizer } from "@lina-agent-runtime/agent-core";
+import { type AgentMessage, Tokenizer } from "@psyche-agent-runtime/agent-core";
 import {
 	type GenerateBranchSummaryOptions,
 	generateBranchSummary,
 	prepareBranchEntries,
 	type SessionEntry,
-} from "@lina-agent-runtime/agent-core/compaction";
-import type { AssistantMessage, Model } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+} from "@psyche-agent-runtime/agent-core/compaction";
+import type { AssistantMessage, Model } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { createAssistantMessage } from "./helpers";
 
 const MODEL: Model = buildModel({

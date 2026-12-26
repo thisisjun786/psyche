@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { MCPTransportError } from "@lina-agent-runtime/coding-agent/mcp/errors";
-import type { McpRemoteSpec } from "@lina-agent-runtime/coding-agent/mcp/host/contract";
-import type { McpPeer } from "@lina-agent-runtime/coding-agent/mcp/host/peer";
-import { mcpUpstreams } from "@lina-agent-runtime/coding-agent/mcp/host/peers";
-import { SseUpstream } from "@lina-agent-runtime/coding-agent/mcp/host/sse-upstream";
-import { MCP_LEGACY_TTL_MS } from "@lina-agent-runtime/coding-agent/mcp/host/store";
-import { requestMeta } from "@lina-agent-runtime/coding-agent/mcp/protocol";
-import { isRetriableConnectionError } from "@lina-agent-runtime/coding-agent/mcp/tool-bridge";
-import { logger, withTimeout } from "@lina-agent-runtime/utils";
+import { MCPTransportError } from "@psyche-agent-runtime/coding-agent/mcp/errors";
+import type { McpRemoteSpec } from "@psyche-agent-runtime/coding-agent/mcp/host/contract";
+import type { McpPeer } from "@psyche-agent-runtime/coding-agent/mcp/host/peer";
+import { mcpUpstreams } from "@psyche-agent-runtime/coding-agent/mcp/host/peers";
+import { SseUpstream } from "@psyche-agent-runtime/coding-agent/mcp/host/sse-upstream";
+import { MCP_LEGACY_TTL_MS } from "@psyche-agent-runtime/coding-agent/mcp/host/store";
+import { requestMeta } from "@psyche-agent-runtime/coding-agent/mcp/protocol";
+import { isRetriableConnectionError } from "@psyche-agent-runtime/coding-agent/mcp/tool-bridge";
+import { logger, withTimeout } from "@psyche-agent-runtime/utils";
 import { rejectionOf } from "../helpers/rejection";
 import { httpSpec, realDeps } from "./upstream-support";
 

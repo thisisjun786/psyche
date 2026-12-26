@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { SessionHeader } from "@lina-agent-runtime/coding-agent/session/session-entries";
+import type { SessionHeader } from "@psyche-agent-runtime/coding-agent/session/session-entries";
 import {
 	findMostRecentSession,
 	resolveResumableSession,
-} from "@lina-agent-runtime/coding-agent/session/session-listing";
-import { loadEntriesFromFile } from "@lina-agent-runtime/coding-agent/session/session-loader";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { getSessionsDir, removeSyncWithRetries } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/session-listing";
+import { loadEntriesFromFile } from "@psyche-agent-runtime/coding-agent/session/session-loader";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { getSessionsDir, removeSyncWithRetries } from "@psyche-agent-runtime/utils";
 import { useTempAgentDir } from "../helpers/session-dirs-3";
 import { makeAssistantMessage } from "./helpers";
 

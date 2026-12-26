@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { sendsImageInputOnWire } from "@lina-agent-runtime/ai/providers/vision-guard";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { seedModels } from "@lina-agent-runtime/catalog/compat/providers";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { readModelCache, writeModelCache } from "@lina-agent-runtime/catalog/model-cache";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { getSupportedEfforts } from "@lina-agent-runtime/catalog/model-thinking";
-import { getBundledModels } from "@lina-agent-runtime/catalog/models";
+import { sendsImageInputOnWire } from "@psyche-agent-runtime/ai/providers/vision-guard";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { seedModels } from "@psyche-agent-runtime/catalog/compat/providers";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { readModelCache, writeModelCache } from "@psyche-agent-runtime/catalog/model-cache";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { getSupportedEfforts } from "@psyche-agent-runtime/catalog/model-thinking";
+import { getBundledModels } from "@psyche-agent-runtime/catalog/models";
 import {
 	fetchWellKnownModels,
 	MODELS_DEV_PROVIDER_DESCRIPTORS,
@@ -15,9 +15,9 @@ import {
 	modelsDevCatalogFallback,
 	opencodeGoModelManagerOptions,
 	opencodeZenModelManagerOptions,
-} from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { Model, ModelSpec } from "@lina-agent-runtime/catalog/types";
-import { type FetchImpl, USER_AGENT } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { Model, ModelSpec } from "@psyche-agent-runtime/catalog/types";
+import { type FetchImpl, USER_AGENT } from "@psyche-agent-runtime/utils";
 import { mergePreviousSnapshotModels } from "../scripts/generate-models";
 import { modelSpec, withTempDir } from "./helpers/tcatalog2";
 

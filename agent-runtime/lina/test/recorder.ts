@@ -1,8 +1,8 @@
-/** Local HTTP/CONNECT proxy that records outbound traffic and forwards model calls to `lina-mock-magpie`. */
+/** Local HTTP/CONNECT proxy that records outbound traffic and forwards model calls to `psyche-mock-magpie`. */
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import * as path from "node:path";
-import { readLines } from "@lina-agent-runtime/utils/stream";
+import { readLines } from "@psyche-agent-runtime/utils/stream";
 
 export interface RecordedRequest { method: string; url: string; host: string | undefined; id?: string; by?: string }
 interface ScriptedCall { name: string; arguments: Record<string, unknown> }
@@ -26,14 +26,14 @@ export interface Recorder {
 }
 
 const USAGE = { prompt_tokens: 11, completion_tokens: 3, total_tokens: 14 };
-const MOCK = process.env.LINA_MOCK_MAGPIE ?? path.join(import.meta.dir, "..", "..", "..", "target", "debug", "lina-mock-magpie");
+const MOCK = process.env.LINA_MOCK_MAGPIE ?? path.join(import.meta.dir, "..", "..", "..", "target", "debug", "psyche-mock-magpie");
 
 async function startModel(): Promise<{ child: Bun.Subprocess; origin: string }> {
-	if (!(await Bun.file(MOCK).exists())) throw new Error(`no scripted model at ${MOCK}: run \`cargo build -p lina-mock-magpie\` or set LINA_MOCK_MAGPIE`);
+	if (!(await Bun.file(MOCK).exists())) throw new Error(`no scripted model at ${MOCK}: run \`cargo build -p psyche-mock-magpie\` or set LINA_MOCK_MAGPIE`);
 	const child = Bun.spawn([MOCK, "--play"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
 	let said = "";
 	for await (const line of readLines(child.stdout)) { said = new TextDecoder().decode(line); break; }
-	const origin = /^lina-mock-magpie: listening on (http:\/\/[^/\s]+)\/v1$/.exec(said)?.[1];
+	const origin = /^psyche-mock-magpie: listening on (http:\/\/[^/\s]+)\/v1$/.exec(said)?.[1];
 	if (!origin) { child.kill(); throw new Error(`the scripted model did not start: ${JSON.stringify(said)}`); }
 	return { child, origin };
 }

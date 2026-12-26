@@ -11,7 +11,7 @@
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
-use lina_agent_runtime_vfs::File;
+use psyche_agent_runtime_vfs::File;
 
 use super::{Loc, Receiver};
 use crate::rsync::{

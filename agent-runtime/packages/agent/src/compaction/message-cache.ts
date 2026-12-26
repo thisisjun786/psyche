@@ -2,7 +2,7 @@
  * Cache-coherence seams for token estimation and LLM conversion:
  * settled assistants cache by identity; in-place mutations bump a symbol tag.
  */
-import type { AssistantMessage } from "@lina-agent-runtime/ai";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai";
 import type { AgentMessage } from "../types";
 
 const externalInvalidators = new Set<(message: AgentMessage) => void>();

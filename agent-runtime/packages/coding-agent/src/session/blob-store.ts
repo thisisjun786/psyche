@@ -7,8 +7,8 @@ import {
 	BLOB_PREFIX,
 	isBlobRef,
 	parseBlobRef as parseCanonicalBlobRef,
-} from "@lina-agent-runtime/ai/utils/blob-ref";
-import { isEexist, isEnoent, logger, Snowflake } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/utils/blob-ref";
+import { isEexist, isEnoent, logger, Snowflake } from "@psyche-agent-runtime/utils";
 
 export { BLOB_HASH_RE, isBlobRef };
 

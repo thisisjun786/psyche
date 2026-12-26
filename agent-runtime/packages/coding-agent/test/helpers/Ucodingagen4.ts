@@ -1,5 +1,5 @@
-import type { AuthStorage, FetchImpl } from "@lina-agent-runtime/ai";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
+import type { AuthStorage, FetchImpl } from "@psyche-agent-runtime/ai";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
 
 export interface RecordedRequest {
 	url: URL;

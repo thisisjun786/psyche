@@ -1,7 +1,7 @@
 /** Provider-facing message, image, secret, and stream normalization for a session. */
 
-import type { Agent, AgentMessage } from "@lina-agent-runtime/agent-core";
-import type { CompactionPreparation } from "@lina-agent-runtime/agent-core/compaction";
+import type { Agent, AgentMessage } from "@psyche-agent-runtime/agent-core";
+import type { CompactionPreparation } from "@psyche-agent-runtime/agent-core/compaction";
 import type {
 	AssistantMessage,
 	ImageContent,
@@ -9,8 +9,8 @@ import type {
 	Model,
 	SimpleStreamOptions,
 	TextContent,
-} from "@lina-agent-runtime/ai";
-import { isRecord, logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import { isRecord, logger } from "@psyche-agent-runtime/utils";
 import type { Settings } from "../config/settings";
 import { InternalUrlRouter, type LocalProtocolOptions } from "../internal-urls";
 import { obfuscateMessages } from "../secrets/message-transform";

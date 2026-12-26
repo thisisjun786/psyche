@@ -4,10 +4,10 @@
  * and overage. Timestamps arrive as epoch seconds; the `…WithPrecision`
  * counters carry the fractional credits the dashboard shows.
  */
-import { KiroManagementHttpError, kiroManagementRequest } from "@lina-agent-runtime/catalog/discovery/kiro";
-import { toNumber } from "@lina-agent-runtime/catalog/utils";
-import { decodeKiroCredential } from "@lina-agent-runtime/catalog/wire/kiro";
-import { isRecord } from "@lina-agent-runtime/utils";
+import { KiroManagementHttpError, kiroManagementRequest } from "@psyche-agent-runtime/catalog/discovery/kiro";
+import { toNumber } from "@psyche-agent-runtime/catalog/utils";
+import { decodeKiroCredential } from "@psyche-agent-runtime/catalog/wire/kiro";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import { ProviderHttpError } from "../error";
 import type {
 	CredentialRankingStrategy,

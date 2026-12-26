@@ -14,26 +14,26 @@
  *    runtime for internal callers.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { Agent, type AgentTool, validateAgentToolArguments } from "@lina-agent-runtime/agent-core";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { toolWireSchema } from "@lina-agent-runtime/ai/utils/schema";
-import { AsyncJobManager } from "@lina-agent-runtime/coding-agent/async/job-manager";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentLifecycleManager } from "@lina-agent-runtime/coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import { TaskTool } from "@lina-agent-runtime/coding-agent/task";
-import * as discoveryModule from "@lina-agent-runtime/coding-agent/task/discovery";
-import * as executorModule from "@lina-agent-runtime/coding-agent/task/executor";
-import type { ExecutorOptions } from "@lina-agent-runtime/coding-agent/task/executor";
+import { Agent, type AgentTool, validateAgentToolArguments } from "@psyche-agent-runtime/agent-core";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { toolWireSchema } from "@psyche-agent-runtime/ai/utils/schema";
+import { AsyncJobManager } from "@psyche-agent-runtime/coding-agent/async/job-manager";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentLifecycleManager } from "@psyche-agent-runtime/coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import { TaskTool } from "@psyche-agent-runtime/coding-agent/task";
+import * as discoveryModule from "@psyche-agent-runtime/coding-agent/task/discovery";
+import * as executorModule from "@psyche-agent-runtime/coding-agent/task/executor";
+import type { ExecutorOptions } from "@psyche-agent-runtime/coding-agent/task/executor";
 import {
 	cfgTaskDisabledAgents,
 	cfgTaskEnableEffort,
 	cfgTaskStructured,
-} from "@lina-agent-runtime/coding-agent/task/settings";
-import type { SingleResult, TaskParams } from "@lina-agent-runtime/coding-agent/task/task-details";
-import type { AgentDefinition } from "@lina-agent-runtime/coding-agent/task/types";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { isRecord } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/task/settings";
+import type { SingleResult, TaskParams } from "@psyche-agent-runtime/coding-agent/task/task-details";
+import type { AgentDefinition } from "@psyche-agent-runtime/coding-agent/task/types";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { isRecord } from "@psyche-agent-runtime/utils";
 
 const taskAgent: AgentDefinition = {
 	name: "task",

@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type * as Zlib from "node:zlib";
-import { Shell } from "@lina-agent-runtime/natives";
-import { isEnoent, logger } from "@lina-agent-runtime/utils";
+import { Shell } from "@psyche-agent-runtime/natives";
+import { isEnoent, logger } from "@psyche-agent-runtime/utils";
 import { cfgBashDirenvLoadTimeoutMs } from "./settings";
 
 let zlibCache: typeof Zlib | undefined;
@@ -230,7 +230,7 @@ async function allowedFile(
 	return found?.allowed === 0 && typeof found.path === "string" && path.isAbsolute(found.path) ? found.path : null;
 }
 
-/** Load a project environment with lina-agent-runtime-shell's native direnv builtin. */
+/** Load a project environment with psyche-agent-runtime-shell's native direnv builtin. */
 export async function loadDirenvEnv(
 	cwd: string,
 	opts?: { timeoutMs?: number; signal?: AbortSignal },

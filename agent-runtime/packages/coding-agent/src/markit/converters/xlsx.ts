@@ -3,7 +3,7 @@
 import { type ConversionResult, type Converter, type StreamInfo, streamMatches } from "../types";
 import { formatMarkdownTable } from "./table";
 import { createConverterXmlParser } from "./xml";
-import { ZipPackage } from "@lina-agent-runtime/utils/ar";
+import { ZipPackage } from "@psyche-agent-runtime/utils/ar";
 
 const EXTENSIONS = [".xlsx"];
 const MIMETYPES = ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];

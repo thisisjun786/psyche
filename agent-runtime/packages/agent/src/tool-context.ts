@@ -1,4 +1,4 @@
-import type { ToolResultMessage } from "@lina-agent-runtime/ai";
+import type { ToolResultMessage } from "@psyche-agent-runtime/ai";
 import type { AgentMessage, AgentToolCallingOptions } from "./types";
 
 export function transformToolResultMessage(

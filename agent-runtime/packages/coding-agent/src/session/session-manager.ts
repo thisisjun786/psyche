@@ -7,7 +7,7 @@ import type {
 	ServiceTierByFamily,
 	TextContent,
 	Usage,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import {
 	$env,
 	directoryIsEnterable,
@@ -26,7 +26,7 @@ import {
 	stringifyJson,
 	toError,
 	withLoopPhase,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import type { Settings } from "../config/settings";
 import { resolveLocalRoot } from "../internal-urls/local-root";
 import { isTaskToolDetails } from "../task/task-details";

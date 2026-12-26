@@ -1,6 +1,6 @@
-import type { Context, FetchImpl } from "@lina-agent-runtime/ai/types";
-import type { UsageFetchContext, UsageReport } from "@lina-agent-runtime/ai/usage";
-import { claudeUsageProvider } from "@lina-agent-runtime/ai/usage/claude";
+import type { Context, FetchImpl } from "@psyche-agent-runtime/ai/types";
+import type { UsageFetchContext, UsageReport } from "@psyche-agent-runtime/ai/usage";
+import { claudeUsageProvider } from "@psyche-agent-runtime/ai/usage/claude";
 
 export const CANONICAL_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 

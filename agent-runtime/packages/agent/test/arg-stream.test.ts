@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { agentLoop } from "@lina-agent-runtime/agent-core/agent-loop";
-import type { AgentEvent, AgentTool } from "@lina-agent-runtime/agent-core/types";
-import type { AssistantMessage } from "@lina-agent-runtime/ai";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
+import { type } from "@psyche-agent-runtime/schema";
+import { agentLoop } from "@psyche-agent-runtime/agent-core/agent-loop";
+import type { AgentEvent, AgentTool } from "@psyche-agent-runtime/agent-core/types";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
 import { createAssistantMessage, createUserMessage } from "./helpers";
 import { toLlm } from "./helpers/uagent2";
 

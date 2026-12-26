@@ -1,4 +1,4 @@
-//! `pkill` process-signalling builtin moved from `lina-agent-runtime-shell`.
+//! `pkill` process-signalling builtin moved from `psyche-agent-runtime-shell`.
 
 use clap::Parser;
 

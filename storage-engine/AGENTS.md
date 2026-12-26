@@ -1,6 +1,6 @@
 # LINA storage
 
-The PostgreSQL schema and its migrations, and the `lina-storage` crate: connections, the large-file store and the one HTTP client. The [README](README.md) lists the parts, and [store.md](../docs/store.md) describes schemas, roles and locks.
+The PostgreSQL schema and its migrations, and the `psyche-storage` crate: connections, the large-file store and the one HTTP client. The [README](README.md) lists the parts, and [store.md](../docs/store.md) describes schemas, roles and locks.
 
 For a new table, column or stored function, follow `.agents/skills/store-migration/SKILL.md`. This guide does not repeat its steps.
 
@@ -44,7 +44,7 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 
 ## Commands
 
-The checks are under [Verification](README.md#verification). `cargo test --locked -p lina-storage` covers the HTTP client and the large files only. The tests of the database are in `core/tests/`, so run these from the repository root too:
+The checks are under [Verification](README.md#verification). `cargo test --locked -p psyche-storage` covers the HTTP client and the large files only. The tests of the database are in `core/tests/`, so run these from the repository root too:
 
 ```sh
 cargo test --locked -p lina-core --test memory_suite migrate

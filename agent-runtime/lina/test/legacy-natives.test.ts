@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as path from "node:path";
-import { getNativesDir } from "@lina-agent-runtime/utils/dirs";
+import { getNativesDir } from "@psyche-agent-runtime/utils/dirs";
 import { initLoaderContext } from "../../packages/natives/native/loader-state.js";
 import { makeLayout } from "./engine-process";
 

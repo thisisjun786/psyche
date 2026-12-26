@@ -12,8 +12,8 @@ import {
 	getTaskAgentsCachePath,
 	setAgentDir,
 	setProfile,
-} from "@lina-agent-runtime/utils/dirs";
-import { Snowflake } from "@lina-agent-runtime/utils/snowflake";
+} from "@psyche-agent-runtime/utils/dirs";
+import { Snowflake } from "@psyche-agent-runtime/utils/snowflake";
 import { saveEnv } from "./helpers/Uutils2";
 
 const XDG_KEYS = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;

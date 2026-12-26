@@ -21,8 +21,8 @@ use std::{
 };
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
-use lina_agent_runtime_vcs::git::GitRepo;
-use lina_agent_runtime_vfs::{ChangeCollector, ChangeSink, FileAccess, Fs, TouchRoute};
+use psyche_agent_runtime_vcs::git::GitRepo;
+use psyche_agent_runtime_vfs::{ChangeCollector, ChangeSink, FileAccess, Fs, TouchRoute};
 use napi::{bindgen_prelude::Buffer, threadsafe_function::ThreadsafeFunctionCallMode};
 use napi_derive::napi;
 use parking_lot::Mutex;
@@ -165,7 +165,7 @@ impl Tracked {
 				state = known.clone();
 				break;
 			}
-			if let Some(common) = lina_agent_runtime_vcs::git::worktree_common_dir_at(ancestor).ok()? {
+			if let Some(common) = psyche_agent_runtime_vcs::git::worktree_common_dir_at(ancestor).ok()? {
 				state = Directory::root(ancestor, &common);
 				self.cache(ancestor, &state);
 				break;
@@ -535,12 +535,12 @@ impl TouchSession {
 /// hook injection for bash runs.
 #[napi]
 pub fn has_seccomp_tracking() -> bool {
-	lina_agent_runtime_shell::has_seccomp_tracking()
+	psyche_agent_runtime_shell::has_seccomp_tracking()
 }
 
 #[cfg(test)]
 mod tests {
-	use lina_agent_runtime_vfs::{canonical_host_path as real_path, change_path};
+	use psyche_agent_runtime_vfs::{canonical_host_path as real_path, change_path};
 
 	use super::*;
 
@@ -726,19 +726,19 @@ mod tests {
 
 		let id = "eval-test-tracked-changes";
 		let session = TouchSession::open(id.to_owned(), None).expect("touch session");
-		use lina_agent_runtime_vfs::TouchDisposition::{Handled, SkipParent};
+		use psyche_agent_runtime_vfs::TouchDisposition::{Handled, SkipParent};
 		let canonical = real_path(&root).unwrap();
-		let filtered = |path: PathBuf| lina_agent_runtime_vfs::report_filtered_touch(id, &path);
+		let filtered = |path: PathBuf| psyche_agent_runtime_vfs::report_filtered_touch(id, &path);
 		assert_eq!(filtered(canonical.join("build/ignored")), SkipParent);
 		assert_eq!(filtered(canonical.join("skip.out")), Handled);
 		assert_eq!(filtered(canonical.join("build")), Handled);
 		assert_eq!(filtered(real_path(temp.path()).unwrap().join("outside")), SkipParent);
-		let send = |name: &str| lina_agent_runtime_vfs::report_touch(id, &root.join(name));
+		let send = |name: &str| psyche_agent_runtime_vfs::report_touch(id, &root.join(name));
 		let splice = |name: &str, old, new| {
-			lina_agent_runtime_vfs::report_splice(
+			psyche_agent_runtime_vfs::report_splice(
 				id,
 				&root.join(name),
-				lina_agent_runtime_vfs::TouchSplice {
+				psyche_agent_runtime_vfs::TouchSplice {
 					prefix: 0,
 					suffix: 0,
 					old:    Some(old),
@@ -923,10 +923,10 @@ mod tests {
 		)
 		.unwrap();
 		let splice = |p: &Path| {
-			assert!(lina_agent_runtime_vfs::report_splice(
+			assert!(psyche_agent_runtime_vfs::report_splice(
 				id,
 				p,
-				lina_agent_runtime_vfs::TouchSplice {
+				psyche_agent_runtime_vfs::TouchSplice {
 					prefix: 0,
 					suffix: 0,
 					old:    Some(b"a"),

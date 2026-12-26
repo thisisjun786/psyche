@@ -2,7 +2,7 @@
  * xAI OAuth endpoint discovery, identity, and billing helpers.
  */
 
-import { isRecord } from "@lina-agent-runtime/utils";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 

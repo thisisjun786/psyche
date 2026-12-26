@@ -12,25 +12,25 @@
  * helper itself is exercised directly.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AuthStorage, FetchImpl } from "@lina-agent-runtime/ai";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+import type { AuthStorage, FetchImpl } from "@psyche-agent-runtime/ai";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 import {
 	cfgProvidersWebSearchTimeoutSeconds,
 	cfgRetryFallbackChains,
-} from "@lina-agent-runtime/coding-agent/session/settings";
-import { ToolAbortError } from "@lina-agent-runtime/coding-agent/tools/tool-errors";
-import { runSearchQuery } from "@lina-agent-runtime/coding-agent/web/search";
-import * as provider from "@lina-agent-runtime/coding-agent/web/search/provider";
-import { searchAnthropic } from "@lina-agent-runtime/coding-agent/web/search/providers/anthropic";
-import type { SearchParams } from "@lina-agent-runtime/coding-agent/web/search/providers/base";
-import { searchBrave } from "@lina-agent-runtime/coding-agent/web/search/providers/brave";
-import { withHardTimeout } from "@lina-agent-runtime/coding-agent/web/search/providers/utils";
+} from "@psyche-agent-runtime/coding-agent/session/settings";
+import { ToolAbortError } from "@psyche-agent-runtime/coding-agent/tools/tool-errors";
+import { runSearchQuery } from "@psyche-agent-runtime/coding-agent/web/search";
+import * as provider from "@psyche-agent-runtime/coding-agent/web/search/provider";
+import { searchAnthropic } from "@psyche-agent-runtime/coding-agent/web/search/providers/anthropic";
+import type { SearchParams } from "@psyche-agent-runtime/coding-agent/web/search/providers/base";
+import { searchBrave } from "@psyche-agent-runtime/coding-agent/web/search/providers/brave";
+import { withHardTimeout } from "@psyche-agent-runtime/coding-agent/web/search/providers/utils";
 import {
 	type SearchProviderId,
 	SearchProviderError,
 	type SearchResponse,
-} from "@lina-agent-runtime/coding-agent/web/search/types";
+} from "@psyche-agent-runtime/coding-agent/web/search/types";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 
 const openAuthStorages: AuthStorage[] = [];

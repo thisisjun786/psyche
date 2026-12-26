@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { getBundledModel, getBundledModels } from "@lina-agent-runtime/catalog/models";
-import { helmcodeModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { Model } from "@lina-agent-runtime/catalog/types";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { getBundledModel, getBundledModels } from "@psyche-agent-runtime/catalog/models";
+import { helmcodeModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { Model } from "@psyche-agent-runtime/catalog/types";
 import { type FetchCall, listFetch, withTempDir } from "./helpers/ucatalog2";
 
 /** helmcode.com/docs/models "Controlling reasoning"; host class ladders would send `xhigh`. */

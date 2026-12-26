@@ -12,7 +12,7 @@ import {
 	readSalvageableRows,
 	type SqliteFileIdentity,
 	sqliteFileIdentity,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import { matchingExcerpt, type WordQuery, wordQuery } from "./search-query";
 import { closeSessionIndex, salvageSessionIndex } from "./session-index";
 import { inWindow, type TimeWindow } from "./time-window";

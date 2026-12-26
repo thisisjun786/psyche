@@ -1,4 +1,4 @@
-import { removeSyncWithRetries } from "@lina-agent-runtime/utils";
+import { removeSyncWithRetries } from "@psyche-agent-runtime/utils";
 
 export interface TempHomeState {
 	tempDir: string;

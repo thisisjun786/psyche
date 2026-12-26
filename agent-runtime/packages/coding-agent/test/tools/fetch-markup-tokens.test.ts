@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
 import { mockFetch } from "../helpers/fetch-mock";
 import { toolSession } from "../helpers/ucodingagen7";
 

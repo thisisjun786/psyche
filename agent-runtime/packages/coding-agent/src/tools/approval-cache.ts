@@ -2,8 +2,8 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ToolTier } from "@lina-agent-runtime/agent-core";
-import { getAgentDir, logger, resolveEquivalentPath } from "@lina-agent-runtime/utils";
+import type { ToolTier } from "@psyche-agent-runtime/agent-core";
+import { getAgentDir, logger, resolveEquivalentPath } from "@psyche-agent-runtime/utils";
 
 export const APPROVAL_CACHE_FILENAME = "approval-cache.db";
 

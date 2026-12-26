@@ -8,8 +8,8 @@
  *   deferrals, but keeps consent, live credit eligibility, terminal dedupe, and account cooldown.
  */
 import { describe, expect, it } from "bun:test";
-import type { ResetCreditAccountStatus, UsageReport } from "@lina-agent-runtime/ai";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+import type { ResetCreditAccountStatus, UsageReport } from "@psyche-agent-runtime/ai";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 import {
 	ATTEMPT_COOLDOWN_MS,
 	blockedAttemptKey,
@@ -21,8 +21,8 @@ import {
 	resetWindowMode,
 	SALVAGE_MIN_USED_FRACTION,
 	salvageAttemptKey,
-} from "@lina-agent-runtime/coding-agent/session/codex-auto-reset";
-import { resetWindowModes } from "@lina-agent-runtime/coding-agent/session/settings";
+} from "@psyche-agent-runtime/coding-agent/session/codex-auto-reset";
+import { resetWindowModes } from "@psyche-agent-runtime/coding-agent/session/settings";
 
 // Epoch ms divisible by 60_000 so minute-boundary reset/expiry times let the
 // debounce-jitter cases reason about bucket crossings precisely.

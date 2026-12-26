@@ -1,9 +1,9 @@
 /** Shared isolation lifecycle: prepare repo root, run in isolated workspace, capture, and merge back. */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type * as natives from "@lina-agent-runtime/natives";
-import * as vcs from "@lina-agent-runtime/natives/vcs";
-import { postmortem, prompt } from "@lina-agent-runtime/utils";
+import type * as natives from "@psyche-agent-runtime/natives";
+import * as vcs from "@psyche-agent-runtime/natives/vcs";
+import { postmortem, prompt } from "@psyche-agent-runtime/utils";
 import isolationErrorTemplate from "../prompts/tools/isolation-error.md" with { type: "text" };
 import isolationSummaryTemplate from "../prompts/tools/isolation-summary.md" with { type: "text" };
 import {

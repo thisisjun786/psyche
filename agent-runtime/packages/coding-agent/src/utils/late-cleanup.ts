@@ -1,4 +1,4 @@
-import { logger } from "@lina-agent-runtime/utils";
+import { logger } from "@psyche-agent-runtime/utils";
 
 const pendingCleanups = new Set<Promise<void>>();
 

@@ -1,7 +1,7 @@
 /**
  * Shared command execution utilities for hooks and custom tools.
  */
-import { ptree } from "@lina-agent-runtime/utils";
+import { ptree } from "@psyche-agent-runtime/utils";
 
 /**
  * Options for executing shell commands.

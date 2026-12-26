@@ -1,24 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent } from "@lina-agent-runtime/agent-core";
-import * as compactionModule from "@lina-agent-runtime/agent-core/compaction";
-import * as ai from "@lina-agent-runtime/ai";
-import type { Context, Model } from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { retryTransientCompletion } from "@lina-agent-runtime/ai/oneshot-retry";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { type GeneratedProvider, getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import { Agent } from "@psyche-agent-runtime/agent-core";
+import * as compactionModule from "@psyche-agent-runtime/agent-core/compaction";
+import * as ai from "@psyche-agent-runtime/ai";
+import type { Context, Model } from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { retryTransientCompletion } from "@psyche-agent-runtime/ai/oneshot-retry";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { type GeneratedProvider, getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import {
 	cfgRetryBaseDelayMs,
 	cfgRetryEnabled,
 	cfgRetryMaxRetries,
-} from "@lina-agent-runtime/coding-agent/session/settings";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/settings";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";
 import { getTestModel } from "./helpers/model-fixtures";
 import { assistantMsg, userMsg } from "./utilities";

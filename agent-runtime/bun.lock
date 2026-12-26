@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "lina-agent-runtime",
+      "name": "psyche-agent-runtime",
       "devDependencies": {
         "@types/bun": "catalog:",
         "lint-staged": "catalog:",
@@ -14,59 +14,59 @@
       },
     },
     "packages/agent": {
-      "name": "@lina-agent-runtime/agent-core",
+      "name": "@psyche-agent-runtime/agent-core",
       "version": "19.4.6",
       "dependencies": {
-        "@lina-agent-runtime/ai": "catalog:",
-        "@lina-agent-runtime/catalog": "catalog:",
-        "@lina-agent-runtime/natives": "catalog:",
-        "@lina-agent-runtime/utils": "catalog:",
-        "@lina-agent-runtime/wire": "catalog:",
+        "@psyche-agent-runtime/ai": "catalog:",
+        "@psyche-agent-runtime/catalog": "catalog:",
+        "@psyche-agent-runtime/natives": "catalog:",
+        "@psyche-agent-runtime/utils": "catalog:",
+        "@psyche-agent-runtime/wire": "catalog:",
       },
       "devDependencies": {
-        "@lina-agent-runtime/schema": "catalog:",
+        "@psyche-agent-runtime/schema": "catalog:",
         "@types/bun": "catalog:",
       },
     },
     "packages/ai": {
-      "name": "@lina-agent-runtime/ai",
+      "name": "@psyche-agent-runtime/ai",
       "version": "19.4.6",
       "dependencies": {
-        "@lina-agent-runtime/schema": "catalog:",
-        "@lina-agent-runtime/catalog": "catalog:",
-        "@lina-agent-runtime/natives": "catalog:",
-        "@lina-agent-runtime/utils": "catalog:",
-        "@lina-agent-runtime/wire": "catalog:",
+        "@psyche-agent-runtime/catalog": "catalog:",
+        "@psyche-agent-runtime/natives": "catalog:",
+        "@psyche-agent-runtime/schema": "catalog:",
+        "@psyche-agent-runtime/utils": "catalog:",
+        "@psyche-agent-runtime/wire": "catalog:",
       },
       "devDependencies": {
         "@types/bun": "catalog:",
       },
     },
     "packages/catalog": {
-      "name": "@lina-agent-runtime/catalog",
+      "name": "@psyche-agent-runtime/catalog",
       "version": "19.4.6",
       "dependencies": {
-        "@lina-agent-runtime/schema": "catalog:",
-        "@lina-agent-runtime/utils": "catalog:",
+        "@psyche-agent-runtime/schema": "catalog:",
+        "@psyche-agent-runtime/utils": "catalog:",
       },
       "devDependencies": {
         "@bgotink/kdl": "0.4.2",
-        "@lina-agent-runtime/ai": "catalog:",
+        "@psyche-agent-runtime/ai": "catalog:",
         "@types/bun": "catalog:",
       },
     },
     "packages/coding-agent": {
-      "name": "@lina-agent-runtime/coding-agent",
+      "name": "@psyche-agent-runtime/coding-agent",
       "version": "19.4.6",
       "dependencies": {
         "@babel/parser": "catalog:",
-        "@lina-agent-runtime/schema": "catalog:",
-        "@lina-agent-runtime/agent-core": "catalog:",
-        "@lina-agent-runtime/ai": "catalog:",
-        "@lina-agent-runtime/catalog": "catalog:",
-        "@lina-agent-runtime/natives": "catalog:",
-        "@lina-agent-runtime/utils": "catalog:",
-        "@lina-agent-runtime/wire": "catalog:",
+        "@psyche-agent-runtime/agent-core": "catalog:",
+        "@psyche-agent-runtime/ai": "catalog:",
+        "@psyche-agent-runtime/catalog": "catalog:",
+        "@psyche-agent-runtime/natives": "catalog:",
+        "@psyche-agent-runtime/schema": "catalog:",
+        "@psyche-agent-runtime/utils": "catalog:",
+        "@psyche-agent-runtime/wire": "catalog:",
         "yaml": "catalog:",
       },
       "devDependencies": {
@@ -75,7 +75,7 @@
       },
     },
     "packages/natives": {
-      "name": "@lina-agent-runtime/natives",
+      "name": "@psyche-agent-runtime/natives",
       "version": "19.4.6",
       "devDependencies": {
         "@napi-rs/cli": "catalog:",
@@ -89,7 +89,7 @@
       },
     },
     "packages/omptype": {
-      "name": "@lina-agent-runtime/schema",
+      "name": "@psyche-agent-runtime/schema",
       "version": "19.4.6",
       "devDependencies": {
         "@sinclair/typebox": "^0.34.0",
@@ -97,18 +97,18 @@
       },
     },
     "packages/utils": {
-      "name": "@lina-agent-runtime/utils",
+      "name": "@psyche-agent-runtime/utils",
       "version": "19.4.6",
       "dependencies": {
-        "@lina-agent-runtime/schema": "catalog:",
-        "@lina-agent-runtime/natives": "catalog:",
+        "@psyche-agent-runtime/natives": "catalog:",
+        "@psyche-agent-runtime/schema": "catalog:",
       },
       "devDependencies": {
         "@types/bun": "catalog:",
       },
     },
     "packages/wire": {
-      "name": "@lina-agent-runtime/wire",
+      "name": "@psyche-agent-runtime/wire",
       "version": "19.4.6",
       "devDependencies": {
         "@types/bun": "catalog:",
@@ -124,14 +124,14 @@
     "@babel/traverse": "^8.1.3",
     "@babel/types": "^8.1.3",
     "@napi-rs/cli": "3.11.1",
-    "@lina-agent-runtime/schema": "19.4.6",
-    "@lina-agent-runtime/agent-core": "19.4.6",
-    "@lina-agent-runtime/ai": "19.4.6",
-    "@lina-agent-runtime/catalog": "19.4.6",
-    "@lina-agent-runtime/coding-agent": "19.4.6",
-    "@lina-agent-runtime/natives": "19.4.6",
-    "@lina-agent-runtime/utils": "19.4.6",
-    "@lina-agent-runtime/wire": "19.4.6",
+    "@psyche-agent-runtime/agent-core": "19.4.6",
+    "@psyche-agent-runtime/ai": "19.4.6",
+    "@psyche-agent-runtime/catalog": "19.4.6",
+    "@psyche-agent-runtime/coding-agent": "19.4.6",
+    "@psyche-agent-runtime/natives": "19.4.6",
+    "@psyche-agent-runtime/schema": "19.4.6",
+    "@psyche-agent-runtime/utils": "19.4.6",
+    "@psyche-agent-runtime/wire": "19.4.6",
     "@types/bun": "^1.4.5",
     "lint-staged": "^17.6.2",
     "oxfmt": "^0.80.0",
@@ -319,22 +319,6 @@
 
     "@octokit/types": ["@octokit/types@18.0.0", "", { "dependencies": { "@octokit/openapi-types": "^29.0.1" } }, "sha512-l6bAF43PNxkJp6g+W4PjoUSSkxHomXw2nOum5CTftJz1NlV3vu93NImgOYtLf6CbBUb5j+fiuzW0PPQ5JTSvZA=="],
 
-    "@lina-agent-runtime/schema": ["@lina-agent-runtime/schema@workspace:packages/omptype"],
-
-    "@lina-agent-runtime/agent-core": ["@lina-agent-runtime/agent-core@workspace:packages/agent"],
-
-    "@lina-agent-runtime/ai": ["@lina-agent-runtime/ai@workspace:packages/ai"],
-
-    "@lina-agent-runtime/catalog": ["@lina-agent-runtime/catalog@workspace:packages/catalog"],
-
-    "@lina-agent-runtime/coding-agent": ["@lina-agent-runtime/coding-agent@workspace:packages/coding-agent"],
-
-    "@lina-agent-runtime/natives": ["@lina-agent-runtime/natives@workspace:packages/natives"],
-
-    "@lina-agent-runtime/utils": ["@lina-agent-runtime/utils@workspace:packages/utils"],
-
-    "@lina-agent-runtime/wire": ["@lina-agent-runtime/wire@workspace:packages/wire"],
-
     "@oxfmt/binding-android-arm-eabi": ["@oxfmt/binding-android-arm-eabi@0.80.0", "", { "os": "android", "cpu": "arm" }, "sha512-IKgbKL684l/0zb1yAIr7YkqmUsZmO6O02ELkb+78SLFsDJAJxCtPtLypHGUGNpeOrsdIHXIZMxYGo/9QYSHuhg=="],
 
     "@oxfmt/binding-android-arm64": ["@oxfmt/binding-android-arm64@0.80.0", "", { "os": "android", "cpu": "arm64" }, "sha512-fGqMAgBeKlE1CsnpKNuIlahJmJgYxLrOiwacsYdqK0fv8hu7flDAQN0MTa5joCoc0gfLV/RJKAKp0b6FsODGYQ=="],
@@ -410,6 +394,22 @@
     "@oxlint/binding-win32-ia32-msvc": ["@oxlint/binding-win32-ia32-msvc@1.95.0", "", { "os": "win32", "cpu": "ia32" }, "sha512-54MeQvLRXkJqF1nEFs7wb73SrnurZJQy9fVK4NdEwumNKVwyUUxpGHhvfDMIY2NqJZS7kz0pY9uVty5664Gt1Q=="],
 
     "@oxlint/binding-win32-x64-msvc": ["@oxlint/binding-win32-x64-msvc@1.95.0", "", { "os": "win32", "cpu": "x64" }, "sha512-I/Fn+Fed1qzb1k2uRjMe2VRtRN1+ZObyU+E76B6v/Ul3Z6JdeAW5zBHSe0n5d8a0ZyU4iorzVy0Rw9LYgo3MSQ=="],
+
+    "@psyche-agent-runtime/agent-core": ["@psyche-agent-runtime/agent-core@workspace:packages/agent"],
+
+    "@psyche-agent-runtime/ai": ["@psyche-agent-runtime/ai@workspace:packages/ai"],
+
+    "@psyche-agent-runtime/catalog": ["@psyche-agent-runtime/catalog@workspace:packages/catalog"],
+
+    "@psyche-agent-runtime/coding-agent": ["@psyche-agent-runtime/coding-agent@workspace:packages/coding-agent"],
+
+    "@psyche-agent-runtime/natives": ["@psyche-agent-runtime/natives@workspace:packages/natives"],
+
+    "@psyche-agent-runtime/schema": ["@psyche-agent-runtime/schema@workspace:packages/omptype"],
+
+    "@psyche-agent-runtime/utils": ["@psyche-agent-runtime/utils@workspace:packages/utils"],
+
+    "@psyche-agent-runtime/wire": ["@psyche-agent-runtime/wire@workspace:packages/wire"],
 
     "@sinclair/typebox": ["@sinclair/typebox@0.34.52", "", {}, "sha512-XiMQh7qqVlxZzcVD+kkGMNGMzcTrDMLWI7S4x7z1MkCkbDPrekpZXEUK0eZqZFMuHQg2a2DZOcDIh9o5v3Gonw=="],
 

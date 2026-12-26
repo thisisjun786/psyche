@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { fixtureModel, withTempDir } from "./helpers/ucatalog1";
 import * as path from "node:path";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { calculateCost } from "@lina-agent-runtime/catalog/models";
-import { xaiModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import { type Api, type Usage } from "@lina-agent-runtime/catalog/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { calculateCost } from "@psyche-agent-runtime/catalog/models";
+import { xaiModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import { type Api, type Usage } from "@psyche-agent-runtime/catalog/types";
 import { applyPricingPeerFallback } from "../scripts/generated-policies";
 
 const baseUrl = "https://api.x.ai/v1";

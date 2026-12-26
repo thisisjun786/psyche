@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { loadAllMCPConfigs } from "@lina-agent-runtime/coding-agent/mcp/config";
-import "@lina-agent-runtime/coding-agent/discovery";
+import { loadAllMCPConfigs } from "@psyche-agent-runtime/coding-agent/mcp/config";
+import "@psyche-agent-runtime/coding-agent/discovery";
 import { useMcpConfigFixture } from "./helpers/Ucodingagen29";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const CONNECTION = { type: "http", url: "https://mcp.example/mcp" } as const;
 

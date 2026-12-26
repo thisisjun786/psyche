@@ -1,6 +1,6 @@
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
 
 export function toolSession(cwd: string, overrides: Partial<ToolSession> = {}): ToolSession {
 	return {

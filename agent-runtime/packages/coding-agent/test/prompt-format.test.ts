@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { prompt } from "@lina-agent-runtime/utils";
+import { prompt } from "@psyche-agent-runtime/utils";
 
 describe("prompt.format renderPhase", () => {
 	test("pre-render preserves indentation on statement lines", () => {

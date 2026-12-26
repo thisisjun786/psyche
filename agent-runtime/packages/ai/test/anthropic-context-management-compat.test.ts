@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import { completeSimple } from "@lina-agent-runtime/ai/stream";
-import type { Context, FetchImpl, ModelSpec } from "@lina-agent-runtime/ai/types";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import { completeSimple } from "@psyche-agent-runtime/ai/stream";
+import type { Context, FetchImpl, ModelSpec } from "@psyche-agent-runtime/ai/types";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
 import { textEvents } from "./helpers/tai10-anthropic";
 import { testModel, userMessage } from "./helpers/uai7";
 

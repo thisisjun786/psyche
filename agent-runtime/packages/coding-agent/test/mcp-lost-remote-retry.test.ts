@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { disposeLocalMcpHost } from "@lina-agent-runtime/coding-agent/mcp/host/local";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import type { McpConnectionStatusEvent } from "@lina-agent-runtime/coding-agent/mcp/startup-events";
-import type { MCPTool } from "@lina-agent-runtime/coding-agent/mcp/tool-bridge";
-import type { MCPHttpServerConfig } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { disposeLocalMcpHost } from "@psyche-agent-runtime/coding-agent/mcp/host/local";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import type { McpConnectionStatusEvent } from "@psyche-agent-runtime/coding-agent/mcp/startup-events";
+import type { MCPTool } from "@psyche-agent-runtime/coding-agent/mcp/tool-bridge";
+import type { MCPHttpServerConfig } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { type FlakyHttpMcpServer, startFlakyHttpMcpServer } from "./fixtures/flaky-http-mcp";
 
 const GUARD_MS = 5_000;

@@ -5,12 +5,12 @@
  * Each writer `close()` parks on a gate here so the race window is deterministic.
  */
 import { describe, expect, it } from "bun:test";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import {
 	MemorySessionStorage,
 	type SessionStorageWriter,
-} from "@lina-agent-runtime/coding-agent/session/session-storage";
+} from "@psyche-agent-runtime/coding-agent/session/session-storage";
 
 class CloseHoldingStorage extends MemorySessionStorage {
 	readonly closeGates: Array<PromiseWithResolvers<void>> = [];

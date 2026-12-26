@@ -12,8 +12,8 @@
  * Compared to AJV this is single-pass, synchronous, dependency-free, and
  * tolerates non-standard shapes (`nullable`) that LLM-emitted schemas carry.
  */
-import { parseLocalRefPointer } from "@lina-agent-runtime/schema";
-import { isRecord, logger } from "@lina-agent-runtime/utils";
+import { parseLocalRefPointer } from "@psyche-agent-runtime/schema";
+import { isRecord, logger } from "@psyche-agent-runtime/utils";
 import { areJsonValuesEqual } from "./equality";
 import { stamp } from "./stamps";
 

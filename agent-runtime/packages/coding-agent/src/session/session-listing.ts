@@ -1,14 +1,14 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Message } from "@lina-agent-runtime/ai";
-import { getSessionsDir } from "@lina-agent-runtime/utils/dirs";
-import { hasFsCode, isEacces, isEnoent, isEnotdir } from "@lina-agent-runtime/utils/fs-error";
-import * as logger from "@lina-agent-runtime/utils/logger";
-import { LRUCache } from "@lina-agent-runtime/utils/lru";
-import { parseJsonlLenient } from "@lina-agent-runtime/utils/stream";
-import { singleLine, stripControl } from "@lina-agent-runtime/utils/text-helpers";
-import { toError } from "@lina-agent-runtime/utils/type-guards";
+import type { Message } from "@psyche-agent-runtime/ai";
+import { getSessionsDir } from "@psyche-agent-runtime/utils/dirs";
+import { hasFsCode, isEacces, isEnoent, isEnotdir } from "@psyche-agent-runtime/utils/fs-error";
+import * as logger from "@psyche-agent-runtime/utils/logger";
+import { LRUCache } from "@psyche-agent-runtime/utils/lru";
+import { parseJsonlLenient } from "@psyche-agent-runtime/utils/stream";
+import { singleLine, stripControl } from "@psyche-agent-runtime/utils/text-helpers";
+import { toError } from "@psyche-agent-runtime/utils/type-guards";
 import { recordText } from "./conversation-tree";
 import {
 	parseSessionForkTrigger,

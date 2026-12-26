@@ -2,18 +2,18 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { EditTool } from "@lina-agent-runtime/coding-agent/edit";
-import { createTools, type ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ReadTool, SNAPSHOT_MAX_BYTES } from "@lina-agent-runtime/coding-agent/tools/read";
-import { wrapToolWithMetaNotice } from "@lina-agent-runtime/coding-agent/tools/output-meta";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { EditTool } from "@psyche-agent-runtime/coding-agent/edit";
+import { createTools, type ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ReadTool, SNAPSHOT_MAX_BYTES } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { wrapToolWithMetaNotice } from "@psyche-agent-runtime/coding-agent/tools/output-meta";
 import {
 	cfgReadDefaultLimit,
 	cfgToolsArtifactSpillThreshold,
 	cfgToolsOutputMaxColumns,
-} from "@lina-agent-runtime/coding-agent/tools/settings";
-import { hashlineFileHash } from "@lina-agent-runtime/natives";
-import { removeWithRetries } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/tools/settings";
+import { hashlineFileHash } from "@psyche-agent-runtime/natives";
+import { removeWithRetries } from "@psyche-agent-runtime/utils";
 
 import { fileToolSession, textOutput } from "./helpers/Ucodingagen26";
 

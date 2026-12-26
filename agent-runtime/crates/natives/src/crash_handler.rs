@@ -1,7 +1,7 @@
 //! Native crash diagnostics.
 //!
 //! Installs Rust-side panic and allocation-error hooks the first time the
-//! native module loads, so any crash inside `lina-agent-runtime-natives` writes
+//! native module loads, so any crash inside `psyche-agent-runtime-natives` writes
 //! an actionable record (thread, payload, backtrace) to disk and to stderr
 //! before the host process exits.
 //!
@@ -144,7 +144,7 @@ fn blocking_task_panic_scope_active() -> bool {
 }
 
 fn panic_disposition() -> PanicDisposition {
-	if blocking_task_panic_scope_active() || lina_agent_runtime_shell::panic_scope_active() {
+	if blocking_task_panic_scope_active() || psyche_agent_runtime_shell::panic_scope_active() {
 		PanicDisposition::LoggedRecoverable
 	} else {
 		PanicDisposition::Fatal
@@ -210,7 +210,7 @@ fn report_header(kind: CrashKind) -> String {
 	let thread_name = thread::current().name().unwrap_or("<unnamed>").to_owned();
 	let now_ms = unix_millis();
 	let mut out = format!(
-		"lina-agent-runtime-natives {kind} crash\npid:       {pid}\nthread:    \
+		"psyche-agent-runtime-natives {kind} crash\npid:       {pid}\nthread:    \
 		 {thread_name}\ntimestamp: {now_ms} (unix ms)\n",
 		kind = kind.as_str(),
 		pid = process::id(),
@@ -530,7 +530,7 @@ fn persist(report: &str, kind: CrashKind, echo_stderr: bool) {
 		if echo_stderr {
 			let _ = writeln!(
 				std::io::stderr(),
-				"lina-agent-runtime-natives crash report written to {}",
+				"psyche-agent-runtime-natives crash report written to {}",
 				path.display()
 			);
 		}
@@ -715,7 +715,7 @@ mod tests {
 		let layout = Layout::from_size_align(7714, 8).unwrap();
 		let report = format_alloc_report(layout);
 		assert!(
-			report.contains("lina-agent-runtime-natives alloc crash"),
+			report.contains("psyche-agent-runtime-natives alloc crash"),
 			"report missing header: {report}"
 		);
 		assert!(report.contains("module:    "), "report missing module base header: {report}");

@@ -1,15 +1,15 @@
 import { deserialize, serialize } from "bun:jsc";
 import * as path from "node:path";
-import type { ApiKeyResolver, FetchImpl, ResolvedApiKey, UsageProvider } from "@lina-agent-runtime/ai";
-import { type AuthApiKeyOptions, type AuthPeekOptions, oauthAccountKey } from "@lina-agent-runtime/ai/auth-storage";
-import { registerCustomApi, unregisterCustomApis } from "@lina-agent-runtime/ai/api-registry";
-import { getProviderHooks, type ProviderHooks, setProviderHooks } from "@lina-agent-runtime/ai/provider-hooks";
-import { registerOAuthProvider, unregisterOAuthProvider, unregisterOAuthProviders } from "@lina-agent-runtime/ai/oauth";
-import type { OAuthCredentials, OAuthLoginCallbacks } from "@lina-agent-runtime/ai/oauth/types";
-import { getProviderDefinition } from "@lina-agent-runtime/ai/registry";
-import { getEnvApiKey } from "@lina-agent-runtime/ai/env-api-key";
-import { OAuthRefreshUnavailableError } from "@lina-agent-runtime/ai/error";
-import { serviceTierOffersByAccount } from "@lina-agent-runtime/ai/types";
+import type { ApiKeyResolver, FetchImpl, ResolvedApiKey, UsageProvider } from "@psyche-agent-runtime/ai";
+import { type AuthApiKeyOptions, type AuthPeekOptions, oauthAccountKey } from "@psyche-agent-runtime/ai/auth-storage";
+import { registerCustomApi, unregisterCustomApis } from "@psyche-agent-runtime/ai/api-registry";
+import { getProviderHooks, type ProviderHooks, setProviderHooks } from "@psyche-agent-runtime/ai/provider-hooks";
+import { registerOAuthProvider, unregisterOAuthProvider, unregisterOAuthProviders } from "@psyche-agent-runtime/ai/oauth";
+import type { OAuthCredentials, OAuthLoginCallbacks } from "@psyche-agent-runtime/ai/oauth/types";
+import { getProviderDefinition } from "@psyche-agent-runtime/ai/registry";
+import { getEnvApiKey } from "@psyche-agent-runtime/ai/env-api-key";
+import { OAuthRefreshUnavailableError } from "@psyche-agent-runtime/ai/error";
+import { serviceTierOffersByAccount } from "@psyche-agent-runtime/ai/types";
 import type {
 	Api,
 	Context,
@@ -19,35 +19,35 @@ import type {
 	SimpleStreamOptions,
 	StreamOptions,
 	ThinkingConfig,
-} from "@lina-agent-runtime/ai/types";
-import type { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { litellmUsageProvider } from "@lina-agent-runtime/ai/usage/litellm";
-import { buildDiscoveredModel, buildModel, nextBuildPriceChange } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/types";
+import type { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { litellmUsageProvider } from "@psyche-agent-runtime/ai/usage/litellm";
+import { buildDiscoveredModel, buildModel, nextBuildPriceChange } from "@psyche-agent-runtime/catalog/build";
 import {
 	cascadeRulesRevision,
 	catalogAxisProviders,
 	hasRuntimeProviderRules,
 	setRuntimeProviderRule,
-} from "@lina-agent-runtime/catalog/compat/cascade";
+} from "@psyche-agent-runtime/catalog/compat/cascade";
 import { setFallbackProviderImageBudget } from "../session/provider-image-budget";
-import { collapseBuiltVariants } from "@lina-agent-runtime/catalog/compat/collapse";
+import { collapseBuiltVariants } from "@psyche-agent-runtime/catalog/compat/collapse";
 import {
 	readEndpointTypeDetection,
 	writeEndpointTypeDetection,
-} from "@lina-agent-runtime/catalog/compat/endpoint-detection";
-import { UNREGISTERED_PROVIDERS } from "@lina-agent-runtime/catalog/compat/unregistered-providers";
+} from "@psyche-agent-runtime/catalog/compat/endpoint-detection";
+import { UNREGISTERED_PROVIDERS } from "@psyche-agent-runtime/catalog/compat/unregistered-providers";
 import {
 	clampCodexContextWindow,
 	clampsContextOverride,
 	resolveMaxContextWindow,
-} from "@lina-agent-runtime/catalog/compat/context-window";
-import { hasVertexUrlTemplate, vertexUrlTemplateValues } from "@lina-agent-runtime/catalog/hosts";
-import { getBundledModelReferenceIndex } from "@lina-agent-runtime/catalog/identity/bundled";
+} from "@psyche-agent-runtime/catalog/compat/context-window";
+import { hasVertexUrlTemplate, vertexUrlTemplateValues } from "@psyche-agent-runtime/catalog/hosts";
+import { getBundledModelReferenceIndex } from "@psyche-agent-runtime/catalog/identity/bundled";
 import {
 	applyCatalogMetrics,
 	CatalogMetricsIndex,
 	catalogMetricsOf,
-} from "@lina-agent-runtime/catalog/identity/metrics";
+} from "@psyche-agent-runtime/catalog/identity/metrics";
 import {
 	areModelCacheRowsAbsent,
 	type CacheEntry,
@@ -61,7 +61,7 @@ import {
 	retainModelCacheConnection,
 	staticCatalogSources,
 	writeComposedCatalog,
-} from "@lina-agent-runtime/catalog/model-cache";
+} from "@psyche-agent-runtime/catalog/model-cache";
 import {
 	createModelManager,
 	DEFAULT_CACHE_TTL_MS,
@@ -70,13 +70,13 @@ import {
 	type ModelRefreshStrategy,
 	resolveProviderModels,
 	shouldFetchRemoteSources,
-} from "@lina-agent-runtime/catalog/model-manager";
+} from "@psyche-agent-runtime/catalog/model-manager";
 import {
 	getBundledCatalogHash,
 	getBundledModels,
 	getBundledModelSlice,
 	getBundledProviders,
-} from "@lina-agent-runtime/catalog/models";
+} from "@psyche-agent-runtime/catalog/models";
 import {
 	isCredentialScopedModelCacheProvider,
 	kiroModelManagerOptions,
@@ -89,12 +89,12 @@ import {
 	resolveModelCacheProviderId,
 	resolveOllamaModelCacheProviderId,
 	resolvePiNativeModelCacheProviderId,
-} from "@lina-agent-runtime/catalog/provider-models";
-import { toModelSpec } from "@lina-agent-runtime/catalog/provider-models/bundled-references";
-import { withThinkingCapability } from "@lina-agent-runtime/catalog/thinking-capability";
-import { apiServesKind, modelKind, type ModelKind } from "@lina-agent-runtime/catalog/types";
-import { isOfficialCodexApiUrl } from "@lina-agent-runtime/catalog/wire/codex";
-import { getAgentDir, isBunTestRuntime, logger, wrapFetchForExtraCa } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/provider-models";
+import { toModelSpec } from "@psyche-agent-runtime/catalog/provider-models/bundled-references";
+import { withThinkingCapability } from "@psyche-agent-runtime/catalog/thinking-capability";
+import { apiServesKind, modelKind, type ModelKind } from "@psyche-agent-runtime/catalog/types";
+import { isOfficialCodexApiUrl } from "@psyche-agent-runtime/catalog/wire/codex";
+import { getAgentDir, isBunTestRuntime, logger, wrapFetchForExtraCa } from "@psyche-agent-runtime/utils";
 import { groupModelCandidates, resolveProviderModelReference } from "../config/model-resolver";
 import type { AuthStorage } from "../session/auth-storage";
 import { redactUrlForLog } from "../utils/redact-url";

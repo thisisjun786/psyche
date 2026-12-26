@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import { Process } from "@lina-agent-runtime/natives";
-import { type ChildProcess, spawn } from "@lina-agent-runtime/utils/ptree";
+import { Process } from "@psyche-agent-runtime/natives";
+import { type ChildProcess, spawn } from "@psyche-agent-runtime/utils/ptree";
 
 afterEach(() => {
 	vi.restoreAllMocks();

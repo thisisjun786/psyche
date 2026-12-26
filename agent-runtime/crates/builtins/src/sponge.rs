@@ -1,7 +1,7 @@
 //! `sponge` builtin: soak up all of standard input before writing it to a file
 //! or standard output.
 //!
-//! Ported from lina-agent-runtime-shell's in-process implementation of the moreutils tool. The
+//! Ported from psyche-agent-runtime-shell's in-process implementation of the moreutils tool. The
 //! delayed open makes `command < file | sponge file` safe: the destination is
 //! not opened or truncated until its former contents have reached EOF.
 
@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use lina_agent_runtime_vfs::{BlockingFs, OpenOptions};
+use psyche_agent_runtime_vfs::{BlockingFs, OpenOptions};
 
 use crate::{
 	atomic_write,

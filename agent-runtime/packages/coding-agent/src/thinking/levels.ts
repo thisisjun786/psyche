@@ -1,8 +1,8 @@
-import { type ResolvedThinkingLevel, ThinkingLevel } from "@lina-agent-runtime/agent-core/thinking";
-import { Effort, THINKING_EFFORTS } from "@lina-agent-runtime/catalog/effort";
-import { clampThinkingLevelForModel, getSupportedEfforts } from "@lina-agent-runtime/catalog/model-thinking";
-import { routedModelsAreEqual } from "@lina-agent-runtime/catalog/models";
-import type { Model } from "@lina-agent-runtime/catalog/types";
+import { type ResolvedThinkingLevel, ThinkingLevel } from "@psyche-agent-runtime/agent-core/thinking";
+import { Effort, THINKING_EFFORTS } from "@psyche-agent-runtime/catalog/effort";
+import { clampThinkingLevelForModel, getSupportedEfforts } from "@psyche-agent-runtime/catalog/model-thinking";
+import { routedModelsAreEqual } from "@psyche-agent-runtime/catalog/models";
+import type { Model } from "@psyche-agent-runtime/catalog/types";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
 
 export interface ThinkingLevelMetadata {

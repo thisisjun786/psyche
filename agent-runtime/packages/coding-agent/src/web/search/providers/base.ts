@@ -1,4 +1,4 @@
-import type { Api, AuthStorage, FetchImpl, Model } from "@lina-agent-runtime/ai";
+import type { Api, AuthStorage, FetchImpl, Model } from "@psyche-agent-runtime/ai";
 import type { MaskParts } from "../../../tools/streaming-output";
 import type { ConfiguredThinkingLevel } from "../../../utils/render-utils";
 import type { ModelRegistry } from "../../../config/model-registry";

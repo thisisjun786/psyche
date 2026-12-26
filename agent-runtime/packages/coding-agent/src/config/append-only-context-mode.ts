@@ -1,5 +1,5 @@
-import { prefersAppendOnlyContext } from "@lina-agent-runtime/catalog/compat/behavior";
-import { hasLocalLoopbackBaseUrl, hostMatchesUrl } from "@lina-agent-runtime/catalog/hosts";
+import { prefersAppendOnlyContext } from "@psyche-agent-runtime/catalog/compat/behavior";
+import { hasLocalLoopbackBaseUrl, hostMatchesUrl } from "@psyche-agent-runtime/catalog/hosts";
 
 /** Provider metadata needed to resolve append-only context mode. */
 export interface AppendOnlyContextModel {

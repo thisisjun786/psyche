@@ -6,13 +6,13 @@ import { assertSearchedJudged, assertTargetsJudged, judgedCall, type JudgedCall 
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { type } from "@lina-agent-runtime/schema";
+import { type } from "@psyche-agent-runtime/schema";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
-} from "@lina-agent-runtime/agent-core";
+} from "@psyche-agent-runtime/agent-core";
 import {
 	type EditStore,
 	type GrepMatch,
@@ -21,15 +21,15 @@ import {
 	grep,
 	notebookToEditableText,
 	search,
-} from "@lina-agent-runtime/natives";
-import { prompt, sanitizeText, untilAborted } from "@lina-agent-runtime/utils";
-import { LRUCache } from "@lina-agent-runtime/utils/lru";
+} from "@psyche-agent-runtime/natives";
+import { prompt, sanitizeText, untilAborted } from "@psyche-agent-runtime/utils";
+import { LRUCache } from "@psyche-agent-runtime/utils/lru";
 import {
 	type ArchiveReader,
 	type ExtractedArchiveFile,
 	openArchive,
 	parseArchivePathCandidates,
-} from "@lina-agent-runtime/utils/ar";
+} from "@psyche-agent-runtime/utils/ar";
 import { normalizeToLF } from "../edit/normalize";
 import { getEditStore, NO_FULL_LINE, recordFullySeenRows } from "../edit/store";
 import { sessionResolveContext } from "../internal-urls/context";

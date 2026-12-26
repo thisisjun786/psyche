@@ -38,7 +38,7 @@ use std::{
 	},
 };
 
-use lina_agent_runtime_vfs::{File, Metadata};
+use psyche_agent_runtime_vfs::{File, Metadata};
 
 use self::data::{Source, Target};
 use crate::rsync::{

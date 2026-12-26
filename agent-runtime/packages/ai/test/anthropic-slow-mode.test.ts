@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { type AnthropicOptions, streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
+import { type AnthropicOptions, streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
 import {
 	type AnthropicSlowModeFailure,
 	type AnthropicSlowModeRetry,
 	type AnthropicSlowModeSignal,
 	parseAnthropicSlowModeHeaders,
-} from "@lina-agent-runtime/ai/providers/anthropic-slow-mode";
+} from "@psyche-agent-runtime/ai/providers/anthropic-slow-mode";
 import { withOfficialAnthropicEndpoint } from "./helpers";
 import { textEvents } from "./helpers/tai10-anthropic";
 import { testModel } from "./helpers/uai2";

@@ -3,8 +3,8 @@ import {
 	buildParams,
 	type OpenAIResponsesOptions,
 	streamOpenAIResponses,
-} from "@lina-agent-runtime/ai/providers/openai-responses";
-import { stream as streamModel, streamSimple } from "@lina-agent-runtime/ai/stream";
+} from "@psyche-agent-runtime/ai/providers/openai-responses";
+import { stream as streamModel, streamSimple } from "@psyche-agent-runtime/ai/stream";
 import type {
 	AssistantMessage,
 	Context,
@@ -13,9 +13,9 @@ import type {
 	ProviderSessionState,
 	SimpleStreamOptions,
 	ToolResultMessage,
-} from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+} from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { withEnv } from "./helpers";
 
 type Body = Record<string, unknown>;

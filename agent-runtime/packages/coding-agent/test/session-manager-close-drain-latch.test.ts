@@ -2,8 +2,8 @@ import { describe, expect, it } from "bun:test";
 import {
 	IndexedSessionStorage,
 	type SessionStorageBackend,
-} from "@lina-agent-runtime/coding-agent/session/indexed-session-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+} from "@psyche-agent-runtime/coding-agent/session/indexed-session-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 
 const resolved = () => Promise.resolve();
 

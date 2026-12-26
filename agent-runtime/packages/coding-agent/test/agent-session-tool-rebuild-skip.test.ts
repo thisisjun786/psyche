@@ -1,38 +1,38 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { Agent, type AgentMessage, type AgentTool } from "@lina-agent-runtime/agent-core";
-import type { Message } from "@lina-agent-runtime/ai";
-import { createMockModel, type MockResponseSource } from "@lina-agent-runtime/ai/providers/mock";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { CustomTool } from "@lina-agent-runtime/coding-agent/extensibility/custom-tools/types";
-import type { ExtensionRunner } from "@lina-agent-runtime/coding-agent/extensibility/extensions";
-import type { Skill } from "@lina-agent-runtime/coding-agent/extensibility/skills";
-import { cfgStartupQuiet } from "@lina-agent-runtime/coding-agent/session/settings";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@lina-agent-runtime/coding-agent/session/agent-session-types";
-import { type CustomMessage, convertToLlm } from "@lina-agent-runtime/coding-agent/session/messages";
-import { SessionMaintenance } from "@lina-agent-runtime/coding-agent/session/session-maintenance";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import { type } from "@psyche-agent-runtime/schema";
+import { Agent, type AgentMessage, type AgentTool } from "@psyche-agent-runtime/agent-core";
+import type { Message } from "@psyche-agent-runtime/ai";
+import { createMockModel, type MockResponseSource } from "@psyche-agent-runtime/ai/providers/mock";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { CustomTool } from "@psyche-agent-runtime/coding-agent/extensibility/custom-tools/types";
+import type { ExtensionRunner } from "@psyche-agent-runtime/coding-agent/extensibility/extensions";
+import type { Skill } from "@psyche-agent-runtime/coding-agent/extensibility/skills";
+import { cfgStartupQuiet } from "@psyche-agent-runtime/coding-agent/session/settings";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@psyche-agent-runtime/coding-agent/session/agent-session-types";
+import { type CustomMessage, convertToLlm } from "@psyche-agent-runtime/coding-agent/session/messages";
+import { SessionMaintenance } from "@psyche-agent-runtime/coding-agent/session/session-maintenance";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import {
 	collectMountedMCPToolRoutes,
 	projectMountedMCPToolCommandGuidance,
-} from "@lina-agent-runtime/coding-agent/session/session-tools";
-import { cfgSkillful } from "@lina-agent-runtime/coding-agent/session/settings";
-import { GlobTool } from "@lina-agent-runtime/coding-agent/tools/glob";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools/index";
+} from "@psyche-agent-runtime/coding-agent/session/session-tools";
+import { cfgSkillful } from "@psyche-agent-runtime/coding-agent/session/settings";
+import { GlobTool } from "@psyche-agent-runtime/coding-agent/tools/glob";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools/index";
 import {
 	cfgToolsCommandDocs,
 	cfgToolsCommandInline,
 	cfgToolsCommandNotices,
-} from "@lina-agent-runtime/coding-agent/tools/settings";
+} from "@psyche-agent-runtime/coding-agent/tools/settings";
 import {
 	listToolCommands,
 	TOOL_COMMAND_EXTERNAL_DESCRIPTION_CAP,
 	type ToolCommandState,
-} from "@lina-agent-runtime/coding-agent/tools/tool-commands";
-import { logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/tools/tool-commands";
+import { logger } from "@psyche-agent-runtime/utils";
 
 // Cache-stability invariant: when MCP servers reconnect with byte-identical tool
 // definitions, `refreshMCPTools` must not rebuild the system prompt. A rebuild

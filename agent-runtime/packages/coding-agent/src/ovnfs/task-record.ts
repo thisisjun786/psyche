@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { isEnoent, isRecord } from "@lina-agent-runtime/utils";
+import { isEnoent, isRecord } from "@psyche-agent-runtime/utils";
 import { removeCheckout } from "./checkouts";
 
 /** Record of the checkout an isolation dir stands for. */

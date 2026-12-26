@@ -25,7 +25,7 @@
 //! # Example
 //!
 //! ```
-//! use lina_agent_runtime_shell::bash::pattern::{PatOpts, Pattern};
+//! use psyche_agent_runtime_shell::bash::pattern::{PatOpts, Pattern};
 //!
 //! let p = Pattern::compile(b"*.r[sb]", PatOpts::default());
 //! assert!(p.matches(b"lib.rs"));

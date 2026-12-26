@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { clearCustomApis } from "@lina-agent-runtime/ai/api-registry";
-import { createMockModel, registerMockApi } from "@lina-agent-runtime/ai/providers/mock";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { Context, ToolCall } from "@lina-agent-runtime/ai/types";
-import { getStreamingPartialJson, setStreamingPartialJson } from "@lina-agent-runtime/ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { applyGlyphCodec, decodeGlyphText, encodeGlyphText } from "@lina-agent-runtime/ai/utils/glyph-codec";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import { clearCustomApis } from "@psyche-agent-runtime/ai/api-registry";
+import { createMockModel, registerMockApi } from "@psyche-agent-runtime/ai/providers/mock";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import type { Context, ToolCall } from "@psyche-agent-runtime/ai/types";
+import { getStreamingPartialJson, setStreamingPartialJson } from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { applyGlyphCodec, decodeGlyphText, encodeGlyphText } from "@psyche-agent-runtime/ai/utils/glyph-codec";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 
 import { assistant } from "./helpers/uai5";
 

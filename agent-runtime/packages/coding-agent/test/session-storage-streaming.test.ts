@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { FileSessionStorage } from "@lina-agent-runtime/coding-agent/session/session-storage";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { FileSessionStorage } from "@psyche-agent-runtime/coding-agent/session/session-storage";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 afterEach(() => {
 	vi.restoreAllMocks();

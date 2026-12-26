@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import * as path from "node:path";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { arkaneCloudModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { FetchImpl } from "@lina-agent-runtime/catalog/types";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { arkaneCloudModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { FetchImpl } from "@psyche-agent-runtime/catalog/types";
 import { withTempDir } from "./helpers/ucatalog1";
 
 const baseUrl = "https://console.arkanecloud.com/api/v2";

@@ -1,4 +1,4 @@
-import { buildPathTree, type PathTreeInput, walkPathTree } from "@lina-agent-runtime/utils";
+import { buildPathTree, type PathTreeInput, walkPathTree } from "@psyche-agent-runtime/utils";
 import { formatHashlineHeader } from "./hashline-format";
 
 /** One file's contribution to a grouped file output; `formatGroupedFiles` writes its header. */

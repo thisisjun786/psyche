@@ -10,8 +10,8 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 	UserMessage,
-} from "@lina-agent-runtime/ai";
-import { isRecord } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import { readForeignJsonRecords } from "./foreign-session-jsonl";
 import { emptyForeignUsage, type ForeignSessionInfo, type ForeignSessionStore } from "./foreign-session-store";
 import type { CompactionEntry, ModelChangeEntry, SessionEntry, SessionMessageEntry } from "./session-entries";

@@ -1,9 +1,9 @@
 //! On-demand tree-sitter grammars: where the addon reads them and what the
-//! host downloads (see `lina_agent_runtime_ast::language::grammar`).
+//! host downloads (see `psyche_agent_runtime_ast::language::grammar`).
 
 use std::path::{Path, PathBuf};
 
-use lina_agent_runtime_ast::{
+use psyche_agent_runtime_ast::{
 	SupportLang,
 	language::{grammar, wasm_grammars},
 };

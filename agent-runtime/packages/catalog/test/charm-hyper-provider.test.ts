@@ -1,13 +1,13 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "bun:test";
-import { getProviderDefinition } from "@lina-agent-runtime/ai/registry";
-import { getOAuthProviders } from "@lina-agent-runtime/ai/registry/oauth";
-import { getEnvApiKey } from "@lina-agent-runtime/ai/env-api-key";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { normalizeCharmHyperBaseUrl } from "@lina-agent-runtime/catalog/wire/charm-hyper";
-import { isCatalogDescriptor, resolveModelCacheProviderId } from "@lina-agent-runtime/catalog/provider-models";
-import { PROVIDER_DESCRIPTORS } from "@lina-agent-runtime/catalog/provider-models/descriptors";
-import { charmHyperModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { FetchImpl, Model, ModelSpec } from "@lina-agent-runtime/catalog/types";
+import { getProviderDefinition } from "@psyche-agent-runtime/ai/registry";
+import { getOAuthProviders } from "@psyche-agent-runtime/ai/registry/oauth";
+import { getEnvApiKey } from "@psyche-agent-runtime/ai/env-api-key";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { normalizeCharmHyperBaseUrl } from "@psyche-agent-runtime/catalog/wire/charm-hyper";
+import { isCatalogDescriptor, resolveModelCacheProviderId } from "@psyche-agent-runtime/catalog/provider-models";
+import { PROVIDER_DESCRIPTORS } from "@psyche-agent-runtime/catalog/provider-models/descriptors";
+import { charmHyperModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { FetchImpl, Model, ModelSpec } from "@psyche-agent-runtime/catalog/types";
 
 function row(
 	id: string,

@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import type { MCPProgress } from "@lina-agent-runtime/coding-agent/tools/mcp-progress";
+import type { MCPProgress } from "@psyche-agent-runtime/coding-agent/tools/mcp-progress";
 import {
 	createMCPJsonRpcError,
 	MCPTransportError,
 	nonRetryableMCPTransportError,
-} from "@lina-agent-runtime/coding-agent/mcp/errors";
+} from "@psyche-agent-runtime/coding-agent/mcp/errors";
 import {
 	encodeHostError,
 	MCP_LIVE_METHOD,
 	MCP_ROOTS_METHOD,
 	MCP_STATUS_METHOD,
 	type McpUpstreamStatus,
-} from "@lina-agent-runtime/coding-agent/mcp/host/contract";
-import { HostLink, type HostLinkOptions } from "@lina-agent-runtime/coding-agent/mcp/link";
-import { MCP_CLIENT_INFO, MCP_PROTOCOL_VERSION, MCPMeta } from "@lina-agent-runtime/coding-agent/mcp/protocol";
+} from "@psyche-agent-runtime/coding-agent/mcp/host/contract";
+import { HostLink, type HostLinkOptions } from "@psyche-agent-runtime/coding-agent/mcp/link";
+import { MCP_CLIENT_INFO, MCP_PROTOCOL_VERSION, MCPMeta } from "@psyche-agent-runtime/coding-agent/mcp/protocol";
 import { rejectionOf } from "../helpers/rejection";
 import { FakeHost, metaOf, paramsOf, REMOTE_SPEC, settled, unauthorized } from "./link-fake-host";
 

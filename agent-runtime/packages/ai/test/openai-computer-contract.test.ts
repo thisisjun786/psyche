@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { buildParams, mapOpenAIResponsesToolChoiceForTools } from "@lina-agent-runtime/ai/providers/openai-responses";
-import type { ResponseInput, ResponseStreamEvent } from "@lina-agent-runtime/ai/providers/openai-responses-wire";
+import { type } from "@psyche-agent-runtime/schema";
+import { buildParams, mapOpenAIResponsesToolChoiceForTools } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import type { ResponseInput, ResponseStreamEvent } from "@psyche-agent-runtime/ai/providers/openai-responses-wire";
 import {
 	appendResponsesToolResultMessages,
 	buildResponsesInput,
 	convertResponsesAssistantMessage,
 	processResponsesStream,
-} from "@lina-agent-runtime/ai/providers/openai-shared";
+} from "@psyche-agent-runtime/ai/providers/openai-shared";
 import type {
 	AssistantMessage,
 	Context,
@@ -15,9 +15,9 @@ import type {
 	ModelSpec,
 	Tool,
 	ToolResultMessage,
-} from "@lina-agent-runtime/ai/types";
-import { sanitizeOpenAIResponsesHistoryItemsForReplay } from "@lina-agent-runtime/ai/utils";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+} from "@psyche-agent-runtime/ai/types";
+import { sanitizeOpenAIResponsesHistoryItemsForReplay } from "@psyche-agent-runtime/ai/utils";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 
 function model(api: "openai-responses", id = "gpt-5.4", supportsComputerUse?: boolean): Model<"openai-responses"> {
 	return buildModel({

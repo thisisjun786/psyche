@@ -20,13 +20,13 @@ import {
 	type Tool,
 	type ToolChoice,
 	type ToolResultMessage,
-} from "@lina-agent-runtime/ai";
-import type { Dialect } from "@lina-agent-runtime/ai/dialect";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { openAIResponsesReplaysNativeHistory } from "@lina-agent-runtime/ai/providers/openai-responses-state";
-import type { HarmonyAuditEvent } from "@lina-agent-runtime/ai/utils/harmony-leak";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { Laps, logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import type { Dialect } from "@psyche-agent-runtime/ai/dialect";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { openAIResponsesReplaysNativeHistory } from "@psyche-agent-runtime/ai/providers/openai-responses-state";
+import type { HarmonyAuditEvent } from "@psyche-agent-runtime/ai/utils/harmony-leak";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { Laps, logger } from "@psyche-agent-runtime/utils";
 import {
 	AgentLoopError,
 	abortReasonText,

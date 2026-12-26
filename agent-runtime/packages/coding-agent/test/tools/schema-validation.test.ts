@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { normalizeSchemaForGoogle } from "@lina-agent-runtime/ai";
-import { createTools, HIDDEN_TOOLS } from "@lina-agent-runtime/coding-agent/tools";
+import { normalizeSchemaForGoogle } from "@psyche-agent-runtime/ai";
+import { createTools, HIDDEN_TOOLS } from "@psyche-agent-runtime/coding-agent/tools";
 import { toolSession } from "../helpers/Ucodingagen5";
 
 const PROHIBITED_KEYS = new Set([

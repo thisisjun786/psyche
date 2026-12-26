@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { type MCPLoadResult, MCPManager, type MCPStartupStatus } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import { MCP_DISCOVERY_TURN_WAIT_MS } from "@lina-agent-runtime/coding-agent/session/agent-session";
+import { type } from "@psyche-agent-runtime/schema";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { type MCPLoadResult, MCPManager, type MCPStartupStatus } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import { MCP_DISCOVERY_TURN_WAIT_MS } from "@psyche-agent-runtime/coding-agent/session/agent-session";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 // Contract: UI/RPC sessions (`hasUI`) defer MCP discovery off startup. A prompt that arrives while MCP servers are

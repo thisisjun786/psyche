@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { toModelSpec } from "@lina-agent-runtime/catalog/provider-models/bundled-references";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { toModelSpec } from "@psyche-agent-runtime/catalog/provider-models/bundled-references";
 import { reachesBudgetedHost, reachesOfficialEndpoint } from "../src/providers/anthropic-state";
 import type { Model, ModelSpec } from "../src/types";
 

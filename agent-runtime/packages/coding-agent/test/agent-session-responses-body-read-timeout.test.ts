@@ -1,15 +1,15 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AgentMessage, AgentTool } from "@lina-agent-runtime/agent-core";
-import { DEFAULT_SHAKE_CONFIG } from "@lina-agent-runtime/agent-core/compaction";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import { streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
-import { createOpenAIResponsesHistoryPayload } from "@lina-agent-runtime/ai/utils";
-import type { Context, Model, ModelSpec } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import type { AgentMessage, AgentTool } from "@psyche-agent-runtime/agent-core";
+import { DEFAULT_SHAKE_CONFIG } from "@psyche-agent-runtime/agent-core/compaction";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import { streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import { createOpenAIResponsesHistoryPayload } from "@psyche-agent-runtime/ai/utils";
+import type { Context, Model, ModelSpec } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import { assistantMessage, stubTool, useSessionHarness } from "./helpers/agent-session-9";
 
 const NATIVE_REPLAY_BULK = "NATIVE_REPLAY_BULK_SENTINEL ".repeat(1000);

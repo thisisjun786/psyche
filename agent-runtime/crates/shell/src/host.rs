@@ -22,7 +22,7 @@ use std::{
 };
 
 use bstr::{BStr, BString, ByteSlice};
-use lina_agent_runtime_builtins::extras::SpeechHost;
+use psyche_agent_runtime_builtins::extras::SpeechHost;
 use parking_lot::Mutex;
 
 use crate::{
@@ -313,7 +313,7 @@ pub struct PiHost {
 	draws:        u64,
 	/// [`crate::bash::Host::user`], read once.
 	user:         OnceCell<UserInfo>,
-	/// The lina-agent-runtime-vfs filesystem behind `fs`, when there is one:
+	/// The psyche-agent-runtime-vfs filesystem behind `fs`, when there is one:
 	/// what an external's URL arguments and working directory alias.
 	vfs:          Option<crate::vfs::VfsFs>,
 	/// Mirrors the pipeline pipes of the command being run.
@@ -519,7 +519,7 @@ impl PiHost {
 		self.vfs = vfs;
 	}
 
-	/// The lina-agent-runtime-vfs filesystem slot set by [`PiHost::set_vfs`].
+	/// The psyche-agent-runtime-vfs filesystem slot set by [`PiHost::set_vfs`].
 	pub const fn vfs(&self) -> Option<&crate::vfs::VfsFs> {
 		self.vfs.as_ref()
 	}
@@ -691,7 +691,7 @@ impl crate::bash::Host for PiHost {
 		Err(io::ErrorKind::Unsupported.into())
 	}
 
-	/// Spawns through the process-group spawner. With a lina-agent-runtime-vfs
+	/// Spawns through the process-group spawner. With a psyche-agent-runtime-vfs
 	/// filesystem, an external sees no URL it cannot open: a `scheme://`
 	/// program, argument (bare, or attached to an option: `--root=skill://x`,
 	/// `-oskill://x`, `@skill://x`), environment value or working directory
@@ -714,7 +714,7 @@ impl crate::bash::Host for PiHost {
 		// that the run left the process.
 		if let Some(vfs) = &self.vfs {
 			vfs.filesystem()
-				.note_access(lina_agent_runtime_vfs::FileAccess::Execute, None);
+				.note_access(psyche_agent_runtime_vfs::FileAccess::Execute, None);
 		}
 		let log = self
 			.vfs

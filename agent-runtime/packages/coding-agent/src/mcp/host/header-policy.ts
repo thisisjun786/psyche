@@ -12,7 +12,7 @@
  *    the configured origin. Method-changing redirects of non-GET requests are
  *    refused.
  */
-import { resolveExtraCa, withExtraCaInit } from "@lina-agent-runtime/utils";
+import { resolveExtraCa, withExtraCaInit } from "@psyche-agent-runtime/utils";
 import { nonRetryableMCPTransportError, normalizeMCPTransportError } from "../errors";
 
 /** Header buckets for one MCP HTTP request. */

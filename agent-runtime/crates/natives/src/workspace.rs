@@ -138,20 +138,20 @@ impl WorkspaceResults {
 	}
 }
 
-fn workspace_tree_options(config: &WorkspaceConfig) -> lina_agent_runtime_xfs::walk::TreeOptions {
-	lina_agent_runtime_xfs::walk::TreeOptions {
+fn workspace_tree_options(config: &WorkspaceConfig) -> psyche_agent_runtime_xfs::walk::TreeOptions {
+	psyche_agent_runtime_xfs::walk::TreeOptions {
 		hidden: config.include_hidden,
 		gitignore: config.use_gitignore,
 		skip_git: config.prune_excluded_dirs,
 		skip_node_modules: config.prune_excluded_dirs,
-		follow: lina_agent_runtime_xfs::walk::Follow::Never,
-		detail: lina_agent_runtime_xfs::Detail::Full,
+		follow: psyche_agent_runtime_xfs::walk::Follow::Never,
+		detail: psyche_agent_runtime_xfs::Detail::Full,
 		// Entries past `max_depth` are walked only to find AGENTS.md, so they
 		// need names, not per-entry metadata syscalls.
 		detail_max_depth: Some(config.max_depth),
 		// File-level ignore rules must not hide AGENTS.md.
 		unignored_name: config.collect_agents_md.then_some(AGENTS_MD_FILENAME),
-		order: lina_agent_runtime_xfs::walk::Order::Names,
+		order: psyche_agent_runtime_xfs::walk::Order::Names,
 		emit_root: false,
 		min_depth: 1,
 		max_depth: Some(config.walk_max_depth),
@@ -209,14 +209,14 @@ fn probe_agents_md_at_walk_limit(
 }
 
 async fn run_list_workspace(
-	fs: &lina_agent_runtime_vfs::Fs,
+	fs: &psyche_agent_runtime_vfs::Fs,
 	config: WorkspaceConfig,
 ) -> Result<ListWorkspaceResult> {
 	let mut results = WorkspaceResults::default();
 	let mut unreadable_directories = Vec::new();
 	let mut fatal = None;
-	let mut tree = lina_agent_runtime_xfs::walk::Tree::new(
-		&lina_agent_runtime_xfs::Fs::new(fs, &config.root),
+	let mut tree = psyche_agent_runtime_xfs::walk::Tree::new(
+		&psyche_agent_runtime_xfs::Fs::new(fs, &config.root),
 		&config.root,
 		&workspace_tree_options(&config),
 	)
@@ -224,7 +224,7 @@ async fn run_list_workspace(
 	.map_err(task::walk_failure)?;
 	while let Some(event) = tree.next().await {
 		let prune = match event {
-			lina_agent_runtime_xfs::walk::Event::Entry(entry) => {
+			psyche_agent_runtime_xfs::walk::Event::Entry(entry) => {
 				let relative = String::from_utf8_lossy(entry.path);
 				let file_type = FileType::from(entry.file_type);
 				if is_excluded_workspace_entry(&relative, file_type, config.prune_excluded_dirs) {
@@ -254,7 +254,7 @@ async fn run_list_workspace(
 					false
 				}
 			},
-			lina_agent_runtime_xfs::walk::Event::Error(error) => {
+			psyche_agent_runtime_xfs::walk::Event::Error(error) => {
 				if config.report_directory_errors {
 					let relative = error
 						.path
@@ -320,7 +320,7 @@ pub fn list_workspace<'env>(
 		env,
 		"listWorkspace",
 		ct,
-		lina_agent_runtime_vfs::Fs::native(),
+		psyche_agent_runtime_vfs::Fs::native(),
 		move |fs| async move {
 			let max_depth = max_depth as usize;
 			let collect_agents_md = collect_agents_md.unwrap_or(false);
@@ -335,7 +335,7 @@ pub fn list_workspace<'env>(
 			} else {
 				max_depth
 			};
-			let root = lina_agent_runtime_xfs::fs::resolve_dir(&fs, Path::new(&path))
+			let root = psyche_agent_runtime_xfs::fs::resolve_dir(&fs, Path::new(&path))
 				.await
 				.map_err(task::walk_failure)?;
 			run_list_workspace(&fs, WorkspaceConfig {

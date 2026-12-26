@@ -1,17 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import type { StreamFn } from "@lina-agent-runtime/agent-core";
-import { type Context, type Model, type SimpleStreamOptions, streamSimple } from "@lina-agent-runtime/ai";
-import { configureProviderStoreResponses } from "@lina-agent-runtime/ai/providers/openai-responses-state";
-import type { FetchImpl } from "@lina-agent-runtime/ai/types";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { bindEffects } from "@lina-agent-runtime/coding-agent/config/registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgProvidersMuseCodeStoreResponses } from "@lina-agent-runtime/coding-agent/session/settings";
+import type { StreamFn } from "@psyche-agent-runtime/agent-core";
+import { type Context, type Model, type SimpleStreamOptions, streamSimple } from "@psyche-agent-runtime/ai";
+import { configureProviderStoreResponses } from "@psyche-agent-runtime/ai/providers/openai-responses-state";
+import type { FetchImpl } from "@psyche-agent-runtime/ai/types";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { bindEffects } from "@psyche-agent-runtime/coding-agent/config/registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgProvidersMuseCodeStoreResponses } from "@psyche-agent-runtime/coding-agent/session/settings";
 import {
 	createSettingsAwareStreamFn,
 	resolveWebsocketPreference,
-} from "@lina-agent-runtime/coding-agent/session/settings-stream-fn";
+} from "@psyche-agent-runtime/coding-agent/session/settings-stream-fn";
 
 /** Settings whose global (persisted) layer holds `storeResponses`; a runtime override would outrank the env var. */
 function persistedStore(value: boolean | undefined): Settings {

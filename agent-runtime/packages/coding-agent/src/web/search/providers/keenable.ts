@@ -12,7 +12,7 @@ import {
 	resolveApiKeyOnce,
 	seedApiKeyResolver,
 	withAuth,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import type { StructuredQuery } from "../query";
 import { parseSearchQuery } from "../query";
 import type { SearchResponse, SearchSource } from "../types";

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { clearCustomApis, registerCustomApi } from "@lina-agent-runtime/ai/api-registry";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { Api, Context, Model, SimpleStreamOptions } from "@lina-agent-runtime/ai/types";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { type GeneratedProvider, getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { fetchOpenRouterChatModels } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+import { clearCustomApis, registerCustomApi } from "@psyche-agent-runtime/ai/api-registry";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import type { Api, Context, Model, SimpleStreamOptions } from "@psyche-agent-runtime/ai/types";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { type GeneratedProvider, getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { fetchOpenRouterChatModels } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import { simplePayload as captureSimple } from "./helpers/uai4";
 import { userMessage, testModel } from "./helpers/uai7";
 

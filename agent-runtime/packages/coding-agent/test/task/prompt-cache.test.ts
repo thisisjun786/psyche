@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
-import type { Context, Model, ProviderSessionState, SimpleStreamOptions } from "@lina-agent-runtime/ai";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { buildParams as buildResponsesParams } from "@lina-agent-runtime/ai/providers/openai-responses";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentLifecycleManager } from "@lina-agent-runtime/coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import * as sdk from "@lina-agent-runtime/coding-agent/sdk";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import * as settingsStream from "@lina-agent-runtime/coding-agent/session/settings-stream-fn";
-import type { TaskTool } from "@lina-agent-runtime/coding-agent/task";
-import * as discovery from "@lina-agent-runtime/coding-agent/task/discovery";
-import { TempDir } from "@lina-agent-runtime/utils";
+import type { Context, Model, ProviderSessionState, SimpleStreamOptions } from "@psyche-agent-runtime/ai";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { buildParams as buildResponsesParams } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentLifecycleManager } from "@psyche-agent-runtime/coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import * as sdk from "@psyche-agent-runtime/coding-agent/sdk";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import * as settingsStream from "@psyche-agent-runtime/coding-agent/session/settings-stream-fn";
+import type { TaskTool } from "@psyche-agent-runtime/coding-agent/task";
+import * as discovery from "@psyche-agent-runtime/coding-agent/task/discovery";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { localSession } from "../helpers/local-session";
 
 interface RecordedRequest {

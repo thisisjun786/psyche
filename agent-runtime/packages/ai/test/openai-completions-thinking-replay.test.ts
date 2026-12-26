@@ -11,10 +11,10 @@
  * turn so the chat template re-renders `<think>…</think>` and the KV-cache prefix stays valid.
  */
 import { describe, expect, it } from "bun:test";
-import { renderDemotedThinking } from "@lina-agent-runtime/ai/dialect";
-import { convertMessages } from "@lina-agent-runtime/ai/providers/openai-completions";
-import type { AssistantMessage, Model } from "@lina-agent-runtime/ai/types";
-import type { ResolvedOpenAICompat } from "@lina-agent-runtime/catalog/types";
+import { renderDemotedThinking } from "@psyche-agent-runtime/ai/dialect";
+import { convertMessages } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import type { AssistantMessage, Model } from "@psyche-agent-runtime/ai/types";
+import type { ResolvedOpenAICompat } from "@psyche-agent-runtime/catalog/types";
 import { assistantMessage, completionsModel, expectFields, gpt4oMini } from "./helpers/tai8";
 
 const SIGNATURE = "Ev0CCkYIBhgCKkArbase64sigfromzai==";

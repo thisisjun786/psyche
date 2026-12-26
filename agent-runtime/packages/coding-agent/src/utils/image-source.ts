@@ -1,5 +1,5 @@
-import type { ImageContent } from "@lina-agent-runtime/ai";
-import { isRecord } from "@lina-agent-runtime/utils";
+import type { ImageContent } from "@psyche-agent-runtime/ai";
+import { isRecord } from "@psyche-agent-runtime/utils";
 
 /** How an image attachment's backing file entered the session. */
 export type ImageAttachmentSourceKind = "image" | "video";

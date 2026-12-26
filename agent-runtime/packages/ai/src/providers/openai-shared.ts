@@ -1,8 +1,8 @@
-import { toClinePassWireModelId } from "@lina-agent-runtime/catalog/cline-pass-model-id";
-import type { Effort } from "@lina-agent-runtime/catalog/effort";
-import { toFirepassWireModelId, toFireworksWireModelId } from "@lina-agent-runtime/catalog/fireworks-model-id";
-import { getSupportedEfforts } from "@lina-agent-runtime/catalog/model-thinking";
-import { calculateCost } from "@lina-agent-runtime/catalog/models";
+import { toClinePassWireModelId } from "@psyche-agent-runtime/catalog/cline-pass-model-id";
+import type { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { toFirepassWireModelId, toFireworksWireModelId } from "@psyche-agent-runtime/catalog/fireworks-model-id";
+import { getSupportedEfforts } from "@psyche-agent-runtime/catalog/model-thinking";
+import { calculateCost } from "@psyche-agent-runtime/catalog/models";
 import type {
 	CatalogPolicyInputs,
 	OpenAICompat,
@@ -13,19 +13,19 @@ import type {
 	ResolvedOpenAIResponsesCompat,
 	ResolvedOpenAISharedCompat,
 	VercelGatewayRouting,
-} from "@lina-agent-runtime/catalog/types";
-import { parseAlibabaTokenPlanCredential } from "@lina-agent-runtime/catalog/wire/alibaba-token-plan";
-import { parseOtariCredential } from "@lina-agent-runtime/catalog/wire/otari";
+} from "@psyche-agent-runtime/catalog/types";
+import { parseAlibabaTokenPlanCredential } from "@psyche-agent-runtime/catalog/wire/alibaba-token-plan";
+import { parseOtariCredential } from "@psyche-agent-runtime/catalog/wire/otari";
 import { resolveXiaomiRequestBaseUrl } from "../registry/oauth/xiaomi";
 import {
 	COREWEAVE_PROJECT_HEADER,
 	coreWeaveProjectHeaders,
 	hasCoreWeaveProjectHeader,
 	removeBlankCoreWeaveProjectHeaders,
-} from "@lina-agent-runtime/catalog/wire/coreweave";
-import { parseGitHubCopilotApiKey, resolveCopilotTokenBilling } from "@lina-agent-runtime/catalog/wire/github-copilot";
-import { resolveCatalogPolicy } from "@lina-agent-runtime/catalog/compat/catalog-policy";
-import { resolveOpenAISamplingParameters } from "@lina-agent-runtime/catalog/compat/resolve";
+} from "@psyche-agent-runtime/catalog/wire/coreweave";
+import { parseGitHubCopilotApiKey, resolveCopilotTokenBilling } from "@psyche-agent-runtime/catalog/wire/github-copilot";
+import { resolveCatalogPolicy } from "@psyche-agent-runtime/catalog/compat/catalog-policy";
+import { resolveOpenAISamplingParameters } from "@psyche-agent-runtime/catalog/compat/resolve";
 import {
 	$env,
 	classifyJsonPrefix,
@@ -37,7 +37,7 @@ import {
 	type ServerSentEvent,
 	stringifyJson,
 	USER_AGENT,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import { NO_AUTH_SENTINEL } from "../auth-retry";
 import * as AIError from "../error";
 import { parseToolCallArguments, replayableToolCallArguments } from "../utils/tool-call-arguments";

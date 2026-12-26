@@ -8,9 +8,9 @@
  */
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import { getOAuthApiKey } from "@lina-agent-runtime/ai/oauth";
-import type { OAuthCredentials } from "@lina-agent-runtime/ai/oauth/types";
-import { $flag, getAgentDir, isEnoent } from "@lina-agent-runtime/utils";
+import { getOAuthApiKey } from "@psyche-agent-runtime/ai/oauth";
+import type { OAuthCredentials } from "@psyche-agent-runtime/ai/oauth/types";
+import { $flag, getAgentDir, isEnoent } from "@psyche-agent-runtime/utils";
 
 /**
  * E2E tests require explicit opt-in via E2E=1 environment variable.

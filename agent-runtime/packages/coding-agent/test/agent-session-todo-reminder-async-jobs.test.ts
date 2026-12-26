@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { AsyncJobManager } from "@lina-agent-runtime/coding-agent/async";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ExtensionRunner } from "@lina-agent-runtime/coding-agent/extensibility/extensions";
-import type { ExtensionEvent } from "@lina-agent-runtime/coding-agent/extensibility/extensions/types";
-import type { AgentEndEvent } from "@lina-agent-runtime/coding-agent/extensibility/shared-events";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { TodoTool } from "@lina-agent-runtime/coding-agent/tools";
+import { AsyncJobManager } from "@psyche-agent-runtime/coding-agent/async";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ExtensionRunner } from "@psyche-agent-runtime/coding-agent/extensibility/extensions";
+import type { ExtensionEvent } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/types";
+import type { AgentEndEvent } from "@psyche-agent-runtime/coding-agent/extensibility/shared-events";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { TodoTool } from "@psyche-agent-runtime/coding-agent/tools";
 import { assistantMessage, emitTurnEnd, useSessionHarness } from "./helpers/agent-session-8";
 
 /**

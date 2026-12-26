@@ -66,7 +66,7 @@ Eligibility is decided by request and reader, never by surface.
 
 ### Per-request private state slot
 
-`core/src/application/context.rs` defines the ephemeral slot assembled at turn launch (`talk::run`) right before sending `open.system_prompt` to `lina-agent-runtime`. It appends after the redacted frozen prompt, preserving the prefix cache, and never writes into `talk.messages`, `talk.conversations.system_prompt`, `talk.session_lines`, or summary inputs.
+`core/src/application/context.rs` defines the ephemeral slot assembled at turn launch (`talk::run`) right before sending `open.system_prompt` to `psyche-agent-runtime`. It appends after the redacted frozen prompt, preserving the prefix cache, and never writes into `talk.messages`, `talk.conversations.system_prompt`, `talk.session_lines`, or summary inputs.
 
 - **Provider:** the server uses `application::inner_layer::LiveInner`, which reads the agent's snapshot (`application::context::Live`) and its inner notes from the store for every request. Whatever the provider's snapshot says, `talk::run` reads the [World switch](#world-switch) for every slot and leaves it empty while World is off.
 - **Checked replies only:** private feeling is supplied only when World is on, a [`judge` model](model-uses.md#the-judge-model) is set, and this attempt's reply is held for the `bond_reply` check. Without a judge the turn streams as usual and carries no private feeling. World event recall needs no judge: with World on, social and same-agent goal requests receive it either way.

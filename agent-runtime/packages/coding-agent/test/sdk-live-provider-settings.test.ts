@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import type { Api, Context, Model, ModelSpec, SimpleStreamOptions } from "@lina-agent-runtime/ai";
-import { clearCustomApis, registerCustomApi } from "@lina-agent-runtime/ai";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgToolsFormat } from "@lina-agent-runtime/coding-agent/session/context-settings";
+import type { Api, Context, Model, ModelSpec, SimpleStreamOptions } from "@psyche-agent-runtime/ai";
+import { clearCustomApis, registerCustomApi } from "@psyche-agent-runtime/ai";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgToolsFormat } from "@psyche-agent-runtime/coding-agent/session/context-settings";
 import {
 	cfgProvidersKimiApiFormat,
 	cfgProvidersOpenaiWebsockets,
 	cfgThinkingBudgetsLow,
-} from "@lina-agent-runtime/coding-agent/session/settings";
+} from "@psyche-agent-runtime/coding-agent/session/settings";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 

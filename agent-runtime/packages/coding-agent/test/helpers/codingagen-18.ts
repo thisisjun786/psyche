@@ -1,8 +1,8 @@
 import * as path from "node:path";
 import * as vm from "node:vm";
-import { $which } from "@lina-agent-runtime/utils";
-import { type Document, parseHTML } from "@lina-agent-runtime/utils/dom";
-import { Marked } from "@lina-agent-runtime/utils/marked";
+import { $which } from "@psyche-agent-runtime/utils";
+import { type Document, parseHTML } from "@psyche-agent-runtime/utils/dom";
+import { Marked } from "@psyche-agent-runtime/utils/marked";
 
 /** One NDJSON frame the Python eval runner writes to stdout. */
 export interface RunnerFrame {

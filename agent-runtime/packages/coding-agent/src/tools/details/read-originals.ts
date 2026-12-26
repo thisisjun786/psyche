@@ -1,4 +1,4 @@
-import type { ReaderFeed } from "@lina-agent-runtime/natives";
+import type { ReaderFeed } from "@psyche-agent-runtime/natives";
 
 /** The text a read held of each file or page. A symbol key, so no session line and no model request carries it. */
 export const kReadOriginals = Symbol("read.originals");

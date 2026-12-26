@@ -11,9 +11,9 @@
  * massage shapes the LLM almost got right.
  */
 
-import { type Type, type } from "@lina-agent-runtime/schema";
-import { parseLocalRefPointer } from "@lina-agent-runtime/schema";
-import { isRecord, structuredCloneJSON } from "@lina-agent-runtime/utils";
+import { type Type, type } from "@psyche-agent-runtime/schema";
+import { parseLocalRefPointer } from "@psyche-agent-runtime/schema";
+import { isRecord, structuredCloneJSON } from "@psyche-agent-runtime/utils";
 import * as AIError from "../error";
 import type { Tool, ToolCall } from "../types";
 import { upgradeJsonSchemaTo202012 } from "./schema/draft";

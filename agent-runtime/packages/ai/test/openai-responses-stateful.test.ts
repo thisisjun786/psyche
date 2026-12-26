@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
-import { stream } from "@lina-agent-runtime/ai/stream";
+import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import { stream } from "@psyche-agent-runtime/ai/stream";
 import type {
 	AssistantMessage,
 	Context,
@@ -8,12 +8,12 @@ import type {
 	Model,
 	ProviderSessionState,
 	ToolResultMessage,
-} from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { resolveModelPolicy } from "@lina-agent-runtime/catalog/compat/resolve";
-import { classifyModel } from "@lina-agent-runtime/catalog/compat/taxonomy";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import * as utils from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { resolveModelPolicy } from "@psyche-agent-runtime/catalog/compat/resolve";
+import { classifyModel } from "@psyche-agent-runtime/catalog/compat/taxonomy";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import * as utils from "@psyche-agent-runtime/utils";
 
 type Body = Record<string, unknown>;
 

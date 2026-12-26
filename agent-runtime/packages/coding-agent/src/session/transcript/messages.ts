@@ -1,14 +1,14 @@
-import type { AssistantMessage, ImageContent, MessageAttribution, TextContent } from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { COLLAB_PROMPT_MESSAGE_TYPE, type RichTextPart } from "@lina-agent-runtime/wire";
+import type { AssistantMessage, ImageContent, MessageAttribution, TextContent } from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { COLLAB_PROMPT_MESSAGE_TYPE, type RichTextPart } from "@psyche-agent-runtime/wire";
 import type {
 	BranchSummaryMessage,
 	CompactionSummaryMessage,
-} from "@lina-agent-runtime/agent-core/compaction/messages";
+} from "@psyche-agent-runtime/agent-core/compaction/messages";
 import type { OutputMeta } from "../../tools/output-meta-format";
 
 // The transcript's own message roles, known to every AgentMessage switch.
-declare module "@lina-agent-runtime/agent-core" {
+declare module "@psyche-agent-runtime/agent-core" {
 	interface CustomAgentMessages {
 		bashExecution: BashExecutionMessage;
 		pythonExecution: PythonExecutionMessage;

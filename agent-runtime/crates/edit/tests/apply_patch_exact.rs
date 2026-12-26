@@ -1,6 +1,6 @@
 mod common;
 
-use lina_agent_runtime_edit::{
+use psyche_agent_runtime_edit::{
 	EditMode,
 	modes::apply_patch::{parse_apply_patch, parse_apply_patch_streaming},
 };

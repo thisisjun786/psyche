@@ -14,8 +14,8 @@
  * shown, and (TUI only) where manual code input comes from.
  */
 import * as path from "node:path";
-import { getMCPConfigPath, getProjectDir, toError } from "@lina-agent-runtime/utils";
-import type { OAuthController } from "@lina-agent-runtime/ai/oauth/types";
+import { getMCPConfigPath, getProjectDir, toError } from "@psyche-agent-runtime/utils";
+import type { OAuthController } from "@psyche-agent-runtime/ai/oauth/types";
 import { expandEnvVarsDeep } from "../discovery/helpers";
 import { connectToServer, disconnectServer } from "./client";
 import { readMCPConfigFile, updateMCPServer } from "./config-writer";

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { complete } from "@lina-agent-runtime/ai/stream";
-import type { Api, Context, Model, Usage } from "@lina-agent-runtime/ai/types";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { complete } from "@psyche-agent-runtime/ai/stream";
+import type { Api, Context, Model, Usage } from "@psyche-agent-runtime/ai/types";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { e2eApiKey, resolveApiKey } from "./oauth";
 
 // Resolve OAuth tokens at module level (async, runs before tests)

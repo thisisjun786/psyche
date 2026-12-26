@@ -10,10 +10,10 @@ import {
 	type SubagentLifecyclePayload,
 	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
-} from "@lina-agent-runtime/coding-agent/task";
-import { SessionObserverRegistry } from "@lina-agent-runtime/coding-agent/task/session-observer-registry";
-import type { AgentProgress } from "@lina-agent-runtime/coding-agent/task/task-details";
-import { EventBus } from "@lina-agent-runtime/coding-agent/utils/event-bus";
+} from "@psyche-agent-runtime/coding-agent/task";
+import { SessionObserverRegistry } from "@psyche-agent-runtime/coding-agent/task/session-observer-registry";
+import type { AgentProgress } from "@psyche-agent-runtime/coding-agent/task/task-details";
+import { EventBus } from "@psyche-agent-runtime/coding-agent/utils/event-bus";
 
 describe("SessionObserverRegistry frame ordering", () => {
 	let bus: EventBus;

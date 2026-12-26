@@ -1,10 +1,10 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { seedModels } from "@lina-agent-runtime/catalog/compat/providers";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { openrouterModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import { type FetchImpl, modelKind } from "@lina-agent-runtime/catalog/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { seedModels } from "@psyche-agent-runtime/catalog/compat/providers";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { openrouterModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import { type FetchImpl, modelKind } from "@psyche-agent-runtime/catalog/types";
 import { withTempDir } from "./helpers/ucatalog1";
 
 const baseUrl = "https://openrouter.ai/api/v1";

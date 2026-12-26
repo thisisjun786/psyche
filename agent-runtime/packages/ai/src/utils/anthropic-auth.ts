@@ -8,8 +8,8 @@
  * `authStorage.getApiKey("anthropic", sessionId)` first, then pass the result
  * through {@link buildAnthropicAuthConfig} for header/URL shaping.
  */
-import type { AnthropicCompat } from "@lina-agent-runtime/catalog/types";
-import { $env } from "@lina-agent-runtime/utils";
+import type { AnthropicCompat } from "@psyche-agent-runtime/catalog/types";
+import { $env } from "@psyche-agent-runtime/utils";
 import {
 	buildAnthropicHeaders,
 	mergeHeaders,

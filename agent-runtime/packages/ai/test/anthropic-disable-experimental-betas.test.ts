@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { type AnthropicOptions, streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import type { Context, Model } from "@lina-agent-runtime/ai/types";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
+import { type AnthropicOptions, streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { Context, Model } from "@psyche-agent-runtime/ai/types";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
 import { withEnv } from "./helpers";
 import { testModel } from "./helpers/uai2";
 

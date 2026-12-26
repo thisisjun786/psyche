@@ -28,7 +28,7 @@ use std::{
 	sync::atomic::Ordering,
 };
 
-use lina_agent_runtime_vfs::{Metadata, NodeKind};
+use psyche_agent_runtime_vfs::{Metadata, NodeKind};
 
 use crate::rsync::{
 	time::split_time,

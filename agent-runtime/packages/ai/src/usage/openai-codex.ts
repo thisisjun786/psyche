@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
-import { planRequirementFor, quotaTierFor } from "@lina-agent-runtime/catalog/compat/behavior";
-import { toNumber } from "@lina-agent-runtime/catalog/utils";
-import { slugify, USER_AGENT } from "@lina-agent-runtime/utils";
+import { planRequirementFor, quotaTierFor } from "@psyche-agent-runtime/catalog/compat/behavior";
+import { toNumber } from "@psyche-agent-runtime/catalog/utils";
+import { slugify, USER_AGENT } from "@psyche-agent-runtime/utils";
 import { ProviderHttpError } from "../error";
 import type {
 	CredentialRankingContext,

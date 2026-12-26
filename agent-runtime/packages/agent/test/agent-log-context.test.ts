@@ -1,9 +1,9 @@
 import { afterEach, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Agent, type StreamFn } from "@lina-agent-runtime/agent-core";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { logger, TempDir } from "@lina-agent-runtime/utils";
+import { Agent, type StreamFn } from "@psyche-agent-runtime/agent-core";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { logger, TempDir } from "@psyche-agent-runtime/utils";
 
 const dir = TempDir.createSync("@pi-agent-log-context-");
 

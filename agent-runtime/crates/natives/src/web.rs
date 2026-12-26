@@ -5,7 +5,7 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
-use lina_agent_runtime_web::{Hidden, feed, reader, remote, render};
+use psyche_agent_runtime_web::{Hidden, feed, reader, remote, render};
 use napi::{JsString, bindgen_prelude::*};
 use napi_derive::napi;
 use parking_lot::Mutex;

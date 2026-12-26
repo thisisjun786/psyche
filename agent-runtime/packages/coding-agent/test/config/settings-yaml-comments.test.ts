@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgThemeDark } from "@lina-agent-runtime/coding-agent/session/settings";
-import { cfgRetryFallbackChains } from "@lina-agent-runtime/coding-agent/session/settings";
-import { getProjectAgentDir } from "@lina-agent-runtime/utils";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgThemeDark } from "@psyche-agent-runtime/coding-agent/session/settings";
+import { cfgRetryFallbackChains } from "@psyche-agent-runtime/coding-agent/session/settings";
+import { getProjectAgentDir } from "@psyche-agent-runtime/utils";
 import { isMap, parseDocument } from "yaml";
 import { readYaml, useSettingsSandbox } from "../helpers/tcodingagen35-settings";
 

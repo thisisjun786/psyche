@@ -1,5 +1,5 @@
-import type { Model } from "@lina-agent-runtime/ai";
-import type { Effort } from "@lina-agent-runtime/catalog/effort";
+import type { Model } from "@psyche-agent-runtime/ai";
+import type { Effort } from "@psyche-agent-runtime/catalog/effort";
 import { type ModelSpeed, parseModelSpeed } from "../config/service-tier";
 import { AUTO_THINKING, parseEffort } from "../thinking/levels";
 

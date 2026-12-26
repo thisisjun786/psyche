@@ -1,13 +1,13 @@
-import type { AgentMessage } from "@lina-agent-runtime/agent-core";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core";
 import {
 	type CompactionPreparation,
 	type CompactionSettings,
 	createFileOps,
 	DEFAULT_COMPACTION_SETTINGS,
-} from "@lina-agent-runtime/agent-core/compaction";
-import type { AssistantMessage, Model } from "@lina-agent-runtime/ai";
-import * as ai from "@lina-agent-runtime/ai";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+} from "@psyche-agent-runtime/agent-core/compaction";
+import type { AssistantMessage, Model } from "@psyche-agent-runtime/ai";
+import * as ai from "@psyche-agent-runtime/ai";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { vi } from "bun:test";
 import { createAssistantMessage } from "../helpers";
 

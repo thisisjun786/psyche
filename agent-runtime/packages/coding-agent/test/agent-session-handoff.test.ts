@@ -1,32 +1,32 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { type } from "@lina-agent-runtime/schema";
-import { Agent, type AgentOptions, type StreamFn } from "@lina-agent-runtime/agent-core";
-import * as compactionModule from "@lina-agent-runtime/agent-core/compaction";
-import type { AssistantMessage, Message, Model } from "@lina-agent-runtime/ai";
-import { createMockModel, type MockModel, type MockModelOptions } from "@lina-agent-runtime/ai/providers/mock";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+import { type } from "@psyche-agent-runtime/schema";
+import { Agent, type AgentOptions, type StreamFn } from "@psyche-agent-runtime/agent-core";
+import * as compactionModule from "@psyche-agent-runtime/agent-core/compaction";
+import type { AssistantMessage, Message, Model } from "@psyche-agent-runtime/ai";
+import { createMockModel, type MockModel, type MockModelOptions } from "@psyche-agent-runtime/ai/providers/mock";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 import {
 	type ExtensionFactory,
 	ExtensionRunner,
 	loadExtensionFromFactory,
 	loadExtensions,
-} from "@lina-agent-runtime/coding-agent/extensibility/extensions";
-import { SecretObfuscator } from "@lina-agent-runtime/coding-agent/secrets";
-import { AgentSession, type AgentSessionEvent } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@lina-agent-runtime/coding-agent/session/agent-session-types";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
+} from "@psyche-agent-runtime/coding-agent/extensibility/extensions";
+import { SecretObfuscator } from "@psyche-agent-runtime/coding-agent/secrets";
+import { AgentSession, type AgentSessionEvent } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@psyche-agent-runtime/coding-agent/session/agent-session-types";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
 import {
 	cfgCompactionEnabled,
 	cfgCompactionHandoffSaveToDisk,
 	cfgCompactionMethodOrder,
-} from "@lina-agent-runtime/coding-agent/session/context-settings";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { EventBus } from "@lina-agent-runtime/coding-agent/utils/event-bus";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/context-settings";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { EventBus } from "@psyche-agent-runtime/coding-agent/utils/event-bus";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const HANDOFF_SECRET = "HANDOFF_SECRET_TOKEN_12345";
 const HANDOFF_ARTIFACTS = new Bun.Glob("**/handoff-*.md");

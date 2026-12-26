@@ -1,22 +1,22 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@lina-agent-runtime/ai";
-import * as mcpClient from "@lina-agent-runtime/coding-agent/mcp/client";
-import { disposeLocalMcpHost } from "@lina-agent-runtime/coding-agent/mcp/host/local";
-import { MCPTransportError } from "@lina-agent-runtime/coding-agent/mcp/errors";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import * as oauthDiscovery from "@lina-agent-runtime/coding-agent/mcp/oauth-discovery";
-import { type MCPStoredOAuthCredential, mcpOAuthCredentialId } from "@lina-agent-runtime/coding-agent/mcp/oauth-flow";
+import { AuthStorage, SqliteAuthCredentialStore } from "@psyche-agent-runtime/ai";
+import * as mcpClient from "@psyche-agent-runtime/coding-agent/mcp/client";
+import { disposeLocalMcpHost } from "@psyche-agent-runtime/coding-agent/mcp/host/local";
+import { MCPTransportError } from "@psyche-agent-runtime/coding-agent/mcp/errors";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import * as oauthDiscovery from "@psyche-agent-runtime/coding-agent/mcp/oauth-discovery";
+import { type MCPStoredOAuthCredential, mcpOAuthCredentialId } from "@psyche-agent-runtime/coding-agent/mcp/oauth-flow";
 import {
 	MCPOAuthCancelledError,
 	type McpOAuthFlowRunOptions,
 	reauthorizeMcpServer,
 	resolveMcpOAuthEndpointsFromServer,
 	runMcpOAuthFlow,
-} from "@lina-agent-runtime/coding-agent/mcp/oauth-reauth";
-import { isRetriableConnectionError, type MCPTool } from "@lina-agent-runtime/coding-agent/mcp/tool-bridge";
-import type { MCPAuthChallenge, MCPServerConfig } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/mcp/oauth-reauth";
+import { isRetriableConnectionError, type MCPTool } from "@psyche-agent-runtime/coding-agent/mcp/tool-bridge";
+import type { MCPAuthChallenge, MCPServerConfig } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const STEP_UP_CHALLENGE =
 	'Bearer error="insufficient_scope", scope="cabinet:write", resource_metadata="https://jug.example/.well-known/oauth-protected-resource/mcp"';

@@ -1,12 +1,12 @@
 // #2005: compatible endpoints must replay unsigned thinking, while the first-party API requires signatures.
 import { expect, it } from "bun:test";
-import { renderDemotedThinking } from "@lina-agent-runtime/ai/dialect";
+import { renderDemotedThinking } from "@psyche-agent-runtime/ai/dialect";
 import {
 	type AnthropicOptions,
 	convertAnthropicMessages,
 	streamAnthropic,
-} from "@lina-agent-runtime/ai/providers/anthropic";
-import type { AssistantMessage, Message, Model, ModelSpec, ToolCall } from "@lina-agent-runtime/ai/types";
+} from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { AssistantMessage, Message, Model, ModelSpec, ToolCall } from "@psyche-agent-runtime/ai/types";
 import { assistantMessage, toolResult } from "./helpers/tai8";
 import { testModel, userMessage } from "./helpers/uai7";
 

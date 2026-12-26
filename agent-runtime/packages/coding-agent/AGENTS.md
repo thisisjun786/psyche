@@ -35,7 +35,7 @@ The agent session and everything around it: built-in tools, subagents, MCP, sett
 ## Conventions
 
 - **Settings** are declared once with `register` next to their domain and read through the handle (`cfgBashEnabled.get(session)`). Declaration order is display order.
-- **Judge questions** are one JSON file per feature in `src/prompts/judge/`, mapping a question id to `{ instructions, criteria? }`. Load it with `judgeQuestions(file)` and fill it with `renderQuestion(question, context)`, both from `@lina-agent-runtime/ai`.
+- **Judge questions** are one JSON file per feature in `src/prompts/judge/`, mapping a question id to `{ instructions, criteria? }`. Load it with `judgeQuestions(file)` and fill it with `renderQuestion(question, context)`, both from `@psyche-agent-runtime/ai`.
 - **Prompt files** are formatted by `bun run format-prompts`. Many files in `src/prompts/` belong to removed tools: check that a file is imported before you edit it.
 - **`// LINA:` comments** mark where this copy differs from the fork on purpose. Read the reason before you change the line.
 - **Tests that call `setAgentDir()` or `setProfile()`** save the state with `__saveDirsForTests()` and call the function it returns. [DEVELOPMENT.md](DEVELOPMENT.md#local-development) has the cases.
@@ -44,7 +44,7 @@ The agent session and everything around it: built-in tools, subagents, MCP, sett
 
 ## Anti-patterns
 
-- **Reading prompts, agents, rules or `.env` files from disk when the core started the engine.** Check `discoversFromDisk` from `@lina-agent-runtime/utils`. `src/capability/index.ts` and `src/task/discovery.ts` show how, and `agent-runtime/lina/test/worker-package.test.ts` holds it.
+- **Reading prompts, agents, rules or `.env` files from disk when the core started the engine.** Check `discoversFromDisk` from `@psyche-agent-runtime/utils`. `src/capability/index.ts` and `src/task/discovery.ts` show how, and `agent-runtime/lina/test/worker-package.test.ts` holds it.
 - **Writing a subagent's answer to a file under the core.** It would stay there unmasked with nothing to remove it (`src/task/executor.ts`).
 - **Refreshing model lists on your own.** Only an explicit `online` refresh may use the network (`src/config/model-registry.ts`), because nothing may leave before the first model call.
 - **Bringing back a login or auth-broker command.** `agent-runtime/lina/checks/provider-login.ts` fails.

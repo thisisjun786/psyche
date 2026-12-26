@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { convertMessages } from "@lina-agent-runtime/ai/providers/openai-completions";
-import type { AssistantMessage, Model, ThinkingContent } from "@lina-agent-runtime/ai/types";
+import { convertMessages } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import type { AssistantMessage, Model, ThinkingContent } from "@psyche-agent-runtime/ai/types";
 import { modelFixture } from "./helpers/uai9";
 
 interface AssistantWireMessage {

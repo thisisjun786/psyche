@@ -1,4 +1,4 @@
-import type { AssistantMessage, Message, ToolResultMessage } from "@lina-agent-runtime/ai";
+import type { AssistantMessage, Message, ToolResultMessage } from "@psyche-agent-runtime/ai";
 
 export const PROVIDER_ERROR_NOT_EXECUTED_TEXT =
 	"Tool call was not executed because the provider stream ended with an error before the tool could run.";

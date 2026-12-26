@@ -4,17 +4,17 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Agent } from "@lina-agent-runtime/agent-core";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ExtensionRunner } from "@lina-agent-runtime/coding-agent/extensibility/extensions";
-import type { SecretObfuscator } from "@lina-agent-runtime/coding-agent/secrets/obfuscator";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { createTools, type ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { Snowflake } from "@lina-agent-runtime/utils";
+import { Agent } from "@psyche-agent-runtime/agent-core";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ExtensionRunner } from "@psyche-agent-runtime/coding-agent/extensibility/extensions";
+import type { SecretObfuscator } from "@psyche-agent-runtime/coding-agent/secrets/obfuscator";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { createTools, type ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { Snowflake } from "@psyche-agent-runtime/utils";
 import { e2eApiKey } from "../../ai/test/oauth";
 
 export { e2eApiKey };

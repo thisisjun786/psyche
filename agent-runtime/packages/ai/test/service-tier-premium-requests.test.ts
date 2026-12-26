@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { Api } from "@lina-agent-runtime/ai/types";
+import type { Api } from "@psyche-agent-runtime/ai/types";
 import {
 	coerceServiceTierByFamily,
 	getPremiumServiceTierRequests,
@@ -8,8 +8,8 @@ import {
 	serviceTierFamily,
 	serviceTierOffersByAccount,
 	shouldSendServiceTier,
-} from "@lina-agent-runtime/ai/types";
-import { classifyModel } from "@lina-agent-runtime/catalog/compat/taxonomy";
+} from "@psyche-agent-runtime/ai/types";
+import { classifyModel } from "@psyche-agent-runtime/catalog/compat/taxonomy";
 
 const m = (provider: string, api: Api, id: string) => ({
 	provider,

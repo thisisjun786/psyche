@@ -2,16 +2,16 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { EditTool } from "@lina-agent-runtime/coding-agent/edit";
-import { getEditStore } from "@lina-agent-runtime/coding-agent/edit/store";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { GrepTool } from "@lina-agent-runtime/coding-agent/tools/grep";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@lina-agent-runtime/coding-agent/tools/streaming-output";
-import { generateFileMentionMessages } from "@lina-agent-runtime/coding-agent/utils/file-mentions";
-import { removeWithRetries } from "@lina-agent-runtime/utils";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { EditTool } from "@psyche-agent-runtime/coding-agent/edit";
+import { getEditStore } from "@psyche-agent-runtime/coding-agent/edit/store";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { GrepTool } from "@psyche-agent-runtime/coding-agent/tools/grep";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@psyche-agent-runtime/coding-agent/tools/streaming-output";
+import { generateFileMentionMessages } from "@psyche-agent-runtime/coding-agent/utils/file-mentions";
+import { removeWithRetries } from "@psyche-agent-runtime/utils";
 
 const NEVER_DISPLAYED = "never displayed";
 const textOutput = (result: AgentToolResult<unknown>) =>

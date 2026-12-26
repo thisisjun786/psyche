@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { calculateCost } from "@lina-agent-runtime/catalog/models";
-import type { Api, Model, ModelSpec, Provider, Usage } from "@lina-agent-runtime/catalog/types";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { calculateCost } from "@psyche-agent-runtime/catalog/models";
+import type { Api, Model, ModelSpec, Provider, Usage } from "@psyche-agent-runtime/catalog/types";
 import {
 	applyCatalogScores,
 	applyGeneratedModelPolicies,

@@ -11,18 +11,18 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { completeSimple } from "@lina-agent-runtime/ai";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+import type { completeSimple } from "@psyche-agent-runtime/ai";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 import {
 	InternalUrlRouter,
 	LocalProtocolHandler,
 	parseInternalUrl,
-} from "@lina-agent-runtime/coding-agent/internal-urls";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { decodeStillImageJpeg } from "@lina-agent-runtime/coding-agent/utils/video";
-import { $which, parseImageMetadata, removeWithRetries } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/internal-urls";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { decodeStillImageJpeg } from "@psyche-agent-runtime/coding-agent/utils/video";
+import { $which, parseImageMetadata, removeWithRetries } from "@psyche-agent-runtime/utils";
 
 import { resultText, toolSession } from "../helpers/Ucodingagen5";
 

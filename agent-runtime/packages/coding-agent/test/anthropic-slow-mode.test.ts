@@ -4,7 +4,7 @@ import type {
 	AnthropicSlowModeHooks,
 	AnthropicSlowModeSignal,
 	Model,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import { Settings } from "../src/config/settings";
 import {
 	type AnthropicSlowModeLane,

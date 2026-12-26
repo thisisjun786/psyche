@@ -1,6 +1,6 @@
-import { providerBaseUrl, providerBaseUrlEnv } from "@lina-agent-runtime/catalog/compat/providers";
-import { toNumber } from "@lina-agent-runtime/catalog/utils";
-import { $env } from "@lina-agent-runtime/utils";
+import { providerBaseUrl, providerBaseUrlEnv } from "@psyche-agent-runtime/catalog/compat/providers";
+import { toNumber } from "@psyche-agent-runtime/catalog/utils";
+import { $env } from "@psyche-agent-runtime/utils";
 import { getKimiCommonHeaders } from "../registry/oauth/kimi";
 import type {
 	CredentialRankingStrategy,

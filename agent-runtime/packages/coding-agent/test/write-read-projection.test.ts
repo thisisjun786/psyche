@@ -2,24 +2,24 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import * as capability from "@lina-agent-runtime/coding-agent/capability";
-import { InternalUrlRouter } from "@lina-agent-runtime/coding-agent/internal-urls/router";
-import type { ProtocolHandler } from "@lina-agent-runtime/coding-agent/internal-urls/types";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ClientBridge } from "@lina-agent-runtime/coding-agent/session/client-bridge";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { wrapToolWithMetaNotice } from "@lina-agent-runtime/coding-agent/tools/output-meta";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { WriteTool } from "@lina-agent-runtime/coding-agent/tools/write";
-import { readArchiveEntries, writeArchive } from "@lina-agent-runtime/utils/ar";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import * as capability from "@psyche-agent-runtime/coding-agent/capability";
+import { InternalUrlRouter } from "@psyche-agent-runtime/coding-agent/internal-urls/router";
+import type { ProtocolHandler } from "@psyche-agent-runtime/coding-agent/internal-urls/types";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ClientBridge } from "@psyche-agent-runtime/coding-agent/session/client-bridge";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { wrapToolWithMetaNotice } from "@psyche-agent-runtime/coding-agent/tools/output-meta";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { WriteTool } from "@psyche-agent-runtime/coding-agent/tools/write";
+import { readArchiveEntries, writeArchive } from "@psyche-agent-runtime/utils/ar";
 import { rejectionOf } from "./helpers/rejection";
 
 import {
 	cfgReadDefaultLimit,
 	cfgReadLineNumbers,
 	cfgToolsOutputMaxColumns,
-} from "@lina-agent-runtime/coding-agent/tools/settings";
+} from "@psyche-agent-runtime/coding-agent/tools/settings";
 
 function createSession(cwd: string, bridge?: ClientBridge, editMode: "replace" | "hashline" = "replace"): ToolSession {
 	return {

@@ -34,7 +34,7 @@ Read the [runtime guide](../AGENTS.md) first. `shell/`, `builtins/` and `natives
 
 ## CONVENTIONS
 
-- LINA's own crates are named `lina-agent-runtime-<role>`. Vendored crates and the add-on keep their old names
+- LINA's own crates are named `psyche-agent-runtime-<role>`. Vendored crates and the add-on keep their old names
   ([names that stay](../../docs/development/modules.md#compatibility-and-history)).
 - List a new crate in `members` of `agent-runtime/Cargo.toml` by hand. The manifest avoids a glob because a leftover
   folder without a manifest would break the whole workspace.

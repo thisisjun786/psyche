@@ -59,9 +59,9 @@ programs and the agent. General crate rules are in the [crates guide](../AGENTS.
 Run from `agent-runtime/`:
 
 ```sh
-cargo nextest run -p lina-agent-runtime-shell                              # this crate
-cargo nextest run -p lina-agent-runtime-shell --test minimizer_fixtures    # long output must shrink to 40% or less
-OBASH_BLESS=1 cargo nextest run -p lina-agent-runtime-shell --test obash events_golden    # rewrite the event golden
+cargo nextest run -p psyche-agent-runtime-shell                              # this crate
+cargo nextest run -p psyche-agent-runtime-shell --test minimizer_fixtures    # long output must shrink to 40% or less
+OBASH_BLESS=1 cargo nextest run -p psyche-agent-runtime-shell --test obash events_golden    # rewrite the event golden
 ```
 
 To add a minimizer fixture, put `<case>.cmd` and `<case>.raw` in a family folder under `tests/fixtures/minimizer/`.

@@ -4,8 +4,8 @@
  * Calls Brave's web search REST API and maps results into the unified
  * SearchResponse shape used by the web search tool.
  */
-import { type ApiKey, type AuthStorage, type FetchImpl, getEnvApiKey, withAuth } from "@lina-agent-runtime/ai";
-import { truncate } from "@lina-agent-runtime/utils";
+import { type ApiKey, type AuthStorage, type FetchImpl, getEnvApiKey, withAuth } from "@psyche-agent-runtime/ai";
+import { truncate } from "@psyche-agent-runtime/utils";
 import type { MaskParts } from "../../../tools/streaming-output";
 import type { SearchResponse, SearchSource } from "../types";
 import { SearchProviderError } from "../../../web/search/types";

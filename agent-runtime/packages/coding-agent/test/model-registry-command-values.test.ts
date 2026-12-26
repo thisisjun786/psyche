@@ -2,17 +2,17 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { streamSimple } from "@lina-agent-runtime/ai";
-import { withAuth } from "@lina-agent-runtime/ai/auth-retry";
-import type { FetchImpl, Model } from "@lina-agent-runtime/ai/types";
+import { streamSimple } from "@psyche-agent-runtime/ai";
+import { withAuth } from "@psyche-agent-runtime/ai/auth-retry";
+import type { FetchImpl, Model } from "@psyche-agent-runtime/ai/types";
 import {
 	invalidateAllCommandConfigs,
 	resolveConfigValue,
-} from "@lina-agent-runtime/coding-agent/config/resolve-config-value";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import * as piUtils from "@lina-agent-runtime/utils";
-import { removeSyncWithRetries, Snowflake } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/config/resolve-config-value";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import * as piUtils from "@psyche-agent-runtime/utils";
+import { removeSyncWithRetries, Snowflake } from "@psyche-agent-runtime/utils";
 
 function shellQuote(value: string): string {
 	return `'${value.replaceAll("'", "'\\''")}'`;

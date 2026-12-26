@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { getEnvApiKey } from "@lina-agent-runtime/ai/env-api-key";
+import { getEnvApiKey } from "@psyche-agent-runtime/ai/env-api-key";
 import {
 	type OpenAICompletionsOptions,
 	streamOpenAICompletions,
-} from "@lina-agent-runtime/ai/providers/openai-completions";
-import type { Context } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { calculateCost } from "@lina-agent-runtime/catalog/models";
-import { moonshotModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { FetchImpl, ModelSpec } from "@lina-agent-runtime/catalog/types";
+} from "@psyche-agent-runtime/ai/providers/openai-completions";
+import type { Context } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { calculateCost } from "@psyche-agent-runtime/catalog/models";
+import { moonshotModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { FetchImpl, ModelSpec } from "@psyche-agent-runtime/catalog/types";
 
 import { fixtureModel } from "./helpers/ucatalog1";
 

@@ -10,9 +10,9 @@
  *   4. Invalid efforts are rejected with 400 by the router.
  */
 
-import { streamOpenAICompletions } from "@lina-agent-runtime/ai/providers/openai-completions";
-import type { Context, FetchImpl, Model } from "@lina-agent-runtime/ai/types";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { streamOpenAICompletions } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import type { Context, FetchImpl, Model } from "@psyche-agent-runtime/ai/types";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 
 const apiKey = process.env.FIREPASS_API_KEY;
 if (!apiKey) {

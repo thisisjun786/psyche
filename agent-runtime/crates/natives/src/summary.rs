@@ -27,7 +27,7 @@ pub struct ParseStatus {
 /// Check syntax through the shared parse cache without constructing a summary.
 #[napi]
 pub fn parse_code_status(options: ParseStatusOptions) -> Result<ParseStatus> {
-	let language = lina_agent_runtime_ast::summary::parse_code_status(
+	let language = psyche_agent_runtime_ast::summary::parse_code_status(
 		&options.code,
 		options.lang.as_deref(),
 		options.path.as_deref(),
@@ -85,8 +85,8 @@ pub struct SummaryResult {
 	pub segments:    Vec<SummarySegment>,
 }
 
-impl From<lina_agent_runtime_ast::summary::SummarySegment> for SummarySegment {
-	fn from(value: lina_agent_runtime_ast::summary::SummarySegment) -> Self {
+impl From<psyche_agent_runtime_ast::summary::SummarySegment> for SummarySegment {
+	fn from(value: psyche_agent_runtime_ast::summary::SummarySegment) -> Self {
 		Self {
 			kind:       value.kind,
 			start_line: value.start_line,
@@ -96,8 +96,8 @@ impl From<lina_agent_runtime_ast::summary::SummarySegment> for SummarySegment {
 	}
 }
 
-impl From<lina_agent_runtime_ast::summary::SummaryResult> for SummaryResult {
-	fn from(value: lina_agent_runtime_ast::summary::SummaryResult) -> Self {
+impl From<psyche_agent_runtime_ast::summary::SummaryResult> for SummaryResult {
+	fn from(value: psyche_agent_runtime_ast::summary::SummaryResult) -> Self {
 		Self {
 			language:    value.language,
 			parsed:      value.parsed,
@@ -109,8 +109,8 @@ impl From<lina_agent_runtime_ast::summary::SummaryResult> for SummaryResult {
 }
 
 fn summarize(options: SummaryOptions) -> Result<SummaryResult> {
-	lina_agent_runtime_ast::summary::summarize_code(
-		lina_agent_runtime_ast::summary::SummaryOptions {
+	psyche_agent_runtime_ast::summary::summarize_code(
+		psyche_agent_runtime_ast::summary::SummaryOptions {
 			code:               options.code,
 			lang:               options.lang,
 			path:               options.path,

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { syntheticModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import type { FetchImpl } from "@lina-agent-runtime/catalog/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { syntheticModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import type { FetchImpl } from "@psyche-agent-runtime/catalog/types";
 
 const apiKey = "syn-test-key";
 const glm = "hf:zai-org/GLM-5.2";

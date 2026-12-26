@@ -1,6 +1,6 @@
-import type { AuthApiKeyOptions, AuthStorage, SessionRestrictionLease } from "@lina-agent-runtime/ai/auth-storage";
-import type { Api, Model } from "@lina-agent-runtime/ai/types";
-import { isRecord } from "@lina-agent-runtime/utils";
+import type { AuthApiKeyOptions, AuthStorage, SessionRestrictionLease } from "@psyche-agent-runtime/ai/auth-storage";
+import type { Api, Model } from "@psyche-agent-runtime/ai/types";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import { type ApiKeyResolverModel, type ApiKeyResolverOptions, createApiKeyResolver } from "./api-key-resolver";
 import type { ModelRegistry } from "./model-registry";
 

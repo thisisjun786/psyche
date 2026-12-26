@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
 import { captureFetch, modelFixture, sseResponse, userContext } from "./helpers/uai9";
 
 const fireworks = modelFixture({

@@ -1,6 +1,6 @@
-import { promptBudgetTokens, resolveThresholdTokens } from "@lina-agent-runtime/agent-core/compaction";
-import type { Model } from "@lina-agent-runtime/ai";
-import { isRecord } from "@lina-agent-runtime/utils";
+import { promptBudgetTokens, resolveThresholdTokens } from "@psyche-agent-runtime/agent-core/compaction";
+import type { Model } from "@psyche-agent-runtime/ai";
+import { isRecord } from "@psyche-agent-runtime/utils";
 
 import {
 	applyCompactionThresholdPair,

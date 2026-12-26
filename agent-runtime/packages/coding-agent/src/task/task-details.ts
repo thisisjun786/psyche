@@ -1,6 +1,6 @@
-import { type } from "@lina-agent-runtime/schema";
-import type { Usage } from "@lina-agent-runtime/ai";
-import type { AgentProgress as WireAgentProgress } from "@lina-agent-runtime/wire";
+import { type } from "@psyche-agent-runtime/schema";
+import type { Usage } from "@psyche-agent-runtime/ai";
+import type { AgentProgress as WireAgentProgress } from "@psyche-agent-runtime/wire";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
 
 /** Tests whether a persisted tool result carries a task snapshot. */

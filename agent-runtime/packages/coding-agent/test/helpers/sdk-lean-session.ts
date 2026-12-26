@@ -1,16 +1,16 @@
 import { vi } from "bun:test";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 import {
 	type CreateAgentSessionOptions,
 	type CreateAgentSessionResult,
 	createAgentSession,
-} from "@lina-agent-runtime/coding-agent/sdk";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import type { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/sdk";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import type { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { createInMemoryAuthStorage } from "./agent-session-setup";
 import { asGlobalFetch } from "./fetch-mock";
 

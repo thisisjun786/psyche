@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import type { Tool } from "@lina-agent-runtime/ai/types";
+import { type } from "@psyche-agent-runtime/schema";
+import type { Tool } from "@psyche-agent-runtime/ai/types";
 import {
 	adaptSchemaForStrict,
 	normalizeEmptySchemas,
 	stripSchemaDescriptions,
 	stripToolDescriptions,
 	toolWireSchema,
-} from "@lina-agent-runtime/ai/utils/schema";
+} from "@psyche-agent-runtime/ai/utils/schema";
 
 const object = (properties: Record<string, unknown>, extra = {}) => ({ type: "object", properties, ...extra });
 const tool = (parameters: unknown): Tool => ({ name: "schema", description: "tool annotation", parameters }) as Tool;

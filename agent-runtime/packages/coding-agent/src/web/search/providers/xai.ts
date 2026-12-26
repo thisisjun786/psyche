@@ -1,6 +1,6 @@
-import { type Api, type AuthStorage, type Model, withAuth } from "@lina-agent-runtime/ai";
-import { resolveXaiBaseUrl, XAI_DEFAULT_BASE_URL } from "@lina-agent-runtime/ai/providers/xai-base-url";
-import { buildModelProviderPriorityRank } from "@lina-agent-runtime/catalog/identity";
+import { type Api, type AuthStorage, type Model, withAuth } from "@psyche-agent-runtime/ai";
+import { resolveXaiBaseUrl, XAI_DEFAULT_BASE_URL } from "@psyche-agent-runtime/ai/providers/xai-base-url";
+import { buildModelProviderPriorityRank } from "@psyche-agent-runtime/catalog/identity";
 import type { ModelRegistry } from "../../../config/model-registry";
 import { pickDefaultAvailableModel, resolveRoleChain } from "../../../config/model-resolver";
 import { roleCandidatePool } from "../../../config/model-roles";

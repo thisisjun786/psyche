@@ -1,10 +1,10 @@
 import { expect, it } from "bun:test";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import type { AnthropicMessagesClientLike } from "@lina-agent-runtime/ai/providers/anthropic-client";
-import { streamOpenAICompletions } from "@lina-agent-runtime/ai/providers/openai-completions";
-import { streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
-import type { Context, Model, RawSseEvent, StreamOptions } from "@lina-agent-runtime/ai/types";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { AnthropicMessagesClientLike } from "@psyche-agent-runtime/ai/providers/anthropic-client";
+import { streamOpenAICompletions } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import type { Context, Model, RawSseEvent, StreamOptions } from "@psyche-agent-runtime/ai/types";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { anthropicSonnet, mockRequest, textEvents } from "./helpers/tai10-anthropic";
 import { sse } from "./helpers/tai10-copilot";
 import { gpt4oMini } from "./helpers/tai8";

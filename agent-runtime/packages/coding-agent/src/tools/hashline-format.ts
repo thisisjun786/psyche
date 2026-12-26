@@ -4,7 +4,7 @@ export {
 	hashlineFormatNumberedLines as formatNumberedLines,
 	hashlineIsReadTruncationNotice as isReadTruncationNotice,
 	hashlineStripPrefixes as stripHashlinePrefixes,
-} from "@lina-agent-runtime/natives";
+} from "@psyche-agent-runtime/natives";
 
 /** Opening delimiter of a hashline file header. */
 export const HL_FILE_PREFIX = "[";

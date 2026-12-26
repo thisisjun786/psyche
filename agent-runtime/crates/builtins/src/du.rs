@@ -21,7 +21,7 @@ use jiff::{
 	},
 	tz::TimeZone,
 };
-use lina_agent_runtime_vfs::{FileId, Metadata};
+use psyche_agent_runtime_vfs::{FileId, Metadata};
 use uucore::{
 	display::Quotable,
 	i18n::UEncoding,

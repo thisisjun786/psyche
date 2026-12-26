@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { exec } from "@lina-agent-runtime/utils/ptree";
+import { exec } from "@psyche-agent-runtime/utils/ptree";
 
 const NAME = "OMP_PTREE_ENV_PROBE";
 

@@ -8,7 +8,7 @@ import {
 	installRuntimeModuleResolver,
 	resolveRuntimeModule,
 	runAsBun,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import type { ProgressInfo } from "./transformers-types";
 
 /**

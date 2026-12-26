@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { fixtureModel } from "./helpers/ucatalog1";
 
 const cap = 32_768;

@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import type { AgentTool, ToolApproval } from "@lina-agent-runtime/agent-core";
-import { customToolToDefinition } from "@lina-agent-runtime/coding-agent/sdk";
+import type { AgentTool, ToolApproval } from "@psyche-agent-runtime/agent-core";
+import { customToolToDefinition } from "@psyche-agent-runtime/coding-agent/sdk";
 import {
 	type ApprovalMode,
 	canToolAllowAvoidPrompt,
@@ -11,10 +11,10 @@ import {
 	resolveApproval,
 	resolveApprovalFromContext,
 	truncateForPrompt,
-} from "@lina-agent-runtime/coding-agent/tools/approval";
-import { BashTool } from "@lina-agent-runtime/coding-agent/tools/bash";
-import { WriteTool } from "@lina-agent-runtime/coding-agent/tools/write";
-import * as natives from "@lina-agent-runtime/natives";
+} from "@psyche-agent-runtime/coding-agent/tools/approval";
+import { BashTool } from "@psyche-agent-runtime/coding-agent/tools/bash";
+import { WriteTool } from "@psyche-agent-runtime/coding-agent/tools/write";
+import * as natives from "@psyche-agent-runtime/natives";
 import { Settings } from "../../src/config/settings";
 import { EditTool } from "../../src/edit";
 import { MCPTool } from "../../src/mcp/tool-bridge";

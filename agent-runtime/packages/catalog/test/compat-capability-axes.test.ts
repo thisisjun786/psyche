@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { supportsOutputTokenLimit } from "@lina-agent-runtime/catalog/compat/output-limits";
-import { requiresNativeTools, requiresToolFreeHistoryForToolOptOut } from "@lina-agent-runtime/catalog/compat/tools";
-import { getBundledModel, getBundledModels, type GeneratedProvider } from "@lina-agent-runtime/catalog/models";
-import type { Model } from "@lina-agent-runtime/catalog/types";
+import { supportsOutputTokenLimit } from "@psyche-agent-runtime/catalog/compat/output-limits";
+import { requiresNativeTools, requiresToolFreeHistoryForToolOptOut } from "@psyche-agent-runtime/catalog/compat/tools";
+import { getBundledModel, getBundledModels, type GeneratedProvider } from "@psyche-agent-runtime/catalog/models";
+import type { Model } from "@psyche-agent-runtime/catalog/types";
 
 function fixture(provider: GeneratedProvider, predicate?: (candidate: Model) => boolean): Model {
 	const models = getBundledModels(provider);

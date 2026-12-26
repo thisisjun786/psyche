@@ -7,9 +7,9 @@ import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolSpeculationPolicy,
-} from "@lina-agent-runtime/agent-core";
-import type { Usage } from "@lina-agent-runtime/ai";
-import { $env, isRecord, logger, prompt } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/agent-core";
+import type { Usage } from "@psyche-agent-runtime/ai";
+import { $env, isRecord, logger, prompt } from "@psyche-agent-runtime/utils";
 import type { ToolSession } from "..";
 import { AsyncJobError, type AsyncJobManagerApi } from "../async";
 import { appendToolResult, createTaskWidgetInputs, type TextTap } from "../async/text-tap";

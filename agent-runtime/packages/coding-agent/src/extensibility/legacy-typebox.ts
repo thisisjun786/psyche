@@ -1,15 +1,15 @@
-import { type } from "@lina-agent-runtime/schema";
-import { IR_BRAND } from "@lina-agent-runtime/schema/ir";
+import { type } from "@psyche-agent-runtime/schema";
+import { IR_BRAND } from "@psyche-agent-runtime/schema/ir";
 import {
 	type AnySchema,
 	type ObjectOpts,
 	Type as OmpType,
 	type TypeBuilder as OmpTypeBuilder,
 	type TUnsafe,
-} from "@lina-agent-runtime/schema/typebox";
-import { upgradeJsonSchemaTo202012, validateJsonSchemaValue } from "@lina-agent-runtime/ai/utils/schema";
+} from "@psyche-agent-runtime/schema/typebox";
+import { upgradeJsonSchemaTo202012, validateJsonSchemaValue } from "@psyche-agent-runtime/ai/utils/schema";
 
-export * from "@lina-agent-runtime/schema/typebox";
+export * from "@psyche-agent-runtime/schema/typebox";
 
 const VALIDATION_FAILURE = Symbol("omp.typebox.validationFailure");
 

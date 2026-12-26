@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import type { Agent } from "@lina-agent-runtime/agent-core";
-import { logger } from "@lina-agent-runtime/utils";
+import type { Agent } from "@psyche-agent-runtime/agent-core";
+import { logger } from "@psyche-agent-runtime/utils";
 import type { Settings } from "../config/settings";
 import {
 	type BashPtyOptions,

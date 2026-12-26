@@ -1,11 +1,11 @@
 import { expect, test, vi } from "bun:test";
-import type { CustomToolContext } from "@lina-agent-runtime/coding-agent/extensibility/custom-tools/types";
-import { HostLink } from "@lina-agent-runtime/coding-agent/mcp/link";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import { MCPTool } from "@lina-agent-runtime/coding-agent/mcp/tool-bridge";
-import type { MCPServerConnection, MCPToolDefinition } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { createMCPProxyTools } from "@lina-agent-runtime/coding-agent/task/executor";
-import { ToolAbortError } from "@lina-agent-runtime/coding-agent/tools/tool-errors";
+import type { CustomToolContext } from "@psyche-agent-runtime/coding-agent/extensibility/custom-tools/types";
+import { HostLink } from "@psyche-agent-runtime/coding-agent/mcp/link";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import { MCPTool } from "@psyche-agent-runtime/coding-agent/mcp/tool-bridge";
+import type { MCPServerConnection, MCPToolDefinition } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { createMCPProxyTools } from "@psyche-agent-runtime/coding-agent/task/executor";
+import { ToolAbortError } from "@psyche-agent-runtime/coding-agent/tools/tool-errors";
 import { FakeHost, REMOTE_SPEC } from "./mcp-host/link-fake-host";
 
 import { createMockConnection, createMockTransport } from "./mcp-test-utils";

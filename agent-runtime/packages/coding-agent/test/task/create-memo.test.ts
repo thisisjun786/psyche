@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { initializeWithSettings } from "@lina-agent-runtime/coding-agent/capability";
-import { cfgDisabledProviders } from "@lina-agent-runtime/coding-agent/config/model-settings";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgExtensions } from "@lina-agent-runtime/coding-agent/extensibility/settings";
-import { refreshAgentDiscovery, TaskTool } from "@lina-agent-runtime/coding-agent/task";
-import * as discoveryModule from "@lina-agent-runtime/coding-agent/task/discovery";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
+import { initializeWithSettings } from "@psyche-agent-runtime/coding-agent/capability";
+import { cfgDisabledProviders } from "@psyche-agent-runtime/coding-agent/config/model-settings";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgExtensions } from "@psyche-agent-runtime/coding-agent/extensibility/settings";
+import { refreshAgentDiscovery, TaskTool } from "@psyche-agent-runtime/coding-agent/task";
+import * as discoveryModule from "@psyche-agent-runtime/coding-agent/task/discovery";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
 import { testAgent } from "../helpers/Ucodingagen10";
 
 const initial = discoveryResult("General-purpose task agent");

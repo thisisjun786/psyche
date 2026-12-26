@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { resumeCommand } from "@lina-agent-runtime/coding-agent/utils/resume-command";
-import { APP_NAME, getActiveProfile, setProfile } from "@lina-agent-runtime/utils/dirs";
+import { resumeCommand } from "@psyche-agent-runtime/coding-agent/utils/resume-command";
+import { APP_NAME, getActiveProfile, setProfile } from "@psyche-agent-runtime/utils/dirs";
 
 describe("resumeCommand", () => {
 	const originalProfile = getActiveProfile();

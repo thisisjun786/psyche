@@ -1,6 +1,6 @@
-import { romanNumeral, sanitizeText } from "@lina-agent-runtime/utils";
+import { romanNumeral, sanitizeText } from "@psyche-agent-runtime/utils";
 import { formatMoreItems } from "../../utils/render-utils";
-import { pluralize } from "@lina-agent-runtime/utils";
+import { pluralize } from "@psyche-agent-runtime/utils";
 import { replaceTabs } from "../../utils/text-width";
 
 // =============================================================================

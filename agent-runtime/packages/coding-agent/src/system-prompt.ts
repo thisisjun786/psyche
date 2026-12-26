@@ -4,10 +4,10 @@
 
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentTool } from "@lina-agent-runtime/agent-core";
-import type { ToolExample, TSchema } from "@lina-agent-runtime/ai";
-import { renderToolInventory } from "@lina-agent-runtime/ai/dialect";
-import type { DelegationBias } from "@lina-agent-runtime/catalog/compat/delegation";
+import type { AgentTool } from "@psyche-agent-runtime/agent-core";
+import type { ToolExample, TSchema } from "@psyche-agent-runtime/ai";
+import { renderToolInventory } from "@psyche-agent-runtime/ai/dialect";
+import type { DelegationBias } from "@psyche-agent-runtime/catalog/compat/delegation";
 import {
 	$env,
 	getAgentDir,
@@ -17,7 +17,7 @@ import {
 	isInteractiveHost,
 	logger,
 	prompt,
-} from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/utils";
 import { contextFileCapability } from "./capability/context-file";
 import { systemPromptCapability } from "./capability/system-prompt";
 import { findConfigFile } from "./config";

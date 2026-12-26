@@ -1,6 +1,6 @@
 /** The core's limits on the subagents of one turn, held before each of their model requests (lina#582). */
-import type { Agent, AgentMessage, AgentPreModelCallStop } from "@lina-agent-runtime/agent-core";
-import { prompt } from "@lina-agent-runtime/utils";
+import type { Agent, AgentMessage, AgentPreModelCallStop } from "@psyche-agent-runtime/agent-core";
+import { prompt } from "@psyche-agent-runtime/utils";
 import type { SubagentLimits } from "./frames";
 import subagentStopped from "./subagent-stopped.md" with { type: "text" };
 

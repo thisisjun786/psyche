@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { FetchImpl } from "@lina-agent-runtime/ai/types";
+import type { FetchImpl } from "@psyche-agent-runtime/ai/types";
 import {
 	type MCPOAuthConfig,
 	MCPOAuthClientIdRequiredError,
 	MCPOAuthFlow,
 	type RefreshMCPOAuthTokenOptions,
 	refreshMCPOAuthToken,
-} from "@lina-agent-runtime/coding-agent/mcp/oauth-flow";
-import { ArtifactManager } from "@lina-agent-runtime/coding-agent/session/artifacts";
-import { maskedParts, NOT_SHOWN } from "@lina-agent-runtime/coding-agent/tools/streaming-output";
-import { sanitizeText } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/mcp/oauth-flow";
+import { ArtifactManager } from "@psyche-agent-runtime/coding-agent/session/artifacts";
+import { maskedParts, NOT_SHOWN } from "@psyche-agent-runtime/coding-agent/tools/streaming-output";
+import { sanitizeText } from "@psyche-agent-runtime/utils";
 import { each } from "./helpers/keep-text";
 
 afterEach(() => {

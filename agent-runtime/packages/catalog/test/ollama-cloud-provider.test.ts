@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { getEnvApiKey } from "@lina-agent-runtime/ai/env-api-key";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { getSupportedEfforts } from "@lina-agent-runtime/catalog/model-thinking";
-import { ollamaCloudModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/ollama";
+import { getEnvApiKey } from "@psyche-agent-runtime/ai/env-api-key";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { getSupportedEfforts } from "@psyche-agent-runtime/catalog/model-thinking";
+import { ollamaCloudModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/ollama";
 import { ollamaHost } from "./helpers/tcatalog2";
 
 const originalApiKey = Bun.env.OLLAMA_CLOUD_API_KEY;

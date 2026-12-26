@@ -1,6 +1,6 @@
-import { type Api, type AuthStorage, type Model, withAuth } from "@lina-agent-runtime/ai";
-import { applySessionHeader } from "@lina-agent-runtime/ai/providers/inference-headers";
-import { asRecord } from "@lina-agent-runtime/utils";
+import { type Api, type AuthStorage, type Model, withAuth } from "@psyche-agent-runtime/ai";
+import { applySessionHeader } from "@psyche-agent-runtime/ai/providers/inference-headers";
+import { asRecord } from "@psyche-agent-runtime/utils";
 import { isSettingsInitialized, settings } from "../../../config/settings";
 import { cfgProvidersOpenaiExternalWebAccess } from "../../../session/settings";
 import {

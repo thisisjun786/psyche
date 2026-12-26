@@ -1,4 +1,4 @@
-import { $flag } from "@lina-agent-runtime/utils";
+import { $flag } from "@psyche-agent-runtime/utils";
 import type { Model, ProviderSessionState } from "../types";
 import type {
 	OpenAIResponsesChainState,

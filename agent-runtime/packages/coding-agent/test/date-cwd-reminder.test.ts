@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
-import type { Api, AssistantMessage, Context, Message, Model, ModelSpec } from "@lina-agent-runtime/ai";
-import { clearCustomApis, registerCustomApi } from "@lina-agent-runtime/ai";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import type { MessageCreateParams } from "@lina-agent-runtime/ai/providers/anthropic-wire";
-import { isPerCallContextMessage, markPerCallContextMessage } from "@lina-agent-runtime/ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { requestBodyText } from "@lina-agent-runtime/ai/utils/request-body";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+import type { Api, AssistantMessage, Context, Message, Model, ModelSpec } from "@psyche-agent-runtime/ai";
+import { clearCustomApis, registerCustomApi } from "@psyche-agent-runtime/ai";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { MessageCreateParams } from "@psyche-agent-runtime/ai/providers/anthropic-wire";
+import { isPerCallContextMessage, markPerCallContextMessage } from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { requestBodyText } from "@psyche-agent-runtime/ai/utils/request-body";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 import {
 	type CreateAgentSessionOptions,
 	createAgentSession,
 	type ExtensionFactory,
-} from "@lina-agent-runtime/coding-agent/sdk";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
+} from "@psyche-agent-runtime/coding-agent/sdk";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
 import {
 	createSessionDateCwdReminderJournal,
 	DateCwdReminderInjector,
@@ -23,11 +23,11 @@ import {
 	type DateCwdReminderPlacement,
 	isDateCwdReminderControl,
 	renderDateCwdReminder,
-} from "@lina-agent-runtime/coding-agent/session/date-cwd-reminder";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { formatLocalCalendarDate } from "@lina-agent-runtime/coding-agent/utils/local-date";
-import { normalizePromptPath } from "@lina-agent-runtime/coding-agent/utils/prompt-path";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/date-cwd-reminder";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { formatLocalCalendarDate } from "@psyche-agent-runtime/coding-agent/utils/local-date";
+import { normalizePromptPath } from "@psyche-agent-runtime/coding-agent/utils/prompt-path";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { createAssistantMessage as ai } from "./helpers/agent-session-setup";
 
 const D14 = "2026-08-14";

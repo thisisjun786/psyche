@@ -1,4 +1,4 @@
-import { formatLocalRefPointer, parseLocalRefPointer } from "@lina-agent-runtime/schema";
+import { formatLocalRefPointer, parseLocalRefPointer } from "@psyche-agent-runtime/schema";
 import { areJsonValuesEqual } from "./equality";
 import { epochNext, once } from "./stamps";
 import { isJsonObject, type JsonObject } from "./types";

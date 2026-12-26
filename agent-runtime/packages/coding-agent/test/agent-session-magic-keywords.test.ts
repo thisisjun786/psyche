@@ -1,14 +1,14 @@
 import { beforeAll, describe, expect, it, vi } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import type { AgentMessage } from "@lina-agent-runtime/agent-core";
-import { Effort } from "@lina-agent-runtime/ai";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import * as autoThinkingClassifier from "@lina-agent-runtime/coding-agent/auto-thinking/classifier";
-import type { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "@lina-agent-runtime/coding-agent/session/settings";
-import { convertToLlm } from "@lina-agent-runtime/coding-agent/session/messages";
-import { cfgTaskDisabledAgents } from "@lina-agent-runtime/coding-agent/task/settings";
-import { AUTO_THINKING } from "@lina-agent-runtime/coding-agent/thinking/levels";
+import { type } from "@psyche-agent-runtime/schema";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core";
+import { Effort } from "@psyche-agent-runtime/ai";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import * as autoThinkingClassifier from "@psyche-agent-runtime/coding-agent/auto-thinking/classifier";
+import type { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "@psyche-agent-runtime/coding-agent/session/settings";
+import { convertToLlm } from "@psyche-agent-runtime/coding-agent/session/messages";
+import { cfgTaskDisabledAgents } from "@psyche-agent-runtime/coding-agent/task/settings";
+import { AUTO_THINKING } from "@psyche-agent-runtime/coding-agent/thinking/levels";
 import { useSessionHarness } from "./helpers/agent-session-8";
 
 describe("AgentSession magic keyword settings", () => {

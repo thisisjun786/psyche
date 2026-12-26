@@ -1,11 +1,11 @@
 // Alibaba DashScope speaks top-level `enable_thinking`. Strict-schema hosts (`additionalProperties: false`)
 // reject it with a 400, so the `qwen` id pattern must not pick the DashScope format regardless of host.
 import { describe, expect, it } from "bun:test";
-import { streamOpenAICompletions } from "@lina-agent-runtime/ai/providers/openai-completions";
-import { resolveModelPolicy } from "@lina-agent-runtime/catalog/compat/resolve";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import type { Model } from "@lina-agent-runtime/catalog/types";
+import { streamOpenAICompletions } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { resolveModelPolicy } from "@psyche-agent-runtime/catalog/compat/resolve";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import type { Model } from "@psyche-agent-runtime/catalog/types";
 import { jsonFetch, spec } from "./helpers/ucatalog2";
 
 const qwen = (provider: string, baseUrl: string, id = "qwen3-6-35b-a3b") =>

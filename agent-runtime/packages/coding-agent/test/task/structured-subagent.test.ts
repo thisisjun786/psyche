@@ -2,47 +2,47 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
 import {
 	disableProvider,
 	enableProvider,
 	getDisabledProviders,
 	isProviderEnabled,
 	setDisabledProviders,
-} from "@lina-agent-runtime/coding-agent/capability";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { parseModelPattern } from "@lina-agent-runtime/coding-agent/config/model-resolver";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { BeforeSubagentSpawnEvent } from "@lina-agent-runtime/coding-agent/extensibility/extensions/types";
+} from "@psyche-agent-runtime/coding-agent/capability";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { parseModelPattern } from "@psyche-agent-runtime/coding-agent/config/model-resolver";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { BeforeSubagentSpawnEvent } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/types";
 import {
 	artifactsDirsFromRegistry,
 	resetRegisteredArtifactDirsForTests,
-} from "@lina-agent-runtime/coding-agent/internal-urls/registry-helpers";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import { AgentStorage } from "@lina-agent-runtime/coding-agent/session/agent-storage";
-import * as sdkModule from "@lina-agent-runtime/coding-agent/sdk";
+} from "@psyche-agent-runtime/coding-agent/internal-urls/registry-helpers";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import { AgentStorage } from "@psyche-agent-runtime/coding-agent/session/agent-storage";
+import * as sdkModule from "@psyche-agent-runtime/coding-agent/sdk";
 
-import * as discoveryModule from "@lina-agent-runtime/coding-agent/task/discovery";
-import * as executorModule from "@lina-agent-runtime/coding-agent/task/executor";
-import * as isolationRunner from "@lina-agent-runtime/coding-agent/task/isolation-runner";
+import * as discoveryModule from "@psyche-agent-runtime/coding-agent/task/discovery";
+import * as executorModule from "@psyche-agent-runtime/coding-agent/task/executor";
+import * as isolationRunner from "@psyche-agent-runtime/coding-agent/task/isolation-runner";
 import {
 	buildStructuredSubagentRecoveryHint,
 	resolveEffectiveSubagentPolicy,
 	runStructuredSubagent,
 	StructuredSubagentError,
 	type StructuredSubagentRequest,
-} from "@lina-agent-runtime/coding-agent/task/structured-subagent";
-import type { AgentDefinition } from "@lina-agent-runtime/coding-agent/task/types";
-import type { SingleResult } from "@lina-agent-runtime/coding-agent/task/task-details";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/task/structured-subagent";
+import type { AgentDefinition } from "@psyche-agent-runtime/coding-agent/task/types";
+import type { SingleResult } from "@psyche-agent-runtime/coding-agent/task/task-details";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { liveAfterGc } from "../helpers/gc";
 
-import { cfgRetryModelFallback } from "@lina-agent-runtime/coding-agent/session/settings";
-import { cfgTaskEnableEffort } from "@lina-agent-runtime/coding-agent/task/settings";
+import { cfgRetryModelFallback } from "@psyche-agent-runtime/coding-agent/session/settings";
+import { cfgTaskEnableEffort } from "@psyche-agent-runtime/coding-agent/task/settings";
 
 type Request = Partial<StructuredSubagentRequest>;
 type Config = Record<string, unknown>;

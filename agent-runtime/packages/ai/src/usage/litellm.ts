@@ -1,6 +1,6 @@
-import { getDefaultModelDiscoveryBaseUrl } from "@lina-agent-runtime/catalog/provider-models/cache-provider-id";
-import { normalizeLiteLLMManagementBaseUrl } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import { isRecord } from "@lina-agent-runtime/utils/type-guards";
+import { getDefaultModelDiscoveryBaseUrl } from "@psyche-agent-runtime/catalog/provider-models/cache-provider-id";
+import { normalizeLiteLLMManagementBaseUrl } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import { isRecord } from "@psyche-agent-runtime/utils/type-guards";
 import { ProviderHttpError } from "../error";
 import type { Provider } from "../types";
 import type { UsageFetchContext, UsageFetchParams, UsageLimit, UsageProvider, UsageReport } from "../usage";

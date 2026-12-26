@@ -1,16 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { resolveModelPolicy } from "@lina-agent-runtime/catalog/compat/resolve";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { resolveModelPolicy } from "@psyche-agent-runtime/catalog/compat/resolve";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
 import {
 	DEFAULT_MODEL_PER_PROVIDER,
 	MODELS_DEV_PROVIDER_DESCRIPTORS,
 	mapModelsDevToModels,
 	modelsDevCatalogFallback,
 	PROVIDER_DESCRIPTORS,
-} from "@lina-agent-runtime/catalog/provider-models";
+} from "@psyche-agent-runtime/catalog/provider-models";
 import { spec, withTempDir } from "./helpers/ucatalog2";
 
 const azureSpec = (id: string, overrides = {}) => spec("azure-openai-responses", "azure", id, overrides);

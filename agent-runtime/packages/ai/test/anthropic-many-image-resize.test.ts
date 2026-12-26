@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import type { ImageContent, Model } from "@lina-agent-runtime/ai/types";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { ImageContent, Model } from "@psyche-agent-runtime/ai/types";
 import { assistantMessage, testModel, toolResultMessage } from "./helpers/uai2";
 
 const RED_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";

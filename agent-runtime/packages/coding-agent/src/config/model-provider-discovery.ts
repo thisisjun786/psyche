@@ -1,8 +1,8 @@
-import type { OAuthAccess } from "@lina-agent-runtime/ai";
-import type { Api, Model } from "@lina-agent-runtime/ai/types";
-import { authProviders } from "@lina-agent-runtime/catalog/compat/auth";
-import type { ModelResolutionSource } from "@lina-agent-runtime/catalog/model-manager";
-import { MODELS_DEV_CATALOG_PROVIDER_IDS, PROVIDER_DESCRIPTORS } from "@lina-agent-runtime/catalog/provider-models";
+import type { OAuthAccess } from "@psyche-agent-runtime/ai";
+import type { Api, Model } from "@psyche-agent-runtime/ai/types";
+import { authProviders } from "@psyche-agent-runtime/catalog/compat/auth";
+import type { ModelResolutionSource } from "@psyche-agent-runtime/catalog/model-manager";
+import { MODELS_DEV_CATALOG_PROVIDER_IDS, PROVIDER_DESCRIPTORS } from "@psyche-agent-runtime/catalog/provider-models";
 import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
 
 /**

@@ -5,10 +5,10 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
-import type { AgentEvent, AgentIdentity, AgentMessage, AgentTelemetryConfig } from "@lina-agent-runtime/agent-core";
-import { AgentBusyError, extractIntent, recordHandoff, resolveTelemetry } from "@lina-agent-runtime/agent-core";
-import type { Api, AssistantMessageEvent, Model, ServiceTierByFamily, ToolCall, Usage } from "@lina-agent-runtime/ai";
-import { SERVICE_TIER_FAMILIES } from "@lina-agent-runtime/ai/types";
+import type { AgentEvent, AgentIdentity, AgentMessage, AgentTelemetryConfig } from "@psyche-agent-runtime/agent-core";
+import { AgentBusyError, extractIntent, recordHandoff, resolveTelemetry } from "@psyche-agent-runtime/agent-core";
+import type { Api, AssistantMessageEvent, Model, ServiceTierByFamily, ToolCall, Usage } from "@psyche-agent-runtime/ai";
+import { SERVICE_TIER_FAMILIES } from "@psyche-agent-runtime/ai/types";
 import {
 	flattenLine,
 	isRecord,
@@ -19,8 +19,8 @@ import {
 	pushLoopPhase,
 	sanitizeText,
 	untilAborted,
-} from "@lina-agent-runtime/utils";
-import { discoversFromDisk } from "@lina-agent-runtime/utils/env";
+} from "@psyche-agent-runtime/utils";
+import { discoversFromDisk } from "@psyche-agent-runtime/utils/env";
 import {
 	ASYNC_JOB_MANAGER_SHUTDOWN_REASON,
 	AsyncJobError,

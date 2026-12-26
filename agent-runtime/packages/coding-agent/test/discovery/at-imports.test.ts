@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { clearCache as clearFsCache } from "@lina-agent-runtime/coding-agent/capability/fs";
+import { clearCache as clearFsCache } from "@psyche-agent-runtime/coding-agent/capability/fs";
 import {
 	expandAtImports,
 	MAX_AT_IMPORT_DEPTH,
 	MAX_AT_IMPORT_EXPANSIONS,
-} from "@lina-agent-runtime/coding-agent/discovery/at-imports";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/discovery/at-imports";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { writeFiles } from "../helpers/tcodingagen30-discovery-context";
 
 describe("expandAtImports", () => {

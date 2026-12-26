@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { listSessions } from "@lina-agent-runtime/coding-agent/session/session-listing";
-import { loadEntriesFromFile } from "@lina-agent-runtime/coding-agent/session/session-loader";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { MemorySessionStorage } from "@lina-agent-runtime/coding-agent/session/session-storage";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { listSessions } from "@psyche-agent-runtime/coding-agent/session/session-listing";
+import { loadEntriesFromFile } from "@psyche-agent-runtime/coding-agent/session/session-loader";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { MemorySessionStorage } from "@psyche-agent-runtime/coding-agent/session/session-storage";
 
 class CountingMemorySessionStorage extends MemorySessionStorage {
 	writeTextSyncCalls = 0;

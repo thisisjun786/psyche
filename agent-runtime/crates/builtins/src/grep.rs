@@ -1,7 +1,7 @@
 //! `grep` builtin implemented on top of the ripgrep libraries.
 //!
 //! Matching uses `grep-regex`/`grep-searcher`; recursive searches walk
-//! through `lina-agent-runtime-xfs` and search the files inline, moving to parallel
+//! through `psyche-agent-runtime-xfs` and search the files inline, moving to parallel
 //! workers once the search runs long, printing files in path order. Also hosts
 //! the plumbing `rg` shares with it: exit status, record layout, and the
 //! line-length bound.
@@ -21,10 +21,10 @@ use std::{
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, ValueEnum, parser::ValueSource};
 use globset::{Glob, GlobMatcher};
 use grep_matcher::{LineTerminator, Matcher};
-use lina_agent_runtime_xfs::grep::pcre::RegexMatcherBuilder as PcreMatcherBuilder;
+use psyche_agent_runtime_xfs::grep::pcre::RegexMatcherBuilder as PcreMatcherBuilder;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkContext, SinkFinish, SinkMatch};
-use lina_agent_runtime_xfs::{
+use psyche_agent_runtime_xfs::{
 	FileType,
 	exec,
 	fs::FileOpener,
@@ -1411,14 +1411,14 @@ struct Worker {
 /// A file being searched.
 enum Input {
 	/// A regular file a native walk listed, opened relative to its directory.
-	Listed(lina_agent_runtime_xfs::fs::File),
+	Listed(psyche_agent_runtime_xfs::fs::File),
 	Source(stdio::Source),
 }
 
 impl Input {
 	/// The identity of the file that was opened, read from the handle rather
 	/// than from the path it was opened by.
-	async fn metadata(&self) -> Option<lina_agent_runtime_vfs::Metadata> {
+	async fn metadata(&self) -> Option<psyche_agent_runtime_vfs::Metadata> {
 		match self {
 			Self::Listed(file) => file.metadata().ok(),
 			Self::Source(source) => source.handle_metadata().await,
@@ -1455,7 +1455,7 @@ impl ScanInput<'_> {
 			Self::Stdin(host) => host.read_stdin(buf).await,
 			Self::File { input, halt, .. } => {
 				if halt.raised() {
-					return Err(lina_agent_runtime_vfs::cancelled());
+					return Err(psyche_agent_runtime_vfs::cancelled());
 				}
 				input.read(buf).await
 			},
@@ -1597,13 +1597,13 @@ impl Worker {
 
 /// The walked files of a directory operand, searched by index.
 struct Listed {
-	layer: lina_agent_runtime_xfs::Fs,
+	layer: psyche_agent_runtime_xfs::Fs,
 	files: walk::Collection,
 }
 
 /// Everything the concurrent per-file searches of one directory operand share.
 struct DirSearch<M> {
-	fs:       lina_agent_runtime_vfs::Fs,
+	fs:       psyche_agent_runtime_vfs::Fs,
 	/// The directory operand's files; a native tree's open through each
 	/// worker's [`FileOpener`]. `None` for a file operand.
 	listed:   Option<Listed>,
@@ -1795,7 +1795,7 @@ async fn search_dir<M: Matcher + Clone + Send + Sync + 'static>(
 ) -> io::Result<bool> {
 	let vfs = host.vfs();
 	let (_guard, scope) = HaltGuard::new();
-	let layer = lina_agent_runtime_xfs::Fs::new(&vfs, resolved);
+	let layer = psyche_agent_runtime_xfs::Fs::new(&vfs, resolved);
 	let walk_opts = walk::Options { hidden: true, follow_links, ..walk::Options::default() };
 	let filter_rules = Arc::new(rules.clone());
 	let collected = walk::collect(&layer, resolved, &walk_opts, true, move |_, entry| {
@@ -2075,7 +2075,7 @@ pub(crate) fn describe_search_error(error: &io::Error) -> String {
 
 /// Reads a pattern file (`-f`, FIFOs and `<(…)` included) without blocking,
 /// refusing one larger than [`MAX_LINE_BYTES`].
-pub(crate) async fn read_pattern_file(fs: &lina_agent_runtime_vfs::Fs, path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) async fn read_pattern_file(fs: &psyche_agent_runtime_vfs::Fs, path: &Path) -> io::Result<Vec<u8>> {
 	let mut bytes = Vec::new();
 	let mut source = stdio::Source::open(fs, path).await?;
 	match source.read_to_end(&mut bytes, MAX_LINE_BYTES).await {
@@ -3959,7 +3959,7 @@ mod tests {
 
 	#[cfg(unix)]
 	#[async_trait::async_trait]
-	impl lina_agent_runtime_vfs::FileHandle for FailsAfterALine {
+	impl psyche_agent_runtime_vfs::FileHandle for FailsAfterALine {
 		async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
 			if std::mem::replace(&mut *self.0.lock(), true) {
 				return Err(io::Error::from_raw_os_error(libc::EIO));
@@ -3976,9 +3976,9 @@ mod tests {
 			Err(io::ErrorKind::Unsupported.into())
 		}
 
-		async fn metadata(&self) -> io::Result<lina_agent_runtime_vfs::Metadata> {
-			let kind = lina_agent_runtime_vfs::FileType::from_kind(lina_agent_runtime_vfs::FileKind::File);
-			Ok(lina_agent_runtime_vfs::Metadata::new(kind, 2, lina_agent_runtime_vfs::Permissions::from_mode(0o644)))
+		async fn metadata(&self) -> io::Result<psyche_agent_runtime_vfs::Metadata> {
+			let kind = psyche_agent_runtime_vfs::FileType::from_kind(psyche_agent_runtime_vfs::FileKind::File);
+			Ok(psyche_agent_runtime_vfs::Metadata::new(kind, 2, psyche_agent_runtime_vfs::Permissions::from_mode(0o644)))
 		}
 	}
 
@@ -4025,7 +4025,7 @@ mod tests {
 			std::fs::create_dir_all(path.parent().unwrap()).unwrap();
 			std::fs::write(path, text).unwrap();
 		}
-		let failing = || lina_agent_runtime_vfs::File::from_handle(FailsAfterALine::default());
+		let failing = || psyche_agent_runtime_vfs::File::from_handle(FailsAfterALine::default());
 		for (args, want, failed) in [
 			(&["-A0", "b", "bad", "abc"][..], "bad:b\n--\nabc:b\n", "bad"),
 			(&["--line-buffered", "-A0", "b", "bad", "abc"], "bad:b\n--\nabc:b\n", "bad"),
@@ -4034,7 +4034,7 @@ mod tests {
 			(&["--line-buffered", "-r", "-A0", "b", "e"], "e/1:b\n--\ne/2:b\n", "e/1"),
 			(&["-A0", "b", "-", "abc"], "(standard input):b\n--\nabc:b\n", "(standard input)"),
 		] {
-			let fs = lina_agent_runtime_vfs::Fs::native().mount_file(root.join(failed), failing());
+			let fs = psyche_agent_runtime_vfs::Fs::native().mount_file(root.join(failed), failing());
 			let argv = std::iter::once("grep").chain(args.iter().copied()).map(OsString::from);
 			let mut invocation = Invocation::new(argv.collect(), root.clone(), fs);
 			let (mut out, mut err) = (tempfile::tempfile().unwrap(), tempfile::tempfile().unwrap());

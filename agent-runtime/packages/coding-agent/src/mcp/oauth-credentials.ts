@@ -1,7 +1,7 @@
-import { REMOTE_REFRESH_SENTINEL, type StoredOAuthRefreshResult } from "@lina-agent-runtime/ai";
-import { isDefinitiveOAuthFailure } from "@lina-agent-runtime/ai/error";
-import type { OAuthCredentials } from "@lina-agent-runtime/ai/oauth/types";
-import { getActiveProfile } from "@lina-agent-runtime/utils/dirs";
+import { REMOTE_REFRESH_SENTINEL, type StoredOAuthRefreshResult } from "@psyche-agent-runtime/ai";
+import { isDefinitiveOAuthFailure } from "@psyche-agent-runtime/ai/error";
+import type { OAuthCredentials } from "@psyche-agent-runtime/ai/oauth/types";
+import { getActiveProfile } from "@psyche-agent-runtime/utils/dirs";
 import { expandEnvVarsDeep } from "../discovery/helpers";
 import type { AuthStorage } from "../session/auth-storage";
 import {

@@ -8,12 +8,12 @@ import { beforeEach, expect, test, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { contextFileCapability } from "@lina-agent-runtime/coding-agent/capability/context-file";
-import { type Rule, ruleCapability } from "@lina-agent-runtime/coding-agent/capability/rule";
-import { skillCapability } from "@lina-agent-runtime/coding-agent/capability/skill";
-import { type SystemPrompt, systemPromptCapability } from "@lina-agent-runtime/coding-agent/capability/system-prompt";
-import type { LoadContext } from "@lina-agent-runtime/coding-agent/capability/types";
-import { setAgentDir } from "@lina-agent-runtime/utils";
+import { contextFileCapability } from "@psyche-agent-runtime/coding-agent/capability/context-file";
+import { type Rule, ruleCapability } from "@psyche-agent-runtime/coding-agent/capability/rule";
+import { skillCapability } from "@psyche-agent-runtime/coding-agent/capability/skill";
+import { type SystemPrompt, systemPromptCapability } from "@psyche-agent-runtime/coding-agent/capability/system-prompt";
+import type { LoadContext } from "@psyche-agent-runtime/coding-agent/capability/types";
+import { setAgentDir } from "@psyche-agent-runtime/utils";
 import { loadProvider, useDiscoveryDirs, writeFile } from "../helpers/tcodingagen30-discovery-builtin";
 
 // Explicit LoadContexts only: HOME stays real (tests spy on os.homedir() as needed) and no settings are bound.

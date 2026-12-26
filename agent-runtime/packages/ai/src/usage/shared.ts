@@ -1,4 +1,4 @@
-import { toNumber } from "@lina-agent-runtime/catalog/utils";
+import { toNumber } from "@psyche-agent-runtime/catalog/utils";
 import { ProviderHttpError } from "../error/classes";
 import type { UsageAmount, UsageStatus } from "../usage";
 

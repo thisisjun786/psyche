@@ -72,7 +72,7 @@ def test_every_test_binary_cargo_built_runs_once_from_its_package_folder():
         _artifact("lina-core", test=False, executable="/repo/target/debug/lina-core"),
         _artifact("lina_core", test=True, executable="/repo/target/debug/deps/lina_core-1"),
         _artifact("store", test=True, executable="/repo/target/debug/deps/store-2"),
-        _artifact("entry", test=True, executable="/repo/target/debug/deps/entry-3", package="lina-mock-magpie", manifest_dir="tests/mock-gateway"),
+        _artifact("entry", test=True, executable="/repo/target/debug/deps/entry-3", package="psyche-mock-magpie", manifest_dir="tests/mock-gateway"),
         json.dumps({"reason": "build-finished", "success": True}),
     ]
     assert binaries(messages) == [

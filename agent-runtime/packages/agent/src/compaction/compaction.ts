@@ -19,24 +19,24 @@ import {
 	type Tool,
 	type Usage,
 	withAuth,
-} from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
+} from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
 import {
 	buildResponsesInput,
 	calculateOpenAIUsageAccounting,
 	resolveOpenAICompatPolicy,
-} from "@lina-agent-runtime/ai/providers/openai-shared";
-import { isSurvivingAssistant } from "@lina-agent-runtime/ai/providers/transform-messages";
+} from "@psyche-agent-runtime/ai/providers/openai-shared";
+import { isSurvivingAssistant } from "@psyche-agent-runtime/ai/providers/transform-messages";
 import {
 	stripOpenAIResponsesInternalMetadataForReplay,
 	stripOpenAIResponsesOutputOnlyStatusesForReplay,
-} from "@lina-agent-runtime/ai/utils";
-import { joinTextContent } from "@lina-agent-runtime/ai/utils/text-content";
-import { resolveCatalogPolicy } from "@lina-agent-runtime/catalog/compat/catalog-policy";
-import { preferredDialect } from "@lina-agent-runtime/catalog/identity";
-import { clampThinkingLevelForModel } from "@lina-agent-runtime/catalog/model-thinking";
-import { calculateCost } from "@lina-agent-runtime/catalog/models";
-import { isRecord, logger, prompt, withLoopPhase } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/utils";
+import { joinTextContent } from "@psyche-agent-runtime/ai/utils/text-content";
+import { resolveCatalogPolicy } from "@psyche-agent-runtime/catalog/compat/catalog-policy";
+import { preferredDialect } from "@psyche-agent-runtime/catalog/identity";
+import { clampThinkingLevelForModel } from "@psyche-agent-runtime/catalog/model-thinking";
+import { calculateCost } from "@psyche-agent-runtime/catalog/models";
+import { isRecord, logger, prompt, withLoopPhase } from "@psyche-agent-runtime/utils";
 import { countContextOverrun } from "../output-budget";
 import { type AgentTelemetry, instrumentedCompleteSimple } from "../telemetry";
 import { ThinkingLevel } from "../thinking";
@@ -1132,7 +1132,7 @@ export async function compact(
 			rewriteOutputs: boolean,
 		) => {
 			const tools = summaryOptions.tools
-				? (await import("@lina-agent-runtime/ai/providers/openai-responses")).convertTools(
+				? (await import("@psyche-agent-runtime/ai/providers/openai-responses")).convertTools(
 						summaryOptions.tools,
 						model.compat.supportsStrictMode,
 						model,

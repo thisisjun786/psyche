@@ -1,9 +1,9 @@
 import { afterEach, expect, it, spyOn, vi } from "bun:test";
-import type { Message } from "@lina-agent-runtime/ai";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { CustomMessage } from "@lina-agent-runtime/coding-agent/session/messages";
-import * as imageLoading from "@lina-agent-runtime/coding-agent/utils/image-loading";
+import type { Message } from "@psyche-agent-runtime/ai";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { CustomMessage } from "@psyche-agent-runtime/coding-agent/session/messages";
+import * as imageLoading from "@psyche-agent-runtime/coding-agent/utils/image-loading";
 import { useSessionHarness } from "./helpers/agent-session-9";
 import { createTestImageDescriptions } from "./helpers/image-description";
 

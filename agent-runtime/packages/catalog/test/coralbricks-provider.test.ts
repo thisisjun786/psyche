@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { fixtureModel, withTempDir } from "./helpers/ucatalog1";
 import * as path from "node:path";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
 import {
 	CORALBRICKS_BASE_URL,
 	coralbricksModelManagerOptions,
-} from "@lina-agent-runtime/catalog/provider-models/openai-compat";
-import { toModelSpec } from "@lina-agent-runtime/catalog/provider-models/bundled-references";
-import type { FetchImpl } from "@lina-agent-runtime/catalog/types";
+} from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
+import { toModelSpec } from "@psyche-agent-runtime/catalog/provider-models/bundled-references";
+import type { FetchImpl } from "@psyche-agent-runtime/catalog/types";
 import { applyGeneratedModelPolicies } from "../scripts/generated-policies";
 
 const DISCOVERY_URL = `${CORALBRICKS_BASE_URL}/models`;

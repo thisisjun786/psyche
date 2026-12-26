@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { AuthStorage } from "@lina-agent-runtime/ai/auth-storage";
-import type { UsageReport } from "@lina-agent-runtime/ai/usage";
-import { claudeUsageProvider } from "@lina-agent-runtime/ai/usage/claude";
+import { AuthStorage } from "@psyche-agent-runtime/ai/auth-storage";
+import type { UsageReport } from "@psyche-agent-runtime/ai/usage";
+import { claudeUsageProvider } from "@psyche-agent-runtime/ai/usage/claude";
 import { withEnv } from "./helpers";
 
 async function probeEnvUsage(apiKey: string) {

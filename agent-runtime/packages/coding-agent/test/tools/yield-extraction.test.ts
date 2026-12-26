@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import "@lina-agent-runtime/coding-agent/tools/yield";
-import { subprocessToolRegistry } from "@lina-agent-runtime/coding-agent/task/subprocess-tool-registry";
+import "@psyche-agent-runtime/coding-agent/tools/yield";
+import { subprocessToolRegistry } from "@psyche-agent-runtime/coding-agent/task/subprocess-tool-registry";
 
 const handler = subprocessToolRegistry.getHandler("yield");
 

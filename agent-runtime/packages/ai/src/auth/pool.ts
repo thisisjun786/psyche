@@ -1,6 +1,6 @@
-import { authPolicyFor } from "@lina-agent-runtime/catalog/compat/auth";
+import { authPolicyFor } from "@psyche-agent-runtime/catalog/compat/auth";
 import { providerPauseReason, providerPauseRevision } from "../registry/oauth";
-import { logger } from "@lina-agent-runtime/utils";
+import { logger } from "@psyche-agent-runtime/utils";
 import { credentialDataMatches, resolveCredentialIdentityKey, serializeCredential } from "./sqlite-credential-store";
 import type { BlockStoreHealth } from "./blocks";
 import type { AccountPolicies } from "./policy";

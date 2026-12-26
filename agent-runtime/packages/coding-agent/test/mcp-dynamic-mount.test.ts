@@ -5,9 +5,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import "@lina-agent-runtime/coding-agent/discovery";
-import { type MCPConfigLoader, MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import type { MCPHttpServerConfig, MCPServerConfig } from "@lina-agent-runtime/coding-agent/mcp/types";
+import "@psyche-agent-runtime/coding-agent/discovery";
+import { type MCPConfigLoader, MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import type { MCPHttpServerConfig, MCPServerConfig } from "@psyche-agent-runtime/coding-agent/mcp/types";
 import { useMcpConfigFixture } from "./helpers/Ucodingagen29";
 import { FakeHost, type FakeTunnel, type Message, settled } from "./mcp-host/link-fake-host";
 

@@ -1,4 +1,4 @@
-import { preferredDialect } from "@lina-agent-runtime/catalog/identity";
+import { preferredDialect } from "@psyche-agent-runtime/catalog/identity";
 import { getDialectDefinition } from "./factory";
 
 /**

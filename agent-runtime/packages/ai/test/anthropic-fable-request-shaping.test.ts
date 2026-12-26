@@ -1,10 +1,10 @@
 import { assistant as replayedAssistant } from "./helpers/tai7";
 import { testModel } from "./helpers/uai2";
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
 import { simplePayload } from "./helpers/uai4";
-import type { AnthropicCompat, AssistantMessage, Context, Model, ModelSpec } from "@lina-agent-runtime/ai/types";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
+import type { AnthropicCompat, AssistantMessage, Context, Model, ModelSpec } from "@psyche-agent-runtime/ai/types";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
 
 const adaptiveThinking = {
 	mode: "anthropic-adaptive",

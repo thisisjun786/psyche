@@ -2,14 +2,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:te
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type completeSimple, Effort, type ImageContent, type Model } from "@lina-agent-runtime/ai";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgImagesNoAutoResize } from "@lina-agent-runtime/coding-agent/session/settings";
-import type { ImageAttachmentEntry, ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import * as pdfRead from "@lina-agent-runtime/coding-agent/tools/read-pdf";
-import { removeSyncWithRetries } from "@lina-agent-runtime/utils";
+import { type completeSimple, Effort, type ImageContent, type Model } from "@psyche-agent-runtime/ai";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgImagesNoAutoResize } from "@psyche-agent-runtime/coding-agent/session/settings";
+import type { ImageAttachmentEntry, ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import * as pdfRead from "@psyche-agent-runtime/coding-agent/tools/read-pdf";
+import { removeSyncWithRetries } from "@psyche-agent-runtime/utils";
 
 const TINY_PNG_BASE64 =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";

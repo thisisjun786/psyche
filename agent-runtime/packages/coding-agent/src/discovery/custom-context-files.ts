@@ -7,7 +7,7 @@
  * checkout, which the normal walk never reaches.
  */
 import * as path from "node:path";
-import { getAgentDir } from "@lina-agent-runtime/utils";
+import { getAgentDir } from "@psyche-agent-runtime/utils";
 import { boundSettings, registerProvider } from "../capability";
 import { type ContextFile, contextFileCapability } from "../capability/context-file";
 import { readFile } from "../capability/fs";

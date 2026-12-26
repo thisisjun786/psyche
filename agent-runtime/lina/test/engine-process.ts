@@ -1,9 +1,9 @@
-/** Spawns and drives `lina-agent-runtime lina` child processes over JSON-line wire frames. */
+/** Spawns and drives `psyche-agent-runtime lina` child processes over JSON-line wire frames. */
 import { afterAll, afterEach, beforeAll, expect, onTestFinished } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { readLines } from "@lina-agent-runtime/utils/stream";
+import { readLines } from "@psyche-agent-runtime/utils/stream";
 import { unlockSessionTree } from "../session-guard";
 import { type ChatBody, outboundAtRecorder, type Recorder, startRecorder } from "./recorder";
 

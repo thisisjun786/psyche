@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AsyncJobManager } from "@lina-agent-runtime/coding-agent/async/job-manager";
-import { TaskTool } from "@lina-agent-runtime/coding-agent/task";
-import * as executorModule from "@lina-agent-runtime/coding-agent/task/executor";
-import type { TaskParams } from "@lina-agent-runtime/coding-agent/task/task-details";
+import type { AsyncJobManager } from "@psyche-agent-runtime/coding-agent/async/job-manager";
+import { TaskTool } from "@psyche-agent-runtime/coding-agent/task";
+import * as executorModule from "@psyche-agent-runtime/coding-agent/task/executor";
+import type { TaskParams } from "@psyche-agent-runtime/coding-agent/task/task-details";
 import { mockDiscovery, taskResult, taskSession, taskText, testAgent, useJobManagers } from "../helpers/Ucodingagen10";
 
 const taskAgent = testAgent();

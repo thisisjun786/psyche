@@ -451,7 +451,7 @@ pub fn perform(
 			// Delimiters read so far.
 			#[expect(
 				clippy::naive_bytecount,
-				reason = "bytecount is not a lina-agent-runtime-shell dependency"
+				reason = "bytecount is not a psyche-agent-runtime-shell dependency"
 			)]
 			let mut seen = delim.map_or(0, |d| input.iter().filter(|&&c| c == d).count());
 			let mut reads = 0;

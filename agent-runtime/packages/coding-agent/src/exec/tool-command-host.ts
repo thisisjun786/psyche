@@ -1,7 +1,7 @@
-import type { AgentToolContext, AgentToolResult } from "@lina-agent-runtime/agent-core";
-import { toolWireSchema } from "@lina-agent-runtime/ai";
-import type { ShellCommandRequest, ShellCommandResult } from "@lina-agent-runtime/natives";
-import { isRecord } from "@lina-agent-runtime/utils";
+import type { AgentToolContext, AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import { toolWireSchema } from "@psyche-agent-runtime/ai";
+import type { ShellCommandRequest, ShellCommandResult } from "@psyche-agent-runtime/natives";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { InternalUrlRouter } from "../internal-urls";

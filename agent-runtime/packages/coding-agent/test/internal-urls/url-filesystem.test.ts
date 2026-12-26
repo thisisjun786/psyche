@@ -7,10 +7,10 @@ import {
 	type ProtocolHandler,
 	type ResolveContext,
 	resolveLocalRoot,
-} from "@lina-agent-runtime/coding-agent/internal-urls";
-import { InternalUrlFilesystem } from "@lina-agent-runtime/coding-agent/internal-urls/url-filesystem";
-import { executeShell, ShellFsFileType, ShellFsOp } from "@lina-agent-runtime/natives";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/internal-urls";
+import { InternalUrlFilesystem } from "@psyche-agent-runtime/coding-agent/internal-urls/url-filesystem";
+import { executeShell, ShellFsFileType, ShellFsOp } from "@psyche-agent-runtime/natives";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const READ = { read: true, write: false, append: false, truncate: false, create: false, createNew: false };
 const CREATE = { read: false, write: true, append: false, truncate: true, create: true, createNew: false };

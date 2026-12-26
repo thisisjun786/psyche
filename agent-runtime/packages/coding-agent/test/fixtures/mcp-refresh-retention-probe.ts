@@ -1,9 +1,9 @@
-import { Agent } from "@lina-agent-runtime/agent-core";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { MCPTool } from "@lina-agent-runtime/coding-agent/mcp/tool-bridge";
-import type { MCPServerConnection, MCPToolDefinition } from "@lina-agent-runtime/coding-agent/mcp/types";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { SessionTools, type SessionToolsHost } from "@lina-agent-runtime/coding-agent/session/session-tools";
+import { Agent } from "@psyche-agent-runtime/agent-core";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { MCPTool } from "@psyche-agent-runtime/coding-agent/mcp/tool-bridge";
+import type { MCPServerConnection, MCPToolDefinition } from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { SessionTools, type SessionToolsHost } from "@psyche-agent-runtime/coding-agent/session/session-tools";
 
 interface V8HeapSnapshot {
 	snapshot: {

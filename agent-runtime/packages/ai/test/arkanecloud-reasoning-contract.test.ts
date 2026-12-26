@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { streamOpenAICompletions } from "@lina-agent-runtime/ai/providers/openai-completions";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { Context, FetchImpl, Model } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { arkaneCloudModelManagerOptions } from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+import { streamOpenAICompletions } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import type { Context, FetchImpl, Model } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { arkaneCloudModelManagerOptions } from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 
 type ReasoningOptions = { reasoning?: Effort; disableReasoning?: boolean };
 const CONTEXT: Context = { messages: [{ role: "user", content: "hi", timestamp: 0 }] };

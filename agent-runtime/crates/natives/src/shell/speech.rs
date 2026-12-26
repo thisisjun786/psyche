@@ -23,7 +23,7 @@ use std::{
 };
 
 use futures::future::BoxFuture;
-use lina_agent_runtime_shell::{
+use psyche_agent_runtime_shell::{
 	SpeechAudio, SpeechHost, SpeechOutcome, SpeechRequest, SpeechVoice,
 };
 use napi::{

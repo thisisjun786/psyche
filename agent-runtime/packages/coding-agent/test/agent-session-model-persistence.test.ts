@@ -1,28 +1,28 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as path from "node:path";
-import { Agent, type AgentMessage } from "@lina-agent-runtime/agent-core";
-import { type Api, type Context, Effort, type ImageContent, type Model } from "@lina-agent-runtime/ai";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
+import { Agent, type AgentMessage } from "@psyche-agent-runtime/agent-core";
+import { type Api, type Context, Effort, type ImageContent, type Model } from "@psyche-agent-runtime/ai";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
 import {
 	formatModelStringWithRouting,
 	parseModelPattern,
-} from "@lina-agent-runtime/coding-agent/config/model-resolver";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { createAgentSession } from "@lina-agent-runtime/coding-agent/sdk";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { getRestorableSessionModels } from "@lina-agent-runtime/coding-agent/session/session-context";
+} from "@psyche-agent-runtime/coding-agent/config/model-resolver";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { createAgentSession } from "@psyche-agent-runtime/coding-agent/sdk";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { getRestorableSessionModels } from "@psyche-agent-runtime/coding-agent/session/session-context";
 import {
 	EPHEMERAL_MODEL_CHANGE_ROLE,
 	PREWALK_MODEL_CHANGE_ROLE,
 	TEMPORARY_MODEL_CHANGE_ROLE,
-} from "@lina-agent-runtime/coding-agent/session/session-entries";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { AUTO_THINKING, resolveProvisionalAutoLevel } from "@lina-agent-runtime/coding-agent/thinking/levels";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/session-entries";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { AUTO_THINKING, resolveProvisionalAutoLevel } from "@psyche-agent-runtime/coding-agent/thinking/levels";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 function anthropic(id: string): Model<Api> {

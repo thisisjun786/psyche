@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { logger } from "@lina-agent-runtime/utils";
+import { logger } from "@psyche-agent-runtime/utils";
 
 export interface OwnerPrivateDirStat {
 	isSymlink: boolean;

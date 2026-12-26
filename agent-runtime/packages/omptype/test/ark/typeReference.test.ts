@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { scope, type } from "@lina-agent-runtime/schema/ark";
+import { scope, type } from "@psyche-agent-runtime/schema/ark";
 
 it("type references resolve shallow, deep and in scope", () => {
 	expect(type(type("boolean")).json).toEqual(type("boolean").json);

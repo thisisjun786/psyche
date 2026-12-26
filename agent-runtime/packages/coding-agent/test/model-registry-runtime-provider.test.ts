@@ -10,18 +10,18 @@ import {
 	type FetchImpl,
 	getCustomApi,
 	type Model,
-} from "@lina-agent-runtime/ai";
-import { getOAuthProviders, unregisterOAuthProviders } from "@lina-agent-runtime/ai/oauth";
+} from "@psyche-agent-runtime/ai";
+import { getOAuthProviders, unregisterOAuthProviders } from "@psyche-agent-runtime/ai/oauth";
 import {
 	ModelRegistry,
 	type ModelRegistryMirrorBatch,
 	type ProviderConfigInput,
-} from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { resolveCliModel } from "@lina-agent-runtime/coding-agent/config/model-resolver";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { cfgExtendedContext } from "@lina-agent-runtime/coding-agent/session/context-settings";
-import { logger, removeSyncWithRetries, Snowflake } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { resolveCliModel } from "@psyche-agent-runtime/coding-agent/config/model-resolver";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { cfgExtendedContext } from "@psyche-agent-runtime/coding-agent/session/context-settings";
+import { logger, removeSyncWithRetries, Snowflake } from "@psyche-agent-runtime/utils";
 
 type ModelSpec = NonNullable<ProviderConfigInput["models"]>[number];
 type ModifyModels = NonNullable<NonNullable<ProviderConfigInput["oauth"]>["modifyModels"]>;

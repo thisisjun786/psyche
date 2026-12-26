@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import {
 	collapseBuiltVariants,
 	collapseVariants,
@@ -11,12 +11,12 @@ import {
 	isCollapsedVariantSpec,
 	resolveBareVariantSelector,
 	resolveVariantSelector,
-} from "@lina-agent-runtime/catalog/compat/collapse";
-import { stripThinkingVariantSuffix } from "@lina-agent-runtime/catalog/compat/taxonomy";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { resolveWireModelId } from "@lina-agent-runtime/catalog/model-thinking";
-import type { Api, ModelSpec } from "@lina-agent-runtime/catalog/types";
+} from "@psyche-agent-runtime/catalog/compat/collapse";
+import { stripThinkingVariantSuffix } from "@psyche-agent-runtime/catalog/compat/taxonomy";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { resolveWireModelId } from "@psyche-agent-runtime/catalog/model-thinking";
+import type { Api, ModelSpec } from "@psyche-agent-runtime/catalog/types";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 

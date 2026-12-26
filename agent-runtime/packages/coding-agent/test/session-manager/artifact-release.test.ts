@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ArtifactManager } from "@lina-agent-runtime/coding-agent/session/artifacts";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { ArtifactManager } from "@psyche-agent-runtime/coding-agent/session/artifacts";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 /** Terminal release: close, then drop the retained entries. */
 async function release(manager: SessionManager): Promise<void> {

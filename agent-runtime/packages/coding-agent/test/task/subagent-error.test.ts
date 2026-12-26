@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { subagentErrorText } from "@lina-agent-runtime/coding-agent/task/subagent-error";
+import { subagentErrorText } from "@psyche-agent-runtime/coding-agent/task/subagent-error";
 
 describe("subagentErrorText", () => {
 	it.each([

@@ -1,5 +1,5 @@
-import type { Api, ModelSpec, Provider } from "@lina-agent-runtime/catalog/types";
-import { TempDir } from "@lina-agent-runtime/utils";
+import type { Api, ModelSpec, Provider } from "@psyche-agent-runtime/catalog/types";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 export function fixtureModel<T extends Api>(
 	id: string,

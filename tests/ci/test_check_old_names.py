@@ -48,11 +48,11 @@ def test_the_new_names_pass(tmp_path: Path):
         "src/a.rs": 'const Q: &str = "SELECT name FROM goals.nodes"; // lina-node polls /api/lina/node\n',
         "docs/a.md": "A LINA worker is a run in one of a node's slots. A web search engine is not ours.\n",
         "apps/a.ts": 'headers["X-Lina-Token"] = token; settings.devices?.nodes;\n',
-        "src/tool.rs": 'r.tool = \'lina-engine\'; // the stored tool name; its program is dist/lina-agent-runtime\n',
+        "src/tool.rs": 'r.tool = \'lina-engine\'; // the stored tool name; its program is dist/psyche-agent-runtime\n',
         "docs/m.md": "The cognition engine (`cognition-engine`, Moirai) and the world engine (`world-engine`, Cradle) are "
                      "modules; Icarus is the agent runtime and Mnemosyne the storage.\n",
-        "agent-runtime/package.json": '{"name": "lina-agent-runtime"}\n',
-        "src/run.ts": 'import { logger } from "@lina-agent-runtime/utils"; // LINA_AGENT_RUNTIME_HOME\n',
+        "agent-runtime/package.json": '{"name": "psyche-agent-runtime"}\n',
+        "src/run.ts": 'import { logger } from "@psyche-agent-runtime/utils"; // LINA_AGENT_RUNTIME_HOME\n',
     })
     assert proc.returncode == 0, proc.stderr
 
@@ -106,8 +106,8 @@ def test_engine_lockfile_is_checked_and_notices_are_preserved(tmp_path: Path):
     proc = _check(tmp_path, {
         "agent-runtime/bun.lock": old,
         "agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt": old,
-        "agent-runtime/package.json": '{"name":"lina-agent-runtime"}',
-        "agent-runtime/src/run.ts": 'import "@lina-agent-runtime/ai";',
+        "agent-runtime/package.json": '{"name":"psyche-agent-runtime"}',
+        "agent-runtime/src/run.ts": 'import "@psyche-agent-runtime/ai";',
     })
     assert proc.returncode == 1
     assert "agent-runtime/bun.lock:1: old engine package name" in proc.stderr

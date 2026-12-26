@@ -47,12 +47,12 @@ runs:
       working-directory: agent-runtime
       run: bun run build:native
     - name: Build the scripted model
-      # lina-mock-magpie plays the model for agent-runtime/lina/test (docs/core/mock.md).
+      # psyche-mock-magpie plays the model for agent-runtime/lina/test (docs/core/mock.md).
       if: inputs.bucket == 'lina'
       shell: bash
       run: |
         rustup toolchain install
-        cargo build --locked -p lina-mock-magpie
+        cargo build --locked -p psyche-mock-magpie
     - name: Run the tests
       shell: bash
       working-directory: agent-runtime

@@ -50,9 +50,9 @@ pub fn url_root_len(path: &[u8]) -> Option<usize> {
 ///
 /// The engine applies it on Windows wherever it makes a name absolute, so
 /// command names, redirections, `test` and `cd` reach the drive the alias
-/// names ([`lina_agent_runtime_vfs::msys_drive`] parses it).
+/// names ([`psyche_agent_runtime_vfs::msys_drive`] parses it).
 pub fn msys_drive_path(path: &[u8]) -> Option<BString> {
-	let (letter, tail) = lina_agent_runtime_vfs::msys_drive(path)?;
+	let (letter, tail) = psyche_agent_runtime_vfs::msys_drive(path)?;
 	let mut out = BString::from(vec![letter, b':', b'/']);
 	out.extend_from_slice(tail);
 	Some(out)

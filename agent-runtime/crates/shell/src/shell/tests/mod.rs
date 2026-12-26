@@ -313,12 +313,12 @@ async fn execute_captured(command: String) -> (ShellExecuteResult, String) {
 async fn wait_for_process_name(pid: i32, expected: &str) {
 	time::timeout(Duration::from_secs(20), async {
 		loop {
-			if lina_agent_runtime_builtins::ProcInfo::all()
+			if psyche_agent_runtime_builtins::ProcInfo::all()
 				.into_iter()
 				.any(|process| {
 					process.pid() == pid
 						&& process.match_name() == expected
-						&& process.status() == lina_agent_runtime_builtins::ProcessStatus::Running
+						&& process.status() == psyche_agent_runtime_builtins::ProcessStatus::Running
 				}) {
 				return;
 			}

@@ -5,14 +5,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { loadExtensions } from "@lina-agent-runtime/coding-agent/extensibility/extensions";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { loadExtensions } from "@psyche-agent-runtime/coding-agent/extensibility/extensions";
 import {
 	partitionStartupExtensions,
 	recordStartupVerdicts,
-} from "@lina-agent-runtime/coding-agent/extensibility/extensions/startup-deferral";
-import { AgentStorage } from "@lina-agent-runtime/coding-agent/session/agent-storage";
-import { EventBus } from "@lina-agent-runtime/coding-agent/utils/event-bus";
+} from "@psyche-agent-runtime/coding-agent/extensibility/extensions/startup-deferral";
+import { AgentStorage } from "@psyche-agent-runtime/coding-agent/session/agent-storage";
+import { EventBus } from "@psyche-agent-runtime/coding-agent/utils/event-bus";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 const logSessionStart = (logPath: string, label: string) =>

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage, Usage } from "@lina-agent-runtime/ai";
+import type { AssistantMessage, Usage } from "@psyche-agent-runtime/ai";
 import {
 	COMPLETION_TEXT_MAX_CHARS,
 	journalCompletion,
-} from "@lina-agent-runtime/coding-agent/session/model-usage-journal";
-import type { ModelUsageEntry } from "@lina-agent-runtime/coding-agent/session/session-entries";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+} from "@psyche-agent-runtime/coding-agent/session/model-usage-journal";
+import type { ModelUsageEntry } from "@psyche-agent-runtime/coding-agent/session/session-entries";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 const USAGE: Usage = {

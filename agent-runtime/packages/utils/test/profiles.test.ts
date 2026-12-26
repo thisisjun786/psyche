@@ -16,8 +16,8 @@ import {
 	resolveProfileEnv,
 	setAgentDir,
 	setProfile,
-} from "@lina-agent-runtime/utils/dirs";
-import { Snowflake } from "@lina-agent-runtime/utils/snowflake";
+} from "@psyche-agent-runtime/utils/dirs";
+import { Snowflake } from "@psyche-agent-runtime/utils/snowflake";
 import { saveEnv } from "./helpers/Uutils2";
 
 const xdgKeys = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;
@@ -227,7 +227,7 @@ describe("dirs module import behavior", () => {
 	});
 
 	it("exposes worker-host without loading agent env", async () => {
-		const host = JSON.stringify(import.meta.resolve("@lina-agent-runtime/utils/worker-host"));
+		const host = JSON.stringify(import.meta.resolve("@psyche-agent-runtime/utils/worker-host"));
 		const agentDir = path.join(root, "agent");
 		await Bun.write(path.join(agentDir, ".env"), "OMP_WORKER_HOST_PROBE=from-agent-env\n");
 		const result = await probe(

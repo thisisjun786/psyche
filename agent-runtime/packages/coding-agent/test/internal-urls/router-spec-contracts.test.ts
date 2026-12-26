@@ -2,17 +2,17 @@ import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
 import {
 	type InternalResource,
 	InternalUrlRouter,
 	type ProtocolHandler,
 	type SchemeSpec,
-} from "@lina-agent-runtime/coding-agent/internal-urls";
-import { registerArtifactsDir } from "@lina-agent-runtime/coding-agent/internal-urls/registry-helpers";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { resolveApproval } from "@lina-agent-runtime/coding-agent/tools/approval";
-import { WriteTool } from "@lina-agent-runtime/coding-agent/tools/write";
+} from "@psyche-agent-runtime/coding-agent/internal-urls";
+import { registerArtifactsDir } from "@psyche-agent-runtime/coding-agent/internal-urls/registry-helpers";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { resolveApproval } from "@psyche-agent-runtime/coding-agent/tools/approval";
+import { WriteTool } from "@psyche-agent-runtime/coding-agent/tools/write";
 
 const resolveNothing = async (): Promise<InternalResource> => {
 	throw new Error("fixture:// never resolves");

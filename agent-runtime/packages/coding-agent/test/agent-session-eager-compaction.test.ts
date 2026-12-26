@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import type { AgentTool } from "@lina-agent-runtime/agent-core";
-import * as compactionModule from "@lina-agent-runtime/agent-core/compaction";
-import type { Model, SimpleStreamOptions } from "@lina-agent-runtime/ai";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { convertToLlm } from "@lina-agent-runtime/coding-agent/session/messages";
-import { TodoTool, USER_TODO_EDIT_CUSTOM_TYPE } from "@lina-agent-runtime/coding-agent/tools";
-import { cfgTodoEnabled } from "@lina-agent-runtime/coding-agent/tools/settings";
+import { type } from "@psyche-agent-runtime/schema";
+import type { AgentTool } from "@psyche-agent-runtime/agent-core";
+import * as compactionModule from "@psyche-agent-runtime/agent-core/compaction";
+import type { Model, SimpleStreamOptions } from "@psyche-agent-runtime/ai";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { convertToLlm } from "@psyche-agent-runtime/coding-agent/session/messages";
+import { TodoTool, USER_TODO_EDIT_CUSTOM_TYPE } from "@psyche-agent-runtime/coding-agent/tools";
+import { cfgTodoEnabled } from "@psyche-agent-runtime/coding-agent/tools/settings";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import {
 	createTestSession,

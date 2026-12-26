@@ -1,9 +1,9 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { AsyncJobManager } from "@lina-agent-runtime/coding-agent/async/job-manager";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ExtensionFactory } from "@lina-agent-runtime/coding-agent/sdk";
-import type { AsyncJobSnapshot } from "@lina-agent-runtime/coding-agent/session/agent-session";
+import { type } from "@psyche-agent-runtime/schema";
+import { AsyncJobManager } from "@psyche-agent-runtime/coding-agent/async/job-manager";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ExtensionFactory } from "@psyche-agent-runtime/coding-agent/sdk";
+import type { AsyncJobSnapshot } from "@psyche-agent-runtime/coding-agent/session/agent-session";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 describe("AsyncJobManager ownership across concurrent top-level sessions", () => {

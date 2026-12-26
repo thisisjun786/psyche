@@ -7,7 +7,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use lina_agent_runtime_vfs::DirOptions;
+use psyche_agent_runtime_vfs::DirOptions;
 
 use super::DestTrees;
 use crate::rsync::{

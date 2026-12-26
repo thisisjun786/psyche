@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Tokenizer } from "@lina-agent-runtime/agent-core";
+import { Tokenizer } from "@psyche-agent-runtime/agent-core";
 import {
 	countResponsesHistoryTokens,
 	trimRemoteCompactionInputToContextWindow,
-} from "@lina-agent-runtime/agent-core/compaction/openai";
-import { estimateImageTokens } from "@lina-agent-runtime/agent-core/image-tokens";
-import type { ImageContent, Model, UserMessage } from "@lina-agent-runtime/ai/types";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+} from "@psyche-agent-runtime/agent-core/compaction/openai";
+import { estimateImageTokens } from "@psyche-agent-runtime/agent-core/image-tokens";
+import type { ImageContent, Model, UserMessage } from "@psyche-agent-runtime/ai/types";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 
 /** Base64 PNG whose IHDR declares `width`x`height`; the pixel data is irrelevant to sizing. */
 function pngWithSize(width: number, height: number): string {

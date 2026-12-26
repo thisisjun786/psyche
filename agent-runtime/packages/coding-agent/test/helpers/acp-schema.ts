@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { type as arkType, type Type } from "@lina-agent-runtime/schema";
+import { type as arkType, type Type } from "@psyche-agent-runtime/schema";
 
 function formatIssues(error: unknown): string {
 	if (error instanceof Error) {

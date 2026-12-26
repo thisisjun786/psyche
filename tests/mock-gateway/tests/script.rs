@@ -73,7 +73,7 @@ fn called(address: &str) -> (String, Value) {
 
 fn mock(argument: &str) -> (Mock, String) {
     let mut mock = Mock(
-        Command::new(env!("CARGO_BIN_EXE_lina-mock-magpie"))
+        Command::new(env!("CARGO_BIN_EXE_psyche-mock-magpie"))
             .arg(argument)
             // A played mock runs until its input ends; the pipe stays open as long as the child is held.
             .stdin(Stdio::piped())
@@ -87,7 +87,7 @@ fn mock(argument: &str) -> (Mock, String) {
         .unwrap();
     let address = line
         .trim()
-        .strip_prefix("lina-mock-magpie: listening on http://")
+        .strip_prefix("psyche-mock-magpie: listening on http://")
         .and_then(|base| base.strip_suffix("/v1"))
         .unwrap()
         .to_owned();

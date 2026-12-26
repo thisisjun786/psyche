@@ -7,18 +7,18 @@
  * compaction item as replacement history.
  */
 
-import type { Api, FetchImpl, Model, ProviderSessionState } from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
+import type { Api, FetchImpl, Model, ProviderSessionState } from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
 import {
 	getOpenAIPromptCacheKey,
 	getOpenAIResponsesRoutingSessionId,
 	parseAzureDeploymentNameMap,
 	resolveOpenAIRequestSetup,
-} from "@lina-agent-runtime/ai/providers/openai-shared";
-import { captureOpenAIHttpError } from "@lina-agent-runtime/ai/utils/openai-http";
-import { withResolvedHeaders } from "@lina-agent-runtime/ai/utils/model-headers";
-import type { CatalogPolicyInputs } from "@lina-agent-runtime/catalog/types";
-import { isBedrockOpenAIUrl } from "@lina-agent-runtime/catalog/hosts";
+} from "@psyche-agent-runtime/ai/providers/openai-shared";
+import { captureOpenAIHttpError } from "@psyche-agent-runtime/ai/utils/openai-http";
+import { withResolvedHeaders } from "@psyche-agent-runtime/ai/utils/model-headers";
+import type { CatalogPolicyInputs } from "@psyche-agent-runtime/catalog/types";
+import { isBedrockOpenAIUrl } from "@psyche-agent-runtime/catalog/hosts";
 import {
 	applyCodexResidencyHeader,
 	CODEX_BASE_URL,
@@ -26,8 +26,8 @@ import {
 	getCodexAccountId,
 	OPENAI_HEADER_VALUES,
 	OPENAI_HEADERS,
-} from "@lina-agent-runtime/catalog/wire/codex";
-import { $env, isUnexpectedSocketCloseMessage, logger, ptree, stringifyJson, toError } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/wire/codex";
+import { $env, isUnexpectedSocketCloseMessage, logger, ptree, stringifyJson, toError } from "@psyche-agent-runtime/utils";
 import { appendAzureApiVersion, resolveAzureOpenAiBaseUrl } from "./azure-openai-endpoint";
 
 export type CompactionV2Body = Record<string, unknown> & { model: string; input: unknown[] };

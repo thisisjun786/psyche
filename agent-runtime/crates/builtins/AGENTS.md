@@ -59,8 +59,8 @@ bash's own builtins (`echo`, `test`, `kill`, `printf`) are not here. They live i
 Run from `agent-runtime/`. Build one command alone to catch a missing feature dependency:
 
 ```sh
-cargo nextest run -p lina-agent-runtime-builtins --no-default-features --features util.sed
-cargo nextest run -p lina-agent-runtime-shell every_utility_builtin_is_registered_under_its_own_name
+cargo nextest run -p psyche-agent-runtime-builtins --no-default-features --features util.sed
+cargo nextest run -p psyche-agent-runtime-shell every_utility_builtin_is_registered_under_its_own_name
 ```
 
 `tools/gen-charnames.py` regenerates the Unicode name table of `perl`. Its header names the input files.

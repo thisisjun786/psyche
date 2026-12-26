@@ -5,7 +5,7 @@
 mod common;
 
 use common::{DiskWriter, Workspace};
-use lina_agent_runtime_edit::{
+use psyche_agent_runtime_edit::{
 	ApplyRequest, EditError, EditMode, FileOp, UrlAnswer, session::PreviewBatch,
 };
 
@@ -445,7 +445,7 @@ async fn hashline_rem_removes_invalid_utf8_file() {
 
 #[tokio::test]
 async fn hashline_rem_streaming_preview_does_not_error_on_invalid_utf8() {
-	use lina_agent_runtime_edit::{
+	use psyche_agent_runtime_edit::{
 		EditStore, PathPolicy,
 		session::{Session, SessionConfig},
 	};

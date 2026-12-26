@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { Agent } from "@lina-agent-runtime/agent-core";
-import { type Api, Effort, type Model } from "@lina-agent-runtime/ai";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { cfgDisabledProviders } from "@lina-agent-runtime/coding-agent/config/model-settings";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import { Agent } from "@psyche-agent-runtime/agent-core";
+import { type Api, Effort, type Model } from "@psyche-agent-runtime/ai";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { cfgDisabledProviders } from "@psyche-agent-runtime/coding-agent/config/model-settings";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import { useRegistryFixture } from "./helpers/t-model-3";
 
 describe("disabledProviders takes effect live", () => {

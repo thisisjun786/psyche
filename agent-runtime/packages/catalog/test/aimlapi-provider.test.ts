@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	aimlApiModelManagerOptions,
 	isLikelyAimlApiChatModelId,
-} from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+} from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import { listFetch } from "./helpers/ucatalog2";
 
 describe("AIML API built-in provider", () => {

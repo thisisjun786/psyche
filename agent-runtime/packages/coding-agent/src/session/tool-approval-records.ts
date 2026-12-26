@@ -1,4 +1,4 @@
-import { logger } from "@lina-agent-runtime/utils";
+import { logger } from "@psyche-agent-runtime/utils";
 import type { ApprovalAnswerer, ApprovalMode } from "../tools/approval";
 import type { SessionManager } from "./session-manager";
 

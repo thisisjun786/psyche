@@ -1,9 +1,9 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { ThinkingLevel } from "@lina-agent-runtime/agent-core/thinking";
-import { Ellipsis } from "@lina-agent-runtime/natives";
-import { expandWindowsLongPath, getWindowsShortPath } from "@lina-agent-runtime/natives/path";
-import { flattenLine, pluralize, sanitizeText } from "@lina-agent-runtime/utils";
+import { ThinkingLevel } from "@psyche-agent-runtime/agent-core/thinking";
+import { Ellipsis } from "@psyche-agent-runtime/natives";
+import { expandWindowsLongPath, getWindowsShortPath } from "@psyche-agent-runtime/natives/path";
+import { flattenLine, pluralize, sanitizeText } from "@psyche-agent-runtime/utils";
 import { replaceTabs, truncateToWidth } from "./text-width";
 
 /** A thinking selector configured as a concrete level or automatic selection. */

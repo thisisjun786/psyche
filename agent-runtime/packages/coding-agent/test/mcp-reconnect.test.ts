@@ -6,29 +6,29 @@ import {
 	createMCPJsonRpcError,
 	MCPTransportError,
 	normalizeMCPTransportError,
-} from "@lina-agent-runtime/coding-agent/mcp/errors";
-import type { CustomToolResult } from "@lina-agent-runtime/coding-agent/extensibility/custom-tools/types";
-import { callTool } from "@lina-agent-runtime/coding-agent/mcp/client";
-import { markRedirected } from "@lina-agent-runtime/coding-agent/mcp/host/contract";
-import { disposeLocalMcpHost } from "@lina-agent-runtime/coding-agent/mcp/host/local";
-import { MCPManager } from "@lina-agent-runtime/coding-agent/mcp/manager";
-import type { MCPReconnect } from "@lina-agent-runtime/coding-agent/mcp/tool-bridge";
+} from "@psyche-agent-runtime/coding-agent/mcp/errors";
+import type { CustomToolResult } from "@psyche-agent-runtime/coding-agent/extensibility/custom-tools/types";
+import { callTool } from "@psyche-agent-runtime/coding-agent/mcp/client";
+import { markRedirected } from "@psyche-agent-runtime/coding-agent/mcp/host/contract";
+import { disposeLocalMcpHost } from "@psyche-agent-runtime/coding-agent/mcp/host/local";
+import { MCPManager } from "@psyche-agent-runtime/coding-agent/mcp/manager";
+import type { MCPReconnect } from "@psyche-agent-runtime/coding-agent/mcp/tool-bridge";
 import {
 	createLegacyMCPToolName,
 	createMCPToolName,
 	deduplicateMCPToolsByName,
 	isRetriableConnectionError,
 	MCPTool,
-} from "@lina-agent-runtime/coding-agent/mcp/tool-bridge";
-import type { MCPImageContent, MCPToolDetails } from "@lina-agent-runtime/coding-agent/tools/details/mcp";
+} from "@psyche-agent-runtime/coding-agent/mcp/tool-bridge";
+import type { MCPImageContent, MCPToolDetails } from "@psyche-agent-runtime/coding-agent/tools/details/mcp";
 import type {
 	JsonRpcError,
 	MCPServerConnection,
 	MCPToolCallResult,
 	MCPTransport,
-} from "@lina-agent-runtime/coding-agent/mcp/types";
-import { ToolAbortError } from "@lina-agent-runtime/coding-agent/tools/tool-errors";
-import { logger, removeWithRetries } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/mcp/types";
+import { ToolAbortError } from "@psyche-agent-runtime/coding-agent/tools/tool-errors";
+import { logger, removeWithRetries } from "@psyche-agent-runtime/utils";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 
 /** Create a minimal mock transport where `request` is controlled by the caller. */

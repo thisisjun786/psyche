@@ -1,5 +1,5 @@
-import type { ApprovalAndClause, ApprovalSimpleCommand, BashApprovalAnalysis } from "@lina-agent-runtime/natives";
-import { isPosixShell } from "@lina-agent-runtime/utils/procmgr";
+import type { ApprovalAndClause, ApprovalSimpleCommand, BashApprovalAnalysis } from "@psyche-agent-runtime/natives";
+import { isPosixShell } from "@psyche-agent-runtime/utils/procmgr";
 import { isShellEnvironmentAssignment } from "./shell-tokenize";
 
 // Builtins that can mutate shell state (cwd, env, functions, options, traps,

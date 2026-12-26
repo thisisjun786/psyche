@@ -7,7 +7,7 @@ import {
 	parseVideoSelector,
 	parseVideoTimestamp,
 	splitVideoReadTarget,
-} from "@lina-agent-runtime/coding-agent/utils/video";
+} from "@psyche-agent-runtime/coding-agent/utils/video";
 
 describe("video selectors", () => {
 	it.each([

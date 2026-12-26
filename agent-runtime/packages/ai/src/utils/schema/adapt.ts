@@ -1,4 +1,4 @@
-import { $flag } from "@lina-agent-runtime/utils";
+import { $flag } from "@psyche-agent-runtime/utils";
 import { upgradeJsonSchemaTo202012 } from "./draft";
 import { tryEnforceStrictSchema } from "./normalize";
 

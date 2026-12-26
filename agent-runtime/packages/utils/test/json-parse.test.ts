@@ -4,7 +4,7 @@ import {
 	parseJsonWithRepair,
 	parseStreamingJson,
 	repairJson,
-} from "@lina-agent-runtime/utils/json-parse";
+} from "@psyche-agent-runtime/utils/json-parse";
 
 it.each([
 	[

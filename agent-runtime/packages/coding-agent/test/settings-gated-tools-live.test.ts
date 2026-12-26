@@ -2,17 +2,17 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage } from "@lina-agent-runtime/ai";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgEditMode } from "@lina-agent-runtime/coding-agent/edit/settings";
-import { cfgBashEnabled } from "@lina-agent-runtime/coding-agent/exec/settings";
-import { createAgentSession } from "@lina-agent-runtime/coding-agent/sdk";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { cfgGithubEnabled, cfgGrepEnabled } from "@lina-agent-runtime/coding-agent/tools/settings";
-import { removeSyncWithRetries, Snowflake } from "@lina-agent-runtime/utils";
+import { AuthStorage } from "@psyche-agent-runtime/ai";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgEditMode } from "@psyche-agent-runtime/coding-agent/edit/settings";
+import { cfgBashEnabled } from "@psyche-agent-runtime/coding-agent/exec/settings";
+import { createAgentSession } from "@psyche-agent-runtime/coding-agent/sdk";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { cfgGithubEnabled, cfgGrepEnabled } from "@psyche-agent-runtime/coding-agent/tools/settings";
+import { removeSyncWithRetries, Snowflake } from "@psyche-agent-runtime/utils";
 
 // Tool-gating settings (`grep.enabled`, `*.enabled`, ...) must reconcile a live
 // session's tools and prompt instead of waiting for the next session.

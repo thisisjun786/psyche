@@ -11,7 +11,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser};
-use lina_agent_runtime_vfs::File;
+use psyche_agent_runtime_vfs::File;
 use uucore::{
 	display::Quotable,
 	parser::shortcut_value_parser::ShortcutValueParser,

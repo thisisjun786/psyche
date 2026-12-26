@@ -1,5 +1,5 @@
-import { CURRENT_SESSION_VERSION } from "@lina-agent-runtime/coding-agent/session/session-entries";
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
+import { CURRENT_SESSION_VERSION } from "@psyche-agent-runtime/coding-agent/session/session-entries";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
 
 const timestamp = "2026-08-13T17:14:48.125Z";
 

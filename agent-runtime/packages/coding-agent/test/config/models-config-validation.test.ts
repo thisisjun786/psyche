@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { AuthStorage } from "@lina-agent-runtime/ai";
-import { AXES } from "@lina-agent-runtime/catalog/compat/axes";
-import { OmpErrors } from "@lina-agent-runtime/schema";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
+import { AuthStorage } from "@psyche-agent-runtime/ai";
+import { AXES } from "@psyche-agent-runtime/catalog/compat/axes";
+import { OmpErrors } from "@psyche-agent-runtime/schema";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
 import {
 	ModelsConfigFile,
 	type ProviderValidationConfig,
 	validateProviderConfiguration,
-} from "@lina-agent-runtime/coding-agent/config/models-config";
-import { getModelsConfigSchema } from "@lina-agent-runtime/coding-agent/config/models-config-schema-bundle";
-import { type ModelsConfig, ModelsConfigSchema } from "@lina-agent-runtime/coding-agent/config/models-config-schema";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/config/models-config";
+import { getModelsConfigSchema } from "@psyche-agent-runtime/coding-agent/config/models-config-schema-bundle";
+import { type ModelsConfig, ModelsConfigSchema } from "@psyche-agent-runtime/coding-agent/config/models-config-schema";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const baseUrl = "https://api.example.invalid/v1";
 const providerWith = (provider: Record<string, unknown>) => ({

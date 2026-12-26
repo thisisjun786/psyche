@@ -7,9 +7,9 @@ import * as path from "node:path";
 import {
 	IndexedSessionStorage,
 	type SessionStorageBackend,
-} from "@lina-agent-runtime/coding-agent/session/indexed-session-storage";
-import { FileSessionStorage, type SessionStorage } from "@lina-agent-runtime/coding-agent/session/session-storage";
-import { isEnoent } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/indexed-session-storage";
+import { FileSessionStorage, type SessionStorage } from "@psyche-agent-runtime/coding-agent/session/session-storage";
+import { isEnoent } from "@psyche-agent-runtime/utils";
 
 const sessionId = "purge-order-session";
 const marker = "delete-me-marker";

@@ -1,11 +1,11 @@
 // `AgentSession.resume` (the `.`/`c` continue shortcut): re-runs an unanswered prompt without adding a message,
 // injects the hidden manual-continue directive after an answered turn, and refuses an empty conversation.
 import { describe, expect, it, spyOn } from "bun:test";
-import type { AgentMessage } from "@lina-agent-runtime/agent-core";
-import * as compactionModule from "@lina-agent-runtime/agent-core/compaction";
-import type { MockModel } from "@lina-agent-runtime/ai/providers/mock";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { convertToLlm, SKILL_PROMPT_MESSAGE_TYPE } from "@lina-agent-runtime/coding-agent/session/messages";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core";
+import * as compactionModule from "@psyche-agent-runtime/agent-core/compaction";
+import type { MockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { convertToLlm, SKILL_PROMPT_MESSAGE_TYPE } from "@psyche-agent-runtime/coding-agent/session/messages";
 import manualContinuePrompt from "../src/prompts/system/manual-continue.md" with { type: "text" };
 import { useSessionHarness } from "./helpers/agent-session-8";
 

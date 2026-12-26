@@ -3,7 +3,7 @@ import {
 	archiveFormatFromPath,
 	parseArchivePathCandidates,
 	sniffArchiveFormat,
-} from "@lina-agent-runtime/utils/ar";
+} from "@psyche-agent-runtime/utils/ar";
 import type { ToolSession } from "../sdk";
 import { resolveReadPath } from "./path-utils";
 import {

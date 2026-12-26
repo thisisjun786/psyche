@@ -2,17 +2,17 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type AgentMessage, type AgentTool, type AgentToolContext, agentLoop } from "@lina-agent-runtime/agent-core";
-import { type } from "@lina-agent-runtime/schema";
-import type { Message, ToolCall, ToolResultMessage } from "@lina-agent-runtime/ai";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { BashTool } from "@lina-agent-runtime/coding-agent/tools/bash";
-import { approvalTargetKey } from "@lina-agent-runtime/coding-agent/tools/approval-targets";
-import type { FileTouchingTool } from "@lina-agent-runtime/coding-agent/tools/earlier-calls";
-import { WriteTool } from "@lina-agent-runtime/coding-agent/tools/write";
-import { removeWithRetries } from "@lina-agent-runtime/utils";
+import { type AgentMessage, type AgentTool, type AgentToolContext, agentLoop } from "@psyche-agent-runtime/agent-core";
+import { type } from "@psyche-agent-runtime/schema";
+import type { Message, ToolCall, ToolResultMessage } from "@psyche-agent-runtime/ai";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { BashTool } from "@psyche-agent-runtime/coding-agent/tools/bash";
+import { approvalTargetKey } from "@psyche-agent-runtime/coding-agent/tools/approval-targets";
+import type { FileTouchingTool } from "@psyche-agent-runtime/coding-agent/tools/earlier-calls";
+import { WriteTool } from "@psyche-agent-runtime/coding-agent/tools/write";
+import { removeWithRetries } from "@psyche-agent-runtime/utils";
 
 const temporaryDirectories: string[] = [];
 

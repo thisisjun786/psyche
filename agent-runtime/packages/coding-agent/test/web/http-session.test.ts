@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import type { FetchImpl } from "@lina-agent-runtime/ai";
-import { HttpSession } from "@lina-agent-runtime/coding-agent/web/http-session";
+import type { FetchImpl } from "@psyche-agent-runtime/ai";
+import { HttpSession } from "@psyche-agent-runtime/coding-agent/web/http-session";
 
 function serve(handler: (request: Request) => Response | Promise<Response>): Bun.Server<undefined> {
 	return Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler });

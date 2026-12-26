@@ -165,7 +165,7 @@ describe("MessageCounter", () => {
 	});
 });
 
-describe("lina-agent-runtime-natives", () => {
+describe("psyche-agent-runtime-natives", () => {
 	let testDir: string;
 	beforeAll(async () => {
 		testDir = await fs.mkdtemp(path.join(os.tmpdir(), "natives-test-"));

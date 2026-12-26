@@ -1,13 +1,13 @@
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import type { TextContent } from "@lina-agent-runtime/ai";
-import { formatBytes, type ImageMetadata, parseImageMetadata, TempDir } from "@lina-agent-runtime/utils";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import type { TextContent } from "@psyche-agent-runtime/ai";
+import { formatBytes, type ImageMetadata, parseImageMetadata, TempDir } from "@psyche-agent-runtime/utils";
 import {
 	type ArchiveFormat,
 	type ArchiveReader,
 	formatArchiveEntryLines,
 	openArchive,
-} from "@lina-agent-runtime/utils/ar";
-import { LRUCache } from "@lina-agent-runtime/utils/lru";
+} from "@psyche-agent-runtime/utils/ar";
+import { LRUCache } from "@psyche-agent-runtime/utils/lru";
 import type { ToolSession } from "../sdk";
 import { convertBufferWithMarkit } from "../utils/markit";
 import type { ReadToolDetails } from "./details/read";

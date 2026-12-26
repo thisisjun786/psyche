@@ -1,12 +1,12 @@
-import type { Agent, AgentMessage, Tokenizer } from "@lina-agent-runtime/agent-core";
+import type { Agent, AgentMessage, Tokenizer } from "@psyche-agent-runtime/agent-core";
 import {
 	calculatePromptTokens,
 	findTranscriptUsageAnchor,
 	isTranscriptUsageAnchor,
 	type SessionMessageEntry,
-} from "@lina-agent-runtime/agent-core/compaction";
-import type { AssistantMessage, Model, ProviderResponseMetadata, Usage } from "@lina-agent-runtime/ai";
-import { type } from "@lina-agent-runtime/schema";
+} from "@psyche-agent-runtime/agent-core/compaction";
+import type { AssistantMessage, Model, ProviderResponseMetadata, Usage } from "@psyche-agent-runtime/ai";
+import { type } from "@psyche-agent-runtime/schema";
 import type { ModelRegistry } from "../config/model-registry";
 import type { Settings } from "../config/settings";
 

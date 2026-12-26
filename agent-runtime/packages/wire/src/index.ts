@@ -1,5 +1,5 @@
 /**
- * Shared wire types across `@lina-agent-runtime/*` packages.
+ * Shared wire types across `@psyche-agent-runtime/*` packages.
  *
  * Unknown entry/event variants arrive over the wire as plain JSON; consumers
  * keep a tolerant `default:` branch.

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
-import { ConfigFile } from "@lina-agent-runtime/coding-agent/config/config-file";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { ModelsConfigSchema } from "@lina-agent-runtime/coding-agent/config/models-config-schema";
+import { ConfigFile } from "@psyche-agent-runtime/coding-agent/config/config-file";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { ModelsConfigSchema } from "@psyche-agent-runtime/coding-agent/config/models-config-schema";
 import { useRegistryFixture } from "./helpers/t-model-3";
 
 describe("legacy models.json migration", () => {

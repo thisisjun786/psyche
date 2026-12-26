@@ -11,15 +11,15 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { expandPromptTemplate, type PromptTemplate } from "@lina-agent-runtime/coding-agent/config/prompt-templates";
+import { expandPromptTemplate, type PromptTemplate } from "@psyche-agent-runtime/coding-agent/config/prompt-templates";
 import {
 	expandSlashCommand,
 	type FileSlashCommand,
-} from "@lina-agent-runtime/coding-agent/extensibility/slash-commands";
-import { AgentRegistry, MAIN_AGENT_ID } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import { collectIrcPeerRoster } from "@lina-agent-runtime/coding-agent/task/executor";
-import { parseCommandArgs, substituteArgs } from "@lina-agent-runtime/coding-agent/utils/command-args";
-import { prompt } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/extensibility/slash-commands";
+import { AgentRegistry, MAIN_AGENT_ID } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import { collectIrcPeerRoster } from "@psyche-agent-runtime/coding-agent/task/executor";
+import { parseCommandArgs, substituteArgs } from "@psyche-agent-runtime/coding-agent/utils/command-args";
+import { prompt } from "@psyche-agent-runtime/utils";
 
 // ============================================================================
 // substituteArgs

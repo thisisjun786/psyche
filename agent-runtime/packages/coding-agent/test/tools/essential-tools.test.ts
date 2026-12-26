@@ -1,17 +1,17 @@
 // Re-registering an essential built-in without `loadMode` must not demote it to `discoverable`: with
 // `tools.commands` on that unmounts it from the top-level schema and breaks the `bash` command transport.
 import { expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { CustomToolAdapter } from "@lina-agent-runtime/coding-agent/extensibility/custom-tools/wrapper";
-import { extensionToolSourceInfo } from "@lina-agent-runtime/coding-agent/extensibility/extensions/loader";
-import type { ExtensionRunner } from "@lina-agent-runtime/coding-agent/extensibility/extensions/runner";
-import { RegisteredToolAdapter } from "@lina-agent-runtime/coding-agent/extensibility/extensions/wrapper";
-import { BUILTIN_TOOLS } from "@lina-agent-runtime/coding-agent/tools";
+import { type } from "@psyche-agent-runtime/schema";
+import { CustomToolAdapter } from "@psyche-agent-runtime/coding-agent/extensibility/custom-tools/wrapper";
+import { extensionToolSourceInfo } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/loader";
+import type { ExtensionRunner } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/runner";
+import { RegisteredToolAdapter } from "@psyche-agent-runtime/coding-agent/extensibility/extensions/wrapper";
+import { BUILTIN_TOOLS } from "@psyche-agent-runtime/coding-agent/tools";
 import {
 	defaultLoadModeForToolName,
 	ESSENTIAL_BUILTIN_TOOL_NAMES,
-} from "@lina-agent-runtime/coding-agent/tools/essential-tools";
-import { isMountableAsToolCommand } from "@lina-agent-runtime/coding-agent/tools/tool-commands";
+} from "@psyche-agent-runtime/coding-agent/tools/essential-tools";
+import { isMountableAsToolCommand } from "@psyche-agent-runtime/coding-agent/tools/tool-commands";
 import { toolSession } from "../helpers/tcodingagen12";
 
 function definition(name: string) {

@@ -1,5 +1,5 @@
-import type { Model } from "@lina-agent-runtime/ai";
-import { $env } from "@lina-agent-runtime/utils";
+import type { Model } from "@psyche-agent-runtime/ai";
+import { $env } from "@psyche-agent-runtime/utils";
 
 const DEFAULT_AZURE_API_VERSION = "v1";
 

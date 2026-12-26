@@ -13,7 +13,7 @@ use std::{
 	time::UNIX_EPOCH,
 };
 
-use lina_agent_runtime_vfs::{FileTime, FileType, Metadata, Permissions};
+use psyche_agent_runtime_vfs::{FileTime, FileType, Metadata, Permissions};
 
 use crate::rsync::time::{split_time, system_time};
 

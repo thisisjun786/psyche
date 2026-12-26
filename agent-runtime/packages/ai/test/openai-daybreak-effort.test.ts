@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { buildParams } from "@lina-agent-runtime/ai/providers/openai-responses";
-import type { Model, OpenAICompat } from "@lina-agent-runtime/ai/types";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { buildParams } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import type { Model, OpenAICompat } from "@psyche-agent-runtime/ai/types";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { modelFixture, userContext } from "./helpers/uai9";
 
 const GPT_56_MODEL_IDS = [

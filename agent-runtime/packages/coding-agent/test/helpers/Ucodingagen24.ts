@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { TempDir } from "@lina-agent-runtime/utils";
+import type { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 export function fileToolSession(cwd: string, settings: Settings): ToolSession {
 	return {

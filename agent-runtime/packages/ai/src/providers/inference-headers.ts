@@ -1,9 +1,9 @@
 /** Shared inference request identity headers. */
 
-import { resolveCatalogPolicy } from "@lina-agent-runtime/catalog/compat/catalog-policy";
-import type { CatalogPolicyInputs } from "@lina-agent-runtime/catalog/types";
-import { OPENAI_HEADERS } from "@lina-agent-runtime/catalog/wire/codex";
-import { APP_NAME, APP_URL, USER_AGENT } from "@lina-agent-runtime/utils";
+import { resolveCatalogPolicy } from "@psyche-agent-runtime/catalog/compat/catalog-policy";
+import type { CatalogPolicyInputs } from "@psyche-agent-runtime/catalog/types";
+import { OPENAI_HEADERS } from "@psyche-agent-runtime/catalog/wire/codex";
+import { APP_NAME, APP_URL, USER_AGENT } from "@psyche-agent-runtime/utils";
 
 /** Options controlling provider and protocol inference headers. */
 export interface InferenceHeaderOptions {

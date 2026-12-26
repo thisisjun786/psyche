@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import type { AssistantMessage } from "@lina-agent-runtime/ai/types";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai/types";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
 
 function createPartial(text = ""): AssistantMessage {
 	return {

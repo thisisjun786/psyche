@@ -1,4 +1,4 @@
-import { type ToolCall, validateToolArguments } from "@lina-agent-runtime/ai";
+import { type ToolCall, validateToolArguments } from "@psyche-agent-runtime/ai";
 import type { AgentTool } from "./types";
 
 /**

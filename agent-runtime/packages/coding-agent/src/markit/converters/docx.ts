@@ -1,7 +1,7 @@
 // Adapted from markit-ai (MIT). See ../NOTICE.
 import * as path from "node:path";
-import { renderHtml } from "@lina-agent-runtime/natives";
-import mammoth from "@lina-agent-runtime/utils/docx";
+import { renderHtml } from "@psyche-agent-runtime/natives";
+import mammoth from "@psyche-agent-runtime/utils/docx";
 import { type ConversionResult, type Converter, type StreamInfo, streamMatches } from "../types";
 
 const EXTENSIONS = [".docx"];

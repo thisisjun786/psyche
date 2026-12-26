@@ -5,13 +5,13 @@
  * breaks or the user aborts after the handoff.
  */
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import { agentLoop } from "@lina-agent-runtime/agent-core/agent-loop";
-import type { AgentMessage, AgentTool } from "@lina-agent-runtime/agent-core/types";
-import type { FetchImpl, Model } from "@lina-agent-runtime/ai";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import { type } from "@psyche-agent-runtime/schema";
+import { agentLoop } from "@psyche-agent-runtime/agent-core/agent-loop";
+import type { AgentMessage, AgentTool } from "@psyche-agent-runtime/agent-core/types";
+import type { FetchImpl, Model } from "@psyche-agent-runtime/ai";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { createUserMessage } from "./helpers";
 import { llmMessages } from "./helpers/uagent1";
 

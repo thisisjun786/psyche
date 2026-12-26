@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { clearCopilotIntegrationCache } from "@lina-agent-runtime/ai/providers/github-copilot-headers";
-import { stream } from "@lina-agent-runtime/ai/stream";
-import type { Context, FetchImpl, Model } from "@lina-agent-runtime/ai/types";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { clearCopilotIntegrationCache } from "@psyche-agent-runtime/ai/providers/github-copilot-headers";
+import { stream } from "@psyche-agent-runtime/ai/stream";
+import type { Context, FetchImpl, Model } from "@psyche-agent-runtime/ai/types";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { captureFetch, copilotModel, jsonResponse, sse, unauthorized } from "./helpers/tai10-copilot";
 
 afterEach(() => clearCopilotIntegrationCache());

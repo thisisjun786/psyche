@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { Api, AuthStorage, Model } from "@lina-agent-runtime/ai";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { cfgRetryFallbackChains } from "@lina-agent-runtime/coding-agent/session/settings";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { kReadOriginals, type WithReadOriginals } from "@lina-agent-runtime/coding-agent/tools/details/read-originals";
-import { fetchReadUrl } from "@lina-agent-runtime/coding-agent/tools/fetch";
-import * as reader from "@lina-agent-runtime/coding-agent/web/read";
-import * as scraperUtils from "@lina-agent-runtime/coding-agent/web/scrapers/utils";
+import type { Api, AuthStorage, Model } from "@psyche-agent-runtime/ai";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { cfgRetryFallbackChains } from "@psyche-agent-runtime/coding-agent/session/settings";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { kReadOriginals, type WithReadOriginals } from "@psyche-agent-runtime/coding-agent/tools/details/read-originals";
+import { fetchReadUrl } from "@psyche-agent-runtime/coding-agent/tools/fetch";
+import * as reader from "@psyche-agent-runtime/coding-agent/web/read";
+import * as scraperUtils from "@psyche-agent-runtime/coding-agent/web/scrapers/utils";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { mockFetch } from "../helpers/fetch-mock";
 

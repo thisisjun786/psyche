@@ -1,10 +1,10 @@
 import { afterEach, expect, it, setSystemTime, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { ReadTool } from "@lina-agent-runtime/coding-agent/tools/read";
-import { RACY_STAMP_WINDOW_MS } from "@lina-agent-runtime/coding-agent/tools/racy-stamp";
-import { TempDir } from "@lina-agent-runtime/utils";
-import * as ar from "@lina-agent-runtime/utils/ar";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { ReadTool } from "@psyche-agent-runtime/coding-agent/tools/read";
+import { RACY_STAMP_WINDOW_MS } from "@psyche-agent-runtime/coding-agent/tools/racy-stamp";
+import { TempDir } from "@psyche-agent-runtime/utils";
+import * as ar from "@psyche-agent-runtime/utils/ar";
 import { toolSession } from "../helpers/ucodingagen7";
 
 afterEach(() => {

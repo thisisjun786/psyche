@@ -1,4 +1,4 @@
-import { toNumber } from "@lina-agent-runtime/catalog/utils";
+import { toNumber } from "@psyche-agent-runtime/catalog/utils";
 import type { UsageFetchContext, UsageFetchParams, UsageLimit, UsageProvider, UsageReport } from "../usage";
 import { isRecord } from "../utils";
 import { HOUR_MS, parsePositiveTimestamp, usageStatus } from "./shared";

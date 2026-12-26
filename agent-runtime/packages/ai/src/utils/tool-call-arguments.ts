@@ -1,4 +1,4 @@
-import { parseJsonWithRepair } from "@lina-agent-runtime/utils";
+import { parseJsonWithRepair } from "@psyche-agent-runtime/utils";
 import type { ToolCall } from "../types";
 
 /** Remainder safe to drop after one complete object: whitespace and stray closers only. */

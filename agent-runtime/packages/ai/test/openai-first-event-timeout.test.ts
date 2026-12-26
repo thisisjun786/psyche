@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "bun:test";
-import { streamOpenAICompletions } from "@lina-agent-runtime/ai/providers/openai-completions";
-import { streamOpenAIResponses } from "@lina-agent-runtime/ai/providers/openai-responses";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { Context, FetchImpl, Model, OptionsForApi } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { streamOpenAICompletions } from "@psyche-agent-runtime/ai/providers/openai-completions";
+import { streamOpenAIResponses } from "@psyche-agent-runtime/ai/providers/openai-responses";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import type { Context, FetchImpl, Model, OptionsForApi } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { waitForDelayOrAbort } from "./helpers";
 
 const openAIResponsesModel = getBundledModel("openai", "gpt-5-mini") as Model<"openai-responses">;

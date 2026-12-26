@@ -1,7 +1,7 @@
-//! [`lina_agent_runtime_vfs::Fs`] providers: directories are paths, listings
+//! [`psyche_agent_runtime_vfs::Fs`] providers: directories are paths, listings
 //! come from `read_dir`, and files are provider
-//! [`lina_agent_runtime_vfs::File`]s. URL children are joined with
-//! [`lina_agent_runtime_vfs::child_path`], which percent-encodes raw names.
+//! [`psyche_agent_runtime_vfs::File`]s. URL children are joined with
+//! [`psyche_agent_runtime_vfs::child_path`], which percent-encodes raw names.
 
 use std::{
 	ffi::OsStr,
@@ -10,12 +10,12 @@ use std::{
 	time::UNIX_EPOCH,
 };
 
-use lina_agent_runtime_vfs::{Fs, Metadata};
+use psyche_agent_runtime_vfs::{Fs, Metadata};
 
 use super::{Detail, FileId, FileInfo, FileType, Listing, Stamp, not_regular, os_name};
 
 /// Entry type of a provider file type; `None` for special files.
-fn type_of(file_type: lina_agent_runtime_vfs::FileType) -> Option<FileType> {
+fn type_of(file_type: psyche_agent_runtime_vfs::FileType) -> Option<FileType> {
 	if file_type.is_symlink() {
 		Some(FileType::Symlink)
 	} else if file_type.is_dir() {
@@ -75,11 +75,11 @@ fn is_invalid_name(name: &OsStr) -> bool {
 }
 
 fn not_a_directory() -> io::Error {
-	lina_agent_runtime_vfs::not_a_directory()
+	psyche_agent_runtime_vfs::not_a_directory()
 }
 
 pub(super) fn child(dir: &Path, name: &[u8]) -> PathBuf {
-	lina_agent_runtime_vfs::child_path(dir, &os_name(name))
+	psyche_agent_runtime_vfs::child_path(dir, &os_name(name))
 }
 
 pub(super) async fn open_dir(fs: &Fs, path: &Path) -> io::Result<PathBuf> {
@@ -136,7 +136,7 @@ pub(super) async fn list(fs: &Fs, dir: &Path, detail: Detail, out: &mut Listing)
 pub(super) async fn open_file(
 	fs: &Fs,
 	path: &Path,
-) -> io::Result<(lina_agent_runtime_vfs::File, FileInfo)> {
+) -> io::Result<(psyche_agent_runtime_vfs::File, FileInfo)> {
 	let info = info_of(&fs.metadata(path).await?);
 	if info.file_type != Some(FileType::File) {
 		return Err(not_regular());

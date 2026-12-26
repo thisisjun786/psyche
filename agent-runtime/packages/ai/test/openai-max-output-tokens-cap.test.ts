@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { FetchImpl } from "@lina-agent-runtime/ai/types";
-import { type Context, type Model, type ModelSpec, OPENAI_MAX_OUTPUT_TOKENS } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import type { FetchImpl } from "@psyche-agent-runtime/ai/types";
+import { type Context, type Model, type ModelSpec, OPENAI_MAX_OUTPUT_TOKENS } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { withEnv } from "./helpers";
 import { testModel } from "./helpers/uai2";
 

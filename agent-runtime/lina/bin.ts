@@ -5,8 +5,8 @@ try {
 	delete process.env.MallocStackLoggingNoCompact;
 } catch {}
 
-import { VERSION } from "@lina-agent-runtime/utils/dirs";
-import * as postmortem from "@lina-agent-runtime/utils/postmortem";
+import { VERSION } from "@psyche-agent-runtime/utils/dirs";
+import * as postmortem from "@psyche-agent-runtime/utils/postmortem";
 import { name } from "../package.json" with { type: "json" };
 
 async function runBin(argv: string[]): Promise<void> {

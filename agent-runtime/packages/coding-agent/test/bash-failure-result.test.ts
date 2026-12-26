@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import type { Skill } from "@lina-agent-runtime/coding-agent/extensibility/skills";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { BashTool, setHostCommandEnv } from "@lina-agent-runtime/coding-agent/tools/bash";
-import { formatRawOutputNotice } from "@lina-agent-runtime/coding-agent/tools/output-meta-format";
-import { Shell } from "@lina-agent-runtime/natives";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import type { Skill } from "@psyche-agent-runtime/coding-agent/extensibility/skills";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { BashTool, setHostCommandEnv } from "@psyche-agent-runtime/coding-agent/tools/bash";
+import { formatRawOutputNotice } from "@psyche-agent-runtime/coding-agent/tools/output-meta-format";
+import { Shell } from "@psyche-agent-runtime/natives";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { ArtifactManager } from "../src/session/artifacts";
 import { each } from "./helpers/keep-text";
 

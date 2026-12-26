@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "bun:test";
-import { pollOAuthDeviceCodeFlow } from "@lina-agent-runtime/ai/oauth";
+import { pollOAuthDeviceCodeFlow } from "@psyche-agent-runtime/ai/oauth";
 
 describe("OAuth device-code polling", () => {
 	it("surfaces provider failure messages", async () => {

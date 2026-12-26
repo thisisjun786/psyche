@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { fetchOpenAICompatibleModels } from "@lina-agent-runtime/catalog/discovery/openai-compatible";
-import { Effort, THINKING_EFFORTS } from "@lina-agent-runtime/catalog/effort";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { clampThinkingLevelForModel, withoutUnverifiedThinking } from "@lina-agent-runtime/catalog/model-thinking";
-import { toModelSpec } from "@lina-agent-runtime/catalog/provider-models/bundled-references";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { fetchOpenAICompatibleModels } from "@psyche-agent-runtime/catalog/discovery/openai-compatible";
+import { Effort, THINKING_EFFORTS } from "@psyche-agent-runtime/catalog/effort";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { clampThinkingLevelForModel, withoutUnverifiedThinking } from "@psyche-agent-runtime/catalog/model-thinking";
+import { toModelSpec } from "@psyche-agent-runtime/catalog/provider-models/bundled-references";
 import {
 	applyThinkingCapability,
 	readThinkingCapability,
@@ -13,9 +13,9 @@ import {
 	type ThinkingEnableCapability,
 	withThinkingCapability,
 	writeThinkingCapability,
-} from "@lina-agent-runtime/catalog/thinking-capability";
-import type { Api, ModelSpec } from "@lina-agent-runtime/catalog/types";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/thinking-capability";
+import type { Api, ModelSpec } from "@psyche-agent-runtime/catalog/types";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { fixtureModel } from "./helpers/ucatalog1";
 
 const baseUrl = "https://gateway.example/v1";

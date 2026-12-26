@@ -1,5 +1,5 @@
-import { type ToolCall, toolWireSchema } from "@lina-agent-runtime/ai";
-import { isRecord } from "@lina-agent-runtime/utils";
+import { type ToolCall, toolWireSchema } from "@psyche-agent-runtime/ai";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import { APPLY_TOOLS } from "./magic-tools";
 
 interface WrittenToolCall {

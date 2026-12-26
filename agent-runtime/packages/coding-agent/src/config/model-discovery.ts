@@ -5,17 +5,17 @@
  * `discoverModelsByProviderType` with a `DiscoveryContext`; built-in provider
  * discovery lives in pi-catalog's provider-models.
  */
-import { type ApiKey, withAuth } from "@lina-agent-runtime/ai/auth-retry";
-import { classifyNetworkCause } from "@lina-agent-runtime/ai/error";
-import type { Api, FetchImpl, Model, RemoteCompactionConfig } from "@lina-agent-runtime/ai/types";
-import { buildDiscoveredModel, buildModel } from "@lina-agent-runtime/catalog/build";
-import { AmbiguousIdentityError } from "@lina-agent-runtime/catalog/compat/taxonomy";
+import { type ApiKey, withAuth } from "@psyche-agent-runtime/ai/auth-retry";
+import { classifyNetworkCause } from "@psyche-agent-runtime/ai/error";
+import type { Api, FetchImpl, Model, RemoteCompactionConfig } from "@psyche-agent-runtime/ai/types";
+import { buildDiscoveredModel, buildModel } from "@psyche-agent-runtime/catalog/build";
+import { AmbiguousIdentityError } from "@psyche-agent-runtime/catalog/compat/taxonomy";
 import {
 	getBundledModelReferenceIndex,
 	inheritReferenceThinking,
 	resolveModelReference,
 	stripBracketedModelIdAffixes,
-} from "@lina-agent-runtime/catalog/identity";
+} from "@psyche-agent-runtime/catalog/identity";
 import {
 	fetchLiteLLMRichModels,
 	fetchLmStudioNativeModelMetadata,
@@ -26,21 +26,21 @@ import {
 	OPENROUTER_BASE_URL,
 	perTokenPricingCost,
 	resolveLiteLLMApi,
-} from "@lina-agent-runtime/catalog/provider-models/openai-compat";
+} from "@psyche-agent-runtime/catalog/provider-models/openai-compat";
 import {
 	type AdvertisedReasoning,
 	withAdvertisedEfforts,
-} from "@lina-agent-runtime/catalog/provider-models/advertised-reasoning";
+} from "@psyche-agent-runtime/catalog/provider-models/advertised-reasoning";
 import {
 	type KindApiKind,
 	type ModelKind,
 	type ModelSpec,
 	type OpenAICompat,
 	runnerApiKind,
-} from "@lina-agent-runtime/catalog/types";
-import { Effort, THINKING_EFFORTS } from "@lina-agent-runtime/catalog/effort";
-import { parseServiceTierIds } from "@lina-agent-runtime/catalog/utils";
-import { isRecord, logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/types";
+import { Effort, THINKING_EFFORTS } from "@psyche-agent-runtime/catalog/effort";
+import { parseServiceTierIds } from "@psyche-agent-runtime/catalog/utils";
+import { isRecord, logger } from "@psyche-agent-runtime/utils";
 import type { ProviderDiscovery } from "./models-config-schema";
 import { resolveProviderEndpointType } from "./provider-endpoint-type";
 

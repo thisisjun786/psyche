@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { resolveModelTokenizer } from "@lina-agent-runtime/catalog/model-tokenizer";
-import type { ModelSpec } from "@lina-agent-runtime/catalog/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { resolveModelTokenizer } from "@psyche-agent-runtime/catalog/model-tokenizer";
+import type { ModelSpec } from "@psyche-agent-runtime/catalog/types";
 
 function spec(id: string): ModelSpec<"openai-completions"> {
 	return {

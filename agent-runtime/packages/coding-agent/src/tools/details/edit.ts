@@ -1,4 +1,4 @@
-import { type EditInspection, editInspect } from "@lina-agent-runtime/natives";
+import { type EditInspection, editInspect } from "@psyche-agent-runtime/natives";
 import type { OutputMeta } from "../output-meta-format";
 
 /** Outcome of automatic file formatting. */

@@ -32,7 +32,7 @@ Each folder in `src/` holds the parts of the file or export with the same name.
 
 ## Conventions
 
-- **Two ways to import.** The root barrel loads the native add-on through some modules. Code that must start fast or run without the add-on imports a subpath, such as `@lina-agent-runtime/utils/dirs`.
+- **Two ways to import.** The root barrel loads the native add-on through some modules. Code that must start fast or run without the add-on imports a subpath, such as `@psyche-agent-runtime/utils/dirs`.
 - **Few dependencies.** This package depends only on `schema` and `natives`. `src/lru.ts`, `src/marked.ts`, `src/turndown.ts` and `src/xml.ts` replace npm packages and cover only what the runtime uses: extend them instead of adding the package back.
 - **Started by the core or not.** `launchedHome()` reads `LINA_AGENT_RUNTIME_HOME`, then its earlier name. `discoversFromDisk` is false when it is set, and `.env` files are then not read. It is fixed when `src/env.ts` loads.
 - **Templates are strict.** Printing or looping over a missing value throws a `TemplateError`. The renderer decides blank lines, not the author.

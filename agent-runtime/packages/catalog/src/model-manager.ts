@@ -1,5 +1,5 @@
-import { type } from "@lina-agent-runtime/schema";
-import { logger, VERSION } from "@lina-agent-runtime/utils";
+import { type } from "@psyche-agent-runtime/schema";
+import { logger, VERSION } from "@psyche-agent-runtime/utils";
 import { buildModel } from "./build";
 import { collapseBuiltVariants } from "./compat/collapse";
 import { applyCatalogMetrics, CatalogMetricsIndex } from "./identity/metrics";

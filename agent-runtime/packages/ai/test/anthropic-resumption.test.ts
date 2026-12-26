@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import type { MessageCreateParams } from "@lina-agent-runtime/ai/providers/anthropic-wire";
-import type { Context, FetchImpl } from "@lina-agent-runtime/ai/types";
-import { requestBodyText } from "@lina-agent-runtime/ai/utils/request-body";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { MessageCreateParams } from "@psyche-agent-runtime/ai/providers/anthropic-wire";
+import type { Context, FetchImpl } from "@psyche-agent-runtime/ai/types";
+import { requestBodyText } from "@psyche-agent-runtime/ai/utils/request-body";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
 import { withOfficialAnthropicEndpoint } from "./helpers";
 
 withOfficialAnthropicEndpoint();

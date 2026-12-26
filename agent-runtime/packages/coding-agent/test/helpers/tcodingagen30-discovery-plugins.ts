@@ -2,11 +2,11 @@ import { afterEach, beforeEach, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { enableProvider } from "@lina-agent-runtime/coding-agent/capability";
-import { clearCache as clearFsCache } from "@lina-agent-runtime/coding-agent/capability/fs";
-import { clearAgentPluginRootCache } from "@lina-agent-runtime/coding-agent/discovery/agent-plugin-format";
-import { clearClaudePluginRootsCache } from "@lina-agent-runtime/coding-agent/discovery/helpers";
-import { __resetDirsFromEnvForTests, getPluginsDir, removeWithRetries, setAgentDir } from "@lina-agent-runtime/utils";
+import { enableProvider } from "@psyche-agent-runtime/coding-agent/capability";
+import { clearCache as clearFsCache } from "@psyche-agent-runtime/coding-agent/capability/fs";
+import { clearAgentPluginRootCache } from "@psyche-agent-runtime/coding-agent/discovery/agent-plugin-format";
+import { clearClaudePluginRootsCache } from "@psyche-agent-runtime/coding-agent/discovery/helpers";
+import { __resetDirsFromEnvForTests, getPluginsDir, removeWithRetries, setAgentDir } from "@psyche-agent-runtime/utils";
 
 const ENV_KEYS = ["HOME", "USERPROFILE", "OMP_PROFILE", "PI_PROFILE", "PI_CODING_AGENT_DIR"] as const;
 

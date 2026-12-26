@@ -4,8 +4,8 @@
  * running-agents roster for activity with no job entry.
  */
 
-import type { AgentToolResult } from "@lina-agent-runtime/agent-core";
-import { formatDuration, formatNumber } from "@lina-agent-runtime/utils";
+import type { AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import { formatDuration, formatNumber } from "@psyche-agent-runtime/utils";
 import { renderStructuredJson, structuredStatusLabel, taskAgentHandles } from "../session/async-job-delivery";
 import { AGENT_KILL_LABEL, type InterruptReason } from "../session/messages";
 import type { StructuredSubagentOutput } from "../task/task-details";

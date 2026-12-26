@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import type { FetchImpl } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { searchOpenRouterGrounded } from "@lina-agent-runtime/coding-agent/web/search/providers/openrouter";
+import type { FetchImpl } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { searchOpenRouterGrounded } from "@psyche-agent-runtime/coding-agent/web/search/providers/openrouter";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 
 const KEY = "selected-openrouter-key";

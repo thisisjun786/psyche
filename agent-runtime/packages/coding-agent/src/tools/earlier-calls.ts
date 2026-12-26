@@ -12,9 +12,9 @@
  * ```
  */
 import * as path from "node:path";
-import type { AgentToolContext, EarlierToolCall, ToolCallContext } from "@lina-agent-runtime/agent-core";
-import { effectWaitsFor, type ToolEffect } from "@lina-agent-runtime/ai";
-import { untilAborted } from "@lina-agent-runtime/utils";
+import type { AgentToolContext, EarlierToolCall, ToolCallContext } from "@psyche-agent-runtime/agent-core";
+import { effectWaitsFor, type ToolEffect } from "@psyche-agent-runtime/ai";
+import { untilAborted } from "@psyche-agent-runtime/utils";
 import { approvalCacheKeyForPath, approvalDirectoryKey } from "./approval-cache";
 
 /** The earlier calls a call doing each effect waits for. */

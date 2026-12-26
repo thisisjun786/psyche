@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getProjectDir, setProjectDir } from "@lina-agent-runtime/utils/dirs";
-import { Snowflake } from "@lina-agent-runtime/utils/snowflake";
-import { getEditorConfigFormatting } from "@lina-agent-runtime/utils/tab-spacing";
+import { getProjectDir, setProjectDir } from "@psyche-agent-runtime/utils/dirs";
+import { Snowflake } from "@psyche-agent-runtime/utils/snowflake";
+import { getEditorConfigFormatting } from "@psyche-agent-runtime/utils/tab-spacing";
 
 describe("getEditorConfigFormatting", () => {
 	let tempDir = "";

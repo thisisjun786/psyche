@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
+import { type } from "@psyche-agent-runtime/schema";
 import {
 	Agent,
 	AgentBusyError,
@@ -8,9 +8,9 @@ import {
 	type AgentPromptOptions,
 	type AgentTool,
 	ThinkingLevel,
-} from "@lina-agent-runtime/agent-core";
-import { agentLoop } from "@lina-agent-runtime/agent-core/agent-loop";
-import type { AgentMessage, AgentState, StreamFn } from "@lina-agent-runtime/agent-core/types";
+} from "@psyche-agent-runtime/agent-core";
+import { agentLoop } from "@psyche-agent-runtime/agent-core/agent-loop";
+import type { AgentMessage, AgentState, StreamFn } from "@psyche-agent-runtime/agent-core/types";
 import {
 	type AssistantMessage,
 	type Context,
@@ -19,11 +19,11 @@ import {
 	type Model,
 	type SimpleStreamOptions,
 	streamSimple,
-} from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { createMockModel, type MockHandler } from "@lina-agent-runtime/ai/providers/mock";
-import { AssistantMessageEventStream } from "@lina-agent-runtime/ai/utils/event-stream";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+} from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { createMockModel, type MockHandler } from "@psyche-agent-runtime/ai/providers/mock";
+import { AssistantMessageEventStream } from "@psyche-agent-runtime/ai/utils/event-stream";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { createAssistantMessage, createUserMessage, earlierSettledOf, withToolCall } from "./helpers";
 
 const baseModel = createMockModel({ responses: [] }).model;

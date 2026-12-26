@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { getEditStore } from "@lina-agent-runtime/coding-agent/edit/store";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import type { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { EditStore, hashlineFileHash } from "@lina-agent-runtime/natives";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { getEditStore } from "@psyche-agent-runtime/coding-agent/edit/store";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import type { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { EditStore, hashlineFileHash } from "@psyche-agent-runtime/natives";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 const ADVISOR_MODEL = "anthropic/claude-sonnet-4-5";

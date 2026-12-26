@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { type } from "@lina-agent-runtime/schema";
-import type { Tool } from "@lina-agent-runtime/ai/types";
-import { validateToolArguments } from "@lina-agent-runtime/ai/utils/validation";
+import { type } from "@psyche-agent-runtime/schema";
+import type { Tool } from "@psyche-agent-runtime/ai/types";
+import { validateToolArguments } from "@psyche-agent-runtime/ai/utils/validation";
 
 function check(
 	name: string,

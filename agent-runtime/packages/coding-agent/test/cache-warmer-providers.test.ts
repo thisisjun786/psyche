@@ -7,12 +7,12 @@ import type {
 	Model,
 	SimpleStreamOptions,
 	Usage,
-} from "@lina-agent-runtime/ai/types";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import type { Api, ModelSpec } from "@lina-agent-runtime/catalog/types";
-import { isRecord } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/types";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import type { Api, ModelSpec } from "@psyche-agent-runtime/catalog/types";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import {
 	CacheWarmer,
 	type CacheWarmerDeps,

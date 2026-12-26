@@ -1,4 +1,4 @@
-//! `obash`: the lina-agent-runtime-shell bash engine as a standalone shell, for
+//! `obash`: the psyche-agent-runtime-shell bash engine as a standalone shell, for
 //! differential testing against bash 5.3 and for benchmarks. As in pi's own
 //! shell, pi's extras (`awk`, `perl`, `sed`, `cat`, …) come before `PATH`;
 //! differential runs pass `--no-extras`, so every command bash does not build
@@ -33,7 +33,7 @@
 //!
 //! Everything else is bash's own command line (`bash [GNU long option]
 //! [option] ...`), parsed by
-//! [`lina_agent_runtime_shell::bash::invocation::ShellArgs`] with
+//! [`psyche_agent_runtime_shell::bash::invocation::ShellArgs`] with
 //! bash's messages: `--login`, `--posix`, `--norc`, `--rcfile`,
 //! `--pretty-print`, `--help`, `--version`, `-c`, `-s`, `-i`, `-l`, set flags,
 //! `-o`/`-O`. Invoked as `sh`, the shell starts in posix mode.
@@ -63,7 +63,7 @@ use std::{
 
 use bstr::BString;
 use clap::Parser;
-use lina_agent_runtime_shell::{
+use psyche_agent_runtime_shell::{
 	bash::{
 		Cx, Engine, EngineConfig, EventMask, EventSink, MemStore, ModeId, Origin, RestoreOpts,
 		Script, Shell, ir, syntax::Features, trace::RunTrace,
@@ -79,7 +79,7 @@ static GLOBAL: alloc_stats::Counting = alloc_stats::Counting(std::alloc::System)
 #[derive(clap::Parser, Debug, Default)]
 #[command(
 	name = "obash",
-	about = "The lina-agent-runtime-shell bash engine as a standalone shell (tests and benchmarks)"
+	about = "The psyche-agent-runtime-shell bash engine as a standalone shell (tests and benchmarks)"
 )]
 struct Cli {
 	/// Event output format.
@@ -347,7 +347,7 @@ fn run(cli: &Cli, launch: Launch, modes: EnvModes) -> Result<i32, Box<dyn std::e
 			&mut Cx { host: &mut host, store: &mut store },
 			RestoreOpts::default(),
 		)?;
-		host.bind_signals(shell.control(), lina_agent_runtime_shell::bash::Vpid(cfg.vpid_base));
+		host.bind_signals(shell.control(), psyche_agent_runtime_shell::bash::Vpid(cfg.vpid_base));
 		let mask = resume.mask();
 		shell.set_event_mask(mask);
 		injector.resumed(resume, &report.lost)?;
@@ -378,7 +378,7 @@ fn run(cli: &Cli, launch: Launch, modes: EnvModes) -> Result<i32, Box<dyn std::e
 		host.set_event_sink(Some(Arc::clone(trace) as Arc<dyn EventSink>));
 	}
 	let mut shell = Shell::create(&engine, &mut Cx { host: &mut host, store: &mut store }, init)?;
-	host.bind_signals(shell.control(), lina_agent_runtime_shell::bash::Vpid(cfg.vpid_base));
+	host.bind_signals(shell.control(), psyche_agent_runtime_shell::bash::Vpid(cfg.vpid_base));
 	shell.set_event_mask(mask);
 	let run = shell.submit(Script { origin, ..Script::command(source) });
 	let status = injector.drive(fault::Parts { cfg, host, store, shell, run, mask });

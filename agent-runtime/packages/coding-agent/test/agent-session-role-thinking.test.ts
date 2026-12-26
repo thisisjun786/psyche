@@ -1,21 +1,21 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent, type StreamFn } from "@lina-agent-runtime/agent-core";
-import { Effort, type Model } from "@lina-agent-runtime/ai";
-import { createMockModel } from "@lina-agent-runtime/ai/providers/mock";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { THINKING_EFFORTS } from "@lina-agent-runtime/catalog/effort";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import * as autoThinkingClassifier from "@lina-agent-runtime/coding-agent/auto-thinking/classifier";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentSession } from "@lina-agent-runtime/coding-agent/session/agent-session";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SKILL_PROMPT_MESSAGE_TYPE } from "@lina-agent-runtime/coding-agent/session/messages";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { cfgDefaultThinkingLevel } from "@lina-agent-runtime/coding-agent/session/settings";
-import { AUTO_THINKING, resolveProvisionalAutoLevel } from "@lina-agent-runtime/coding-agent/thinking/levels";
-import { TempDir } from "@lina-agent-runtime/utils";
+import { Agent, type StreamFn } from "@psyche-agent-runtime/agent-core";
+import { Effort, type Model } from "@psyche-agent-runtime/ai";
+import { createMockModel } from "@psyche-agent-runtime/ai/providers/mock";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { THINKING_EFFORTS } from "@psyche-agent-runtime/catalog/effort";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import * as autoThinkingClassifier from "@psyche-agent-runtime/coding-agent/auto-thinking/classifier";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentSession } from "@psyche-agent-runtime/coding-agent/session/agent-session";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SKILL_PROMPT_MESSAGE_TYPE } from "@psyche-agent-runtime/coding-agent/session/messages";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { cfgDefaultThinkingLevel } from "@psyche-agent-runtime/coding-agent/session/settings";
+import { AUTO_THINKING, resolveProvisionalAutoLevel } from "@psyche-agent-runtime/coding-agent/thinking/levels";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 describe("AgentSession role model thinking behavior", () => {

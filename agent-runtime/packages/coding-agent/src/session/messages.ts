@@ -1,16 +1,16 @@
-import { type AgentMessage, toProviderReplayMessage } from "@lina-agent-runtime/agent-core";
-import { calculateContextTokens } from "@lina-agent-runtime/agent-core/compaction";
+import { type AgentMessage, toProviderReplayMessage } from "@psyche-agent-runtime/agent-core";
+import { calculateContextTokens } from "@psyche-agent-runtime/agent-core/compaction";
 import {
 	invalidateMessageCache,
 	registerMessageCacheInvalidator,
-} from "@lina-agent-runtime/agent-core/compaction/message-cache";
-import { convertMessageToLlm } from "@lina-agent-runtime/agent-core/compaction/messages";
-import type { AssistantMessage, ImageContent, Message, Model, TextContent, UserMessage } from "@lina-agent-runtime/ai";
-import { copyPerCallContextMessage } from "@lina-agent-runtime/ai/utils/block-symbols";
-import { providerErrorForLog } from "@lina-agent-runtime/ai/utils/http-inspector";
-import { resolveCatalogPolicy } from "@lina-agent-runtime/catalog/compat/catalog-policy";
-import { isRecord, logger, prompt } from "@lina-agent-runtime/utils";
-import { COLLAB_PROMPT_MESSAGE_TYPE, type RichText } from "@lina-agent-runtime/wire";
+} from "@psyche-agent-runtime/agent-core/compaction/message-cache";
+import { convertMessageToLlm } from "@psyche-agent-runtime/agent-core/compaction/messages";
+import type { AssistantMessage, ImageContent, Message, Model, TextContent, UserMessage } from "@psyche-agent-runtime/ai";
+import { copyPerCallContextMessage } from "@psyche-agent-runtime/ai/utils/block-symbols";
+import { providerErrorForLog } from "@psyche-agent-runtime/ai/utils/http-inspector";
+import { resolveCatalogPolicy } from "@psyche-agent-runtime/catalog/compat/catalog-policy";
+import { isRecord, logger, prompt } from "@psyche-agent-runtime/utils";
+import { COLLAB_PROMPT_MESSAGE_TYPE, type RichText } from "@psyche-agent-runtime/wire";
 import { richTextToLlmText } from "../atoms/format";
 import userInterjectionTemplate from "../prompts/steering/user-interjection.md" with { type: "text" };
 import type { SecretObfuscator } from "../secrets/obfuscator";
@@ -40,7 +40,7 @@ export {
 	createBranchSummaryMessage,
 	createCompactionSummaryMessage,
 	createCustomMessage,
-} from "@lina-agent-runtime/agent-core/compaction/messages";
+} from "@psyche-agent-runtime/agent-core/compaction/messages";
 
 export const INTERRUPTED_THINKING_MESSAGE_TYPE = "interrupted-thinking";
 export const RESTORED_SUBAGENTS_MESSAGE_TYPE = "restored-subagents";

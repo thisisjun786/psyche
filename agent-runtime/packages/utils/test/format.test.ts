@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { formatAge, formatDuration } from "@lina-agent-runtime/utils/format";
+import { formatAge, formatDuration } from "@psyche-agent-runtime/utils/format";
 
 describe("formatDuration", () => {
 	// Codex's wham/usage endpoint returns the prior window's reset_at until the

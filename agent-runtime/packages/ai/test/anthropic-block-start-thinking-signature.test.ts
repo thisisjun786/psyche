@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import type { Context } from "@lina-agent-runtime/ai/types";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import type { Context } from "@psyche-agent-runtime/ai/types";
 import { modelFixture, userContext } from "./helpers/uai9";
 
 // Captured v4 format; its header deliberately has no serving-model field.

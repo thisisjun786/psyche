@@ -1,6 +1,6 @@
 {
   "type": "module",
-  "name": "@lina-agent-runtime/schema",
+  "name": "@psyche-agent-runtime/schema",
   "version": "19.4.6",
   "description": "ArkType-compatible runtime schema validation with lazy JIT compilation",
   "homepage": "https://omp.sh",

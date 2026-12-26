@@ -9,13 +9,13 @@
 //! environment ([`GitLayers::from_env`]):
 //!
 //! - `PI_SMART_GIT`: `git worktree add` creates linked worktrees through
-//!   [`lina_agent_runtime_vcs`], described below.
+//!   [`psyche_agent_runtime_vcs`], described below.
 //! - `PI_GIT_GUARD`: commands that discard or move work are refused in a
 //!   checkout other sessions may share, and run after saving what they discard
 //!   in a worktree of one's own; see [`guard`].
 //!
 //! `git worktree add` checks out every file of the target commit.
-//! lina-agent-runtime-vcs instead copy-on-write clones the source checkout
+//! psyche-agent-runtime-vcs instead copy-on-write clones the source checkout
 //! (APFS `clonefile`, Linux reflinks, Windows block cloning), registers the
 //! worktree metadata, and rewrites only the paths that differ from the target
 //! commit, so ignored build caches come along for free. Without a working clone
@@ -39,7 +39,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use lina_agent_runtime_vcs::{WorktreeAddOptions, WorktreeClone, git::GitRepo};
+use psyche_agent_runtime_vcs::{WorktreeAddOptions, WorktreeClone, git::GitRepo};
 
 /// Exit status of a git `fatal:` error.
 pub const FATAL_EXIT: u8 = 128;
@@ -247,7 +247,7 @@ impl AddRequest {
 		}
 
 		// git rejects these combinations; `--orphan` and `--no-checkout` leave
-		// states lina-agent-runtime-vcs does not produce.
+		// states psyche-agent-runtime-vcs does not produce.
 		let modes = usize::from(create_branch.is_some())
 			+ usize::from(reset_branch.is_some())
 			+ usize::from(request.detach);
@@ -266,7 +266,7 @@ impl AddRequest {
 
 	/// Creates the worktree in-process, or reports that git must. `native`
 	/// tells whether a path is a plain host filesystem object
-	/// (lina-agent-runtime-vfs `Fs::is_native_local`): lina-agent-runtime-vcs
+	/// (psyche-agent-runtime-vfs `Fs::is_native_local`): psyche-agent-runtime-vcs
 	/// works on those only.
 	///
 	/// Planning and cloning are synchronous filesystem work: run it off the
@@ -292,13 +292,13 @@ impl AddRequest {
 		}
 	}
 
-	/// Decides how lina-agent-runtime-vcs reproduces this request; `None` hands
+	/// Decides how psyche-agent-runtime-vcs reproduces this request; `None` hands
 	/// it to git.
 	fn plan(
 		self,
 		cwd: &Path,
 		native: &dyn Fn(&Path) -> bool,
-	) -> lina_agent_runtime_vcs::Result<Option<Plan>> {
+	) -> psyche_agent_runtime_vcs::Result<Option<Plan>> {
 		// `-` and `@{…}` name branches through reflogs, which git expands itself.
 		if self.track == Some(true)
 			|| self
@@ -345,7 +345,7 @@ impl AddRequest {
 		};
 		let branch_exists = |branch: &str| repo.ref_exists(&format!("refs/heads/{branch}"));
 		// Whether creating a branch at `start` stays untracked, as
-		// lina-agent-runtime-vcs creates it.
+		// psyche-agent-runtime-vcs creates it.
 		let untracked = |start: &str| match self.track {
 			Some(false) => Ok(true),
 			_ => creates_untracked_branch(&repo, start),
@@ -457,7 +457,7 @@ fn long_option(options: &[&'static str], spelled: &str) -> Option<(&'static str,
 pub enum Outcome {
 	/// Not reproducible in-process; the git binary runs instead.
 	External,
-	/// lina-agent-runtime-vcs failed after starting; reported as a git `fatal:`
+	/// psyche-agent-runtime-vcs failed after starting; reported as a git `fatal:`
 	/// error ([`FATAL_EXIT`]).
 	Failed(String),
 	/// Created: print [`Created::report`], then run [`Created::hook_args`].
@@ -486,7 +486,7 @@ struct Plan {
 
 impl Plan {
 	/// Creates and optionally locks the worktree.
-	fn add(self) -> lina_agent_runtime_vcs::Result<Created> {
+	fn add(self) -> psyche_agent_runtime_vcs::Result<Created> {
 		self
 			.repo
 			.worktree_add(&self.path, &self.target, WorktreeAddOptions {
@@ -523,7 +523,7 @@ enum Preparing {
 	Detached,
 }
 
-/// A worktree lina-agent-runtime-vcs created, awaiting git's report and hook.
+/// A worktree psyche-agent-runtime-vcs created, awaiting git's report and hook.
 pub struct Created {
 	path:      PathBuf,
 	preparing: Preparing,
@@ -591,7 +591,7 @@ impl Created {
 
 /// Whether git creates a branch from `start` without upstream tracking,
 /// which is all `GitRepo::create_branch` does.
-fn creates_untracked_branch(repo: &GitRepo, start: &str) -> lina_agent_runtime_vcs::Result<bool> {
+fn creates_untracked_branch(repo: &GitRepo, start: &str) -> psyche_agent_runtime_vcs::Result<bool> {
 	if matches!(repo.config_get("branch.autoSetupMerge")?.as_deref(), Some("always" | "inherit")) {
 		return Ok(false);
 	}
@@ -607,12 +607,12 @@ fn resolve_flag(
 	repo: &GitRepo,
 	flag: Option<bool>,
 	key: &str,
-) -> lina_agent_runtime_vcs::Result<bool> {
+) -> psyche_agent_runtime_vcs::Result<bool> {
 	flag.map_or_else(|| config_true(repo, key), Ok)
 }
 
 /// Reads a git boolean; valueless and unparsable entries count as unset.
-fn config_true(repo: &GitRepo, key: &str) -> lina_agent_runtime_vcs::Result<bool> {
+fn config_true(repo: &GitRepo, key: &str) -> psyche_agent_runtime_vcs::Result<bool> {
 	Ok(repo.config_get(key)?.is_some_and(|value| {
 		matches!(value.to_ascii_lowercase().as_str(), "true" | "yes" | "on")
 			|| value.parse::<i64>().is_ok_and(|number| number != 0)
@@ -704,7 +704,7 @@ mod tests {
 		assert_eq!(parse("worktree add --end-of-options -wt"), Some(request("-wt")));
 	}
 
-	/// Every form below has behavior lina-agent-runtime-vcs does not reproduce,
+	/// Every form below has behavior psyche-agent-runtime-vcs does not reproduce,
 	/// or is an error git must report itself.
 	#[test]
 	fn leaves_other_invocations_to_git() {

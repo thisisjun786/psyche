@@ -9,8 +9,8 @@
  */
 import * as path from "node:path";
 import * as url from "node:url";
-import { type } from "@lina-agent-runtime/schema";
-import { getProjectDir, isRecord, logger, untilAborted, withTimeout } from "@lina-agent-runtime/utils";
+import { type } from "@psyche-agent-runtime/schema";
+import { getProjectDir, isRecord, logger, untilAborted, withTimeout } from "@psyche-agent-runtime/utils";
 import { workerEnvFromParent } from "../subprocess/worker-client";
 import { MCPTransportError } from "./errors";
 import {

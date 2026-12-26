@@ -31,7 +31,7 @@ LINA's own layer over the forked packages: the program's entry, the frames it ex
 - **Prompt size.** `test/prompt-contract.test.ts` limits the length of `subagent-block.md` and `tool-search.md` and refuses old LINA names in them.
 - **The tool list and prompt prefix keep the same bytes** through a session. A discovered tool's schema arrives in a tool result, never in the list. The same test holds this.
 - **Types are not checked here.** `bun run check:ts` lints this folder but does not check its format, and type-checks only `agent-runtime/packages/*`. Run the tests that load your change.
-- **Most tests** start `bin.ts` as a child process and wait for frames with `nextOfType` or `untilSettled`. The model is `lina-mock-magpie` ([mock.md](../../docs/core/mock.md)).
+- **Most tests** start `bin.ts` as a child process and wait for frames with `nextOfType` or `untilSettled`. The model is `psyche-mock-magpie` ([mock.md](../../docs/core/mock.md)).
 
 ## Anti-patterns
 
@@ -52,7 +52,7 @@ LINA's own layer over the forked packages: the program's entry, the frames it ex
 The tests need the scripted model and the native add-on. From the repository root:
 
 ```sh
-cargo build --locked -p lina-mock-magpie
+cargo build --locked -p psyche-mock-magpie
 ```
 
 From `agent-runtime/`:

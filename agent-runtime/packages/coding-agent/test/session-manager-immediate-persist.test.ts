@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
 import {
 	FileSessionStorage,
 	MemorySessionStorage,
 	type WriteTextAtomicOptions,
-} from "@lina-agent-runtime/coding-agent/session/session-storage";
-import { parseJsonlLenient, TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/session-storage";
+import { parseJsonlLenient, TempDir } from "@psyche-agent-runtime/utils";
 
 const tempDirs: TempDir[] = [];
 

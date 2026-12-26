@@ -11,16 +11,16 @@ import {
 	type Model,
 	withAuth,
 	withOAuthAccess,
-} from "@lina-agent-runtime/ai";
+} from "@psyche-agent-runtime/ai";
 import {
 	applyCodexResidencyHeader,
 	CODEX_BASE_URL,
 	getCodexAccountId,
 	OPENAI_HEADER_VALUES,
 	OPENAI_HEADERS,
-} from "@lina-agent-runtime/catalog/wire/codex";
-import { getCodexClientVersion } from "@lina-agent-runtime/catalog/wire/codex-version";
-import { readSseJson, USER_AGENT } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/wire/codex";
+import { getCodexClientVersion } from "@psyche-agent-runtime/catalog/wire/codex-version";
+import { readSseJson, USER_AGENT } from "@psyche-agent-runtime/utils";
 import type { SearchResponse, SearchSource } from "../types";
 import { SearchProviderError } from "../../../web/search/types";
 import { formatQuery, GOOGLE_QUERY_SYNTAX, parseSearchQuery } from "../query";

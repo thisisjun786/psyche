@@ -1,4 +1,4 @@
-import { USER_AGENT, getInstallId } from "@lina-agent-runtime/utils";
+import { USER_AGENT, getInstallId } from "@psyche-agent-runtime/utils";
 import { ProviderHttpError } from "../error";
 import type {
 	CredentialRankingStrategy,

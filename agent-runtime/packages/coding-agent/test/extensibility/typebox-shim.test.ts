@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { Tool } from "@lina-agent-runtime/ai/types";
-import { isValidJsonSchema, toolWireSchema } from "@lina-agent-runtime/ai/utils/schema";
-import { validateToolArguments } from "@lina-agent-runtime/ai/utils/validation";
-import { type TSchema, Type } from "@lina-agent-runtime/coding-agent/extensibility/legacy-typebox";
+import type { Tool } from "@psyche-agent-runtime/ai/types";
+import { isValidJsonSchema, toolWireSchema } from "@psyche-agent-runtime/ai/utils/schema";
+import { validateToolArguments } from "@psyche-agent-runtime/ai/utils/validation";
+import { type TSchema, Type } from "@psyche-agent-runtime/coding-agent/extensibility/legacy-typebox";
 
 /** Legacy `__validator` contract: a `{ message }` object marks failure; anything else is the parsed value. */
 function accepts(schema: TSchema, value: unknown): boolean {

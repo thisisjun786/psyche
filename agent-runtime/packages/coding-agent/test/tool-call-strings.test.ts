@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage } from "@lina-agent-runtime/ai";
-import { replaceToolCallStrings, toolCallStrings } from "@lina-agent-runtime/coding-agent/secrets/message-transform";
+import type { AssistantMessage } from "@psyche-agent-runtime/ai";
+import { replaceToolCallStrings, toolCallStrings } from "@psyche-agent-runtime/coding-agent/secrets/message-transform";
 
 function assistant(content: AssistantMessage["content"], extra: Partial<AssistantMessage> = {}): AssistantMessage {
 	return {

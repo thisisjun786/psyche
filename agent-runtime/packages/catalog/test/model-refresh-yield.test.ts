@@ -1,20 +1,20 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { bypassCascadeMemoForTesting, setRuntimeProviderRule } from "@lina-agent-runtime/catalog/compat/cascade";
-import { clampsContextOverride, resolveMaxContextWindow } from "@lina-agent-runtime/catalog/compat/context-window";
-import { hasModelScopedEffortLadder, resolveModelPolicy } from "@lina-agent-runtime/catalog/compat/resolve";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { bypassCascadeMemoForTesting, setRuntimeProviderRule } from "@psyche-agent-runtime/catalog/compat/cascade";
+import { clampsContextOverride, resolveMaxContextWindow } from "@psyche-agent-runtime/catalog/compat/context-window";
+import { hasModelScopedEffortLadder, resolveModelPolicy } from "@psyche-agent-runtime/catalog/compat/resolve";
 import {
 	getModelCacheWriteStats,
 	type ModelCacheWriteOutcome,
 	readModelCache,
 	writeModelCache,
 	writeModelCacheAsync,
-} from "@lina-agent-runtime/catalog/model-cache";
-import { resolveProviderModels } from "@lina-agent-runtime/catalog/model-manager";
-import { getBundledModels } from "@lina-agent-runtime/catalog/models";
-import type { Api, Model, ModelSpec } from "@lina-agent-runtime/catalog/types";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/model-cache";
+import { resolveProviderModels } from "@psyche-agent-runtime/catalog/model-manager";
+import { getBundledModels } from "@psyche-agent-runtime/catalog/models";
+import type { Api, Model, ModelSpec } from "@psyche-agent-runtime/catalog/types";
+import { TempDir } from "@psyche-agent-runtime/utils";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
 const PROVIDER = "refresh-yield-test";

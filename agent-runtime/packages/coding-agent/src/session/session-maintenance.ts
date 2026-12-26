@@ -11,7 +11,7 @@ import {
 	type StreamFn,
 	type ThinkingLevel,
 	Tokenizer,
-} from "@lina-agent-runtime/agent-core";
+} from "@psyche-agent-runtime/agent-core";
 import {
 	AGGRESSIVE_SHAKE_CONFIG,
 	AUTO_HANDOFF_THRESHOLD_FOCUS,
@@ -50,15 +50,15 @@ import {
 	shouldCompact,
 	shouldUseProviderNativeCompaction,
 	upsertFileOperations,
-} from "@lina-agent-runtime/agent-core/compaction";
+} from "@psyche-agent-runtime/agent-core/compaction";
 import {
 	DEFAULT_PRUNE_CONFIG,
 	type PruneResult,
 	pruneSupersededToolResults,
 	pruneToolOutputs,
 	readToolSupersedeKey,
-} from "@lina-agent-runtime/agent-core/compaction/pruning";
-import type { ProtectedToolMatcher } from "@lina-agent-runtime/agent-core/compaction/tool-protection";
+} from "@psyche-agent-runtime/agent-core/compaction/pruning";
+import type { ProtectedToolMatcher } from "@psyche-agent-runtime/agent-core/compaction/tool-protection";
 import type {
 	AssistantMessage,
 	CodexCompactionContext,
@@ -66,16 +66,16 @@ import type {
 	Message,
 	Model,
 	ProviderSessionState,
-} from "@lina-agent-runtime/ai";
-import { completeSimple } from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { replaysNativeResponsesHistory } from "@lina-agent-runtime/ai/providers/openai-shared";
-import { openAIResponsesReplaysNativeHistory } from "@lina-agent-runtime/ai/providers/openai-responses-state";
-import { providerErrorForLog } from "@lina-agent-runtime/ai/utils/http-inspector";
-import { resolvePromptCacheLookback } from "@lina-agent-runtime/catalog/compat/prompt-cache-lookback";
-import { modelsAreEqual } from "@lina-agent-runtime/catalog/models";
-import type { CatalogPolicyInputs } from "@lina-agent-runtime/catalog/types";
-import { isRecord, logger, prompt, Snowflake, spillUrl, toError } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import { completeSimple } from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { replaysNativeResponsesHistory } from "@psyche-agent-runtime/ai/providers/openai-shared";
+import { openAIResponsesReplaysNativeHistory } from "@psyche-agent-runtime/ai/providers/openai-responses-state";
+import { providerErrorForLog } from "@psyche-agent-runtime/ai/utils/http-inspector";
+import { resolvePromptCacheLookback } from "@psyche-agent-runtime/catalog/compat/prompt-cache-lookback";
+import { modelsAreEqual } from "@psyche-agent-runtime/catalog/models";
+import type { CatalogPolicyInputs } from "@psyche-agent-runtime/catalog/types";
+import { isRecord, logger, prompt, Snowflake, spillUrl, toError } from "@psyche-agent-runtime/utils";
 import * as fs from "node:fs/promises";
 import { writeArtifact } from "./artifacts";
 import { cfgOffline } from "../config/auxiliary-model-policy";

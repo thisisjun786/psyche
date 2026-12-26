@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { streamSimple } from "@lina-agent-runtime/ai/stream";
-import type { Model, ProviderResponseMetadata } from "@lina-agent-runtime/ai/types";
-import { normalizeProviderResponse, notifyProviderResponse } from "@lina-agent-runtime/ai/utils/provider-response";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
+import { streamSimple } from "@psyche-agent-runtime/ai/stream";
+import type { Model, ProviderResponseMetadata } from "@psyche-agent-runtime/ai/types";
+import { normalizeProviderResponse, notifyProviderResponse } from "@psyche-agent-runtime/ai/utils/provider-response";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
 import { sseResponse, userContext } from "./helpers/uai9";
 
 describe("provider response metadata", () => {

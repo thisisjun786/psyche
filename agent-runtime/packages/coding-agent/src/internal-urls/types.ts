@@ -12,9 +12,9 @@ import type {
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
 	ToolTier,
-} from "@lina-agent-runtime/agent-core";
-import type { ImageContent, TextContent } from "@lina-agent-runtime/ai";
-import type { ShellFsDirEntry } from "@lina-agent-runtime/natives";
+} from "@psyche-agent-runtime/agent-core";
+import type { ImageContent, TextContent } from "@psyche-agent-runtime/ai";
+import type { ShellFsDirEntry } from "@psyche-agent-runtime/natives";
 import type { Settings } from "../config/settings";
 import type { Rule } from "../capability/rule";
 import type { Skill } from "../extensibility/skills";

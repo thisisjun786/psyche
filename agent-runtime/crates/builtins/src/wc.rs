@@ -51,7 +51,7 @@ mod count_fast {
 		// improve throughput from pipe
 		let _ = rustix::pipe::fcntl_setpipe_size(fd, MAX_ROOTLESS_PIPE_SIZE);
 		loop {
-			if lina_agent_runtime_vfs::wait_readable(fd.as_fd(), is_cancelled).is_err() {
+			if psyche_agent_runtime_vfs::wait_readable(fd.as_fd(), is_cancelled).is_err() {
 				return Err(byte_count);
 			}
 			match splice(fd, &pipe_wr, MAX_ROOTLESS_PIPE_SIZE) {
@@ -235,7 +235,7 @@ mod countable {
 	#[cfg(unix)]
 	use std::os::fd::{AsFd, BorrowedFd};
 
-	use lina_agent_runtime_vfs::File;
+	use psyche_agent_runtime_vfs::File;
 
 	use crate::host::Stdin;
 
@@ -1386,7 +1386,7 @@ fn print_stats(
 mod tests {
 	use std::io::{Seek, SeekFrom};
 
-	use lina_agent_runtime_vfs::BlockingFs;
+	use psyche_agent_runtime_vfs::BlockingFs;
 
 	use super::{
 		Wc,

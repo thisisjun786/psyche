@@ -1,7 +1,7 @@
-import type { AgentMessage } from "@lina-agent-runtime/agent-core";
-import type { ImageContent, TextContent } from "@lina-agent-runtime/ai";
-import { isRecord } from "@lina-agent-runtime/utils";
-import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@lina-agent-runtime/wire";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core";
+import type { ImageContent, TextContent } from "@psyche-agent-runtime/ai";
+import { isRecord } from "@psyche-agent-runtime/utils";
+import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@psyche-agent-runtime/wire";
 import type { ModelMention } from "../session/model-mention-syntax";
 import type { SessionEntry } from "../session/session-entries";
 import { imageAttachmentSource } from "../utils/image-source";

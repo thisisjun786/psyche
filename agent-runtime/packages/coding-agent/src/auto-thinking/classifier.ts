@@ -4,9 +4,9 @@
  * Short-circuits when zero or one supported effort tier exists under the active
  * ceiling; otherwise throws so callers fall back to their provisional level.
  */
-import type { AgentTelemetryConfig } from "@lina-agent-runtime/agent-core";
-import { Effort, type Model } from "@lina-agent-runtime/ai";
-import { getSupportedEfforts } from "@lina-agent-runtime/catalog/model-thinking";
+import type { AgentTelemetryConfig } from "@psyche-agent-runtime/agent-core";
+import { Effort, type Model } from "@psyche-agent-runtime/ai";
+import { getSupportedEfforts } from "@psyche-agent-runtime/catalog/model-thinking";
 import type { ModelRegistry } from "../config/model-registry";
 import type { Settings } from "../config/settings";
 import { cfgProvidersAutoThinkingMaxEffort } from "../session/settings";

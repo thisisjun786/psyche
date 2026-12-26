@@ -1,6 +1,6 @@
 /** Anthropic on-demand compaction: prefix-only requests, signed replay and failure fallback. */
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import type { AgentMessage } from "@lina-agent-runtime/agent-core";
+import type { AgentMessage } from "@psyche-agent-runtime/agent-core";
 import {
 	type CompactionPreparation,
 	compact,
@@ -16,9 +16,9 @@ import {
 	shouldUseAnthropicNativeCompaction,
 	shouldUseProviderNativeCompaction,
 	withAnthropicCompactionPreserveData,
-} from "@lina-agent-runtime/agent-core/compaction";
-import * as ai from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
+} from "@psyche-agent-runtime/agent-core/compaction";
+import * as ai from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
 import type {
 	AnthropicCompactionPayload,
 	AnthropicRequestControls,
@@ -27,11 +27,11 @@ import type {
 	Message,
 	Model,
 	SimpleStreamOptions,
-} from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import type { ModelSpec } from "@lina-agent-runtime/catalog/types";
+} from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import type { ModelSpec } from "@psyche-agent-runtime/catalog/types";
 import { createFileOps } from "../src/compaction/utils";
 import { createAssistantMessage } from "./helpers";
 

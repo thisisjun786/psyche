@@ -2,7 +2,7 @@
  * Tool output pruning utilities for compaction (cache-aware supersede + age passes).
  */
 
-import type { ToolResultMessage } from "@lina-agent-runtime/ai";
+import type { ToolResultMessage } from "@psyche-agent-runtime/ai";
 import type { Tokenizer } from "../tokenizer";
 import type { AgentMessage, AgentToolCall } from "../types";
 import type { SessionEntry, SessionMessageEntry } from "./entries";

@@ -7,7 +7,7 @@ import { embeddedAddon } from "./embedded-addon.js";
 import { bindingsHaveReleaseIdentity, bindingsReleaseVersion, containsVersionStamp } from "./version-sentinel.js";
 
 /**
- * Native addon loader for `@lina-agent-runtime/natives`.
+ * Native addon loader for `@psyche-agent-runtime/natives`.
  *
  * Owns every step between "Node imports `native/index.js`" and "the right
  * `pi_natives.<platform>-<arch>*.node` is required, validated, and returned":
@@ -98,7 +98,7 @@ function findScopedLeafPackageDir(platformTag, addonFilename) {
 function resolveLeafPackageDir(platformTag, addonFilename) {
 	try {
 		const require_ = createRequire(import.meta.url);
-		return path.dirname(require_.resolve(`@lina-agent-runtime/natives-${platformTag}/package.json`));
+		return path.dirname(require_.resolve(`@psyche-agent-runtime/natives-${platformTag}/package.json`));
 	} catch {
 		return findScopedLeafPackageDir(platformTag, addonFilename);
 	}
@@ -132,7 +132,7 @@ export function detectCompiledBinary({ embeddedAddon, env, importMetaUrl }) {
  *
  * Windows-only safety net for `bun install -g` updates: when a previous `omp`
  * process is running, bun cannot overwrite the locked `.node` inside
- * `node_modules/@lina-agent-runtime/natives/native/`, leaving an old binary next to a
+ * `node_modules/@psyche-agent-runtime/natives/native/`, leaving an old binary next to a
  * newer `index.js` and producing `<sym> is not a function` crashes on the next
  * launch. Staging into the version-pinned cache:
  *   1. Gives every package version its own filesystem path, so concurrent omp
@@ -574,14 +574,14 @@ export function validateLoadedBindings(ctx, bindings, candidate) {
 	if (isCompatiblePreSentinelNativeAddon(bindings, diskHasExpectedStamp)) return;
 	if (residentVersion && diskHasExpectedStamp) {
 		throw new Error(
-			`Loaded ${candidate}, which reports @lina-agent-runtime/natives@${residentVersion}, but this loader is ` +
+			`Loaded ${candidate}, which reports @psyche-agent-runtime/natives@${residentVersion}, but this loader is ` +
 				`@${ctx.packageVersion}. omp was upgraded to ${ctx.packageVersion} while this session was running; ` +
 				`the ${residentVersion} addon is still resident in this process. Disk is already consistent — ` +
 				`restart omp to pick up ${ctx.packageVersion} (reinstalling changes nothing).`,
 		);
 	}
 	throw new Error(
-		`Loaded ${candidate} but it reports ${residentVersion ? `@lina-agent-runtime/natives@${residentVersion}` : "no release version"}, ` +
+		`Loaded ${candidate} but it reports ${residentVersion ? `@psyche-agent-runtime/natives@${residentVersion}` : "no release version"}, ` +
 			`not the @${ctx.packageVersion} this loader expects. The .node file on disk is from a different ` +
 			"release than this loader — reinstall to re-sync.",
 	);
@@ -612,7 +612,7 @@ function describeLoadedAddon(bindings, candidate, ctx) {
 }
 
 /**
- * The addon behind this process's `@lina-agent-runtime/natives` exports.
+ * The addon behind this process's `@psyche-agent-runtime/natives` exports.
  * @returns {{ path: string; version: string | null; packageVersion: string; stale: boolean } | null}
  */
 export function nativeAddonStatus() {
@@ -696,15 +696,15 @@ export function missingNativeClass(symbolName, addon = loadedAddon) {
  */
 export function missingNativeExportMessage(symbolName, addon = loadedAddon) {
 	const rebuild = "rebuild it with `bun run build:native`";
-	if (!addon) return `@lina-agent-runtime/natives does not export \`${symbolName}\`; ${rebuild}.`;
+	if (!addon) return `@psyche-agent-runtime/natives does not export \`${symbolName}\`; ${rebuild}.`;
 	if (!addon.stale) {
-		return `@lina-agent-runtime/natives export \`${symbolName}\` is missing from ${addon.path}; ${rebuild}.`;
+		return `@psyche-agent-runtime/natives export \`${symbolName}\` is missing from ${addon.path}; ${rebuild}.`;
 	}
 	const loaded = addon.version
-		? `the @lina-agent-runtime/natives@${addon.version} addon`
+		? `the @psyche-agent-runtime/natives@${addon.version} addon`
 		: "an addon without a release stamp";
 	return (
-		`@lina-agent-runtime/natives export \`${symbolName}\` is missing: ${addon.path} is ${loaded}, not ` +
+		`@psyche-agent-runtime/natives export \`${symbolName}\` is missing: ${addon.path} is ${loaded}, not ` +
 		`@${addon.packageVersion} — ${rebuild}.`
 	);
 }
@@ -762,7 +762,7 @@ function buildHelpMessage(ctx) {
 		);
 	}
 	return (
-		"If installed via npm/bun, try reinstalling: bun install @lina-agent-runtime/natives\n" +
+		"If installed via npm/bun, try reinstalling: bun install @psyche-agent-runtime/natives\n" +
 		"If developing locally, build with: bun --cwd=packages/natives run build\n" +
 		"Explicit targets: bun scripts/bazel-natives.ts <target> --dest packages/natives/native"
 	);
@@ -803,7 +803,7 @@ export function initLoaderContext(overrides = {}) {
 	// segment, so the path alone cannot tell it from a checkout (issue #8901).
 	const isWorkspaceLoad =
 		!isCompiledBinary &&
-		!packageJson.optionalDependencies?.[`@lina-agent-runtime/natives-${platformTag}`] &&
+		!packageJson.optionalDependencies?.[`@psyche-agent-runtime/natives-${platformTag}`] &&
 		!normalizedNativeDir.includes("\\node_modules\\") &&
 		!normalizedNativeDir.includes("/node_modules/");
 	const addonFilename = `pi_natives.${platformTag}.node`;

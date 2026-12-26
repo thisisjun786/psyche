@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import type { Message } from "@lina-agent-runtime/ai";
-import { obfuscateMessages } from "@lina-agent-runtime/coding-agent/secrets/message-transform";
-import { type SecretEntry, SecretObfuscator } from "@lina-agent-runtime/coding-agent/secrets/obfuscator";
+import type { Message } from "@psyche-agent-runtime/ai";
+import { obfuscateMessages } from "@psyche-agent-runtime/coding-agent/secrets/message-transform";
+import { type SecretEntry, SecretObfuscator } from "@psyche-agent-runtime/coding-agent/secrets/obfuscator";
 import {
 	SecretValueSet,
 	sanitizedLabelCollidesWithSecret,
 	sanitizeForCollisionCheck,
-} from "@lina-agent-runtime/coding-agent/secrets/placeholder";
+} from "@psyche-agent-runtime/coding-agent/secrets/placeholder";
 
 describe("SecretObfuscator batch scans", () => {
 	it("rescans a string after a mint earlier in the same batch resolves the placeholder key", () => {

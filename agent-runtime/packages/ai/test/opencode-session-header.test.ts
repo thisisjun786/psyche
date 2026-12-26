@@ -1,21 +1,21 @@
 import { describe, expect, it } from "bun:test";
-import { completeSimple, type SimpleStreamOptions, stream } from "@lina-agent-runtime/ai";
-import { buildAnthropicClientOptions } from "@lina-agent-runtime/ai/providers/anthropic";
+import { completeSimple, type SimpleStreamOptions, stream } from "@psyche-agent-runtime/ai";
+import { buildAnthropicClientOptions } from "@psyche-agent-runtime/ai/providers/anthropic";
 import {
 	applyInferenceHeaders,
 	resolveOpenCodeGoCacheAffinity,
-} from "@lina-agent-runtime/ai/providers/inference-headers";
+} from "@psyche-agent-runtime/ai/providers/inference-headers";
 import {
 	normalizeOpenAIPromptCacheKey,
 	type OpenAIRequestSetupModel,
 	type OpenAIRequestSetupOptions,
 	resolveOpenAIRequestSetup,
-} from "@lina-agent-runtime/ai/providers/openai-shared";
-import type { Api, FetchImpl, Model } from "@lina-agent-runtime/ai/types";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { resolveCatalogPolicy } from "@lina-agent-runtime/catalog/compat/catalog-policy";
-import type { ModelSpec } from "@lina-agent-runtime/catalog/types";
-import { USER_AGENT } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai/providers/openai-shared";
+import type { Api, FetchImpl, Model } from "@psyche-agent-runtime/ai/types";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { resolveCatalogPolicy } from "@psyche-agent-runtime/catalog/compat/catalog-policy";
+import type { ModelSpec } from "@psyche-agent-runtime/catalog/types";
+import { USER_AGENT } from "@psyche-agent-runtime/utils";
 
 import { withEnv } from "./helpers";
 

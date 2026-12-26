@@ -3,9 +3,9 @@
  * settings-panel order; `config/all-settings.ts` registers every domain.
  */
 import { register, effect, operatorValue, type ScopeLike, type SettingValueOf } from "./registry";
-import type { AuthAccountPolicies } from "@lina-agent-runtime/ai/auth-storage";
-import { setUnpausedProviders } from "@lina-agent-runtime/ai/oauth";
-import { authProviders, providerDisabledReason } from "@lina-agent-runtime/catalog/compat/auth";
+import type { AuthAccountPolicies } from "@psyche-agent-runtime/ai/auth-storage";
+import { setUnpausedProviders } from "@psyche-agent-runtime/ai/oauth";
+import { authProviders, providerDisabledReason } from "@psyche-agent-runtime/catalog/compat/auth";
 import type { cfgDefaultThinkingLevel } from "../session/settings";
 
 /** Display metadata for one model tag. */
@@ -39,7 +39,7 @@ const EMPTY_AUTH_ACCOUNT_POLICIES: AuthAccountPolicies = [];
 // Auth broker — credentials proxied through a remote `omp auth-broker serve`
 // host. Hidden from the UI; populate via env vars or hand-edited config.yml. Env takes
 // precedence so per-machine overrides remain trivial. The connection itself is resolved by
-// `@lina-agent-runtime/ai/auth-broker/discover` from env + global config.yml only (project layers
+// `@psyche-agent-runtime/ai/auth-broker/discover` from env + global config.yml only (project layers
 // never redirect credentials); these definitions own validation, CLI, and `cfg://` display.
 export const cfgAuthBrokerUrl = register({
 	id: "auth.broker.url",
@@ -60,7 +60,7 @@ export const cfgAuthBrokerToken = register({
  * Force sealing new credentials in this machine's agent.db under a master key kept in the OS
  * credential vault on or off. Unset, a store keeps its mode: encrypted stays encrypted, plaintext
  * stays plaintext, and a fresh store encrypts when the vault answers without prompting (never on
- * headless hosts). Like the broker connection, read by `@lina-agent-runtime/ai/auth-broker/discover` from
+ * headless hosts). Like the broker connection, read by `@psyche-agent-runtime/ai/auth-broker/discover` from
  * env + global config.yml only; this definition owns validation, CLI, and `cfg://` display.
  */
 export const cfgAuthEncrypt = register({

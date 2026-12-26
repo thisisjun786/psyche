@@ -1,5 +1,5 @@
-import { isRecord, logger } from "@lina-agent-runtime/utils";
-import { stringifyYamlConfig } from "@lina-agent-runtime/utils/yaml-config";
+import { isRecord, logger } from "@psyche-agent-runtime/utils";
+import { stringifyYamlConfig } from "@psyche-agent-runtime/utils/yaml-config";
 import { YAML } from "bun";
 import { type Document, isMap, isScalar, isSeq, parseDocument, visit } from "yaml";
 

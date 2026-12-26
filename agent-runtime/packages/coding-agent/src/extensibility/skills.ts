@@ -7,8 +7,8 @@ import {
 	parseFrontmatter,
 	prompt,
 	relativePathWithinNormalizedRoot,
-} from "@lina-agent-runtime/utils";
-import { flattenRichText, type RichText, type RichTextPart } from "@lina-agent-runtime/wire";
+} from "@psyche-agent-runtime/utils";
+import { flattenRichText, type RichText, type RichTextPart } from "@psyche-agent-runtime/wire";
 import { richTextToPlainCopy } from "../atoms/format";
 import { reset as resetCapabilities } from "../capability";
 import { skillCapability } from "../capability/skill";

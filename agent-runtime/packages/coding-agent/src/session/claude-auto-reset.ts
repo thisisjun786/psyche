@@ -7,8 +7,8 @@ import {
 	type UsageReport,
 	type UsageResetCredit,
 	type UsageResetCreditDetail,
-} from "@lina-agent-runtime/ai";
-import { claudeRankingStrategy } from "@lina-agent-runtime/ai/usage/claude";
+} from "@psyche-agent-runtime/ai";
+import { claudeRankingStrategy } from "@psyche-agent-runtime/ai/usage/claude";
 import {
 	ATTEMPT_COOLDOWN_MS,
 	DEBOUNCE_BUCKET_MS,

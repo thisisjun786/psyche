@@ -1,4 +1,4 @@
-//! `top` builtin, moved from `lina-agent-runtime-shell`.
+//! `top` builtin, moved from `psyche-agent-runtime-shell`.
 
 use std::{
 	borrow::Cow,

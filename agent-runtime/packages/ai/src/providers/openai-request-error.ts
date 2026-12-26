@@ -1,4 +1,4 @@
-import { extractHttpStatusFromError, isRecord } from "@lina-agent-runtime/utils";
+import { extractHttpStatusFromError, isRecord } from "@psyche-agent-runtime/utils";
 import type { CapturedHttpErrorResponse } from "../utils/http-inspector";
 import type { ResponseStreamEvent } from "./openai-responses-wire";
 

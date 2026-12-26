@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, io, path::{Path, PathBuf}, rc::Rc};
 
-use lina_agent_runtime_vfs::{File, Metadata, TempOptions};
+use psyche_agent_runtime_vfs::{File, Metadata, TempOptions};
 
 use super::{cwd, export_tag, failure, isa, one, os, path_value, paths};
 use crate::perl::{
@@ -208,7 +208,7 @@ fn create(interp: &mut Interp<'_>, spec: &Spec, kind: Kind) -> PResult<(PStr, Pa
 				if meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0 {
 					return Err(io::Error::other("Parent directory is writable by group or others but does not have the sticky bit set"));
 				}
-				part = if safety >= 2 { lina_agent_runtime_vfs::parent_path(dir) } else { None };
+				part = if safety >= 2 { psyche_agent_runtime_vfs::parent_path(dir) } else { None };
 			}
 			Ok(())
 		})();

@@ -1,6 +1,6 @@
-import { type FetchImpl, wrapFetchForExtraCa } from "@lina-agent-runtime/utils";
+import { type FetchImpl, wrapFetchForExtraCa } from "@psyche-agent-runtime/utils";
 
-export { isRecord } from "@lina-agent-runtime/utils";
+export { isRecord } from "@psyche-agent-runtime/utils";
 
 /**
  * Fetch implementation for catalog discovery probes: the caller's override

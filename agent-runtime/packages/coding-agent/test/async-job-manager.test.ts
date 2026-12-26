@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import type { ImageContent } from "@lina-agent-runtime/ai";
+import type { ImageContent } from "@psyche-agent-runtime/ai";
 import {
 	AsyncJobError,
 	AsyncJobManager,
 	type AsyncJobManagerOptions,
-} from "@lina-agent-runtime/coding-agent/async/job-manager";
-import { buildAsyncResultBatchMessage } from "@lina-agent-runtime/coding-agent/session/async-job-delivery";
-import { YieldQueue, yieldQueueStaleMessage } from "@lina-agent-runtime/coding-agent/session/yield-queue";
-import { logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/async/job-manager";
+import { buildAsyncResultBatchMessage } from "@psyche-agent-runtime/coding-agent/session/async-job-delivery";
+import { YieldQueue, yieldQueueStaleMessage } from "@psyche-agent-runtime/coding-agent/session/yield-queue";
+import { logger } from "@psyche-agent-runtime/utils";
 
 async function waitForCondition(predicate: () => boolean): Promise<void> {
 	const deadline = Date.now() + 2_000;

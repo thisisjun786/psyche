@@ -2,7 +2,7 @@
  * Resolve auth-broker connection configuration for the local omp client.
  *
  * This is a thin coding-agent wrapper around the shared resolver in
- * `@lina-agent-runtime/ai/auth-broker/discover` that preserves the process-lifetime
+ * `@psyche-agent-runtime/ai/auth-broker/discover` that preserves the process-lifetime
  * memoization expected by the CLI and injects the full `resolveConfigValue`
  * (including `!command` config indirection) from coding-agent's config layer.
  *
@@ -25,10 +25,10 @@ import {
 	type AuthAccountPolicyConfig,
 	type AuthStorageOptions,
 	DEFAULT_USAGE_RESERVE_PCT,
-} from "@lina-agent-runtime/ai";
-import * as AIError from "@lina-agent-runtime/ai/error";
-import { setUnpausedProviders } from "@lina-agent-runtime/ai/oauth";
-import { getAgentDbPath, getAgentDir, logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/ai";
+import * as AIError from "@psyche-agent-runtime/ai/error";
+import { setUnpausedProviders } from "@psyche-agent-runtime/ai/oauth";
+import { getAgentDbPath, getAgentDir, logger } from "@psyche-agent-runtime/utils";
 import type { ModelRegistry } from "../config/model-registry";
 import { combine, effectsSettings, type ScopeLike } from "../config/registry";
 import { Settings } from "../config/settings";

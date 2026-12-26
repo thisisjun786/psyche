@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { Model } from "@lina-agent-runtime/ai";
-import { unregisterCustomApis } from "@lina-agent-runtime/ai/api-registry";
-import { createMockModel, registerMockApi } from "@lina-agent-runtime/ai/providers/mock";
-import { Effort } from "@lina-agent-runtime/catalog/effort";
-import type { ThinkingConfig } from "@lina-agent-runtime/catalog/types";
-import { ModelRegistry } from "@lina-agent-runtime/coding-agent/config/model-registry";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { AgentRegistry } from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import * as sdk from "@lina-agent-runtime/coding-agent/sdk";
-import { AuthStorage } from "@lina-agent-runtime/coding-agent/session/auth-storage";
-import { SessionManager } from "@lina-agent-runtime/coding-agent/session/session-manager";
-import { runStructuredSubagent } from "@lina-agent-runtime/coding-agent/task/structured-subagent";
-import type { TaskEffort } from "@lina-agent-runtime/coding-agent/thinking/levels";
-import { TempDir } from "@lina-agent-runtime/utils";
+import type { Model } from "@psyche-agent-runtime/ai";
+import { unregisterCustomApis } from "@psyche-agent-runtime/ai/api-registry";
+import { createMockModel, registerMockApi } from "@psyche-agent-runtime/ai/providers/mock";
+import { Effort } from "@psyche-agent-runtime/catalog/effort";
+import type { ThinkingConfig } from "@psyche-agent-runtime/catalog/types";
+import { ModelRegistry } from "@psyche-agent-runtime/coding-agent/config/model-registry";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { AgentRegistry } from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import * as sdk from "@psyche-agent-runtime/coding-agent/sdk";
+import { AuthStorage } from "@psyche-agent-runtime/coding-agent/session/auth-storage";
+import { SessionManager } from "@psyche-agent-runtime/coding-agent/session/session-manager";
+import { runStructuredSubagent } from "@psyche-agent-runtime/coding-agent/task/structured-subagent";
+import type { TaskEffort } from "@psyche-agent-runtime/coding-agent/thinking/levels";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { mockDiscovery, taskSession, testAgent } from "../helpers/Ucodingagen10";
 
 const perCallSettings = (model: Model, extra: Record<string, unknown> = {}) =>

@@ -1,4 +1,4 @@
-import { ThinkingLevel } from "@lina-agent-runtime/agent-core/thinking";
+import { ThinkingLevel } from "@psyche-agent-runtime/agent-core/thinking";
 import { AUTO_THINKING, parseThinkingLevel } from "../thinking/levels";
 import { type ConfiguredThinkingLevel } from "../utils/render-utils";
 import { type ModelSpeed, parseModelSpeed } from "./service-tier";

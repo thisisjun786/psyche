@@ -6,20 +6,20 @@
 import { describe, expect, it } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@lina-agent-runtime/schema";
-import type { AgentTool, AgentToolResult } from "@lina-agent-runtime/agent-core";
-import type { ImageContent } from "@lina-agent-runtime/ai";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { createToolCommandHandler, toolCommandNames } from "@lina-agent-runtime/coding-agent/exec/tool-command-host";
-import type { Tool, ToolSession } from "@lina-agent-runtime/coding-agent/tools";
+import { type } from "@psyche-agent-runtime/schema";
+import type { AgentTool, AgentToolResult } from "@psyche-agent-runtime/agent-core";
+import type { ImageContent } from "@psyche-agent-runtime/ai";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { createToolCommandHandler, toolCommandNames } from "@psyche-agent-runtime/coding-agent/exec/tool-command-host";
+import type { Tool, ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
 import {
 	resolveToolCommand,
 	type ToolCommandDispatch,
 	type ToolCommandState,
-} from "@lina-agent-runtime/coding-agent/tools/tool-commands";
-import { TerminalGraphicsDecoder } from "@lina-agent-runtime/coding-agent/utils/terminal-graphics";
-import type { ShellCommandRequest } from "@lina-agent-runtime/natives";
-import { convertImageToPng } from "@lina-agent-runtime/coding-agent/utils/png-conversion";
+} from "@psyche-agent-runtime/coding-agent/tools/tool-commands";
+import { TerminalGraphicsDecoder } from "@psyche-agent-runtime/coding-agent/utils/terminal-graphics";
+import type { ShellCommandRequest } from "@psyche-agent-runtime/natives";
+import { convertImageToPng } from "@psyche-agent-runtime/coding-agent/utils/png-conversion";
 
 const PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 

@@ -1713,10 +1713,10 @@ export declare enum IsoChangeKind {
 /**
  * Capture the changes between `lower` and `merged`.
  *
- * Uses [`lina_agent_runtime_iso::IsolationBackend::diff`]'s default implementation —
- * `git diff` when `merged/.git` exists, otherwise a mtime-skipped tree
- * walk. The backend selection only affects the lifecycle methods; diff
- * behaviour is uniform.
+ * Uses [`psyche_agent_runtime_iso::IsolationBackend::diff`]'s default
+ * implementation — `git diff` when `merged/.git` exists, otherwise a
+ * mtime-skipped tree walk. The backend selection only affects the lifecycle
+ * methods; diff behaviour is uniform.
  */
 export declare function isoDiff(lower: string, merged: string): Promise<IsoDiff>
 
@@ -1762,9 +1762,9 @@ export interface IsoProbeResult {
 /**
  * Pick the best backend available right now.
  *
- * `preferred` is treated as a hint — see [`lina_agent_runtime_iso::resolve`] for the exact
- * priority rules. Backend probes may spawn CLIs, so they run on the native
- * blocking pool.
+ * `preferred` is treated as a hint — see [`psyche_agent_runtime_iso::resolve`]
+ * for the exact priority rules. Backend probes may spawn CLIs, so they run on
+ * the native blocking pool.
  */
 export declare function isoResolve(preferred?: IsoBackendKind | undefined | null): Promise<IsoResolveResult>
 

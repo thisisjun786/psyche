@@ -1,11 +1,11 @@
-import { authPolicyFor } from "@lina-agent-runtime/catalog/compat/auth";
+import { authPolicyFor } from "@psyche-agent-runtime/catalog/compat/auth";
 import {
 	discoverGitHubCopilotAccount,
 	parseGitHubCopilotApiKey,
 	rememberCopilotTokenBilling,
 	resolveCopilotTokenBilling,
-} from "@lina-agent-runtime/catalog/wire/github-copilot";
-import { $pickenv, logger } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/catalog/wire/github-copilot";
+import { $pickenv, logger } from "@psyche-agent-runtime/utils";
 import { getEnvApiKey } from "../env-api-key";
 import * as AIError from "../error";
 import type { OAuthCredentials } from "../registry/oauth/types";

@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Settings } from "@lina-agent-runtime/coding-agent/config/settings";
-import { InternalUrlRouter } from "@lina-agent-runtime/coding-agent/internal-urls";
-import { resetRegisteredArtifactDirsForTests } from "@lina-agent-runtime/coding-agent/internal-urls/registry-helpers";
-import { InternalUrlFilesystem } from "@lina-agent-runtime/coding-agent/internal-urls/url-filesystem";
+import { Settings } from "@psyche-agent-runtime/coding-agent/config/settings";
+import { InternalUrlRouter } from "@psyche-agent-runtime/coding-agent/internal-urls";
+import { resetRegisteredArtifactDirsForTests } from "@psyche-agent-runtime/coding-agent/internal-urls/registry-helpers";
+import { InternalUrlFilesystem } from "@psyche-agent-runtime/coding-agent/internal-urls/url-filesystem";
 import {
 	AgentRegistry,
 	type AgentRegistryApi,
 	MAIN_AGENT_ID,
-} from "@lina-agent-runtime/coding-agent/registry/agent-registry";
-import { ensurePersistedRoster } from "@lina-agent-runtime/coding-agent/registry/persisted-agents";
-import type { ToolSession } from "@lina-agent-runtime/coding-agent/tools";
-import { GrepTool } from "@lina-agent-runtime/coding-agent/tools/grep";
-import { ShellFsOp } from "@lina-agent-runtime/natives";
-import { TempDir } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/registry/agent-registry";
+import { ensurePersistedRoster } from "@psyche-agent-runtime/coding-agent/registry/persisted-agents";
+import type { ToolSession } from "@psyche-agent-runtime/coding-agent/tools";
+import { GrepTool } from "@psyche-agent-runtime/coding-agent/tools/grep";
+import { ShellFsOp } from "@psyche-agent-runtime/natives";
+import { TempDir } from "@psyche-agent-runtime/utils";
 import { resourceText } from "../helpers/resource-text";
 import { readText, sessionJsonl, userMessage } from "../helpers/ucodingagen8";
 

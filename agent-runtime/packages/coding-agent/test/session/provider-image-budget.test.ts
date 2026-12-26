@@ -11,19 +11,19 @@ import type {
 	Tool,
 	ToolResultMessage,
 	UserMessage,
-} from "@lina-agent-runtime/ai";
-import { streamAnthropic } from "@lina-agent-runtime/ai/providers/anthropic";
-import { buildModel } from "@lina-agent-runtime/catalog/build";
-import { factoryDroidRegistry } from "@lina-agent-runtime/catalog/compat/factory-droid";
-import { buildFactoryDroidModel } from "@lina-agent-runtime/catalog/discovery";
-import { getBundledModel } from "@lina-agent-runtime/catalog/models";
-import { toModelSpec } from "@lina-agent-runtime/catalog/provider-models/bundled-references";
-import { factoryDroidWireBaseUrl } from "@lina-agent-runtime/catalog/wire/factory-droid";
+} from "@psyche-agent-runtime/ai";
+import { streamAnthropic } from "@psyche-agent-runtime/ai/providers/anthropic";
+import { buildModel } from "@psyche-agent-runtime/catalog/build";
+import { factoryDroidRegistry } from "@psyche-agent-runtime/catalog/compat/factory-droid";
+import { buildFactoryDroidModel } from "@psyche-agent-runtime/catalog/discovery";
+import { getBundledModel } from "@psyche-agent-runtime/catalog/models";
+import { toModelSpec } from "@psyche-agent-runtime/catalog/provider-models/bundled-references";
+import { factoryDroidWireBaseUrl } from "@psyche-agent-runtime/catalog/wire/factory-droid";
 import {
 	clampProviderContextImageBytes,
 	clampProviderContextImages,
-} from "@lina-agent-runtime/coding-agent/session/provider-image-budget";
-import { isRecord } from "@lina-agent-runtime/utils";
+} from "@psyche-agent-runtime/coding-agent/session/provider-image-budget";
+import { isRecord } from "@psyche-agent-runtime/utils";
 import { restoreEnvValue } from "../helpers/settings-test-state";
 
 const SPEC_BASE = {

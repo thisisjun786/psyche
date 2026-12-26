@@ -39,6 +39,14 @@ pub trait Worker: Send + Sync {
         owner: &'a Owner,
         now: At,
     ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>>;
+    /// When to ask again if nothing else wakes this worker. None means only when woken.
+    fn wake_at<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _now: At,
+    ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
+        Box::pin(async { Ok(None) })
+    }
     /// HYPOTHESIS. Who answers the looks of its runs. None is a worker that only asks.
     fn looks(&self) -> Option<&dyn Looks> {
         None

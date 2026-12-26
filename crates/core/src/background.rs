@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! Wake independent workers at startup and after each durable run end.
+//! Wake independent workers at startup, at planned times and after durable run ends.
 use crate::live::Wall;
 use psyche_model::Clock;
-use psyche_outlets::{commit::Commit, run::Worker};
+use psyche_outlets::{
+    commit::Commit,
+    run::{Worker, WorkerError},
+};
 use psyche_runtime::{
     drive::{Driver, Outcome, Runner, seat::FileSeat},
     host::private::PrivateHost,
@@ -17,12 +20,43 @@ use tokio::{
 };
 
 #[cfg(test)]
+mod schedule;
+#[cfg(test)]
 mod tests;
 
 // Independent of the seat's try limit: an unavailable model refunds its try.
 const DRAIN_FAILURES: u32 = 3;
 
 const MODEL_REFUSED: &str = "model refused the request";
+
+async fn planned_wake(
+    worker: &dyn Worker,
+    owner: &Owner,
+    scanned_at: At,
+    clock: &dyn Clock,
+    overdue_secs: &mut u64,
+) -> Result<(), WorkerError> {
+    // A deadline can pass during selection. Ask from the time next saw.
+    let Some(at) = worker.wake_at(owner, scanned_at).await? else {
+        return std::future::pending().await;
+    };
+    if at <= scanned_at {
+        // A quiet worker can keep returning the same overdue time.
+        tokio::time::sleep(Duration::from_secs(*overdue_secs)).await;
+        *overdue_secs = (*overdue_secs * 2).min(60);
+        return Ok(());
+    }
+    *overdue_secs = 1;
+    // Limit the delay after suspend or a forward jump. A backwards jump
+    // must not run the step early just because the timer expired.
+    loop {
+        let remaining = at.0.saturating_sub(clock.now().0);
+        if remaining == 0 {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(remaining.min(60_000))).await;
+    }
+}
 
 fn pending(worker: &str, reason: &str, attempts: u32) {
     eprintln!(
@@ -105,7 +139,8 @@ impl Background {
             };
             let mut held: Option<(At, Instant)> = None;
             let mut refused = false;
-            loop {
+            let mut overdue_secs = 1;
+            'wake: loop {
                 let mut failures = 0_u32;
                 while !cancel.token.is_cancelled() {
                     let started = Instant::now();
@@ -131,10 +166,29 @@ impl Background {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
                         | Outcome::Already => {
                             failures = 0;
+                            overdue_secs = 1;
                             tokio::task::yield_now().await;
                             continue;
                         }
-                        Outcome::Quiet | Outcome::Yielded => break,
+                        Outcome::Quiet => {
+                            // A wake or shutdown also interrupts the schedule lookup.
+                            tokio::select! {
+                                biased;
+                                _ = cancel.cancelled() => return,
+                                wake = wakes.changed() => match wake {
+                                    Ok(()) => {
+                                        overdue_secs = 1;
+                                        continue 'wake;
+                                    }
+                                    Err(_) => return,
+                                },
+                                result = planned_wake(&worker, &owner, now, &clock, &mut overdue_secs) => match result {
+                                    Ok(()) => continue 'wake,
+                                    Err(_) => ("worker could not schedule work", exhausted),
+                                },
+                            }
+                        }
+                        Outcome::Yielded => break,
                         Outcome::Held(until) => {
                             // The first hold after refusal supplies its expiry.
                             // A different expiry belongs to a new lease.
@@ -167,6 +221,8 @@ impl Background {
                                 } => if wake.is_err() {
                                     pending(worker.name(), MODEL_REFUSED, failures);
                                     return;
+                                } else {
+                                    overdue_secs = 1;
                                 },
                                 _ = sleep_until(deadline) => {},
                             }
@@ -218,7 +274,7 @@ impl Background {
                     // Wakes coalesce during backoff. Only shutdown may cut it short.
                     tokio::select! {
                         _ = cancel.cancelled() => return,
-                        _ = async { while wakes.changed().await.is_ok() {} },
+                        _ = async { while wakes.changed().await.is_ok() { overdue_secs = 1; } },
                             if report_wait && stop_on_close => {
                             pending(worker.name(), reason, failures);
                             return;
@@ -232,6 +288,7 @@ impl Background {
                     _ = cancel.cancelled() => return,
                     wake = wakes.changed() => if wake.is_err() { return },
                 }
+                overdue_secs = 1;
             }
         }));
     }

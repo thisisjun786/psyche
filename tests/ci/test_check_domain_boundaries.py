@@ -212,6 +212,7 @@ def crossings(out: str) -> list[str]:
 
 
 @pytest.mark.parametrize(("file", "source", "finding"), [
+    ("storage-engine/src/cli/storage_check.rs", '"SELECT id FROM talk.messages"', "read talk.messages"),
     ("core/src/adapters/serve/talk.rs", '"SELECT 1 FROM goals.goals"', "read goals.goals"),
     ("core/src/adapters/tools/open.rs", '"SELECT id FROM talk.messages"', "read talk.messages"),
     ("core/src/other/new.rs", '"SELECT id FROM channels.rooms"', "read channels.rooms"),

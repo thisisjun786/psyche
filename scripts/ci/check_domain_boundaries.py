@@ -86,7 +86,7 @@ PLATFORM = {
               ("public", "machine_roster")},
     "storage_results": {("public", "storage_results")},
 }
-SOURCE_ROOTS = ("core/src", "world-engine/src")
+SOURCE_ROOTS = ("core/src", "world-engine/src", "storage-engine/src")
 NODE_SRC = "services/node/src"
 ALLOWLIST = ".github/domain-boundary-allowlist.txt"
 RULES = ("use", "read", "write", "call")

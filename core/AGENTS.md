@@ -11,7 +11,7 @@
 | [`src/adapters/`](src/adapters/AGENTS.md) | HTTP routes, the agent's tools, the engine protocol, web push |
 | [`src/platform/`](src/platform/AGENTS.md) | Shared services: models, scheduler, nodes, settings, notifications, crypto |
 | `src/forge/` | Git repositories for run files, the Desk and code runs |
-| `src/cli/` | Subcommands of the binary, declared in `src/main.rs` |
+| `src/cli.rs` | Storage commands in `storage-engine/src/cli/` |
 | [`tests/`](tests/AGENTS.md) | Integration tests and their harness |
 | `benches/` | Opt-in timings ([bench.md](../docs/core/bench.md)). No test run builds them. |
 

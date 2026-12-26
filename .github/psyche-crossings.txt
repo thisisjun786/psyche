@@ -26,7 +26,7 @@ core/tests/fixtures/judge/world-eval.md core/src/platform/outgoing/dispatch.rs
 core/tests/fixtures/judge/world-eval.md core/src/talk/awaiting.rs
 core/tests/kits/browser.rs services/browser/test/kit.test.ts
 core/tests/kits/refs.rs behavior-engine/prompts/workers/lead.md
-core/tests/memory_suite/storage_backup.rs deploy/server/install.sh
+storage-engine/tests/memory_suite/storage_backup.rs deploy/server/install.sh
 core/tests/runtime_comparison.rs core/src/talk/before.rs
 core/tests/talk/harness.rs contracts/openapi/talk.yaml
 core/tests/talk/reads.rs contracts/openapi/channels.yaml
@@ -168,7 +168,6 @@ scripts/ci/classify_changes.py services/node/Cargo.toml 2
 scripts/ci/classify_changes.py services/telegram
 scripts/ci/classify_changes.py services/telegram/Cargo.toml 2
 scripts/dev/verify_plan.py services/helper/macos
-storage-engine/README.md core/src/forge
 tests/ci/test_check_anti_slop.py apps/client/src/api/schema.generated.ts
 tests/ci/test_check_anti_slop.py apps/web/src/bad.test.ts 2
 tests/ci/test_check_anti_slop.py apps/web/src/focus.test.tsx

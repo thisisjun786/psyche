@@ -27,7 +27,7 @@ The database side of what agents remember: lines, pages, summaries, sources, cor
 | Affection and mood, friendships, tastes | `bonds.rs`, `friendships.rs`, `tastes.rs`; joined with World in `core/src/application` (`affection.rs`, `friendships.rs`, `tastes.rs`) |
 | Rebuild the vector index | `reembed.rs` |
 | Model calls of the inner layer, self refiner | `core/src/application/inner_deriver.rs`, `core/src/application/self_refiner.rs` |
-| What a restore must forget again | `forget/withdrawn.rs`, called by `core/src/application/upkeep/withdrawals.rs` |
+| What a restore must forget again | `storage-engine/src/memory/forget/withdrawn.rs`, called by `storage-engine/src/application/upkeep/withdrawals.rs` |
 
 ## CONVENTIONS
 
@@ -46,7 +46,7 @@ The database side of what agents remember: lines, pages, summaries, sources, cor
 - Do not store a rule or a spoken style line in other words than the person's. `own_words.rs` accepts whole sentences of their own message and refuses forwarded, quoted or fetched text.
 - Do not loosen `admission/` to catch a missed fact. A missed fact can be asked again, but an invented agreement stays on the page. `core/tests/memory_suite/person_grounding.rs` and `core/tests/engine_local/remember.rs` hold this.
 - Do not let the caller of a forget choose the message that orders it. `forget::run` reads it from the turn, so an agent cannot widen the scope or borrow the person's authority.
-- Do not add a kind of forget or exclusion without its restore side. A backup taken earlier still holds the text. `core/tests/memory_suite/storage_restore.rs` covers the restore.
+- Do not add a kind of forget or exclusion without its restore side. A backup taken earlier still holds the text. `storage-engine/tests/memory_suite/storage_restore.rs` covers the restore.
 - Do not feed a model reply into another call in a loop. `scripts/ci/check_core_calls.py` rejects a model call inside a loop of the same function. The person and peer refiners have one fixed check step after the extraction.
 
 ## COMMANDS

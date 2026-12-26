@@ -22,6 +22,10 @@ The excluded `core` package points to these sources and to the `world_runner` an
 tests. CI builds neither the simulation nor those tests. The live test also needs `real-model`
 and model credentials. No standalone Cradle package exists yet.
 
+## Mnemosyne
+
+`storage-engine/` holds the backup, restore, integrity and withdrawal code and its tests. The excluded core still owns the CLI and test harness. Its binary entry point is missing. The storage crate builds separately and does not include these files.
+
 ## Checks that are missing
 
 | Check | Why |

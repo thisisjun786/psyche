@@ -412,6 +412,31 @@ async fn words_can_be_read_while_a_person_is_asked() {
     );
 }
 #[tokio::test]
+async fn uninspectable_results_keep_their_outcome() {
+    let mut s = session()
+        .await
+        .with_hidden(vec!["line one\nline two".into()]);
+    s.record(calls(&["c1", "c2"])).await.unwrap();
+    s.record(started("c1")).await.unwrap();
+    let output = r#"{"key":"line one\nline two"}"#;
+    let tool = s.record(result("c2", output)).await.unwrap();
+    assert!(
+        matches!(tool.event, Entry::ToolResult { how: How::Done, text, .. }
+        if text.contains(psyche_masking::SECRET) && !text.contains("line two"))
+    );
+    let child = s
+        .record(Entry::ChildSettled(ChildSettled {
+            call_id: "c1".into(),
+            how: ChildHow::Failed,
+            result: r#"{"partial":"#.into(),
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(child.event, Entry::ChildSettled(c)
+        if c.how == ChildHow::Failed && c.result == psyche_masking::SECRET));
+}
+
+#[tokio::test]
 async fn a_child_may_end_after_the_conversation_went_on() {
     let mut s = session().await;
     s.record(words(1)).await.unwrap();

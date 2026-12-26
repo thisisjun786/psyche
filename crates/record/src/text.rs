@@ -136,6 +136,17 @@ pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<us
     Some((answer, blocked))
 }
 
+// An effect can already have happened. Keep its outcome even if its text
+// cannot be inspected safely, including malformed or over-nested JSON.
+fn output(text: &str, hidden: &[String], cut: Option<usize>) -> String {
+    let masked = stored(text, hidden, cut);
+    if Inspect(hidden).readable_output(&masked) {
+        masked
+    } else {
+        psyche_masking::SECRET.into()
+    }
+}
+
 pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) {
     let hidden = &session.hidden;
     let mask = |s: &mut String| *s = session.stored_text(s);
@@ -187,12 +198,12 @@ pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) {
             };
             let cut = (!status.is_empty()).then_some(text.len());
             text.push_str(status);
-            *text = stored(text, hidden, cut);
+            *text = output(text, hidden, cut);
             view.start = text.ceil_char_boundary(view.start);
             view.end = text.floor_char_boundary(view.end);
             view.start = view.start.min(view.end);
         }
-        Entry::ChildSettled(c) => mask(&mut c.result),
+        Entry::ChildSettled(c) => c.result = output(&c.result, hidden, None),
         Entry::Shortened(s) => {
             mask(&mut s.summary);
             mask(&mut s.reason);

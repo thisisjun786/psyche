@@ -82,7 +82,7 @@ impl Task {
         parent: &ChildGrant,
         tools: &[Tool],
         turns: u64,
-        has_adapter: bool,
+        eligible: impl Fn(&str) -> bool,
     ) -> Option<ChildGrant> {
         let root = Path::new(&parent.folder);
         let relative = Path::new(self.folder.as_deref().unwrap_or("."));
@@ -102,7 +102,7 @@ impl Task {
         grant.folder = folder.to_str()?.into();
         grant
             .tools
-            .retain(|t| has_adapter && t != NAME && tools.iter().any(|tool| tool.name == *t));
+            .retain(|t| t != NAME && tools.iter().any(|tool| tool.name == *t) && eligible(t));
         if let Some(requested) = &self.tools {
             grant.tools.retain(|t| requested.contains(t));
             if grant.tools.len() != requested.len()
@@ -148,12 +148,9 @@ impl Driver {
         if opening.parent.is_some() || call.tool != NAME || call.act.kind != Kind::Child {
             return None;
         }
-        Task::parse(&call.args)?.grant(
-            &opening.grant,
-            &opening.tools,
-            self.run.turns,
-            self.app.parts.child_hands.is_some(),
-        )
+        Task::parse(&call.args)?.grant(&opening.grant, &opening.tools, self.run.turns, |name| {
+            self.app.parts.child_hands.is_some() && (self.app.parts.child_tools)(name)
+        })
     }
 
     pub(super) fn children_book(&self, items: &[Item]) -> Result<Children, Error> {
@@ -253,25 +250,25 @@ mod tests {
             },
         ];
         let mut task = Task::parse(r#"{"name":"east","task":"inspect","folder":"east"}"#).unwrap();
-        let child = task.grant(&parent, &tools, 3, true).unwrap();
+        let child = task.grant(&parent, &tools, 3, |_| true).unwrap();
         assert_eq!(child.tools, ["read"]);
         assert_eq!(child.limits.turns, 1);
         assert_eq!(child.limits.ms, 70);
-        assert!(task.grant(&parent, &tools, 4, true).is_none());
+        assert!(task.grant(&parent, &tools, 4, |_| true).is_none());
         assert!(
-            task.grant(&parent, &tools, 1, false)
+            task.grant(&parent, &tools, 1, |_| false)
                 .unwrap()
                 .tools
                 .is_empty()
         );
         for tool in ["delegate", "unavailable", "write"] {
             task.tools = Some(vec![tool.into()]);
-            assert!(task.grant(&parent, &tools, 1, true).is_none());
+            assert!(task.grant(&parent, &tools, 1, |_| true).is_none());
         }
         task.tools = Some(vec![]);
         for path in ["..", "east/..", "/", "out", "missing"] {
             task.folder = Some(path.into());
-            assert!(task.grant(&parent, &tools, 1, true).is_none());
+            assert!(task.grant(&parent, &tools, 1, |_| true).is_none());
         }
     }
 }

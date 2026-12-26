@@ -5,10 +5,14 @@ use psyche_types::How as Outcome;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 async fn finish(parts: Parts, settings: Opening) {
+    finish_with(parts, settings, How::Create).await;
+}
+
+async fn finish_with(parts: Parts, settings: Opening, how: How) {
     timeout(Duration::from_secs(5), async {
-        let first = Some(("review".into(), Delivery::Immediate));
+        let first = (how == How::Create).then(|| ("review".into(), Delivery::Immediate));
         let live = Icarus::new(parts)
-            .open(parent(), settings, How::Create, first)
+            .open(parent(), settings, how, first)
             .await
             .unwrap();
         let mut events = live.events();
@@ -156,7 +160,13 @@ impl Model for Attempt {
             let body: serde_json::Value = serde_json::from_slice(&wire.bytes).unwrap();
             let child = common::input(wire) == "inspect";
             let pieces = if body["messages"].as_array().unwrap().len() == 1 {
-                let (id, tool, args) = if !child {
+                let (id, tool, args) = if !child && self.0 == "named" {
+                    (
+                        "survey",
+                        "delegate",
+                        r#"{"name":"east","task":"inspect","tools":["read","remember"]}"#,
+                    )
+                } else if !child {
                     ("survey", "delegate", r#"{"name":"east","task":"inspect"}"#)
                 } else if self.0 == "read" {
                     ("attempt", "read", "{}")
@@ -250,4 +260,111 @@ async fn child_cannot_delegate_even_if_it_requests_the_hidden_tool() {
             .iter()
             .any(|i| matches!(i.event, Entry::ChildStarted(_) | Entry::ChildSettled(_)))
     );
+}
+
+fn catalog(dir: &Path) -> Opening {
+    let mut settings = opening(dir);
+    for name in ["read", "remember", "correct"] {
+        settings.grant.tools.push(name.into());
+        settings.tools.push(Tool {
+            name: name.into(),
+            about: name.into(),
+            schema: Json(r#"{"type":"object"}"#.into()),
+        });
+    }
+    settings
+}
+
+fn assembly(dir: &Path, request: &'static str, restricted: bool) -> Parts {
+    let root = dir.to_owned();
+    let mut parts = Parts::new(
+        Arc::new(Attempt(request)),
+        Gate::new(Box::new(Policy)),
+        move |key| {
+            FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
+        },
+    );
+    parts.child_hands = Some(Arc::new(|_, _| Ok(Arc::new(NoLaunch))));
+    if restricted {
+        parts.child_tools = |name| !matches!(name, "remember" | "correct");
+    }
+    parts
+}
+
+async fn check_catalog(dir: &Path, expected: &[&str]) -> SessionKey {
+    let log = items(dir, parent()).await;
+    let starts: Vec<_> = log
+        .iter()
+        .filter_map(|item| match &item.event {
+            Entry::ChildStarted(start) => Some(start),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), 1);
+    let start = starts[0];
+    assert_eq!(start.grant.tools, expected);
+    let child = items(dir, start.child.clone()).await;
+    let Entry::Opened(open) = &child[0].event else {
+        panic!("missing child opening")
+    };
+    assert_eq!(open.grant, start.grant);
+    let mut sorted = expected.to_vec();
+    sorted.sort_unstable();
+    assert_eq!(
+        open.tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        sorted
+    );
+    start.child.clone()
+}
+
+#[tokio::test]
+async fn omitted_tools_inherit_only_child_eligible_names() {
+    let dir = tempfile::tempdir().unwrap();
+    finish(assembly(dir.path(), "delegate", true), catalog(dir.path())).await;
+    check_catalog(dir.path(), &["read"]).await;
+}
+
+#[tokio::test]
+async fn named_excluded_tool_refuses_the_whole_delegation() {
+    let dir = tempfile::tempdir().unwrap();
+    finish(assembly(dir.path(), "named", true), catalog(dir.path())).await;
+    let log = items(dir.path(), parent()).await;
+    assert!(
+        !log.iter()
+            .any(|item| matches!(item.event, Entry::ChildStarted(_)))
+    );
+    assert!(log.iter().any(|item| matches!(&item.event,
+        Entry::ToolResult { id, how: Outcome::Blocked, text, .. }
+            if id == "survey" && text == "Not available now.")));
+}
+
+#[tokio::test]
+async fn default_child_tools_keep_the_parent_catalog_except_delegate() {
+    let dir = tempfile::tempdir().unwrap();
+    finish(assembly(dir.path(), "delegate", false), catalog(dir.path())).await;
+    check_catalog(dir.path(), &["read", "remember", "correct"]).await;
+}
+
+#[tokio::test]
+async fn wider_filter_cannot_expand_a_recorded_child_on_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = catalog(dir.path());
+    finish(assembly(dir.path(), "delegate", true), settings.clone()).await;
+    let key = check_catalog(dir.path(), &["read"]).await;
+    // Crash after the parent synced ChildStarted, before the child opened.
+    let journal = fs::read_to_string(dir.path().join("parent")).unwrap();
+    let start = journal.find(r#"\"kind\":\"child_started\""#).unwrap();
+    let end = start + journal[start..].find('\n').unwrap();
+    let copy = tempfile::tempdir().unwrap();
+    fs::write(copy.path().join("parent"), &journal[..=end]).unwrap();
+    finish_with(
+        assembly(copy.path(), "delegate", false),
+        settings,
+        How::Resume,
+    )
+    .await;
+    assert_eq!(check_catalog(copy.path(), &["read"]).await, key);
 }

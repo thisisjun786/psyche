@@ -151,6 +151,9 @@ pub struct Parts {
     pub hands: Option<Arc<dyn Tools>>,
     /// Create a fresh adapter bound to this child's key and restricted root.
     pub child_hands: Option<Arc<ChildHands>>,
+    /// Tools a child may be given at all. The runtime still removes delegate
+    /// and narrows by the parent's grant and the call.
+    pub child_tools: fn(&str) -> bool,
     pub plugs: Dispatcher,
     pub seat: Option<Arc<dyn SessionSeat>>,
     pub classify: fn(&str) -> Kind,
@@ -169,6 +172,7 @@ impl Parts {
             gate,
             hands: None,
             child_hands: None,
+            child_tools: |_| true,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,
             classify: |_| Kind::Outward,

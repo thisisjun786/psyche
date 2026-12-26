@@ -33,6 +33,9 @@ same-owner key. Set `parts.child_hands` to a factory that binds a fresh
 tool adapter to the child key and confines it to the granted directory.
 The host must verify directory identity on reopen and enforce confinement
 on every access. Without this factory a child can only use the model.
+Set `parts.child_tools` to exclude tools from inherited grants and reject
+delegations that request them explicitly. The default allows all otherwise
+eligible tools, and reopening always uses the recorded grant.
 
 The parent syncs the child key before launch. Several children can run
 together. Each records its end before the parent delivers the result once.

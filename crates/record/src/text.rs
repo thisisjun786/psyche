@@ -3,6 +3,7 @@
 use crate::{Session, Store, StoreError};
 use psyche_types::*;
 use serde_json::Value;
+mod escapes;
 mod inspect;
 use inspect::Inspect;
 
@@ -36,31 +37,36 @@ fn matched(text: &str, value: &str, interrupted: bool) -> Option<usize> {
     Some(text.len() - rest.len())
 }
 
+fn match_end(text: &str, hidden: &[String], cut: Option<usize>, at: usize, ch: char) -> usize {
+    let mut end = at;
+    for value in hidden {
+        if !value.starts_with(ch) && !value.trim_start().starts_with(ch) {
+            continue;
+        }
+        if let Some(len) = matched(&text[at..], value, false) {
+            end = end.max(at + len);
+        }
+        if let Some(cut) = cut
+            && at < cut
+            && text[at..cut].chars().nth(3).is_some()
+            && matched(&text[at..cut], value, true) == Some(cut - at)
+        {
+            end = end.max(cut);
+        }
+    }
+    end
+}
+
 fn configured(text: &str, hidden: &[String], cut: Option<usize>) -> String {
     if hidden.is_empty() {
         return text.to_owned();
     }
     // A partial match applies only at the cut. Full matches may cross the
     // status boundary. Scan all starts so both participate in the same union.
-    let last_start = cut.and_then(|end| text[..end].char_indices().rev().nth(3));
     let mut out = String::with_capacity(text.len());
     let mut covered = 0;
     for (at, ch) in text.char_indices() {
-        let mut end = covered;
-        for value in hidden {
-            if !value.starts_with(ch) && !value.trim_start().starts_with(ch) {
-                continue;
-            }
-            if let Some(len) = matched(&text[at..], value, false) {
-                end = end.max(at + len);
-            }
-            if let (Some(cut), Some((last, _))) = (cut, last_start)
-                && at <= last
-                && matched(&text[at..cut], value, true) == Some(cut - at)
-            {
-                end = end.max(cut);
-            }
-        }
+        let end = covered.max(match_end(text, hidden, cut, at, ch));
         if end <= at {
             out.push(ch)
         } else if at == 0 || covered < at {
@@ -139,7 +145,11 @@ pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<us
 // An effect can already have happened. Keep its outcome even if its text
 // cannot be inspected safely, including malformed or over-nested JSON.
 fn output(text: &str, hidden: &[String], cut: Option<usize>) -> String {
-    let masked = stored(text, hidden, cut);
+    let masked = if !hidden.is_empty() && text.contains('\\') {
+        stored(&escapes::mask(text, hidden, cut), hidden, None)
+    } else {
+        stored(text, hidden, cut)
+    };
     if Inspect(hidden).readable_output(&masked) {
         masked
     } else {

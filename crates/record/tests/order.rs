@@ -412,6 +412,36 @@ async fn words_can_be_read_while_a_person_is_asked() {
     );
 }
 #[tokio::test]
+async fn late_output_masks_only_matching_escape_spans() {
+    let mut s = session().await.with_hidden(vec![
+        "a🦀/Ω".into(),
+        "b\"\\\x08\x0c\n\r\tz".into(),
+        "pa&ss-word-1".into(),
+    ]);
+    record_all(
+        &mut s,
+        vec![
+            calls(&["c1"]),
+            asked(1, "c1"),
+            yes(1),
+            Entry::Pending { id: "c1".into() },
+        ],
+    )
+    .await;
+    let raw = r#"HTTP 200
+  {"dsn":"pa\u0026ss-word-1", "other":"\u0061\uD83e\uDD80\/\u03a9"} b\"\\\b\f\n\r\tz \u0041"#;
+    let item = s.record(result("c1", raw)).await.unwrap();
+    let Entry::LateTool { text, .. } = item.event else {
+        panic!("missing late result")
+    };
+    assert_eq!(
+        text,
+        r#"HTTP 200
+  {"dsn":"«redacted-secret»", "other":"«redacted-secret»"} «redacted-secret» \u0041"#
+    );
+}
+
+#[tokio::test]
 async fn uninspectable_results_keep_their_outcome() {
     let mut s = session()
         .await

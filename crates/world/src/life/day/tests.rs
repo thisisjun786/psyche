@@ -627,19 +627,102 @@ fn a_new_step_leaves_time_to_get_there() {
     for (minute, fits) in [(way - 1, false), (way, true)] {
         let when = format!("10:{minute:02}");
         let step = json!({"days":0,"at":when,"what":"Fold paper.","place":"cafe"});
-        let moves = json!([
-            {"move":"new","purpose":"Fold.","next":step},
-            {"move":"next","plan":"promise#0","next":step},
-        ]);
-        let v = json!({"tries":[],"plans":moves});
-        let Body::Rethink(r) = answer(&s, &life, &rethink(), v).unwrap() else {
+        let plans = |change: Value| {
+            let v = json!({"tries":[],"plans":[change]});
+            let Body::Rethink(r) = answer(&s, &life, &rethink(), v).unwrap() else {
+                panic!()
+            };
+            r.plans
+        };
+        let new = plans(json!({"move":"new","purpose":"Fold.","next":step}));
+        assert!(matches!(&new[..], [PlanMove::New { next, .. }] if next.is_some() == fits));
+        let moved = plans(json!({"move":"next","plan":"promise#0","next":step}));
+        assert_eq!(moved.len(), usize::from(fits));
+    }
+}
+
+/// Reed and Kite meet at noon. Another plan of the two has no date yet.
+fn booked() -> (Setting, Life) {
+    let mut s = promise();
+    s.promises.push(s.promises[0].clone());
+    s.cast.iter_mut().for_each(|c| c.wakes = 450);
+    let mut life = Life::start(&s);
+    life.plans.get_mut("promise#1").unwrap().next = None;
+    (s, life)
+}
+
+#[test]
+fn no_step_is_set_over_another_date_or_into_sleep() {
+    let (s, life) = booked();
+    let moves = |plans: Value| {
+        let v = json!({"tries":[attempt("08:00","08:30")],"plans":plans,"comments":[]});
+        let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
             panic!()
         };
-        let PlanMove::New { next, .. } = &r.plans[0] else {
+        assert!(w.tries.iter().any(|a| a.at == at(0, 12, 0)) || w.plans.len() > 1);
+        w.plans
+    };
+    let step = |time: &str| json!({"days":0,"at":time,"what":"Fold paper.","place":"pier"});
+    // Reed sleeps at 23:30, Kite half an hour after midnight.
+    for (time, fits) in [
+        ("11:01", false),
+        ("12:59", false),
+        ("13:00", true),
+        ("23:29", true),
+    ] {
+        let shared = moves(json!([{"move":"next","plan":"promise#1","next":step(time)}]));
+        assert_eq!(shared.len(), usize::from(fits), "{time}");
+        let own = moves(json!([{"move":"new","purpose":"Fold.","next":step(time)}]));
+        assert!(
+            matches!(&own[..], [PlanMove::New { next, .. }] if next.is_some() == fits),
+            "{time}"
+        );
+    }
+    assert!(moves(json!([{"move":"next","plan":"promise#1","next":step("23:30")}])).is_empty());
+    // Two new steps in one answer keep apart as well.
+    let two = moves(json!([
+        {"move":"new","purpose":"Fold.","next":step("15:00")},
+        {"move":"new","purpose":"Cut.","next":step("15:30")},
+    ]));
+    assert!(matches!(
+        &two[..],
+        [
+            PlanMove::New { next: Some(_), .. },
+            PlanMove::New { next: None, .. }
+        ]
+    ));
+    // Dropping the first plan frees its hour, though it is written last.
+    let freed = moves(json!([
+        {"move":"next","plan":"promise#1","next":step("12:00")},
+        {"move":"drop","plan":"promise#0","why":"Rain."},
+    ]));
+    assert_eq!(freed.len(), 2);
+}
+
+#[test]
+fn an_agreement_outweighs_an_own_step_when_the_day_begins() {
+    let (s, mut life) = booked();
+    let own = Next {
+        at: at(0, 11, 45),
+        ..s.promises[0].next.clone()
+    };
+    life.plans.get_mut("seed#0").unwrap().next = Some(own);
+    for (which, set) in [("promise#0", 0), ("promise#1", 5)] {
+        if set > 0 {
+            let later = life.plans.get_mut(which).unwrap();
+            later.next = Some(Next {
+                at: at(0, 12, 30),
+                ..s.promises[0].next.clone()
+            });
+            later.set = set;
+        }
+        let Body::Wake(w) = give_up(&s, &life, &wake()) else {
             panic!()
         };
-        assert_eq!(next.is_some(), fits);
-        assert_eq!(r.plans.len(), 1 + usize::from(fits));
+        let [only] = &w.tries[..] else {
+            panic!("{:?}", w.tries)
+        };
+        assert_eq!(only.plan.as_deref(), Some(which));
     }
 }
 

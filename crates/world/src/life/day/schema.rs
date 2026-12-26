@@ -16,8 +16,8 @@ fn list(item: Value) -> Value {
 }
 
 /// A move can name only a plan it may change now, so nothing meant is lost on the wrong one.
-/// Fields go out in alphabetical order and a model writes `move` first. A kind with an
-/// earlier field could never be chosen, so no field may sort before `move`.
+/// On some routes the fields reach the model sorted by name, and it writes `move` first. A
+/// kind with an earlier field was then never chosen, so no field may sort before `move`.
 pub(super) fn morning(wake: bool, [next_of, done_of, drop_of]: [Vec<&PlanId>; 3]) -> Value {
     let s = json!({"type":"string"});
     let time = json!({"type":"string","pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"});

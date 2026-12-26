@@ -15,18 +15,32 @@ pub(super) fn first_wake(setting: &Setting, person: &Character) -> Ms {
     }
 }
 
+fn usually_up(setting: &Setting, person: &Character, at: Ms) -> bool {
+    let minute = setting.minute(at);
+    if person.wakes < person.sleeps {
+        (person.wakes..person.sleeps).contains(&minute)
+    } else {
+        minute >= person.wakes || minute < person.sleeps
+    }
+}
+
+/// Whether they will be up then. A step set for their sleep would never be judged.
+pub(super) fn up_at(setting: &Setting, life: &Life, agent: &str, at: Ms) -> bool {
+    match life.days.get(agent) {
+        Some(d) if at < d.until => d.awake,
+        _ => setting
+            .person(agent)
+            .is_some_and(|p| usually_up(setting, p, at)),
+    }
+}
+
 fn resume(setting: &Setting, person: &Character, old: Option<&DayState>, to: Ms) -> DayState {
     let (day, earliest) = match old {
         Some(d) if d.awake => (d.day.saturating_add(1), to),
         Some(d) => (d.day, d.until),
         None => (0, first_wake(setting, person)),
     };
-    let minute = setting.minute(to);
-    let waking_hours = if person.wakes < person.sleeps {
-        (person.wakes..person.sleeps).contains(&minute)
-    } else {
-        minute >= person.wakes || minute < person.sleeps
-    };
+    let waking_hours = usually_up(setting, person, to);
     let until = if earliest > to {
         earliest
     } else if waking_hours {
@@ -236,7 +250,14 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
     for person in &setting.cast {
         let agent = &person.id;
         let state = life.days.get(agent);
-        let until = state.map_or_else(|| first_wake(setting, person), |d| d.until);
+        // Nobody falls asleep in the middle of a talk, and no gap opens there.
+        let until = state.map_or_else(
+            || first_wake(setting, person),
+            |d| match life.stays.get(agent) {
+                Some(s) if d.awake => d.until.max(s.talk_until),
+                _ => d.until,
+            },
+        );
         if stale(until) || state.is_some_and(|d| d.tries.iter().any(|a| stale(a.until))) {
             return Some(Due::Gap {
                 from: life.now,
@@ -246,11 +267,6 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
         if let Some(d) = state
             && d.awake
         {
-            // Nobody falls asleep in the middle of a talk.
-            let until = life
-                .stays
-                .get(agent)
-                .map_or(until, |s| until.max(s.talk_until));
             consider(
                 until,
                 Order::Sleep,

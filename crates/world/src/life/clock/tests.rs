@@ -331,6 +331,10 @@ fn nobody_falls_asleep_in_the_middle_of_a_talk() {
         panic!("expected sleep");
     };
     assert_eq!(at, over);
+    // Nor does a short grace send them home before it is over.
+    sim.setting.rules.grace_ms = 10_000;
+    assert_eq!(sim.due(bed + MINUTE), None);
+    assert!(matches!(sim.due(over + 10_001), Some(Due::Gap { .. })));
 }
 
 #[test]

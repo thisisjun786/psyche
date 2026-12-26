@@ -11,7 +11,7 @@ fn a_gap_leaves_the_latest_three_waiting_times() {
     let reply = entry("The air was cold.");
     let (gap, kind, _) = go(&p.1, &w, now, 0, &reply).unwrap();
     assert_eq!(kind, "world_gap");
-    assert_eq!(gap.key.0, format!("gap/{}/{}", 6 * HOUR, 7 * HOUR));
+    assert_eq!(gap.key.0, format!("gap/ada/{}/{}", 6 * HOUR, 7 * HOUR));
     for h in 8..=10 {
         let (s, kind, _) = go(&p.1, &w, now, h, &reply).unwrap();
         assert_eq!(kind, "world_day");
@@ -279,9 +279,132 @@ fn one_action_in_the_language_of_the_character_material() {
         )
     };
     assert!(draw("Dr. Kim arrived.").is_ok());
-    assert!(draw("Dr. Kim arrived. The tide rose.").is_err());
-    assert!(draw("해도를 펼쳤다. 조수가 밀려왔다.").is_err());
+    assert!(run.instructions.contains("one short sentence"));
+    assert!(draw("Dr. Kim arrived. The tide rose.").is_ok());
+    assert!(draw("해도를 펼쳤다. 조수가 밀려왔다.").is_ok());
+    assert!(draw("  ").is_err());
+    assert!(draw(&"a".repeat(2048)).is_ok());
+    assert!(draw(&"a".repeat(2049)).is_err());
     let event = "파란 탁자 위에 지도를 펼쳤다.";
     let proposal = draw(event).unwrap();
     assert!(proposal.body.0.contains(event));
+}
+
+#[test]
+fn either_character_gap_closes_the_meeting_but_keeps_the_other_entry_after_restart() {
+    for (busy, other) in [("kite", "reed"), ("reed", "kite")] {
+        let mut p = start();
+        let activities = vec![
+            plan().remove(1),
+            day(
+                busy,
+                (10..=12).map(|h| At(h * HOUR)).collect(),
+                vec![],
+                vec![],
+            ),
+            day(other, vec![At(9 * HOUR)], vec![], vec![]),
+        ];
+        let now = At(12 * HOUR);
+        let reply = entry("The air was cold.");
+        let (gap, kind, _) = go(&p.1, &on(&p.1, activities.clone()), now, 0, &reply).unwrap();
+        assert_eq!(kind, "world_gap");
+        assert_eq!(gap.key.0, format!("gap/{busy}/{0}/{0}", 9 * HOUR));
+        p.reopen();
+        let w = on(&p.1, activities);
+        for (t, (id, h)) in [(other, 9), (busy, 10), (busy, 11), (busy, 12)]
+            .into_iter()
+            .enumerate()
+        {
+            let (s, kind, _) = go(&p.1, &w, now, t as u64 + 1, &reply).unwrap();
+            assert_eq!(kind, "world_day");
+            assert_eq!(s.key.0, format!("day/{id}/0/{}", h * HOUR));
+        }
+        assert!(block(w.next(&owner(), now)).unwrap().is_none());
+    }
+}
+
+mod more {
+    use super::*;
+    /// ada has five waiting times, ben has one between her two oldest.
+    #[test]
+    fn a_busy_character_does_not_cost_another_their_only_hour() {
+        let p = start();
+        let w = on(
+            &p.1,
+            vec![
+                day(
+                    "ada",
+                    (6..=10).map(|h| At(h * HOUR)).collect(),
+                    vec![],
+                    vec![],
+                ),
+                day("ben", vec![At(6 * HOUR + 30 * MIN)], vec![], vec![]),
+            ],
+        );
+        let mut done = vec![];
+        while let Some((s, k, _)) = go(
+            &p.1,
+            &w,
+            At(11 * HOUR),
+            done.len() as u64,
+            &entry("The air was cold."),
+        ) {
+            done.push(format!("{k} {}", s.key.0));
+        }
+        assert!(
+            done.iter().any(|d| d.starts_with("world_day day/ben/")),
+            "ben has one waiting time and it was not lived: {done:?}"
+        );
+    }
+    fn beat(event: &str) -> Result<(), String> {
+        let p = start();
+        let w = on(&p.1, plan());
+        let mut t = 0;
+        loop {
+            let todo = block(w.next(&owner(), END)).unwrap().unwrap();
+            if let Todo::Ask(s, q) = &todo
+                && q.first.shape.schema.0.contains("\"event\"")
+            {
+                let a = Json(serde_json::json!({"event":event,"post":null}).to_string());
+                return w
+                    .read(
+                        s,
+                        &[Asked {
+                            run: &q.first,
+                            answer: &a,
+                        }],
+                    )
+                    .map(|_| ())
+                    .map_err(|e| e.0);
+            }
+            let a = match &todo {
+                Todo::Ask(s, _) => answer(s),
+                _ => Json("{}".into()),
+            };
+            drop(todo);
+            go(&p.1, &w, END, t, &a).unwrap();
+            t += 1;
+            assert!(t < 20);
+        }
+    }
+    #[test]
+    fn a_plain_sentence() {
+        beat("The tide turned.").unwrap();
+    }
+    #[test]
+    fn an_ellipsis() {
+        beat("Reed waited... and the tide turned.").unwrap();
+    }
+    #[test]
+    fn an_hour() {
+        beat("At 3 p.m. the tide turned.").unwrap();
+    }
+    #[test]
+    fn an_initial() {
+        beat("Kite found the chart signed by J. Moor.").unwrap();
+    }
+    #[test]
+    fn a_korean_ellipsis() {
+        beat("리드는 잠시 망설이다... 해도를 펼쳤다.").unwrap();
+    }
 }

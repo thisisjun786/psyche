@@ -134,16 +134,8 @@ pub(crate) fn parse<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, Work
 impl Beat {
     pub fn checked(raw: &str) -> Result<Self, WorkerError> {
         let beat: Self = parse(raw)?;
-        let sentence = beat.event.trim().trim_end_matches(['.', '!', '?', '。']);
-        if !text(&beat.event)
-            || sentence.is_empty()
-            || sentence.contains(['!', '?', '。'])
-            || sentence.split_whitespace().any(|word| {
-                word.ends_with('.')
-                    && !matches!(word, "Dr." | "Mr." | "Mrs." | "Ms." | "Prof." | "St.")
-            })
-        {
-            return Err(WorkerError("expected one development".into()));
+        if beat.event.trim().is_empty() || beat.event.len() > 2048 {
+            return Err(WorkerError("empty or oversized development".into()));
         }
         Ok(beat)
     }

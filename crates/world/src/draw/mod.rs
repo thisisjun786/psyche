@@ -90,12 +90,12 @@ impl World {
             records,
             gap,
         } = due;
-        if let Some(end) = gap {
+        if let Some((agent, end)) = gap {
             return Ok(ready(
                 step,
-                end,
+                slot.at,
                 "world_gap",
-                json!({"from":slot.at.0,"to":end.0}),
+                json!({"agent_id":agent,"from":slot.at.0,"to":end.0}),
             ));
         }
         let item = &self.schedule.activities[slot.activity];

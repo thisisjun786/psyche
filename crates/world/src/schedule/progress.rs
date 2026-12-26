@@ -5,31 +5,34 @@ pub(crate) struct Due<'a> {
     pub step: Step,
     pub slot: &'a Slot,
     pub records: Vec<Record>,
-    pub gap: Option<At>,
+    pub gap: Option<(&'a str, At)>,
 }
 
 impl Schedule {
-    fn gap_end(&self, pending: &[&Slot], now: At) -> Option<At> {
+    fn participants(&self, slot: &Slot) -> impl Iterator<Item = &str> {
+        let ids = match &self.activities[slot.activity] {
+            Activity::Journal(d) => [Some(d.agent.agent_id.as_str()), None],
+            Activity::Meet(m) => m.ids().map(Some),
+        };
+        ids.into_iter().flatten()
+    }
+
+    fn gap(&self, first: &Slot, pending: &[&Slot], now: At) -> Option<(&str, At)> {
         const CATCH_UP: usize = 3;
-        let mut times = BTreeMap::<&str, BTreeSet<At>>::new();
-        for slot in pending.iter().rev() {
-            if now.0 - slot.at.0 >= DAY {
-                return Some(slot.at);
-            }
-            let mut over = |id| {
-                let slots = times.entry(id).or_default();
-                slots.insert(slot.at);
-                slots.len() > CATCH_UP
-            };
-            let excess = match &self.activities[slot.activity] {
-                Activity::Journal(d) => over(d.agent.agent_id.as_str()),
-                Activity::Meet(m) => m.ids().into_iter().any(over),
-            };
-            if excess {
-                return Some(slot.at);
-            }
-        }
-        None
+        // Only a participant in the earliest slot can close it. Prefer the
+        // longer interval when both can cover the same meeting.
+        self.participants(first)
+            .filter_map(|id| {
+                let mut times = BTreeSet::new();
+                pending.iter().rev().find_map(|s| {
+                    if !self.participants(s).any(|agent| agent == id) {
+                        return None;
+                    }
+                    times.insert(s.at);
+                    (times.len() > CATCH_UP || now.0 - s.at.0 >= DAY).then_some((id, s.at))
+                })
+            })
+            .max_by_key(|&(_, end)| end)
     }
 
     pub(crate) fn occupied(&self, meeting: &Meeting, records: &[Record]) -> bool {
@@ -55,7 +58,7 @@ impl Schedule {
     ) -> Result<Option<Due<'_>>, WorkerError> {
         let mut seen = 0;
         let mut done = BTreeSet::new();
-        let mut through = None;
+        let mut through = BTreeMap::new();
         loop {
             let page = seat
                 .done("world", &self.owner, seen, 128)
@@ -69,14 +72,25 @@ impl Schedule {
                     return Err(WorkerError("unordered world progress".into()));
                 }
                 seen = n;
-                if key.0.starts_with("gap/") {
-                    let end = key
-                        .0
-                        .rsplit('/')
+                if let Some(gap) = key.0.strip_prefix("gap/") {
+                    let mut fields = gap.split('/');
+                    let invalid = || WorkerError("invalid gap".into());
+                    let id = fields
+                        .next()
+                        .filter(|id| valid_id(id))
+                        .ok_or_else(invalid)?;
+                    let from = fields
                         .next()
                         .and_then(|v| v.parse::<u64>().ok())
-                        .ok_or_else(|| WorkerError("invalid gap".into()))?;
-                    through = Some(At(end));
+                        .ok_or_else(invalid)?;
+                    let end = fields
+                        .next()
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .ok_or_else(invalid)?;
+                    if from > end || fields.next().is_some() {
+                        return Err(invalid());
+                    }
+                    through.insert(id.to_owned(), At(end));
                 }
                 done.insert(key.0);
             }
@@ -104,7 +118,11 @@ impl Schedule {
         let mut skipped = BTreeSet::new();
         let mut pending = Vec::new();
         for s in &self.slots {
-            if through.is_some_and(|end| s.at <= end) || skipped.contains(&s.activity) {
+            if skipped.contains(&s.activity)
+                || self
+                    .participants(s)
+                    .any(|id| through.get(id).is_some_and(|end| s.at <= *end))
+            {
                 continue;
             }
             if done.contains(&s.key) {
@@ -127,11 +145,11 @@ impl Schedule {
         let gap = if continuing {
             None
         } else {
-            self.gap_end(&pending, now)
+            self.gap(slot, &pending, now)
         };
         let key = gap.map_or_else(
             || slot.key.clone(),
-            |end| format!("gap/{}/{}", slot.at.0, end.0),
+            |(id, end)| format!("gap/{id}/{}/{}", slot.at.0, end.0),
         );
         let step = Step {
             engine: "world".into(),

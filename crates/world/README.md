@@ -17,10 +17,10 @@ performs no external action and grants no permission. Run its offline tests with
    withdrawn keys and `seen` rejects competing writes to the same place.
 3. A meeting opens without a model, records two developments and closes with
    both views and directional impressions. Absence ends it at opening. The
-   caller chooses the day slots and close. A long absence leaves one gap and
-   no invented events. An open meeting finishes before new work. The catch-up
-   limit counts three distinct waiting times per character. One shared cutoff
-   closes the older interval. Slots at least a day old also form a gap.
+   caller chooses the day slots and close. An open meeting finishes before new
+   work. Each character keeps up to three distinct waiting times less than a
+   day old. A single `gap/<character>/<from>/<to>` closes that character's
+   older slots, including meetings with them. Other entries stay due.
 
 Each optional timeline post belongs to its event and shares its commit. It has
 an author and text. The worker assigns the event time as posting time. The product decides

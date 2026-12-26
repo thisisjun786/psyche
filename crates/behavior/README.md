@@ -6,8 +6,8 @@
 use psyche_behavior::Definition;
 
 let definition = Definition {
-    product: "Harbor",
-    name: "Buoy",
+    product: "Harbor Desk",
+    name: "Dr. Kim",
     voice: "Address the reader as Skipper.",
     duties: "Check departures.",
     method: "Consult `tides` before suggesting a route.",
@@ -20,7 +20,9 @@ assert!(definition.compile(&[]).is_err());
 # Ok::<(), psyche_behavior::Invalid>(())
 ```
 
-Supply trusted configuration at session creation. `product` and `name` are identifiers of 1–64 Unicode letters or digits with internal hyphens and underscores allowed. Voice, duties and method require nonblank text. The combined limit is 128 KiB of UTF-8, including rules and required tool names.
+Supply trusted configuration at session creation. `product` and `name` are display names of 1–64 Unicode characters. Start and end each with a letter or digit. Inside a name, you can also use single spaces, dots, straight or curly apostrophes, hyphens and underscores. For example, `Harbor Desk`, `Dr. Kim`, `O'Connor` and `김 하늘` are valid. Repeated spaces, line breaks, control characters, backticks and markup are rejected.
+
+Voice, duties and method require nonblank text. The combined limit is 128 KiB of UTF-8, including rules and required tool names.
 
 List required tools in `needs` or use `&[]` when none are required. Pass the actual session inventory to `compile` or `Behavior::new`. A missing tool prevents opening the session. Backticks are ordinary text. A branch name like `main` has no effect on tool selection. For a method mentioning `send_mail(to, text)`, declare `needs: &["send_mail"]` if the tool is required. The list adds no instruction bytes.
 

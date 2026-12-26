@@ -14,11 +14,11 @@ pub const MAX_BYTES: usize = 128 * 1024;
 /// Trusted, stable product configuration. Use notes for changing facts.
 #[derive(Clone, Copy)]
 pub struct Definition<'a> {
-    /// Product identifier.
+    /// Product display name.
     pub product: &'a str,
     /// Optional rules shared by the product's agents.
     pub rules: &'a str,
-    /// Agent identifier.
+    /// Agent display name.
     pub name: &'a str,
     /// How the agent addresses the person.
     pub voice: &'a str,
@@ -36,7 +36,7 @@ pub struct Definition<'a> {
 pub enum Invalid {
     /// A required field has no content.
     Missing(&'static str),
-    /// An identifier could change the structure of the instructions.
+    /// A display name could change the structure of the instructions.
     Name(&'static str),
     /// The combined definition exceeds the input budget.
     Oversize,
@@ -52,7 +52,8 @@ impl fmt::Display for Invalid {
             Self::Missing(field) => write!(f, "provide a nonblank {field}"),
             Self::Name(field) => write!(
                 f,
-                "use 1–64 letters or digits for {field}, with optional internal hyphens or underscores"
+                "use 1–64 characters for {field}, starting and ending with a letter or digit. \
+                 Inside, allow letters, digits, single spaces, dots, apostrophes, hyphens and underscores"
             ),
             Self::Oversize => write!(
                 f,
@@ -66,13 +67,14 @@ impl fmt::Display for Invalid {
 
 impl std::error::Error for Invalid {}
 
-fn identifier(field: &'static str, value: &str) -> Result<(), Invalid> {
+fn display_name(field: &'static str, value: &str) -> Result<(), Invalid> {
     if value.chars().count() > 64
         || !value.starts_with(char::is_alphanumeric)
         || !value.ends_with(char::is_alphanumeric)
+        || value.contains("  ")
         || !value
             .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '\'' | '’' | '-' | '_'))
     {
         return Err(Invalid::Name(field));
     }
@@ -111,8 +113,8 @@ impl Definition<'_> {
                 return Err(Invalid::Missing(field));
             }
         }
-        identifier("product", product)?;
-        identifier("name", name)?;
+        display_name("product", product)?;
+        display_name("name", name)?;
         for &tool in needs {
             remaining = remaining.checked_sub(tool.len()).ok_or(Invalid::Oversize)?;
             if tool.trim().is_empty() {

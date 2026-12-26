@@ -1,6 +1,7 @@
-//! Integration tests for the live World engine runner (`core/src/world/runner.rs`, lina#1635).
+//! Integration tests for the live World engine runner (`world-engine/src/world/runner.rs`, lina#1635).
 
 #[allow(dead_code, reason = "standalone test uses a subset of support helpers")]
+#[path = "../../core/tests/support/mod.rs"]
 mod support;
 
 use std::collections::BTreeMap;

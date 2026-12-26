@@ -62,7 +62,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | **Icarus** | [`agent-runtime/`](agent-runtime/README.md) holds the runtime that LINA uses for sessions, model calls and tools. It builds here. Its checks do not run in this repository's CI yet |
 | **Pieria** | [`behavior-engine/`](behavior-engine/prompts/base/) holds the three base prompts that every agent of LINA starts from |
 | **Moirai** | [`cognition-engine/`](cognition-engine/README.md) holds the trust ranking, the ontology rules and the packing of memories. The parts that write to the database are in `core/src/memory` |
-| **Cradle** | [`world-engine/`](world-engine/README.md) describes the planned engine. `core/src/world` holds the records of the world |
+| **Cradle** | [`world-engine/`](world-engine/README.md) holds the simulation and its runner tests. Agent identity stays in `core/src/world` |
 | **Mnemosyne** | [`storage-engine/`](storage-engine/README.md) holds the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](storage-engine/postgres/server/README.md) |
 | **Larnax** | [`method-engine/`](method-engine/README.md) holds the reviewed workflows, kits and skills. The code that selects them is not in this folder yet |
 | **RIYA** | [`model-gateway/`](model-gateway/README.md) describes the planned gateway. For now Psyche connects to Magpie with an address and a key |

@@ -61,13 +61,13 @@ covered core/src/memory/summaries.rs
 covered core/src/memory/tastes.rs
 covered core/src/memory/trust.rs
 covered core/src/talk/bond_guard.rs
-covered core/src/world/character.rs
-covered core/src/world/encounters.rs
-covered core/src/world/events.rs
-covered core/src/world/models.rs
-covered core/src/world/runner.rs
-covered core/src/world/switch.rs
-covered core/src/world/whereabouts.rs
+covered world-engine/src/world/character.rs
+covered world-engine/src/world/encounters.rs
+covered world-engine/src/world/events.rs
+covered world-engine/src/world/models.rs
+covered world-engine/src/world/runner.rs
+covered world-engine/src/world/switch.rs
+covered world-engine/src/world/whereabouts.rs
 
 excluded cognition-engine/Cargo.toml: package manifest
 excluded cognition-engine/README.md: documentation
@@ -109,3 +109,5 @@ excluded core/src/world/folders.rs: one-time move of agent state folders
 excluded core/src/world/others.rs: agent identity, needed with World off
 excluded core/src/world/read.rs: agent and person identity, needed with World off
 excluded core/src/world/responsibilities.rs: who handles new work, the same with World on or off
+excluded world-engine/tests/world_runner.rs: integration tests under the repository licence
+excluded world-engine/tests/world_runner_live.rs: integration tests under the repository licence

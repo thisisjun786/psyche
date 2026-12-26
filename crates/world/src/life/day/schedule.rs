@@ -96,14 +96,12 @@ impl Day<'_> {
 
     fn change(&self, v: &Value, done: &mut Changes) -> Option<PlanMove> {
         if v["move"] == "new" {
-            let next = if v["next"].is_null() {
-                None
-            } else {
-                Some(self.next(&v["next"])?)
-            };
             let aim = text(&v["purpose"])?;
             let own = std::slice::from_ref(&self.who.id);
-            let next = next.filter(|n| self.reaches(n) && self.free(n, "", own, done));
+            // A first step that cannot be leaves the plan without a date.
+            let next = self
+                .next(&v["next"])
+                .filter(|n| self.reaches(n) && self.free(n, "", own, done));
             done.times.extend(next.as_ref().map(|n| n.at));
             return Some(PlanMove::New { aim, next });
         }

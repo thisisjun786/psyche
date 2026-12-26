@@ -11,6 +11,7 @@ PostgreSQL schema, migrations, bootstrap scripts, object-rename metadata, and th
 - `src/large_files.rs`: S3-compatible and built-in large-file blob store (`LargeFiles`, signed transfers, GC pinning).
 - `postgres/migrations/`: forward-only, immutable SQL migrations (`NNNN_<snake_case>.sql`). Never edit or delete an applied migration.
 - `postgres/compose.yaml`: pinned `pgvector/pgvector` image and container configuration for PostgreSQL.
+- `postgres/server/`: build and test of the PostgreSQL that comes with storage, for a product that does not connect to one already running ([README](postgres/server/README.md)).
 - `postgres/initdb/`: first-start initialization scripts creating the roles and database extensions.
 - `postgres/renames.tsv`: map of renamed store objects, from before `0206` and later, to their current names for `data report --before`.
 

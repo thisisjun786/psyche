@@ -14,6 +14,7 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 | HTTP clients | `storage/src/http_client.rs` |
 | First start: roles, extensions, row security | `storage/postgres/initdb/10-lina-store.sh` |
 | Image and settings of the database | `storage/postgres/compose.yaml` |
+| Build of the PostgreSQL that comes with storage | `storage/postgres/server/` |
 | Old names and their current ones | `storage/postgres/renames.tsv` |
 | How migrations get into the binary | `core/build.rs` |
 | Backup, restore, check, data report | `core/src/cli/` |

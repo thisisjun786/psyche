@@ -115,6 +115,12 @@ pub trait View: Send + Sync {
         owner: &'a Owner,
         seqs: &'a [u64],
     ) -> BoxFuture<'a, Result<Vec<Kept>, Unsure>>;
+    /// Standing verdicts that touch any of these claims, each once, by record number. Reason, boundary and time are here.
+    fn verdicts<'a>(
+        &'a self,
+        owner: &'a Owner,
+        seqs: &'a [u64],
+    ) -> BoxFuture<'a, Result<Vec<(u64, Verdict)>, Unsure>>;
     /// The lines themselves, each with `around` lines before and after from the same session, in order, once each.
     fn lines<'a>(
         &'a self,

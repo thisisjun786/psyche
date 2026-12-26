@@ -14,6 +14,8 @@ pub struct Material {
     pub fresh: Vec<Kept>,
     /// Standing claims near the fresh ones, replaced versions included.
     pub near: Vec<Kept>,
+    /// Standing verdicts that touch any claim above.
+    pub verdicts: Vec<(u64, Verdict)>,
     /// Original lines under both, each once, in order.
     pub said: Vec<Said>,
     /// Whose understanding this is. An agent never reads another holder's `Reading`.

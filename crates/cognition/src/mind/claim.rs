@@ -153,6 +153,8 @@ pub struct Verdict {
     pub standing: Standing,
     /// Where the earlier one ends, for `Changed` and `Ended`. `None` leaves the end unknown.
     pub boundary: Option<Moment>,
+    /// When the owner came to judge so. An answer as of an earlier time does not know this verdict.
+    pub learned_at: Moment,
 }
 
 impl Verdict {

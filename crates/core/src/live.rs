@@ -16,7 +16,18 @@ use std::path::Path;
 use std::sync::{Arc, mpsc::SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub struct App;
+#[derive(Default)]
+pub struct App {
+    signals: bool,
+}
+
+impl App {
+    /// Only the executable owns process-wide signal handling.
+    #[must_use]
+    pub fn command() -> Self {
+        Self { signals: true }
+    }
+}
 
 struct Wall;
 impl Clock for Wall {
@@ -223,6 +234,11 @@ impl Backend for App {
             None
         };
         let with_words = first.is_some();
+        let interrupted = if self.signals {
+            Some(crate::signals::listen(&rt, events.clone())?)
+        } else {
+            None
+        };
         let live = rt
             .block_on(Icarus::new(parts).open(key.clone(), opening, how, first))
             .map_err(|e| match e {
@@ -233,6 +249,14 @@ impl Backend for App {
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;
         }
-        Bridge::new(rt, live, db, key, events, resumed, with_words)
+        Bridge::new(
+            rt,
+            live,
+            db,
+            key,
+            events,
+            (resumed, with_words),
+            interrupted,
+        )
     }
 }

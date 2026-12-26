@@ -23,4 +23,7 @@ psyche-model = { path = "../model" }
 psyche-permission = { path = "../permission" }
 psyche-runtime = { path = "../runtime" }
 psyche-tools = { path = "../tools" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+
+[dev-dependencies]
+tempfile = "3"

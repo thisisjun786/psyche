@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::process::Command;
+use std::sync::{Arc, Mutex, Once};
+use std::time::Duration;
+
+pub fn binary() -> Command {
+    // Cargo builds the core binary for integration tests but omits binaries
+    // of dependencies. Build its real sibling in the same target directory.
+    static BUILD: Once = Once::new();
+    BUILD.call_once(|| {
+        let mut build = Command::new(env!("CARGO"));
+        build.args([
+            "build",
+            "--locked",
+            "-p",
+            "psyche-tools",
+            "--bin",
+            "psyche-worker",
+        ]);
+        if !cfg!(debug_assertions) {
+            build.arg("--release");
+        }
+        assert!(build.status().unwrap().success());
+    });
+    let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
+    command.env_clear();
+    command
+}
+
+pub struct Gateway {
+    url: String,
+    seen: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Gateway {
+    pub fn new(replies: Vec<String>) -> Self {
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}/v1", server.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        std::thread::spawn(move || {
+            for reply in replies {
+                let (mut stream, _) = server.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                let mut input = BufReader::new(&mut stream);
+                let mut length = None;
+                for line in input.by_ref().lines() {
+                    let line = line.unwrap();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = line.split_once(':')
+                        && k.eq_ignore_ascii_case("content-length")
+                    {
+                        length = Some(v.trim().parse::<usize>().unwrap());
+                    }
+                }
+                let mut bytes = vec![0; length.unwrap()];
+                input.read_exact(&mut bytes).unwrap();
+                requests
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_slice(&bytes).unwrap());
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",reply.len()).unwrap();
+            }
+        });
+        Self { url, seen }
+    }
+
+    pub fn base_url(&self) -> String {
+        self.url.clone()
+    }
+    pub fn requests(&self) -> Vec<Value> {
+        self.seen.lock().unwrap().clone()
+    }
+}

@@ -294,7 +294,7 @@ fn offline_cache_reports_unknown_positions_while_the_writer_is_open() {
         jsonl: true,
     };
     let exit = execute(
-        &App,
+        &App::default(),
         command,
         &script.dir,
         io::empty(),

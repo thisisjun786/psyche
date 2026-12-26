@@ -9,6 +9,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::mpsc::{Receiver, SyncSender};
 
 pub enum Input {
+    Signal(Exit),
     Command(Request),
     Line(String),
     Live(Box<Event>),
@@ -126,6 +127,7 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
     for input in events {
         let mut replay = false;
         let responses = match input {
+            Input::Signal(exit) => return Ok(exit),
             Input::Eof => {
                 eof = true;
                 vec![]

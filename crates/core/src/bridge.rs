@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
+    interrupted: Option<crate::signals::Interrupted>,
     live: Live,
     journal: Journal,
     pump: JoinHandle<()>,
@@ -196,8 +197,8 @@ impl Bridge {
         db: Sessions,
         key: SessionKey,
         events: SyncSender<Input>,
-        resumed: bool,
-        first: bool,
+        (resumed, first): (bool, bool),
+        interrupted: Option<crate::signals::Interrupted>,
     ) -> Result<Self, Failure> {
         let journal = Journal { db, key };
         let announce = |event| {
@@ -282,6 +283,7 @@ impl Bridge {
             }
         });
         Ok(Self {
+            interrupted,
             rt,
             live,
             journal,
@@ -450,6 +452,13 @@ impl Connection for Bridge {
 
     fn close(self) -> io::Result<()> {
         self.pump.abort();
+        if self
+            .interrupted
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+        {
+            self.rt
+                .block_on(crate::signals::confirm(|| self.live.stop()))?;
+        }
         let result = self.rt.block_on(self.live.close());
         if let Err(error) = self.rt.block_on(self.pump)
             && !error.is_cancelled()

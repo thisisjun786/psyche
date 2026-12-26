@@ -73,6 +73,7 @@ Exit codes:
   0 success     1 failure         2 bad input     3 configuration error
   4 session error                 5 chat input ended with an open question
   6 refused act                   7 unknown act outcome     130 stopped
+  143 confirmed SIGTERM stop      Second signal forces exit 1
 If several apply, the first of 1, 7, 6 wins. Run reports all problems on
 stderr, naming refused tools and tools with unknown outcomes. A complete
 answer still goes to stdout with exit code 6 or 7.
@@ -161,6 +162,7 @@ pub enum Exit {
     /// At least one tool action had an unknown outcome.
     Unknown = 7,
     Stopped = 130,
+    Terminated = 143,
 }
 
 impl From<Exit> for ExitCode {
@@ -819,6 +821,7 @@ mod tests {
             (Exit::Refused, 6),
             (Exit::Unknown, 7),
             (Exit::Stopped, 130),
+            (Exit::Terminated, 143),
         ] {
             assert_eq!(ExitCode::from(exit), ExitCode::from(code));
         }

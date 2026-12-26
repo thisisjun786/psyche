@@ -104,6 +104,12 @@ the outcome is unknown so the model can continue.
 | 6 | A tool act was refused |
 | 7 | A tool act has an unknown outcome |
 | 130 | Confirmed stop |
+| 143 | Confirmed stop after SIGTERM |
+
+In chat, run and RPC, SIGINT or SIGTERM requests a stop and waits for
+the runtime to confirm the tools are gone. SIGINT returns 130. If shutdown
+cannot be confirmed, the command warns and returns 1. A second signal
+while waiting forces an immediate exit with the same warning and code 1.
 
 If several apply, the first of 1, 7, 6 wins. `run` reports all problems on
 stderr, naming refused tools and tools with unknown outcomes. A complete

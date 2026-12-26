@@ -23,12 +23,12 @@ fn start() -> Result<Exit, Failure> {
         config::gateway().map_err(|message| Failure(Exit::Config, message))?;
     }
     program::execute(
-        &psyche_core::live::App,
+        &psyche_core::live::App::command(),
         command,
         &std::env::current_dir()?,
         io::BufReader::new(io::stdin()),
         &mut io::stdout().lock(),
-        &mut io::stderr().lock(),
+        &mut io::stderr(),
     )
 }
 

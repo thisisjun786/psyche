@@ -54,6 +54,12 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                                     Known {
                                         how: How::Saw,
                                         with: vec![v.agent.clone()],
+                                        // What was meant for someone absent was never seen done.
+                                        what: if v.missed.is_empty() {
+                                            item.what.clone()
+                                        } else {
+                                            String::new()
+                                        },
                                         ..item.clone()
                                     },
                                 );

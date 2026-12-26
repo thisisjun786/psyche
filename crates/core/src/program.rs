@@ -65,7 +65,7 @@ impl Folder {
 pub trait Backend {
     type Live: Connection;
     fn list(&self, dir: &Path) -> Result<Vec<Row>, Failure>;
-    fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<psyche_types::Item>, Failure>;
+    fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<listing::CacheReceipt>, Failure>;
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure>;
     /// Queue Ready, then Accepted (ID 1) for Run after settling survivors.
     fn open(
@@ -119,13 +119,30 @@ pub fn execute(
             session,
             jsonl,
         } => {
-            let items = backend.receipts(&folder(sessions)?, &session)?;
-            let events = items.iter().filter_map(crate::protocol::usage);
-            if jsonl {
-                listing::cache(out, events)?;
+            let dir = folder(sessions)?;
+            let all = session.is_empty();
+            let names = if all {
+                let mut names: Vec<_> = backend.list(&dir)?.into_iter().map(|row| row.id).collect();
+                names.sort_unstable();
+                names
             } else {
-                listing::table(out, events)?;
+                vec![session]
+            };
+            if all && !jsonl {
+                listing::table_header(out, true)?;
             }
+            for name in names {
+                let receipts = backend.receipts(&dir, &name)?;
+                if jsonl {
+                    listing::conversation(out, &name, &receipts)?;
+                } else {
+                    if !all {
+                        listing::table_header(out, false)?;
+                    }
+                    listing::table_rows(out, all.then_some(name.as_str()), &receipts)?;
+                }
+            }
+            out.flush()?;
             return Ok(Exit::Success);
         }
         Command::Fork {

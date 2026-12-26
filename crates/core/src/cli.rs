@@ -15,14 +15,12 @@ Usage:
                                        Continue a session (default: latest)
   psyche fork [--sessions DIR] SESSION NEW_ID
                                        Copy a session to a fresh ID
-  psyche cache [--sessions DIR] [--session] ID [--jsonl]
-                                       Show cache use and misses by request
+  psyche cache [--sessions DIR] [[--session] ID] [--jsonl]
+                                       Show cache use for one or all sessions
   psyche -h, --help                     Show this help
   psyche -V, --version                  Show the version
 
-This build includes the command interface. The live runtime and session
-index are not linked yet. Live commands check ICARUS_BASE_URL and
-ICARUS_API_KEY before reporting the missing runtime.
+Live commands require ICARUS_BASE_URL and ICARUS_API_KEY.
 
 Run and inspect a session:
   psyche run --model M --effort E --sessions DIR [--session NAME] TEXT
@@ -41,6 +39,11 @@ OPTIONS for chat, run and rpc:
   --instructions TEXT          Replace the default instructions
   --append-instructions TEXT   Append instructions in order (repeatable)
 
+Engine selection for chat and run:
+  --engines NAME[,NAME...]     Select from pieria, moirai and cradle
+                               Overrides PSYCHE_ENGINES (default: pieria,moirai)
+  --engines none               Disable all engines
+
 INPUT for chat and run combines these parts in command-line order:
   --file PATH                  Include file contents (repeatable)
   --stdin                      Include standard input once
@@ -48,6 +51,7 @@ INPUT for chat and run combines these parts in command-line order:
                                leading dash and put that argument last.
 
 Run only:
+  --wait-engines               Wait for the selected engines before exiting
   --jsonl                      Stream events instead of printing the answer text
   --allow NAME[,NAME]          Allow listed tools for new acts this invocation
   --allow all                  Allow all tools for new acts this invocation
@@ -112,6 +116,7 @@ pub enum Command {
     },
     Cache {
         sessions: Option<PathBuf>,
+        /// An omitted ID selects all sessions and is represented by "".
         session: String,
         jsonl: bool,
     },
@@ -123,6 +128,8 @@ pub enum Command {
 pub struct Options {
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub engines: Option<String>,
+    pub wait_engines: bool,
     pub sessions: Option<PathBuf>,
     /// Open or create this ID, or generate a new ID if absent.
     pub session: Option<String>,
@@ -241,7 +248,7 @@ fn session_command(
         }),
         "cache" => Ok(Command::Cache {
             sessions,
-            session: session_id(session.ok_or("cache requires a session ID")?)?,
+            session: session.map(session_id).transpose()?.unwrap_or_default(),
             jsonl,
         }),
         _ => Err("unknown session command"),
@@ -300,6 +307,14 @@ fn conversation(
             }
             "--effort" if options.effort.is_none() => {
                 options.effort = Some(option_value(args.next())?);
+            }
+            "--engines" if mode != Mode::Rpc && options.engines.is_none() => {
+                let list = option_value(args.next())?;
+                crate::config::engine_names(&list)?;
+                options.engines = Some(list);
+            }
+            "--wait-engines" if mode == Mode::Run && !options.wait_engines => {
+                options.wait_engines = true;
             }
             "--sessions" if options.sessions.is_none() => {
                 options.sessions = Some(option_value(args.next())?.into());
@@ -395,6 +410,14 @@ mod tests {
                 sessions: None,
                 session: "Project notes".into(),
                 new_id: "next-1".into(),
+            })
+        );
+        assert_eq!(
+            parse_words(&["cache"]),
+            Ok(Command::Cache {
+                sessions: None,
+                session: String::new(),
+                jsonl: false,
             })
         );
         assert_eq!(
@@ -537,6 +560,33 @@ mod tests {
                     ..Options::default()
                 },
                 input: vec![Input::Text("--session".into())],
+                jsonl: false,
+                allow: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn chat_selects_engines_and_run_can_wait_for_them() {
+        assert_eq!(
+            parse_words(&["--engines", "none"]),
+            Ok(Command::Chat {
+                options: Options {
+                    engines: Some("none".into()),
+                    ..Options::default()
+                },
+                input: vec![],
+            })
+        );
+        assert_eq!(
+            parse_words(&["run", "--engines", "pieria,moirai", "--wait-engines", "go"]),
+            Ok(Command::Run {
+                options: Options {
+                    engines: Some("pieria,moirai".into()),
+                    wait_engines: true,
+                    ..Options::default()
+                },
+                input: vec![Input::Text("go".into())],
                 jsonl: false,
                 allow: vec![],
             })
@@ -717,7 +767,15 @@ mod tests {
             &["fork"],
             &["fork", "s"],
             &["fork", "s", "new", "extra"],
-            &["cache"],
+            &["cache", "--session"],
+            &["--engines", "private-input"],
+            &["chat", "--engines", "pieria", "--engines", "moirai"],
+            &["run", "--engines", "none,moirai", "go"],
+            &["run", "--engines"],
+            &["rpc", "--engines", "none"],
+            &["chat", "--wait-engines"],
+            &["rpc", "--wait-engines"],
+            &["run", "--wait-engines", "--wait-engines", "go"],
             &["cache", "s", "private-input"],
             &["resume", "private-input/"],
             &["rpc", "--session"],

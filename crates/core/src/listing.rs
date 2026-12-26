@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Read-only CLI views of sessions and recorded model usage.
 use crate::{cli::valid_session, protocol::Event};
+use psyche_types::{Receipt, Reset, RunId};
 use std::io::{self, Write};
 
 #[derive(Debug)]
@@ -74,8 +75,82 @@ pub fn cache(out: &mut impl Write, events: impl IntoIterator<Item = Event>) -> i
     report(events, |event| event.send(out))
 }
 
+/// Sequence and run are available together only when reading a journal entry.
+pub type CacheReceipt = (Option<(u64, RunId)>, Receipt);
+
+/// Keep journal positions when the backend supplies them.
+pub(crate) fn conversation(
+    out: &mut impl Write,
+    session: &str,
+    receipts: &[CacheReceipt],
+) -> io::Result<()> {
+    for (position, receipt) in receipts {
+        let (seq, run) = position.map(|(seq, run)| (seq, run.0.to_string())).unzip();
+        let reset = receipt.reset.map(|reason| match reason {
+            Reset::Shortened => "shortened",
+            Reset::ModelChanged => "model_changed",
+            Reset::Withdrawn => "withdrawn",
+        });
+        let row = serde_json::json!({
+            "type": "usage", "engine": null, "session": session, "seq": seq, "run": run,
+            "request": receipt.request, "attempt": receipt.attempt,
+            "model": receipt.model, "used": receipt.actual_model,
+            "format": receipt.format.name(), "account": receipt.account,
+            "sent_ms": receipt.sent_ms, "first_ms": receipt.first_piece_ms,
+            "ended_ms": receipt.ended_ms, "front_length": receipt.front_len,
+            "front": base16ct::lower::encode_string(&receipt.front), "reset": reset,
+            "plain": receipt.plain, "read": receipt.read, "written": receipt.written,
+            "output": receipt.output, "miss": receipt.miss_reason,
+        });
+        serde_json::to_writer(&mut *out, &row).map_err(io::Error::other)?;
+        writeln!(out)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn table_header(out: &mut impl Write, all: bool) -> io::Result<()> {
+    if all {
+        write!(out, "SESSION\t")?;
+    }
+    writeln!(out, "REQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS")
+}
+
+fn measurements(
+    out: &mut impl Write,
+    counts: [Option<u64>; 4],
+    miss: Option<&str>,
+) -> io::Result<()> {
+    for count in counts {
+        match count {
+            Some(value) => write!(out, "\t{value}")?,
+            None => write!(out, "\t?")?,
+        }
+    }
+    let reason = serde_json::to_string(miss.unwrap_or("-")).map_err(io::Error::other)?;
+    writeln!(out, "\t{}", &reason[1..reason.len() - 1])
+}
+
+pub(crate) fn table_rows(
+    out: &mut impl Write,
+    session: Option<&str>,
+    receipts: &[CacheReceipt],
+) -> io::Result<()> {
+    for (_, receipt) in receipts {
+        if let Some(name) = session {
+            write!(out, "{}\t", name.escape_debug())?;
+        }
+        write!(out, "{}\t{}", receipt.request, receipt.attempt)?;
+        measurements(
+            out,
+            [receipt.plain, receipt.read, receipt.written, receipt.output],
+            receipt.miss_reason.as_deref(),
+        )?;
+    }
+    Ok(())
+}
+
 pub fn table(out: &mut impl Write, events: impl IntoIterator<Item = Event>) -> io::Result<()> {
-    writeln!(out, "REQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS")?;
+    table_header(out, false)?;
     report(events, |event| {
         if let Event::Usage {
             request,
@@ -88,20 +163,8 @@ pub fn table(out: &mut impl Write, events: impl IntoIterator<Item = Event>) -> i
             ..
         } = event
         {
-            let n = |value: Option<u64>| value.map_or_else(|| "?".into(), |v| v.to_string());
-            let reason = match miss {
-                Some(m) => serde_json::to_string(&m).map_err(io::Error::other)?,
-                None => "-".into(),
-            };
-            writeln!(
-                out,
-                "{request}\t{attempt}\t{}\t{}\t{}\t{}\t{}",
-                n(plain),
-                n(read),
-                n(written),
-                n(output),
-                reason.trim_matches('"')
-            )?;
+            write!(out, "{request}\t{attempt}")?;
+            measurements(out, [plain, read, written, output], miss.as_deref())?;
         }
         Ok(())
     })

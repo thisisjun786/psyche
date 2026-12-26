@@ -3,7 +3,7 @@
 
 use psyche_core::cli::{self, Command, Exit};
 use psyche_core::config;
-use psyche_core::program::Failure;
+use psyche_core::program::{self, Failure};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -16,27 +16,20 @@ fn start() -> Result<Exit, Failure> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let command = cli::parse(args).map_err(|message| Failure(Exit::Usage, message))?;
-    match command {
-        Command::Help => io::stdout().lock().write_all(cli::HELP.as_bytes())?,
-        Command::Version => io::stdout().lock().write_all(cli::VERSION.as_bytes())?,
-        Command::Sessions { .. } | Command::Cache { .. } | Command::Fork { .. } => {
-            return Err(Failure(
-                Exit::Failed,
-                "the session index is not linked in this build",
-            ));
-        }
-        Command::Chat { .. }
-        | Command::Run { .. }
-        | Command::Resume { .. }
-        | Command::Rpc { .. } => {
-            config::gateway().map_err(|message| Failure(Exit::Config, message))?;
-            return Err(Failure(
-                Exit::Failed,
-                "the live runtime is not linked in this build",
-            ));
-        }
+    if matches!(
+        command,
+        Command::Chat { .. } | Command::Run { .. } | Command::Resume { .. } | Command::Rpc { .. }
+    ) {
+        config::gateway().map_err(|message| Failure(Exit::Config, message))?;
     }
-    Ok(Exit::Success)
+    program::execute(
+        &psyche_core::live::App,
+        command,
+        &std::env::current_dir()?,
+        io::BufReader::new(io::stdin()),
+        &mut io::stdout().lock(),
+        &mut io::stderr().lock(),
+    )
 }
 
 fn main() -> ExitCode {

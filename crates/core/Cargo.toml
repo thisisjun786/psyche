@@ -17,8 +17,10 @@ psyche-outlets = { path = "../outlets" }
 psyche-record = { path = "../record" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 
-[dev-dependencies]
 psyche-model = { path = "../model" }
 psyche-permission = { path = "../permission" }
-tokio = { version = "1", features = ["rt", "macros"] }
+psyche-runtime = { path = "../runtime" }
+psyche-tools = { path = "../tools" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

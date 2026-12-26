@@ -214,14 +214,16 @@ fn measure(format: Format) {
         rows,
         [
             json!({
-                "type":"usage","seq":4,"run":"1","request":1,"attempt":1,
+                "type":"usage","engine":null,"session":"NAME",
+                "seq":4,"run":"1","request":1,"attempt":1,
                 "model":"M","used":"served","format":format.name(),"account":"test",
                 "sent_ms":1700000001000_u64,"first_ms":1700000001150_u64,"ended_ms":1700000001400_u64,
                 "front_length":len1,"front":hash1,"reset":null,
                 "plain":64,"read":0,"written":1024,"output":8,"miss":"first"
             }),
             json!({
-                "type":"usage","seq":9,"run":"2","request":2,"attempt":1,
+                "type":"usage","engine":null,"session":"NAME",
+                "seq":9,"run":"2","request":2,"attempt":1,
                 "model":"M","used":"served","format":format.name(),"account":"test",
                 "sent_ms":1700000002000_u64,"first_ms":1700000002150_u64,"ended_ms":1700000002400_u64,
                 "front_length":len2,"front":hash2,"reset":null,
@@ -267,6 +269,20 @@ fn fork_resolves_a_name_and_resume_opens_only_the_selected_id() {
     assert_eq!(
         success(&script, &["cache", "--sessions", "DIR", "copy"], ""),
         "REQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS\n1\t1\t64\t0\t1024\t8\tfirst\n"
+    );
+    let all = success(&script, &["cache", "--sessions", "DIR", "--jsonl"], "");
+    let rows: Vec<Value> = all
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["session"], "copy");
+    assert_eq!(rows[1]["session"], "source");
+    assert_eq!(
+        success(&script, &["cache", "--sessions", "DIR"], ""),
+        "SESSION\tREQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS\n\
+         copy\t1\t1\t64\t0\t1024\t8\tfirst\n\
+         source\t1\t1\t64\t0\t1024\t8\tfirst\n"
     );
     for (selector, id) in [("Project notes", "source"), ("copy", "copy")] {
         assert_eq!(
@@ -387,7 +403,10 @@ fn one_hundred_parallel_sessions_keep_prompts_events_and_receipts_separate() {
                     &["cache", "--sessions", "DIR", &session, "--jsonl"],
                     "",
                 );
-                assert_eq!(serde_json::from_str::<Event>(&cache).unwrap(), events[2]);
+                let mut expected = serde_json::to_value(&events[2]).unwrap();
+                expected["engine"] = Value::Null;
+                expected["session"] = json!(session);
+                assert_eq!(serde_json::from_str::<Value>(&cache).unwrap(), expected);
             });
         }
     });

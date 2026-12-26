@@ -32,7 +32,7 @@ fn local_commands_work_without_a_home_or_gateway() {
         &["cache", "example"],
         &["fork", "source", "copy"],
     ] {
-        failure(binary(args).output().unwrap(), 1, "session index");
+        failure(binary(args).output().unwrap(), 3, "PSYCHE_HOME");
     }
 }
 
@@ -53,6 +53,6 @@ fn live_commands_require_both_settings_and_never_echo_values() {
         cmd.env("ICARUS_BASE_URL", &endpoint);
         failure(cmd.output().unwrap(), 3, "ICARUS_API_KEY");
         cmd.env("ICARUS_API_KEY", "private-marker");
-        failure(cmd.output().unwrap(), 1, "live runtime");
+        failure(cmd.output().unwrap(), 3, "PSYCHE_HOME");
     }
 }

@@ -3,7 +3,7 @@
 use psyche_core::cli::{Exit, Options};
 use psyche_core::guides::Snapshot;
 use psyche_core::input;
-use psyche_core::listing::Row;
+use psyche_core::listing::{CacheReceipt, Row};
 use psyche_core::program::{Backend, Connection, Failure, Folder, Start};
 use psyche_core::protocol::{self, Event, Outcome, QuestionReason, Request};
 use psyche_core::session::Input;
@@ -263,6 +263,58 @@ impl Journal {
 }
 
 #[test]
+fn offline_cache_reports_unknown_positions_while_the_writer_is_open() {
+    use psyche_core::{cli::Command, live::App, program::execute};
+
+    let script = Script::default();
+    let key = SessionKey {
+        owner: Owner::new("psyche", "local", "core").unwrap(),
+        name: "offline".into(),
+    };
+    let store = psyche_record::Sessions::at(&script.dir)
+        .create(&key)
+        .unwrap();
+    let runtime = Builder::new_current_thread().build().unwrap();
+    let gate = Gate::new(Box::new(Deny));
+    let session = runtime
+        .block_on(Session::open(key, RunId(27), &gate, store))
+        .unwrap();
+    let mut journal = Journal { runtime, session };
+    let options = Options::default();
+    let folder = Folder::at(&script.dir, vec![], &options).unwrap();
+    journal.opening(&options, script.format, &folder);
+    let id = journal.words("hello".into(), Delivery::Immediate);
+    journal.append(Entry::Placed(id));
+    let used = journal.attempt(&Mutex::default(), Block::Text("answer".into()));
+
+    let mut out = Vec::new();
+    let command = Command::Cache {
+        sessions: Some(script.dir.clone()),
+        session: "offline".into(),
+        jsonl: true,
+    };
+    let exit = execute(
+        &App,
+        command,
+        &script.dir,
+        io::empty(),
+        &mut out,
+        &mut io::sink(),
+    )
+    .unwrap();
+    assert_eq!(exit, Exit::Success);
+    let mut expected = serde_json::to_value(protocol::usage(&used).unwrap()).unwrap();
+    expected["seq"] = serde_json::Value::Null;
+    expected["run"] = serde_json::Value::Null;
+    expected["engine"] = serde_json::Value::Null;
+    expected["session"] = "offline".into();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out).unwrap(),
+        expected
+    );
+}
+
+#[test]
 fn reopened_permission_uses_first_proposal_and_exact_revised_arguments() {
     let script = Script::default();
     drop(script.interrupted());
@@ -351,12 +403,15 @@ impl Backend for Script {
             .collect())
     }
 
-    fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<Item>, Failure> {
+    fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<CacheReceipt>, Failure> {
         assert_eq!(dir, Path::new("DIR"));
         Ok(self
             .items(session)
             .into_iter()
-            .filter(|item| matches!(item.event, Entry::Used(_)))
+            .filter_map(|item| match item.event {
+                Entry::Used(receipt) => Some((Some((item.seq, item.run)), *receipt)),
+                _ => None,
+            })
             .collect())
     }
 

@@ -4,8 +4,8 @@
 
 See the [Psyche Core license](LICENSE).
 
-The [library](README.md) exercises this interface with a scripted runtime.
-Once the live runtime is linked, launch `psyche rpc` for a new session or `psyche rpc --session SESSION` to
+Follow the [installation guide](README.md).
+Launch `psyche rpc` for a new session or `psyche rpc --session SESSION` to
 open or create a known ID. One process serves one session. Wait for `ready`. Write one UTF-8
 JSON object per line to stdin and read flushed lines from stdout continuously.
 Diagnostics go to stderr. End each request with LF. The limit is 1 MiB
@@ -131,7 +131,11 @@ may still quote a withdrawn fact. Start fresh to exclude those answers.
 An error without a run rejects a request. `id` is null when unreadable.
 On EOF let accepted work finish. A pending question stays unanswered.
 
-`cache --jsonl` emits one `usage` object per attempt. `sent_ms`, `first_ms`
+`cache --jsonl` emits one `usage` object per conversation attempt with
+`session` set to the session ID and `engine` set to null. Without a session
+selector it lists all local conversations. The offline receipt reader
+returns null for `seq` and `run` when it lacks the journal positions.
+`sent_ms`, `first_ms`
 and `ended_ms` are Unix milliseconds. `first_ms` is null when no piece came. Only a gap
 over one hour permits `expired`. A five-to-sixty minute gap alone leaves
 the reason `unknown`. `front` is the fingerprint of the request prefix.

@@ -8,15 +8,14 @@ From the repository root, use the pinned Rust toolchain to install and
 start the command interface. Put Cargo's install directory on your `PATH`.
 
 ```sh
-cargo install --locked --path crates/core && psyche --help
+cargo install --locked --path crates/tools && cargo install --locked --path crates/core && psyche --help
 ```
 
-`psyche --version` works without settings. In this build, live commands
-check `ICARUS_BASE_URL` and `ICARUS_API_KEY` and exit 3 if either is
-missing. With both set they exit 1 and report that the live runtime is
-missing. `sessions`, `cache` and `fork` report the missing session index
-without requiring credentials. No command sends a request or creates a
-session yet.
+`psyche --version` works without settings. Live commands require
+`ICARUS_BASE_URL` and `ICARUS_API_KEY` and exit 3 if either is missing.
+`sessions`, `cache` and `fork` work offline. Keep `psyche-worker` beside
+`psyche`. Choose a working folder that contains neither the installed
+worker nor the sessions directory.
 
 Run the library and integration tests from the repository root.
 
@@ -25,8 +24,7 @@ cargo test --locked -p psyche-core
 ```
 
 The integration tests use the file journal and both request encoders.
-The runtime handle is scripted in tests while the shared runtime is being
-built. The commands below describe the planned live interface.
+The scripted tests run without gateway credentials.
 
 ## First conversation with the live runtime
 

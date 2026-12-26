@@ -56,6 +56,49 @@ fn home_from(lookup: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, &'sta
         .ok_or("set PSYCHE_HOME or HOME")
 }
 
+/// Resolve the CLI selection first, then PSYCHE_ENGINES, in canonical order.
+///
+/// # Errors
+/// Rejects unknown, empty or repeated names and combining `none` with names.
+pub fn engines(value: Option<&str>) -> Result<Vec<String>, &'static str> {
+    engines_from(value, env::var_os("PSYCHE_ENGINES").as_deref())
+}
+
+fn engines_from(
+    value: Option<&str>,
+    configured: Option<&std::ffi::OsStr>,
+) -> Result<Vec<String>, &'static str> {
+    let selection = match (value, configured) {
+        (Some(list), _) => list,
+        (None, Some(list)) => list.to_str().ok_or("PSYCHE_ENGINES must be UTF-8")?,
+        (None, None) => "pieria,moirai",
+    };
+    let names = engine_names(selection)?;
+    Ok(names.into_iter().flatten().map(String::from).collect())
+}
+
+const ENGINES: [&str; 3] = ["pieria", "moirai", "cradle"];
+
+pub(crate) fn engine_names(
+    selection: &str,
+) -> Result<[Option<&'static str>; ENGINES.len()], &'static str> {
+    let mut enabled = [None; ENGINES.len()];
+    if selection == "none" {
+        return Ok(enabled);
+    }
+    for name in selection.split(',') {
+        let (engine, slot) = ENGINES
+            .into_iter()
+            .zip(&mut enabled)
+            .find(|(engine, _)| *engine == name)
+            .ok_or("use pieria, moirai, cradle or none alone for --engines or PSYCHE_ENGINES")?;
+        if slot.replace(engine).is_some() {
+            return Err("duplicate engine in --engines or PSYCHE_ENGINES");
+        }
+    }
+    Ok(enabled)
+}
+
 pub fn model(selected: Option<&str>) -> Result<ModelConfig, &'static str> {
     model_from(|name| match name {
         "PSYCHE_MODEL" if selected.is_some() => selected.map(str::to_owned),
@@ -86,6 +129,37 @@ fn model_from(lookup: impl Fn(&str) -> Option<String>) -> Result<ModelConfig, &'
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engines_prefer_cli_then_environment_then_defaults_in_canonical_order() {
+        for (option, configured, expected) in [
+            (None, None, vec!["pieria", "moirai"]),
+            (None, Some("moirai"), vec!["moirai"]),
+            (None, Some("none"), vec![]),
+            (Some("pieria"), Some("none"), vec!["pieria"]),
+            (Some("none"), Some("invalid"), vec![]),
+            (Some("moirai,pieria"), None, vec!["pieria", "moirai"]),
+            (None, Some("cradle"), vec!["cradle"]),
+            (Some("cradle,pieria"), None, vec!["pieria", "cradle"]),
+        ] {
+            let result = engines_from(option, configured.map(std::ffi::OsStr::new));
+            assert_eq!(result.unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn invalid_engine_configuration_never_falls_back_to_defaults() {
+        for list in [
+            "",
+            "unknown",
+            "pieria,",
+            "moirai,moirai",
+            "none,pieria",
+            "moirai,none",
+        ] {
+            assert!(engines_from(None, Some(list.as_ref())).is_err());
+        }
+    }
 
     #[test]
     fn home_prefers_override_then_uses_home_directory() {

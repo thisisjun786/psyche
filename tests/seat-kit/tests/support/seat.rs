@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT
+use psyche_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
+use psyche_runtime::drive::seat::FileSeat;
+use std::path::{Path, PathBuf};
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    Clean,
+    Lost,
+    Fence,
+    Race,
+    Withdrawal,
+    Index,
+}
+
+pub struct Fixture {
+    path: PathBuf,
+    seat: FileSeat,
+    fault: Fault,
+}
+
+impl Fixture {
+    pub fn open(path: &Path, fault: Fault) -> Self {
+        Self {
+            path: path.to_owned(),
+            seat: FileSeat::open(path).unwrap(),
+            fault,
+        }
+    }
+}
+
+impl Bench for Fixture {
+    fn seat(&self) -> &dyn Commit {
+        self
+    }
+
+    fn reopen(&mut self) {
+        self.seat = FileSeat::open(&self.path).unwrap();
+    }
+
+    fn put(&self, source: &SourceRef) {
+        self.seat.put(source).unwrap();
+    }
+
+    fn withdraw(&self, id: &str) {
+        if self.fault != Fault::Withdrawal {
+            self.seat.withdraw(id).unwrap();
+        }
+    }
+}
+
+impl Commit for Fixture {
+    fn claim<'a>(
+        &'a self,
+        step: Step,
+        now: At,
+        hold_ms: u64,
+        max_tries: u8,
+    ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
+        if self.fault != Fault::Race {
+            return self.seat.claim(step, now, hold_ms, max_tries);
+        }
+        Box::pin(async move {
+            let result = self
+                .seat
+                .claim(step.clone(), now, hold_ms, max_tries)
+                .await?;
+            Ok(match result {
+                Claimed::Held(_) | Claimed::Already => Claimed::Yours(Claim::issue(step, 0, 0)),
+                other => other,
+            })
+        })
+    }
+
+    fn release(&self, claim: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
+        self.seat.release(claim)
+    }
+
+    fn commit(&self, claim: Claim, proposal: Proposal) -> BoxFuture<'_, Result<Committed, Unsure>> {
+        Box::pin(async move {
+            if self.fault == Fault::Lost {
+                return Ok(Committed::Written(1));
+            }
+            let result = self.seat.commit(claim, proposal).await?;
+            Ok(match (self.fault, result) {
+                (Fault::Fence, Committed::Refused(Refusal::NotHeld))
+                | (Fault::Race, Committed::Refused(_) | Committed::Already(_)) => {
+                    Committed::Written(1)
+                }
+                _ => result,
+            })
+        })
+    }
+
+    fn read<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
+        self.seat.read(engine, owner, after, limit)
+    }
+
+    fn done<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+        self.seat.done(engine, owner, after, limit)
+    }
+
+    fn fallen<'a>(
+        &'a self,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        self.seat.fallen(sources)
+    }
+
+    fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
+        self.seat.stop(engine)
+    }
+
+    fn start<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
+        self.seat.start(engine)
+    }
+}

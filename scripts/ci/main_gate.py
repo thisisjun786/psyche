@@ -15,6 +15,13 @@ JOBS = {"Checks", "Rust", "Toolbox"}
 FIX = "main-red-fix"
 
 
+def _device_works_on(api: Api, repo: str, run: dict) -> bool:
+    # `run-name` in auto-revert.yml carries the ID of the CI run it handles.
+    runs = api(f"repos/{repo}/actions/workflows/auto-revert.yml/runs?event=workflow_run&per_page=100")["workflow_runs"]
+    return any(device["display_title"] == f"Failed main CI {run['id']}" and device["status"] != "completed"
+               for device in runs)
+
+
 def _latest(api: Api, repo: str, event: str) -> dict | None:
     query = f"branch=main&event={event}&status=completed"
     if event == "workflow_dispatch":
@@ -30,8 +37,8 @@ def _latest(api: Api, repo: str, event: str) -> dict | None:
             if event == "workflow_dispatch":
                 if run.get("display_title") != f"Full CI {run['head_sha']}":
                     continue
-            elif run["conclusion"] == "failure" and run["run_attempt"] == 1:
-                # The device retries failed push jobs once. The first failure is provisional.
+            elif run["conclusion"] == "failure" and run["run_attempt"] == 1 and _device_works_on(api, repo, run):
+                # The device retries failed push jobs once. Until then the first failure is provisional.
                 continue
             return run
         if len(runs) < 100:

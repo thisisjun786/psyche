@@ -13,6 +13,7 @@ BASE, HEAD = "a" * 40, "b" * 40
 RUNS = "actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=100&page=1"
 DISPATCHES = ("actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed"
               "&actor=github-actions%5Bbot%5D&per_page=100&page=1")
+DEVICE = "actions/workflows/auto-revert.yml/runs?event=workflow_run&per_page=100"
 JOBS = "actions/runs/42/jobs?filter=latest&per_page=100&page=1"
 PR = "pulls/7"
 REF = "git/ref/heads/main"
@@ -102,10 +103,22 @@ def test_newer_red_push_beats_older_green(responses, capsys):
     assert f"Main CI at {red} (failure)" in capsys.readouterr().err
 
 
-def test_first_failure_waits_for_retry_before_stopping_merges(responses):
+@pytest.mark.parametrize("device,expected", [
+    ([("Failed main CI 43", "in_progress")], 0),
+    ([("Failed main CI 43", "queued")], 0),
+    # The device stopped, or never started, without asking for a retry.
+    ([("Failed main CI 43", "completed")], 1),
+    ([("Failed main CI 41", "in_progress")], 1),
+    ([], 1),
+])
+def test_first_failure_is_provisional_only_while_the_device_works(responses, device, expected, capsys):
     runs = responses[RUNS]["workflow_runs"]
-    runs.insert(0, dict(runs[0], id=43, head_sha="c" * 40, conclusion="failure", run_attempt=1))
-    assert main_gate.main() == 0
+    red = "c" * 40
+    runs.insert(0, dict(runs[0], id=43, head_sha=red, conclusion="failure", run_attempt=1))
+    responses[DEVICE] = {"workflow_runs": [{"display_title": title, "status": status} for title, status in device]}
+    assert main_gate.main() == expected
+    if expected:
+        assert f"Main CI at {red} (failure)" in capsys.readouterr().err
 
 
 @pytest.fixture

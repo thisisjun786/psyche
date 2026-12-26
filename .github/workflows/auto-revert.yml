@@ -1,4 +1,6 @@
 name: Investigate a failed merge
+# scripts/ci/main_gate.py finds the run by this name.
+run-name: Failed main CI ${{ github.event.workflow_run.id }}
 
 on:
   workflow_run:

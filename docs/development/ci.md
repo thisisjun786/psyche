@@ -14,7 +14,7 @@ Every push has its own run. A newer commit to a pull request replaces its previo
 
 Require merge commits, resolved conversations and the three checks above from GitHub Actions, with no bypass. Enable **Allow GitHub Actions to create and approve pull requests**. The device creates PRs and never approves them.
 
-`Checks` uses the newest completed result on `main`. A running push or a first failure awaiting its retry leaves the previous result in effect. A failed retry or cancellation blocks ordinary PRs. A verified full Actions bot dispatch on a newer commit can supply the result after a token merge. Probes never count. If GitHub cannot provide a result, the gate stops.
+`Checks` uses the newest completed result on `main`. A running push leaves the previous result in effect, and so does a first failure while the device is still working on it. If the device has stopped or never started without a retry, the first failure counts. A failed retry or cancellation blocks ordinary PRs. A verified full Actions bot dispatch on a newer commit can supply the result after a token merge. Probes never count. If GitHub cannot provide a result, the gate stops.
 
 An ordinary PR can finish its checks once even if `main` advances or its branch falls behind. A PR that passed before `main` turned red can still merge. The device investigates from the newest tip of `main`. An investigation stops if the branch has moved, and the new push gets its own run.
 

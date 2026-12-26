@@ -109,6 +109,17 @@ impl FileStore {
         }
         let path = std::path::absolute(path)?;
         let file = options.open(&path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Creation mode does not apply to existing journals. Restrict the
+            // descriptor we opened, without granting any additional access.
+            let mode = file.metadata()?.permissions().mode();
+            if mode & 0o077 != 0 {
+                file.set_permissions(std::fs::Permissions::from_mode(mode & 0o600))?;
+                file.sync_all()?;
+            }
+        }
         // Another opener may have created the entry without syncing it yet.
         sync_parent(&path)?;
         Ok(Self(Mutex::new(Journal {

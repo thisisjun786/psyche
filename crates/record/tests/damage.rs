@@ -60,6 +60,24 @@ impl Drop for Fixture {
 }
 
 #[tokio::test]
+#[cfg(unix)]
+async fn opening_an_existing_journal_removes_group_and_other_access() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Fixture::new("mode");
+    p.write(&["kept"]).await;
+    let before = fs::read(&p.0).unwrap();
+    for mode in [0o644, 0o660] {
+        fs::set_permissions(&p.0, fs::Permissions::from_mode(mode)).unwrap();
+        assert_eq!(p.open().await.unwrap(), (1, false));
+        assert_eq!(
+            fs::metadata(&p.0).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read(&p.0).unwrap(), before);
+    }
+}
+
+#[tokio::test]
 async fn one_act_begins_once() {
     let p = Fixture::new("twice");
     let gate = Gate::new(Box::new(Yes));

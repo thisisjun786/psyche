@@ -3,6 +3,8 @@
 Give each session a dedicated file. `FileStore::open` opens the handle and
 `Session::open` takes an exclusive, nonblocking OS lock through `Store::open`.
 Keep the same file in place while it is open. The lock lasts until drop.
+On Unix, opening a writer removes group and other access to an existing
+journal. If the permission change fails, opening fails.
 Only trusted host code should select the store, policy and session identity.
 
 ## Session directory

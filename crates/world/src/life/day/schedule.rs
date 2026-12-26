@@ -67,7 +67,7 @@ impl Day<'_> {
                 Some(self.next(&v["next"])?)
             };
             return Some(PlanMove::New {
-                aim: text(&v["aim"])?,
+                aim: text(&v["purpose"])?,
                 next: next.filter(|n| self.reaches(n)),
             });
         }

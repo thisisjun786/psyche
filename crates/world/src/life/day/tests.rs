@@ -357,8 +357,8 @@ fn a_step_due_at_the_moment_of_waking_is_kept() {
 fn new_steps_use_visible_actions_and_count_only_new_plans() {
     let s = setting();
     let Body::Wake(w) = answer(&s,&Life::start(&s),&wake(),json!({"tries":[],"comments":[],"plans":[
-        {"move":"new","aim":"Later.","next":null},
-        {"move":"new","aim":"Private motive.","next":{"days":0,"at":"23:00","what":"Fold paper.","place":"pier"}}
+        {"move":"new","purpose":"Later.","next":null},
+        {"move":"new","purpose":"Private motive.","next":{"days":0,"at":"23:00","what":"Fold paper.","place":"pier"}}
     ]})).unwrap() else {panic!()};
     assert!(
         matches!(&w.tries[..],[a] if a.plan.as_deref()==Some("life/reed/0/wake#1") && a.what=="Fold paper." && a.until==at(0,23,30))
@@ -598,6 +598,10 @@ fn the_answer_can_name_only_plans_that_may_change() {
         let run = request(&s, life, &wake());
         let schema: Value = parse(&run.shape.schema.0).unwrap();
         let moves = schema["properties"]["plans"]["items"]["anyOf"].as_array();
+        for m in moves.unwrap() {
+            let fields = m["properties"].as_object().unwrap();
+            assert_eq!(fields.keys().min().unwrap(), "move", "it is written first");
+        }
         let named = |kind: &str| {
             let of = |m: &&Value| m["properties"]["move"]["enum"][0] == kind;
             let found = moves.unwrap().iter().find(of);
@@ -624,7 +628,7 @@ fn a_new_step_leaves_time_to_get_there() {
         let when = format!("10:{minute:02}");
         let step = json!({"days":0,"at":when,"what":"Fold paper.","place":"cafe"});
         let moves = json!([
-            {"move":"new","aim":"Fold.","next":step},
+            {"move":"new","purpose":"Fold.","next":step},
             {"move":"next","plan":"promise#0","next":step},
         ]);
         let v = json!({"tries":[],"plans":moves});

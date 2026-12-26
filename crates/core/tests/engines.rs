@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 mod support;
 
+use psyche_outlets::commit::Commit;
 use psyche_record::Sessions;
+use psyche_runtime::drive::seat::FileSeat;
 use psyche_types::{Entry, Owner, Seen, SessionKey};
 use serde_json::{Value, json};
-use std::{path::Path, process::Command};
+use std::{
+    path::Path,
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use support::Gateway;
 
 fn response(item: Value) -> String {
@@ -118,6 +124,73 @@ fn invalid_day_names_disable_only_cradle() {
             format!("psyche: Cradle disabled: {reason}\nSession plan ready")
         );
     }
+}
+
+/// Everyone went to bed an hour ago, after a day nobody ran.
+fn village() -> Value {
+    let hour = 3_600_000;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let minute = |at: u64| at / 60_000 % 1440;
+    let begin = (now - 10 * hour) / 60_000 * 60_000;
+    let person = |id: &str| {
+        json!({"id":id,"name":id,"character":"Gardener","voice":"plain","home":"garden",
+            "wakes":minute(begin),"sleeps":minute(now - hour)})
+    };
+    json!({"begin":begin,"utc_offset_min":0,"cast":[person("a"), person("b")],
+        "places":[{"id":"garden","name":"Garden"}]})
+}
+
+#[tokio::test]
+async fn a_village_runs_beside_the_conversation_and_goes_on_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("cradle.json"), village().to_string()).unwrap();
+    let owner = Owner::new("psyche", "local", "world").unwrap();
+    let mut before = vec![];
+    for session in ["first", "second"] {
+        let gateway = Gateway::new(vec![answer()]);
+        let output = run(dir.path(), &gateway, session)
+            .args(["--engines", "cradle", "--wait-engines", "Hello"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "DONE");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim(),
+            format!("Session {session} ready")
+        );
+        assert_eq!(gateway.requests().len(), 1);
+        let seat = FileSeat::open(dir.path().join("sessions/engines.json")).unwrap();
+        let rows = seat.read("world", &owner, 0, 10).await.unwrap();
+        let kinds: Vec<_> = rows.iter().map(|r| r.proposal.kind.clone()).collect();
+        assert_eq!(kinds, ["life_gap"]);
+        let now: Vec<_> = rows.into_iter().map(|r| (r.seq, r.proposal)).collect();
+        if session == "second" {
+            assert_eq!(now, before);
+        }
+        before = now;
+    }
+}
+
+#[test]
+fn an_impossible_village_disables_only_cradle() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut nowhere = village();
+    nowhere["cast"][0]["home"] = json!("nowhere");
+    std::fs::write(dir.path().join("cradle.json"), nowhere.to_string()).unwrap();
+    let gateway = Gateway::new(vec![answer()]);
+    let output = run(dir.path(), &gateway, "village")
+        .args(["--engines", "cradle", "--wait-engines", "Hello"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "DONE");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).trim(),
+        "psyche: Cradle disabled: invalid Cradle village\nSession village ready"
+    );
 }
 
 #[test]

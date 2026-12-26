@@ -112,8 +112,10 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 }
             }
         }
-        Body::Talked(_) => {
+        Body::Talked(talk) => {
             life.outside.insert(entry.key.into());
+            let last = life.talked.entry(talk.agent.clone()).or_default();
+            *last = talk.until.max(*last);
         }
         Body::Close(c) => {
             if let Some(m) = &before.meeting
@@ -129,7 +131,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         }
                     }
                     if let Some(step) = &offer.next
-                        && step.at > c.until
+                        && step.at >= c.until
                     {
                         let new = || format!("{}#{n}", entry.key);
                         let id = offer.plan.clone().unwrap_or_else(new);
@@ -190,7 +192,7 @@ fn schedule(life: &mut Life, agents: &[AgentId], agent: &str, id: &str, step: &N
     if !d.awake || step.at >= d.until {
         return;
     }
-    let until = step.at.saturating_add(HOUR);
+    let until = step.at.saturating_add(HOUR).min(d.until);
     d.tries.retain(|a| a.until <= step.at || a.at >= until);
     d.tries.push(Attempt {
         at: step.at,
@@ -281,8 +283,11 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
         }
     }
     for item in outside {
+        // The same talk can come back under another name, never with a later end.
+        let told = matches!(item, Outside::Talked { agent, until, .. }
+            if life.talked.get(agent).is_some_and(|last| until <= last));
         let due = Due::Outside(item.clone());
-        if !life.outside.contains(&due.key()) {
+        if !told && !life.outside.contains(&due.key()) {
             consider(outside_at(item), Order::Outside, due);
         }
     }

@@ -116,6 +116,7 @@ fn a_finished_activity_is_no_longer_what_someone_is_doing() {
             from: AT - HOUR,
             busy_until,
             talk_until: AT - HOUR,
+            plan: None,
         };
         l.stays.insert(id.into(), stay);
     }
@@ -123,6 +124,153 @@ fn a_finished_activity_is_no_longer_what_someone_is_doing() {
     let input: Value = serde_json::from_str(&runs.iter().next().unwrap().input).unwrap();
     assert_eq!(input["people"][0]["doing"], Value::Null);
     assert_eq!(input["people"][1]["doing"], "Look for the book.");
+    assert_eq!(input["sought_by"], Value::Null);
+    l.waiting[0].1.sought_by = Some("reed".into());
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+    assert_eq!(input["sought_by"], "reed");
+}
+
+#[test]
+fn a_light_exchange_goes_on_from_what_both_went_through() {
+    let s = setting();
+    let mut l = fold(
+        &s,
+        &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
+    );
+    let known = |seq, minutes, what: &str| Known {
+        seq,
+        event: seq,
+        how: How::TookPart,
+        occurred: AT - minutes * MINUTE,
+        learned: AT - minutes * MINUTE,
+        place: None,
+        with: vec!["kite".into(), "reed".into()],
+        what: what.into(),
+        felt: Some("Private worry.".into()),
+    };
+    let shared = [
+        known(11, 30, "Old."),
+        known(12, 20, "Kite apologized."),
+        known(13, 10, "They shook hands."),
+    ];
+    // The same words at the same minute, but in two places.
+    let apart = Known {
+        with: vec![],
+        ..known(17, 3, "Swept the floor.")
+    };
+    l.known.insert(
+        "kite".into(),
+        [
+            &shared[..],
+            &[
+                known(14, 5, "Kite sulked."),
+                known(16, 4, "Kite came to pry."),
+                apart.clone(),
+            ],
+        ]
+        .concat(),
+    );
+    l.known.insert(
+        "reed".into(),
+        [
+            &shared[..],
+            &[
+                known(15, 5, "Reed sighed."),
+                known(16, 4, "Reed came to hide."),
+                apart,
+            ],
+        ]
+        .concat(),
+    );
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+    let told: Vec<_> = input["earlier"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["what"])
+        .collect();
+    assert_eq!(told, ["Kite apologized.", "They shook hands."]);
+    for private in [
+        "Private worry.",
+        "Kite sulked.",
+        "Reed sighed.",
+        "Kite came to pry.",
+        "Reed came to hide.",
+        "Swept the floor.",
+    ] {
+        assert!(!runs.first.input.contains(private));
+    }
+}
+
+#[test]
+fn only_a_shared_plan_makes_two_people_do_something_together() {
+    let s = setting();
+    let together = |plans: [Option<&str>; 2]| {
+        let went = |(agent, plan): (&str, Option<&str>)| Verdict {
+            agent: agent.into(),
+            attempt: Attempt {
+                at: AT,
+                until: AT + HOUR,
+                place: "pier".into(),
+                what: "Reads the gauge.".into(),
+                with: vec![],
+                plan: plan.map(Into::into),
+            },
+            result: Outcome::Went,
+            missed: vec![],
+        };
+        let mut both = tick(vec![encounter(Meaning::Everyday)]);
+        if let Body::Tick(t) = &mut both {
+            t.verdicts = ["kite", "reed"].into_iter().zip(plans).map(went).collect();
+        }
+        let l = fold(&s, &[("tick".into(), AT, both)]);
+        let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+        let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+        assert_eq!(input["people"][0]["doing"], input["people"][1]["doing"]);
+        input["together"].clone()
+    };
+    assert_eq!(together([Some("promise#0"), Some("promise#0")]), true);
+    assert_eq!(together([Some("promise#0"), Some("promise#1")]), false);
+    assert_eq!(together([Some("promise#0"), None]), false);
+    assert_eq!(together([None, None]), false);
+}
+
+#[test]
+fn a_step_set_for_the_middle_of_a_talk_starts_when_it_is_over() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    for (minutes, starts) in [(1, 2), (2, 2), (3, 3)] {
+        let mut l = start(&s);
+        speak(&s, &mut l, offer(AT + minutes * MINUTE, "pier"));
+        speak(&s, &mut l, answer(1, true));
+        speak(&s, &mut l, say("Ready."));
+        speak(&s, &mut l, say("Coming."));
+        let c = finish(&s, &l);
+        assert_eq!(c.until, AT + 2 * MINUTE);
+        let next = c.agreed[0].next.as_ref().unwrap();
+        assert_eq!(next.at, AT + starts * MINUTE);
+    }
+}
+
+#[test]
+fn a_talk_ends_on_a_whole_minute() {
+    let mut s = setting();
+    s.rules.turns = 3;
+    let mut l = start(&s);
+    for line in ["One.", "Two.", "Three."] {
+        speak(&s, &mut l, say(line));
+    }
+    assert_eq!(finish(&s, &l).until, AT + 2 * MINUTE);
+    let chat = Due::Chat {
+        at: AT,
+        encounter: encounter(Meaning::Everyday),
+    };
+    let Body::Chat(chat) = give_up(&s, &l, &chat) else {
+        panic!()
+    };
+    assert_eq!(chat.until, AT + MINUTE);
 }
 
 #[test]

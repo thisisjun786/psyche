@@ -11,6 +11,11 @@ use contracts::run::{Asked, Runs, WorkerError};
 
 const TURN_MS: Ms = 30_000;
 
+/// Talks end on a whole minute, the finest time a character is told or can name.
+fn ends(at: Ms, turns: usize) -> Ms {
+    at.saturating_add(TURN_MS.saturating_mul(turns as Ms).next_multiple_of(60_000))
+}
+
 pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
     match entry.body {
         Body::Tick(tick) => life
@@ -149,13 +154,19 @@ pub(super) fn ask(
 
 fn close(setting: &Setting, r: &Running) -> Close {
     let at = r.open.at;
+    let until = ends(at, r.turns.len());
+    let mut agreed = answers::agreements(&r.turns);
+    // Nobody can set out before the talk is over, so "right now" means its end.
+    for next in agreed.iter_mut().filter_map(|o| o.next.as_mut()) {
+        next.at = next.at.max(until);
+    }
     Close {
         meeting: r.open.meeting.clone(),
         at,
-        until: at.saturating_add(TURN_MS.saturating_mul(r.turns.len() as Ms)),
+        until,
         ending: ending(setting, r).unwrap_or(Ending::Limit),
         what: None,
-        agreed: answers::agreements(&r.turns),
+        agreed,
         sides: vec![],
     }
 }
@@ -165,7 +176,7 @@ pub(super) fn give_up(setting: &Setting, life: &Life, step: &Due) -> Body {
         Due::Chat { at, encounter } => Body::Chat(Chat {
             meeting: meeting_id(*at, encounter),
             at: *at,
-            until: at.saturating_add(TURN_MS),
+            until: ends(*at, 1),
             encounter: encounter.clone(),
             what: None,
         }),

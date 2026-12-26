@@ -54,6 +54,29 @@ def test_allowed_edges_and_external_library(workspace: Path) -> None:
     assert check_icarus_layers.check_repo(workspace) == []
 
 
+def test_seat_pg_can_use_types_outlets_and_runtime(workspace: Path) -> None:
+    crate(workspace / "crates/runtime", "psyche-runtime")
+    assert check_icarus_layers.check_repo(workspace) == []
+    crate(workspace / "crates/seat-pg", "psyche-seat-pg",
+          'psyche-types.workspace = true\npsyche-outlets = { path = "../outlets" }\n'
+          'psyche-runtime = { path = "../runtime" }')
+    assert check_icarus_layers.check_repo(workspace) == []
+
+
+@pytest.mark.parametrize("owner,peer", [
+    ("runtime", "seat-pg"),
+    ("model", "seat-pg"),
+    ("seat-pg", "model"),
+    ("seat-pg", "record"),
+])
+def test_forbidden_seat_pg_edges(workspace: Path, owner: str, peer: str) -> None:
+    crate(workspace / "crates/runtime", "psyche-runtime")
+    crate(workspace / "crates/seat-pg", "psyche-seat-pg")
+    add(workspace, owner, f'other = {{ package = "psyche-{peer}", path = "../{peer}" }}')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any(f"psyche-{owner} -> psyche-{peer} as other" in error for error in errors)
+
+
 @pytest.mark.parametrize("folder", ["core", "crates/core", "crates/core/controller"])
 @pytest.mark.parametrize("section, kind", [
     ("", "normal"),

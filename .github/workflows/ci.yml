@@ -5,10 +5,10 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.only == 'all' &
 
 on:
   pull_request:
-    branches: [main]
+    branches: [device-trial]
     types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
   push:
-    branches: [main]
+    branches: [device-trial]
   workflow_dispatch:
     inputs:
       only:
@@ -25,7 +25,7 @@ permissions:
 
 concurrency:
   # Every push, including every migration and every retry, keeps its own run.
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  group: device-trial-ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -53,57 +53,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.ci.main_gate
-      - name: Psyche points to nothing of LINA beyond the known crossings
-        run: python3 scripts/ci/check_psyche_alone.py --base HEAD^1
-      - name: No secret and no personal data
-        env:
-          PERSONAL_DATA_NAMES: ${{ !inputs.target && secrets.PERSONAL_DATA_NAMES || '' }}
-        run: python3 scripts/ci/check_personal_data.py --base HEAD^1
-      - name: Licences and notices
-        run: python3 scripts/ci/check_ported_notices.py
-      - name: Store migration numbers
-        run: python3 scripts/ci/check_migration_numbers.py --base HEAD^1
-      - name: Store migrations remove no data
-        run: python3 scripts/ci/check_migration_data.py --base HEAD^1
-      - name: Coding skills stay in method-engine/skills once
-        run: python3 scripts/ci/check_skill_homes.py
-      - name: Every method-engine script has a test or a listed reason
-        run: python3 scripts/ci/check_library_tests.py
-      - name: Official scenario IDs and versions keep their meaning
-        run: python3 scripts/ci/check_scenarios.py --base HEAD^1
-      - name: No old name comes back
-        run: python3 scripts/ci/check_old_names.py
-      - name: Anti-slop lint checks
-        run: python3 scripts/ci/check_anti_slop.py
-      - name: Blob size check
-        run: python3 scripts/ci/check_blob_size.py --base HEAD^1
-      - name: Outside actions are pinned to a commit SHA
-        run: bash scripts/ci/check_action_pins.sh
-      - name: Only rust-toolchain.toml names the Rust toolchain
-        run: bash scripts/ci/check_rust_toolchain_pin.sh
-      - name: Data domains stay apart
-        run: python3 scripts/ci/check_domain_boundaries.py
-      - name: Calls into the core
-        run: python3 scripts/ci/check_core_calls.py
-      - name: Frames keep their form
-        run: python3 scripts/ci/check_frame_drift.py
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-      - name: Tests of the scripts
-        # The files and tests named here cannot run yet. A new test file runs by itself.
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest==9.1.1 ruamel.yaml==0.18.16
-          "$RUNNER_TEMP/venv/bin/python" -m pytest tests/ci -q \
-            --ignore=tests/ci/test_ci_stages.py \
-            --ignore=tests/ci/test_codex_review_gate.py \
-            --deselect=tests/ci/test_cargo_test_parallel.py::test_engine_jobs_cover_full_targets_and_feature_gated_cases \
-            --deselect=tests/ci/test_cargo_test_parallel.py::test_the_macos_archive_holds_the_whole_workspace \
-            --deselect=tests/ci/test_check_anti_slop.py::test_regex_with_backtick_in_real_product_file_does_not_hide_later_code \
-            --deselect=tests/ci/test_check_module_graph.py::test_real_repository_checkout_passes \
-            --deselect=tests/ci/test_check_release_migrations.py::test_real_repository_checkout_passes \
-            --deselect=tests/ci/test_check_rust_fmt.py::CheckRustFmtTest::test_ci_format_command_rejects_unformatted_talk_files
 
   rust:
     name: Rust
@@ -118,14 +67,6 @@ jobs:
         with:
           ref: ${{ inputs.target || github.sha }}
           persist-credentials: false
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          save-if: ${{ github.event_name == 'push' }}
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
 
   toolbox:
     name: Toolbox
@@ -136,18 +77,22 @@ jobs:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           ref: ${{ inputs.target || github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
       - name: Tests of the skills
-        # The two tests named here cannot run yet. A new test file runs by itself.
+        if: github.event_name != 'pull_request'
+        shell: bash
         run: |
-          git ls-files -z 'method-engine/skills/*/scripts/*.test.mjs' | xargs -0 node --test --test-reporter=tap \
-            --test-skip-pattern='the base slot image recipe holds the base contract' \
-            --test-skip-pattern='the word list is the app'
-      - run: bun test watch-pr
-        working-directory: method-engine/skills/follow-playbook/scripts
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 && -f method-engine/.device-trial/once ]]; then
+            if [[ -n "$(git diff --name-only HEAD^1 HEAD -- method-engine/.device-trial/once)" ]]; then
+              export TRIAL_ONCE=yes
+            fi
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push && -f method-engine/.device-trial/pair-one && ! -f method-engine/.device-trial/pair-two ]]; then
+            # Keep the first independent push pending during the second investigation.
+            sleep 360
+          fi
+          node --test --test-reporter=tap method-engine/.device-trial/trial.test.mjs

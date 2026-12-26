@@ -23,14 +23,14 @@ def _device_works_on(api: Api, repo: str, run: dict) -> bool:
 
 
 def _latest(api: Api, repo: str, event: str) -> dict | None:
-    query = f"branch=main&event={event}&status=completed"
+    query = f"branch=device-trial&event={event}&status=completed"
     if event == "workflow_dispatch":
         query += "&actor=" + quote(revert_status.BOT["login"], safe="")
     for page in range(1, 11):
         path = f"repos/{repo}/actions/workflows/ci.yml/runs?{query}&per_page=100&page={page}"
         runs = api(path)["workflow_runs"]
         for run in runs:
-            if run["event"] != event or run["head_branch"] != "main":
+            if run["event"] != event or run["head_branch"] != "device-trial":
                 raise ValueError("Unexpected CI run outside the requested main history.")
             if run["status"] != "completed":
                 continue
@@ -81,7 +81,7 @@ def _push_result(api: Api, repo: str, run: dict) -> str:
 def _dispatch_result(api: Api, repo: str, run: dict) -> str:
     if run["conclusion"] not in ("success", "failure"):
         raise Unproved("No definitive full dispatch result.")
-    jobs = revert_status.verify(api, repo, "main", run["head_sha"], run["id"])
+    jobs = revert_status.verify(api, repo, "device-trial", run["head_sha"], run["id"])
     if set(jobs) != JOBS or not set(jobs.values()) <= {"success", "failure"}:
         raise Unproved("Incomplete full dispatch evidence.")
     result = "failure" if "failure" in jobs.values() else "success"
@@ -119,7 +119,7 @@ def check(api: Api, repo: str, event: dict) -> str:
     snapshot = event["pull_request"]
     base = snapshot["base"]["sha"]
     head = snapshot["head"]["sha"]
-    if snapshot["base"]["ref"] != "main" or not base or not head:
+    if snapshot["base"]["ref"] != "device-trial" or not base or not head:
         raise ValueError("Expected a pull request targeting main with base and head commits.")
     run = _latest_main(api, repo)
     sha = run["head_sha"]
@@ -128,15 +128,15 @@ def check(api: Api, repo: str, event: dict) -> str:
     push = run["event"] == "push"
     result = _push_result(api, repo, run) if push else _dispatch_result(api, repo, run)
     pr = api(f"repos/{repo}/pulls/{number}")
-    if pr["state"] != "open" or pr["base"]["ref"] != "main" or pr["head"]["sha"] != head:
+    if pr["state"] != "open" or pr["base"]["ref"] != "device-trial" or pr["head"]["sha"] != head:
         raise ValueError("The pull request changed. Run CI on the current PR.")
     if result == "success":
         source = "Push" if push else "Full dispatch"
-        return f"{source} CI passed on main at {sha}."
+        return f"{source} CI passed on device-trial at {sha}."
     if (sha == base == pr["base"]["sha"] and _repair(api, repo, event, pr)
-            and api(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == base):
+            and api(f"repos/{repo}/git/ref/heads/device-trial")["object"]["sha"] == base):
         return f"Authorized {FIX} repair of {base} by PR #{number} at {head}."
-    raise ValueError(f"Main CI at {sha} ({result}). Retry CI or have a maintainer label a repair PR {FIX}.")
+    raise ValueError(f"Trial CI at {sha} ({result}). Retry CI or have a maintainer label a repair PR {FIX}.")
 
 
 def main() -> int:

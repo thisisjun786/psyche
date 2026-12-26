@@ -92,7 +92,9 @@ def mirror(api: Api, repo: str, branch: str, tip: str, culprit: str, number: int
     _require(parents[0], sha=tip)
 
     repository = {"full_name": repo}
-    _require(_request(api, root), default_branch=branch, **repository)
+    _require(_request(api, root), default_branch="main", **repository)
+    if branch != "device-trial":
+        raise Unproved("Expected device-trial.")
     pr = _request(api, f"{root}/pulls/{number}")
     _require(pr, number=number, state="open", user=BOT,
              base={"repo": repository, "ref": branch, "sha": tip},

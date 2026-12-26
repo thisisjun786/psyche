@@ -1,0 +1,208 @@
+name: Device trial
+on:
+  push:
+    branches: [device-trial]
+permissions: {}
+jobs:
+  baseline:
+    if: github.repository == 'thisisjun786/psyche' && github.event.repository.default_branch == 'main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      sha: ${{ steps.select.outputs.sha }}
+      event: ${{ steps.wait.outputs.event }}
+      url: ${{ steps.wait.outputs.url }}
+    steps:
+      - id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          for attempt in {1..180}; do
+            run=$(gh api "$api?branch=device-trial&event=push&head_sha=$GITHUB_SHA" |
+              jq -c --arg sha "$GITHUB_SHA" '
+                .workflow_runs | map(select(.head_sha == $sha and .head_branch == "device-trial"
+                  and .event == "push" and .path == ".github/workflows/ci.yml"))
+                | if length > 1 then error("ambiguous CI push") else .[0] end')
+            if jq -e '.status == "completed"' <<< "$run" >/dev/null; then
+              jq -r '.html_url, .conclusion' <<< "$run"
+              echo "url=$(jq -r .html_url <<< "$run")" >> "$GITHUB_OUTPUT"
+              if jq -e '.conclusion == "failure" and .run_attempt == 1' <<< "$run" >/dev/null; then
+                event=$(jq -c '{action:"completed", repository:{default_branch:"device-trial"},
+                  workflow_run:{id,path,event,head_branch,head_sha,run_number,run_attempt,conclusion,html_url}}' <<< "$run")
+                echo "event=$event" >> "$GITHUB_OUTPUT"
+                echo "number=$(jq -r .run_number <<< "$run")" >> "$GITHUB_OUTPUT"
+              fi
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::No completed trial push for $GITHUB_SHA"
+          exit 1
+      - id: select
+        if: steps.wait.outputs.event != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ steps.wait.outputs.number }}
+          BRANCH: device-trial
+        shell: bash
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          for page in {1..10}; do
+            data=$(gh api "$runs?event=push&branch=$BRANCH&status=success&per_page=100&page=$page")
+            sha=$(jq -r --arg branch "$BRANCH" --argjson before "$BEFORE" '
+              [.workflow_runs[] | select(.event == "push" and .head_branch == $branch
+                and .conclusion == "success" and .run_number < $before)]
+              | max_by(.run_number).head_sha // empty' <<< "$data")
+            if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "sha=$sha" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ $(jq '.workflow_runs | length' <<< "$data") -lt 100 ]]; then break; fi
+          done
+          echo "::error::No earlier green push found. Inspect the failed run manually."
+          exit 1
+
+  investigate:
+    env:
+      TRIAL_EVENT: ${{ needs.baseline.outputs.event }}
+    needs: [baseline]
+    if: needs.baseline.outputs.event != '' && needs.baseline.outputs.sha != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    outputs:
+      culprit: ${{ steps.search.outputs.culprit }}
+      issue: ${{ steps.search.outputs.issue }}
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ needs.baseline.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require an earlier first-parent revision before loading any scripts
+        env:
+          FAILED: ${{ github.sha }}
+        shell: bash
+        run: |
+          git rev-list --first-parent "$FAILED^1" |
+            awk -v head="$(git rev-parse HEAD)" '$0 == head { found=1 } END { exit !found }'
+          test -f scripts/ci/device.py
+      - id: search
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$TRIAL_EVENT" > "$RUNNER_TEMP/device.json"
+          GITHUB_EVENT_PATH="$RUNNER_TEMP/device.json" python3 -m scripts.ci.device investigate
+
+  publish:
+    env:
+      TRIAL_EVENT: ${{ needs.baseline.outputs.event }}
+    needs: [baseline, investigate]
+    if: needs.investigate.outputs.culprit != ''
+    runs-on: ubuntu-24.04
+    outputs:
+      pull: ${{ steps.open.outputs.pull }}
+      sha: ${{ steps.open.outputs.sha }}
+      run: ${{ steps.open.outputs.run }}
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ needs.baseline.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ needs.investigate.outputs.issue }}
+          CULPRIT: ${{ needs.investigate.outputs.culprit }}
+        run: |
+          echo "$TRIAL_EVENT" > "$RUNNER_TEMP/device.json"
+          GITHUB_EVENT_PATH="$RUNNER_TEMP/device.json" python3 -m scripts.ci.device publish
+
+  mirror:
+    env:
+      TRIAL_EVENT: ${{ needs.baseline.outputs.event }}
+    needs: [baseline, investigate, publish]
+    if: needs.publish.outputs.run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      verified: ${{ steps.results.outputs.verified }}
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ needs.baseline.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: results
+        env: &repair
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ needs.investigate.outputs.issue }}
+          CULPRIT: ${{ needs.investigate.outputs.culprit }}
+          PULL: ${{ needs.publish.outputs.pull }}
+          SHA: ${{ needs.publish.outputs.sha }}
+          RUN_ID: ${{ needs.publish.outputs.run }}
+        run: |
+          echo "$TRIAL_EVENT" > "$RUNNER_TEMP/device.json"
+          GITHUB_EVENT_PATH="$RUNNER_TEMP/device.json" python3 -m scripts.ci.device mirror
+
+  merge:
+    env:
+      TRIAL_EVENT: ${{ needs.baseline.outputs.event }}
+    needs: [baseline, investigate, publish, mirror]
+    if: needs.mirror.outputs.verified == 'yes'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ needs.baseline.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - env: *repair
+        run: |
+          echo "$TRIAL_EVENT" > "$RUNNER_TEMP/device.json"
+          GITHUB_EVENT_PATH="$RUNNER_TEMP/device.json" python3 -m scripts.ci.device merge
+
+  report:
+    needs: [baseline, investigate, publish, mirror, merge]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      # Uses nothing from the repository, so a merge that breaks the device cannot silence it.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ needs.investigate.outputs.issue }}
+          FAILED: ${{ needs.baseline.outputs.url }}
+          HEAD: ${{ github.sha }}
+        shell: bash
+        run: |
+          device="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          text="CI failed at $HEAD ($FAILED), and the job that takes a bad merge back stopped before it was done ($device). Repair device-trial by hand."
+          if [[ -n "$ISSUE" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -f body="$text"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="CI: device-trial failed at ${HEAD:0:12} and was not repaired" -f body="$text"
+          fi

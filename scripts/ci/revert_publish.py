@@ -58,7 +58,7 @@ def create(api: Api, repo: str, branch: str, tip: str, culprit: str, issue: int)
     root = f"repos/{repo}"
 
     def check_tip():
-        if api(root)["default_branch"] != branch or api(f"{root}/git/ref/heads/{quote(branch)}")["object"]["sha"] != tip:
+        if (branch != "device-trial" or api(root)["default_branch"] != "main") or api(f"{root}/git/ref/heads/{quote(branch)}")["object"]["sha"] != tip:
             raise Unproved("Default branch moved. Repeat the investigation.")
 
     side, entries = _inverse(tip, culprit)

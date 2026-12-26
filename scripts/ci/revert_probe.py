@@ -167,7 +167,7 @@ def probe(repo: str, branch: str, sha: str, job: str) -> str:
     """Dispatch the default branch's workflow and check its checkout before scoring."""
     _validate(repo, job)
     root = f"repos/{repo}"
-    if not SHA.fullmatch(sha) or not branch or _api(root).get("default_branch") != branch:
+    if not SHA.fullmatch(sha) or not branch or (branch != "device-trial" or _api(root).get("default_branch") != "main"):
         raise Unproved("Expected a full target SHA and the default branch.")
     ref = _api(f"{root}/git/ref/heads/{quote(branch, safe='/')}").get("object")
     if (not isinstance(ref, dict) or ref.get("type") != "commit"

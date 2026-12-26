@@ -6,7 +6,13 @@ use super::{Entry, ledger::*};
 mod tests;
 
 impl Plan {
-    fn open(agents: Vec<AgentId>, aim: &str, next: Option<Next>, origin: Option<Seq>) -> Self {
+    fn open(
+        agents: Vec<AgentId>,
+        aim: &str,
+        next: Option<Next>,
+        origin: Option<Seq>,
+        set: Ms,
+    ) -> Self {
         Self {
             agents,
             aim: aim.into(),
@@ -17,6 +23,7 @@ impl Plan {
             ended: None,
             trail: origin.into_iter().collect(),
             changed: 0,
+            set,
         }
     }
 
@@ -43,7 +50,7 @@ pub(super) fn start(life: &mut Life, setting: &Setting) {
     for (n, p) in setting.promises.iter().enumerate() {
         life.plans.insert(
             format!("promise#{n}"),
-            Plan::open(p.agents.clone(), &p.aim, Some(p.next.clone()), None),
+            Plan::open(p.agents.clone(), &p.aim, Some(p.next.clone()), None, 0),
         );
     }
     sprout(life, setting);
@@ -56,19 +63,19 @@ fn sprout(life: &mut Life, setting: &Setting) {
         if seed.day <= day {
             life.plans
                 .entry(format!("seed#{n}"))
-                .or_insert_with(|| Plan::open(vec![seed.agent.clone()], &seed.aim, None, None));
+                .or_insert_with(|| Plan::open(vec![seed.agent.clone()], &seed.aim, None, None, 0));
         }
     }
 }
 
-fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, changes: &[PlanMove]) {
+fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[PlanMove]) {
     let mut new = 0;
     for change in changes {
         let id = match change {
             PlanMove::New { aim, next } => {
                 life.plans.insert(
                     format!("{}#{new}", entry.key),
-                    Plan::open(vec![agent.into()], aim, next.clone(), Some(entry.seq)),
+                    Plan::open(vec![agent.into()], aim, next.clone(), Some(entry.seq), at),
                 );
                 new += 1;
                 continue;
@@ -84,6 +91,7 @@ fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, changes: &[PlanMove]) 
             PlanMove::Next { next, .. } => {
                 plan.state = PlanState::Open;
                 plan.next = Some(next.clone());
+                plan.set = at;
                 plan.unanswered = None;
             }
             PlanMove::Done { .. } if !plan.kept.is_empty() => {
@@ -150,7 +158,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Wake(wake) => {
             overdue(life, &wake.agent, wake.at, entry.seq);
-            moves(life, entry, &wake.agent, &wake.plans);
+            moves(life, entry, &wake.agent, wake.at, &wake.plans);
             for plan in life.plans.values_mut() {
                 if plan.agents.first() != Some(&wake.agent) || plan.trail.last() == Some(&entry.seq)
                 {
@@ -158,15 +166,16 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 }
                 if let Some(count) = plan.unanswered {
                     let wakes = count.saturating_add(1);
-                    plan.touch(entry.seq);
                     plan.unanswered = Some(wakes);
+                    // Another day without an answer is no event. Giving up is.
                     if wakes >= setting.rules.lapse_days {
+                        plan.touch(entry.seq);
                         plan.end(PlanState::Failed, "A missed step went unanswered.");
                     }
                 }
             }
         }
-        Body::Rethink(r) => moves(life, entry, &r.agent, &r.plans),
+        Body::Rethink(r) => moves(life, entry, &r.agent, r.at, &r.plans),
         Body::Close(close) => {
             let agents = before
                 .meeting
@@ -188,6 +197,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             } else if offer.next.is_some() {
                                 plan.state = PlanState::Open;
                                 plan.next.clone_from(&offer.next);
+                                plan.set = close.until;
                                 plan.unanswered = None;
                             }
                             plan.touch(entry.seq);
@@ -201,6 +211,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             &offer.aim,
                             offer.next.clone(),
                             Some(entry.seq),
+                            close.until,
                         ),
                     );
                 }

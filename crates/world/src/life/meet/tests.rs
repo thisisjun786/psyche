@@ -252,6 +252,61 @@ fn a_step_set_for_the_middle_of_a_talk_starts_when_it_is_over() {
         let next = c.agreed[0].next.as_ref().unwrap();
         assert_eq!(next.at, AT + starts * MINUTE);
     }
+    // Twenty minutes away, "right now" is when they can be there.
+    let mut l = start(&s);
+    speak(&s, &mut l, offer(AT + MINUTE, "cafe"));
+    speak(&s, &mut l, answer(1, true));
+    speak(&s, &mut l, say("Ready."));
+    speak(&s, &mut l, say("Coming."));
+    let next = finish(&s, &l).agreed[0].next.clone().unwrap();
+    assert_eq!(next.at, AT + 22 * MINUTE);
+}
+
+#[test]
+fn about_one_plan_the_last_word_counts() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    s.promises = vec![Promise {
+        agents: vec!["kite".into(), "reed".into()],
+        aim: "Read the gauge.".into(),
+        next: Next {
+            at: AT + 3 * HOUR,
+            place: "pier".into(),
+            what: "Reads the gauge.".into(),
+        },
+        since: MIDNIGHT,
+    }];
+    let moved = AT + 2 * HOUR;
+    let mut later = offer(moved, "pier");
+    later["offer"]["plan"] = json!("promise#0");
+    let mut cancel = later.clone();
+    cancel["offer"]["over"] = json!(true);
+    for (first, last, state, next) in [
+        (&cancel, &later, PlanState::Open, Some(moved)),
+        (&later, &cancel, PlanState::Dropped, None),
+    ] {
+        let mut l = start(&s);
+        speak(&s, &mut l, first.clone());
+        speak(&s, &mut l, answer(1, true));
+        speak(&s, &mut l, last.clone());
+        speak(&s, &mut l, answer(3, true));
+        let c = finish(&s, &l);
+        assert_eq!(c.agreed.len(), 1);
+        push(&s, &mut l, &Body::Close(c));
+        let plan = &l.plans["promise#0"];
+        assert_eq!(plan.state, state);
+        assert_eq!(plan.next.as_ref().map(|n| n.at), next);
+    }
+}
+
+#[test]
+fn even_the_highest_turn_limit_can_be_counted_down() {
+    let mut s = setting();
+    s.rules.turns = u32::MAX;
+    let l = start(&s);
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    let input: Value = serde_json::from_str(&runs.first.input).unwrap();
+    assert_eq!(input["turns_left"], u32::MAX);
 }
 
 #[test]

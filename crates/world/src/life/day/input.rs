@@ -96,7 +96,7 @@ impl Day<'_> {
             ids.extend(plan.agents.iter().map(String::as_str));
         }
         for k in self.life.known.get(id).into_iter().flatten() {
-            ids.extend(k.with.iter().map(String::as_str));
+            // Seeing someone does not tell who they are.
             match &k.how {
                 How::Heard { from, .. } | How::Read { author: from } => {
                     ids.insert(from);

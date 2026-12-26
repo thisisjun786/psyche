@@ -5,6 +5,7 @@ use crate::{
 };
 use contracts::run::{Asked, WorkerError};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 fn text(v: &Value) -> Option<String> {
     let s = v.as_str()?;
@@ -75,10 +76,13 @@ fn outstanding<'a>(turns: &'a [Turn], agent: &str, n: u32) -> Option<&'a Offer> 
     turn.words.as_ref()?.offer.as_ref()
 }
 
+/// What both said yes to. About one plan the last word counts.
 pub(super) fn agreements(turns: &[Turn]) -> Vec<Offer> {
-    turns
+    let mut decided = BTreeSet::new();
+    let mut agreed: Vec<_> = turns
         .iter()
         .enumerate()
+        .rev()
         .filter_map(|(i, t)| {
             let answer = t.words.as_ref()?.answer.as_ref()?;
             if !answer.yes {
@@ -86,7 +90,13 @@ pub(super) fn agreements(turns: &[Turn]) -> Vec<Offer> {
             }
             outstanding(&turns[..i], &t.agent, answer.offer).cloned()
         })
-        .collect()
+        .filter(|o| match &o.plan {
+            Some(id) => (o.over || o.next.is_some()) && decided.insert(id.clone()),
+            None => true,
+        })
+        .collect();
+    agreed.reverse();
+    agreed
 }
 
 pub(super) fn words(

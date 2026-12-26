@@ -260,7 +260,8 @@ fn forgotten_promise_displaces_overlap_without_exposing_aim() {
 
 #[test]
 fn moving_a_promise_frees_its_old_hour() {
-    let s = promise();
+    let mut s = promise();
+    s.promises[0].agents = vec!["reed".into()];
     let Body::Wake(w) = answer(&s,&Life::start(&s),&wake(),json!({
         "tries":[attempt("12:00","13:00")],"plans":[
             {"move":"done","plan":"promise#0"},
@@ -285,7 +286,8 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
         },
     );
     // Before the first waking there is no state, only the usual hour.
-    for life in [Life::start(&s), asleep] {
+    for mut life in [Life::start(&s), asleep] {
+        life.plans.get_mut("promise#0").unwrap().next = None;
         let input: Value = parse(&request(&s, &life, &wake()).input).unwrap();
         assert_eq!(
             input["plans"]["promise#0"]["not_before"],
@@ -297,15 +299,15 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
                 &s,
                 &life,
                 &wake(),
-                json!({"tries":[],"comments":[],"plans":[{"move":"next","plan":"promise#0",
+                json!({"tries":[attempt("20:00","21:00")],"comments":[],"plans":[{"move":"next","plan":"promise#0",
                     "next":{"days":0,"at":time,"what":"Walk.","place":"pier"}}]}),
             )
             .unwrap() else {
                 panic!()
             };
             assert_eq!(w.plans.len(), usize::from(moved));
-            let kept = if moved { at(0, 8, 0) } else { at(0, 12, 0) };
-            assert_eq!(w.tries[0].at, kept);
+            let first = if moved { at(0, 8, 0) } else { at(0, 20, 0) };
+            assert_eq!(w.tries[0].at, first);
         }
     }
 }
@@ -314,9 +316,11 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
 fn two_who_wake_together_can_move_their_step_on_the_first_day() {
     let mut s = promise();
     s.cast.iter_mut().for_each(|c| c.wakes = 450);
+    let mut life = Life::start(&s);
+    life.plans.get_mut("promise#0").unwrap().next = None;
     let Body::Wake(w) = answer(
         &s,
-        &Life::start(&s),
+        &life,
         &wake(),
         json!({"tries":[],"comments":[],"plans":[{"move":"next","plan":"promise#0",
             "next":{"days":0,"at":"10:30","what":"Walk.","place":"pier"}}]}),
@@ -555,6 +559,105 @@ fn a_rethink_may_clear_the_day_but_garbage_may_not() {
 }
 
 #[test]
+fn what_two_agreed_on_is_not_changed_by_one() {
+    let s = promise();
+    let mut life = Life::start(&s);
+    let day = |life: &Life, change: &Value| {
+        let v = json!({"tries":[attempt("20:00","21:00")],"plans":[change],"comments":[]});
+        let Body::Wake(w) = answer(&s, life, &wake(), v).unwrap() else {
+            panic!()
+        };
+        let kept = w
+            .tries
+            .iter()
+            .any(|a| a.plan.as_deref() == Some("promise#0"));
+        (w.plans.len(), kept)
+    };
+    let step = json!({"days":1,"at":"12:00","what":"Sweeps the floor.","place":"pier"});
+    let next = json!({"move":"next","plan":"promise#0","next":step});
+    let done = json!({"move":"done","plan":"promise#0"});
+    let drop = json!({"move":"drop","plan":"promise#0","why":"Ill."});
+    life.plans.get_mut("promise#0").unwrap().kept.push(1);
+    assert_eq!(day(&life, &next), (0, true));
+    assert_eq!(day(&life, &done), (0, true));
+    assert_eq!(day(&life, &drop), (1, false));
+    // Without a date still ahead there is nothing to break.
+    let plan = life.plans.get_mut("promise#0").unwrap();
+    plan.next.as_mut().unwrap().at = at(0, 7, 0);
+    assert_eq!(day(&life, &next), (1, false));
+    life.plans.get_mut("promise#0").unwrap().next = None;
+    assert_eq!(day(&life, &next), (1, false));
+    assert_eq!(day(&life, &done), (1, false));
+}
+
+#[test]
+fn a_new_step_leaves_time_to_get_there() {
+    let (s, mut life) = changed_day();
+    life.plans.get_mut("promise#0").unwrap().next = None;
+    // Ten o'clock at home.
+    let way = s.travel("reed-home", "cafe") / MINUTE;
+    for (minute, fits) in [(way - 1, false), (way, true)] {
+        let when = format!("10:{minute:02}");
+        let step = json!({"days":0,"at":when,"what":"Fold paper.","place":"cafe"});
+        let moves = json!([
+            {"move":"new","aim":"Fold.","next":step},
+            {"move":"next","plan":"promise#0","next":step},
+        ]);
+        let v = json!({"tries":[],"plans":moves});
+        let Body::Rethink(r) = answer(&s, &life, &rethink(), v).unwrap() else {
+            panic!()
+        };
+        let PlanMove::New { next, .. } = &r.plans[0] else {
+            panic!()
+        };
+        assert_eq!(next.is_some(), fits);
+        assert_eq!(r.plans.len(), 1 + usize::from(fits));
+    }
+}
+
+#[test]
+fn seeing_a_stranger_does_not_tell_who_they_are() {
+    let mut s = setting();
+    s.ties.clear();
+    s.cast.iter_mut().find(|c| c.id == "kite").unwrap().name = "Maribel".into();
+    let noon = at(0, 12, 0);
+    let went = Verdict {
+        agent: "reed".into(),
+        attempt: Attempt {
+            at: noon,
+            until: noon + HOUR,
+            place: "pier".into(),
+            what: "Reads the gauge.".into(),
+            with: vec![],
+            plan: None,
+        },
+        result: Outcome::Went,
+        missed: vec![],
+    };
+    let tick = Body::Tick(Tick {
+        at: noon,
+        verdicts: vec![went],
+        sights: vec![Sight {
+            place: "pier".into(),
+            agents: vec!["kite".into(), "reed".into()],
+        }],
+        encounters: vec![],
+    });
+    let life = fold(&s, &[("tick".into(), noon, tick)]);
+    assert_eq!(life.known["reed"][0].with, ["kite"]);
+    let due = Due::Rethink {
+        agent: "reed".into(),
+        day: 0,
+        at: noon + MINUTE,
+        about: vec![1],
+    };
+    let run = request(&s, &life, &due);
+    let input: Value = parse(&run.input).unwrap();
+    assert_eq!(input["people"], json!([]));
+    assert!(!run.input.contains("Maribel"));
+}
+
+#[test]
 fn giving_up_rethink_preserves_all_pending_attempts() {
     let (s, life) = changed_day();
     let Body::Rethink(r) = give_up(&s, &life, &rethink()) else {
@@ -566,13 +669,17 @@ fn giving_up_rethink_preserves_all_pending_attempts() {
 }
 
 #[test]
-fn fallback_day_is_empty_and_sleep_respects_minimum() {
+fn fallback_day_holds_only_promises_and_sleep_respects_minimum() {
     let s = promise();
     let life = Life::start(&s);
     let Body::Wake(w) = give_up(&s, &life, &wake()) else {
         panic!()
     };
-    assert!(w.gave_up && w.tries.is_empty() && w.plans.is_empty());
+    assert!(w.gave_up && w.plans.is_empty());
+    let [kept] = &w.tries[..] else {
+        panic!("{:?}", w.tries)
+    };
+    assert_eq!(kept.plan.as_deref(), Some("promise#0"));
     assert_eq!(w.until, at(0, 23, 30));
     for (late, expected) in [
         (at(1, 2, 30), at(1, 7, 30)),

@@ -277,7 +277,7 @@ fn only_the_third_unanswered_owner_wake_ends_it() {
     assert_eq!(life.plans[SHARED].unanswered, Some(2));
     let life = fold(&setting(), &steps);
     assert_eq!(life.plans[SHARED].state, PlanState::Failed);
-    assert_eq!(life.plans[SHARED].trail, [1, 2, 4, 5, 6]);
+    assert_eq!(life.plans[SHARED].trail, [1, 2, 6]);
     assert!(life.plans[SHARED].ended.is_some());
     assert!(unanswered(&life, "reed").is_empty());
 }
@@ -405,7 +405,7 @@ fn sleep_catches_an_unjudged_step_before_the_next_wake() {
     assert_eq!(life.plans[PROMISE].next, None);
     let life = fold(&promised(), &steps);
     assert_eq!(life.plans[PROMISE].unanswered, Some(1));
-    assert_eq!(life.plans[PROMISE].trail, [1, 2]);
+    assert_eq!(life.plans[PROMISE].trail, [1]);
 }
 
 #[test]

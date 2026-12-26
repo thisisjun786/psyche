@@ -156,9 +156,10 @@ fn close(setting: &Setting, r: &Running) -> Close {
     let at = r.open.at;
     let until = ends(at, r.turns.len());
     let mut agreed = answers::agreements(&r.turns);
-    // Nobody can set out before the talk is over, so "right now" means its end.
+    // Nobody can set out before the talk is over, so "right now" means as soon as they can be there.
     for next in agreed.iter_mut().filter_map(|o| o.next.as_mut()) {
-        next.at = next.at.max(until);
+        let way = setting.travel(&r.open.encounter.place, &next.place);
+        next.at = next.at.max(until.saturating_add(way));
     }
     Close {
         meeting: r.open.meeting.clone(),

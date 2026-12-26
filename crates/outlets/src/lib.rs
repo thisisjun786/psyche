@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! The contracts between Icarus and what is plugged into it. Shapes only: nothing here does input or output.
 #![forbid(unsafe_code)]
+pub use embed::{Embed, PortError, Use};
 pub use psyche_types::{At, Cancel, Json, Owner};
 use std::{future::Future, pin::Pin};
 pub use store::Store;
 pub mod commit;
+pub mod embed;
 pub mod model;
 #[path = "engine.rs"]
 pub mod outlets;

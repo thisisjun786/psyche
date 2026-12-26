@@ -17,6 +17,34 @@ use tokio::{runtime::Handle, time::Instant};
 
 mod retry;
 
+#[test]
+fn stderr_reports_only_the_first_failure_of_each_streak() {
+    let line = "psyche: world could not finish its step (model unavailable). Will ask again.";
+    for (test, count) in [
+        (
+            "one_failed_model_call_does_not_end_the_world_until_a_restart",
+            1,
+        ),
+        ("wakes_cannot_shorten_backoff_and_a_commit_resets_it", 2),
+    ] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("background::tests::retry::{test}"),
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            stderr.lines().collect::<Vec<_>>(),
+            vec![line; count],
+            "{test}"
+        );
+    }
+}
+
 const CHILD: &str = "PSYCHE_TEST_HELD_STEP";
 const ENGINE: &str = "test";
 const START: u64 = 100_000;

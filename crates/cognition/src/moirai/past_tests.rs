@@ -194,6 +194,36 @@ fn selected(row: &psyche_outlets::commit::Record, position: usize) -> FactPlace 
 }
 
 #[test]
+fn named_speech_preserves_the_label_without_becoming_personal_evidence() {
+    let dir = Scratch::new();
+    let seat = dir.open();
+    let owner = Owner::new("app", "person", "agent").unwrap();
+    let quote = "I sail.";
+    let line = said("guest", By::Other("person".into()), quote);
+    let stretch = stretch_of("conversation", vec![line.clone()]);
+    put_all(&seat, &stretch);
+    let worker = worker_on(&seat, vec![(stretch.source.clone(), Some(stretch))]);
+    let (step, run) = next_ask(&worker, &owner);
+    let input: Value = serde_json::from_str(&run.input).unwrap();
+    assert_eq!(input["lines"][0]["speaker"], "person");
+    let answer = Json(json!({"facts":[fact(&line, quote)]}).to_string());
+    let proposals = worker
+        .read(
+            &step,
+            &[Asked {
+                run: &run,
+                answer: &answer,
+            }],
+        )
+        .unwrap();
+    let [proposal] = proposals.as_slice() else {
+        panic!("expected one proposal")
+    };
+    assert_eq!(proposal.body.0, r#"{"facts":[]}"#);
+    assert!(proposal.made_from.is_empty());
+}
+
+#[test]
 fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
     let dir = Scratch::new();
     let seat = dir.open();

@@ -3,10 +3,12 @@
 #![doc = include_str!("../README.md")]
 
 pub mod assembly;
+mod background;
 mod bridge;
 pub mod cli;
 pub mod config;
 pub mod controller;
+mod cradle;
 mod evidence;
 pub mod guides;
 mod hands;

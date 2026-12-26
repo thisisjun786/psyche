@@ -31,7 +31,7 @@ impl App {
     }
 }
 
-struct Wall;
+pub(crate) struct Wall;
 impl Clock for Wall {
     fn now(&self) -> At {
         At(SystemTime::now()
@@ -337,11 +337,29 @@ impl Backend for App {
         } else {
             None
         };
+        let app = Icarus::new(parts);
+        let mut background = crate::background::Background::new(options.wait_engines);
+        let model = opening.model.clone();
+        let effort = opening.effort.clone();
         let live = rt
-            .block_on(Icarus::new(parts).open(key.clone(), opening, how, first))
+            .block_on(app.open(key.clone(), opening, how, first))
             .map_err(|e| runtime_failure(e, &hidden))?;
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;
+        }
+        if moirai {
+            let memory = psyche_cognition::moirai::Moirai::new(seat.clone(), model.clone(), effort)
+                .with_past(Arc::new(db.clone()));
+            background.start(&rt, &app, seat.clone(), key.owner.clone(), memory);
+        }
+        if engines.iter().any(|name| name == "cradle") {
+            match config::home().and_then(|home| {
+                crate::cradle::worker(true, &home, &key.owner, seat.clone(), &model)
+            }) {
+                Ok(Some((owner, world))) => background.start(&rt, &app, seat, owner, world),
+                Ok(None) => {}
+                Err(message) => eprintln!("psyche: Cradle disabled: {message}"),
+            }
         }
         Bridge::new(
             rt,
@@ -349,7 +367,7 @@ impl Backend for App {
             db,
             key,
             events,
-            (resumed, with_words),
+            (resumed, with_words, background),
             interrupted,
         )
     }

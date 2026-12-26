@@ -1360,6 +1360,7 @@ dependencies = [
  "psyche-runtime",
  "psyche-tools",
  "psyche-types",
+ "psyche-world",
  "serde",
  "serde_json",
  "sha2",

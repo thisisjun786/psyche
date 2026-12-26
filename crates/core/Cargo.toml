@@ -25,7 +25,8 @@ psyche-cognition = { path = "../cognition" }
 psyche-permission = { path = "../permission" }
 psyche-runtime = { path = "../runtime" }
 psyche-tools = { path = "../tools" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+psyche-world = { path = "../world" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 
 [dev-dependencies]
 tempfile = "3"

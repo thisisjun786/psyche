@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
+    background: crate::background::Background,
     interrupted: Option<crate::signals::Interrupted>,
     live: Live,
     journal: Journal,
@@ -193,13 +194,13 @@ impl Bridge {
     ///
     /// # Errors
     /// Returns a failure if the opening cannot be read or delivered.
-    pub fn new(
+    pub(crate) fn new(
         rt: Runtime,
         live: Live,
         db: Sessions,
         key: SessionKey,
         events: SyncSender<Input>,
-        (resumed, first): (bool, bool),
+        (resumed, first, background): (bool, bool, crate::background::Background),
         interrupted: Option<crate::signals::Interrupted>,
     ) -> Result<Self, Failure> {
         let journal = Journal { db, key };
@@ -249,12 +250,22 @@ impl Bridge {
             questions: HashMap::new(),
         };
         let mut stream = live.events();
+        let wake = background.wake.clone();
+        let cancel = background.cancel.clone();
+        let stop_at_end = first && !background.wait;
         let pump = rt.spawn(async move {
             loop {
                 let mut input = if let Some(event) = stream.recv().await {
                     // Revival may also have settled a stop from a previous run.
                     if accepted.is_some_and(|run| run != event.run) {
                         continue;
+                    }
+                    if matches!(event.kind, EventKind::Ended { .. }) {
+                        if stop_at_end {
+                            cancel.cancel();
+                        } else {
+                            let _ = wake.send(());
+                        }
                     }
                     let projected = if matches!(event.kind, EventKind::ToolEnded { .. }) {
                         tokio::task::block_in_place(|| projection.project(event))
@@ -285,6 +296,7 @@ impl Bridge {
             }
         });
         Ok(Self {
+            background,
             interrupted,
             rt,
             live,
@@ -474,10 +486,11 @@ impl Connection for Bridge {
 
     fn close(self) -> io::Result<()> {
         self.pump.abort();
-        if self
+        let interrupted = self
             .interrupted
-            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
-        {
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire));
+        if interrupted {
+            self.background.cancel.cancel();
             self.rt
                 .block_on(crate::signals::confirm(|| self.live.stop()))?;
         }
@@ -487,6 +500,7 @@ impl Connection for Bridge {
         {
             return Err(io::Error::other(error));
         }
+        self.rt.block_on(self.background.finish(interrupted));
         result.map_err(io::Error::other)
     }
 }

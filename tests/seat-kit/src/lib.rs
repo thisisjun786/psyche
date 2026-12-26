@@ -2,6 +2,9 @@
 //! Crash probes for persistent commit seats on Unix.
 #![cfg(unix)]
 
+#[cfg(test)]
+#[path = "../tests/support/late.rs"]
+mod late;
 mod process;
 mod recovery;
 mod visibility;

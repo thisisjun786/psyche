@@ -13,7 +13,7 @@ fn append(b: &impl Bench, key: &str, from: &[SourceRef]) -> SourceRef {
     record(submit(b, c, note(&body, from)).unwrap())
 }
 
-fn fill(b: &impl Bench) {
+pub(super) fn fill(b: &impl Bench) {
     start(b);
     let mut parent = source(ROOT);
     for key in ["line", "copy", "summary"] {
@@ -53,14 +53,8 @@ pub fn withdrawal<B: Bench>(open: impl Fn(&Path) -> B) {
             rows(&b, 0)
         },
         |dir, outcome, original| {
-            let mut chain = vec![source(ROOT)];
-            chain.extend(original[..3].iter().map(|r| record(r.seq)));
             let b = open(dir);
-            if matches!(outcome.phase.as_str(), "before" | "during") && rows(&b, 0) == original {
-                assert!(b.block(b.seat().fallen(&chain)).unwrap().is_empty());
-                b.withdraw(ROOT);
-            }
-            check_hidden(&b, &chain, &original[3..]);
+            let chain = settle(&b, outcome, &original);
             assert_eq!(
                 done(&b),
                 original.iter().map(|r| r.key.clone()).collect::<Vec<_>>()
@@ -73,6 +67,23 @@ pub fn withdrawal<B: Bench>(open: impl Fn(&Path) -> B) {
             check_hidden(&open(dir), &chain, &expected);
         },
     );
+}
+
+pub(super) fn settle(
+    b: &impl Bench,
+    outcome: process::Outcome,
+    original: &[Record],
+) -> Vec<SourceRef> {
+    let mut chain = vec![source(ROOT)];
+    chain.extend(original[..3].iter().map(|r| record(r.seq)));
+    if outcome.receipt.is_none() {
+        if outcome.phase == "returned" {
+            check_hidden(b, &chain, &original[3..]);
+        }
+        b.withdraw(ROOT);
+    }
+    check_hidden(b, &chain, &original[3..]);
+    chain
 }
 
 fn catch_up(b: &impl Bench, index: &mut impl Index) {

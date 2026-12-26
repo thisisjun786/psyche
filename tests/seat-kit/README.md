@@ -22,10 +22,15 @@ See [the tests](tests/crash.rs) and [the adapter](tests/support/seat.rs).
   recovery, retry and another open. `batch` repeats the sweep with three
   distinct proposals and checks consecutive numbers, order and a single
   completion at the last record.
+  After an uncertain write the next claim settles the outcome. A server
+  may finish the original request until that claim grants a new fence.
+  The retry uses a distinct event time to expose a late overwrite.
 * `fence` kills a holder, advances logical time past expiry and submits its
   saved claim after takeover. `race` releases two ready contenders and
   checks their receipts against the surviving record.
 * `withdrawal` withdraws an outside source with three generations of records.
+  It repeats unreported withdrawals before checking visibility. A successful
+  return must already be visible on the first read after reopening.
   A later unrelated write must preserve both the tombstones and the live row.
 * `index` also takes a factory from an index file path to an `Index`.
   The [example](tests/support/index.rs) checkpoints a map and cursor together.

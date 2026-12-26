@@ -12,6 +12,7 @@ fn payload() -> Vec<Proposal> {
 
 fn check_records(b: &impl Bench, proposals: &[Proposal]) -> Vec<u64> {
     let records = rows(b, 0);
+    assert!(!records.is_empty(), "lost acknowledged step");
     assert_eq!(records.len(), proposals.len(), "partial or duplicate batch");
     for (row, proposal) in records.iter().zip(proposals) {
         assert_eq!(row.engine, ENGINE);
@@ -39,11 +40,13 @@ pub fn commit<B: Bench>(open: impl Fn(&Path) -> B) {
 
 /// A step with distinct records must publish all of them and one completion.
 pub fn batch<B: Bench>(open: impl Fn(&Path) -> B) {
-    recover(open, "batch", || {
-        ["first", "middle", "last"]
-            .map(|key| note(&format!("{key} {}", "z".repeat(65536)), &[source(key)]))
-            .into()
-    });
+    recover(open, "batch", batch_payload);
+}
+
+pub(super) fn batch_payload() -> Vec<Proposal> {
+    ["first", "middle", "last"]
+        .map(|key| note(&format!("{key} {}", "z".repeat(65536)), &[source(key)]))
+        .into()
 }
 
 fn recover<B: Bench>(open: impl Fn(&Path) -> B, name: &str, proposals: fn() -> Vec<Proposal>) {
@@ -58,32 +61,51 @@ fn recover<B: Bench>(open: impl Fn(&Path) -> B, name: &str, proposals: fn() -> V
         |dir| start(&open(dir)),
         |dir, outcome, ()| {
             let b = open(dir);
-            let count = rows(&b, 0).len();
-            eprintln!("{name} {} recovered rows={count}", outcome.phase);
-            let present = count != 0;
-            if matches!(outcome.phase.as_str(), "reported" | "returned") {
-                assert!(present, "lost acknowledged step");
-            }
-            if outcome.phase == "before" {
-                assert!(!present, "commit before invocation");
-            }
-            let seq = if present {
-                let seq = check_records(&b, &proposals());
-                if let Some(receipt) = outcome.receipt {
-                    assert_eq!(receipt, format!("{seq:?}"));
-                }
-                assert_eq!(claim(&b, work(), 101), Claimed::Already);
-                seq
-            } else {
-                assert!(done(&b).is_empty(), "completion without payload");
-                write(&b, acquire(&b, work(), 101), proposals()).unwrap()
-            };
+            let mut expected = proposals();
+            let seq = settle(&b, outcome, &mut expected);
             drop(b);
             let again = open(dir);
             assert_eq!(claim(&again, work(), 202), Claimed::Already);
-            assert_eq!(check_records(&again, &proposals()), seq);
+            assert_eq!(check_records(&again, &expected), seq);
         },
     );
+}
+
+pub(super) fn settle(
+    b: &impl Bench,
+    outcome: process::Outcome,
+    proposals: &mut [Proposal],
+) -> Vec<u64> {
+    if matches!(outcome.phase.as_str(), "reported" | "returned") {
+        let seq = check_records(b, proposals);
+        if let Some(receipt) = outcome.receipt {
+            assert_eq!(receipt, format!("{seq:?}"));
+        }
+        assert_eq!(claim(b, work(), 101), Claimed::Already);
+        return seq;
+    }
+
+    // A server can still be finishing the dead client's request. Only
+    // the new claim settles which writer owns the step.
+    match claim(b, work(), 101) {
+        Claimed::Already => {
+            assert_ne!(outcome.phase, "before", "commit before invocation");
+            check_records(b, proposals)
+        }
+        Claimed::Yours(c) => {
+            assert!(
+                rows(b, 0).is_empty() && done(b).is_empty(),
+                "publication after reclaim"
+            );
+            // Distinguish a late overwrite from the retry even if both
+            // writers would otherwise produce byte-identical records.
+            for proposal in proposals.iter_mut() {
+                proposal.at = At(101);
+            }
+            write(b, c, proposals.to_vec()).unwrap()
+        }
+        other => panic!("unexpected claim after expiry: {other:?}"),
+    }
 }
 
 /// Replay the exact generation and fence issued to a dead holder.

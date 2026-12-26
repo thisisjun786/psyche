@@ -5,10 +5,31 @@
 | Job | What it does |
 | --- | --- |
 | **Checks** | The scripts in `scripts/ci/` that can run here, and their tests |
-| **Rust** | Format, Clippy and tests of the crates named in `Cargo.toml` |
+| **Rust** | Format, Clippy and tests for the root workspace and `tests/icarus-replay/` |
 | **Toolbox** | Tests of the skills |
 
 Every push has its own run. A newer commit to a pull request replaces its previous run.
+
+## Icarus replay and loop exploration
+
+`tests/icarus-replay/` has its own Cargo workspace and lockfile. To repeat
+the Rust job's replay checks from the repository root, run
+
+```sh
+cargo fmt --manifest-path tests/icarus-replay/Cargo.toml -- --check
+cargo clippy --manifest-path tests/icarus-replay/Cargo.toml --locked --all-targets -- -D warnings
+cargo test --manifest-path tests/icarus-replay/Cargo.toml --locked
+```
+
+The root workspace tests run the bounded loop search. At 03:17 UTC each
+day, `.github/workflows/loop-explorer.yml` runs the normally ignored
+`full_search` test on the default branch. This separate workflow logs state
+counts for all six cases and stays outside the automatic repair process.
+To repeat it locally, run
+
+```sh
+cargo test --locked --release -p psyche-loop --test explore -- --ignored --exact full_search --nocapture
+```
 
 ## When main fails
 

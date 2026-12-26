@@ -16,6 +16,27 @@ Psyche has seven engines. `crates/` holds only code that compiles on its own or 
 
 The behavior, cognition and world engines run on the runtime. The storage engine, method engine and model gateway serve all agents by fixed rules. [Decision 0034](../decisions/0034-psyche-proposes-core-commits.md) explains who owns each record.
 
+## Rust run loop
+
+The [Rust workspace](../../Cargo.toml) contains the parts of a run loop.
+These libraries are separate from the runtime in `agent-runtime/`. A host
+must drive the loop, supply policy and connect storage, model transport and
+tools. There is no standalone runner in these six crates.
+
+| Crate | Start here to change |
+| --- | --- |
+| [psyche-types](../../crates/types/README.md) | Shared identities, calls, journal entries, child recovery and model data |
+| [psyche-loop](../../crates/loop/README.md) | How an event changes run state and which effects the host performs next |
+| [psyche-outlets](../../crates/outlets/README.md) | Interfaces for plugs, private runs, models, session storage and engine commits |
+| [psyche-model](../../crates/model/README.md) | Journal replay, provider request bytes, stream collection and usage receipts |
+| [psyche-permission](../../crates/permission/README.md) | How the gate checks an exact call and a person's answer against host policy |
+| [psyche-record](../../crates/record/README.md) | File-backed session journals, recovery and the durable record of an approved call |
+
+For example, a tool call in a completed model answer still needs a permission
+decision. The host passes the gate's `Allowed` value to `Session::begin`.
+Only after the journal records the start does the host receive a `Begun`
+value to pass to the tool runner.
+
 ## Core and terminal
 
 [`core/`](../../core/) holds parts of LINA's core, including permissions, memory, World records and backup. The default Psyche Core is still to be built. [Any core](../decisions/0035-lina-is-built-on-psyche.md) must define the agents, supply resources, decide permissions, check and commit results, and stop runs.

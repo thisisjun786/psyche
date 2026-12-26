@@ -358,6 +358,65 @@ pub(crate) fn write(path: &str, content: &str) -> Result<String, String> {
     })
 }
 
+// Index an eight-byte prefix of each long match. A matching window only
+// selects candidates; check every byte before accepting a position. Scan
+// overlapping windows so a repeated match cannot hide behind the first.
+fn locate_long(original: &str, ranges: &mut [(usize, &str, &str)]) -> io::Result<()> {
+    if ranges.len() <= 32 || ranges[0].1.len() < 8 {
+        for (position, old, _) in ranges {
+            #[cfg(test)]
+            matcher::scan();
+            let start = original.find(*old).ok_or_else(|| invalid("no match"))?;
+            let next = start + old.chars().next().unwrap().len_utf8();
+            if original[next..].contains(*old) {
+                return Err(invalid("match is not unique"));
+            }
+            *position = start;
+        }
+        return Ok(());
+    }
+
+    let mut prefixes = std::collections::HashMap::new();
+    for (index, &(_, old, _)) in ranges.iter().enumerate() {
+        prefixes
+            .entry(&old.as_bytes()[..8])
+            .or_insert_with(Vec::new)
+            .push(index);
+    }
+    let mut repeated = vec![false; ranges.len()];
+    let mut budget = 32 * MAX_BYTES;
+    #[cfg(test)]
+    matcher::scan();
+    for (at, window) in original.as_bytes().windows(8).enumerate() {
+        let Some(indices) = prefixes.get(window) else {
+            continue;
+        };
+        for &index in indices {
+            let (position, old, _) = &mut ranges[index];
+            budget = budget.checked_sub(old.len()).ok_or_else(|| {
+                invalid("too many matching edit prefixes. Split the edits into smaller batches")
+            })?;
+            if original.as_bytes()[at..].starts_with(old.as_bytes()) {
+                if *position == usize::MAX {
+                    *position = at;
+                } else {
+                    repeated[index] = true;
+                }
+            }
+        }
+    }
+    // Report missing and repeated patterns in the original validation order.
+    for ((position, _, _), duplicate) in ranges.iter().zip(repeated) {
+        if *position == usize::MAX {
+            return Err(invalid("no match"));
+        }
+        if duplicate {
+            return Err(invalid("match is not unique"));
+        }
+    }
+    Ok(())
+}
+
 // For large batches, avoid scanning the whole file once per short pattern.
 // A valid batch is prefix-free: matching both a word and its prefix would
 // violate uniqueness or overlap. Thus one binary search per character finds
@@ -371,15 +430,7 @@ fn locate(original: &str, ranges: &mut [(usize, &str, &str)]) -> io::Result<()> 
         ranges.partition_point(|&(_, old, _)| old.len() <= threshold)
     };
     let (short, long) = ranges.split_at_mut(split);
-    for (position, old, _) in long {
-        let start = original.find(*old).ok_or_else(|| invalid("no match"))?;
-        // Start one character later to detect overlapping occurrences too.
-        let next = start + old.chars().next().unwrap().len_utf8();
-        if original[next..].contains(*old) {
-            return Err(invalid("match is not unique"));
-        }
-        *position = start;
-    }
+    locate_long(original, long)?;
     if !short.is_empty() {
         short.sort_unstable_by(|a, b| a.1.cmp(b.1));
         if short
@@ -727,6 +778,10 @@ fn search_path(
 }
 
 #[cfg(test)]
+#[path = "../tests/files/matcher.rs"]
+mod matcher;
+
+#[cfg(test)]
 #[path = "../tests/files/changes.rs"]
 mod changes;
 
@@ -737,16 +792,16 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     // Keep cwd unchanged so these cases can run in parallel.
-    struct Tree(String);
+    pub(super) struct Tree(String);
 
     impl Tree {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let name = format!(".files-test-{:016x}", RandomState::new().hash_one(()));
             fs::create_dir(&name).unwrap();
             Self(name)
         }
 
-        fn path(&self, name: &str) -> String {
+        pub(super) fn path(&self, name: &str) -> String {
             format!("{}/{name}", self.0)
         }
     }

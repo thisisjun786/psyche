@@ -27,6 +27,11 @@ regular file while opening it.
 
 ## File tool limits
 
+Large batches of long edits share one scan of the original file. Each
+matching eight-byte prefix charges the full candidate length against a
+256 MiB comparison budget. If many candidates share a prefix and exhaust
+the budget, the worker refuses the batch before staging any changes.
+
 Byte-limit notices precede the retained data. If `grep` emits an incomplete
 matching line it stops there, so the cut stays at the end of the result.
 The journal needs the actual cut offset for a completed, truncated result

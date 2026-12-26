@@ -121,6 +121,23 @@ fn only_new_changes_follow_a_dated_cause_and_its_receipt() {
 }
 
 #[test]
+fn a_change_with_two_causes_is_told_only_once() {
+    let s = setting();
+    let days = [
+        trip(0, "Kite returned the book.", Outcome::Went),
+        trip(1, "Kite mended the cover.", Outcome::Went),
+    ];
+    let mut life = fold(&s, &days);
+    life.bonds.push(Bond {
+        because: vec![1, 2],
+        ..shift(3, 1)
+    });
+    let told = numbers(&tell(&s, &life, "reed", &BTreeSet::new()).unwrap());
+    assert_eq!(told, [1, 3].into());
+    assert_eq!(tell(&s, &life, "reed", &told), None);
+}
+
+#[test]
 fn sharing_an_event_does_not_share_the_other_side() {
     let s = setting();
     let mut life = fold(&s, &[trip(0, "Repaired a sail.", Outcome::Went)]);

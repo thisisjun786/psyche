@@ -13,8 +13,19 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-#[derive(Debug, Clone)]
-pub struct Sessions(PathBuf);
+#[derive(Clone)]
+pub struct Sessions {
+    root: PathBuf,
+    hidden: Vec<String>,
+}
+
+impl std::fmt::Debug for Sessions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sessions")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
@@ -61,26 +72,40 @@ pub(super) fn owner_id(owner: &Owner) -> String {
 
 impl Sessions {
     pub fn at(folder: impl Into<PathBuf>) -> Self {
-        Self(folder.into())
+        Self {
+            root: folder.into(),
+            hidden: vec![],
+        }
+    }
+    /// Directory operations have no live writer from which to read hidden values.
+    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
+        self.hidden = hidden;
+        self
+    }
+    fn check_key(&self, key: &SessionKey) -> io::Result<()> {
+        crate::text::check(&crate::identity(key), &self.hidden, 1)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "sensitive session key"))
     }
     fn path(&self, key: &SessionKey) -> PathBuf {
-        self.0
+        self.root
             .join(owner_id(&key.owner))
             .join(name(key))
             .with_extension("jsonl")
     }
     pub fn create(&self, key: &SessionKey) -> io::Result<FileStore> {
+        self.check_key(key)?;
         let path = self.path(key);
-        let dir = self.0.join(owner_id(&key.owner));
+        let dir = self.root.join(owner_id(&key.owner));
         fs::create_dir_all(&dir)?;
         sync_parent(&dir)?;
         FileStore::options(&path, true, true)
     }
     pub fn resume(&self, key: &SessionKey) -> io::Result<FileStore> {
+        self.check_key(key)?;
         FileStore::options(&self.path(key), false, false)
     }
     pub(super) fn keys(&self, owner: &Owner) -> Result<Vec<SessionKey>, StoreError> {
-        let dir = match fs::read_dir(self.0.join(owner_id(owner))) {
+        let dir = match fs::read_dir(self.root.join(owner_id(owner))) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
             other => other.map_err(unsure)?,
         };
@@ -138,6 +163,8 @@ impl Sessions {
         Ok(result)
     }
     pub fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
+        self.check_key(key)?;
+        let title = crate::text::stored(title, &self.hidden, None);
         let path = self.path(key);
         fs::metadata(&path)?;
         let temp = Temporary::path(&path);
@@ -217,6 +244,7 @@ impl Sessions {
             owner: from.owner.clone(),
             name: new_name.into(),
         };
+        crate::text::check(&crate::identity(&key), &self.hidden, seq)?;
         let mut prefix = Vec::new();
         let mut position = 0;
         for item in all {
@@ -256,6 +284,12 @@ impl Sessions {
             serde_json::from_str(&prefix[0].0).map_err(|_| bad.clone())?;
         opening["origins"] = serde_json::json!(origins);
         prefix[0] = Json(opening.to_string());
+        if !self.hidden.is_empty() {
+            for line in &prefix {
+                let value = serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
+                crate::text::check(&value, &self.hidden, seq)?;
+            }
+        }
         if !validate(&key, &prefix)?.checked.settled() {
             return Err(bad);
         }

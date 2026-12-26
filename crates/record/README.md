@@ -15,6 +15,9 @@ Each owner has a separate directory. Session names are hex-encoded UTF-8
 and must fit in a filename with the extension and recovery suffix.
 
 `set_title(&key, title)` replaces a title separately from the conversation.
+Use `Sessions::with_hidden` for titles, session keys and fork publication.
+Also configure `Session::with_hidden` on every live writer. The directory
+and the writer can be used separately and do not share configuration.
 `list(&owner)` includes damaged sessions. `history(&key)` returns original
 words, visible notes, answers and full masked results. It excludes internal
 reasoning, private notes, checkpoints and withdrawn notes. `receipts(&key)`

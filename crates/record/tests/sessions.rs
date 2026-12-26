@@ -178,6 +178,37 @@ async fn start(db: &Sessions) -> Session<FileStore> {
 }
 
 #[tokio::test]
+async fn titles_are_masked_before_publication() {
+    let folder = Folder::new("titles");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    db.set_title(&key(), "PASSWORD=\"violet meadow\"").unwrap();
+    let title = fs::read_to_string(folder.journal().with_extension("title")).unwrap();
+    assert!(!title.contains("violet"));
+    let mut seed = 0x166_u64;
+    let gaps = [" ", "\n", "\t", "\r\n", "  ", "\u{2003}"];
+    for gap in gaps {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let db = db.clone().with_hidden(vec![format!("꽃{gap}雪")]);
+        let value = format!("꽃{}雪", gaps[(seed >> 32) as usize % gaps.len()]);
+        db.set_title(&key(), &value).unwrap();
+        assert_eq!(
+            fs::read_to_string(folder.journal().with_extension("title")).unwrap(),
+            psyche_masking::SECRET
+        );
+        assert!(
+            db.create(&SessionKey {
+                name: value.clone(),
+                ..key()
+            })
+            .is_err()
+        );
+        assert!(db.fork(&key(), 11, &value).await.is_err());
+        assert_eq!(db.list(&key().owner).unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn unlocked_reader_observes_only_complete_batches() {
     const CHILD: &str = "PSYCHE_READER_ROOT";
     if let Some(root) = env::var_os(CHILD) {

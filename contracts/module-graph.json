@@ -4,7 +4,7 @@
   "invariants": {
     "agent_runtime_only_contracts": true,
     "isolated_group": [
-      "agents",
+      "behavior-engine",
       "cognition-engine",
       "world-engine"
     ]
@@ -14,14 +14,14 @@
       "path": "contracts",
       "allowed_dependencies": []
     },
-    "toolbox": {
-      "path": "toolbox",
+    "method-engine": {
+      "path": "method-engine",
       "allowed_dependencies": [
         "contracts"
       ]
     },
-    "storage": {
-      "path": "storage",
+    "storage-engine": {
+      "path": "storage-engine",
       "allowed_dependencies": [
         "contracts"
       ]
@@ -32,8 +32,8 @@
         "contracts"
       ]
     },
-    "agents": {
-      "path": "agents",
+    "behavior-engine": {
+      "path": "behavior-engine",
       "allowed_dependencies": [
         "contracts",
         "agent-runtime"
@@ -57,11 +57,11 @@
       "path": "core",
       "allowed_dependencies": [
         "contracts",
-        "storage",
+        "storage-engine",
         "agent-runtime",
-        "agents",
+        "behavior-engine",
         "cognition-engine",
-        "toolbox"
+        "method-engine"
       ]
     },
     "services": {

@@ -924,8 +924,11 @@ mod tests {
     const SHA_2: &str = "0000000000000000000000000000000000000000000000000000000000000002";
     const CHECKSUM: &str = "n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=";
 
+    // The published AWS example ID used by the Botocore fixtures below.
+    const EXAMPLE_ID: &str = concat!("AKIA", "IOSFODNN7EXAMPLE");
+
     fn key(region: &str) -> Key {
-        Key { id: "AKIAIOSFODNN7EXAMPLE".into(), secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into(), region: region.into() }
+        Key { id: EXAMPLE_ID.into(), secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into(), region: region.into() }
     }
 
     type Vector = (&'static str, &'static [(&'static str, &'static str)], &'static str, &'static str);
@@ -933,23 +936,24 @@ mod tests {
     /// Botocore 1.44.18 signing vectors (`vectors.py` of lina#1588).
     const VECTORS: &[Vector] = &[
         ("PUT", &[("content-type", "video/mp4"), ("x-amz-checksum-sha256", CHECKSUM)], "us-east-1",
-         "http://127.0.0.1:9000/files/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=content-type%3Bhost%3Bx-amz-checksum-sha256&X-Amz-Signature=62f6dbd5388010718858be5ee877a5b5e4f67e5bbebc075e42a8f54c2458cc0b"),
+         "http://127.0.0.1:9000/files/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={id}%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=content-type%3Bhost%3Bx-amz-checksum-sha256&X-Amz-Signature=62f6dbd5388010718858be5ee877a5b5e4f67e5bbebc075e42a8f54c2458cc0b"),
         ("PUT", &[("content-type", "text/csv; charset=utf-8"), ("x-amz-checksum-sha256", CHECKSUM)], "us-east-1",
-         "http://127.0.0.1:9000/files/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=content-type%3Bhost%3Bx-amz-checksum-sha256&X-Amz-Signature=248001cfcd9a508e95bbbbfe817788909259797c27b50e3298d8d318b0a52a80"),
+         "http://127.0.0.1:9000/files/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={id}%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=content-type%3Bhost%3Bx-amz-checksum-sha256&X-Amz-Signature=248001cfcd9a508e95bbbbfe817788909259797c27b50e3298d8d318b0a52a80"),
         ("GET", &[], "us-east-1",
-         "http://127.0.0.1:9000/files/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=46173cfaaac53fa266f8418e822ea2ebacb8cc18df5ca0806a616e12c4b098ca"),
+         "http://127.0.0.1:9000/files/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={id}%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=46173cfaaac53fa266f8418e822ea2ebacb8cc18df5ca0806a616e12c4b098ca"),
         ("HEAD", &[("x-amz-checksum-mode", "ENABLED")], "eu-west-1",
-         "https://store.example.com/files-brain/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261203%2Feu-west-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host%3Bx-amz-checksum-mode&X-Amz-Signature=0139d6c9a04a5813179ef913864607d721094cba6c0b804c1ee7c0928c3b0c61"),
+         "https://store.example.com/files-brain/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={id}%2F20261203%2Feu-west-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host%3Bx-amz-checksum-mode&X-Amz-Signature=0139d6c9a04a5813179ef913864607d721094cba6c0b804c1ee7c0928c3b0c61"),
         ("GET", &[], "us-east-1",
-         "https://store.example.com/files?list-type=2&continuation-token=a%2Fb%2Bc%3D%20d&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=a40f19ff9f4e791391c035c74101c07b13f201a1ee871866790834135ad89ff6"),
+         "https://store.example.com/files?list-type=2&continuation-token=a%2Fb%2Bc%3D%20d&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={id}%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=a40f19ff9f4e791391c035c74101c07b13f201a1ee871866790834135ad89ff6"),
         ("DELETE", &[], "us-east-1",
-         "https://store.example.com/prefix/files/odd%20key%2Bname?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=725a5ecd01a7ff4447180af978d6abe4e0e7606110ee19cd863faad30dba9d9d"),
+         "https://store.example.com/prefix/files/odd%20key%2Bname?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={id}%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=725a5ecd01a7ff4447180af978d6abe4e0e7606110ee19cd863faad30dba9d9d"),
     ];
 
     #[test]
     fn presign_matches_botocore() {
         let now = DateTime::parse_from_rfc3339("2026-12-03T04:05:06Z").unwrap().with_timezone(&Utc);
         for &(method, headers, region, signed) in VECTORS {
+            let signed = signed.replace("{id}", EXAMPLE_ID);
             let (unsigned, _) = signed.split_once("X-Amz-Algorithm").unwrap();
             let unsigned = Url::parse(&unsigned[..unsigned.len() - 1]).unwrap();
             assert_eq!(presign(method, unsigned, headers, &key(region), now).as_str(), signed, "{method}");

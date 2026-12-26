@@ -19,5 +19,5 @@ exec docker run --rm --name "pgship-build-$$-$RANDOM" \
         dnf -qy --disablerepo="*" --enablerepo=baseos,appstream install \
             bison flex perl-Data-Dumper perl-Time-HiRes
         exec setpriv --reuid "$1" --regid "$2" --clear-groups \
-            bash /src/storage/postgres/server/build.sh "$3" /out
+            bash /src/storage-engine/postgres/server/build.sh "$3" /out
     ' bash "$(id -u)" "$(id -g)" "$1"

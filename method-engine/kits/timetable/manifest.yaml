@@ -1,6 +1,6 @@
-# The timetable kit's manifest, in the kit format of toolbox/kits/README.md (#873).
+# The timetable kit's manifest, in the kit format of method-engine/kits/README.md (#873).
 kind: timetable
-# Agrees with `permission` in the skill's references/source.json. The evidence is in toolbox/reviews/korail-timetable.md.
+# Agrees with `permission` in the skill's references/source.json. The evidence is in method-engine/reviews/korail-timetable.md.
 unavailable:
   code: permission_unconfirmed
   reason: KORAIL's official pages do not confirm that LINA may read the published KTX workbook and show rows from it.

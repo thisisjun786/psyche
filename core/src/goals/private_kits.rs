@@ -1,4 +1,4 @@
-//! Per-user private work kits sharing the `toolbox/kits` manifest contract, with immutable version snapshots,
+//! Per-user private work kits sharing the `method-engine/kits` manifest contract, with immutable version snapshots,
 //! verification- and approval-gated candidate revisions from the `#1145` completion/learning loop, and per-run
 //! version pinning (lina#1183).
 

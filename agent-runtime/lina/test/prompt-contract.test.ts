@@ -19,7 +19,7 @@ const SUBAGENT_BLOCK_BUDGET_CHARS = 2_000;
 const TOOL_SEARCH_BUDGET_CHARS = 500;
 const scalarChars = (text: string) => [...text].length;
 
-/** Runs the exact rules from `scripts/ci/check_old_names.py` (including `storage/postgres/renames.tsv`). */
+/** Runs the exact rules from `scripts/ci/check_old_names.py` (including `storage-engine/postgres/renames.tsv`). */
 function assertNoOldNames(items: Array<{ label: string; text: string }>) {
 	const script = `
 import importlib.util, json, sys

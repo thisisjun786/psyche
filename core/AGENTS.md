@@ -20,7 +20,7 @@
 | Task | Path |
 | --- | --- |
 | Find what a short path such as `crate::model` means | The re-exports in `src/lib.rs` |
-| Change `Store::scoped` or `Store::shared` | `storage/src/store.rs`. `src/store.rs` only wraps it. |
+| Change `Store::scoped` or `Store::shared` | `storage-engine/src/store.rs`. `src/store.rs` only wraps it. |
 | Change what is compiled in (migrations, workflow parts, scenarios) | `core/build.rs` |
 | See which domain may use which | `ARROWS` in `scripts/ci/check_domain_boundaries.py` |
 
@@ -30,7 +30,7 @@
 - **Agent scope.** Queries for one agent run inside `Store::scoped`. Goal and dispatch queries across agents run inside `Store::shared`, where row security hides private rows. An empty result can be this rule at work and not a bug.
 - **Model calls are one question and one answer.** The core calls a chat model only through `core/src/platform/models/model/`, without tools or a loop. Work that needs either runs on the agent runtime. `scripts/ci/check_core_calls.py` holds this.
 - **Pure memory logic** (ranking, recall budgets, relation rules) belongs in `cognition-engine/`. The core keeps the database side.
-- **Prompts** shared by agents are files under `agents/prompts/`, compiled into the binary. The judge keeps its own under `core/src/platform/models/judge/prompts/`.
+- **Prompts** shared by agents are files under `behavior-engine/prompts/`, compiled into the binary. The judge keeps its own under `core/src/platform/models/judge/prompts/`.
 - **HTTP clients** come from `crate::http_client`. `clippy.toml` refuses the `reqwest` constructors, which panic without a TLS provider.
 
 ## Changes that need a skill

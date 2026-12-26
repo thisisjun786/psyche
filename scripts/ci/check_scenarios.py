@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when a change breaks the identity of an official scenario (toolbox/scenarios/README.md).
+"""Fail when a change breaks the identity of an official scenario (method-engine/scenarios/README.md).
 
     python3 scripts/ci/check_scenarios.py [--base HEAD^1] [--head HEAD]
 
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from check_migration_numbers import GitError, _commit, _git
 
-DIR = "toolbox/scenarios"
+DIR = "method-engine/scenarios"
 _VERSION = re.compile(r"^version: *([0-9]+) *$", re.MULTILINE)
 
 
@@ -33,12 +33,15 @@ class Catalog:
     others: frozenset[str]
 
 
-def catalog_at(repo: Path, rev: str) -> Catalog:
+def catalog_at(repo: Path, rev: str, *, allow_legacy: bool = False) -> Catalog:
     commit = _commit(repo, rev)
     definitions: dict[str, str] = {}
     retired: frozenset[str] = frozenset()
     others: set[str] = set()
-    for entry in filter(None, _git(repo, "ls-tree", "-z", commit, "--", f"{DIR}/").split("\0")):
+    tree = _git(repo, "ls-tree", "-z", commit, "--", f"{DIR}/")
+    if allow_legacy and not tree:
+        tree = _git(repo, "ls-tree", "-z", commit, "--", "toolbox/scenarios/")
+    for entry in filter(None, tree.split("\0")):
         about, path = entry.split("\t", 1)
         name = path.rsplit("/", 1)[-1]
         # A folder or a link holds something else here than what the build reads.
@@ -89,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     repo = args.repo.resolve()
     try:
-        base, head = catalog_at(repo, args.base), catalog_at(repo, args.head)
+        base, head = catalog_at(repo, args.base, allow_legacy=True), catalog_at(repo, args.head)
     except GitError as exc:
         print(f"check_scenarios: {exc}", file=sys.stderr)
         return 2

@@ -89,7 +89,7 @@ Each wave runs separate conversations with synchronized admission (`Barrier`) an
 
 Every report records exact version metadata (`git_sha`, `core_version`, `rustc_version`, `postgres_version`, `runtime_version`, `os_arch`), fixture sizes (`engine_limit`, `store_pool`, `corpus_lines_per_agent`, `natives_files_after_cold_start`), throughput, peak `running`/`waiting` places from `/api/lina/status/checks`, `pg_stat_activity` backend wait samples, request counts attributed by turn and purpose (separating refiners and `/embeddings`), cancellations, and errors.
 
-Boundary notes (without modifying `core/src/talk/run.rs`, `core/src/adapters/wire/*`, or `storage/src/store.rs`):
+Boundary notes (without modifying `core/src/talk/run.rs`, `core/src/adapters/wire/*`, or `storage-engine/src/store.rs`):
 
 - `core/src/talk/run.rs` acquires the engine place immediately before pre-spawn prompt assembly and process spawn, so `send_to_spawn` covers admission, `enqueue_to_place`, and pre-spawn setup; `spawn_to_hello`, `hello_to_open`, `open_to_say`, `say_to_first_model_req`, `send_to_first_text`, and `send_to_done` are reported separately.
 - Within-process spans use monotonic `Instant`; cross-process spans (`send_to_spawn`, `say_to_first_model_req`) use `UNIX_EPOCH` nanoseconds on the same host.

@@ -1,23 +1,23 @@
 ---
 name: store-migration
-description: "Author and verify PostgreSQL schema migrations and upgrade paths in storage/postgres/migrations/ without losing live data or violating RLS and naming checks."
+description: "Author and verify PostgreSQL schema migrations and upgrade paths in storage-engine/postgres/migrations/ without losing live data or violating RLS and naming checks."
 ---
 
 # Store migration
 
-Use this procedure whenever a change adds a migration under `storage/postgres/migrations/`, renames
+Use this procedure whenever a change adds a migration under `storage-engine/postgres/migrations/`, renames
 store objects, or alters PostgreSQL roles or row-level security. Schema layout and role rules live
 in [docs/store.md](../../../docs/store.md).
 
 ## Rules
 
-1. Never edit or delete an applied migration in `storage/postgres/migrations/`.
-2. Name the new file `NNNN_<snake_case>.sql` as [the migrations README](../../../storage/postgres/migrations/README.md) requires.
+1. Never edit or delete an applied migration in `storage-engine/postgres/migrations/`.
+2. Name the new file `NNNN_<snake_case>.sql` as [the migrations README](../../../storage-engine/postgres/migrations/README.md) requires.
 3. Never use `CASCADE`, `DELETE`, or `TRUNCATE` in a migration. If a reviewed `DROP` is required,
    list the migration path in `REVIEWED_DROPS` in `scripts/ci/check_migration_data.py` in the same
    pull request.
 4. Preserve live user data on upgrade: backfill existing rows inside the migration, record object
-   renames in `storage/postgres/renames.tsv` when needed for `data report --before`, and keep
+   renames in `storage-engine/postgres/renames.tsv` when needed for `data report --before`, and keep
    `Store::scoped` vs `Store::shared` RLS boundaries intact.
 5. Never reintroduce retired table, column, route, or program names checked by
    `scripts/ci/check_old_names.py`.

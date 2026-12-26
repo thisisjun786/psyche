@@ -57,7 +57,7 @@ The guide's limits hold in the code: it reads KORAIL's board, downloads a workbo
 
 ## Tests and real data
 
-- **Synthetic.** `toolbox/skills/timetable-lookup/scripts/lookup.test.mjs` covers the 08:10 and 10:20 trains, station order, days, both ends of the period, each failure, and what a controlled receiver gets.
+- **Synthetic.** `method-engine/skills/timetable-lookup/scripts/lookup.test.mjs` covers the 08:10 and 10:20 trains, station order, days, both ends of the period, each failure, and what a controlled receiver gets.
 - **Real workbook: NOT RUN.** The terms do not confirm the use, so no KORAIL workbook was downloaded. Its sheet layout, day notes and empty-time marks are known only from the upstream code. The strict reader may refuse a real file until this is checked.
 
 ## Turning it on

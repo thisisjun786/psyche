@@ -26,11 +26,11 @@ DROPPED_FROM_A_DOMAIN = {"CONSTRAINT", "DEFAULT", "NOT NULL"}
 # Migrations whose pull request reviewed, object by object, what their DROP statements remove. The mark covers the
 # named file's DROPs only: CASCADE, DELETE and TRUNCATE are refused there as anywhere.
 REVIEWED_DROPS = frozenset({
-    "storage/postgres/migrations/0204_unread_tables.sql",
-    "storage/postgres/migrations/0205_test_only_tables.sql",
-    "storage/postgres/migrations/0206_domain_schemas.sql",
-    "storage/postgres/migrations/0419_world_unanswered_first_message.sql",  # a constant of the kind table nobody read
-    "storage/postgres/migrations/0461_cognition_owns_affection.sql",  # three tables, after both copies equal them
+    "storage-engine/postgres/migrations/0204_unread_tables.sql",
+    "storage-engine/postgres/migrations/0205_test_only_tables.sql",
+    "storage-engine/postgres/migrations/0206_domain_schemas.sql",
+    "storage-engine/postgres/migrations/0419_world_unanswered_first_message.sql",  # a constant of the kind table nobody read
+    "storage-engine/postgres/migrations/0461_cognition_owns_affection.sql",  # three tables, after both copies equal them
 })
 
 _DOLLAR = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")

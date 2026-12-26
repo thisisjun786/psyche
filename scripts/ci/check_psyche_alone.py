@@ -26,7 +26,8 @@ CROSSINGS = ".github/psyche-crossings.txt"
 # Where LINA keeps or kept files. A path in here is LINA's when this repository does not have it, as with the half of core/
 # that was deleted. A first part alone, such as core/ or apps/, is too common in other projects.
 LINA = (
-    "agents/prompts", "apps/client", "apps/dist", "apps/glasses", "apps/native", "apps/scripts", "apps/web", "contracts/openapi",
+    "agents/prompts", "behavior-engine/prompts",
+    "apps/client", "apps/dist", "apps/glasses", "apps/native", "apps/scripts", "apps/web", "contracts/openapi",
     "core/benches", "core/build.rs", "core/Cargo.toml", "core/src", "core/tests",
     "deploy/node", "deploy/server", "deploy/slot",
     "docs/releases", "services/browser", "services/helper", "services/node", "services/telegram",
@@ -34,7 +35,7 @@ LINA = (
 PATH = re.compile(r"(?<![\w.-])(?:\.{1,2}/)*((?:" + "|".join(map(re.escape, LINA)) + r")(?:/[\w.\[\]-]+)*)(?![\w-])")
 # An applied migration never changes, a recorded session is data, and these licence files and this check name LINA's files on purpose.
 UNREAD = (
-    "storage/postgres/migrations/", "agent-runtime/packages/coding-agent/test/fixtures/", "LICENSES/", "docs/licenses.md",
+    "storage-engine/postgres/migrations/", "agent-runtime/packages/coding-agent/test/fixtures/", "LICENSES/", "docs/licenses.md",
     CROSSINGS, "scripts/ci/check_psyche_alone.py", "tests/ci/test_check_psyche_alone.py",
 )
 # The same words in another project, or an invented tree in a test.
@@ -123,7 +124,17 @@ def check(root: Path, base: str | None, shrink: bool) -> int:
     listed = read(listing.read_text(encoding="utf-8"))
     more: Counter[Key] = Counter()
     if base and git(root, "ls-tree", base, "--", CROSSINGS):
-        more = grown(read(git(root, "show", f"{base}:{CROSSINGS}")), listed, root)
+        before: Counter[Key] = Counter()
+        # Compare the same files and prompt targets across the engine directory moves.
+        engines = {"agents": "behavior-engine", "storage": "storage-engine", "toolbox": "method-engine"}
+        for (file, path), count in read(git(root, "show", f"{base}:{CROSSINGS}")).items():
+            folder, _, rest = file.partition("/")
+            if folder in engines and not (root / file).exists():
+                file = f"{engines[folder]}/{rest}"
+            if path.startswith("agents/prompts/"):
+                path = "behavior-engine/" + path.removeprefix("agents/")
+            before[file, path] += count
+        more = grown(before, listed, root)
     new, gone = found - listed, listed - found
     for key in sorted(new):
         known = f" ({listed[key]} known, {found[key]} found)" if listed[key] else ""

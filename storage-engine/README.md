@@ -2,7 +2,7 @@
 
 > Architecture: [Storage (Mnemosyne)](../docs/ARCHITECTURE.md#storage-mnemosyne)
 
-PostgreSQL schema, migrations, bootstrap scripts, object-rename metadata, and the `lina-storage` crate owned by the `storage` product module.
+The storage engine owns the PostgreSQL schema, migrations, bootstrap scripts, object-rename metadata and the `lina-storage` crate.
 
 ## Contents
 

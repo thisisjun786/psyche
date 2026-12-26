@@ -139,7 +139,7 @@ fn owner_dsn(port: &str, database: &str) -> String {
     format!("host=127.0.0.1 port={port} user=lina password={OWNER_PASSWORD} dbname={database}")
 }
 
-/// The tests' own pin. An installed store stays on the image of storage/postgres/compose.yaml, because a new major
+/// The tests' own pin. An installed store stays on the image of storage-engine/postgres/compose.yaml, because a new major
 /// version does not open its data.
 const IMAGE: &str = include_str!("postgres-image").trim_ascii();
 
@@ -161,7 +161,7 @@ fn pinned() -> &'static str {
     }
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../storage/postgres/compose.yaml"
+        "/../storage-engine/postgres/compose.yaml"
     ))
     .lines()
     .find_map(|line| line.trim().strip_prefix("image: "))
@@ -179,7 +179,7 @@ fn initdb() -> PathBuf {
         .ancestors()
         .nth(1)
         .unwrap()
-        .join("storage/postgres/initdb")
+        .join("storage-engine/postgres/initdb")
 }
 
 fn watchdog<S: AsRef<OsStr>>(script: &str, args: &[S]) -> Child {

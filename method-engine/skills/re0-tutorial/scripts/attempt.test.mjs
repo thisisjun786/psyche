@@ -36,6 +36,7 @@ const record = (version, digest, names = 'alpha, beta') => 'exercise: ex1\nversi
 
 // The digest the current install produces, read from a run with no record.
 const probe = () => resume(work(skills), '1.0.0').json().currentDigest;
+const attempt = (number) => `.re0/tutorial/ex1/1.0.0-${number}.local.md`;
 
 test.after(() => {
   for (const dir of temps) rmSync(dir, { recursive: true, force: true });
@@ -51,7 +52,7 @@ test('no record is fresh and the next path is attempt 1 under the current versio
 
 test('the same version and digest is a match and the next path is past the highest attempt', () => {
   const digest = probe();
-  const root = work({ ...skills, '.re0/tutorial/ex1/1.0.0-1.local.md': record('1.0.0', 'old'), '.re0/tutorial/ex1/1.0.0-2.local.md': record('1.0.0', digest) });
+  const root = work({ ...skills, [attempt(1)]: record('1.0.0', 'old'), [attempt(2)]: record('1.0.0', digest) });
   const run = resume(root, '1.0.0');
   assert.equal(run.status, 0);
   assert.equal(run.json().status, 'match');
@@ -60,7 +61,7 @@ test('the same version and digest is a match and the next path is past the highe
 });
 
 test('a newer version with an unchanged digest is a version-only difference', () => {
-  const root = work({ ...skills, '.re0/tutorial/ex1/1.0.0-1.local.md': record('1.0.0', probe()) });
+  const root = work({ ...skills, [attempt(1)]: record('1.0.0', probe()) });
   const run = resume(root, '1.1.0');
   assert.equal(run.status, 0);
   assert.equal(run.json().status, 'version-only');
@@ -68,14 +69,14 @@ test('a newer version with an unchanged digest is a version-only difference', ()
 });
 
 test('an edited skill body is a content difference and exits 3', () => {
-  const root = work({ ...skills, 'skills/beta/SKILL.md': 'beta changed\n', '.re0/tutorial/ex1/1.0.0-1.local.md': record('1.0.0', probe()) });
+  const root = work({ ...skills, 'skills/beta/SKILL.md': 'beta changed\n', [attempt(1)]: record('1.0.0', probe()) });
   const run = resume(root, '1.0.0');
   assert.equal(run.status, 3);
   assert.equal(run.json().status, 'content-difference');
 });
 
 test('a recorded skill that is no longer among the folders is stale and exits 3', () => {
-  const root = work({ ...skills, '.re0/tutorial/ex1/1.0.0-1.local.md': record('1.0.0', probe(), 'alpha, gamma') });
+  const root = work({ ...skills, [attempt(1)]: record('1.0.0', probe(), 'alpha, gamma') });
   const run = resume(root, '1.0.0');
   assert.equal(run.status, 3);
   assert.equal(run.json().status, 'stale');
@@ -87,12 +88,12 @@ test('line endings alone do not change the digest', () => {
 });
 
 test('a missing skill folder or a record with no digest is unreadable and exits 4', () => {
-  const missing = work({ 'skills/alpha/SKILL.md': 'a\n', '.re0/tutorial/ex1/1.0.0-1.local.md': record('1.0.0', 'x') });
+  const missing = work({ 'skills/alpha/SKILL.md': 'a\n', [attempt(1)]: record('1.0.0', 'x') });
   const a = resume(missing, '1.0.0');
   assert.equal(a.status, 4);
   assert.equal(a.json().status, 'unreadable');
   assert.match(a.json().digestError, /skills[\\/]beta/);
-  const blank = work({ ...skills, '.re0/tutorial/ex1/1.0.0-1.local.md': 'exercise: ex1\nversion: 1.0.0\n' });
+  const blank = work({ ...skills, [attempt(1)]: 'exercise: ex1\nversion: 1.0.0\n' });
   assert.equal(resume(blank, '1.0.0').status, 4);
 });
 

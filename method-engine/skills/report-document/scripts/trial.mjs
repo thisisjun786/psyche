@@ -21,7 +21,7 @@ const below = (page) => page.replace(/^---\n[\s\S]*?\n---\n/, "");
 /** What the `report_guide` tool answers. */
 export const GUIDE = `${below(read("SKILL.md")).trim()}\n${below(read("references/korean-protocol/protocol.md"))}`;
 const RULES = ["how-lina-works", "talking-to-the-person", "cards-and-questions"]
-  .map((name) => read(`../../../agents/prompts/base/${name}.md`))
+  .map((name) => read(`../../../behavior-engine/prompts/base/${name}.md`))
   .join("\n\n");
 const VARIANTS = { current: ["report"], kp: ["report", "report_guide"] };
 const STEPS = 8;

@@ -56,12 +56,12 @@ test.after(() => {
 const NEEDLES = [
   { label: 'person.name', value: 'Jane Roe' },
   { label: 'person.first', value: 'Jane' },
-  { label: 'person.email', value: 'jane.roe@corp-mail.net', ci: true },
+  { label: 'person.email', value: 'jane.roe@corp-mail.example', ci: true },
   { label: 'client.id', value: 'C-\\d{6}', regex: true },
 ];
 
 test('a planted needle is found with its label, and its value never reaches the output', () => {
-  const root = tree({ 'src/a.js': "const owner = 'Jane Roe';\n", 'docs/b.md': 'Mail JANE.ROE@corp-mail.net about C-123456.\n', 'clean.txt': 'nothing here\n' });
+  const root = tree({ 'src/a.js': "const owner = 'Jane Roe';\n", 'docs/b.md': 'Mail JANE.ROE@corp-mail.example about C-123456.\n', 'clean.txt': 'nothing here\n' });
   const needles = records('needles.json', NEEDLES);
   const run = cli('scan', root, '--needles', needles, '--no-git');
   assert.equal(run.status, 3);
@@ -79,7 +79,7 @@ test('a tree without a needle exits 0', () => {
 });
 
 test('apply replaces from the decision file, longest needle first, writes only changed files, and a rerun changes nothing', () => {
-  const root = tree({ 'src/a.js': "const owner = 'Jane Roe';\r\nconst first = 'Jane';\r\n", 'docs/b.md': 'Mail jane.roe@corp-mail.net about C-123456.\n', 'untouched.txt': 'the operator\n' });
+  const root = tree({ 'src/a.js': "const owner = 'Jane Roe';\r\nconst first = 'Jane';\r\n", 'docs/b.md': 'Mail jane.roe@corp-mail.example about C-123456.\n', 'untouched.txt': 'the operator\n' });
   const old = new Date('2020-01-01T00:00:00Z');
   utimesSync(join(root, 'untouched.txt'), old, old);
   const needles = records('needles.json', NEEDLES);

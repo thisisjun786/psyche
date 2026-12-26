@@ -8,14 +8,14 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 
 | Task | Path |
 | --- | --- |
-| Pools, agent scope, the core lock | `storage/src/store.rs` |
+| Pools, agent scope, the core lock | `storage-engine/src/store.rs` |
 | The `Store` the core uses, a wrapper of this one | `core/src/store.rs` |
-| Blobs by SHA-256, signed addresses, S3 | `storage/src/large_files.rs`, [storage.md](../docs/core/storage.md) |
-| HTTP clients | `storage/src/http_client.rs` |
-| First start: roles, extensions, row security | `storage/postgres/initdb/10-lina-store.sh` |
-| Image and settings of the database | `storage/postgres/compose.yaml` |
-| Build of the PostgreSQL that comes with storage | `storage/postgres/server/` |
-| Old names and their current ones | `storage/postgres/renames.tsv` |
+| Blobs by SHA-256, signed addresses, S3 | `storage-engine/src/large_files.rs`, [storage.md](../docs/core/storage.md) |
+| HTTP clients | `storage-engine/src/http_client.rs` |
+| First start: roles, extensions, row security | `storage-engine/postgres/initdb/10-lina-store.sh` |
+| Image and settings of the database | `storage-engine/postgres/compose.yaml` |
+| Build of the PostgreSQL that comes with storage | `storage-engine/postgres/server/` |
+| Old names and their current ones | `storage-engine/postgres/renames.tsv` |
 | How migrations get into the binary | `core/build.rs` |
 | Backup, restore, check, data report | `core/src/cli/` |
 | Tests of the whole migration chain | `core/tests/memory_suite/migrate.rs` |
@@ -37,10 +37,10 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 - **Editing or deleting a migration that ran.** Stores have it already. `scripts/ci/check_release_migrations.py` compares with the last release tag, so it does not see a change to one merged since.
 - **`CASCADE`, `DELETE` or `TRUNCATE` in a migration.** `scripts/ci/check_migration_data.py` refuses them, and any `DROP` that loses data and is not in its reviewed list.
 - **A function that touches another domain's tables.** `scripts/ci/check_domain_boundaries.py` reads the latest definition of each function and view in the migrations.
-- **Using an old object name.** `scripts/ci/check_old_names.py` takes the names from `storage/postgres/renames.tsv`. It skips the oldest migrations and lists each later one that has to use an old name.
+- **Using an old object name.** `scripts/ci/check_old_names.py` takes the names from `storage-engine/postgres/renames.tsv`. It skips the oldest migrations and lists each later one that has to use an old name.
 - **Trusting paths in the comments of old migrations.** Some name documents that are gone, and an applied file cannot be corrected. Use [store.md](../docs/store.md).
-- **Changing `storage/postgres/initdb/10-lina-store.sh` to fix a running store.** It runs only on the first start of an empty cluster. An existing store needs a migration.
-- **Returning a connection to the pool after an aborted statement.** `Lease` in `storage/src/store.rs` closes it and cancels the query, so that it holds no lock.
+- **Changing `storage-engine/postgres/initdb/10-lina-store.sh` to fix a running store.** It runs only on the first start of an empty cluster. An existing store needs a migration.
+- **Returning a connection to the pool after an aborted statement.** `Lease` in `storage-engine/src/store.rs` closes it and cancels the query, so that it holds no lock.
 
 ## Commands
 

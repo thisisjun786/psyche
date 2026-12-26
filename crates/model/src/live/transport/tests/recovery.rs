@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::*;
 use psyche_types::{Block, Stop};
-use tokio::net::TcpSocket;
+use tokio::net::TcpListener;
 
 const START: &str = concat!(
     "HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
@@ -20,12 +20,12 @@ enum Loss {
     AfterUsage,
 }
 
-async fn recover(loss: Loss) {
-    let socket = TcpSocket::new_v4().unwrap();
-    socket
-        .bind((std::net::Ipv4Addr::LOCALHOST, 0).into())
+async fn recover(loss: Loss) -> std::io::Result<()> {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
         .unwrap();
-    let root = format!("http://{}", socket.local_addr().unwrap());
+    let address = listener.local_addr().unwrap();
+    let root = format!("http://{address}");
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let clock = Arc::new(Ticks(AtomicU64::new(10)));
     let gateway = Gateway::connect(
@@ -41,14 +41,14 @@ async fn recover(loss: Loss) {
     let cancel = Cancel::default();
     let wire = gateway.wire(&request()).unwrap();
     let listener = if matches!(loss, Loss::Refused) {
-        // Reserve the port without listening so another process cannot take it.
-        assert!(matches!(
-            gateway.send(&wire, &cancel).await,
-            Err(ModelError::Later { .. })
-        ));
-        socket.listen(2).unwrap()
+        // macOS can silently drop connects to a bound, non-listening socket.
+        drop(listener);
+        let refused = gateway.send(&wire, &cancel).await;
+        // Only this bind can return an address collision to the caller.
+        let reopened = TcpListener::bind(address).await?;
+        assert!(matches!(refused, Err(ModelError::Later { .. })));
+        reopened
     } else {
-        let listener = socket.listen(2).unwrap();
         let (seen, acknowledged) = tokio::sync::oneshot::channel();
         let server = async {
             let (mut conn, body) = broken::receive(&listener).await;
@@ -100,19 +100,30 @@ async fn recover(loss: Loss) {
     tokio::join!(server, client);
     assert_eq!(rx.try_recv().unwrap().first_piece, Some(At(100)));
     assert!(rx.try_recv().is_err());
+    Ok(())
 }
 
 #[tokio::test]
 async fn closed_port_then_open() {
-    tokio::time::timeout(Duration::from_secs(5), recover(Loss::Refused))
-        .await
-        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for _ in 0..5 {
+            match recover(Loss::Refused).await {
+                Ok(()) => return,
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
+                Err(e) => panic!("could not reopen listener: {e}"),
+            }
+        }
+        panic!("another listener claimed the port on all five attempts");
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn reset_before_first_response_byte() {
     tokio::time::timeout(Duration::from_secs(5), recover(Loss::BeforeHeaders))
         .await
+        .unwrap()
         .unwrap();
 }
 
@@ -120,5 +131,46 @@ async fn reset_before_first_response_byte() {
 async fn reset_mid_stream_after_usage() {
     tokio::time::timeout(Duration::from_secs(5), recover(Loss::AfterUsage))
         .await
+        .unwrap()
         .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_tls_handshake_is_retryable_after_thirty_seconds() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let root = format!("https://{}", listener.local_addr().unwrap());
+    let gateway = Gateway::connect(
+        Format::Messages,
+        "same".into(),
+        (&root, "fixture"),
+        Recorder {
+            clock: Arc::new(Ticks(AtomicU64::new(10))),
+            emit: Arc::new(|_| {}),
+        },
+    )
+    .unwrap();
+    let wire = gateway.wire(&request()).unwrap();
+    let cancel = Cancel::default();
+    // Hold the TLS connection open without answering the ClientHello. This
+    // exercises the real connect deadline before any HTTP read can begin.
+    let started = tokio::time::Instant::now();
+    let send = gateway.send(&wire, &cancel);
+    tokio::pin!(send);
+    let mut peer = tokio::select! {
+        accepted = listener.accept() => accepted.unwrap().0,
+        _ = &mut send => panic!("request finished before TCP accept"),
+    };
+    let mut record_type = [0];
+    tokio::select! {
+        read = peer.read_exact(&mut record_type) => { read.unwrap(); }
+        _ = &mut send => panic!("request finished before TLS handshake"),
+    }
+    assert_eq!(record_type, [22]);
+    assert!(matches!(
+        send.await,
+        Err(ModelError::Later { after_ms: None })
+    ));
+    assert!((Duration::from_secs(30)..Duration::from_secs(31)).contains(&started.elapsed()));
 }

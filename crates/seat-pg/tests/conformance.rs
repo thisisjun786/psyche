@@ -82,6 +82,8 @@ fn driver_kit() {
     let rt = Runtime::new().unwrap();
     rt.block_on(client());
     // The kit calls synchronous reopen/withdraw inside its async check.
-    // Poll on this thread while the runtime workers drive database I/O.
+    // Enter the timer context without nesting a running block_on. Runtime
+    // workers drive database I/O while the kit polls on this thread.
+    let _context = rt.enter();
     seat_test::block(driver::check(Bench::fresh(&rt)));
 }

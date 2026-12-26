@@ -65,7 +65,9 @@ impl PostgresSeat {
              WHEN MATCHED AND s.revision<>v.revision THEN UPDATE SET revision=v.revision
              WHEN NOT MATCHED THEN INSERT (seat,id,revision) VALUES ($1,v.id,v.revision)",
             &[&self.id, &ids, &revisions],
-        ).await.map_err(db)?;
+        )
+        .await
+        .map_err(db)?;
         Ok(())
     }
 

@@ -6,7 +6,10 @@ use psyche_runtime::{
     drive::{Disposition, DriverSeat},
 };
 use psyche_types::{At, Json, Owner, SourceRef};
-use tokio::sync::Mutex;
+use tokio::{
+    sync::Mutex,
+    time::{Duration, timeout},
+};
 use tokio_postgres::{Client, Config, NoTls, Transaction};
 
 mod claim;
@@ -20,7 +23,7 @@ type Policy = dyn Fn(&str, &Owner, &str) -> bool + Send + Sync;
 /// One connection per handle. Independent handles coordinate in PostgreSQL.
 pub struct PostgresSeat {
     config: Config,
-    client: Mutex<Client>,
+    client: Mutex<Session>,
     id: i64,
     allows: Box<Policy>,
 }
@@ -56,12 +59,56 @@ fn refs(list: &[SourceRef]) -> (Vec<&str>, Vec<i64>) {
         .unzip()
 }
 
-async fn connect(config: &Config) -> Result<Client> {
-    let (client, connection) = config.connect(NoTls).await.map_err(db)?;
-    // The driver exits when the last client is dropped. The request awaiting
-    // a response receives the connection error, including during COMMIT.
-    tokio::spawn(connection);
-    Ok(client)
+const WAIT: Duration = Duration::from_secs(8);
+
+struct Session {
+    client: Client,
+    driver: tokio::task::JoinHandle<std::result::Result<(), tokio_postgres::Error>>,
+    discard: bool,
+}
+
+impl std::ops::Deref for Session {
+    type Target = Client;
+    fn deref(&self) -> &Client {
+        &self.client
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.driver.abort();
+    }
+}
+
+async fn connect(config: &Config) -> Result<Session> {
+    timeout(WAIT, async {
+        let (client, connection) = config.connect(NoTls).await.map_err(db)?;
+        let session = Session {
+            client,
+            driver: tokio::spawn(connection),
+            discard: false,
+        };
+        session
+            .batch_execute("SET lock_timeout='3s'; SET idle_in_transaction_session_timeout='30s'")
+            .await
+            .map_err(db)?;
+        Ok(session)
+    })
+    .await
+    .map_err(|_| Unsure("PostgreSQL connection timed out".into()))?
+}
+
+async fn begin(client: &mut Client) -> Result<Transaction<'_>> {
+    let tx = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::ReadCommitted)
+        .start()
+        .await
+        .map_err(db)?;
+    tx.batch_execute("SET LOCAL synchronous_commit=on")
+        .await
+        .map_err(db)?;
+    Ok(tx)
 }
 
 const MIGRATIONS: &[&str] = &[include_str!("../migrations/001.sql")];
@@ -111,9 +158,17 @@ async fn migrate(tx: &Transaction<'_>) -> Result<()> {
 
 impl PostgresSeat {
     /// Use a trusted local socket or a private transport. Credentials are never logged.
-    pub async fn open(config: Config, name: &str) -> Result<Self> {
+    pub async fn open(mut config: Config, name: &str) -> Result<Self> {
+        // Detect a half-open TCP connection without limiting active SQL work.
+        config
+            .connect_timeout(WAIT)
+            .keepalives(true)
+            .keepalives_idle(Duration::from_secs(10))
+            .keepalives_interval(Duration::from_secs(3))
+            .keepalives_retries(3)
+            .tcp_user_timeout(Duration::from_secs(20));
         let mut client = connect(&config).await?;
-        let tx = client.transaction().await.map_err(db)?;
+        let tx = begin(&mut client.client).await?;
         migrate(&tx).await?;
         tx.execute(
             "INSERT INTO psyche_seat.seats(name) SELECT $1::text
@@ -145,9 +200,11 @@ impl PostgresSeat {
         self
     }
 
-    async fn connection(&self) -> Result<tokio::sync::MutexGuard<'_, Client>> {
-        let mut client = self.client.lock().await;
-        if client.is_closed() {
+    async fn connection(&self) -> Result<tokio::sync::MutexGuard<'_, Session>> {
+        let mut client = timeout(WAIT, self.client.lock())
+            .await
+            .map_err(|_| Unsure("PostgreSQL handle busy".into()))?;
+        if client.discard || client.is_closed() {
             *client = connect(&self.config).await?;
         }
         Ok(client)
@@ -155,19 +212,26 @@ impl PostgresSeat {
 
     // Every writer takes the same row before reading mutable state. Subsequent
     // statements see the preceding commit, even when the lock had to wait.
-    async fn writer<'a>(&self, client: &'a mut Client) -> Result<Transaction<'a>> {
-        let tx = client
-            .build_transaction()
-            .isolation_level(tokio_postgres::IsolationLevel::ReadCommitted)
-            .start()
+    async fn writer<'a>(&self, session: &'a mut Session) -> Result<Transaction<'a>> {
+        // Never reuse an interrupted lock acquisition, including cancellation.
+        session.discard = true;
+        let result = timeout(WAIT, async {
+            let tx = begin(&mut session.client).await?;
+            tx.query_one(
+                "SELECT id FROM psyche_seat.seats WHERE id=$1 FOR UPDATE",
+                &[&self.id],
+            )
             .await
             .map_err(db)?;
-        tx.query_one(
-            "SELECT id FROM psyche_seat.seats WHERE id=$1 FOR UPDATE",
-            &[&self.id],
-        )
+            Ok(tx)
+        })
         .await
-        .map_err(db)?;
-        Ok(tx)
+        .unwrap_or_else(|_| Err(Unsure("PostgreSQL seat lock timed out".into())));
+        if result.is_err() {
+            session.driver.abort();
+        } else {
+            session.discard = false;
+        }
+        result
     }
 }

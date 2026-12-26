@@ -10,7 +10,7 @@ publish = false
 psyche-types = { path = "../types" }
 psyche-outlets = { path = "../outlets" }
 psyche-runtime = { path = "../runtime" }
-tokio = { version = "1", features = ["rt", "sync"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 tokio-postgres = "0.7.18"
 
 [dev-dependencies]

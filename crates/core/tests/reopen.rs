@@ -114,6 +114,101 @@ cases!(Responses, false, responses_none, responses_none_killed);
 cases!(Responses, true, responses_default, responses_default_killed);
 
 #[test]
+fn folder_change_during_follow_up_is_recorded_before_next_idle_prompt() {
+    use psyche_record::Sessions;
+    use psyche_types::{Entry, Owner, SessionKey};
+    use serde_json::Value;
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let guide = work.join("AGENTS.md");
+    std::fs::write(&guide, "original-guide").unwrap();
+    let (release, held) = mpsc::channel();
+    let (started, pending) = mpsc::channel();
+    let mut first = true;
+    let limit = Duration::from_secs(10);
+    let gateway = Gateway::observed(vec![reply(Format::Responses, "DONE"); 3], move |_| {
+        if std::mem::take(&mut first) {
+            started.send(()).unwrap();
+            return held.recv_timeout(limit).is_ok();
+        }
+        true
+    });
+    let mut child = binary()
+        .current_dir(&work)
+        .env("PSYCHE_HOME", root.path())
+        .env("ICARUS_BASE_URL", gateway.base_url())
+        .env("ICARUS_API_KEY", "local")
+        .env("PSYCHE_FORMAT", Format::Responses.name())
+        .env("PSYCHE_ENGINES", "none")
+        .args(["rpc", "--model", "fixture", "--session", "same"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            let event: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            if tx.send(event).is_err() {
+                break;
+            }
+        }
+    });
+    let until = |kind: &str| loop {
+        let event = rx.recv_timeout(limit).unwrap();
+        if event["type"] == kind {
+            break event;
+        }
+        assert_ne!(event["type"], "error", "{event}");
+    };
+    until("ready");
+    writeln!(input, "{}", json!({"type":"prompt","id":1,"text":"start"})).unwrap();
+    let run = until("accepted")["run"].clone();
+    pending.recv_timeout(limit).unwrap();
+    std::fs::write(&guide, "revised-guide").unwrap();
+    writeln!(input, "{}", json!({"type":"prompt","id":2,"text":"busy"})).unwrap();
+    assert_eq!(until("error")["id"], 2);
+    let words = json!({"type":"words","id":3,"run":run,"when":"follow","text":"extra"});
+    writeln!(input, "{words}").unwrap();
+    assert_eq!(until("accepted")["id"], 3);
+    release.send(()).unwrap();
+    until("done");
+    writeln!(input, "{}", json!({"type":"prompt","id":4,"text":"next"})).unwrap();
+    until("done");
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].to_string().contains("extra"));
+    assert!(!requests[1].to_string().contains("revised-guide"));
+    assert_eq!(requests[2].to_string().matches("revised-guide").count(), 1);
+    let entries = Sessions::at(root.path().join("sessions"))
+        .entries(&SessionKey {
+            owner: Owner::new("psyche", "local", "core").unwrap(),
+            name: "same".into(),
+        })
+        .unwrap();
+    let mut changes = entries.items.iter().filter_map(|item| match &item.event {
+        Entry::Note(_, note) if note.text.contains("revised-guide") => Some(item.seq),
+        _ => None,
+    });
+    let change = changes.next().unwrap();
+    assert!(changes.next().is_none());
+    let last = entries
+        .items
+        .iter()
+        .rfind(|item| matches!(item.event, Entry::Words(_)))
+        .unwrap();
+    assert!(change < last.seq);
+}
+
+#[test]
 fn repeated_pieria_additions_resume_but_changed_additions_are_refused() {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");

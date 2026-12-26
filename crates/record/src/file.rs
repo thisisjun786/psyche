@@ -144,6 +144,42 @@ impl Drop for Journal {
 }
 
 impl Journal {
+    // Discover saved tails under the writer lock. A short write during
+    // recovery cannot supersede an earlier, possibly confirmed batch.
+    fn tails(&self) -> io::Result<Vec<(u64, PathBuf)>> {
+        let mut prefix = self.path.file_name().unwrap().to_owned();
+        prefix.push(".torn.");
+        let mut tails = Vec::new();
+        for child in std::fs::read_dir(self.path.parent().unwrap())? {
+            let child = child?;
+            let name = child.file_name();
+            if let Some(bytes) = name
+                .as_encoded_bytes()
+                .strip_prefix(prefix.as_encoded_bytes())
+                && let Ok(digits) = std::str::from_utf8(bytes)
+                && let Ok(id) = digits.parse::<u64>()
+                && digits == id.to_string()
+            {
+                tails.push((id, child.path()));
+            }
+        }
+        tails.sort_unstable_by_key(|(id, _)| *id);
+        Ok(tails)
+    }
+
+    fn doubtful_tail(&self) -> io::Result<Option<u64>> {
+        for (id, path) in self.tails()?.into_iter().rev() {
+            let tail = std::fs::read(path)?;
+            if tail.ends_with(b"\n")
+                || verified(&tail)
+                || tail.split_last().is_some_and(|(_, body)| verified(body))
+            {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
     fn save_tail(&self, tail: &[u8], offset: u64) -> io::Result<()> {
         let mut options = File::options();
         options.create_new(true).write(true);
@@ -152,7 +188,13 @@ impl Journal {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        for id in 0u64.. {
+        let first = match self.tails()?.last() {
+            Some((n, _)) => n
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("tail numbers exhausted"))?,
+            None => 0,
+        };
+        for id in first..=u64::MAX {
             let mut path = self.path.as_os_str().to_owned();
             path.push(format!(".torn.{id}"));
             let mut copy = match options.open(&path) {
@@ -164,7 +206,7 @@ impl Journal {
             sync_parent(&self.path)?;
             return self.file.set_len(offset);
         }
-        unreachable!()
+        Err(io::Error::other("tail numbers exhausted"))
     }
 
     fn open(&mut self, key: SessionKey) -> Result<Opened, StoreError> {
@@ -191,7 +233,8 @@ impl Journal {
         self.fence = Some(fence);
         self.after = lines.len() as u64;
         Ok(Opened {
-            writer: Writer::issue(key, fence),
+            writer: Writer::issue(key, fence)
+                .with_doubtful_tail(self.doubtful_tail().map_err(unsure)?),
             lines,
             torn,
         })

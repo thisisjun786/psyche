@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 #[path = "scenarios.rs"]
-mod scenarios;
+pub(super) mod scenarios;
 use psyche_outlets::outlets::Plugs;
 use psyche_runtime::{Live, host::dispatch::Dispatcher};
 use scenarios::{BatchNote, scenario};
@@ -9,7 +9,7 @@ use scenarios::{BatchNote, scenario};
 #[path = "after.rs"]
 mod after;
 
-fn settings(tools: &[&str]) -> Opening {
+pub(super) fn settings(tools: &[&str]) -> Opening {
     let mut settings = opening(tools[0]);
     for name in &tools[1..] {
         settings.tools.extend(opening(name).tools);
@@ -48,6 +48,43 @@ async fn answer(events: &mut Events) -> String {
 }
 
 const READS: &[&str] = &["read_slow", "read"];
+
+#[tokio::test]
+async fn doubtful_tail_defers_a_read_before_an_unknown_outward_result() {
+    timeout(Duration::from_secs(5), async {
+        const TOOLS: &[&str] = &["read", "send"];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat");
+        let (parts, _) = scenario(&path, &[TOOLS], false);
+        let (live, mut events) = start(parts, TOOLS).await;
+        while !matches!(next_action(&mut events).await, EventKind::Ended { .. }) {}
+        live.close().await.unwrap();
+        super::doubtful::damage(&path, r#"\"launched\":"#);
+        let (parts, counts) = scenario(&path, &[], false);
+        let live = Icarus::new(parts)
+            .open(key(), settings(TOOLS), How::Resume, None)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        ended(&mut events, "b_0", Outcome::Unknown).await;
+        assert!(matches!(next_action(&mut events).await,
+            EventKind::ToolStarted { call_id, .. } if call_id == "a_0"));
+        ended(&mut events, "a_0", Outcome::Done).await;
+        answer(&mut events).await;
+        live.close().await.unwrap();
+        assert_eq!(counts.releases.load(SeqCst), 1);
+        let journal = fs::read_to_string(path).unwrap();
+        let batch = journal
+            .lines()
+            .find(|line| line.contains("settled_tail"))
+            .unwrap();
+        assert!(batch.contains(r#"\"kind\":\"pending\""#));
+        assert!(batch.contains(r#"\"kind\":\"tool_result\""#));
+        assert!(journal.contains(r#"\"kind\":\"late_tool\""#));
+    })
+    .await
+    .unwrap();
+}
 
 #[tokio::test]
 async fn boundary_after_ask_before_question_preserves_the_proposal() {

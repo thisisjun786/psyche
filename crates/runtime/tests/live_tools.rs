@@ -6,6 +6,8 @@ mod common;
 mod cuts;
 #[path = "live_tools/deaths.rs"]
 mod deaths;
+#[path = "live_tools/doubtful.rs"]
+mod doubtful;
 #[path = "live_tools/interruptions.rs"]
 mod interruptions;
 #[path = "live_tools/masking.rs"]
@@ -206,6 +208,7 @@ struct Counts {
     syncs: AtomicUsize,
     launches: AtomicUsize,
     releases: AtomicUsize,
+    ledger: std::sync::Mutex<Vec<String>>,
     checks: AtomicUsize,
     first_started: Notify,
     last_finished: Notify,
@@ -246,6 +249,11 @@ impl Pending for Waiting {
             fs::copy(&self.journal, self.journal.with_extension("crash")).unwrap();
         }
         self.counts.releases.fetch_add(1, SeqCst);
+        self.counts
+            .ledger
+            .lock()
+            .unwrap()
+            .push(self.begun.call().tool.clone());
         Some(Box::new(match self.begun.call().tool.as_str() {
             "stream" => Process::Streaming,
             "notify" => Process::Unknown,

@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::past::{line_source, visible, withdrawals};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub seq: u64,
+    pub at: Option<At>,
+    pub receipt: crate::tools::Launched,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entries {
+    pub items: Vec<Item>,
+    /// Inclusive end and original session of each copied range.
+    pub origins: Vec<(u64, SessionKey)>,
+    pub withdrawn: BTreeSet<u64>,
+    pub launches: Vec<Launch>,
+}
+
+type Related = (HashSet<SourceRef>, HashMap<String, u64>);
+impl Sessions {
+    pub(super) fn related(&self, key: &SessionKey, items: &[Item]) -> Result<Related, StoreError> {
+        let mut fallen = withdrawals(items);
+        let mut through = HashMap::new();
+        for other in self.keys(&key.owner)? {
+            if other != *key
+                && let Ok(other_items) = self.items(&other)
+            {
+                fallen.extend(withdrawals(&other_items));
+                if let Some(last) = other_items.last() {
+                    through.insert(other.name, last.seq);
+                }
+            }
+        }
+        Ok((fallen, through))
+    }
+
+    /// Trusted application view. Sequence numbers include gaps for raw records.
+    pub fn entries(&self, key: &SessionKey) -> Result<Entries, StoreError> {
+        let journal = self.journal(key)?;
+        let mut items = journal.items;
+        let (fallen, through) = self.related(key, &items)?;
+        let origins: Vec<_> = journal
+            .origins
+            .into_iter()
+            .map(|(end, name)| {
+                (
+                    end,
+                    SessionKey {
+                        owner: key.owner.clone(),
+                        name,
+                    },
+                )
+            })
+            .collect();
+        let mut withdrawn = BTreeSet::new();
+        let mut ranges = origins.iter().peekable();
+        let mut hidden_answers = HashSet::new();
+        for item in &mut items {
+            while ranges.peek().is_some_and(|(end, _)| *end < item.seq) {
+                ranges.next();
+            }
+            let origin = ranges.peek().map(|(_, k)| k);
+            let missing =
+                origin.is_some_and(|k| through.get(&k.name).copied().unwrap_or(0) < item.seq);
+            let id = crate::identity(origin.unwrap_or(key)).to_string();
+            let lost =
+                |part| missing || fallen.contains(&line_source(&id, item.seq, part, item.revision));
+            let depends = |from: &[SourceRef]| from.iter().any(|s| fallen.contains(s));
+            match &mut item.event {
+                Entry::Words(m) if lost(0) => m.text.clear(),
+                Entry::Note(_, n) if lost(0) || depends(&n.from) => n.text.clear(),
+                Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. }
+                    if lost(0) =>
+                {
+                    text.clear();
+                    *view = 0..0;
+                }
+                Entry::ChildSettled(c) if lost(0) => c.result.clear(),
+                Entry::Answer { answer, .. } => {
+                    // Past numbers the visible parts, including opaque Responses messages.
+                    let mut shown = answer.clone();
+                    visible(&mut shown);
+                    let mut changed = false;
+                    for (part, block) in shown.blocks.iter_mut().enumerate() {
+                        if let Block::Text(text) = block
+                            && lost(part)
+                        {
+                            text.clear();
+                            changed = true;
+                        }
+                    }
+                    if !changed {
+                        continue;
+                    }
+                    *answer = shown;
+                    hidden_answers.insert(item.run);
+                }
+                Entry::Ended {
+                    answer: Some(text), ..
+                } if missing || hidden_answers.contains(&item.run) => text.clear(),
+                Entry::RebuildProgress { summary, from, .. } if missing || depends(from) => {
+                    summary.clear()
+                }
+                Entry::Shortened(s)
+                    if missing || depends(&s.from) || s.notes.iter().any(|n| depends(&n.from)) =>
+                {
+                    s.summary.clear();
+                    for n in &mut s.notes {
+                        if missing || depends(&n.from) {
+                            n.text.clear();
+                        }
+                    }
+                }
+                _ => continue,
+            }
+            withdrawn.insert(item.seq);
+        }
+        Ok(Entries {
+            items,
+            origins,
+            withdrawn,
+            launches: journal.launches,
+        })
+    }
+}

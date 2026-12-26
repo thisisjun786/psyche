@@ -8,10 +8,23 @@ pub use psyche_types::SessionKey;
 pub struct Writer {
     key: SessionKey,
     fence: u64,
+    doubtful_tail: Option<u64>,
 }
 impl Writer {
     pub fn issue(key: SessionKey, fence: u64) -> Self {
-        Self { key, fence }
+        Self {
+            key,
+            fence,
+            doubtful_tail: None,
+        }
+    }
+    /// Store wrappers should forward the underlying writer's tail number.
+    pub fn with_doubtful_tail(mut self, number: Option<u64>) -> Self {
+        self.doubtful_tail = number;
+        self
+    }
+    pub fn doubtful_tail(&self) -> Option<u64> {
+        self.doubtful_tail
     }
     pub fn key(&self) -> &SessionKey {
         &self.key

@@ -1,11 +1,36 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_loop::{Event as Input, Limits, Run, State};
-use std::collections::HashSet;
+use psyche_loop::{Event as Input, Limits, Mark, Run, State};
+use psyche_types::ActResult;
+use std::collections::{HashMap, HashSet};
 
-pub(super) fn restore(
+// Opening words and tail settlement precede the first reducer decision.
+fn clean_restart(clean: &mut bool, entry: &Entry) -> bool {
+    if let Entry::Loop(input) = entry {
+        return std::mem::take(clean) && matches!(input, Input::PowerOn);
+    }
+    false
+}
+
+#[test]
+fn settlement_between_park_and_power_on_does_not_charge_a_death() {
+    let mut clean = true;
+    let restart = Entry::Loop(Input::PowerOn);
+    assert!(!clean_restart(
+        &mut clean,
+        &Entry::Pending { id: "read".into() }
+    ));
+    assert!(!clean_restart(
+        &mut clean,
+        &ActResult::Unknown.into_entry("send".into())
+    ));
+    assert!(clean_restart(&mut clean, &restart));
+    assert!(!clean_restart(&mut clean, &restart));
+}
+
+pub(super) async fn restore(
     bounds: Limits,
-    session: &Session<Journal>,
+    session: &mut Session<Journal>,
     items: &[Item],
 ) -> Result<(Run, bool), Error> {
     let run_id = session.run();
@@ -15,12 +40,8 @@ pub(super) fn restore(
     let mut typed = items.iter().peekable();
     for (index, line) in session.read().iter().enumerate() {
         if let Some(item) = typed.next_if(|item| item.seq == index as u64 + 1) {
-            // Opening words may arrive between a clean close and PowerOn.
-            if clean && item.run == run_id && !matches!(item.event, Entry::Words(_)) {
-                if matches!(item.event, Entry::Loop(Input::PowerOn)) {
-                    parked.insert(item.seq);
-                }
-                clean = false;
+            if item.run == run_id && clean_restart(&mut clean, &item.event) {
+                parked.insert(item.seq);
             }
             continue;
         }
@@ -42,7 +63,38 @@ pub(super) fn restore(
             withdrawn.insert(id);
         }
     }
-    let run = replay::restore(bounds, run_id, items, &withdrawn, &parked);
+    let (mut run, calls) = replay::restore(bounds, run_id, items, &withdrawn, &parked);
+    if session.doubtful_tail().is_some() {
+        // A lost launch receipt cannot prove the worker was never released.
+        // The journal defers earlier reads, questions and children as needed.
+        // Stop can change Waiting to Blocked before QuestionClosed is durable.
+        let mut questions = HashMap::new();
+        for item in items.iter().filter(|item| item.run == run_id) {
+            match &item.event {
+                Entry::Question { id, call, .. } => {
+                    questions.insert(*id, call.act.id);
+                }
+                Entry::QuestionClosed { id, .. } => {
+                    questions.remove(id);
+                }
+                _ => {}
+            }
+        }
+        let mut pending: Vec<_> = calls.into_iter().collect();
+        pending.sort_unstable_by_key(|&(_, index)| index);
+        let mut outcomes = Vec::new();
+        for (id, index) in pending {
+            let (act, mark) = run
+                .acts
+                .get_mut(index)
+                .ok_or(Error::Invalid("missing call decision during tail recovery"))?;
+            if act.kind == Kind::Outward && !questions.values().any(|id| *id == act.id) {
+                outcomes.push(ActResult::Unknown.into_entry(id.to_owned()));
+                *mark = Mark::Unknown;
+            }
+        }
+        session.settle_doubtful_tail(outcomes).await?;
+    }
     Ok((run, clean))
 }
 

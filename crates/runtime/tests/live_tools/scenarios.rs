@@ -28,11 +28,20 @@ impl Model for Turns {
                 })
             };
             let reply: Box<dyn Answering> = match self.batches.get(turn).copied() {
+                Some([a, b, c]) => Box::new(Pieces(
+                    [
+                        call("a", a),
+                        call("b", b),
+                        call("c", c),
+                        Piece::End(Stop::Calls),
+                    ]
+                    .into_iter(),
+                )),
                 Some([a, b]) => Box::new(Pieces(
                     [call("a", a), call("b", b), Piece::End(Stop::Calls)].into_iter(),
                 )),
                 Some([a]) => Box::new(Pieces([call("a", a), Piece::End(Stop::Calls)].into_iter())),
-                Some(_) => panic!("expected one or two calls"),
+                Some(_) => panic!("expected one to three calls"),
                 None => {
                     // Echo model-visible text so tests can verify summary and note delivery.
                     let body: serde_json::Value = serde_json::from_slice(&wire.bytes).unwrap();
@@ -53,7 +62,7 @@ impl Model for Turns {
     }
 }
 
-pub(super) fn scenario(
+pub(crate) fn scenario(
     path: &Path,
     batches: &'static [&'static [&'static str]],
     ask: bool,

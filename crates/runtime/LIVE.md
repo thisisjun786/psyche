@@ -52,6 +52,14 @@ history. A repeat proposal with the same tool and arguments needs explicit
 risk consent. Unattended callers should decline `Reason::Unknown` and any
 permission whose `proposed` sequence is at or below `live.opened_at()`.
 
+If a damaged final batch could have held a durable launch receipt, opening
+records `Unknown` for each unresolved outward call in proposal order.
+Calls still awaiting an answer keep their original questions. Reads may
+run again. The outcomes and the journal's settlement marker share one
+append, so another crash during opening cannot erase the uncertainty.
+Only a later proposal to repeat the action asks for `Reason::Unknown`
+consent. Store wrappers must forward the writer's doubtful tail number.
+
 Clone `Live` to send commands from several tasks. `say` returns a durable
 message ID. `take_back` accepts queued words until reserved. `stop` waits
 for termination or reports survivors. `close` parks the session and releases

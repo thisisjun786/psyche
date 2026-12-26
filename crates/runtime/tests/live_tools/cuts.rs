@@ -120,10 +120,19 @@ async fn after_cut(path: &Path, format: Format, how: How, first: &'static str) {
     }
 }
 
+async fn timed_cut(path: &Path, format: Format, how: How, first_tool: &'static str) {
+    timeout(
+        Duration::from_secs(5),
+        after_cut(path, format, how, first_tool),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("{format:?} {first_tool} {how:?} stalled at {path:?}"));
+}
+
 async fn replay_cut(format: Format, first_tool: &'static str) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
-    after_cut(&path, format, How::Create, first_tool).await;
+    timed_cut(&path, format, How::Create, first_tool).await;
     let journal = fs::read_to_string(&path).unwrap();
     let first = journal
         .find(if first_tool == "read_slow" {
@@ -134,25 +143,20 @@ async fn replay_cut(format: Format, first_tool: &'static str) {
         .unwrap();
     let mut failures = vec![];
     for (end, _) in journal.match_indices('\n').filter(|(end, _)| *end > first) {
-        let copy = dir.path().join(format!("prefix-{end}"));
+        let copy = dir.path().join(format!("prefix-{}", end + 1));
         fs::write(&copy, &journal[..=end]).unwrap();
         let task = tokio::spawn(async move {
-            timeout(
-                Duration::from_secs(5),
-                after_cut(&copy, format, How::Resume, first_tool),
-            )
-            .await
-            .unwrap();
+            timed_cut(&copy, format, How::Resume, first_tool).await;
         });
         if task.await.is_err() {
-            failures.push(end);
+            failures.push(end + 1);
         }
     }
     assert!(
         failures.is_empty(),
         "{format:?} failed prefixes {failures:?}"
     );
-    after_cut(&path, format, How::Resume, first_tool).await;
+    timed_cut(&path, format, How::Resume, first_tool).await;
 }
 
 #[tokio::test]
@@ -168,9 +172,7 @@ async fn limited_read_replays_after_two_more_calls() {
 async fn immediate_read_cut_replays_after_two_more_calls() {
     for format in [Format::Messages, Format::Responses] {
         let start = std::time::Instant::now();
-        timeout(Duration::from_secs(10), replay_cut(format, "read_slow"))
-            .await
-            .unwrap();
+        replay_cut(format, "read_slow").await;
         eprintln!("immediate_read {format:?} {:?}", start.elapsed());
     }
 }

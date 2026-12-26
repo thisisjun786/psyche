@@ -2,7 +2,7 @@
 //! What the mind does with claims when it is idle. Every kind of understanding has this one form, so a new one needs
 //! no new store, no new way to withdraw and no new way to be found: it reads claims and offers claims.
 use super::{
-    claim::{Claim, Moment},
+    claim::{Claim, Moment, Verdict},
     ports::{Item, Kept, Said},
 };
 use psyche_outlets::Json;
@@ -35,6 +35,7 @@ pub struct Question {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Offer {
     pub claims: Vec<Claim>,
+    pub verdicts: Vec<Verdict>,
     pub left_out: Vec<(Item, String)>,
 }
 

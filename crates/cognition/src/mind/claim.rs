@@ -130,3 +130,33 @@ impl Claim {
         all
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Standing {
+    /// The later one takes the place of the earlier one, for this reason.
+    Replaces(Why),
+    /// The same thing said again. Both keep their evidence, and it counts once in a tally.
+    Repeats,
+    /// They conflict and nothing says which is right.
+    Undecided,
+    /// They look alike and both hold.
+    Together,
+}
+
+/// How two claims stand to each other. A record of its own: neither claim is copied or edited, and when either is
+/// withdrawn the verdict falls and the other stands as if it had never been compared.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Verdict {
+    pub earlier: Ref,
+    pub later: Ref,
+    pub standing: Standing,
+    /// Where the earlier one ends, for `Changed` and `Ended`. `None` leaves the end unknown.
+    pub boundary: Option<Moment>,
+}
+
+impl Verdict {
+    pub fn rests_on(&self) -> Vec<SourceRef> {
+        vec![(&self.earlier).into(), (&self.later).into()]
+    }
+}

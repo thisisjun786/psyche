@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What the mind needs from outside, apart from the outlets. Nothing here is a source of truth: a `View` can be dropped
 //! and filled again from the journal and the commit seat.
-use super::claim::{Claim, Moment, Ref, Span};
+use super::claim::{Claim, Moment, Ref, Span, Verdict};
 use psyche_outlets::{BoxFuture, Cancel, Owner, commit::Unsure};
 
 /// An original line. It can be found even when no claim was drawn from it.
@@ -29,6 +29,7 @@ pub struct Mark {
 pub struct Batch {
     pub said: Vec<(Said, Vec<f32>)>,
     pub claims: Vec<(u64, Claim, Vec<f32>)>,
+    pub verdicts: Vec<(u64, Verdict)>,
     pub fallen: Vec<Ref>,
     pub upto: Mark,
 }
@@ -60,10 +61,12 @@ pub struct Scope {
 pub struct Kept {
     pub seq: u64,
     pub claim: Claim,
-    /// The claim that replaced this one, if any stands.
+    /// The claim that replaced this one, by a standing verdict or by its own `replaces`.
     pub replaced_by: Option<u64>,
-    /// Claims about the same subject and predicate that differ, with nothing to say which is right.
+    /// Claims that a standing verdict calls undecided against this one. Never guessed from likeness.
     pub undecided: Vec<u64>,
+    /// Claims that say the same again.
+    pub repeats: Vec<u64>,
 }
 
 /// Read model over claims and lines. Every call stays within one owner. What has fallen is never returned.

@@ -27,6 +27,12 @@ regular file while opening it.
 
 ## File tool limits
 
+Byte-limit notices precede the retained data. If `grep` emits an incomplete
+matching line it stops there, so the cut stays at the end of the result.
+The journal needs the actual cut offset for a completed, truncated result
+to mask a partial configured value. An ordinary completed result has no
+cut offset. The worker never receives the configured values.
+
 `write` and `edit` require write access to an existing destination. Before
 renaming the staged file, both tools check the original device, inode,
 link count, size, modification time and change time, including nanoseconds.

@@ -34,12 +34,16 @@ fn too_large() -> io::Error {
 }
 
 fn notice() -> String {
-    format!("\n[Partial output: {MAX_BYTES}-byte limit reached]")
+    format!("[Partial output: {MAX_BYTES}-byte limit reached]")
 }
 
-fn append_notice(text: &mut String, suffix: &str) {
-    text.truncate(text.floor_char_boundary(MAX_BYTES - suffix.len()));
-    text.push_str(suffix);
+// Keep the actual cut at the end for the journal's partial-value matcher.
+fn prepend_notice(text: &mut String, mut header: String) {
+    if !text.is_empty() {
+        header.push('\n');
+    }
+    text.truncate(text.floor_char_boundary(MAX_BYTES - header.len()));
+    text.insert_str(0, &header);
 }
 
 // Stop before growing the allocation past the cap, even for a single
@@ -267,16 +271,17 @@ pub(crate) fn read(path: &str, offset: usize, limit: usize) -> Result<String, St
             } else {
                 let warning = notice();
                 let skipped = " [remainder of line omitted]";
-                let reserve =
-                    warning.len() + skipped.len() + format!("[next offset: {}]", usize::MAX).len();
+                let reserve = warning.len()
+                    + skipped.len()
+                    + format!("[next offset: {}]\n", usize::MAX).len();
                 page.truncate(page.floor_char_boundary(MAX_BYTES - reserve));
                 let complete = page.bytes().filter(|&b| b == b'\n').count();
-                page.push_str(&warning);
-                if complete == 0 {
-                    page.push_str(skipped);
-                }
+                let skipped = if complete == 0 { skipped } else { "" };
                 let next = offset.saturating_add(complete.max(1));
-                page.push_str(&format!("[next offset: {next}]"));
+                prepend_notice(
+                    &mut page,
+                    format!("{warning}{skipped}[next offset: {next}]"),
+                );
             }
         }
         Ok(page)
@@ -576,33 +581,33 @@ impl Output {
     }
 
     fn finish(mut self, pending: Pending) -> String {
-        let mut suffix = String::new();
-        if pending
+        let mut header = if pending
             .cutoff
             .as_deref()
             .is_some_and(|p| p.len() >= libc::PATH_MAX as usize)
         {
-            suffix.push_str("\n[Partial output: path length limit reached]");
+            "[Partial output: path length limit reached]".to_owned()
         } else if self.partial || pending.cutoff.is_some() {
-            suffix.push_str(&notice());
-        }
+            notice()
+        } else {
+            String::new()
+        };
         if self.skipped > 0 {
-            if !self.text.is_empty() || !suffix.is_empty() {
-                suffix.push('\n');
-            }
             let plural = if self.skipped == 1 { "" } else { "s" };
-            suffix.push_str(&format!(
-                "[Skipped {} unreadable path{plural}]",
-                self.skipped
-            ));
-            if self.text.len() + suffix.len() > MAX_BYTES
-                && !self.partial
-                && pending.cutoff.is_none()
-            {
-                suffix.insert_str(0, &notice());
+            let skipped = format!("[Skipped {} unreadable path{plural}]", self.skipped);
+            if header.is_empty() {
+                if self.text.len() + skipped.len() < MAX_BYTES {
+                    self.row(&[&skipped]);
+                    return self.text;
+                }
+                header = notice();
             }
+            header.push('\n');
+            header.push_str(&skipped);
         }
-        append_notice(&mut self.text, &suffix);
+        if !header.is_empty() {
+            prepend_notice(&mut self.text, header);
+        }
         self.text
     }
 }
@@ -680,10 +685,16 @@ fn search_path(
                 Err(e) => return Err(e),
             };
             output.partial |= more;
-            for (index, line) in text.lines().enumerate() {
-                if line.contains(query)
-                    && !output.row(&[base, ":", &(index + 1).to_string(), ":", line])
-                {
+            let mut lines = text.lines().enumerate().peekable();
+            while let Some((index, line)) = lines.next() {
+                if !line.contains(query) {
+                    continue;
+                }
+                if !output.row(&[base, ":", &(index + 1).to_string(), ":", line]) {
+                    return Ok(false);
+                }
+                // A clipped match must never become an interior fragment.
+                if more && !text.ends_with('\n') && lines.peek().is_none() {
                     return Ok(false);
                 }
             }
@@ -863,17 +874,20 @@ mod tests {
         text.push_str("🍊\nlast");
         fs::write(&file, text).unwrap();
         let page = read(&file, 1, usize::MAX).unwrap();
-        assert!(page.starts_with("first\nhit "));
+        assert!(page.starts_with(&format!("{}[next offset: 2]\nfirst\nhit ", notice())));
         assert!(page.len() <= MAX_BYTES);
         assert!(page.contains(&notice()));
-        assert!(page.ends_with("[next offset: 2]"));
+        assert!(page.ends_with('x'));
         let giant = read(&file, 2, 1).unwrap();
-        assert!(giant.ends_with("[remainder of line omitted][next offset: 3]"));
+        assert!(giant.starts_with(&format!(
+            "{} [remainder of line omitted][next offset: 3]\nhit ",
+            notice()
+        )));
         assert_eq!(read(&file, 3, 1).unwrap(), "last");
         let hits = search(&file, "hit", false).unwrap();
-        assert!(hits.starts_with(&format!("{file}:2:hit ")));
+        assert!(hits.starts_with(&format!("{}\n{file}:2:hit ", notice())));
         assert!(hits.len() <= MAX_BYTES);
-        assert!(hits.ends_with(&notice()));
+        assert!(hits.ends_with('x'));
         assert_eq!(search(&file, "last", false).unwrap(), notice());
     }
 
@@ -927,7 +941,7 @@ mod tests {
             while let Some(name) = pending.pop() {
                 assert!(output.row(&[&name]));
             }
-            assert_eq!(output.finish(pending), format!("a\nb{}", notice()));
+            assert_eq!(output.finish(pending), format!("{}\na\nb", notice()));
         }
     }
 
@@ -939,7 +953,7 @@ mod tests {
         assert!(!output.row(&[&part]));
         let result = output.finish(Pending::new());
         assert!(result.len() <= MAX_BYTES);
-        assert!(result.starts_with(&part));
-        assert!(result.ends_with(&notice()));
+        assert!(result.starts_with(&format!("{}\n{part}", notice())));
+        assert!(result.ends_with('a'));
     }
 }

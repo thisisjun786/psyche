@@ -42,6 +42,55 @@ impl Drop for Folder {
     }
 }
 
+#[test]
+fn capped_read_keeps_the_cut_at_the_end() {
+    let folder = Folder::new();
+    let path = folder.path("long");
+    let source = format!(
+        "ordinary words {}",
+        "synthetic-hidden-value-0123456789 ".repeat(MAX_BYTES / 30)
+    );
+    fs::write(&path, &source).unwrap();
+    let result = read(&path, 1, 1).unwrap();
+    assert!(result.starts_with("[Partial output:"));
+    let (header, payload) = result.split_once('\n').unwrap();
+    assert!(header.contains("[next offset: 2]"));
+    assert!(payload.len() > MAX_BYTES - 256 && source.starts_with(payload));
+    assert!(result.len() <= MAX_BYTES);
+}
+
+#[test]
+fn capped_grep_keeps_the_cut_at_the_end() {
+    let folder = Folder::new();
+    let path = folder.path("log");
+    let source = format!(
+        "hit {}",
+        "synthetic-hidden-value-0123456789 ".repeat(MAX_BYTES / 30)
+    );
+    fs::write(&path, &source).unwrap();
+    let result = search(&path, "hit", false).unwrap();
+    assert!(result.starts_with("[Partial output:"));
+    let (_, row) = result.split_once('\n').unwrap();
+    let payload = row.strip_prefix(&format!("{path}:1:")).unwrap();
+    assert!(payload.len() > MAX_BYTES - 256 && source.starts_with(payload));
+    assert!(result.len() <= MAX_BYTES);
+}
+
+#[test]
+fn a_later_file_cannot_bury_an_incomplete_matching_line() {
+    let folder = Folder::new();
+    let first = folder.path("a");
+    let mut source = "x".repeat(MAX_BYTES - 12);
+    source.push_str("\nhit partial-value\n");
+    fs::write(&first, &source).unwrap();
+    fs::write(folder.path("b"), "hit later").unwrap();
+    let result = search(&folder.0, "hit", false).unwrap();
+    assert!(
+        result.ends_with(&format!("{first}:2:hit partial")),
+        "{result}"
+    );
+}
+
 fn append_on_open(path: &str) {
     let mut writer = File::options().append(true).open(path).unwrap();
     BEFORE_OPEN.set(Some(Box::new(move || {
@@ -238,11 +287,15 @@ fn skipped_count_and_partial_notice_fit_in_one_utf8_result() {
     fs::write(folder.path("z"), "é".repeat(MAX_BYTES / 2)).unwrap();
     let text = search(&folder.0, "é", false).unwrap();
     assert!(text.len() <= MAX_BYTES);
-    assert!(text.starts_with(&format!("{}:1:é", folder.path("z"))));
+    assert!(text.ends_with('é'));
     if permission_denied(File::open(denied)) {
-        assert!(text.ends_with(&format!("{}\n[Skipped 1 unreadable path]", notice())));
+        assert!(text.starts_with(&format!(
+            "{}\n[Skipped 1 unreadable path]\n{}:1:é",
+            notice(),
+            folder.path("z")
+        )));
     } else {
-        assert!(text.ends_with(&notice()));
+        assert!(text.starts_with(&format!("{}\n{}:1:é", notice(), folder.path("z"))));
     }
 }
 

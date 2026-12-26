@@ -173,7 +173,11 @@ fn note(text: &str, made_from: Vec<SourceRef>) -> Proposal {
 }
 
 async fn open(id: &str) -> PostgresSeat {
-    assert!(!env::var("LINA_SLOT").unwrap().is_empty());
+    assert_eq!(
+        env::var("SEAT_DISPOSABLE_HOST").as_deref(),
+        Ok("1"),
+        "set SEAT_DISPOSABLE_HOST=1 on a host where this script may create and kill its own container"
+    );
     let run = std::path::PathBuf::from(env::var_os("SEAT_RUN_DIR").unwrap());
     assert!(run.join("container").is_file());
     assert_eq!(

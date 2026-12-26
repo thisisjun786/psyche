@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Run only inside a managed host slot. The Rust restart tests call back here.
+# The Rust restart tests call back here to kill only this run's container.
 set -euo pipefail
-: "${LINA_SLOT:?run through slot-run --host}"
+if [[ ${SEAT_DISPOSABLE_HOST:-} != 1 ]]; then
+    echo 'set SEAT_DISPOSABLE_HOST=1 on a host where this script may create and kill its own container' >&2
+    exit 1
+fi
 image=pgvector/pgvector@sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784
 
 check_server() {
@@ -80,7 +83,7 @@ export SEAT_RUN_DIR="$work" PGHOST="$work/socket" PGUSER=postgres PGDATABASE=pos
 unset PGPASSWORD PGPASSFILE SEAT_KIT_LONG
 export CARGO_TARGET_DIR="$work/target" CARGO_BUILD_JOBS=6 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
 mkdir -m 700 "$PGHOST"
-# Only the slot user can traverse the parent. The mounted socket directory
+# Only the invoking user can traverse the parent. The mounted socket directory
 # must be writable by the database user inside the container.
 chmod 777 "$PGHOST"
 volume=$(docker volume create)

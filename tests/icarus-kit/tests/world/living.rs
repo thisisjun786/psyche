@@ -125,8 +125,14 @@ pub fn act(input: &Value) -> Value {
         })
         .collect();
     let walk = |at: &str, until: &str| json!({"at": at, "until": until, "place": "pier", "what": "Reads the gauge.", "with": []});
+    // One of them comes while the others are already talking.
+    let start = if agent == VILLAGERS[3] {
+        "14:01"
+    } else {
+        "14:00"
+    };
     let mut answer =
-        json!({"tries": [walk("14:00", "15:00"), walk("17:00", "18:00")], "plans": plans});
+        json!({"tries": [walk(start, "15:00"), walk("17:00", "18:00")], "plans": plans});
     if step.ends_with("/wake") {
         answer["comments"] = json!([]);
     }
@@ -283,6 +289,8 @@ fn sound(records: &[Record], life: &Life) {
     let keys: BTreeSet<_> = records.iter().map(|r| &r.key.0).collect();
     assert_eq!(keys.len(), records.len(), "a step happened twice");
     let mut visits: BTreeMap<String, Vec<(u64, u64, String)>> = BTreeMap::new();
+    let mut opened = BTreeMap::new();
+    let mut talking: BTreeMap<String, u64> = BTreeMap::new();
     for (record, body) in records.iter().zip(bodies(records)) {
         for v in body["verdicts"].as_array().into_iter().flatten() {
             if v["result"] != "went" {
@@ -305,6 +313,24 @@ fn sound(records: &[Record], life: &Life) {
                 );
             }
             past.push(visit);
+        }
+        if record.proposal.kind == "life_open" {
+            opened.insert(body["meeting"].to_string(), body["encounter"].clone());
+        }
+        if let Some(until) = body["until"]
+            .as_u64()
+            .filter(|_| body["meeting"].is_string())
+        {
+            let encounter = opened
+                .get(&body["meeting"].to_string())
+                .unwrap_or(&body["encounter"]);
+            for who in encounter["agents"].as_array().unwrap() {
+                let before = talking.insert(who.as_str().unwrap().into(), until);
+                assert!(
+                    before <= body["at"].as_u64(),
+                    "{who} was still talking elsewhere: {body}"
+                );
+            }
         }
         if matches!(record.proposal.kind.as_str(), "life_open" | "life_chat") {
             let at = body["at"].as_u64().unwrap();

@@ -1,0 +1,78 @@
+<p align="center"><img src="docs/assets/psyche/psyche-system.svg" alt="Psyche System and its six engines: Icarus, Pieria, Moirai, Cradle, Mnemosyne and Larnax" width="100%"></p>
+
+<p align="center"><b>Everything an agent needs to run. How it works is up to you.</b></p>
+
+<p align="center">
+  <a href="#how-it-fits-together">How it fits together</a> ·
+  <a href="#outlets-and-plugs">Outlets and plugs</a> ·
+  <a href="#what-exists-today">What exists today</a> ·
+  <a href="docs/decisions/README.md">Decisions</a>
+</p>
+
+Psyche is a base for building products with agents of any kind. It holds what each of them would need to run an agent on one computer: a runtime, memory, a world, storage, methods and a core to start from. You bring who the agent is and what it is for.
+
+> [!WARNING]
+> **Under construction.** The code has moved here from [LINA](https://github.com/lina-system/lina), the product it grew up in. Psyche does not run by itself yet, and there is nothing to install. [What exists today](#what-exists-today) says how far each part is.
+
+## How it fits together
+
+<p align="center"><img src="docs/assets/psyche/structure.svg" alt="A dashed box beside the Psyche System is the slot for a core. The Psyche Core is there by default, and you can swap in your own. Inside the system, the agent engines Pieria, Moirai and Cradle run on Icarus. Below them are the foundation engines Mnemosyne and Larnax." width="100%"></p>
+
+**Psyche proposes. Core commits.** The engines think and act. The core decides what they may use, checks what comes back and makes it a record. When an engine stops, identity, permissions and records are still there.
+
+| Engine | What it does |
+| --- | --- |
+| **Icarus** | Runs agents, model calls and tools |
+| **Pieria** | Shapes how an agent speaks and behaves |
+| **Moirai** | Remembers and understands |
+| **Cradle** | Moves the world the agents live in |
+| **Mnemosyne** | Keeps and recovers what the core commits |
+| **Larnax** | Finds, assembles and pins the right method for a job |
+
+The core is a part you will be able to swap. Psyche will come with a small one, the Psyche Core. You will be able to start from it, or build your own from the same parts.
+
+## Outlets and plugs
+
+An **outlet** is a place to plug in at one moment of an agent's work, such as before it starts or when it calls a tool. A **plug** is what you put there to make the agent work in your way.
+
+The runtime already has outlets for its own work. We are building the rest: outlets for an agent that has a life, such as the start of its day, a long silence or a change of heart, and one way to register and test every plug.
+
+Safety will not be a plug. With every plug taken out, these must still hold.
+
+- An act that needs a decision and has none is refused.
+- A stop ends the work a core holds, and no plug can delay it.
+- Every session names its product, its person and its agent. Without a name it does not open.
+- When nobody knows whether an outside act finished, it is checked, and it is not repeated without asking.
+
+## What belongs here
+
+One question decides: would another product need it just as it is? If so, it belongs to Psyche. If not, it belongs to the product.
+
+Psyche keeps a session going. Conversations, goals, workers, accounts, apps and the use of several computers belong to the product. LINA is one such product, and it is not a special case: when it needs something Psyche lacks, Psyche gains it in a form that every product can use.
+
+## What exists today
+
+The folders still have the names they had in LINA. They change [soon after the move](https://github.com/lina-system/lina/issues/3052). [What does not run yet](docs/development/not-running-yet.md) has the details.
+
+| Part | Today |
+| --- | --- |
+| **Icarus** | [`agent-runtime/`](agent-runtime/README.md) holds the runtime that LINA uses for sessions, model calls and tools. It does not build here yet: connections to two providers were taken out, and the code around them is not mended yet |
+| **Pieria** | No folder yet. `agents/prompts/base` holds the three texts that every agent of LINA starts from |
+| **Moirai** | [`cognition-engine/`](cognition-engine/README.md) holds the trust ranking, the ontology rules and the packing of memories. The parts that write to the database are in `core/src/memory` |
+| **Cradle** | `core/src/world` holds the records of the world. The engine is not written yet |
+| **Mnemosyne** | [`storage/`](storage/README.md) holds the database schema, the migrations and the large file store |
+| **Larnax** | [`toolbox/`](toolbox/README.md) holds the reviewed workflows, kits and skills. The code that selects them is not in this folder yet |
+| **Psyche Core** | Not written yet. `core/` holds what it can be built from: memory, World, permission, records, policy, model connections and backup. These parts came from LINA's core. They do not build yet, and some files still mix in what is LINA's |
+| **Terminal** | Not built yet. Psyche will also run by itself in a terminal, with an agent that has a life and feelings of its own. You will be able to turn either off |
+
+## Why it is built this way
+
+- [The engines and their names](docs/decisions/0033-psyche-system.md)
+- [What the core commits](docs/decisions/0034-psyche-proposes-core-commits.md)
+- [Where a product begins](docs/decisions/0035-lina-is-built-on-psyche.md)
+
+*Psyche* is the Greek word for soul. It is also the word for butterfly.
+
+## Licence
+
+Psyche is source-available. Most of it is under the [Sustainable Use License 1.0](LICENSE). Moirai and Cradle have terms of their own, and some parts come from other projects. [Licences](docs/licenses.md) says which terms apply to which files.

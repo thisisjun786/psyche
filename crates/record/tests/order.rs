@@ -448,6 +448,25 @@ async fn rejected_batch_leaves_arrival_and_placement_retryable() {
 }
 
 #[tokio::test]
+async fn only_the_interrupted_suffix_is_a_partial_value() {
+    let mut s = session().await.with_hidden(vec!["violet meadow".into()]);
+    s.record(calls(&["a"])).await.unwrap();
+    let item = s
+        .record(Entry::ToolResult {
+            id: "a".into(),
+            text: "violet sky\nviolet".into(),
+            how: How::Cut,
+            view: 0..usize::MAX,
+        })
+        .await
+        .unwrap();
+    let Entry::ToolResult { text, .. } = item.event else {
+        unreachable!()
+    };
+    assert_eq!(text, "violet sky\n«redacted-secret»\n[tool stopped]");
+}
+
+#[tokio::test]
 async fn partial_output_is_masked_even_for_a_surviving_worker() {
     use psyche_record::tools::Stopped;
     let mut s = session().await.with_hidden(vec!["hidden phrase".into()]);

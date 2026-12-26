@@ -234,6 +234,7 @@ fn user(text: String) -> Message {
 }
 
 struct Control<'a> {
+    direct: bool,
     caller: &'a Cancel,
     admission: Admission<'a>,
     started: Instant,
@@ -282,7 +283,7 @@ impl Host for PrivateHost {
         looks: Option<(&'a Step, &'a dyn Looks)>,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Finished> {
-        Box::pin(async move { self.private_at(run, looks, cancel, Instant::now()).await })
+        self.private_at(run, looks, cancel, None)
     }
 }
 
@@ -292,9 +293,10 @@ impl PrivateHost {
         run: Private,
         looks: Option<(&'a Step, &'a dyn Looks)>,
         cancel: &'a Cancel,
-        started: Instant,
+        driver_start: Option<Instant>,
     ) -> BoxFuture<'a, Finished> {
         Box::pin(async move {
+            let started = driver_start.unwrap_or_else(Instant::now);
             let mut usage = vec![];
             if cancel.is_cancelled() {
                 return Finished {
@@ -309,6 +311,7 @@ impl PrivateHost {
                 };
             };
             let control = Control {
+                direct: driver_start.is_none(),
                 caller: cancel,
                 admission,
                 started,

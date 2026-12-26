@@ -163,6 +163,8 @@ mod reset {
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "Receipt")]
 pub(super) struct Stored {
+    #[serde(default)]
+    rejected: bool,
     request: u64,
     attempt: u64,
     model: String,

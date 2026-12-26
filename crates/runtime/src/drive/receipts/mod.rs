@@ -48,6 +48,7 @@ struct State {
     reset: Option<Reset>,
     lost: usize,
     pending: bool,
+    rejected: Option<bool>,
 }
 
 impl State {
@@ -67,7 +68,10 @@ impl State {
                 .as_ref()
                 .map(|(wire, receipt)| (wire.as_ref(), receipt)),
         );
-        self.previous = Some((wire.clone(), receipt.clone()));
+        self.rejected = Some(receipt.rejected);
+        if !receipt.rejected {
+            self.previous = Some((wire.clone(), receipt.clone()));
+        }
         Ok((self.attempt, receipt))
     }
 }
@@ -122,6 +126,7 @@ impl ClaimLog {
         // A missing measurement must leave a gap, not renumber the next send.
         state.attempt += 1;
         state.within_request += 1;
+        state.rejected = None;
         state.pending = true;
         SendGuard(&self.0)
     }
@@ -147,5 +152,46 @@ impl Drop for SendGuard<'_> {
             state.previous = None;
             state.reset = None;
         }
+    }
+}
+
+impl SendGuard<'_> {
+    pub(crate) fn rejected(&self) -> Option<bool> {
+        self.0.lock().unwrap().rejected
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_outlets::{At, model::Format};
+
+    #[test]
+    fn a_rejected_send_preserves_the_previous_cache_comparison() {
+        let log = ClaimLog(Arc::default());
+        let send = |byte, rejected| {
+            let wire = Wire {
+                bytes: vec![byte],
+                plain: vec![byte],
+                ends: vec![1],
+                marks: vec![],
+            };
+            let _guard = log.begin(&wire, true);
+            let sample = Measurement {
+                rejected,
+                model: "script".into(),
+                format: Format::Messages,
+                sent: At(10),
+                first_piece: None,
+                ended: At(11),
+                usage: Default::default(),
+                retry_reason: None,
+            };
+            let (_, receipt) = log.0.lock().unwrap().finish(sample).unwrap();
+            receipt.miss_reason
+        };
+        assert_eq!(send(1, false).as_deref(), Some("first"));
+        assert_eq!(send(2, true), None);
+        assert_eq!(send(2, false).as_deref(), Some("prefix_changed"));
     }
 }

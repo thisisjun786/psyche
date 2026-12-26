@@ -114,6 +114,13 @@ transport attempt appends a JSON line under `engine-receipts`, including
 failures, cancellations and retries. The line holds the engine, step key,
 claim fence, attempt number within the claim and the full model receipt.
 The receipt numbers attempts within a request. Unknown counts stay null.
+When a provider declines a request before producing output, the line keeps
+its reported counts with `rejected: true`. Older lines default to false.
+Skip rejected rows in all totals and when selecting the previous request
+for cache comparisons. `psyche_model::usage::total` returns `None` for
+them. The private driver omits them from `Work::usage` even if recording
+is disabled or writing fails. Alternative hosts must exclude rejected
+counts from their returned usage.
 Request and response bodies stay out of the file. Writes are serialized
 across processes without syncing each line. On Unix the receipt directories
 use mode `0700` and files use `0600`. Opening an existing receipt path

@@ -18,6 +18,7 @@ enum Reply {
     Missing,
     Duplicate,
     Long,
+    CountedRejection,
     Answer,
     Cancel(Cancel),
     Failed,
@@ -44,10 +45,12 @@ struct Stream {
     emit: Emit,
     pieces: std::vec::IntoIter<Piece>,
     cancel: Option<Cancel>,
+    rejected: bool,
 }
 
 fn measurement(usage: Usage) -> Measurement {
     Measurement {
+        rejected: false,
         model: "script".into(),
         format: Format::Messages,
         sent: At(10),
@@ -71,7 +74,11 @@ fn counts() -> Usage {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        (self.emit)(measurement(counts()));
+        (self.emit)(Measurement {
+            rejected: self.rejected,
+            first_piece: (!self.rejected).then_some(At(11)),
+            ..measurement(counts())
+        });
     }
 }
 
@@ -82,7 +89,10 @@ impl Answering for Stream {
                 cancel.cancel();
                 return std::future::pending().await;
             }
-            self.pieces.next().map(Ok)
+            self.pieces
+                .next()
+                .map(Ok)
+                .or_else(|| self.rejected.then_some(Err(ModelError::TooLong)))
         })
     }
 }
@@ -98,7 +108,7 @@ impl Model for Provider {
         _: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         Box::pin(async move {
-            let emit = self.emit.clone().unwrap();
+            let emit = self.emit.clone().unwrap_or_else(|| Arc::new(|_| {}));
             let reply = self.script.lock().unwrap().next().expect("unexpected send");
             let error = match reply {
                 Reply::Missing => return Err(ModelError::Later { after_ms: Some(1) }),
@@ -109,22 +119,22 @@ impl Model for Provider {
                 Reply::Retry => ModelError::Later { after_ms: Some(1) },
                 Reply::Long => ModelError::TooLong,
                 Reply::Failed => ModelError::Fatal("offline".into()),
-                Reply::Answer | Reply::Cancel(_) => {
+                Reply::CountedRejection | Reply::Answer | Reply::Cancel(_) => {
+                    let rejected = matches!(reply, Reply::CountedRejection);
                     let cancel = if let Reply::Cancel(c) = reply {
                         Some(c)
                     } else {
                         None
                     };
-                    let pieces = vec![
-                        Piece::Usage(counts()),
-                        Piece::Text("75231".into()),
-                        Piece::End(Stop::Done),
-                    ]
-                    .into_iter();
+                    let mut pieces = vec![Piece::Usage(counts())];
+                    if !rejected {
+                        pieces.extend([Piece::Text("75231".into()), Piece::End(Stop::Done)]);
+                    }
                     return Ok(Box::new(Stream {
                         emit,
-                        pieces,
+                        pieces: pieces.into_iter(),
                         cancel,
+                        rejected,
                     }) as Box<dyn Answering>);
                 }
             };
@@ -150,13 +160,17 @@ async fn run_with(
         emit: None,
     });
     let host = PrivateHost::recording(model, 64, outlet);
+    drive(path, now, cancel, &host).await
+}
+
+async fn drive(path: &Path, now: u64, cancel: &Cancel, host: &PrivateHost) -> Work {
     let worker = Script {
         seat: Arc::new(FileSeat::open(path.join("state")).unwrap()),
         answer: "unused",
     };
     Driver {
         seat: worker.seat.clone(),
-        host: Runner::Private(&host),
+        host: Runner::Private(host),
         owner: &owner(),
         hold_ms: 10,
         max_tries: 2,
@@ -166,6 +180,62 @@ async fn run_with(
 }
 
 struct Full;
+
+#[tokio::test(start_paused = true)]
+async fn rejected_counts_survive_shortening_only_in_the_audit_log() {
+    let dir = fresh();
+    let work = run(
+        dir.path(),
+        0,
+        vec![Reply::CountedRejection, Reply::Answer],
+        &Cancel::default(),
+    )
+    .await;
+    assert_eq!(work.outcome, WRITTEN);
+    assert_eq!(work.lost_receipts, 0);
+    let files = FileReceipts::at(dir.path());
+    let rows = files.read(&owner()).unwrap().attempts;
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].receipt.rejected);
+    assert_eq!(rows[0].receipt.plain, Some(17));
+    assert_eq!(rows[0].receipt.miss_reason, None);
+    assert!(!rows[1].receipt.rejected);
+    assert_eq!(rows[1].receipt.reset, Some(Reset::Shortened));
+    let input: u64 = rows
+        .iter()
+        .filter_map(|row| psyche_model::usage::total(&row.receipt))
+        .sum();
+    assert_eq!(input, 23);
+    let mut legacy = serde_json::to_value(&rows[1]).unwrap();
+    let fields = legacy["receipt"].as_object_mut().unwrap();
+    assert_eq!(fields.remove("rejected"), Some(false.into()));
+    fs::write(files.path(&owner()), legacy.to_string()).unwrap();
+    assert_eq!(files.read(&owner()).unwrap().attempts, rows[1..]);
+    assert_eq!(work.usage, [counts()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejection_is_excluded_even_without_an_outlet_or_when_writes_fail() {
+    let dir = fresh();
+    let replies = || vec![Reply::CountedRejection, Reply::Answer];
+    let host = PrivateHost::new(
+        Arc::new(Provider {
+            script: Arc::new(Mutex::new(replies().into_iter())),
+            emit: None,
+        }),
+        64,
+    );
+    let cancel = Cancel::default();
+    let work = drive(dir.path(), 0, &cancel, &host).await;
+    assert_eq!(work.outcome, WRITTEN);
+    assert_eq!(work.usage, [counts()]);
+    assert_eq!(work.lost_receipts, 0);
+    let other = fresh();
+    let work = run_with(other.path(), 0, replies(), &cancel, Arc::new(Full)).await;
+    assert_eq!(work.outcome, WRITTEN);
+    assert_eq!(work.usage, [counts()]);
+    assert_eq!(work.lost_receipts, 2);
+}
 
 impl Outlet for Full {
     fn append(&self, _: &Owner, _: &Attempt) -> Result<(), psyche_types::Unsure> {

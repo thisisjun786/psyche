@@ -289,7 +289,9 @@ impl Driver<'_> {
                 }
                 request.limits.ms = asked.limits.ms;
                 let result = match host {
-                    Runner::Private(host) => host.private_at(request, looks, cancel, at).await,
+                    Runner::Private(host) => {
+                        host.private_at(request, looks, cancel, Some(at)).await
+                    }
                     Runner::Other(host) => host.private(request, looks, cancel).await,
                 };
                 tally.usage.extend(result.usage);

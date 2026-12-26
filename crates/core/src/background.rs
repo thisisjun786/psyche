@@ -64,6 +64,14 @@ impl Background {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
                         | Outcome::Already => tokio::task::yield_now().await,
                         Outcome::Quiet | Outcome::Yielded | Outcome::Held(_) => break,
+                        Outcome::TimedOut => {
+                            eprintln!(
+                                "psyche: {} ran out of time before a model call",
+                                worker.name()
+                            );
+                            // Recheck the lease. If still held, wait for the next wake.
+                            tokio::task::yield_now().await;
+                        }
                         Outcome::Cancelled => return,
                         _ => {
                             eprintln!("psyche: {} could not finish its step", worker.name());

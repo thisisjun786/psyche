@@ -101,6 +101,8 @@ pub enum Outcome {
     Held(At),
     Refused(Refusal),
     Committed(Committed),
+    /// No time left to start a call. The attempt counts until the next claim.
+    TimedOut,
     Unreadable,
     ModelRefused(String),
     Halted([StepKey; 3]),
@@ -199,9 +201,11 @@ impl Driver<'_> {
                 match self.draw(worker, &claim, run, cancel, tally, budget).await {
                     Ok(p) => p,
                     // Leave the counted attempt in place until the lease expires.
-                    Err(reason @ (Outcome::Unreadable | Outcome::ModelRefused(_)))
-                        if !cancel.is_cancelled() =>
-                    {
+                    Err(
+                        reason @ (Outcome::TimedOut
+                        | Outcome::Unreadable
+                        | Outcome::ModelRefused(_)),
+                    ) if !cancel.is_cancelled() => {
                         return Ok(reason);
                     }
                     Err(reason) => {
@@ -285,7 +289,7 @@ impl Driver<'_> {
                 let at = Instant::now();
                 asked.limits.ms = asked.limits.ms.min(budget.left(at, reserved));
                 if asked.limits.ms == 0 {
-                    return Ok((worker.give_up(step), Disposition::GiveUp));
+                    return Err(Outcome::TimedOut);
                 }
                 request.limits.ms = asked.limits.ms;
                 let result = match host {

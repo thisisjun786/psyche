@@ -91,7 +91,10 @@ minimum hold in milliseconds and maximum attempts. Call `work` once per
 wake. A claim permits up to twelve strictly smaller retries across all runs.
 The hold covers all run limits plus the longest limit once. Each call gets
 at most the time left since the wake after reserving later runs. When less
-than one millisecond remains for a call, the worker gives up the step.
+than one millisecond remains for a call, `TimedOut` leaves the counted
+claim in place. After expiry a new wake can retry the step. Only the seat
+can give up a timed-out step after `max_tries`. A request rejected as too
+long still gives up immediately if no further shortening is possible.
 Alternative hosts must enforce the supplied wall limit. A failed model
 connection, cancellation or yield releases the claim. Unusable answers and
 permanent refusals consume attempts. Wait until `Held` expires and recheck

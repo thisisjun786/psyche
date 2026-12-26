@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! A second process drives the same file. Pipes order the events; only At advances time.
+//! Pipes order the processes. Each uses a paused clock and explicit seat times.
 #[path = "recovery/receipts.rs"]
 mod receipts;
 use psyche_outlets::{
@@ -221,11 +221,11 @@ fn assert_finished(dir: &Path, expected: Proposal) {
     assert!(next.usage.is_empty());
 }
 
-#[test]
-fn death_at_each_boundary() {
+#[tokio::test(start_paused = true)]
+async fn death_at_each_boundary() {
     if let Some(path) = env::var_os(CHILD_PATH) {
         if env::var(PAUSE).unwrap() == "receipt" {
-            receipts::child(Path::new(&path));
+            receipts::child(Path::new(&path)).await;
             panic!("expected process kill");
         }
         let result = drive(Path::new(&path), 0, "1");
@@ -277,8 +277,8 @@ fn death_at_each_boundary() {
     }
 }
 
-#[test]
-fn killed_during_call_can_be_reclaimed_at_twice_the_run_limit() {
+#[tokio::test(start_paused = true)]
+async fn killed_during_call_can_be_reclaimed_at_twice_the_run_limit() {
     let dir = fresh();
     let mut child = paused(dir.path(), "private");
     child.kill().unwrap();
@@ -292,8 +292,8 @@ fn killed_during_call_can_be_reclaimed_at_twice_the_run_limit() {
     assert_finished(dir.path(), proposal("answer", Json("2".into())));
 }
 
-#[test]
-fn concurrent_driver_does_not_run_the_model_for_a_held_step() {
+#[tokio::test(start_paused = true)]
+async fn concurrent_driver_does_not_run_the_model_for_a_held_step() {
     let dir = fresh();
     let child = paused(dir.path(), "private");
     let contender = drive(dir.path(), 0, "2");
@@ -303,8 +303,8 @@ fn concurrent_driver_does_not_run_the_model_for_a_held_step() {
     assert_finished(dir.path(), proposal("answer", Json("1".into())));
 }
 
-#[test]
-fn restart_during_answer_fences_the_old_driver() {
+#[tokio::test(start_paused = true)]
+async fn restart_during_answer_fences_the_old_driver() {
     let dir = fresh();
     let child = paused(dir.path(), "restart");
     let seat = FileSeat::open(dir.path().join("state")).unwrap();
@@ -318,8 +318,8 @@ fn restart_during_answer_fences_the_old_driver() {
     assert_finished(dir.path(), proposal("answer", Json("2".into())));
 }
 
-#[test]
-fn worker_read_error_keeps_usage_and_spends_the_try() {
+#[tokio::test(start_paused = true)]
+async fn worker_read_error_keeps_usage_and_spends_the_try() {
     let dir = fresh();
     let invalid = drive(dir.path(), 0, "0");
     assert_eq!(invalid.outcome, Outcome::Unreadable);

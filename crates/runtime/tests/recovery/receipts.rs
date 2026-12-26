@@ -458,12 +458,8 @@ async fn engine_work_does_not_change_the_session_or_its_request() {
     assert_eq!(snapshot().await, before);
 }
 
-pub(super) fn child(path: &Path) {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap()
-        .block_on(run(path, 0, vec![Reply::Long], &Cancel::default()));
+pub(super) async fn child(path: &Path) {
+    run(path, 0, vec![Reply::Long], &Cancel::default()).await;
 }
 
 #[tokio::test(start_paused = true)]

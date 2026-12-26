@@ -86,7 +86,7 @@ pub(crate) async fn save(
     let (quote, old) = parse(call)?;
     seat.register_source(&line.source)
         .await
-        .map_err(|_| "memory source unavailable")?;
+        .map_err(|_| "engine storage could not confirm the memory source")?;
     let memory = Remember::new(seat);
     let now = At(std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -185,7 +185,10 @@ mod tests {
         // The alternate seat suspends before checking the revision.
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         assert!(replay.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(replay.await, Err("memory source unavailable".into()));
+        assert_eq!(
+            replay.await,
+            Err("engine storage could not confirm the memory source".into())
+        );
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Short runs with no session or outward actions. Only usage and the outcome survive.
 
 mod looks;

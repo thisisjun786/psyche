@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use super::*;
 
 const LIMIT: u64 = 4;

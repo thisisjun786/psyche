@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_loop::{Event, Limits, Run, State};
 use psyche_types::{Entry, Item, MessageId, RunId};
 use std::collections::HashSet;

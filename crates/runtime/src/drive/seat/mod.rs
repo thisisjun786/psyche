@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Small synchronous file seat for proof runs. See README.md for storage assumptions.
 mod finish;
 mod snapshot;

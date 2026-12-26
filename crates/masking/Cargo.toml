@@ -1,5 +1,6 @@
 [package]
 name = "psyche-masking"
+license = "MIT"
 description = "Masks secrets in text before it is shown, stored or sent to a model. Unstable."
 version.workspace = true
 edition = "2024"

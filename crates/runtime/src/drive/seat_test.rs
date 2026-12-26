@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Run this kit in addition to the outlet seat tests, on a fresh proof store.
 use super::{Disposition, DriverSeat};
 use psyche_outlets::{At, Json, Owner, commit::*};

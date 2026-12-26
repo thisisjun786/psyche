@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_outlets::{At, BoxFuture, Cancel, Json, Owner, model::Instructions, outlets::*};
 use psyche_runtime::host::dispatch::{
     AssemblyError, Clock, Dispatcher, Failure, Reason, plug_test,

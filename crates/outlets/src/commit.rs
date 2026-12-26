@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! The commit seat. Engines propose; only this writes. The core implements it.
 use crate::{At, BoxFuture, Owner, outlets::SourceRef};
 

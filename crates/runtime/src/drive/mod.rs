@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Run at most one proposed step per wake.
 pub mod seat;
 pub mod seat_test;

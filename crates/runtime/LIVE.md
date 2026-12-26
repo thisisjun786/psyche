@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 # Live conversations
 
 Construct `Parts::new(model, gate, sessions)` with a shared model, a

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! The provider counts the input and then the line breaks or falls silent. Not one word of an answer came, so the source
 //! is not to blame and must not be given up.
 mod common;

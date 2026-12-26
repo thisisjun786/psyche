@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_outlets::{
     BoxFuture, Store,
     store::{Opened, StoreError, Writer},
@@ -304,6 +304,33 @@ async fn reopen(path: &std::path::Path, run: u64) -> Session<psyche_record::File
     )
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn review_legacy_settlement_by_a_recovery_run_closes_the_original_child() {
+    let (dir, path) = child_file("legacy-recovery").await;
+    let old = Json(
+        serde_json::json!({"item":{
+            "v":1,"seq":5,"revision":1,"at":10,"run":2,"kind":"child_settled",
+            "data":{"call_id":"a","how":"done","result":"found it"}
+        }})
+        .to_string(),
+    );
+    let store = psyche_record::FileStore::open(&path).unwrap();
+    let mut writer = store.open(key("s")).await.unwrap().writer;
+    store
+        .append(&mut writer, 4, std::slice::from_ref(&old))
+        .await
+        .unwrap();
+    drop(store);
+    let mut s = reopen(&path, 1).await;
+    assert_eq!(s.read()[4], old);
+    assert_eq!(s.items().unwrap()[4].event, settled("a"));
+    assert!(s.record(settled("a")).await.is_err());
+    s.record(ended()).await.unwrap();
+    drop(s);
+    assert_eq!(reopen(&path, 2).await.items().unwrap().len(), 6);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! One model send. Only a matching terminal piece makes its blocks replayable.
 use psyche_model::usage;
 use psyche_outlets::model::Model;

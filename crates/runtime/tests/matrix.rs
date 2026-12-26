@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Each engine and the core have their own run. A shared conversation would
 //! legitimately change when a plug adds text, so compare independent requests.
 mod common;

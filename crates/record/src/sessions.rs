@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use crate::{
     FileStore, Store, StoreError,
     file::{snapshot, sync_parent, unsure},

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Public events reconstructed from a session's typed journal.
 use psyche_types::{
     Act, Block, Call, ChildHow, Entry, How, Item, Kind, QuestionId, QuestionWhy, Receipt, RunId,

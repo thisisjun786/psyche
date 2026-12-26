@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! The public test of a commit seat. Run this against each implementation.
 use crate::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef};
 use std::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! One assembly per runtime. Keep it across requests so quarantine lasts until restart.
 //! Persist each failure as a separate record before using the returned value.
 

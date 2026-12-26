@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use super::{Commit, Error, driver::Driver};
 use crate::host::history;
 use psyche_model::replay::replay;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 // allow: SIZE_OK — one crash scenario runs both sides of the same test executable.
 mod common;
 

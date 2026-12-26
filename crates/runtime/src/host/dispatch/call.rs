@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use super::{AssemblyError, Failure, Reason, Report, plug_test::Answer};
 use psyche_outlets::{At, BoxFuture, Cancel, outlets::*};
 use std::{

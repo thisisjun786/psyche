@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use super::{driver::Driver, *};
 use psyche_loop::{Event as Input, Run, State, Why};
 use psyche_record::Session;

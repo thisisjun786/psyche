@@ -6,8 +6,10 @@ name = "psyche-cognition"
 version.workspace = true
 edition = "2024"
 publish = false
-license = "LicenseRef-LINA-Module-1.1"
+license = "MIT"
 
 [dependencies]
+psyche-outlets = { path = "../outlets" }
+psyche-types = { path = "../types" }
 serde_json = { version = "1.0.149", features = ["arbitrary_precision", "preserve_order"] }
 uuid = { version = "1.20.0", features = ["serde", "v4"] }

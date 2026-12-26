@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Source checks around the model crate's journal projection.
 use super::fallen;
 use psyche_model::replay::replay;

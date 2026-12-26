@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Optional engine reads. No access to the runtime's general tool dispatcher.
 use std::{
     collections::{HashMap, HashSet},

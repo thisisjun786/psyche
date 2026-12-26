@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 mod common;
 #[path = "live_tools/cuts.rs"]
 mod cuts;

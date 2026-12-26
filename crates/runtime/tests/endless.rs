@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! A step whose answer can never be used must be given up, so that the next one gets its turn.
 mod common;
 

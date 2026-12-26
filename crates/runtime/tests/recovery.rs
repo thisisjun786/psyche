@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! A second process drives the same file. Pipes order the events; only At advances time.
 use psyche_outlets::{
     At, BoxFuture, Cancel, Json, Owner,

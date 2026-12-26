@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! The model. Making the bytes and sending them are apart, so that the bytes can be tested without a model.
 use crate::{BoxFuture, Cancel};
 pub use psyche_types::{

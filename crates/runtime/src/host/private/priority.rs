@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use std::sync::{Arc, Mutex};
 
 use psyche_outlets::{Cancel, run::Urgency};

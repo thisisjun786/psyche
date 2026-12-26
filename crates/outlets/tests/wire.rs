@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_outlets::model::Wire;
 fn wire(messages: &[&str], head: &str) -> Wire {
     let (mut plain, mut ends) = (head.as_bytes().to_vec(), vec![]);

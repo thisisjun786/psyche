@@ -1,45 +1,70 @@
 # Licences and notices of inherited sources
 
-LINA is licensed under the Sustainable Use License 1.0 ([LICENSE](../LICENSE)), except for its cognition and world
-engines, which have [their own terms](#licence-policy). Some parts of the tree came from another project. This page
+The [MIT licence](../LICENSE) covers all of LINA's work, including the slot where a product plugs
+in its core, except for `core/` and the planned `crates/core/` directory for Psyche Core.
+The [Sustainable Use License 1.0](../core/LICENSE) covers both directories except for ten
+MIT-marked engine files in `core/`. Third-party material keeps its own terms and notices.
+
+Some parts of the tree came from another project. This page
 has one row for each such part (a slice): where it is, where it came from, its licence, the notice files LINA keeps
 for it, and which release archive must carry them. `scripts/ci/check_ported_notices.py` reads this page and
-[`LICENSES/release-notices.txt`](../LICENSES/release-notices.txt) in the Lint job and fails when they and the tree
+[`LICENSES/release-notices.txt`](../LICENSES/release-notices.txt) in the Checks job and fails when they and the tree
 disagree.
 
 This page is a record of what the tree holds and what LINA does about it. It is not legal advice.
 
 ## Licence policy
 
-| Module | Licence | What is allowed | What needs a separate written grant |
-| --- | --- | --- | --- |
-| Moirai (cognition engine) and Cradle (world engine) | [LINA Module License 1.1](../LICENSES/LINA-Module-1.1.txt) | Use as part of Psyche, as part of LINA or in a product built on Psyche as a whole, modified versions included, for every purpose `LICENSE` allows. Reading, study and tests within Psyche or LINA. | Extraction and every use apart from both Psyche and LINA, internal business use and use as the backend of another product included. Sale and paid services |
-| Everything else of LINA's own: core, goals, LINA's changes to the agent runtime (Icarus), storage (Mnemosyne), nodes, services, apps and LINA's text in `crates/method/` | [Sustainable Use License 1.0](../LICENSE) | Internal business, personal and non-commercial use and changes. Free, non-commercial sharing. | Commercial distribution, sale, and offering it to others as a service |
-| Third-party parts | Their own licences ([Slices](#slices)) | What each licence allows | Nothing from LINA |
+The [MIT licence](../LICENSE) covers LINA's own code and text outside the two directories below, including Moirai,
+Cradle, LINA's changes to Icarus, and the published SQL migrations in `crates/storage/postgres/migrations/`.
+The migration files retain their original bytes and checksums. The LCM-X attribution below still applies.
+Keep the copyright and permission notice with copies or substantial portions of MIT material.
 
-[`LICENSES/module-files.txt`](../LICENSES/module-files.txt) decides what belongs to the two modules. A new file in one of
-its folders is covered by default: it gets the line `SPDX-License-Identifier: LicenseRef-LINA-Module-1.1` and an entry, or
-an exclusion with a reason. Moving or renaming a covered file does not change its terms, so the list changes in the same
-pull request. Outside code is not accepted in covered files ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+The [Sustainable Use License 1.0](../core/LICENSE) covers Psyche Core, the planned
+`crates/core/` showroom. The showroom includes the command line, controller, terminal app and
+assembly that connects the engines into one example agent. Copy `core/LICENSE` to
+`crates/core/LICENSE` with the first file in that folder. Companies may use Psyche Core internally.
+Nobody may sell it or offer it as a paid service. Distribution must be free and non-commercial.
 
-The list also covers files outside those folders: 13 in `core/src/application/` (Moirai) and
-`core/src/talk/bond_guard.rs` (Cradle). The other parts of `core/src/application/` are not covered. The check names them
-in `MIXED_FOLDERS` and fails on a new file beside them until someone decides where it belongs. The list names no
-migration. The SQL of the two engines published in `crates/storage/postgres/migrations/` so far stays under `LICENSE`, also
-where it repeats text of a covered file: among it the SQL for world events, bonds, friendships, tastes, inner notes,
-findings and learning reviews. That does not change the terms of the covered file, and covered code moved into SQL later
-stays covered.
+The Icarus types, outlets, loop, permission, record, model, tools, compact, children and runtime
+are MIT licensed. This includes the permission checks and record mechanisms, even though
+each product's core decides what to allow and what counts as fact. An MIT crate must never
+depend on either core directory, even for builds and tests.
+The terminal UI packages inherited from oh-my-pi in `agent-runtime/` keep their MIT terms.
+The documentation in `terminal/` describes the showroom and contains no app code.
 
-Versions published before these terms keep the terms they were published with. Part of the covered code is in them.
+Today's `core/` also contains memory, permission, world, record and other engine code.
+These parts follow the Sustainable Use License while they are there. When one moves into
+an engine crate under `crates/`, it becomes MIT licensed in that same change. Only the code
+that joins the parts into the example agent and its terminal app belongs in `crates/core/`.
+The inherited directory will go away when its parts have moved. The ten engine files below
+already carry MIT headers even though they still live there.
+
+- `core/src/application/affection.rs`
+- `core/src/application/context.rs`
+- `core/src/application/friendships.rs`
+- `core/src/application/inner_events.rs`
+- `core/src/application/inner_layer.rs`
+- `core/src/application/relationship_line.rs`
+- `core/src/application/self_refiner.rs`
+- `core/src/application/tastes.rs`
+- `core/src/memory/impact.rs`
+- `core/src/talk/bond_guard.rs`
+
+Versions published before this change keep the terms they were published with.
+Third-party code and data retain their own licences and notices. The vocabularies under the Gemma
+and Kimi terms and [data of unconfirmed origin or licence](#data-in-the-engine) are not MIT licensed
+by this project. [Decision 0038](decisions/0038-licence-boundary.md) explains the boundary.
 
 ## Slices
 
 | Slice | Paths | Source | Licence | Notice files | Source offer | Ships in | Decision |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| Storage server notices | `crates/storage/postgres/server/licenses/` | PostgreSQL, pgvector and Snowball, pinned by the [storage build](../crates/storage/postgres/server/README.md) | PostgreSQL and BSD-3-Clause | `crates/storage/postgres/server/licenses/PostgreSQL.txt`, `crates/storage/postgres/server/licenses/pgvector.txt`, `crates/storage/postgres/server/licenses/Snowball-BSD-3-Clause.txt` | None | repository only | Neither LINA archive embeds the storage server. Its separate archive carries all three notices and the extracted PostgreSQL parts through `notices.sh`. |
 | Hermes Agent | `core/src/permissions/policy/command/`, `agent-runtime/packages/catalog/src/compat/rules/auth/xai-oauth.kdl` | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent). LINA began as a fork of it. The Rust core is written new; the command rules are ported from its Python approval-detection module, and the CI lanes follow its workflows. | MIT, Copyright (c) 2025 Nous Research | `LICENSES/Hermes-MIT.txt` | None | `lina-server` | Keep the notice for the whole repository and in the archive of the core, not only for the paths named here. |
-| Engine | `agent-runtime/` | [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi), forked at `e8c09171198f8efaff4aefd54c8ce892a529b742` (19.4.6), changed by LINA (`docs/core/engine.md`). | MIT, Copyright (c) 2025 Mario Zechner, Copyright (c) 2025-2026 Can Bölük, Copyright (c) 2026 Stencil Labs, Inc. Code and data from others keep their own licence (MIT, Unlicense, Apache-2.0, the zsh licence, the Gemma Terms of Use, the Kimi licences and others), named in the notice files. See [Data in the engine](#data-in-the-engine). | `agent-runtime/LICENSE`, `agent-runtime/packages/coding-agent/THIRD-PARTY-NOTICES.txt`, `agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt`, `agent-runtime/crates/builtins/LICENSE`, `agent-runtime/crates/shell/NOTICE`, `agent-runtime/packages/coding-agent/src/markit/NOTICE` | None | `lina-server`, `lina-agent-runtime` | Keep every licence and notice file where upstream has it. Each archive that holds `lina-agent-runtime` carries the five files named here. LINA's changes are under the Sustainable Use License 1.0. |
+| Engine | `agent-runtime/` | [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi), forked at `e8c09171198f8efaff4aefd54c8ce892a529b742` (19.4.6), changed by LINA (`docs/core/engine.md`). | MIT, Copyright (c) 2025 Mario Zechner, Copyright (c) 2025-2026 Can Bölük, Copyright (c) 2026 Stencil Labs, Inc. Code and data from others keep their own licence (MIT, Unlicense, Apache-2.0, the zsh licence, the Gemma Terms of Use, the Kimi licences and others), named in the notice files. See [Data in the engine](#data-in-the-engine). | `agent-runtime/LICENSE`, `agent-runtime/packages/coding-agent/THIRD-PARTY-NOTICES.txt`, `agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt`, `agent-runtime/crates/builtins/LICENSE`, `agent-runtime/crates/shell/NOTICE`, `agent-runtime/packages/coding-agent/src/markit/NOTICE` | None | `lina-server`, `lina-agent-runtime` | Keep every licence and notice file where upstream has it. Each archive that holds `lina-agent-runtime` carries the six files named here. LINA's changes are MIT licensed. |
 | LCM-X table layout | `crates/storage/postgres/migrations/0007_ctx_lcm.sql`, `crates/storage/postgres/migrations/0008_ctx_lcm_vectors.sql`, `crates/storage/postgres/migrations/0011_ctx_lcm_fts_match.sql`, `crates/storage/postgres/migrations/0012_ctx_lcm_like_match.sql` | [electricsheephq/lcm-x](https://github.com/electricsheephq/lcm-x). The migrations keep its table, column and index names and the effect of its triggers; the SQL functions are written for LINA. A later migration drops the tables. | MIT, Copyright (c) 2026 Stephen Schoettler | `LICENSES/LCM-X-MIT.txt` | None | `lina-server` | `lina-core` embeds every migration, so the archive carries the notice. |
-| Work-instruction skills | `crates/method/` | [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), adapted in `crates/method/skills/` and translated into conversation workflow parts in `crates/method/workflows/`. The writing rules in `crates/method/skills/report-document/references/korean-protocol/` come from [project820/korean-protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). | MIT for what comes from the three sources; LINA's text is under the Sustainable Use License 1.0 | `crates/method/NOTICES.md`, `LICENSES/Paperthin-MIT.txt`, `LICENSES/pstack-MIT.txt`, `LICENSES/Korean-Protocol-MIT.txt` | None | `lina-server` | `lina-core` compiles in `crates/method/` texts, so the `lina-server` archive carries `crates/method/NOTICES.md` and the three MIT licence files. The credit for `mattpocock/skills` is not carried: none of the three files it covers is in `crates/method/`. |
+| Work-instruction skills | `crates/method/` | [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), adapted in `crates/method/skills/` and translated into conversation workflow parts in `crates/method/workflows/`. The writing rules in `crates/method/skills/report-document/references/korean-protocol/` come from [project820/korean-protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). | MIT for the three sources and LINA's text | `crates/method/NOTICES.md`, `LICENSES/Paperthin-MIT.txt`, `LICENSES/pstack-MIT.txt`, `LICENSES/Korean-Protocol-MIT.txt` | None | `lina-server` | `lina-core` compiles in `crates/method/` texts, so the `lina-server` archive carries `crates/method/NOTICES.md` and the three MIT licence files. The credit for `mattpocock/skills` is not carried: none of the three files it covers is in `crates/method/`. |
 
 How to read the columns:
 
@@ -80,11 +105,8 @@ Origin or licence not fully confirmed:
 
 | Path | What it is |
 | --- | --- |
-| `crates/runtime/examples/one_turn.rs` | Original standalone runtime example. The MIT licence in the file applies to this example alone. |
-| `crates/record/src/text/escapes.rs`, `crates/record/src/text/inspect.rs`, `crates/record/src/text/responses.rs`, `crates/record/tests/support/free_text.rs` | Original journal masking code and free-text tests. These four files carry the MIT licence. |
-| `LICENSE` | The Sustainable Use License 1.0 text with the licensor named, below a note on the files it does not cover. |
-| `LICENSES/LINA-Module-1.1.txt`, `LICENSES/module-files.txt` | The LINA Module License 1.1 and the list of what it covers. |
-| `apps/LICENSE` | The same text, kept with the app. |
+| `LICENSE` | The MIT licence text. |
+| `core/LICENSE` | The Sustainable Use License 1.0 and the core exceptions. |
 | `LICENSES/` | The licence texts the slices above name, and the release list. |
 | `README.md` | Names the inherited sources for a reader of the repository. |
 | `docs/licenses.md` | This page. |
@@ -98,7 +120,7 @@ same path, below a folder for licences, so that two files named `LICENSE` do not
 
 | Archive | Holds | Files |
 | --- | --- | --- |
-| `lina-server` | For each Linux target: `lina-core`, `lina-node`, `lina-telegram`, the `lina-agent-runtime` built for it and the web app's build (`app/`). | `LICENSE`, `LICENSES/LINA-Module-1.1.txt`, `LICENSES/module-files.txt`, `LICENSES/Hermes-MIT.txt`, `LICENSES/LCM-X-MIT.txt`, the six files of the engine row, `crates/method/NOTICES.md`, `LICENSES/Apache-2.0.txt`, the five files of the chat parts row, `LICENSES/Pretendard-OFL-1.1.txt`, `LICENSES/Lucide-ISC.txt`, and the two notice files the build makes (below) |
+| `lina-server` | For each Linux target: `lina-core`, `lina-node`, `lina-telegram`, the `lina-agent-runtime` built for it and the web app's build (`app/`). | `LICENSE`, `core/LICENSE`, `LICENSES/Hermes-MIT.txt`, `LICENSES/LCM-X-MIT.txt`, the six files of the engine row, `crates/method/NOTICES.md`, `LICENSES/Apache-2.0.txt`, the five files of the chat parts row, `LICENSES/Pretendard-OFL-1.1.txt`, `LICENSES/Lucide-ISC.txt`, and the two notice files the build makes (below) |
 | `lina-agent-runtime` | For macOS arm64: `lina-agent-runtime` alone. | `LICENSE`, the six files of the engine row |
 
 There is no archive of the native app under `apps/native/`. Whether that app can go to TestFlight and the App Store
@@ -136,12 +158,6 @@ When code, text or data comes in from another project:
 2. Add a row to **Slices**.
 3. If an archive holds it, add its notice files to `LICENSES/release-notices.txt`.
 
-The check fails on a licence, notice or source-record file outside every row, on a file outside every row that says it
-was vendored, adapted or ported from somewhere or carries an SPDX line other than `LicenseRef-Sustainable-Use-1.0` or,
-on a covered file, `LicenseRef-LINA-Module-1.1`, on a file in a folder of the two modules that
-`LICENSES/module-files.txt` neither covers nor excludes, on a file in a folder of `MIXED_FOLDERS` that is neither
-covered nor in a part named there, on a file whose SPDX line and that list disagree, on a row with an empty cell or a
-path that does not exist, on a file in `LICENSES/` that no row names, and on a notice file of a shipped slice that the
-release list leaves out. On covered files it also fails on further wordings of an outside origin and on a file that is
-not readable text. It fails too when the list lacks one of the module folders, and when
-`LICENSES/LINA-Module-1.1.txt` is not the text the owner approved, by its SHA-256 in the script.
+The checker rejects missing rows, empty cells, missing paths and incomplete release lists.
+It checks source markers, SPDX declarations and notice files against the table, enforces
+the two core paths and their ten exceptions, and verifies the approved core terms by SHA-256.

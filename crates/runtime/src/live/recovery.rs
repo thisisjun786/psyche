@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use super::*;
 use psyche_loop::{Event as Input, Limits, Run, State};
 use std::collections::HashSet;

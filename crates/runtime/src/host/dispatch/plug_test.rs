@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Public conformance checks for a plug with a known input and expected answer.
 //! Run `plug_test::check::<Heard>(Box::new(plug), input, expected).await`
 //! in a Tokio test with time enabled. Use a fresh fixture for each case.

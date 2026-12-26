@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_types::{Block, Call, Entry, How, Item, Stop};
 use std::collections::HashMap;
 

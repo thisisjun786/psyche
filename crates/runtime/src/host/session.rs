@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Bind dispatch to the current session writer. The session owner retains
 //! the lock, the loop, policy decisions and the scheduling of notifications.
 use super::dispatch::{Dispatcher, Failure, Notes, Report};

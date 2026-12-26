@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use super::{stream::Report, workers::Workers, *};
 use crate::host::session::SessionOutlets;
 use psyche_loop::{Do, Event as Input, Run, State, Why};

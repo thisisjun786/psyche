@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Host-controlled boundaries for plugs and private runs.
 pub mod dispatch;
 pub mod history;

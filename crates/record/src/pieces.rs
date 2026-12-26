@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Lossless model values inside a record. The enclosing reader supplies the sequence.
 
 use psyche_outlets::store::StoreError;

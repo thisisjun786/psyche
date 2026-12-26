@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 # psyche-loop
 
 `Run::on` takes one event and returns ordered decisions. The host supplies time,

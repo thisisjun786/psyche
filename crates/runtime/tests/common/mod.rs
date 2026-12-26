@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_model::wire::{affinity, wire};
 use psyche_outlets::model::{Format, ModelError, Request, Wire};
 

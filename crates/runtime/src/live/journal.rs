@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 //! Validate opening changes through Session before committing one Store batch.
 //! No live command, launch or model send runs while the batch is open.
 use super::*;

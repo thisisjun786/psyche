@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: MIT
 use psyche_outlets::{
     past::{By, Past, What},
     store::StoreError,
@@ -85,6 +85,8 @@ fn receipt() -> Receipt {
 }
 #[path = "support/free_text.rs"]
 mod free_text;
+#[path = "support/review.rs"]
+mod review;
 
 async fn start(db: &Sessions) -> Session<FileStore> {
     start_format(db, Format::Messages).await

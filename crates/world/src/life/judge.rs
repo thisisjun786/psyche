@@ -82,7 +82,8 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         Body::Chat(chat) => {
             let [a, b] = &chat.encounter.agents;
             life.chatted.insert(format!("{a}+{b}"), chat.at);
-            life.met.insert((a.clone(), b.clone()));
+            life.met
+                .extend([(a.clone(), b.clone()), (b.clone(), a.clone())]);
             together(life, &chat.encounter, chat.at, chat.until);
         }
         Body::Open(open) => {
@@ -97,11 +98,13 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 let open = &running.open;
                 if open.held && open.meeting == close.meeting {
                     together(life, &open.encounter, open.at, close.until);
-                    // Standing there without a word tells nobody who the other is.
-                    let spoke =
-                        |t: &Turn| t.words.as_ref().is_some_and(|w| !w.say.trim().is_empty());
-                    if running.turns.iter().any(spoke) {
-                        life.met.insert(open.encounter.agents.clone().into());
+                    // Whoever hears the other speak knows them from then on.
+                    let [a, b] = &open.encounter.agents;
+                    for t in &running.turns {
+                        if t.words.as_ref().is_some_and(|w| !w.say.trim().is_empty()) {
+                            let other = if t.agent == *a { b } else { a };
+                            life.met.insert((other.clone(), t.agent.clone()));
+                        }
                     }
                 }
             }
@@ -315,7 +318,8 @@ fn encounters(
                     .get(id)
                     .is_some_and(|stay| stay.place == sight.place)
             });
-            let strangers = !known && !life.met.contains(&(a.clone(), b.clone()));
+            let met = |a: &AgentId, b: &AgentId| life.met.contains(&(a.clone(), b.clone()));
+            let strangers = !known && !(met(a, b) && met(b, a));
             let (priority, why) = if strangers && talked {
                 continue;
             } else if strangers {

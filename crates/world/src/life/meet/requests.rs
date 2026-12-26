@@ -128,7 +128,7 @@ pub(super) fn runs(
             .map(|(_, text)| text)
             .collect();
         let mut scene = common.clone();
-        if e.why == Meaning::First {
+        if e.why == Meaning::First && !life.met.contains(&(id.clone(), other.clone())) {
             scene["people"][usize::from(id == &e.agents[0])]["name"] = Value::Null;
         }
         json!({"you":id,"other":other,"scene":scene,"reason":reason,

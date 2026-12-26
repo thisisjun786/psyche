@@ -457,6 +457,9 @@ fn check(setting: &Setting) -> Result<(), WorkerError> {
     if !ties || !promises || !roads || !setting.seeds.iter().all(|s| known(&s.agent)) {
         return refuse("reference to someone or somewhere unknown");
     }
+    if setting.rules.min_sleep_ms > 24 * 3_600_000 {
+        return refuse("a night longer than a day");
+    }
     if setting.rules.turns == 0 {
         return refuse("a meeting needs a turn");
     }

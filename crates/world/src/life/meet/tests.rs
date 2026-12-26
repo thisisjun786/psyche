@@ -286,6 +286,23 @@ fn everyone_is_told_the_time_that_is_kept() {
 }
 
 #[test]
+fn a_name_is_hidden_only_from_who_has_not_heard_it() {
+    let s = setting();
+    let mut l = start(&s);
+    let name = |l: &Life, reader: usize| {
+        let run = ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        assert_eq!(input["you"], ["kite", "reed"][reader]);
+        input["scene"]["people"][1 - reader]["name"].clone()
+    };
+    assert_eq!(name(&l, 0), Value::Null);
+    l.met.insert(("reed".into(), "kite".into()));
+    assert_eq!(name(&l, 0), Value::Null);
+    l.met.insert(("kite".into(), "reed".into()));
+    assert_eq!(name(&l, 0), "reed");
+}
+
+#[test]
 fn a_time_at_which_one_of_them_sleeps_is_no_time() {
     let mut s = setting();
     s.rules.turns = 2;

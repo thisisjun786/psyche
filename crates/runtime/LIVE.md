@@ -60,6 +60,13 @@ append, so another crash during opening cannot erase the uncertainty.
 Only a later proposal to repeat the action asks for `Reason::Unknown`
 consent. Store wrappers must forward the writer's doubtful tail number.
 
+When a command outlives its worker, the session can reopen with an unknown
+outcome for that launch. Words and reads still work. Each outward attempt
+checks the original launch identity and reports the remaining executable
+names and PIDs, or that exit could not be confirmed. A stop cannot report
+success while that check still fails. Closing and reopening keeps the check
+in force until the adapter confirms the command is gone.
+
 Clone `Live` to send commands from several tasks. `say` returns a durable
 message ID. `take_back` accepts queued words until reserved. `stop` waits
 for termination or reports survivors. `close` parks the session and releases

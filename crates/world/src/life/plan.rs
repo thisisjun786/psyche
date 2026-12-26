@@ -219,6 +219,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                     plan.touch(entry.seq);
                 }
             }
+            sprout(life, setting);
         }
         Body::Chat(_) | Body::Open(_) | Body::Turn(_) | Body::In(_) | Body::Talked(_) => {}
     }

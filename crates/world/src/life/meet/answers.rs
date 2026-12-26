@@ -138,19 +138,6 @@ fn shift(v: &Value) -> Option<Shift> {
     })
 }
 
-fn movement(v: &Value) -> Option<MatterMove> {
-    match v["move"].as_str()? {
-        "open" => Some(MatterMove::Open {
-            toward: text(&v["toward"])?,
-            text: text(&v["text"])?,
-        }),
-        "settle" => Some(MatterMove::Settle {
-            matter: text(&v["matter"])?,
-        }),
-        _ => None,
-    }
-}
-
 pub(super) fn side(
     life: &Life,
     r: &Running,
@@ -184,7 +171,7 @@ pub(super) fn side(
         agent,
         std::slice::from_ref(other),
         items(&v["shifts"]).filter_map(shift).collect(),
-        items(&v["matters"]).filter_map(movement).collect(),
+        bond::moves(&v["matters"]),
     );
     Ok(Side {
         agent: agent.clone(),

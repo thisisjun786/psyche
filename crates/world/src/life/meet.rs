@@ -11,6 +11,11 @@ use contracts::run::{Asked, Runs, WorkerError};
 
 const TURN_MS: Ms = 30_000;
 
+/// Talks end on a whole minute, the finest time a character is told or can name.
+fn ends(at: Ms, turns: usize) -> Ms {
+    at.saturating_add(TURN_MS.saturating_mul(turns as Ms).next_multiple_of(60_000))
+}
+
 pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
     match entry.body {
         Body::Tick(tick) => life
@@ -152,7 +157,7 @@ fn close(setting: &Setting, r: &Running) -> Close {
     Close {
         meeting: r.open.meeting.clone(),
         at,
-        until: at.saturating_add(TURN_MS.saturating_mul(r.turns.len() as Ms)),
+        until: ends(at, r.turns.len()),
         ending: ending(setting, r).unwrap_or(Ending::Limit),
         what: None,
         agreed: answers::agreements(&r.turns),
@@ -165,7 +170,7 @@ pub(super) fn give_up(setting: &Setting, life: &Life, step: &Due) -> Body {
         Due::Chat { at, encounter } => Body::Chat(Chat {
             meeting: meeting_id(*at, encounter),
             at: *at,
-            until: at.saturating_add(TURN_MS),
+            until: ends(*at, 1),
             encounter: encounter.clone(),
             what: None,
         }),

@@ -14,19 +14,6 @@ fn shift(v: &Value) -> Option<Shift> {
     })
 }
 
-fn matter(v: &Value) -> Option<MatterMove> {
-    match v["move"].as_str()? {
-        "open" => Some(MatterMove::Open {
-            toward: v["toward"].as_str()?.into(),
-            text: text(&v["text"])?,
-        }),
-        "settle" => Some(MatterMove::Settle {
-            matter: v["matter"].as_str()?.into(),
-        }),
-        _ => None,
-    }
-}
-
 impl Day<'_> {
     fn ticks(&self) -> &[(Seq, Verdict)] {
         self.life.today.get(&self.who.id).map_or(&[], |t| &t.ticks)
@@ -81,7 +68,7 @@ impl Day<'_> {
         sleep.summary = text(&answer["summary"]);
         sleep.post = text(&answer["post"]);
         let shifts = items(answer, "shifts").iter().filter_map(shift).collect();
-        let matters = items(answer, "matters").iter().filter_map(matter).collect();
+        let matters = bond::moves(&answer["matters"]);
         (sleep.shifts, sleep.matters) = bond::admit(self.life, &self.who.id, &[], shifts, matters);
         if sleep.summary.is_none()
             && sleep.post.is_none()

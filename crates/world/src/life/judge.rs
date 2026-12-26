@@ -202,7 +202,16 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
                 missed: vec![],
             });
         }
-        if day.awake {
+        // Whoever has to be elsewhere by now is on the way, not here to be met.
+        let next = day.tries.iter().filter(|t| t.at >= at).min_by_key(|t| t.at);
+        let gone = running.is_none()
+            && available <= at
+            && next.is_some_and(|t| {
+                t.at > at
+                    && t.place != *place
+                    && t.at.saturating_sub(setting.travel(place, &t.place)) <= at
+            });
+        if day.awake && !gone {
             present.insert(agent, place);
         }
     }
@@ -233,7 +242,17 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
         })
         .collect();
 
-    let encounters = encounters(setting, life, at, &sights, &sought);
+    // Pairs who both came for the step of a plan they share.
+    let went = |v: &&Verdict| v.result == Outcome::Went && v.attempt.plan.is_some();
+    let mut promised = BTreeSet::new();
+    for v in verdicts.iter().filter(went) {
+        for other in verdicts.iter().filter(went) {
+            if v.attempt.plan == other.attempt.plan && v.attempt.with.contains(&other.agent) {
+                promised.insert(((&v.agent).min(&other.agent), (&v.agent).max(&other.agent)));
+            }
+        }
+    }
+    let encounters = encounters(setting, life, at, &sights, &sought, &promised);
     Tick {
         at,
         verdicts,
@@ -248,19 +267,30 @@ fn encounters(
     at: Ms,
     sights: &[Sight],
     sought: &BTreeMap<(&AgentId, &AgentId), &AgentId>,
+    promised: &BTreeSet<(&AgentId, &AgentId)>,
 ) -> Vec<Encounter> {
+    // A step fixed on the spot carries on the talk that has just ended: a light
+    // exchange shows it done.
+    const APART: Ms = 30 * 60_000;
     let mut candidates = Vec::new();
     for sight in sights {
         for (a, b) in pairs(&sight.agents) {
+            // World time stands at the start of a talk until it is over for the two in it.
+            if [a, b]
+                .into_iter()
+                .any(|id| life.stays.get(id).is_some_and(|s| s.talk_until > at))
+            {
+                continue;
+            }
             let known = setting.ties.iter().any(|tie| {
                 (&tie.from == a && &tie.toward == b) || (&tie.from == b && &tie.toward == a)
             });
             // Within one local day only a deliberate visit starts another talk, and nobody
-            // visits a person they are already beside.
-            let talked = life
-                .chatted
-                .get(&format!("{a}+{b}"))
-                .is_some_and(|&last| setting.day(last) == setting.day(at));
+            // visits a person they are already beside. A promise made earlier still counts.
+            let last = life.chatted.get(&format!("{a}+{b}")).copied();
+            let talked = last.is_some_and(|last| setting.day(last) == setting.day(at));
+            let kept = promised.contains(&(a, b))
+                && last.is_some_and(|last| at.saturating_sub(last) >= APART);
             let beside = [a, b].into_iter().all(|id| {
                 life.stays
                     .get(id)
@@ -275,9 +305,9 @@ fn encounters(
                 })
             {
                 (1, Meaning::Unsettled)
-            } else if sought.contains_key(&(a, b)) && !(talked && beside) {
+            } else if sought.contains_key(&(a, b)) && (kept || !(talked && beside)) {
                 (2, Meaning::Sought)
-            } else if talked {
+            } else if talked && !promised.contains(&(a, b)) {
                 continue;
             } else {
                 (3, Meaning::Everyday)

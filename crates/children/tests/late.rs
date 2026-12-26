@@ -93,6 +93,33 @@ fn pending_call_can_start_and_settle_with_the_next_answer_open() {
 }
 
 #[test]
+fn later_answer_can_start_first_and_settle_on_either_side_of_a_late_result() {
+    let root = Sandbox::new();
+    let g = grant(&root.0);
+    let mut items = deferred(&g, &["a"], true);
+    let mut next = calls(&["b"]);
+    let Entry::Answer { request, .. } = &mut next else {
+        unreachable!()
+    };
+    *request = 2;
+    push(&mut items, next);
+    push(&mut items, Entry::ChildStarted(start("b", g.clone())));
+    pending(&items, &["b"]);
+    push(&mut items, Entry::ChildStarted(start("a", g.clone())));
+    pending(&items, &["b", "a"]);
+    for (first, last) in [("a", "b"), ("b", "a")] {
+        let mut branch = items.clone();
+        push(&mut branch, settled(first));
+        pending(&branch, &[last]);
+        reject(&branch, Entry::ChildStarted(start(first, g.clone())));
+        push(&mut branch, settled(last));
+        pending(&branch, &[]);
+        push(&mut branch, calls(&["c"]));
+        pending(&branch, &[]);
+    }
+}
+
+#[test]
 fn late_refusal_closes_the_call_without_starting_a_child() {
     let root = Sandbox::new();
     let g = grant(&root.0);
@@ -114,7 +141,7 @@ fn late_refusal_closes_the_call_without_starting_a_child() {
 }
 
 #[test]
-fn deferred_delegates_start_in_call_order_but_can_finish_in_reverse() {
+fn deferred_delegates_can_start_and_finish_in_either_order() {
     let root = Sandbox::new();
     let g = grant(&root.0);
     let mut items = deferred(&g, &["z", "a"], true);
@@ -123,7 +150,11 @@ fn deferred_delegates_start_in_call_order_but_can_finish_in_reverse() {
     let mut reversed = items.clone();
     push(&mut reversed, second.clone());
     push(&mut reversed, first.clone());
-    assert!(Children::replay(&key("p"), RUN, &reversed).is_err());
+    pending(&reversed, &["a", "z"]);
+    push(&mut reversed, settled("z"));
+    pending(&reversed, &["a"]);
+    push(&mut reversed, settled("a"));
+    pending(&reversed, &[]);
 
     push(&mut items, first);
     push(&mut items, second);
@@ -131,6 +162,37 @@ fn deferred_delegates_start_in_call_order_but_can_finish_in_reverse() {
     push(&mut items, settled("a"));
     pending(&items, &["z"]);
     push(&mut items, settled("z"));
+    pending(&items, &[]);
+}
+
+#[test]
+fn reverse_starts_still_advance_in_provider_order() {
+    let root = Sandbox::new();
+    let g = grant(&root.0);
+    let mut items = vec![];
+    push(&mut items, opening("p", g.clone(), None));
+    push(&mut items, calls(&["z", "a", "b"]));
+    let mut book = Children::replay(&key("p"), RUN, &items).unwrap();
+    let mut append = |event| {
+        push(&mut items, event);
+        Ok(items.last().unwrap().clone())
+    };
+    for id in ["b", "a", "z"] {
+        book.start(start(id, g.clone()), &mut append).unwrap();
+    }
+    book.advance(append).unwrap();
+    let slots: Vec<_> = items
+        .iter()
+        .filter_map(|item| match &item.event {
+            Entry::Pending { id } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(slots, ["z", "a", "b"]);
+    pending(&items, &["b", "a", "z"]);
+    for id in ["b", "a", "z"] {
+        push(&mut items, settled(id));
+    }
     pending(&items, &[]);
 }
 

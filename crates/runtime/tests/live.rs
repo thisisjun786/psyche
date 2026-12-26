@@ -107,6 +107,27 @@ fn automatic(responses: Responses) -> Arc<Script> {
 }
 
 async fn two_requests(format: Format, restart: bool) -> (Vec<Wire>, Vec<Receipt>) {
+    second_run(format, restart, Delivery::Immediate).await
+}
+
+#[tokio::test]
+async fn a_follow_up_after_end_opens_the_next_run() {
+    for format in [Format::Responses, Format::Messages] {
+        for restart in [false, true] {
+            let (sent, _) = second_run(format, restart, Delivery::FollowUp).await;
+            assert_eq!(sent.len(), 2);
+            assert!(sent[0].is_continued_by(&sent[1]));
+            let text = std::str::from_utf8(&sent[1].plain).unwrap();
+            assert_eq!(text.matches("continue").count(), 1);
+        }
+    }
+}
+
+async fn second_run(
+    format: Format,
+    restart: bool,
+    delivery: Delivery,
+) -> (Vec<Wire>, Vec<Receipt>) {
     let dir = tempfile::tempdir().unwrap();
     let model = Arc::new(Script {
         format: Some(format),
@@ -141,7 +162,12 @@ async fn two_requests(format: Format, restart: bool) -> (Vec<Wire>, Vec<Receipt>
                 .unwrap();
             events = live.events();
         }
-        live.say(words, Delivery::Immediate).await.unwrap();
+        let mode = if words == "start" {
+            Delivery::Immediate
+        } else {
+            delivery
+        };
+        live.say(words, mode).await.unwrap();
         for event in through_end(&mut events).await {
             if let EventKind::Used(r) = event.kind {
                 receipts.push(*r);
@@ -902,6 +928,44 @@ async fn resume_retries_the_exact_request_before_consuming_boundary_words() {
             {"role":"user","content":[{"type":"text","text":"fresh"}]}
         ])
     );
+}
+
+#[tokio::test]
+async fn an_active_follow_up_waits_for_the_complete_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Script::default());
+    let (live, mut events, first) = pending_stream(&runtime(&dir, model.clone()), &model).await;
+    live.say("later", Delivery::FollowUp).await.unwrap();
+    timeout(Duration::from_secs(5), async {
+        model.reader.notify_one();
+        let mut pieces = vec![];
+        loop {
+            let event = events.recv().await.unwrap();
+            assert_eq!(event.run, first.run);
+            match event.kind {
+                EventKind::Text(text) => {
+                    pieces.push(text);
+                    model.reader.notify_one();
+                }
+                EventKind::Used(r) if r.request == 1 => model.reader.notify_one(),
+                EventKind::Ended { answer, .. } => {
+                    assert_eq!(answer.as_deref(), Some("reply 2"));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(pieces, ["1", "reply ", "2"]);
+    })
+    .await
+    .unwrap();
+    live.close().await.unwrap();
+    let sent = model.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].is_continued_by(&sent[1]));
+    let body: serde_json::Value = serde_json::from_slice(&sent[1].bytes).unwrap();
+    assert_eq!(body["messages"][1]["content"][0]["text"], "reply 1");
+    assert_eq!(body["messages"][2]["content"][0]["text"], "later");
 }
 
 #[tokio::test]

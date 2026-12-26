@@ -16,7 +16,7 @@ history, grants and entries, and `psyche_outlets` for the completion notice.
    may reuse a settled call ID with a different child session. Use the
    current `pending()` entry to find that session before calling `revive`.
 2. Check permission and obtain the matching `Begun` in the host. Pass
-   `ChildStarted` to `start` in call order. Its callback must sync the entry
+   `ChildStarted` to `start` as each call is approved. Its callback must sync the entry
    with `Session::record` and return that exact `Item`. The host adapts the
    async store on a blocking worker. Each failed or interrupted write requires
    reopening and reading the journals before further dispatch.
@@ -56,7 +56,8 @@ fn launch(
 
 ## Conversation order
 
-Supply available child ends in call order before advancing. An early result
+Approvals, starts and completions may arrive in any order. Provider result
+slots follow the order of calls in the answer. An early result
 fills its original slot. A later child can finish immediately while an earlier
 one runs. `Session::record` syncs the earlier `Entry::Pending` and the later
 `Entry::ChildSettled` in one batch. The same rule applies to outward results.

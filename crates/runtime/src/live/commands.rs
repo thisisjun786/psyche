@@ -46,6 +46,7 @@ impl Driver {
             // A new run must never leave a lone arrival awaiting Go.
             let before = self.run.clone();
             self.run.on(Input::Said { id, delivery });
+            replay::reserve_opening(&mut self.run);
             if let Err(error) = self.transition(Input::Go, vec![words]).await {
                 self.run = before;
                 return Err(error);

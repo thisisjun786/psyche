@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::invalid;
-use psyche_types::{Answer, Block, ChildHistory, RunId, Stop};
+use psyche_types::{Answer, Block, RunId, Stop};
 use std::{collections::HashMap, io};
 
 struct Call {
@@ -46,22 +46,15 @@ impl Calls {
             .ok_or_else(|| invalid("missing recorded call"))
     }
 
-    pub fn check_start(&self, run: RunId, id: &str, history: &ChildHistory) -> io::Result<()> {
-        let call = self.recorded(run, id)?;
-        // Deferral changes provider ordering only. A running child still
-        // occupies its original position until its final settlement.
-        if history
-            .pending_in(run)
-            .filter_map(|s| self.0.get(&s.call_id))
-            .any(|other| other.position > call.position)
-        {
-            return Err(invalid("calls out of order"));
-        }
-        Ok(())
+    pub fn check_start(&self, run: RunId, id: &str) -> io::Result<()> {
+        self.recorded(run, id).map(|_| ())
     }
 
-    pub fn has_slot(&self, id: &str) -> bool {
-        self.0.get(id).is_some_and(|call| !call.deferred)
+    pub fn slot(&self, id: &str) -> Option<(u64, usize)> {
+        self.0
+            .get(id)
+            .filter(|call| !call.deferred)
+            .map(|call| call.position)
     }
 
     fn check_slot(&self, run: RunId, id: &str) -> io::Result<()> {

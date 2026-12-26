@@ -40,6 +40,14 @@ pub(super) fn acknowledge(run: &mut Run, event: &Event, placed: impl Iterator<It
     }
 }
 
+// A follow-up can race the previous run's end. When it opens a run
+// there is no earlier turn to wait for, even on replay of an old Go.
+pub(super) fn reserve_opening(run: &mut Run) {
+    if let [(id, _)] = run.unread.as_slice() {
+        run.reading = Some(*id);
+    }
+}
+
 pub(super) fn restore<'a>(
     bounds: Limits,
     run_id: RunId,
@@ -90,6 +98,9 @@ pub(super) fn restore<'a>(
             continue;
         }
         acknowledge(&mut run, &event, placed.iter().copied());
+        if event == Event::Go {
+            reserve_opening(&mut run);
+        }
         if event == Event::PowerOn {
             reconcile(&mut run, &mut pending);
         }

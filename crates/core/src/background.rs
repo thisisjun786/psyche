@@ -180,6 +180,12 @@ impl Background {
                             | Refusal::Invalid => ("step refused", exhausted),
                         },
                     };
+                    if failures == 0 {
+                        eprintln!(
+                            "psyche: {} could not finish its step ({reason}). Will ask again.",
+                            worker.name()
+                        );
+                    }
                     let delay = Duration::from_secs((1 << failures.min(6)).min(60));
                     failures = failures.saturating_add(1);
                     // Wakes coalesce during backoff. Only shutdown may cut it short.

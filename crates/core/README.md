@@ -202,6 +202,26 @@ from midnight, and `utc_offset_min` says how far local time is from UTC.
 optional. Keep the file unchanged once the first day has begun. A name or
 place that does not exist disables Cradle for that start.
 
+To connect the village to a conversation, include the agent you talk to
+in `cast`. The CLI currently talks to `core`. For example, change Ari's
+`id` and the tie's `from` in the example to `core` before starting the
+village. The original example runs independently of your conversations.
+
+On a new session, `cradle.today` can describe the character's day. After
+your words, `cradle.heard` can add news whose sources have not already
+been shared in this owner's sessions. These private model notes are
+appended to the journal. Reopening preserves the recorded prefix and
+does not add another opening note. A missing, broken or slow village
+does not prevent a reply.
+
+The village receives the time of each exchange's first end and a stable
+identifier, without the words or answer. Exchanges less than 30 minutes
+apart form one conversation. After 30 quiet minutes the worker records
+it on its next wake. This can include earlier exchanges with Cradle off.
+While you are talking, the character stays out of new village meetings.
+Only exchanges in the current process are visible as active. A command
+running in another process cannot signal that you are still talking.
+
 `psyche cache` separates conversation, child and engine usage. When there
 are child journals, the total includes all three. `psyche cache --session first`
 shows that conversation and its children. Add `--jsonl` to inspect each attempt. Rejected attempts

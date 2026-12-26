@@ -398,3 +398,26 @@ async fn a_finished_or_unasked_call_cannot_be_put_off() {
     }
     record_all(&mut s, vec![result("c2", "read")]).await;
 }
+
+#[tokio::test]
+async fn a_view_outside_the_output_is_cut_to_it() {
+    for (view, kept) in [(9..12, 4..4), (0..12, 0..4)] {
+        let mut s = session().await;
+        record_all(
+            &mut s,
+            vec![words(1), Entry::Placed(MessageId(1)), calls(&["c1"])],
+        )
+        .await;
+        let sent = Entry::ToolResult {
+            id: "c1".into(),
+            text: "sent".into(),
+            how: How::Done,
+            view,
+        };
+        let Entry::ToolResult { text, view, .. } = s.record(sent).await.unwrap().event else {
+            panic!("another entry")
+        };
+        assert_eq!((text.as_str(), view), ("sent", kept));
+        record_all(&mut s, vec![done()]).await;
+    }
+}

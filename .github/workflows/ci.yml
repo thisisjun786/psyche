@@ -149,6 +149,38 @@ jobs:
       - name: Test seat kit
         run: cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --workspace
 
+  postgres-seat:
+    name: PostgreSQL seat
+    if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector@sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGDATABASE: postgres
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ inputs.target || github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Check PostgreSQL migrations and seat contracts
+        run: cargo test --locked -p psyche-seat-pg --test migrations --test conformance --test inputs --test settings --test transactions -- --ignored --test-threads=1
+      - name: Kill and recover PostgreSQL clients
+        run: cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --features postgres --test postgres -- --nocapture --test-threads=1
+
   toolbox:
     name: Toolbox
     if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'toolbox'

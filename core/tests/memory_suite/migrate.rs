@@ -72,7 +72,7 @@ pub(crate) const DROPPED: &[&str] = &[
 fn moved(table: &str) -> String {
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../storage/postgres/renames.tsv"
+        "/../storage-engine/postgres/renames.tsv"
     ))
     .lines()
     .map(|line| line.split('\t').collect::<Vec<_>>())
@@ -112,7 +112,7 @@ async fn counts(c: &Client) -> BTreeMap<String, i64> {
 }
 
 fn migrations() -> Vec<(String, String)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../storage/postgres/migrations");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../storage-engine/postgres/migrations");
     let mut files: Vec<String> = fs::read_dir(&dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -174,7 +174,7 @@ pub(crate) async fn store_below(next: &str) -> (support::Unmigrated, Client) {
 pub(crate) fn now_in_memory(sql: &str) -> String {
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../storage/postgres/renames.tsv"
+        "/../storage-engine/postgres/renames.tsv"
     ))
     .lines()
     .map(|line| line.split('\t').collect::<Vec<_>>())

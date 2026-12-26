@@ -11,7 +11,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "ci" / "check_scenarios.py"
-DIR = "toolbox/scenarios"
+DIR = "method-engine/scenarios"
 RETIRED = f"{DIR}/retired.txt"
 
 
@@ -67,6 +67,17 @@ def test_a_release_that_adds_changes_and_retires_passes(repo: Path):
     done = _run(repo)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "2 definition(s), 2 retired" in done.stdout
+
+
+def test_moving_the_catalog_keeps_versions_and_retirements(repo: Path):
+    (repo / "method-engine").rename(repo / "toolbox")
+    _commit(repo, {})
+    (repo / "toolbox").rename(repo / "method-engine")
+    _commit(repo, {**_definition("kept", 1, "Changed."), RETIRED: ""})
+    done = _run(repo)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "raise its version above 1" in done.stdout
+    assert "gone was retired and stays" in done.stdout
 
 
 def test_a_base_without_a_catalog_passes(tmp_path: Path):

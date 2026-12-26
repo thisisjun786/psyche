@@ -21,10 +21,10 @@ use crate::wire::frame::Agent;
 
 pub use rerun::Verdict;
 
-const ADAPTER: &str = include_str!("../../../toolbox/kits/code/adapter.md");
-const AGENT: &str = include_str!("../../../toolbox/kits/code/agent.md");
+const ADAPTER: &str = include_str!("../../../method-engine/kits/code/adapter.md");
+const AGENT: &str = include_str!("../../../method-engine/kits/code/agent.md");
 /// Every agent the kit defines ends with these rules, kept once in `follow-playbook`.
-const AGENT_RULES: &str = include_str!("../../../toolbox/skills/follow-playbook/worker.md");
+const AGENT_RULES: &str = include_str!("../../../method-engine/skills/follow-playbook/worker.md");
 
 pub struct Kit {
     pub skills: Skills,
@@ -69,14 +69,14 @@ fn agents(pages: &[&str]) -> Result<Vec<Agent>, AgentError> {
 
 static AGENTS: LazyLock<Vec<Agent>> = LazyLock::new(|| {
     agents(&[AGENT])
-        .expect("toolbox/kits/code/agent.md is compiled in and checked by the kit tests")
+        .expect("method-engine/kits/code/agent.md is compiled in and checked by the kit tests")
 });
 
 fn manifest(kind: &str) -> &'static kits::Manifest {
     kits::bundled()
         .iter()
         .find(|kit| kit.kind.as_str() == kind)
-        .expect("every toolbox/kits folder is compiled in and checked by the kit tests")
+        .expect("every method-engine/kits folder is compiled in and checked by the kit tests")
 }
 
 fn lists() -> &'static kits::Skills {
@@ -222,7 +222,8 @@ mod tests {
     use crate::goals::run_result::{Outcome, RunResult};
 
     fn library() -> Folder {
-        Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../toolbox/skills")).unwrap()
+        Folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine/skills"))
+            .unwrap()
     }
 
     fn names(kit: &Kit) -> Vec<&str> {
@@ -351,7 +352,7 @@ mod tests {
             .collect();
         assert!(
             unknown.is_empty(),
-            "toolbox/kits/code/manifest.yaml names no skill folder in toolbox/skills: {unknown:?}"
+            "method-engine/kits/code/manifest.yaml names no skill folder in method-engine/skills: {unknown:?}"
         );
     }
 
@@ -554,9 +555,9 @@ mod tests {
 
         // Sample configs for browser, code and transcribe are empty mappings and carry no authority.
         for sample in [
-            include_str!("../../../toolbox/kits/browser/config.sample.yaml"),
-            include_str!("../../../toolbox/kits/code/config.sample.yaml"),
-            include_str!("../../../toolbox/kits/transcribe/config.sample.yaml"),
+            include_str!("../../../method-engine/kits/browser/config.sample.yaml"),
+            include_str!("../../../method-engine/kits/code/config.sample.yaml"),
+            include_str!("../../../method-engine/kits/transcribe/config.sample.yaml"),
         ] {
             let parsed: serde_norway::Value = serde_norway::from_str(sample).unwrap();
             assert_eq!(parsed, serde_norway::Value::Mapping(Default::default()));
@@ -581,7 +582,7 @@ mod tests {
         );
         // Image adapter reads paid_tools strictly from the bundled manifest, never from config extras.
         let mut image_cfg: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../toolbox/kits/image/config.sample.yaml"
+            "../../../method-engine/kits/image/config.sample.yaml"
         ))
         .unwrap();
         image_cfg["tool"] = serde_json::json!("unlisted.free");

@@ -1,6 +1,6 @@
 # 0033. Three agent engines run on one runtime, inside the Psyche System
 
-**Accepted, not built** · [Decision index](README.md) · [Module map](../development/modules.md) · Extended by [0034](0034-psyche-proposes-core-commits.md), which renames the `storage` and `toolbox` folders
+**Accepted, partly built** · [Decision index](README.md) · [Module map](../development/modules.md) · Extended by [0034](0034-psyche-proposes-core-commits.md) and [0036](0036-riya-connects-models.md)
 
 ## The choice
 
@@ -8,20 +8,23 @@ A person asks an agent to look into a venue. The agent answers in its own voice 
 
 The engines that make an agent act, think and live form one system, the **Psyche System**. The core stands beside it.
 
-| Folder | Name | What it does |
+The original decision grouped six engines under `psyche/` in LINA. Psyche now has its own repository. The table shows the root folders after [0034](0034-psyche-proposes-core-commits.md) renamed storage and methods and [0036](0036-riya-connects-models.md) defined the seventh engine.
+
+| Folder | Alias | What it does |
 | --- | --- | --- |
-| `psyche/agent-runtime` | Icarus | Runs agents: sessions, model calls and tools |
-| `psyche/behavior-engine` | Pieria | Decides how an agent acts: voice, character, roles, and what to hand to a worker |
-| `psyche/cognition-engine` | Moirai | Remembers and understands |
-| `psyche/world-engine` | Cradle | Moves the world the agents live in |
-| `psyche/storage` | Mnemosyne | Keeps and recovers what the core commits |
-| `psyche/toolbox` | Larnax | Holds reviewed workflows, kits and skills |
+| `agent-runtime/` | Icarus | Runs sessions, model calls and tools |
+| `behavior-engine/` | Pieria | Shapes voice, character, roles and delegation |
+| `cognition-engine/` | Moirai | Remembers and understands |
+| `world-engine/` | Cradle | Moves the world the agents live in |
+| `storage-engine/` | Mnemosyne | Keeps and recovers what the core commits |
+| `method-engine/` | Larnax | Holds reviewed workflows, kits and skills |
+| `model-gateway/` | RIYA | Connects to the model and account the core chose |
 
 Pieria, Moirai and Cradle are the three **agent engines**. They run on Icarus and never import one another.
 
 The core keeps identity, permissions, the record of who is responsible, and proof that work is done. Pieria suggests who should take a piece of work. Only the core [records that someone accepted it](0011-acceptance-moves-responsibility.md).
 
-A folder has the name of its role, and the brand name stands beside it in documentation. The one exception is `psyche/` itself, because the group has no shorter description of its role.
+Folders take their names from their roles. Aliases appear in documentation.
 
 ## Alternatives
 
@@ -37,8 +40,8 @@ A folder has the name of its role, and the brand name stands beside it in docume
 
 ## Consequences
 
-Today the folders are still `agent-runtime/`, `agents/`, `cognition-engine/`, `storage/` and `toolbox/` at the top of the repository. There is no world engine folder, and `core/src/world` holds identity, so it stays in the core. [One change](https://github.com/lina-system/lina/issues/3052) will move the folders before `0.1.0`. It keeps program and package names, settings, stored data and the release archives as they are.
+After the [move from LINA](https://github.com/lina-system/lina/issues/3052), [Psyche #19](https://github.com/thisisjun786/psyche/issues/19) gave `agents/`, `storage/` and `toolbox/` their role names. The folder changes preserve program and package names, settings and stored data.
 
-Moving the folders does not give the engines their full job. Much of how an agent speaks and hands over work is still put together in the core. That code moves later in small steps, first what belongs to Icarus, then Pieria, Moirai and Cradle, and each step must behave as before. The world engine's folder appears with its first real code.
+The behavior engine holds the shared base instructions. The world engine and model gateway each have only a README. World records remain in `core/src/world/`. Identity stays with the core. The [module map](../development/modules.md) tracks what has moved.
 
 A later change must keep the engines independent of one another, and must keep every commit of facts, permissions and completion in the core. Moirai and Cradle have [their own licence terms](../licenses.md), which follow their files to the new place.

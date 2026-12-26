@@ -286,7 +286,7 @@ impl Library {
         broken
     }
 
-    /// What a change to `changed` reaches: paths as `git diff --name-only` gives them, starting with `toolbox/`.
+    /// What a change to `changed` reaches: paths as `git diff --name-only` gives them, starting with `method-engine/`.
     pub fn impact(&self, changed: &[&str], kits: &[Manifest]) -> Impact {
         let skills = self.skills();
         let mut impact = Impact::default();
@@ -294,7 +294,8 @@ impl Library {
         for path in changed {
             // Diffs that span the move still name removed files under the old root.
             let inside = path
-                .strip_prefix("toolbox/")
+                .strip_prefix("method-engine/")
+                .or_else(|| path.strip_prefix("toolbox/"))
                 .or_else(|| path.strip_prefix("library/"))
                 .unwrap_or(path);
             let parts: Vec<&str> = inside.split('/').collect();
@@ -381,7 +382,9 @@ impl Library {
                 impact
                     .checks
                     .extend(kit.checks.proof.iter().filter_map(|proof| match proof {
-                        Proof::Rerun(script) => Some(format!("toolbox/skills/{}", script.as_str())),
+                        Proof::Rerun(script) => {
+                            Some(format!("method-engine/skills/{}", script.as_str()))
+                        }
                         Proof::Forge | Proof::Artifacts => None,
                     }));
             }
@@ -391,7 +394,7 @@ impl Library {
                 .keys()
                 .filter(|page| page.contains(".test."))
                 .filter(|page| skill_of(page).is_some_and(|skill| impact.skills.contains(skill)))
-                .map(|page| format!("toolbox/{page}")),
+                .map(|page| format!("method-engine/{page}")),
         );
         impact
     }
@@ -479,7 +482,7 @@ mod tests {
 
     #[test]
     fn the_offer_holds_the_skills_a_worker_of_that_kind_is_given() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../toolbox");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine");
         let library = Library::read(&root).unwrap();
         let folder = Folder::read(&root.join("skills")).unwrap();
         for (kind, task, named) in [
@@ -540,7 +543,7 @@ mod tests {
                 );
             }
 
-            let impact = before.impact(&["toolbox/skills/review/SKILL.md"], kits::bundled());
+            let impact = before.impact(&["method-engine/skills/review/SKILL.md"], kits::bundled());
             assert!(impact.skills.contains("caller"), "{form}: {impact:?}");
             assert!(!impact.skills.contains("unrelated"), "{form}: {impact:?}");
 
@@ -591,14 +594,14 @@ mod tests {
                 "{form}"
             );
             let removed =
-                missing_library.impact(&["toolbox/skills/review/SKILL.md"], kits::bundled());
+                missing_library.impact(&["method-engine/skills/review/SKILL.md"], kits::bundled());
             assert!(removed.skills.contains("caller"), "{form}: {removed:?}");
         }
     }
 
     #[test]
     fn other_defaults_match_between_worker_preview_and_impact() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../toolbox");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine");
         let library = Library::read(&root).unwrap();
         let folder = Folder::read(&root.join("skills")).unwrap();
         let packaged: BTreeSet<String> = worker::kit(&folder, Task::Other, &[])
@@ -615,7 +618,7 @@ mod tests {
                 offer.offered.contains_key(default),
                 "offer missing {default}"
             );
-            let path = format!("toolbox/skills/{default}/SKILL.md");
+            let path = format!("method-engine/skills/{default}/SKILL.md");
             let impact = library.impact(&[&path], kits::bundled());
             assert!(
                 impact.kits.contains(OTHER),

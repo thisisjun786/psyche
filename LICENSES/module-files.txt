@@ -12,7 +12,8 @@ folder cognition-engine/
 folder core/src/memory/
 # Cradle (world engine)
 folder core/src/world/
-planned world-engine/
+folder world-engine/
+excluded world-engine/README.md: documentation
 
 covered cognition-engine/src/lib.rs
 covered cognition-engine/src/ontology.rs

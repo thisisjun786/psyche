@@ -45,7 +45,7 @@ outputs:
     description: Run the agent runtime's Rust format and Clippy check (check:rs).
     value: ${{ steps.classify.outputs.engine_rs }}
   library:
-    description: Run the library script tests (toolbox/ or tests/design-eval/ changes).
+    description: Run the library script tests (method-engine/ or tests/design-eval/ changes).
     value: ${{ steps.classify.outputs.library }}
   browser:
     description: Run the browser task suite for its package or browser setup.

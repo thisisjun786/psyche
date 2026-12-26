@@ -33,7 +33,7 @@ The database side of what agents remember: lines, pages, summaries, sources, cor
 
 - **Imports.** Memory may use `permissions`, `channels`, `capture` and `talk::records`. It has no arrow to `world` or `goals`, so the caller passes in what World knows: `ReadServed` for the served agents, the time zone for `briefing.rs`. The `goals::cards` imports in `people.rs` are listed debt.
 - **Refiners** implement `Refiner`: `next` reads a batch, `refine` calls the model, `store` writes. `step` opens one transaction for `next` and another for `store`, so none stays open during the model call.
-- **Prompts of memory's own model calls** are constants beside the code that sends them (`ask.rs`, `learn.rs`, `refine/`), not files under `agents/prompts/`.
+- **Prompts of memory's own model calls** are constants beside the code that sends them (`ask.rs`, `learn.rs`, `refine/`), not files under `behavior-engine/prompts/`.
 - **Writes** of lines, findings, habits, inner notes and feed items go through stored functions such as `memory.add_line` and `memory.feed_contribute`, which hold the checks. A new rule for them usually needs a migration.
 - **Forget lock.** A writer that quotes a message or summary, or locks lines and messages in another order than a forget, calls `forget::hold_off` before it locks any row. Take `forget::LOCK` before `events::LOCK`.
 - **Receipts.** Code that hands a line, rule, span, summary, finding or inner note to a turn or a run records it with the matching `record_*` function of `reads.rs`.

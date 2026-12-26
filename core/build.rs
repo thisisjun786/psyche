@@ -1,4 +1,4 @@
-//! Compiles the store's migration files into the binary, so storage/postgres/migrations stays the one list.
+//! Compiles the store's migration files into the binary, so storage-engine/postgres/migrations stays the one list.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -102,11 +102,11 @@ fn build_version() -> String {
     }
 }
 
-/// An array of `(key, file text)` for the files under `toolbox/<folder>` that end in `.<extension>`, sorted by key (the
+/// An array of `(key, file text)` for the files under `method-engine/<folder>` that end in `.<extension>`, sorted by key (the
 /// file name without it). The files are compiled in, so nothing under the home can change what the agent is told
 /// (lina#537) or what an official scenario promises (lina#851).
 fn parts(manifest: &Path, folder: &str, extension: &str) -> String {
-    let directory = fs::canonicalize(manifest.join("../toolbox").join(folder)).unwrap();
+    let directory = fs::canonicalize(manifest.join("../method-engine").join(folder)).unwrap();
     println!("cargo:rerun-if-changed={}", directory.display());
     let mut files: Vec<(String, PathBuf)> = fs::read_dir(&directory)
         .unwrap()
@@ -179,7 +179,8 @@ fn main() -> std::io::Result<()> {
     ] {
         fs::write(out.join(file), parts(&manifest, folder, extension)).unwrap();
     }
-    let directory = fs::canonicalize(manifest.join("../storage/postgres/migrations")).unwrap();
+    let directory =
+        fs::canonicalize(manifest.join("../storage-engine/postgres/migrations")).unwrap();
     println!("cargo:rerun-if-changed={}", directory.display());
 
     let mut names: Vec<String> = fs::read_dir(&directory)

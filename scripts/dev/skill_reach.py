@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit toolbox/skills/ indexing, run BM25 shortlist diagnostics, and verify positive/negative reach controls.
+"""Audit method-engine/skills/ indexing, run BM25 shortlist diagnostics, and verify positive/negative reach controls.
 
 Usage:
     python3 scripts/dev/skill_reach.py --check-reach
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SKILLS = REPO_ROOT / "toolbox" / "skills"
+DEFAULT_SKILLS = REPO_ROOT / "method-engine" / "skills"
 DEFAULT_CASES = Path(__file__).resolve().parent / "skill_reach_cases.json"
 NOTE_DESCRIPTION = 100
 

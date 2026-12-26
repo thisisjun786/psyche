@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 fn skills() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../toolbox/skills")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine/skills")
 }
 
 fn shipped_source() -> Value {

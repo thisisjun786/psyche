@@ -779,7 +779,7 @@ async fn custom_skill_offer_is_data_only_and_library_and_prefix_stay_unchanged()
     let conv1 = open_conv(&o, "alpha", "app").await;
     let conv2 = open_conv(&o, "alpha", "goal").await;
 
-    let toolbox_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../toolbox");
+    let toolbox_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../method-engine");
     let lib_before = tree_digest(&toolbox_dir);
     let prompt_before: String = q1!(
         o,
@@ -880,7 +880,11 @@ async fn custom_skill_offer_is_data_only_and_library_and_prefix_stay_unchanged()
         let timezone = lina_core::world::read::timezone(tx, &agent).await?;
         Ok(briefing::render(tx, &agent, timezone.as_deref()).await?.sections().join("\n"))
     }};
-    eq!(lib_before, lib_after, "toolbox/ must remain unchanged");
+    eq!(
+        lib_before,
+        lib_after,
+        "method-engine/ must remain unchanged"
+    );
     eq!(
         prompt_before,
         prompt_after,

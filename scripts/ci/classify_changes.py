@@ -24,8 +24,8 @@ _COMPARE_CAP, _PULL_FILES_CAP = 300, 3000
 _WIDE_PATHS = (".github/workflows/ci.yml", ".github/actions/")
 _CI_SCRIPT_PATHS = (
     "tests/ci/", "scripts/ci/", ".github/", "deploy/server/install.sh", "core/tests/", "core/Cargo.toml",
-    "toolbox/skills/", "scripts/dev/skill_reach.py", "scripts/dev/skill_reach_cases.json",
-    "storage/Cargo.toml", "cognition-engine/Cargo.toml", "services/node/Cargo.toml", "services/telegram/Cargo.toml",
+    "method-engine/skills/", "scripts/dev/skill_reach.py", "scripts/dev/skill_reach_cases.json",
+    "storage-engine/Cargo.toml", "cognition-engine/Cargo.toml", "services/node/Cargo.toml", "services/telegram/Cargo.toml",
 )
 # Standalone gate/maintenance scripts that core and engine tests never run.
 _CI_ONLY_SCRIPTS = frozenset({
@@ -39,18 +39,18 @@ _CI_ONLY_SCRIPTS = frozenset({
 })
 _MODULE_READMES = frozenset({
     "agent-runtime/README.md",
-    "agents/README.md",
+    "behavior-engine/README.md",
     "apps/README.md",
     "apps/native/README.md",
     "cognition-engine/README.md",
     "contracts/README.md",
     "core/README.md",
-    "toolbox/README.md",
+    "method-engine/README.md",
     "services/README.md",
     "services/helper/macos/README.md",
     "services/helper/macos/unlock/README.md",
-    "storage/README.md",
-    "storage/postgres/migrations/README.md",
+    "storage-engine/README.md",
+    "storage-engine/postgres/migrations/README.md",
 })
 # The talk routes of the core and what the real-core browser test starts them with (apps/web/tests/core-talk.spec.ts).
 _TALK_PATHS = ("core/src/talk", "core/src/adapters/serve/talk", "tests/mock-gateway/", "scripts/mock-core.sh")
@@ -65,12 +65,12 @@ _ENGINE_RS_PATHS = (
 )
 # The helper's Swift tests read the shared masking inputs.
 _HELPER_PATHS = ("services/helper/", "contracts/masking/")
-_LIBRARY_PATHS = ("toolbox/", _DESIGN_EVAL, "scripts/ci/check_library_tests.py", *_WIDE_PATHS)
+_LIBRARY_PATHS = ("method-engine/", _DESIGN_EVAL, "scripts/ci/check_library_tests.py", *_WIDE_PATHS)
 _CORE_DOCS = frozenset({"docs/core/engine.md"})
 RED_FIX_LABELS = frozenset({"dev-red-fix", "main-red-fix"})
 _PLATFORM_PREFIXES = (
     *_WIDE_PATHS, "services/helper/", "rust-toolchain.toml", ".cargo/", "Cargo.toml", "Cargo.lock",
-    "core/Cargo.toml", "core/build.rs", "storage/Cargo.toml", "cognition-engine/Cargo.toml",
+    "core/Cargo.toml", "core/build.rs", "storage-engine/Cargo.toml", "cognition-engine/Cargo.toml",
     "services/node/Cargo.toml", "services/telegram/Cargo.toml", "scripts/release/pack_server.sh",
     # Native add-on inputs and the worker package are shared by the platform builds.
     "agent-runtime/Cargo.toml", "agent-runtime/Cargo.lock", "agent-runtime/rust-toolchain.toml", "agent-runtime/.cargo/",
@@ -194,7 +194,7 @@ def _platform_path(path: str) -> bool:
         return False
     name = path.lower()
     return any(t in name for t in _MACOS_NAME_TOKENS) or (
-        path.startswith(("core/", "storage/", "cognition-engine/", "services/")) and any(t in name for t in _RUST_PLATFORM_TOKENS)
+        path.startswith(("core/", "storage-engine/", "cognition-engine/", "services/")) and any(t in name for t in _RUST_PLATFORM_TOKENS)
     )
 
 

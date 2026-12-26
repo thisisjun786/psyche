@@ -2,7 +2,7 @@
 
 > Architecture: [Cognition engine (Moirai)](../docs/ARCHITECTURE.md#cognition-engine-moirai)
 
-Pure cognition logic owned by the `cognition-engine` product module. This crate has no dependency on `core`, `storage`, `agents`, or `world-engine` (`contracts/module-graph.json`).
+Pure cognition logic owned by the `cognition-engine` product module. This crate has no dependency on `core`, `storage-engine`, `behavior-engine`, or `world-engine` (`contracts/module-graph.json`).
 
 ## Contents
 

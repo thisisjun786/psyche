@@ -134,6 +134,7 @@ pub fn execute(
             } else {
                 vec![session]
             };
+            let mut summary = listing::Summary::default();
             if all && !jsonl {
                 listing::table_header(out, true)?;
             }
@@ -145,8 +146,16 @@ pub fn execute(
                     if !all {
                         listing::table_header(out, false)?;
                     }
-                    listing::table_rows(out, all.then_some(name.as_str()), &receipts)?;
+                    for (_, receipt) in &receipts {
+                        if all {
+                            write!(out, "{}\t", name.escape_debug())?;
+                        }
+                        summary.row(out, receipt)?;
+                    }
                 }
+            }
+            if !jsonl {
+                summary.write(out, "conversation")?;
             }
             out.flush()?;
             return Ok(Exit::Success);

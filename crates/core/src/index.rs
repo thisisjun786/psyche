@@ -8,7 +8,7 @@ use crate::{
 };
 use psyche_outlets::store::StoreError;
 use psyche_record::{Session, Sessions};
-use psyche_types::{Owner, RunId, SessionKey};
+use psyche_types::{Entry, Owner, RunId, SessionKey};
 use std::path::Path;
 
 /// All CLI commands use the same local identity.
@@ -91,9 +91,13 @@ pub fn fork(dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
 /// Returns a failure if the journal cannot be read or validated.
 pub fn receipts(dir: &Path, session: &str) -> Result<Vec<CacheReceipt>, Failure> {
     Ok(Sessions::at(dir)
-        .receipts(&key(session))
+        .entries(&key(session))
         .map_err(failure)?
+        .items
         .into_iter()
-        .map(|receipt| (None, receipt))
+        .filter_map(|item| match item.event {
+            Entry::Used(receipt) => Some((Some((item.seq, item.run)), *receipt)),
+            _ => None,
+        })
         .collect())
 }

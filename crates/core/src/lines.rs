@@ -73,6 +73,12 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
         }),
         "/status" => Ok(Request::Status { id }),
         "/history" => Ok(Request::History { id }),
+        "/forget" => {
+            let seq = args
+                .parse::<std::num::NonZeroU64>()
+                .map_err(|_| "expected /forget SEQ (see /history)")?;
+            Ok(Request::Forget { id, seq: seq.get() })
+        }
         "/shorten" | "/close" if run.is_some() => Err("wait for the run to finish or use /stop"),
         "/shorten" => Ok(Request::Shorten {
             id,
@@ -122,6 +128,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             writeln!(out, "Accepted {} for {}", Safe(message), Safe(run))?;
         }
         Event::TakenBack { .. } => writeln!(out, "Message withdrawn")?,
+        Event::Forgotten { seq, .. } => writeln!(out, "Forgot message {seq}")?,
         Event::Replayed { .. } => writeln!(out, "Replay complete")?,
         Event::ModelChanged { .. } => writeln!(out, "Model changed")?,
         Event::Text { text, .. } => write_answer(out, text)?,
@@ -214,6 +221,9 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                     Role::User => "User",
                     Role::Assistant => "Assistant",
                 };
+                if let Some(seq) = message.seq {
+                    write!(out, "[{seq}] ")?;
+                }
                 write!(out, "{role}: ")?;
                 write_answer(out, &message.text)?;
                 writeln!(out)?;
@@ -231,6 +241,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         Event::Usage {
             request,
             attempt,
+            rejected,
             plain,
             read,
             written,
@@ -238,9 +249,10 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             ..
         } => {
             let count = |n: &Option<u64>| n.map_or_else(|| "?".into(), |n| n.to_string());
+            let status = if *rejected { " (rejected)" } else { "" };
             writeln!(
                 out,
-                "Request {request} attempt {attempt} tokens: plain {}, cache read {}, written {}, output {}",
+                "Request {request} attempt {attempt}{status} tokens: plain {}, cache read {}, written {}, output {}",
                 count(plain),
                 count(read),
                 count(written),
@@ -259,6 +271,43 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forget_accepts_only_a_positive_sequence_in_chat_and_rpc() {
+        let request = Request::Forget { id: 2, seq: 17 };
+        assert_eq!(command("/forget 17", 2, Some("r")).unwrap(), request);
+        for line in ["/forget", "/forget 0", "/forget -1", "/forget 17 18"] {
+            assert!(command(line, 2, None).is_err());
+        }
+        let mut input = &b"{\"type\":\"forget\",\"id\":2,\"seq\":17}\n\
+                           {\"type\":\"forget\",\"id\":3,\"seq\":0}\n\
+                           {\"type\":\"forget\",\"id\":4,\"seq\":17,\"source\":\"x\"}\n"[..];
+        let mut next = || crate::protocol::receive(&mut input).unwrap().unwrap();
+        assert_eq!(next().unwrap(), request);
+        assert!(next().is_err());
+        assert!(next().is_err());
+    }
+
+    #[test]
+    fn rejected_usage_is_marked_and_legacy_usage_defaults_to_accepted() {
+        let mut usage = serde_json::json!({
+            "type":"usage", "seq":8, "run":"1", "request":2, "attempt":3,
+            "model":"example", "format":"openai-responses", "sent_ms":1,
+            "ended_ms":2, "front_length":12, "front":"abcd"
+        });
+        for rejected in [false, true] {
+            if rejected {
+                usage["rejected"] = true.into();
+            }
+            let event: Event = serde_json::from_value(usage.clone()).unwrap();
+            let mut out = Vec::new();
+            display(&event, &mut out).unwrap();
+            assert_eq!(
+                String::from_utf8(out).unwrap().contains("rejected"),
+                rejected
+            );
+        }
+    }
 
     #[test]
     fn midway_delivery_is_explicit() {
@@ -430,6 +479,7 @@ mod tests {
             &Event::History {
                 id: 1,
                 messages: vec![crate::protocol::VisibleMessage {
+                    seq: None,
                     role: Role::Assistant,
                     text: "First.\n\tSecond.\r\x1b".into(),
                 }],

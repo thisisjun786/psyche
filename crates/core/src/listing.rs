@@ -72,7 +72,13 @@ pub fn resolve<'a>(rows: &'a [Row], selector: Option<&str>) -> Result<&'a str, &
 
 /// Preserve receipt order, including repeated attempts at the same request.
 pub fn cache(out: &mut impl Write, events: impl IntoIterator<Item = Event>) -> io::Result<()> {
-    report(events, |event| event.send(out))
+    report(events, |event| {
+        let mut row = serde_json::to_value(event).map_err(io::Error::other)?;
+        row["engine"] = serde_json::Value::Null;
+        serde_json::to_writer(&mut *out, &row).map_err(io::Error::other)?;
+        writeln!(out)?;
+        out.flush()
+    })
 }
 
 /// Sequence and run are available together only when reading a journal entry.
@@ -93,7 +99,7 @@ pub(crate) fn conversation(
         });
         let row = serde_json::json!({
             "type": "usage", "engine": null, "session": session, "seq": seq, "run": run,
-            "request": receipt.request, "attempt": receipt.attempt,
+            "request": receipt.request, "attempt": receipt.attempt, "rejected": receipt.rejected,
             "model": receipt.model, "used": receipt.actual_model,
             "format": receipt.format.name(), "account": receipt.account,
             "sent_ms": receipt.sent_ms, "first_ms": receipt.first_piece_ms,
@@ -112,47 +118,92 @@ pub(crate) fn table_header(out: &mut impl Write, all: bool) -> io::Result<()> {
     if all {
         write!(out, "SESSION\t")?;
     }
-    writeln!(out, "REQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS")
+    writeln!(
+        out,
+        "REQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS\tREJECTED"
+    )
 }
 
-fn measurements(
-    out: &mut impl Write,
-    counts: [Option<u64>; 4],
-    miss: Option<&str>,
-) -> io::Result<()> {
-    for count in counts {
-        match count {
-            Some(value) => write!(out, "\t{value}")?,
-            None => write!(out, "\t?")?,
-        }
-    }
-    let reason = serde_json::to_string(miss.unwrap_or("-")).map_err(io::Error::other)?;
-    writeln!(out, "\t{}", &reason[1..reason.len() - 1])
+#[derive(Default)]
+struct Tokens {
+    sum: u128,
+    known: usize,
 }
 
-pub(crate) fn table_rows(
-    out: &mut impl Write,
-    session: Option<&str>,
-    receipts: &[CacheReceipt],
-) -> io::Result<()> {
-    for (_, receipt) in receipts {
-        if let Some(name) = session {
-            write!(out, "{}\t", name.escape_debug())?;
-        }
+/// One accumulator per source, shared across sessions and retries.
+#[derive(Default)]
+pub(crate) struct Summary {
+    accepted: usize,
+    rejected: usize,
+    misses: usize,
+    tokens: [Tokens; 4],
+}
+
+impl Summary {
+    pub(crate) fn row(&mut self, out: &mut impl Write, receipt: &Receipt) -> io::Result<()> {
         write!(out, "{}\t{}", receipt.request, receipt.attempt)?;
-        measurements(
+        self.measurements(
             out,
             [receipt.plain, receipt.read, receipt.written, receipt.output],
             receipt.miss_reason.as_deref(),
-        )?;
+            receipt.rejected,
+        )
     }
-    Ok(())
+
+    fn measurements(
+        &mut self,
+        out: &mut impl Write,
+        counts: [Option<u64>; 4],
+        miss: Option<&str>,
+        rejected: bool,
+    ) -> io::Result<()> {
+        if rejected {
+            self.rejected += 1;
+        } else {
+            self.accepted += 1;
+            self.misses += usize::from(miss.is_some());
+        }
+        for (total, count) in self.tokens.iter_mut().zip(counts) {
+            if let Some(value) = count {
+                write!(out, "\t{value}")?;
+                if !rejected {
+                    total.sum += u128::from(value);
+                    total.known += 1;
+                }
+            } else {
+                write!(out, "\t?")?;
+            }
+        }
+        let reason = serde_json::to_string(miss.unwrap_or("-")).map_err(io::Error::other)?;
+        writeln!(out, "\t{}\t{rejected}", &reason[1..reason.len() - 1])
+    }
+
+    pub(crate) fn write(&self, out: &mut impl Write, source: &str) -> io::Result<()> {
+        write!(out, "{}\taccepted={}", source.escape_debug(), self.accepted)?;
+        for (name, total) in ["plain", "read", "written", "output"]
+            .into_iter()
+            .zip(&self.tokens)
+        {
+            write!(out, "\t{name}=")?;
+            // A partial sum still reports the tokens the provider did disclose.
+            if total.known == self.accepted {
+                write!(out, "{}", total.sum)?;
+            } else if total.known == 0 {
+                write!(out, "?")?;
+            } else {
+                write!(out, "{}+?", total.sum)?;
+            }
+        }
+        writeln!(out, "\tmisses={}\trejected={}", self.misses, self.rejected)
+    }
 }
 
 pub fn table(out: &mut impl Write, events: impl IntoIterator<Item = Event>) -> io::Result<()> {
     table_header(out, false)?;
+    let mut summary = Summary::default();
     report(events, |event| {
         if let Event::Usage {
+            rejected,
             request,
             attempt,
             plain,
@@ -164,10 +215,16 @@ pub fn table(out: &mut impl Write, events: impl IntoIterator<Item = Event>) -> i
         } = event
         {
             write!(out, "{request}\t{attempt}")?;
-            measurements(out, [plain, read, written, output], miss.as_deref())?;
+            summary.measurements(
+                out,
+                [plain, read, written, output],
+                miss.as_deref(),
+                rejected,
+            )?;
         }
         Ok(())
-    })
+    })?;
+    summary.write(out, "conversation")
 }
 
 fn report(
@@ -257,6 +314,7 @@ mod tests {
 
     fn usage(attempt: u64, miss: Option<&str>) -> Event {
         Event::Usage {
+            rejected: false,
             seq: attempt,
             run: "r".into(),
             request: 1,
@@ -384,7 +442,33 @@ mod tests {
         assert_eq!(rows.len(), reasons.len());
         for (row, reason) in rows.iter().zip(reasons) {
             assert_eq!(row["miss"], reason);
+            assert_eq!(row["rejected"], false);
+            assert_eq!(row.get("engine"), Some(&serde_json::Value::Null));
         }
+    }
+
+    #[test]
+    fn table_preserves_retries_but_counts_only_accepted_measurements() {
+        let mut rejected = usage(2, Some("provider_reason"));
+        let Event::Usage { rejected: flag, .. } = &mut rejected else {
+            unreachable!();
+        };
+        *flag = true;
+        let mut retry = usage(3, None);
+        let Event::Usage { plain, .. } = &mut retry else {
+            unreachable!();
+        };
+        *plain = Some(0);
+        let mut out = Vec::new();
+        table(&mut out, [usage(1, Some("first")), rejected, retry]).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "REQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS\tREJECTED\n\
+             1\t1\t?\t0\t12\t?\tfirst\tfalse\n\
+             1\t2\t?\t0\t12\t?\tprovider_reason\ttrue\n\
+             1\t3\t0\t12\t12\t?\t-\tfalse\n\
+             conversation\taccepted=2\tplain=0+?\tread=12\twritten=24\toutput=?\tmisses=1\trejected=1\n"
+        );
     }
 
     #[test]
@@ -407,7 +491,14 @@ mod tests {
         let decoded = String::from_utf8(out)
             .unwrap()
             .lines()
-            .map(|line| serde_json::from_str::<Event>(line).unwrap())
+            .map(|line| {
+                let mut row: serde_json::Value = serde_json::from_str(line).unwrap();
+                assert_eq!(
+                    row.as_object_mut().unwrap().remove("engine"),
+                    Some(serde_json::Value::Null)
+                );
+                serde_json::from_value::<Event>(row).unwrap()
+            })
             .collect::<Vec<_>>();
         assert_eq!(decoded, [usage(1, Some("first")), usage(2, None)]);
     }

@@ -215,7 +215,7 @@ fn measure(format: Format) {
         [
             json!({
                 "type":"usage","engine":null,"session":"NAME",
-                "seq":4,"run":"1","request":1,"attempt":1,
+                "seq":4,"run":"1","request":1,"attempt":1,"rejected":false,
                 "model":"M","used":"served","format":format.name(),"account":"test",
                 "sent_ms":1700000001000_u64,"first_ms":1700000001150_u64,"ended_ms":1700000001400_u64,
                 "front_length":len1,"front":hash1,"reset":null,
@@ -223,7 +223,7 @@ fn measure(format: Format) {
             }),
             json!({
                 "type":"usage","engine":null,"session":"NAME",
-                "seq":9,"run":"2","request":2,"attempt":1,
+                "seq":9,"run":"2","request":2,"attempt":1,"rejected":false,
                 "model":"M","used":"served","format":format.name(),"account":"test",
                 "sent_ms":1700000002000_u64,"first_ms":1700000002150_u64,"ended_ms":1700000002400_u64,
                 "front_length":len2,"front":hash2,"reset":null,
@@ -268,7 +268,9 @@ fn fork_resolves_a_name_and_resume_opens_only_the_selected_id() {
     );
     assert_eq!(
         success(&script, &["cache", "--sessions", "DIR", "copy"], ""),
-        "REQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS\n1\t1\t64\t0\t1024\t8\tfirst\n"
+        "REQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS\tREJECTED\n\
+         1\t1\t64\t0\t1024\t8\tfirst\tfalse\n\
+         conversation\taccepted=1\tplain=64\tread=0\twritten=1024\toutput=8\tmisses=1\trejected=0\n"
     );
     let all = success(&script, &["cache", "--sessions", "DIR", "--jsonl"], "");
     let rows: Vec<Value> = all
@@ -280,9 +282,10 @@ fn fork_resolves_a_name_and_resume_opens_only_the_selected_id() {
     assert_eq!(rows[1]["session"], "source");
     assert_eq!(
         success(&script, &["cache", "--sessions", "DIR"], ""),
-        "SESSION\tREQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS\n\
-         copy\t1\t1\t64\t0\t1024\t8\tfirst\n\
-         source\t1\t1\t64\t0\t1024\t8\tfirst\n"
+        "SESSION\tREQUEST\tTRY\tPLAIN\tREAD\tWRITTEN\tOUTPUT\tMISS\tREJECTED\n\
+         copy\t1\t1\t64\t0\t1024\t8\tfirst\tfalse\n\
+         source\t1\t1\t64\t0\t1024\t8\tfirst\tfalse\n\
+         conversation\taccepted=2\tplain=128\tread=0\twritten=2048\toutput=16\tmisses=2\trejected=0\n"
     );
     for (selector, id) in [("Project notes", "source"), ("copy", "copy")] {
         assert_eq!(
@@ -371,6 +374,7 @@ fn one_hundred_parallel_sessions_keep_prompts_events_and_receipts_separate() {
                             message: "m1".into(),
                         },
                         Event::Usage {
+                            rejected: false,
                             seq: 4,
                             run: run.clone(),
                             request: 1,

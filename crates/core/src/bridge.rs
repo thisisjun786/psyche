@@ -4,9 +4,11 @@ use crate::guides::Snapshot;
 use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, QuestionReason, Request, Role, VisibleMessage};
 use crate::session::Input;
-use psyche_record::Sessions;
+use psyche_record::{Entries, Sessions};
 use psyche_runtime::{Decision, Error, EventKind, Live, Reason, Status, Stopped};
-use psyche_types::{At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey};
+use psyche_types::{
+    At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey, SourceRef,
+};
 use std::collections::HashMap;
 use std::io;
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -337,15 +339,25 @@ impl Bridge {
                 id,
                 run: self.journal.active(&self.live, u64::MAX)?,
             },
-            Request::History { .. } => Event::History {
-                id,
-                messages: self
-                    .journal
-                    .history()?
-                    .into_iter()
-                    .filter_map(visible)
-                    .collect(),
-            },
+            Request::History { .. } => {
+                // Entries includes private records. Use it only to exclude unavailable lines.
+                let history = self.journal.history()?;
+                let withdrawn = self.journal.db.entries(&self.journal.key)?.withdrawn;
+                Event::History {
+                    id,
+                    messages: history
+                        .into_iter()
+                        .filter(|item| !withdrawn.contains(&item.seq))
+                        .filter_map(visible)
+                        .collect(),
+                }
+            }
+            Request::Forget { seq, .. } => {
+                let key = &self.journal.key;
+                let source = user_source(key, &self.journal.db.entries(key)?, seq)?;
+                self.live.forget(source).await?;
+                Event::Forgotten { id, seq }
+            }
             Request::Shorten { words, .. } => {
                 self.live.shorten(words).await?;
                 return Ok(Vec::new());
@@ -394,10 +406,20 @@ impl Bridge {
     }
 }
 
+fn user_source(key: &SessionKey, entries: &Entries, seq: u64) -> Result<SourceRef, Error> {
+    let item = entries
+        .items
+        .iter()
+        .find(|item| item.seq == seq)
+        .filter(|item| matches!(item.event, Entry::Words(_)) && !entries.withdrawn.contains(&seq))
+        .ok_or(Error::Invalid("User message unavailable."))?;
+    Ok(crate::evidence::source(key, item, &entries.origins))
+}
+
 fn visible(item: Item) -> Option<VisibleMessage> {
-    let (role, text) = match item.event {
-        Entry::Words(message) => (Role::User, message.text),
-        Entry::Note(_, note) => (Role::User, note.text),
+    let (seq, role, text) = match item.event {
+        Entry::Words(message) => (Some(item.seq), Role::User, message.text),
+        Entry::Note(_, note) => (None, Role::User, note.text),
         Entry::Answer { answer, .. } => {
             let text = answer
                 .blocks
@@ -410,11 +432,11 @@ fn visible(item: Item) -> Option<VisibleMessage> {
             if text.is_empty() {
                 return None;
             }
-            (Role::Assistant, text)
+            (None, Role::Assistant, text)
         }
         _ => return None,
     };
-    Some(VisibleMessage { role, text })
+    Some(VisibleMessage { seq, role, text })
 }
 
 impl Connection for Bridge {
@@ -466,5 +488,65 @@ impl Connection for Bridge {
             return Err(io::Error::other(error));
         }
         result.map_err(io::Error::other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_types::{Message, Owner};
+
+    #[test]
+    fn forget_selects_available_user_arrivals_by_seq_in_the_original_session() {
+        let key = |name: &str| SessionKey {
+            owner: Owner::new("p", "u", "a").unwrap(),
+            name: name.into(),
+        };
+        let words = Item {
+            seq: 17,
+            revision: 3,
+            at: At(100),
+            run: RunId(1),
+            event: Entry::Words(Message {
+                id: MessageId(5),
+                delivery: Delivery::Immediate,
+                text: "hello".into(),
+            }),
+        };
+        let private = Item {
+            seq: 18,
+            event: Entry::Pending { id: "x".into() },
+            ..words.clone()
+        };
+        let mut entries = Entries {
+            items: vec![words.clone(), private.clone()],
+            origins: vec![(17, key("parent"))],
+            withdrawn: Default::default(),
+            launches: vec![],
+        };
+        let fork = key("fork");
+        assert_eq!(
+            user_source(&fork, &entries, 17).unwrap(),
+            crate::evidence::source(&key("parent"), &words, &[])
+        );
+        assert!(visible(private).is_none());
+        let mut out = Vec::new();
+        crate::lines::display(
+            &Event::History {
+                id: 1,
+                messages: vec![visible(words).unwrap()],
+            },
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out, b"History (1 messages)\n[17] User: hello\n");
+
+        entries.withdrawn.insert(17);
+        for seq in [5, 17, 18] {
+            assert!(matches!(
+                user_source(&fork, &entries, seq),
+                Err(Error::Invalid("User message unavailable."))
+            ));
+        }
     }
 }

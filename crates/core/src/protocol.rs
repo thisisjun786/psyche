@@ -58,6 +58,10 @@ pub enum Request {
     History {
         id: u64,
     },
+    Forget {
+        id: u64,
+        seq: u64,
+    },
     Shorten {
         id: u64,
         words: String,
@@ -85,6 +89,7 @@ impl Request {
             | Self::Stop { id, .. }
             | Self::Status { id }
             | Self::History { id }
+            | Self::Forget { id, .. }
             | Self::Shorten { id, .. }
             | Self::Close { id }
             | Self::Replay { id, .. }
@@ -101,6 +106,7 @@ impl Request {
                 Self::Prompt { text, .. } => !text.trim().is_empty(),
                 Self::Words { run, text, .. } => token(run) && !text.trim().is_empty(),
                 Self::TakeBack { message, .. } => token(message),
+                Self::Forget { seq, .. } => *seq != 0,
                 Self::ChangeModel { model, .. } => token(model),
                 Self::Decision {
                     run, permission, ..
@@ -141,6 +147,9 @@ enum RoleJson {
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VisibleMessage {
+    /// Only user arrivals can be selected for withdrawal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
     #[serde(with = "RoleJson")]
     pub role: Role,
     pub text: String,
@@ -161,6 +170,10 @@ pub enum Event {
     },
     TakenBack {
         id: u64,
+    },
+    Forgotten {
+        id: u64,
+        seq: u64,
     },
     Replayed {
         id: u64,
@@ -241,6 +254,8 @@ pub enum Event {
         run: String,
         request: u64,
         attempt: u64,
+        #[serde(default)]
+        rejected: bool,
         model: String,
         used: Option<String>,
         format: String,
@@ -323,6 +338,7 @@ pub fn usage(item: &Item) -> Option<Event> {
         run: item.run.0.to_string(),
         request: receipt.request,
         attempt: receipt.attempt,
+        rejected: receipt.rejected,
         model: receipt.model.clone(),
         used: receipt.actual_model.clone(),
         format: receipt.format.name().into(),

@@ -63,6 +63,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"close","id":10}
 {"type":"replay","id":11,"after":32}
 {"type":"change_model","id":12,"model":"example"}
+{"type":"forget","id":13,"seq":2}
 ```
 
 `Prompt` starts work while idle. `TakeBack` retracts only unsent input.
@@ -76,6 +77,9 @@ recorded action can run. The question contains the exact JSON arguments
 as a string. The reply carries no replacement arguments. `taken:false`
 means the answer arrived late. Resume reissues unanswered questions.
 `Status` and `History` return snapshots. `Shorten` and `Close` require idle.
+`Forget` takes the sequence of a user message from `History`. The runtime
+withdraws its source from the commit seat before recording the withdrawal.
+An unavailable message cannot be selected.
 `Replay` returns journal events with `seq` greater than `after` and then
 `replayed`. `ChangeModel` records a reset. A fork retains account affinity.
 
@@ -116,13 +120,14 @@ may still quote a withdrawn fact. Start fresh to exclude those answers.
 {"type":"tool_ended","seq":24,"run":"r1","call":"c2","tool":"write","outcome":"blocked"}
 {"type":"retrying","run":"r1","after_ms":500,"reason":"unavailable"}
 {"type":"status","id":7,"run":"r1"}
-{"type":"history","id":8,"messages":[{"role":"user","text":"Read the guide."}]}
+{"type":"history","id":8,"messages":[{"seq":2,"role":"user","text":"Read the guide."}]}
+{"type":"forgotten","id":13,"seq":2}
 {"type":"shortened","seq":25,"reason":"requested"}
 {"type":"still_running","id":5,"run":"r1","calls":["c3"]}
 {"type":"replayed","id":11}
 {"type":"model_changed","id":12}
 {"type":"closed","id":10}
-{"type":"usage","seq":26,"run":"r1","request":1,"attempt":1,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
+{"type":"usage","seq":26,"run":"r1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
 {"type":"done","seq":27,"run":"r1","answer":"Build steps follow."}
 {"type":"stopped","seq":27,"run":"r1"}
 {"type":"error","id":2,"run":null,"code":"invalid","cause":"No matching question."}
@@ -134,8 +139,10 @@ On EOF let accepted work finish. A pending question stays unanswered.
 
 `cache --jsonl` emits one `usage` object per conversation attempt with
 `session` set to the session ID and `engine` set to null. Without a session
-selector it lists all local conversations. The offline receipt reader
-returns null for `seq` and `run` when it lacks the journal positions.
+selector it lists all local conversations. Conversation rows retain their
+journal `seq` and `run`. A provider can report counts even when it refuses
+a request before processing it. These attempts have `rejected: true` and
+count separately from token totals and misses.
 `sent_ms`, `first_ms`
 and `ended_ms` are Unix milliseconds. `first_ms` is null when no piece came. Only a gap
 over one hour permits `expired`. A five-to-sixty minute gap alone leaves

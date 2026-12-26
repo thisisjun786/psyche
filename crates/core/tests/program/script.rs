@@ -264,7 +264,7 @@ impl Journal {
 }
 
 #[test]
-fn offline_cache_reports_unknown_positions_while_the_writer_is_open() {
+fn offline_cache_reports_exact_positions_while_the_writer_is_open() {
     use psyche_core::{cli::Command, live::App, program::execute};
 
     let script = Script::default();
@@ -287,6 +287,17 @@ fn offline_cache_reports_unknown_positions_while_the_writer_is_open() {
     let id = journal.words("hello".into(), Delivery::Immediate);
     journal.append(Entry::Placed(id));
     let used = journal.attempt(&Mutex::default(), Block::Text("answer".into()));
+    assert_eq!((used.seq, used.run), (4, RunId(27)));
+    let Entry::Used(mut receipt) = used.event.clone() else {
+        panic!("expected usage");
+    };
+    receipt.request = 2;
+    receipt.rejected = true;
+    receipt.first_piece_ms = None;
+    receipt.output = None;
+    receipt.miss_reason = None;
+    let rejected = journal.append(Entry::Used(receipt));
+    assert_eq!((rejected.seq, rejected.run), (6, RunId(27)));
 
     let mut out = Vec::new();
     let command = Command::Cache {
@@ -304,15 +315,22 @@ fn offline_cache_reports_unknown_positions_while_the_writer_is_open() {
     )
     .unwrap();
     assert_eq!(exit, Exit::Success);
-    let mut expected = serde_json::to_value(protocol::usage(&used).unwrap()).unwrap();
-    expected["seq"] = serde_json::Value::Null;
-    expected["run"] = serde_json::Value::Null;
-    expected["engine"] = serde_json::Value::Null;
-    expected["session"] = "offline".into();
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&out).unwrap(),
-        expected
-    );
+    let rows: Vec<serde_json::Value> = out
+        .split_inclusive(|b| *b == b'\n')
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 2);
+    for (row, item) in rows.iter().zip([used, rejected]) {
+        let mut expected = serde_json::to_value(protocol::usage(&item).unwrap()).unwrap();
+        expected["engine"] = serde_json::Value::Null;
+        expected["session"] = "offline".into();
+        assert_eq!(row, &expected);
+    }
+    assert_eq!(rows[0]["seq"], 4);
+    assert_eq!(rows[1]["seq"], 6);
+    assert!(rows.iter().all(|row| row["run"] == "27"));
+    assert_eq!(rows[0]["rejected"], false);
+    assert_eq!(rows[1]["rejected"], true);
 }
 
 #[test]

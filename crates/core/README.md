@@ -121,6 +121,21 @@ milliseconds and keep it stable across restarts.
 ]
 ```
 
+A day entry requires a stable `name` unique to that character. Keep it
+unchanged across restarts. Names must be nonempty and cannot contain
+control characters, `/`, `+` or surrounding whitespace. Each slot must
+be strictly earlier than `close`. All times are Unix milliseconds.
+
+```json
+[
+  {"kind":"day","name":"first watch","slots":[1893456000000],"close":1893492000000,
+   "agent":{"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":"curious"}}
+]
+```
+
+A missing or repeated day name disables Cradle for that start. Psyche
+prints a warning and continues the conversation.
+
 `psyche cache` reports conversation and engine totals separately when
 engine calls are present. `psyche cache --session first` shows only that
 conversation. Add `--jsonl` to inspect each attempt. Rejected attempts

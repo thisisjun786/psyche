@@ -41,6 +41,7 @@ enum Plan {
         participants: [Character; 2],
     },
     Day {
+        name: String,
         agent: Character,
         slots: Vec<u64>,
         close: u64,
@@ -63,10 +64,12 @@ impl Plan {
                 basis: vec![],
             }),
             Self::Day {
+                name,
                 agent,
                 slots,
                 close,
             } => Activity::Journal(Day {
+                name,
                 agent: agent.participant()?,
                 slots: slots.into_iter().map(At).collect(),
                 close: At(close),
@@ -180,17 +183,27 @@ mod tests {
         assert_eq!(runs.first.urgency, Urgency::Idle);
     }
 
-    #[test]
-    fn day_validation_belongs_to_the_world_schedule() {
+    #[tokio::test]
+    async fn day_name_survives_reload_and_slots_must_precede_close() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let seat = Arc::new(FileSeat::open(home.join("seat")).unwrap());
         let load = |close: u64| {
-            let plan = json!([{"kind":"day","agent":cast("a"),"slots":[1],"close":close}]);
+            let plan = json!([{
+                "kind":"day","name":"first watch","agent":cast("a"),"slots":[1],"close":close
+            }]);
             fs::write(home.join("cradle.json"), plan.to_string()).unwrap();
             worker(true, home, &crate::index::owner(), seat.clone(), "model")
         };
-        assert!(load(2).unwrap().is_some());
+        seat.start("world").await.unwrap();
+        for _ in 0..2 {
+            let (owner, world) = load(2).unwrap().unwrap();
+            let Some(Todo::Ask(step, _)) = world.next(&owner, At(1)).await.unwrap() else {
+                panic!("expected the named day's first slot");
+            };
+            assert_eq!(step.key.0, "day/a/named/first watch/1");
+        }
         assert_eq!(load(1).err(), Some("invalid Cradle schedule"));
+        assert_eq!(load(0).err(), Some("invalid Cradle schedule"));
     }
 }

@@ -90,6 +90,37 @@ fn cradle_is_idle_without_characters_for_every_engine_combination() {
 }
 
 #[test]
+fn invalid_day_names_disable_only_cradle() {
+    let day = json!({
+        "kind":"day","name":"watch","slots":[1],"close":2,
+        "agent":{"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":""}
+    });
+    let mut missing = day.clone();
+    missing.as_object_mut().unwrap().remove("name");
+    let mut later = day.clone();
+    later["slots"] = json!([3]);
+    later["close"] = json!(4);
+    for (plan, reason) in [
+        (json!([missing]), "invalid cradle.json"),
+        (json!([day, later]), "invalid Cradle schedule"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("cradle.json"), plan.to_string()).unwrap();
+        let gateway = Gateway::new(vec![answer()]);
+        let output = run(dir.path(), &gateway, "plan")
+            .args(["--engines", "cradle", "--wait-engines", "Hello"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "DONE");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim(),
+            format!("psyche: Cradle disabled: {reason}\nSession plan ready")
+        );
+    }
+}
+
+#[test]
 fn cli_overrides_environment_which_overrides_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

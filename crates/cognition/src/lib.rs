@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-LINA-Module-1.1
 #![cfg_attr(not(test), warn(clippy::allow_attributes_without_reason))]
 
+pub mod moirai;
 pub mod ontology;
 pub mod recall;
 pub mod trust;

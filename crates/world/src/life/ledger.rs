@@ -535,6 +535,8 @@ pub struct Life {
     pub matters: BTreeMap<MatterId, Matter>,
     /// `known`
     pub known: BTreeMap<AgentId, Vec<Known>>,
+    /// `known`: each character's day since they last woke.
+    pub today: BTreeMap<AgentId, Today>,
     /// `post`
     pub posts: BTreeMap<Seq, Post>,
 }
@@ -613,6 +615,17 @@ pub struct Matter {
     pub text: String,
     pub opened: Seq,
     pub settled: Option<Seq>,
+}
+
+/// What bedtime looks back on. A gap empties it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Today {
+    /// This character's own verdicts, with their ticks.
+    pub ticks: Vec<(Seq, Verdict)>,
+    /// The day's chats and meetings as this character knows them.
+    pub meetings: Vec<Known>,
+    /// What they said about their own life. Bedtime must not contradict it.
+    pub told: Vec<String>,
 }
 
 /// One thing one character knows, and how.

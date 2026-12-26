@@ -181,6 +181,42 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         Body::Rethink(r) => changes(before, seq, (&r.agent, r.at, &r.plans), add),
         Body::Turn(_) | Body::Open(_) | Body::Gap(_) => {}
     }
+    day_so_far(life, entry);
+}
+
+fn day_so_far(life: &mut Life, entry: &Entry<'_>) {
+    match entry.body {
+        Body::Wake(wake) => {
+            life.today.insert(wake.agent.clone(), Today::default());
+        }
+        Body::Gap(_) => life.today.clear(),
+        Body::Tick(tick) => {
+            for v in &tick.verdicts {
+                let day = life.today.entry(v.agent.clone()).or_default();
+                day.ticks.push((entry.seq, v.clone()));
+            }
+        }
+        Body::Chat(_) | Body::Close(_) => {
+            for (agent, items) in &life.known {
+                let shared = items
+                    .iter()
+                    .rev()
+                    .take_while(|k| k.seq == entry.seq)
+                    .find(|k| k.how == How::TookPart);
+                if let Some(shared) = shared {
+                    let day = life.today.entry(agent.clone()).or_default();
+                    day.meetings.push(shared.clone());
+                }
+            }
+            if let Body::Close(close) = entry.body {
+                for side in &close.sides {
+                    let day = life.today.entry(side.agent.clone()).or_default();
+                    day.told.extend_from_slice(&side.told);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn changes(

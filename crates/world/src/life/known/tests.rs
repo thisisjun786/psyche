@@ -126,6 +126,74 @@ fn retelling_keeps_the_original_time_but_only_the_tellers_version() {
     assert!(!knows(&life, "reed", 2));
 }
 
+#[test]
+fn a_day_keeps_its_own_verdicts_meetings_and_words_until_the_next_waking() {
+    let mut life = Life::default();
+    teach(&mut life, 7, wake(vec![], vec![]));
+    let verdict = Verdict {
+        agent: "fern".into(),
+        attempt: Attempt {
+            at: 8,
+            until: 9,
+            place: "cafe".into(),
+            what: "Open the clock.".into(),
+            with: vec![],
+            plan: None,
+        },
+        result: Outcome::Went,
+        missed: vec![],
+    };
+    teach(
+        &mut life,
+        8,
+        Body::Tick(Tick {
+            at: 8,
+            verdicts: vec![verdict.clone()],
+            sights: vec![Sight {
+                place: "cafe".into(),
+                agents: vec!["fern".into(), "kite".into()],
+            }],
+            encounters: vec![],
+        }),
+    );
+    let side = |id: &str, told: &str| Side {
+        agent: id.into(),
+        felt: format!("private {id}"),
+        told: vec![told.into()],
+        heard: vec![],
+        shifts: vec![],
+        matters: vec![],
+    };
+    teach(
+        &mut life,
+        9,
+        Body::Close(Close {
+            meeting: "meet/9/fern+kite".into(),
+            at: 9,
+            until: 10,
+            ending: Ending::Left,
+            what: Some("They spoke.".into()),
+            agreed: vec![],
+            sides: vec![side("fern", "The spring broke."), side("kite", "I slept.")],
+        }),
+    );
+    let fern = &life.today["fern"];
+    assert_eq!(fern.ticks, [(2, verdict)]);
+    assert_eq!(fern.told, ["The spring broke."]);
+    assert_eq!(fern.meetings.len(), 1);
+    assert_eq!(fern.meetings[0].felt.as_deref(), Some("private fern"));
+    assert!(
+        life.today["kite"].ticks.is_empty(),
+        "an onlooker did not do it"
+    );
+    let mut slept = life.clone();
+    teach(&mut slept, 30, wake(vec![], vec![]));
+    assert_eq!(slept.today["fern"], Today::default());
+    assert_eq!(slept.today["kite"], life.today["kite"]);
+    teach(&mut life, 30, Body::Gap(Gap { from: 10, to: 30 }));
+    assert!(life.today.is_empty());
+}
+
 fn wake(plans: Vec<PlanMove>, read: Vec<Seq>) -> Body {
     Body::Wake(Wake {
         agent: "fern".into(),

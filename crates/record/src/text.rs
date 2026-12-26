@@ -5,6 +5,7 @@ use psyche_types::*;
 use serde_json::Value;
 mod escapes;
 mod inspect;
+mod responses;
 use inspect::Inspect;
 
 fn folded(text: &str) -> String {
@@ -108,16 +109,20 @@ pub(super) fn check_copy(line: &str, hidden: &[String], seq: u64) -> Result<(), 
 /// including when restoring a run before its permission decision.
 pub const MASKED_ARGUMENTS: &str = r#"{"_psyche_masked":true}"#;
 
-fn answer_text(answer: &mut Answer, hidden: &[String]) {
+fn answer_text(answer: &mut Answer, hidden: &[String]) -> Option<()> {
     for block in &mut answer.blocks {
         match block {
             Block::Text(s) | Block::Result { text: s, .. } => *s = stored(s, hidden, None),
+            Block::Opaque { provider, raw, .. } if provider == Format::Responses.name() => {
+                responses::mask(&mut raw.0, hidden)?;
+            }
             Block::Call { .. } | Block::Image { .. } | Block::Opaque { .. } => {}
         }
     }
     if let Some(stop) = &mut answer.native_stop {
         *stop = stored(stop, hidden, None);
     }
+    Some(())
 }
 
 /// Return the recordable answer and zero-based indices in `Answer::blocks`
@@ -127,7 +132,7 @@ fn answer_text(answer: &mut Answer, hidden: &[String]) {
 /// every field independently and never grants permission through this helper.
 pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<usize>)> {
     let mut answer = answer.clone();
-    answer_text(&mut answer, hidden);
+    answer_text(&mut answer, hidden)?;
     let mut blocked = Vec::new();
     for (index, block) in answer.blocks.iter_mut().enumerate() {
         let Block::Call { args, .. } = block else {
@@ -157,7 +162,7 @@ fn output(text: &str, hidden: &[String], cut: Option<usize>) -> String {
     }
 }
 
-pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) {
+pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) -> Option<()> {
     let hidden = &session.hidden;
     let mask = |s: &mut String| *s = session.stored_text(s);
     match event {
@@ -174,7 +179,7 @@ pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) {
             mask(plug);
             mask(&mut n.text)
         }
-        Entry::Answer { answer, .. } => answer_text(answer, hidden),
+        Entry::Answer { answer, .. } => answer_text(answer, hidden)?,
         Entry::Used(r) => {
             mask(&mut r.model);
             for field in [&mut r.actual_model, &mut r.account, &mut r.miss_reason]
@@ -236,4 +241,5 @@ pub(super) fn prepare(event: &mut Entry, session: &Session<impl Store>) {
         | Entry::Withdrawn { .. }
         | Entry::ChildStarted(_) => {}
     }
+    Some(())
 }

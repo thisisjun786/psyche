@@ -361,8 +361,10 @@ impl<S: Store> Session<S> {
             },
             other => other,
         };
-        crate::text::prepare(&mut event, self);
         let base = self.lines.len() as u64 + 1;
+        crate::text::prepare(&mut event, self).ok_or(StoreError::Damaged {
+            seq: base + batch.len() as u64,
+        })?;
         if batch.is_empty() && !self.hidden.is_empty() {
             crate::text::check(&crate::identity(self.key()), &self.hidden, base)?;
         }

@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! Optional local world plan. Append activities with fixed Unix millisecond
-//! times to cradle.json so that a restart reconstructs the same step keys.
+//! Optional local world in cradle.json. An array plans activities at fixed Unix
+//! millisecond times. Append to it so that a restart reconstructs the same step
+//! keys. An object describes characters who choose their own days.
 use psyche_outlets::{At, Owner, commit::Commit};
-use psyche_world::{Activity, Day, Meeting, Participant, Schedule, World};
+use psyche_world::{
+    Activity, Day, Meeting, Participant, Schedule, World,
+    life::{
+        Living,
+        ledger::{Character as Villager, Place, Promise, Rules, Seed, Setting, Tie},
+    },
+};
 use serde::Deserialize;
 use std::{fs, io::ErrorKind, path::Path, sync::Arc};
 
@@ -80,6 +87,35 @@ impl Plan {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Village {
+    begin: u64,
+    utc_offset_min: i32,
+    cast: Vec<Villager>,
+    places: Vec<Place>,
+    #[serde(default)]
+    travel_min: Vec<(String, String, u32)>,
+    #[serde(default)]
+    ties: Vec<Tie>,
+    #[serde(default)]
+    seeds: Vec<Seed>,
+    #[serde(default)]
+    promises: Vec<Promise>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum File {
+    Planned(Vec<Plan>),
+    Living(Village),
+}
+
+pub(crate) enum Engine {
+    Planned(Box<World>),
+    Living(Box<Living>),
+}
+
 pub(crate) fn owner(person: &Owner) -> Owner {
     Owner::new(person.product(), person.person(), "world").expect("valid owner with fixed agent")
 }
@@ -92,7 +128,7 @@ pub(crate) fn worker(
     owner: &Owner,
     seat: Arc<dyn Commit>,
     model: &str,
-) -> Result<Option<(Owner, World)>, &'static str> {
+) -> Result<Option<(Owner, Engine)>, &'static str> {
     if !enabled {
         return Ok(None);
     }
@@ -101,18 +137,38 @@ pub(crate) fn worker(
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err("cannot read cradle.json"),
     };
-    let plan: Vec<Plan> = serde_json::from_slice(&bytes).map_err(|_| "invalid cradle.json")?;
-    if plan.is_empty() {
-        return Ok(None);
-    }
+    let file: File = serde_json::from_slice(&bytes).map_err(|_| "invalid cradle.json")?;
     let world = self::owner(owner);
-    let activities = plan
-        .into_iter()
-        .map(Plan::activity)
-        .collect::<Result<_, _>>()?;
-    let schedule =
-        Schedule::new(world.clone(), activities).map_err(|_| "invalid Cradle schedule")?;
-    Ok(Some((world, World::new(schedule, seat, model.to_owned()))))
+    let engine = match file {
+        File::Planned(plan) if plan.is_empty() => return Ok(None),
+        File::Planned(plan) => {
+            let activities = plan
+                .into_iter()
+                .map(Plan::activity)
+                .collect::<Result<_, _>>()?;
+            let schedule =
+                Schedule::new(world.clone(), activities).map_err(|_| "invalid Cradle schedule")?;
+            Engine::Planned(Box::new(World::new(schedule, seat, model.to_owned())))
+        }
+        File::Living(village) => {
+            let setting = Setting {
+                owner: world.clone(),
+                model: model.to_owned(),
+                begin: village.begin,
+                utc_offset_min: village.utc_offset_min,
+                cast: village.cast,
+                places: village.places,
+                travel_min: village.travel_min,
+                ties: village.ties,
+                seeds: village.seeds,
+                promises: village.promises,
+                rules: Rules::default(),
+            };
+            let living = Living::new(setting, seat).map_err(|_| "invalid Cradle village")?;
+            Engine::Living(Box::new(living))
+        }
+    };
+    Ok(Some((world, engine)))
 }
 
 #[cfg(test)]
@@ -127,6 +183,61 @@ mod tests {
 
     fn cast(id: &str) -> serde_json::Value {
         json!({"agent_id":id,"character":"test role","place":"here","free":true,"stance":""})
+    }
+
+    fn planned((owner, engine): (Owner, Engine)) -> (Owner, World) {
+        match engine {
+            Engine::Planned(world) => (owner, *world),
+            Engine::Living(_) => panic!("an array is a plan"),
+        }
+    }
+
+    fn village() -> serde_json::Value {
+        let person = |id: &str| {
+            json!({"id":id,"name":id,"character":"test role","voice":"plain",
+                "home":"here","wakes":420,"sleeps":1380})
+        };
+        json!({"begin":0,"utc_offset_min":0,"cast":[person("a"), person("b")],
+            "places":[{"id":"here","name":"Here"}]})
+    }
+
+    #[tokio::test]
+    async fn an_object_starts_characters_who_choose_their_own_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let seat = Arc::new(FileSeat::open(home.join("seat")).unwrap());
+        let load = |file: &serde_json::Value| {
+            fs::write(home.join("cradle.json"), file.to_string()).unwrap();
+            worker(true, home, &crate::index::owner(), seat.clone(), "model")
+        };
+        let Some((owner, Engine::Living(living))) = load(&village()).unwrap() else {
+            panic!("expected a living village");
+        };
+        assert_eq!(owner.agent(), "world");
+        seat.start(living.name()).await.unwrap();
+        let waking = At(420 * 60_000);
+        assert!(
+            living
+                .next(&owner, At(waking.0 - 1))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(living.wake_at(&owner, At(0)).await.unwrap(), Some(waking));
+        let Some(Todo::Ask(_, runs)) = living.next(&owner, waking).await.unwrap() else {
+            panic!("expected a first morning");
+        };
+        assert_eq!(
+            (runs.first.owner, runs.first.model),
+            (owner, "model".into())
+        );
+
+        let mut unknown = village();
+        unknown["cast"][0]["home"] = json!("nowhere");
+        assert_eq!(load(&unknown).err(), Some("invalid Cradle village"));
+        let mut misspelt = village();
+        misspelt["promisses"] = json!([]);
+        assert_eq!(load(&misspelt).err(), Some("invalid cradle.json"));
     }
 
     #[test]
@@ -155,9 +266,11 @@ mod tests {
         let seat = Arc::new(FileSeat::open(home.join("seat")).unwrap());
         let caller = crate::index::owner();
         let load = || {
-            worker(true, home, &caller, seat.clone(), "model")
-                .unwrap()
-                .unwrap()
+            planned(
+                worker(true, home, &caller, seat.clone(), "model")
+                    .unwrap()
+                    .unwrap(),
+            )
         };
         let (owner, world) = load();
         assert_eq!(owner.product(), caller.product());
@@ -200,7 +313,7 @@ mod tests {
         };
         seat.start("world").await.unwrap();
         for _ in 0..2 {
-            let (owner, world) = load(2).unwrap().unwrap();
+            let (owner, world) = planned(load(2).unwrap().unwrap());
             let Some(Todo::Ask(step, _)) = world.next(&owner, At(1)).await.unwrap() else {
                 panic!("expected the named day's first slot");
             };

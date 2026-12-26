@@ -450,10 +450,16 @@ impl Backend for App {
             background.start(&rt, host.clone(), seat.clone(), key.owner.clone(), memory);
         }
         if engines.iter().any(|name| name == "cradle") {
+            use crate::cradle::Engine;
             match config::home().and_then(|home| {
                 crate::cradle::worker(true, &home, &key.owner, seat.clone(), &model)
             }) {
-                Ok(Some((owner, world))) => background.start(&rt, host, seat, owner, world),
+                Ok(Some((owner, Engine::Planned(world)))) => {
+                    background.start(&rt, host, seat, owner, *world);
+                }
+                Ok(Some((owner, Engine::Living(world)))) => {
+                    background.start(&rt, host, seat, owner, *world);
+                }
                 Ok(None) => {}
                 Err(message) => eprintln!("psyche: Cradle disabled: {message}"),
             }

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+[package]
+name = "psyche-record"
+version.workspace = true
+edition = "2024"
+publish = false
+license-file = "../../LICENSE"
+
+[dependencies]
+psyche-outlets = { path = "../outlets" }
+psyche-permission = { path = "../permission" }
+psyche-types = { path = "../types" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

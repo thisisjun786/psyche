@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+[package]
+name = "psyche-model"
+version.workspace = true
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+psyche-types = { path = "../types" }
+psyche-outlets = { path = "../outlets" }
+sha2 = "0.11"
+base16ct = { version = "1", features = ["alloc"] }
+serde_json = { version = "1", features = ["raw_value"] }

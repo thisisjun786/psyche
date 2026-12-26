@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Data shared across the run, permission and record boundaries.
+//! These values describe requests and results. None grants authority.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+mod contracts;
+pub use contracts::*;
+
+use alloc::string::String;
+
+/// All three names are required. The caller authenticates them before opening a run.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
+pub struct Owner {
+    product: String,
+    person: String,
+    agent: String,
+}
+
+impl Owner {
+    pub fn new(product: &str, person: &str, agent: &str) -> Option<Self> {
+        if [product, person, agent].iter().any(|s| s.trim().is_empty()) {
+            return None;
+        }
+        Some(Self {
+            product: product.into(),
+            person: person.into(),
+            agent: agent.into(),
+        })
+    }
+
+    pub fn product(&self) -> &str {
+        &self.product
+    }
+
+    pub fn person(&self) -> &str {
+        &self.person
+    }
+
+    pub fn agent(&self) -> &str {
+        &self.agent
+    }
+}
+
+macro_rules! numbers {
+    ($($name:ident),+) => {$(
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        pub struct $name(pub u64);
+    )+};
+}
+
+numbers!(RunId, ActId, MessageId, EffectId, Attempt, Generation);
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Run {
+    pub owner: Owner,
+    pub id: RunId,
+    pub generation: Generation,
+}
+
+/// Within an owner's scope, a reply must match all four fields.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Ticket {
+    pub run: RunId,
+    pub generation: Generation,
+    pub effect: EffectId,
+    pub attempt: Attempt,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Kind {
+    Read,
+    Outward,
+    Child,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct SessionKey {
+    pub owner: Owner,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Act {
+    pub id: u64,
+    pub rev: u64,
+    pub kind: Kind,
+}
+
+/// Arguments are the exact text used by the permission gate and journal.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct Call {
+    pub act: Act,
+    pub tool: String,
+    pub args: String,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum ActResult {
+    Completed(String),
+    Failed(String),
+    Interrupted,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Delivery {
+    Immediate,
+    Boundary,
+    FollowUp,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Message {
+    pub id: MessageId,
+    pub delivery: Delivery,
+    pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_owner_component_is_required() {
+        assert!(Owner::new("", "reader", "scribe").is_none());
+        assert!(Owner::new("desk", " \t", "scribe").is_none());
+        assert!(Owner::new("desk", "reader", "").is_none());
+        let owner = Owner::new("desk", "reader", "scribe").unwrap();
+        assert_eq!(owner.product(), "desk");
+        assert_eq!(owner.person(), "reader");
+        assert_eq!(owner.agent(), "scribe");
+    }
+}

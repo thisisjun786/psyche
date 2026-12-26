@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Only a complete model response can supply executable calls.
+#![forbid(unsafe_code)]
+use psyche_outlets::model::{Answering, ModelError, Piece, Stop};
+use psyche_types::Cancel;
+
+/// Journal every piece, including a partial answer, but only release complete
+/// calls after the provider's terminal event. The caller also records failure.
+pub async fn collect(
+ stream:&mut dyn Answering,
+ cancel:&Cancel,
+ mut record:impl FnMut(&Piece)->Result<(),ModelError>,
+)->Result<Vec<Piece>,ModelError>{
+ let mut pieces=vec![];
+ loop {
+ if cancel.is_cancelled(){return Err(ModelError::Cancelled)}
+ let piece=stream.next().await.ok_or(ModelError::Later{after_ms:None})??;
+ record(&piece)?;
+ if cancel.is_cancelled(){return Err(ModelError::Cancelled)}
+ match piece {
+ Piece::End(Stop::CutOff)=>return Err(ModelError::Later{after_ms:None}),
+ Piece::End(Stop::Refused)=>return Err(ModelError::Fatal("model refused request".into())),
+ Piece::End(Stop::Done|Stop::Calls)=>{pieces.push(piece);return Ok(pieces)},
+ Piece::Text(_)|Piece::Block(_)|Piece::Usage(_)=>pieces.push(piece),
+ }
+ }
+}

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+[package]
+name = "psyche-permission"
+version.workspace = true
+edition = "2024"
+publish = false
+license-file = "../../LICENSE"
+
+[dependencies]
+psyche-types = { path = "../types" }
+sha2 = "0.11"

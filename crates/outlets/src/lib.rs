@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! The contracts between Icarus and what is plugged into it. Shapes only: nothing here does input or output.
+#![forbid(unsafe_code)]
+pub use psyche_types::{At, Cancel, Json, Owner};
+use std::{future::Future, pin::Pin};
+pub use store::Store;
+pub mod commit;
+pub mod model;
+#[path = "engine.rs"]
+pub mod outlets;
+pub mod run;
+pub mod seat_test;
+pub mod store;
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

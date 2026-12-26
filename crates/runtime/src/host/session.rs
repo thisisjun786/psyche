@@ -8,6 +8,7 @@ use psyche_record::{Session, Store};
 use psyche_types::{
     Call, Entry, Item, Kind, MessageId, Opening as Settings, SessionKey, Shortened,
 };
+use std::collections::HashSet;
 
 // Names are unique across the assembly. Each success contributes one
 // contiguous group, separated from the next turn by at least Placed.
@@ -46,6 +47,7 @@ fn previous<'a>(items: &'a [Item], name: &str, gone: &Gone) -> Vec<&'a Note> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Instructions(Vec<Failure>),
+    AmbiguousNoteNames,
     Cancelled,
     Sequence,
     Record(StoreError),
@@ -116,6 +118,21 @@ pub async fn opening_batch(
 }
 
 impl<S: Store> SessionOutlets<'_, S> {
+    /// Check when binding a dispatcher to a writer. Only the writer knows
+    /// which names would become indistinguishable after a restart.
+    pub fn validate_names(&self) -> Result<(), Error> {
+        let mut names = HashSet::new();
+        if self
+            .plugs
+            .note_names()
+            .all(|name| names.insert(self.session.stored_text(name)))
+        {
+            Ok(())
+        } else {
+            Err(Error::AmbiguousNoteNames)
+        }
+    }
+
     fn input(&self) -> OpeningIn {
         OpeningIn {
             owner: self.session.key().owner.clone(),
@@ -130,6 +147,7 @@ impl<S: Store> SessionOutlets<'_, S> {
     /// Resume uses the frozen settings and calls no outlet. The session
     /// owner checks Create/Resume and compares caller-supplied settings.
     pub async fn open(&mut self, settings: Settings) -> Result<(), Error> {
+        self.validate_names()?;
         if !self.session.items()?.is_empty() {
             return Ok(());
         }
@@ -140,6 +158,7 @@ impl<S: Store> SessionOutlets<'_, S> {
 
     /// The owner records Words at arrival, even while waiting for tools.
     pub async fn place(&mut self, id: MessageId) -> Result<(), Error> {
+        self.validate_names()?;
         let items = self.session.items()?;
         let mut words = None;
         for item in &items {
@@ -166,7 +185,18 @@ impl<S: Store> SessionOutlets<'_, S> {
         batch.push(Entry::Placed(id));
         let gone = known(&items);
         for (name, notes) in report.value {
-            if notes.is_empty() || previous(&items, &name, &gone).into_iter().eq(&notes) {
+            if notes.is_empty() {
+                continue;
+            }
+            let stored_name = self.session.stored_text(&name);
+            let last = previous(&items, &stored_name, &gone);
+            if last.len() == notes.len()
+                && last.iter().zip(&notes).all(|(old, new)| {
+                    old.seen == new.seen
+                        && old.from == new.from
+                        && old.text == self.session.stored_text(&new.text)
+                })
+            {
                 continue;
             }
             for note in notes {
@@ -200,6 +230,7 @@ impl<S: Store> SessionOutlets<'_, S> {
         if settled.is_empty() {
             return Err(Error::Sequence);
         }
+        self.validate_names()?;
         let OpeningIn { owner, session } = self.input();
         let report = self
             .plugs

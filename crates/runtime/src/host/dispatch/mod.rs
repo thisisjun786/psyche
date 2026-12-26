@@ -122,6 +122,16 @@ impl Dispatcher {
         })
     }
 
+    // These outlets share the same Entry::Note namespace. Shortening notes
+    // are embedded in the summary and have no plug identifier on disk.
+    pub(super) fn note_names(&self) -> impl Iterator<Item = &str> {
+        self.opening
+            .iter()
+            .map(|s| s.name.as_str())
+            .chain(self.heard.iter().map(|s| s.name.as_str()))
+            .chain(self.acts_after.iter().map(|s| s.name.as_str()))
+    }
+
     /// A missing required contribution prevents opening. An empty assembly is valid.
     pub async fn instructing(&self, input: OpeningIn, cancel: &Cancel) -> Report<Option<Parts>> {
         let Report { value, failures } = self.ask(&self.instructing, input, cancel).await;

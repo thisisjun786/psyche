@@ -5,7 +5,10 @@ use psyche_outlets::{
 };
 use psyche_permission::{Gate, Rules};
 use psyche_record::{FileStore, Session};
-use psyche_runtime::host::{dispatch::Dispatcher, session::SessionOutlets};
+use psyche_runtime::host::{
+    dispatch::Dispatcher,
+    session::{Error, SessionOutlets},
+};
 use psyche_types::*;
 
 struct Deny;
@@ -38,6 +41,10 @@ impl Plug<Heard> for News {
             }
             let mut last = note(if input.words == "B" {
                 "excited"
+            } else if input.words == "space" {
+                "blue sky"
+            } else if input.words == "tabs" {
+                "blue\t \nsky"
             } else {
                 "calm"
             });
@@ -55,9 +62,41 @@ impl Plug<Heard> for News {
     }
 }
 
+fn opening(key: &SessionKey) -> Opening {
+    Opening {
+        affinity: key.clone(),
+        format: Format::Responses,
+        model: "m".into(),
+        effort: "low".into(),
+        thinking: None,
+        max_output: 20,
+        lane: Lane("chat".into()),
+        fixed: "f".into(),
+        tail: String::new(),
+        tools: vec![],
+        shape: None,
+        grant: ChildGrant {
+            folder: "/work".into(),
+            tools: vec![],
+            limits: Limits {
+                turns: 4,
+                retries: 1,
+                deaths: 1,
+                all_deaths: 2,
+                ms: 5000,
+            },
+        },
+        parent: None,
+    }
+}
+
 // Reopen and reassemble between every two messages. Compare whole answers
 // in the journal as well as their placement in the actual model request.
 async fn run(inputs: &[&str]) -> Vec<String> {
+    run_with_hidden(inputs, &[]).await
+}
+
+async fn run_with_hidden(inputs: &[&str], hidden: &[&str]) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("record");
     let key = SessionKey {
@@ -74,35 +113,12 @@ async fn run(inputs: &[&str]) -> Vec<String> {
             FileStore::open(&path).unwrap(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .with_hidden(hidden.iter().map(|value| value.to_string()).collect());
         if n == 0 {
-            s.record(Entry::Opened(Box::new(Opening {
-                affinity: key.clone(),
-                format: Format::Responses,
-                model: "m".into(),
-                effort: "low".into(),
-                thinking: None,
-                max_output: 20,
-                lane: Lane("chat".into()),
-                fixed: "f".into(),
-                tail: String::new(),
-                tools: vec![],
-                shape: None,
-                grant: ChildGrant {
-                    folder: "/work".into(),
-                    tools: vec![],
-                    limits: Limits {
-                        turns: 4,
-                        retries: 1,
-                        deaths: 1,
-                        all_deaths: 2,
-                        ms: 5000,
-                    },
-                },
-                parent: None,
-            })))
-            .await
-            .unwrap();
+            s.record(Entry::Opened(Box::new(opening(&key))))
+                .await
+                .unwrap();
         }
         if *input == "cut" {
             let cut = s.items().unwrap().last().unwrap().seq;
@@ -221,4 +237,114 @@ async fn changed_answer_after_silence_is_appended() {
         run(&["A", "empty", "B"]).await,
         ["today", "mood", "calm", "mood", "excited"]
     );
+}
+
+const MASK: &str = "«redacted-secret»";
+
+#[tokio::test]
+async fn repeated_masked_text_and_plug_name_survive_reopen() {
+    for hidden in [&["calm"][..], &["news"][..], &["news", "calm"][..]] {
+        let text = if hidden.contains(&"calm") {
+            MASK
+        } else {
+            "calm"
+        };
+        assert_eq!(
+            run_with_hidden(&["A", "empty", "A"], hidden).await,
+            ["today", "mood", text]
+        );
+    }
+}
+
+#[tokio::test]
+async fn whitespace_variants_compare_as_stored_without_changing_plain_text() {
+    assert_eq!(
+        run_with_hidden(&["tabs", "space", "B", "tabs"], &["blue sky"]).await,
+        ["today", "mood", MASK, "mood", "excited", "mood", MASK]
+    );
+    assert_eq!(
+        run(&["tabs", "space"]).await,
+        ["today", "mood", "blue\t \nsky", "mood", "blue sky"]
+    );
+}
+
+#[tokio::test]
+async fn masked_groups_return_after_shortening_or_source_withdrawal() {
+    assert_eq!(
+        run_with_hidden(&["A", "A", "cut", "A", "A"], &["calm"]).await,
+        ["today", "mood", MASK, "today", "mood", MASK]
+    );
+    assert_eq!(
+        run_with_hidden(
+            &[
+                "sourced",
+                "withdraw other revision",
+                "sourced",
+                "withdraw",
+                "sourced"
+            ],
+            &["calm"]
+        )
+        .await,
+        ["today", "mood", MASK, "mood", MASK]
+    );
+    assert_eq!(
+        run_with_hidden(&["A", "private", "sourced", "sourced"], &["calm"]).await,
+        ["today", "mood", MASK, "mood", MASK, "mood", MASK]
+    );
+}
+
+#[tokio::test]
+async fn colliding_stored_names_refuse_placement_before_any_notes_are_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = SessionKey {
+        owner: Owner::new("app", "reader", "guide").unwrap(),
+        name: "one".into(),
+    };
+    let gate = Gate::new(Box::new(Deny));
+    let mut session = Session::open(
+        key.clone(),
+        RunId(1),
+        &gate,
+        FileStore::open(dir.path().join("record")).unwrap(),
+    )
+    .await
+    .unwrap()
+    .with_hidden(vec!["date".into(), "news".into()]);
+    let plugs = Dispatcher::new(Plugs {
+        heard: vec![Box::new(News("date")), Box::new(News("news"))],
+        ..Default::default()
+    })
+    .unwrap();
+    let cancel = Cancel::default();
+    let mut outlets = SessionOutlets {
+        session: &mut session,
+        plugs: &plugs,
+        cancel: &cancel,
+    };
+    let settings = opening(&key);
+    assert_eq!(outlets.open(settings).await, Err(Error::AmbiguousNoteNames));
+    assert!(session.items().unwrap().is_empty());
+    // A session owner can also supply an already-open journal.
+    session
+        .record(Entry::Opened(Box::new(opening(&key))))
+        .await
+        .unwrap();
+    let id = MessageId(1);
+    session
+        .record(Entry::Words(Message {
+            id,
+            delivery: Delivery::Immediate,
+            text: "A".into(),
+        }))
+        .await
+        .unwrap();
+    let before = session.items().unwrap();
+    let mut outlets = SessionOutlets {
+        session: &mut session,
+        plugs: &plugs,
+        cancel: &cancel,
+    };
+    assert_eq!(outlets.place(id).await, Err(Error::AmbiguousNoteNames));
+    assert_eq!(session.items().unwrap(), before);
 }

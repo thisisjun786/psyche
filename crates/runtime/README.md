@@ -38,7 +38,14 @@ compare settings in the session owner and reuse the recorded opening.
 Record `Entry::Words` before acknowledging arrival. Call `place` by ID
 after pending result slots have been filled. A repeated answer from one
 heard plug is omitted while that entire answer remains in the request.
-Equality includes note order, visibility and source revisions. Use `before` with the exact
+Compare plug names and note text as stored by the journal. Equality also
+includes note order, visibility and exact source revisions. When binding a
+dispatcher to a writer, call `SessionOutlets::validate_names`. If masking
+collapses two names from opening, heard or acts-after into one, the journal
+cannot attribute those notes after restart. This returns `AmbiguousNoteNames`
+without exposing the names. `open`, `place` and nonempty `after` check this
+before dispatch. Keep these stored identities stable across restarts.
+Use `before` with the exact
 call before policy evaluation. Record each result in call order, including
 `Pending` where a child or question is parked. Call `after` once when all
 acts from the answer have settled. Supply `shorten` a complete `Shortened`

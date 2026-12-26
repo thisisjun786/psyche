@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: MIT
+//! Restartable World progression. Only the host can claim and accept the proposals.
+mod draft;
+mod history;
+mod memory;
+mod request;
+#[cfg(test)]
+mod tests;
+use crate::{Activity, Due, Memories, Phase, Schedule, Slot};
+use contracts::{At, BoxFuture, Json, Owner, commit::*, run::*};
+use draft::{Beat, Entry, Exchange, parse};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+pub struct World {
+    schedule: Schedule,
+    seat: Arc<dyn Commit>,
+    model: String,
+    memories: Option<Arc<dyn Memories>>,
+    // Advisory only. The seat owns the retry budget across restarts.
+    copied: Mutex<Option<StepKey>>,
+    shortened: Mutex<Option<(Step, Arc<Value>)>>,
+    extract: fn(&Step, Material<'_>) -> Result<Proposal, WorkerError>,
+}
+
+fn ready(step: Step, at: At, kind: &str, body: Value) -> Todo {
+    let p = Proposal {
+        kind: kind.into(),
+        at,
+        body: Json(body.to_string()),
+        made_from: vec![],
+    };
+    Todo::Ready(step, p)
+}
+
+impl World {
+    pub fn new(schedule: Schedule, seat: Arc<dyn Commit>, model: String) -> Self {
+        Self {
+            schedule,
+            seat,
+            model,
+            extract: draw,
+            shortened: Mutex::new(None),
+            memories: None,
+            copied: Mutex::new(None),
+        }
+    }
+    #[must_use]
+    pub fn with_memories(mut self, memories: Arc<dyn Memories>) -> Self {
+        self.memories = Some(memories);
+        self
+    }
+
+    async fn remember(
+        &self,
+        step: &mut Step,
+        item: &Activity,
+        at: At,
+    ) -> Result<Value, WorkerError> {
+        let mut notes = Vec::new();
+        if let Some(memories) = &self.memories {
+            for agent in cast(item) {
+                let character = Owner::new(step.owner.product(), step.owner.person(), agent)
+                    .ok_or_else(|| WorkerError("invalid character".into()))?;
+                let mut f = memories.recall(&character, at);
+                let answer =
+                    std::future::poll_fn(|cx| std::task::Poll::Ready(f.as_mut().poll(cx))).await;
+                let std::task::Poll::Ready(Ok(Some(note))) = answer else {
+                    continue;
+                };
+                if note.detail.trim().is_empty()
+                    || note.detail.len() > 512
+                    || step.basis.contains(&note.source)
+                {
+                    continue;
+                }
+                if self
+                    .seat
+                    .fallen(std::slice::from_ref(&note.source))
+                    .await
+                    .map_err(|e| WorkerError(e.0))?
+                    .is_empty()
+                {
+                    notes.push(json!({"agent_id":agent,"detail":note.detail}));
+                    step.basis.push(note.source);
+                }
+            }
+        }
+        Ok(Value::Array(notes))
+    }
+
+    async fn prepare(&self, due: Due<'_>) -> Result<Todo, WorkerError> {
+        let Due {
+            mut step,
+            slot,
+            records,
+            gap,
+        } = due;
+        if let Some((agent, end)) = gap {
+            return Ok(ready(
+                step,
+                slot.at,
+                "world_gap",
+                json!({"agent_id":agent,"from":slot.at.0,"to":end.0}),
+            ));
+        }
+        let item = &self.schedule.activities[slot.activity];
+        let (mut input, basis) = request::input(slot, item, &records, self.seat.as_ref()).await?;
+        let required = match item {
+            Activity::Journal(day) => &day.basis,
+            Activity::Meet(_) => &basis,
+        };
+        if !required.is_empty()
+            && !self
+                .seat
+                .fallen(required)
+                .await
+                .map_err(|e| WorkerError(e.0))?
+                .is_empty()
+        {
+            return Ok(ready(
+                step,
+                slot.at,
+                "world_skipped",
+                json!({"reason":"withdrawn"}),
+            ));
+        }
+        step.basis = basis;
+        if let Activity::Meet(m) = item
+            && slot.phase == Phase::Open
+        {
+            let kind = if m.possible() && !self.schedule.occupied(m, &records) {
+                "world_open"
+            } else {
+                "world_absent"
+            };
+            input["participants"] = json!(m.ids());
+            return Ok(ready(step, slot.at, kind, input));
+        }
+        input["remembers"] = self.remember(&mut step, item, slot.at).await?;
+        if self
+            .copied
+            .lock()
+            .is_ok_and(|key| key.as_ref() == Some(&step.key))
+        {
+            input["retry"] = json!(memory::REASON);
+        }
+        request::ask(step, slot, &self.model, input)
+    }
+}
+
+impl Worker for World {
+    fn name(&self) -> &str {
+        "world"
+    }
+    fn next<'a>(
+        &'a self,
+        owner: &'a Owner,
+        now: At,
+    ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
+        Box::pin(async move {
+            if owner != &self.schedule.owner {
+                return Err(WorkerError("wrong world owner".into()));
+            }
+            match self.schedule.due(self.seat.as_ref(), now).await? {
+                Some(due) => self.prepare(due).await.map(Some),
+                None => Ok(None),
+            }
+        })
+    }
+    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
+        let slot = self
+            .schedule
+            .slots
+            .iter()
+            .find(|s| s.key == step.key.0)
+            .ok_or_else(|| WorkerError("unknown world step".into()))?;
+        if step.owner != self.schedule.owner || step.engine != self.name() {
+            return Err(WorkerError("mismatched world request".into()));
+        }
+        let result = (self.extract)(
+            step,
+            Material {
+                slot,
+                activity: &self.schedule.activities[slot.activity],
+                asked,
+                shortened: &self.shortened,
+            },
+        );
+        if let Err(error) = &result
+            && error.0 == memory::REASON
+            && let Ok(mut key) = self.copied.lock()
+        {
+            *key = Some(step.key.clone());
+        }
+        result
+    }
+    fn shorter(&self, step: &Step, asked: &Private) -> Option<Private> {
+        let mut input: Value = serde_json::from_str(&asked.input).ok()?;
+        // Asked contains only what was sent. Keep one original meeting locally
+        // so pruning the prompt cannot prune the copy check.
+        let original = (input.get("history").is_some() && input.get("shortened").is_none())
+            .then(|| json!({"history":input["history"],"observations":input["observations"]}));
+        let mut reduced = false;
+        if let Some(history) = input.get_mut("history").and_then(Value::as_array_mut) {
+            for participant in history {
+                let events = participant["events"].as_array_mut()?;
+                if !events.is_empty() {
+                    events.drain(..events.len().div_ceil(2));
+                    reduced = true;
+                }
+            }
+        }
+        if !reduced {
+            // The latest beat anchors the next action or close. Day entries
+            // can still be written without any observations.
+            let meeting = input.get("participants").is_some();
+            let observations = input["observations"].as_array_mut()?;
+            if observations.len() <= usize::from(meeting) {
+                return None;
+            }
+            observations.drain(..observations.len().div_ceil(2));
+        }
+        if let Some(original) = original {
+            *self.shortened.lock().ok()? = Some((step.clone(), Arc::new(original)));
+            input["shortened"] = json!(true);
+        }
+        Some(Private {
+            input: input.to_string(),
+            ..asked.clone()
+        })
+    }
+    fn give_up(&self, step: &Step) -> Proposal {
+        let at = self
+            .schedule
+            .slots
+            .iter()
+            .find(|s| s.key == step.key.0)
+            .map_or(At(0), |s| s.at);
+        Proposal {
+            kind: "world_give_up".into(),
+            at,
+            body: Json("{}".into()),
+            made_from: vec![],
+        }
+    }
+}
+
+struct Material<'a> {
+    slot: &'a Slot,
+    activity: &'a Activity,
+    asked: &'a [Asked<'a>],
+    shortened: &'a Mutex<Option<(Step, Arc<Value>)>>,
+}
+
+fn cast(activity: &Activity) -> Vec<&str> {
+    match activity {
+        Activity::Meet(m) => m.ids().to_vec(),
+        Activity::Journal(d) => vec![d.agent.agent_id.as_str()],
+    }
+}
+
+fn draw(step: &Step, material: Material<'_>) -> Result<Proposal, WorkerError> {
+    let Material {
+        slot,
+        activity,
+        asked,
+        shortened,
+    } = material;
+    let [Asked { run, answer }] = asked else {
+        return Err(WorkerError("expected one answer".into()));
+    };
+    let input: Value = parse(&run.input)?;
+    if run.owner != step.owner || input["step"] != slot.key {
+        return Err(WorkerError("mismatched world input".into()));
+    }
+    let (kind, mut body) = match (activity, slot.phase) {
+        (Activity::Meet(_), Phase::Beat) => ("world_event", json!(Beat::checked(&answer.0)?)),
+        (Activity::Meet(m), Phase::Views) => {
+            let views = Exchange::checked(&answer.0, m.ids())?;
+            if !views.complete() {
+                return Err(WorkerError("both directions required".into()));
+            }
+            ("world_views", json!(views))
+        }
+        (Activity::Journal(_), Phase::Entry | Phase::Summary) => {
+            let allowed = input["observations"]
+                .as_array()
+                .ok_or_else(|| WorkerError("missing observations".into()))?
+                .iter()
+                .filter_map(|o| o["event_ref"].as_str().map(str::to_owned))
+                .collect();
+            let kind = if slot.phase == Phase::Entry {
+                "world_day"
+            } else {
+                "world_day_close"
+            };
+            (kind, json!(Entry::checked(&answer.0, &allowed)?))
+        }
+        _ => return Err(WorkerError("unexpected model answer".into())),
+    };
+    let witnesses = cast(activity);
+    draft::check_post(&mut body["post"], &witnesses, slot.at.0)?;
+    let memories = input["remembers"]
+        .as_array()
+        .ok_or_else(|| WorkerError("missing memory slot".into()))?;
+    let durable = step
+        .basis
+        .len()
+        .checked_sub(memories.len())
+        .ok_or_else(|| WorkerError("invalid memory sources".into()))?;
+    let notes: Vec<_> = memories
+        .iter()
+        .filter_map(|m| m["detail"].as_str())
+        .collect();
+    if memory::copied(&body, &notes, &[]) {
+        return Err(WorkerError(memory::REASON.into()));
+    }
+    if let Activity::Meet(meeting) = activity {
+        let original;
+        let context = if input["shortened"] == true {
+            original = shortened
+                .lock()
+                .ok()
+                .and_then(|entry| {
+                    entry
+                        .as_ref()
+                        .filter(|(s, _)| s == step)
+                        .map(|(_, v)| Arc::clone(v))
+                })
+                .ok_or_else(|| WorkerError("missing original meeting history".into()))?;
+            original.as_ref()
+        } else {
+            &input
+        };
+        if history::copied(&body, context, meeting)? {
+            return Err(WorkerError(memory::REASON.into()));
+        }
+    }
+    body["witnesses"] = json!(witnesses);
+    body["occurred_at"] = json!(slot.at.0);
+    body["learned_at"] = json!(slot.at.0);
+    body["event_key"] = json!(slot.key);
+    let made_from: Vec<_> = step.basis[..durable]
+        .iter()
+        .filter(|source| history::is_record(source))
+        .cloned()
+        .collect();
+    if let Some(citations) = body.get_mut("made_from").and_then(Value::as_array_mut) {
+        citations.retain(|citation| {
+            made_from
+                .iter()
+                .any(|s| citation == &format!("{}@{}", s.id, s.revision))
+        });
+    }
+    Ok(Proposal {
+        kind: kind.into(),
+        at: slot.at,
+        body: Json(body.to_string()),
+        made_from,
+    })
+}

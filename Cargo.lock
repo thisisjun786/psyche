@@ -1479,6 +1479,16 @@ name = "psyche-types"
 version = "0.1.0-alpha.2"
 
 [[package]]
+name = "psyche-world"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "psyche-outlets",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"

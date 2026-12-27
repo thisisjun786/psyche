@@ -75,6 +75,34 @@ fn check(request: &Value, pieria: bool, moirai: bool) {
     }
 }
 
+#[tokio::test]
+async fn cli_records_the_local_offset_on_every_item() {
+    use psyche_outlets::Store;
+
+    for (zone, minutes) in [("KST-9", 540), ("UTC0", 0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = Gateway::new(vec![answer()]);
+        let key = SessionKey {
+            owner: Owner::new("psyche", "local", "core").unwrap(),
+            name: "offset".into(),
+        };
+        let mut command = run(dir.path(), &gateway, &key.name);
+        finish(command.env("TZ", zone).args(["--engines", "none"]), "Hello");
+
+        let db = Sessions::at(dir.path().join("sessions"));
+        let journal = db.resume(&key).unwrap().open(key).await.unwrap();
+        let mut items = 0;
+        for line in journal.lines {
+            let line: Value = serde_json::from_str(&line.0).unwrap();
+            if line.get("item").is_some() {
+                items += 1;
+                assert_eq!(line["utc_offset_min"], minutes, "{zone} item {items}");
+            }
+        }
+        assert!(items > 0, "{zone} journal had no items");
+    }
+}
+
 #[test]
 fn cradle_is_idle_without_characters_for_every_engine_combination() {
     let dir = tempfile::tempdir().unwrap();

@@ -111,7 +111,7 @@ fn render(format: Format, request: &Request) -> Wire {
 fn rebuild(file: &Journal) -> Wire {
     let session = file.open();
     let items = session.items().unwrap();
-    let (format, request, reset) = replay(session.key(), &items).unwrap();
+    let (format, request, reset) = replay(session.key(), items).unwrap();
     assert_eq!(reset, None);
     let Entry::Used(receipt) = &items[3].event else {
         panic!("missing receipt")
@@ -129,7 +129,7 @@ fn round_trip(format: Format) {
     let file = Journal::new(format.name());
     let hidden = "private-fixture-value-long-enough";
     let mut session = start(&file, format).with_hidden(vec![hidden.into()]);
-    let (actual, mut request, reset) = replay(session.key(), &session.items().unwrap()).unwrap();
+    let (actual, mut request, reset) = replay(session.key(), session.items().unwrap()).unwrap();
     assert_eq!(actual, format);
     let first = render(format, &request);
     let (front_len, front) = front(&first);
@@ -283,7 +283,7 @@ fn round_trip(format: Format) {
     assert!(!fs::read_to_string(&file.0).unwrap().contains(hidden));
     let cutoff = "found «redacted-secret»".len();
     let fragment = &hidden[..cutoff - 6];
-    let journal = file.open().items().unwrap();
+    let journal = file.open().items().unwrap().to_vec();
     let Entry::ToolResult {
         text, view, how, ..
     } = &journal[5].event
@@ -348,7 +348,7 @@ fn ready_before_power_loss_keeps_the_batch_front() {
             drop(s);
             let mut s = file.open();
             block(s.record(Entry::Loop(Event::Ready { attempt: 1 }))).unwrap();
-            let sent = render(format, &replay(s.key(), &s.items().unwrap()).unwrap().1);
+            let sent = render(format, &replay(s.key(), s.items().unwrap()).unwrap().1);
             drop(s);
             let mut s = file.open();
             block(s.record_batch(vec![
@@ -357,7 +357,7 @@ fn ready_before_power_loss_keeps_the_batch_front() {
                 Entry::Loop(Event::Ready { attempt: 2 }),
             ]))
             .unwrap();
-            let (_, request, reset) = replay(s.key(), &s.items().unwrap()).unwrap();
+            let (_, request, reset) = replay(s.key(), s.items().unwrap()).unwrap();
             assert_eq!(reset, None);
             let next = render(format, &request);
             assert!(sent.is_continued_by(&next), "{format:?}");
@@ -371,7 +371,7 @@ fn ready_before_power_loss_keeps_the_batch_front() {
                 Entry::Loop(Event::Ready { attempt: 3 }),
             ]))
             .unwrap();
-            let (_, request, reset) = replay(s.key(), &s.items().unwrap()).unwrap();
+            let (_, request, reset) = replay(s.key(), s.items().unwrap()).unwrap();
             assert_eq!(reset, None);
             let third = render(format, &request);
             assert!(next.is_continued_by(&third));
@@ -447,7 +447,7 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
             let append = |entry| {
                 let mut s = file.open();
                 block(s.record(entry)).unwrap();
-                let expected = s.items().unwrap();
+                let expected = s.items().unwrap().to_vec();
                 drop(s);
                 s = file.open();
                 assert_eq!(s.items().unwrap(), expected);
@@ -466,7 +466,7 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
             }
             let mut expected = {
                 let s = file.open();
-                replay(s.key(), &s.items().unwrap()).unwrap().1
+                replay(s.key(), s.items().unwrap()).unwrap().1
             };
             let sent = render(format, &expected);
             if child {
@@ -512,7 +512,7 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
                 blocks: vec![Block::Text(result.into())],
             });
             let s = file.open();
-            let (_, rebuilt, _) = replay(s.key(), &s.items().unwrap()).unwrap();
+            let (_, rebuilt, _) = replay(s.key(), s.items().unwrap()).unwrap();
             assert_eq!(rebuilt, expected);
             let next = render(format, &rebuilt);
             assert_eq!(next.bytes, render(format, &expected).bytes);
@@ -532,7 +532,7 @@ fn reused_id_shortens_only_the_named_result() {
             let (mut s, summary) = two_runs(&file, format, older);
             block(s.record(Entry::Shortened(summary))).unwrap();
             let project = |session: &Session<FileStore>| {
-                let (_, request, _) = replay(session.key(), &session.items().unwrap()).unwrap();
+                let (_, request, _) = replay(session.key(), session.items().unwrap()).unwrap();
                 let results: Vec<_> = request
                     .messages
                     .iter()
@@ -670,7 +670,7 @@ fn protected_result_view_survives_restart_on_both_wires() {
                 matches!(&items[4].event,Entry::ToolResult{id,text,view,how:How::Unknown}
                 if id=="a" && text=="αkeep tail\n[tool outcome unknown]" && *view==(0..11))
             );
-            let (_, request, _) = replay(s.key(), &items).unwrap();
+            let (_, request, _) = replay(s.key(), items).unwrap();
             assert!(
                 matches!(&request.messages[2].blocks[..],[Block::Result{text,..}] if text=="keep")
             );
@@ -883,7 +883,7 @@ fn seeded_whitespace_across_every_entry_kind() {
             assert!(!format!("{items:?}").contains(&marker));
             let disk = fs::read_to_string(&file.0).unwrap();
             assert!(!disk.contains(&marker) && !disk.contains("azure"));
-            for history in [&items[..18], items.as_slice()] {
+            for history in [&items[..18], items] {
                 let (_, request, _) = replay(s.key(), history).unwrap();
                 let bytes = String::from_utf8(render(format, &request).bytes).unwrap();
                 assert!(bytes.contains("visible «redacted-secret»"));
@@ -1001,7 +1001,7 @@ fn masked_run(text: &str, hidden: &[String], format: Format, how: How) -> bool {
     drop(session);
     let session = file.open();
     let items = session.items().unwrap();
-    let (_, request, _) = replay(session.key(), &items).unwrap();
+    let (_, request, _) = replay(session.key(), items).unwrap();
     let wire = String::from_utf8(render(format, &request).bytes).unwrap();
     let disk = fs::read_to_string(&file.0).unwrap();
     let expected = "safe |«redacted-secret»";
@@ -1071,7 +1071,7 @@ fn interrupted_output_is_safe_at_every_character_boundary() {
                 drop(session);
                 let reopened = file.open();
                 let items = reopened.items().unwrap();
-                let (_, request, _) = replay(reopened.key(), &items).unwrap();
+                let (_, request, _) = replay(reopened.key(), items).unwrap();
                 let expected = format!("prefix {expected}{status}");
                 assert!(
                     matches!(&items[4].event,Entry::ToolResult{text,..} if text==&expected),

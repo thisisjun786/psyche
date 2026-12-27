@@ -293,7 +293,7 @@ fn replay_keeps_timeout_and_masks_the_interrupted_suffix() {
     drop(s);
     let disk = fs::read_to_string(f.dir.join("journal")).unwrap();
     assert!(!disk.contains("hidden-fragment"));
-    let items = f.open().items().unwrap();
+    let items = f.open().items().unwrap().to_vec();
     let Entry::ToolResult {
         text,
         view,

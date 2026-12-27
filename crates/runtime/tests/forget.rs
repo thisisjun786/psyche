@@ -220,7 +220,7 @@ async fn journal(db: &Sessions) -> Vec<Item> {
     let gate = Gate::new(Box::new(Deny));
     let file = db.resume(&key()).unwrap();
     let session = Session::open(key(), RunId(1), &gate, file).await.unwrap();
-    session.items().unwrap()
+    session.items().unwrap().to_vec()
 }
 
 #[tokio::test]

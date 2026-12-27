@@ -265,7 +265,8 @@ async fn scene(format: Format, open: bool) {
         .await
         .unwrap()
         .items()
-        .unwrap();
+        .unwrap()
+        .to_vec();
     let mut calls = vec![];
     let mut pending = vec![];
     let mut cuts = vec![];

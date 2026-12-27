@@ -215,7 +215,7 @@ impl Living {
             basis: vec![],
             seen: Some(seen),
         };
-        let mut made_from = said(&life, &due);
+        let mut made_from = vec![];
         let ready = match &due {
             Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, &life, *at))),
             Due::Open { at, encounter } | Due::Chat { at, encounter } => {
@@ -267,12 +267,13 @@ impl Living {
             _ => None,
         };
         if let Some(body) = ready {
-            step.basis.clone_from(&made_from);
+            step.basis = said(&life, &due);
+            step.basis.extend(made_from.iter().cloned());
             let proposal = self.proposal(&body, at, made_from)?;
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         }
         let minds = minds(&life, &due);
-        step.basis = made_from;
+        step.basis = said(&life, &due);
         step.basis.extend(outside_records(&life, &minds));
         let remembered = self.remember(&minds, at, &mut step.basis).await?;
         step.basis.sort();
@@ -322,7 +323,7 @@ impl Living {
             return Err(WorkerError(memory::REASON.into()));
         }
         // What they read stays with the step only: taking it back leaves their day as it was.
-        self.proposal(&body, *at, said(life, due))
+        self.proposal(&body, *at, vec![])
     }
 }
 
@@ -342,11 +343,13 @@ fn minds(life: &Life, due: &Due) -> Vec<AgentId> {
     }
 }
 
-/// What the two said, from which the end of a talk is made. Withdrawing a line takes along
-/// what they agreed on and what they thought of it.
+/// The lines a turn answers or an ending is made of. Withdrawing one while the step is out
+/// refuses the commit. Afterwards the step stands without it.
 fn said(life: &Life, due: &Due) -> Vec<SourceRef> {
     match (due, &life.meeting) {
-        (Due::Close { .. }, Some(running)) => running.records.iter().map(|s| source(*s)).collect(),
+        (Due::Turn { .. } | Due::Close { .. }, Some(running)) => {
+            running.records.iter().map(|seq| source(*seq)).collect()
+        }
         _ => Vec::new(),
     }
 }

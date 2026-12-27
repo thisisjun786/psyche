@@ -14,6 +14,7 @@ psyche-permission = { path = "../permission" }
 psyche-types = { path = "../types" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+time = { version = "0.3.55", features = ["local-offset"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }

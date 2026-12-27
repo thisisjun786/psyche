@@ -24,6 +24,8 @@ pub trait Outlet: 'static {
 pub struct PlugError(pub String);
 pub struct Cx {
     pub now: At,
+    /// Minutes ahead of UTC for the person asking at `now`, if known.
+    pub utc_offset_min: Option<i32>,
     pub deadline: At,
     pub cancel: Cancel,
 }

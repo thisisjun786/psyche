@@ -68,6 +68,7 @@ fn source(id: &str) -> SourceRef {
 
 fn said(id: &str, by: By, text: &str) -> Line {
     Line {
+        utc_offset_min: None,
         source: source(id),
         of: None,
         at: SPOKEN,
@@ -85,6 +86,7 @@ fn heard(recall: &Recall, owner: &Owner, session: &str, words: &str) -> Vec<Note
         words: words.into(),
     };
     let cx = Cx {
+        utc_offset_min: None,
         now: END,
         deadline: At(END.0 + 1000),
         cancel: Cancel::default(),
@@ -237,6 +239,7 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
     let agent = said("agent-line", By::Agent, echo);
     let note = "I prefer window seats.";
     let noted = Line {
+        utc_offset_min: None,
         source: source("note-line"),
         of: None,
         at: SPOKEN,
@@ -252,6 +255,7 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
         .enumerate()
     {
         lines.push(Line {
+            utc_offset_min: None,
             source: source(&format!("act-{i}")),
             of: None,
             at: SPOKEN,
@@ -449,6 +453,7 @@ fn verify_correction(withdraw_before_replacement: bool) {
     let previous = heard(&Recall::new(seat.clone()), &owner, "earlier", "ferry").remove(0);
     let change = said("update", By::Person, "The ferry leaves Tuesday.");
     let note = Line {
+        utc_offset_min: None,
         source: source("given"),
         of: None,
         at: SPOKEN,
@@ -673,6 +678,7 @@ fn fallen_batch_filters_lines_and_notes_on_draw_retry_and_verify() {
         vec![
             said("forgotten", By::Person, "Private sentence."),
             Line {
+                utc_offset_min: None,
                 source: source("echo"),
                 of: None,
                 at: SPOKEN,
@@ -964,6 +970,7 @@ fn supplied_fact(seat: &Arc<Seat>, owner: &Owner, id: &str, words: &str, query: 
     block(Remember::new(seat.clone()).keep(owner, &original, words, SPOKEN)).unwrap();
     let note = heard(&Recall::new(seat.clone()), owner, "previous", query).remove(0);
     Line {
+        utc_offset_min: None,
         source: source(&format!("note-{id}")),
         of: None,
         at: SPOKEN,
@@ -1208,6 +1215,7 @@ fn review_preserves_exact_padded_multiline_act_result() {
     let owner = Owner::new("app", "p", "a").unwrap();
     let text = "  Route 7\nvia Québec.  ";
     let line = Line {
+        utc_offset_min: None,
         source: source("receipt"),
         of: None,
         at: SPOKEN,

@@ -75,7 +75,7 @@ fn send(
     frames: Vec<Result<Piece, &'static str>>,
     previous: Option<(&Wire, &Receipt)>,
 ) -> (Wire, Event) {
-    let (format, request, reset) = replay(session.key(), &session.items().unwrap()).unwrap();
+    let (format, request, reset) = replay(session.key(), session.items().unwrap()).unwrap();
     let sent = wire(&request, format, &affinity(&request, b"installation")).unwrap();
     let mut stream = Script(frames.into_iter());
     let mut observed = Vec::new();
@@ -226,7 +226,7 @@ fn repeated_partial_arguments_then_server_error_survive_as_one_retry() {
     // Lose the timer after the failure is durable. Keep live only as an oracle.
     drop(session);
     let mut session = journal.open();
-    let items = session.items().unwrap();
+    let items = session.items().unwrap().to_vec();
     let (mut restored, last) = Run::restore(limits, for_run(session.run(), &items));
     assert_eq!(restored, live);
     assert_eq!(last, scheduled);
@@ -262,7 +262,7 @@ fn repeated_partial_arguments_then_server_error_survive_as_one_retry() {
     drop(session);
     let session = journal.open();
     let items = session.items().unwrap();
-    assert_eq!(Run::restore(limits, for_run(session.run(), &items)).0, live);
+    assert_eq!(Run::restore(limits, for_run(session.run(), items)).0, live);
     assert_eq!(
         session.read().len(),
         items.len(),
@@ -270,7 +270,7 @@ fn repeated_partial_arguments_then_server_error_survive_as_one_retry() {
     );
     let mut attempts = vec![];
     let mut answers = vec![];
-    for item in &items {
+    for item in items {
         match &item.event {
             Entry::Opened(_) | Entry::Words(_) | Entry::Placed(_) | Entry::Loop(_) => {}
             Entry::Used(r) => attempts.push((r.request, r.attempt)),

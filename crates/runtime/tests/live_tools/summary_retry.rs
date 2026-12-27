@@ -220,7 +220,7 @@ async fn kill_in_summary_backoff_resumes_only_the_remaining_delay() {
             )
             .await
             .unwrap();
-            let items = saved.items().unwrap();
+            let items = saved.items().unwrap().to_vec();
             let marker = items.last().unwrap();
             assert!(matches!(
                 marker.event,

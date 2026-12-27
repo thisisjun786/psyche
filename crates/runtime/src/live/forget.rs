@@ -41,9 +41,9 @@ async fn sync<S: Store>(
     source: Option<SourceRef>,
 ) -> Result<(), Error> {
     let items = session.items()?;
-    let known = crate::host::history::known(&items);
-    let mut affected = crate::host::history::sources(&items, &known);
-    affected.extend(crate::host::history::word_sources(session, &items, &known));
+    let known = crate::host::history::known(items);
+    let mut affected = crate::host::history::sources(items, &known);
+    affected.extend(crate::host::history::word_sources(session, items, &known));
     affected.extend(source.iter().cloned());
     affected.sort();
     affected.dedup();

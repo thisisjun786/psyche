@@ -59,7 +59,7 @@ async fn rebuilt(accepted: &[Entry]) -> Session<Memory> {
     s
 }
 fn events(s: &Session<Memory>) -> Vec<Entry> {
-    s.items().unwrap().into_iter().map(|i| i.event).collect()
+    s.items().unwrap().iter().map(|i| i.event.clone()).collect()
 }
 
 #[tokio::test]
@@ -79,7 +79,7 @@ async fn a_refused_batch_leaves_nothing_behind() {
                     break;
                 }
             }
-            let before = s.items().unwrap();
+            let before = s.items().unwrap().to_vec();
             let got = s.record_batch(batch.clone()).await;
             assert_eq!(
                 got.is_ok(),

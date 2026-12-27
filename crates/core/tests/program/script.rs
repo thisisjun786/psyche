@@ -135,7 +135,7 @@ pub(super) struct Journal {
 
 impl Journal {
     fn items(&self) -> Vec<Item> {
-        self.session.items().unwrap()
+        self.session.items().unwrap().to_vec()
     }
 
     fn append(&mut self, entry: Entry) -> Item {
@@ -155,6 +155,7 @@ impl Journal {
             session: self.session.key().name.clone(),
         };
         let cx = Cx {
+            utc_offset_min: None,
             now: At(0),
             deadline: At(3000),
             cancel: Cancel::default(),

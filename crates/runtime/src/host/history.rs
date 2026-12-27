@@ -282,14 +282,19 @@ pub async fn prepare<S: Store, F: Future<Output = Result<String, ModelError>>>(
     seat: Option<&dyn Commit>,
     summarize: impl FnOnce(Vec<ConversationItem>) -> F,
 ) -> Result<(Format, Request, Option<Reset>), Error> {
-    let mut items = session.items()?;
-    let mut gone = known(&items);
-    let mut refs = sources(&items, &gone);
+    let borrowed = session.items()?;
+    let mut gone = known(borrowed);
+    let mut refs = sources(borrowed, &gone);
     if seat.is_some() {
-        refs.extend(word_sources(session, &items, &gone));
+        refs.extend(word_sources(session, borrowed, &gone));
     }
     let fresh = check(seat, &refs).await?;
     gone.extend(fresh.iter().cloned());
+    if gone.is_empty() {
+        let (format, request, reset) = replay(session.key(), session.items()?)?;
+        return Ok((format, request, reset));
+    }
+    let mut items = session.items()?.to_vec();
     let mut batch: Vec<_> = fresh
         .iter()
         .cloned()

@@ -23,11 +23,18 @@ Reject an oversized answer in full.
 `ActBefore` cannot approve or rewrite a call. The host still checks permission.
 On resume, use the recorded instructions and notes.
 
+`Cx::utc_offset_min` gives the person's local offset at `Cx::now`, in
+minutes ahead of UTC including daylight saving. It can change between
+calls in the same session. `At` remains an instant for ordering and deadlines.
+
 ## Connect the host
 
 * [Past](src/past.rs) lists ended runs in end-time order and reads a
   particular revision of a run. The reader includes model-only notes and
   recorded act outcomes, skips withdrawn lines and takes no writer lock.
+  Each `Line::utc_offset_min` belongs to that line's recorded instant.
+  For example, Korea is `Some(540)`. For either offset, `None` means
+  unknown. Use zero for date calculations when the offset is unknown.
   A caller can identify another speaker with `By::Other(String)`. The
   supplied name carries no authority to speak for the person or agent.
 

@@ -193,7 +193,7 @@ async fn exercise(trigger: Trigger, forget_first: bool, format: Format) {
     let gate = Gate::new(Box::new(Deny));
     let file = db.resume(&key).unwrap();
     let mut session = Session::open(key, RunId(3), &gate, file).await.unwrap();
-    let items = session.items().unwrap();
+    let items = session.items().unwrap().to_vec();
     let original = items
         .iter()
         .find_map(|item| match &item.event {
@@ -224,7 +224,7 @@ async fn exercise(trigger: Trigger, forget_first: bool, format: Format) {
     .await
     .unwrap();
     assert!(called, "withdrawal did not reach the summarizer");
-    let items = session.items().unwrap();
+    let items = session.items().unwrap().to_vec();
     let Entry::Shortened(rebuilt) = &items.last().unwrap().event else {
         panic!("withdrawal did not rebuild the summary");
     };

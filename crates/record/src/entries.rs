@@ -249,8 +249,8 @@ impl<S: Store> Session<S> {
                 if *t==target && from.iter().all(|s| !self.checked.fallen.contains(s)))
         })
     }
-    pub fn items(&self) -> Result<Vec<Item>, StoreError> {
-        Ok(self.items.clone())
+    pub fn items(&self) -> Result<&[Item], StoreError> {
+        Ok(&self.items)
     }
 
     /// Number of typed items visited by the journal validator since open.
@@ -328,13 +328,16 @@ impl<S: Store> Session<S> {
         let mut added = Vec::new();
         let mut batch = Vec::new();
         let mut lines = Vec::new();
+        let offset = (self.offset_at)(at).filter(|n| (-1440..=1440).contains(n));
         for event in events {
             if let Entry::Withdrawn { source } = &event
                 && !self.checked.fallen.contains(source)
             {
                 added.push(source.clone());
             }
-            if let Err(error) = self.prepare(at, event, &mut batch, &mut lines, tail.is_some()) {
+            if let Err(error) =
+                self.prepare(at, offset, event, &mut batch, &mut lines, tail.is_some())
+            {
                 if let Some(state) = saved {
                     self.checked = state;
                 } else if simple {
@@ -379,6 +382,7 @@ impl<S: Store> Session<S> {
     fn prepare(
         &mut self,
         at: At,
+        offset: Option<i32>,
         mut event: Entry,
         batch: &mut Vec<Item>,
         lines: &mut Vec<Json>,
@@ -481,6 +485,9 @@ impl<S: Store> Session<S> {
                 return Err(StoreError::Damaged { seq: item.seq });
             }
             let mut line = json!({"item":data});
+            if let Some(minutes) = offset {
+                line["utc_offset_min"] = json!(minutes);
+            }
             if let Entry::Used(r) = &item.event
                 && r.reset == Some(psyche_types::Reset::Withdrawn)
                 && let Some(through) = self.request_through

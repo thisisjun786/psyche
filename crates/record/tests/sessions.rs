@@ -88,6 +88,8 @@ fn receipt() -> Receipt {
 mod entries;
 #[path = "support/free_text.rs"]
 mod free_text;
+#[path = "support/offset.rs"]
+mod offset;
 #[path = "support/review.rs"]
 mod review;
 
@@ -162,7 +164,13 @@ async fn start_format(db: &Sessions, format: Format) -> Session<FileStore> {
         .await
         .unwrap();
     assert!(db.create(&key()).is_err());
-    let opening = Opening {
+    let opening = settings(format);
+    write_conversation(&mut s, opening).await;
+    s
+}
+
+fn settings(format: Format) -> Opening {
+    Opening {
         affinity: key(),
         format,
         model: "model".into(),
@@ -186,7 +194,10 @@ async fn start_format(db: &Sessions, format: Format) -> Session<FileStore> {
                 ms: 100,
             },
         },
-    };
+    }
+}
+
+async fn write_conversation(s: &mut Session<FileStore>, opening: Opening) {
     s.record_batch_at(
         At(10),
         vec![
@@ -246,7 +257,6 @@ async fn start_format(db: &Sessions, format: Format) -> Session<FileStore> {
     )
     .await
     .unwrap();
-    s
 }
 
 #[tokio::test]
@@ -329,7 +339,7 @@ async fn hidden_arguments_stay_blocked_after_reopen() {
     s.record(entry(safe.clone())).await.unwrap();
     drop(s);
     assert!(!fs::read_to_string(&path).unwrap().contains("violet"));
-    let items = resume(&db, &key()).await.items().unwrap();
+    let items = resume(&db, &key()).await.items().unwrap().to_vec();
     let Entry::Answer {
         answer: recovered, ..
     } = &items.last().unwrap().event

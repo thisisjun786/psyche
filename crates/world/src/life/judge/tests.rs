@@ -747,7 +747,6 @@ fn activity_survives_failure_and_clears_on_sleep() {
         went: vec![],
         summary: None,
         post: None,
-        shifts: vec![],
         matters: vec![],
     });
     life.apply(&s, &record(7, "sleep", t + HOUR, &sleep))
@@ -881,7 +880,6 @@ fn sleep_and_gap_return_people_home() {
         went: vec![],
         summary: None,
         post: None,
-        shifts: vec![],
         matters: vec![],
     });
     life.apply(&s, &record(6, "sleep", t + HOUR, &sleep))

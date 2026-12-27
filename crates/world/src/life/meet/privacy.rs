@@ -20,7 +20,6 @@ fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
                 place: Some("pier".into()),
                 with: vec![],
                 what: format!("{id}-past"),
-                felt: Some(format!("{id}-side")),
             }],
         );
         l.plans.insert(
@@ -77,11 +76,11 @@ fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
 fn private(run: &Private, own: &str, other: &str) {
     let all = format!("{} {}", run.instructions, run.input);
     assert!(run.lane.0.ends_with(&format!("/{own}")));
-    for field in ["sheet", "brief", "past", "side", "aim", "memory"] {
+    for field in ["sheet", "brief", "past", "aim", "memory"] {
         assert!(all.contains(&format!("{own}-{field}")), "missing {field}");
     }
     for field in [
-        "sheet", "brief", "past", "side", "aim", "memory", "stance", "future",
+        "sheet", "brief", "past", "aim", "memory", "stance", "future",
     ] {
         assert!(!all.contains(&format!("{other}-{field}")), "leaked {field}");
     }
@@ -104,7 +103,7 @@ fn everyday_is_one_public_exchange_with_two_sheets() {
     for id in ["kite", "reed"] {
         assert!(input.contains(&format!("{id}-sheet")));
         assert!(input.contains(&format!("{id}-visible")));
-        for field in ["brief", "past", "side", "aim", "memory", "stance", "future"] {
+        for field in ["brief", "past", "aim", "memory", "stance", "future"] {
             assert!(!input.contains(&format!("{id}-{field}")));
         }
     }
@@ -149,15 +148,14 @@ fn turns_and_three_closing_runs_keep_minds_separate() {
     }
     let witness = format!("{} {}", runs.first.instructions, runs.first.input);
     for field in [
-        "-sheet", "-brief", "-past", "-side", "-aim", "-memory", "-stance", "-future",
+        "-sheet", "-brief", "-past", "-aim", "-memory", "-stance", "-future",
     ] {
         assert!(!witness.contains(field), "witness saw {field}");
     }
 }
 
-fn side(felt: &str) -> Value {
-    json!({"felt":felt,"manner":format!("Plain, {felt}"),"told":["I failed."," "],"heard":[{"about":41,"text":"Lost it."},{"about":42,"text":"Found it."}],
-        "shifts":[{"toward":"ghost","way":"closer","because":["this"],"note":"Hello."}],
+fn side(manner: &str) -> Value {
+    json!({"manner":manner,"told":["I failed."," "],"heard":[{"about":41,"text":"Lost it."},{"about":42,"text":"Found it."}],
         "matters":{"held":[],"new":[{"toward":"ghost","text":"Missing."}]}})
 }
 
@@ -254,15 +252,14 @@ fn only_known_mentions_become_the_listeners_hearsay() {
         &l,
         &[
             json!({"what":"They spoke."}),
-            side("Ashamed."),
-            side("Surprised."),
+            side("Polite."),
+            side("Casual."),
         ],
     )
     .unwrap();
     let Body::Close(c) = &b else { panic!() };
     assert_eq!(c.what.as_deref(), Some("They spoke."));
-    assert_eq!(c.sides[0].felt, "Ashamed.");
-    assert_eq!(c.sides[0].manner.as_deref(), Some("Plain, Ashamed."));
+    assert_eq!(c.sides[0].manner.as_deref(), Some("Polite."));
     assert_eq!(c.sides[0].told, ["I failed."]);
     assert!(c.sides[0].heard.is_empty());
     assert_eq!(
@@ -273,14 +270,10 @@ fn only_known_mentions_become_the_listeners_hearsay() {
             text: "Lost it.".into()
         }]
     );
-    assert!(
-        c.sides
-            .iter()
-            .all(|side| side.shifts.is_empty() && side.matters.is_empty())
-    );
+    assert!(c.sides.iter().all(|side| side.matters.is_empty()));
     push(&s, &mut l, &b);
     let brief = crate::life::known::brief(&s, &l, "reed").to_string();
-    assert!(brief.contains("Surprised.") && !brief.contains("Ashamed."));
+    assert!(brief.contains("Lost it.") && !brief.contains("Polite."));
 }
 
 #[test]
@@ -410,4 +403,35 @@ fn an_unsettled_matter_is_a_reason_only_for_the_one_who_holds_it() {
     // Reed holds the matter. Kite has not been told that anything is wrong.
     assert_eq!(reasons["reed"], "unsettled");
     assert_ne!(reasons["kite"], "unsettled");
+}
+
+#[test]
+fn neither_the_side_request_nor_the_proposal_carries_a_relationship_verdict() {
+    let mut s = setting();
+    s.rules.turns = 1;
+    let mut l = start(&s);
+    speak(&s, &mut l, say("Welcome back."));
+    let mut note = side("Formal.");
+    note["felt"] = json!("Private hope.");
+    note["shifts"] =
+        json!([{"toward":"reed","way":"closer","because":["this"],"note":"Private inference."}]);
+    let body = script(
+        &s,
+        &l,
+        &[
+            json!({"what":"They greeted each other."}),
+            note,
+            side("Plain."),
+        ],
+    )
+    .unwrap();
+    let serialized = serde_json::to_string(&body).unwrap();
+    assert!(!serialized.contains("Private"));
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    for run in runs.iter() {
+        let shape: Value = serde_json::from_str(&run.shape.schema.0).unwrap();
+        for key in ["felt", "shifts"] {
+            assert!(shape["properties"].get(key).is_none());
+        }
+    }
 }

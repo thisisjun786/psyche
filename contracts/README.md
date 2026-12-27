@@ -11,6 +11,7 @@ Cross-module schemas, data formats, and versions owned by the `contracts` produc
 
 ## Physical entry points
 
+- [Host pipe v1](host/README.md) defines the common JSONL requests, events and tests for one local session.
 - [`openapi/`](openapi/) contains `memory.yaml`, `permissions.yaml` and `world.yaml`.
 - `module-graph.json`: machine-readable DAG of product modules and their allowed dependencies (`python3 scripts/ci/check_module_graph.py`).
 - [`outlets.json`](outlets.json): every outlet a plug can stand in, with its fields, limits and fallback. It is written by [`psyche-outlets`](../crates/outlets/README.md#compare-contracts), so change the code and not the file.

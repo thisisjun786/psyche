@@ -22,7 +22,6 @@ fn bedtime(post: Option<&str>) -> Body {
         went: vec![],
         summary: None,
         post: post.map(String::from),
-        shifts: vec![],
         matters: vec![],
     })
 }

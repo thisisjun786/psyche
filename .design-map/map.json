@@ -359,7 +359,7 @@
         "0035",
         "0037"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "새 앱을 프시케 위에 얹을 때 프시케 내부를 뜯지 않고 제품 계약(contract) 폴더와 고정 호스트 인터페이스만으로 바로 연결한다.",
       "must_keep": [
@@ -372,7 +372,7 @@
         "새 앱을 붙일 때마다 프시케 내부 크레이트 타입을 직접 수정해야 하는 구현",
         "Psyche Core만 내부 비공개 경로를 쓰고 외부 앱에는 불완전한 API만 열어두는 구현"
       ],
-      "current_gap": "crates/contract의 선언 파서(unstable-1)는 존재하지만 외부 앱이 붙는 호스트 프로토콜과 2호 앱 검증이 아직 없다.",
+      "current_gap": "JSONL v1 is unstable. Raw clients bypassing Connection must stop sending words immediately on stop to avoid racing the built-in adapter.",
       "evidence": [],
       "decision_lines": [
         {
@@ -403,7 +403,12 @@
         23,
         133,
         134
-      ]
+      ],
+      "proof": {
+        "commit": "da87671fcd8f315b26cc55a0590b420a8ebc1d40",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace: 2128 passed, 50 skipped. Doctests: 17 passed. Node: 8 passed. 42 Rust/TS cases, Harbor and Psyche Core, pre-start refusal and stale-run isolation."
+      }
     },
     {
       "id": "core-slot/inter-app-handoff",
@@ -1315,7 +1320,7 @@
         "시간이 흐를 때 단순 랜덤 로그만 찍고 복귀 대화나 관계 해석과 연결되지 않는 구현",
         "감정·호감도 상태를 크래들 테이블에 직접 묶어 월드를 끄면 관계까지 사라지는 구현"
       ],
-      "current_gap": "crates/world/src/life에서 자정 경계·시간 진행(#90)이 구현 중이며 모이라이 감정·취향(#240)과의 분리 연결이 남았다.",
+      "current_gap": "확정된 만남만 복귀 대화에 쓰고 월드를 꺼도 모이라이가 따로 해석할 수 있음을 통합 검사로 확인했다. 실제 앱의 해석 연동(#240), 꺼 둔 동안의 대화 제외와 복구 불가 시 전체 작업 중지(#83·#103)가 남았다.",
       "evidence": [
         "atlas-people-agency",
         "atlas-people-encouragement",
@@ -1337,7 +1342,9 @@
       "live_paths": [
         "crates/world/src/life/",
         "crates/world/src/draw/",
-        "crates/outlets/"
+        "crates/outlets/",
+        "tests/icarus-kit/tests/world/living.rs",
+        "tests/icarus-kit/tests/world/plugs.rs"
       ],
       "ignore_paths": [
         "crates/world/src/world/",

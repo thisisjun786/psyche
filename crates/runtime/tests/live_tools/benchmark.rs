@@ -33,8 +33,8 @@ async fn gateway_driver() {
         .parse()
         .unwrap();
     assert_ne!(port, 0);
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal");
+    let path = PathBuf::from(env::var_os("XDG_STATE_HOME").unwrap()).join("journal");
+    assert!(!path.exists());
     let gateway = Gateway::from_env(
         Format::Messages,
         "gate".into(),
@@ -44,11 +44,18 @@ async fn gateway_driver() {
     .unwrap();
     let (mut parts, _, counts) = fixture(&path, gateway, false);
     parts.hidden.push("orchid 794".into());
-    parts.classify = |_| Kind::Read;
+    parts.classify = |name| {
+        assert_eq!(name, "lookup_sample");
+        Kind::Read
+    };
     let mut settings = opening("lookup_sample");
+    let mut schema: serde_json::Value = serde_json::from_str(&settings.tools[0].schema.0).unwrap();
+    schema["additionalProperties"] = false.into();
+    settings.tools[0].schema = Json(schema.to_string());
     settings.model = "deepseek-flash-latest".into();
     settings.effort = "high".into();
-    settings.max_output = 2048;
+    settings.max_output = 20384;
+    settings.grant.folder = env::current_dir().unwrap().to_str().unwrap().into();
     settings.grant.limits.ms = 60000;
     let app = Icarus::new(parts);
     let live = app

@@ -159,6 +159,7 @@ fn go_on(seat: &mut Pages, setting: &Setting, now: &mut At, steps: usize) {
             match block(living.next(&setting.owner, *now)).unwrap() {
                 Some(Todo::Ready(step, proposals)) => break (step, proposals),
                 Some(Todo::Ask(step, _)) => {
+                    assert!(!step.key.0.contains("/after/"), "asked to write it again");
                     let nothing = living.give_up(&step);
                     break (step, nothing);
                 }

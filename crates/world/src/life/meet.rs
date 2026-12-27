@@ -12,8 +12,12 @@ use contracts::run::{Asked, Runs, WorkerError};
 const TURN_MS: Ms = 30_000;
 
 /// Talks end on a whole minute, the finest time a character is told or can name.
-fn ends(at: Ms, turns: usize) -> Ms {
-    at.saturating_add(TURN_MS.saturating_mul(turns as Ms).next_multiple_of(60_000))
+fn ends(at: Ms, turns: u32) -> Ms {
+    at.saturating_add(
+        TURN_MS
+            .saturating_mul(turns.into())
+            .next_multiple_of(60_000),
+    )
 }
 
 pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
@@ -45,9 +49,9 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         Body::Turn(t) => {
             if let Some(Due::Turn { meeting, n, agent }) = due(setting, before)
                 && meeting == t.meeting
-                && n == t.n
-                && agent == t.agent
                 && let Some(r) = &mut life.meeting
+                && (n == t.n && agent == t.agent
+                    || n < t.n && r.open.encounter.agents.contains(&t.agent))
             {
                 r.turns.push(t.clone());
                 r.records.push(entry.seq);
@@ -112,11 +116,16 @@ fn first(life: &Life, o: &Open) -> usize {
         .unwrap_or_default()
 }
 
+/// The number of the last line. Lines taken back leave a gap before it.
+fn last(r: &Running) -> u32 {
+    r.turns.last().map_or(0, |t| t.n)
+}
+
 fn ending(setting: &Setting, r: &Running) -> Option<Ending> {
     match r.turns.as_slice() {
         [.., a, b] if a.words.is_none() && b.words.is_none() => Some(Ending::Silent),
         [.., a, _] if a.words.as_ref().is_some_and(|w| w.leaves) => Some(Ending::Left),
-        _ if r.turns.len() >= setting.rules.turns as usize => Some(Ending::Limit),
+        _ if last(r) >= setting.rules.turns => Some(Ending::Limit),
         _ => None,
     }
 }
@@ -134,7 +143,7 @@ pub(super) fn due(setting: &Setting, life: &Life) -> Option<Due> {
             .map_or_else(|| first(life, &r.open), |t| usize::from(t.agent == pair[0]));
         return Some(Due::Turn {
             meeting,
-            n: u32::try_from(r.turns.len()).ok()?.checked_add(1)?,
+            n: last(r).checked_add(1)?,
             agent: pair[i].clone(),
         });
     }
@@ -156,7 +165,7 @@ pub(super) fn ask(
 
 /// What the two leave with, at the times it can happen.
 fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
-    let until = ends(r.open.at, r.turns.len());
+    let until = ends(r.open.at, last(r));
     let mut agreed = answers::agreements(&r.turns);
     for offer in &mut agreed {
         // Nobody can set out before the talk is over, so "right now" means as soon as they can be there.
@@ -178,7 +187,7 @@ fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
 
 fn close(setting: &Setting, life: &Life, r: &Running) -> Close {
     let at = r.open.at;
-    let until = ends(at, r.turns.len());
+    let until = ends(at, last(r));
     Close {
         meeting: r.open.meeting.clone(),
         at,

@@ -479,6 +479,33 @@ fn a_talk_that_puts_off_sleep_can_cost_the_next_morning() {
 }
 
 #[test]
+fn a_line_taken_back_leaves_what_the_two_agreed_on_after_it() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    let mut l = start(&s);
+    let mut left = l.clone();
+    speak(&s, &mut l, say("Morning."));
+    speak(&s, &mut l, offer(at(0, 15, 0), "pier"));
+    speak(&s, &mut l, answer(2, true));
+    let turns = l.meeting.as_ref().unwrap().turns.clone();
+    for t in &turns[1..] {
+        push(&s, &mut left, &Body::Turn(t.clone()));
+    }
+    assert_eq!(left.meeting.as_ref().unwrap().turns, turns[1..]);
+    // The next line keeps its own number, and the talk is as long as it was.
+    let next = |l: &Life| due(&s, l);
+    assert_eq!(next(&left), next(&l));
+    speak(&s, &mut l, say("See you."));
+    speak(&s, &mut left, say("See you."));
+    let (whole, rest) = (finish(&s, &l), finish(&s, &left));
+    assert_eq!(rest.agreed.len(), 1);
+    assert_eq!(
+        (rest.agreed, rest.until, rest.ending),
+        (whole.agreed, whole.until, whole.ending)
+    );
+}
+
+#[test]
 fn about_one_plan_the_last_word_counts() {
     let mut s = setting();
     s.rules.turns = 4;

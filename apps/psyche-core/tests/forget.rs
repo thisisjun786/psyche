@@ -291,3 +291,63 @@ fn a_busy_store_cannot_hold_startup_indefinitely_or_acknowledge_a_forget() {
     assert_eq!(chat.arrivals(), before);
     assert!(chat.run(FORGET).contains("Forgot message"));
 }
+
+#[test]
+fn withdrawal_reaches_preexisting_forks_and_cached_replay() {
+    let mut chat = Chat::new();
+    let echo = json!({"type":"response.completed","response":{"output":[
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":format!("You wrote: {SECRET}")}]}
+    ]}});
+    chat.gateway = Gateway::new(vec![format!("data: {echo}\n\n")]);
+    assert!(chat.run(SECRET).contains(SECRET));
+    let out = support::binary()
+        .env("PSYCHE_HOME", chat.dir.path())
+        .args(["fork", "case", "branch"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let journals = || {
+        std::fs::read_dir(chat.dir.path().join("sessions"))
+            .unwrap()
+            .filter_map(|entry| std::fs::read_dir(entry.unwrap().path()).ok())
+            .flatten()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+            .map(|path| std::fs::read_to_string(path).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let originals = journals();
+    assert_eq!(originals.len(), 2);
+    assert!(
+        originals
+            .iter()
+            .all(|data| data.matches(SECRET).count() >= 2)
+    );
+
+    let mut rpc = chat
+        .command("rpc")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = rpc.stdin.take().unwrap();
+    for request in [
+        json!({"type":"prompt","id":1,"text":FORGET}),
+        json!({"type":"history","id":2}),
+        json!({"type":"replay","id":3,"after":0}),
+    ] {
+        writeln!(input, "{request}").unwrap();
+    }
+    drop(input);
+    let output = rpc.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let events = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        events.contains("forgotten") && events.contains("replayed"),
+        "{events}"
+    );
+    assert!(!events.contains("4829"), "stale public history or replay");
+    let after = journals();
+    assert_eq!(after.len(), 2);
+    assert!(after.iter().all(|data| !data.contains("4829")));
+}

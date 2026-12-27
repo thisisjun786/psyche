@@ -38,6 +38,25 @@ async fn old_snapshot_cannot_revive_a_withdrawn_message() {
 
         live.reject_unlogged_forget(seq);
         source.check(true, &world).await;
+        // A product trigger that silently skips one deletion must abort
+        // the entire withdrawal, including erasure of the engine record.
+        source
+            .db
+            .batch_execute(
+                "CREATE FUNCTION app.keep_copy() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RETURN NULL; END; $$;
+             CREATE TRIGGER keep_copy BEFORE DELETE ON app.embeddings
+             FOR EACH ROW EXECUTE FUNCTION app.keep_copy()",
+            )
+            .await
+            .unwrap();
+        live.reject_uncommitted_forget(seq);
+        source.check(true, &world).await;
+        source
+            .db
+            .batch_execute("DROP TRIGGER keep_copy ON app.embeddings")
+            .await
+            .unwrap();
         live.forget(seq);
         live.reopen(seq);
         source.check(false, &world).await;

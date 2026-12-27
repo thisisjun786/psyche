@@ -275,6 +275,25 @@ impl<'a> Core<'a> {
         }
     }
 
+    pub fn reject_uncommitted_forget(&self, seq: u64) {
+        let server = Gateway::new(vec![answer("Unexpected call.")]);
+        let before = self.log.checkpoint().unwrap();
+        let output = self
+            .run(&server, "source", "none")
+            .args(["--jsonl", FORGET])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let events = String::from_utf8(output.stdout).unwrap();
+        assert!(events.contains("withdrawal_unconfirmed"));
+        assert!(!events.contains("forgotten"));
+        assert!(server.requests().is_empty());
+        // The write-ahead ledger is durable even though PostgreSQL rolled
+        // back. A lost response is never evidence that nothing happened.
+        assert_ne!(self.log.checkpoint().unwrap(), before);
+        assert!(!self.entries("source").withdrawn.contains(&seq));
+    }
+
     pub fn forget(&self, seq: u64) {
         let server = Gateway::new(vec![answer("Unexpected call.")]);
         let before = self.log.checkpoint().unwrap();

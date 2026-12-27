@@ -42,6 +42,7 @@ fn open_at(engine: &Engine, chars: usize, now: u64) -> Vec<Note> {
         },
         &Cx {
             now: At(now),
+            utc_offset_min: None,
             deadline: At(now + 3000),
             cancel: Cancel::default(),
         },

@@ -43,6 +43,7 @@ pub(super) fn engine(seat: Arc<Seat>) -> Engine {
     ]
     .map(|(id, text)| Line {
         of: None,
+        utc_offset_min: None,
         source: source(id),
         at: At(5),
         what: What::Said {

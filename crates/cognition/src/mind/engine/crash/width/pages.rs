@@ -13,6 +13,7 @@ fn open_pages(seat: &Arc<Seat>, count: u64) -> Engine {
             lines: (start..count.min(start + 5))
                 .map(|n| Line {
                     of: None,
+                    utc_offset_min: None,
                     source: source(format!("line{n}")),
                     at: At(n + 1),
                     what: What::Said {

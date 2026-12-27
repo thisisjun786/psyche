@@ -48,6 +48,7 @@ fn talk(id: &str, words: &str) -> Talk {
         lines: vec![Line {
             source: source(id),
             of: None,
+            utc_offset_min: None,
             at: At(5),
             what: What::Said {
                 by: By::Person,
@@ -198,6 +199,7 @@ async fn drive(pg: bool) {
             },
             &Cx {
                 now: At(50),
+                utc_offset_min: None,
                 deadline: At(5000),
                 cancel: Cancel::default(),
             },

@@ -83,6 +83,7 @@ fn opening_keeps_the_standing_request_while_comparison_is_offline() {
         },
         &Cx {
             now: At(70),
+            utc_offset_min: None,
             deadline: At(3000),
             cancel: Cancel::default(),
         },

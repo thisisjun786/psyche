@@ -54,6 +54,7 @@ impl Journal {
             session: "edits".into(),
             lines: vec![Line {
                 of: None,
+                utc_offset_min: None,
                 source: source(id),
                 at: At(20),
                 what: What::Said {

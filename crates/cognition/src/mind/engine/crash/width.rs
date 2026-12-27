@@ -47,6 +47,7 @@ fn open(dir: &Path) -> (Arc<Seat>, Engine) {
                 session: format!("session{n}"),
                 lines: vec![Line {
                     of: None,
+                    utc_offset_min: None,
                     source: source("line"),
                     at: At(n),
                     what: What::Said {
@@ -287,6 +288,7 @@ fn check_restores_draw_context_and_fences_withdrawal() {
         lines: (0..25)
             .map(|n| Line {
                 of: None,
+                utc_offset_min: None,
                 source: source(format!("l{n}")),
                 at: At(n),
                 what: What::Said {
@@ -413,6 +415,7 @@ fn eight_chunks_of_one_talk_have_independent_draws_and_checks() {
         lines: (0..192)
             .map(|n| Line {
                 of: None,
+                utc_offset_min: None,
                 at: At(n),
                 source: SourceRef {
                     id: format!("source{n}"),
@@ -487,6 +490,7 @@ fn frozen_questions_commit_in_reverse_without_repeating_or_skipping_a_pair() {
         lines: (1..=16)
             .map(|n| Line {
                 of: None,
+                utc_offset_min: None,
                 source: source(format!("l{n}")),
                 at: At(n),
                 what: What::Said {

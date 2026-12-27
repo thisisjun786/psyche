@@ -54,6 +54,7 @@ fn timed(
         },
         &Cx {
             now: At(50),
+            utc_offset_min: None,
             deadline: At(2000),
             cancel: Cancel::default(),
         },

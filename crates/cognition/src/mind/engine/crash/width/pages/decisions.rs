@@ -27,6 +27,7 @@ fn open(dir: &Path) -> (Arc<Seat>, Engine) {
             lines: vec![Line {
                 source: source_line(n),
                 of: None,
+                utc_offset_min: None,
                 at: At(n),
                 what: What::Said {
                     by: By::Person,

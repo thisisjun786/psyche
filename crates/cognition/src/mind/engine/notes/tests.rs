@@ -148,6 +148,7 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
     let visible = sessions.snapshot(&key);
     let cx = Cx {
         now: At(1),
+        utc_offset_min: None,
         deadline: At(1000),
         cancel: Default::default(),
     };

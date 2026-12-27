@@ -73,6 +73,7 @@ fn opening_counts_whole_unicode_entries_and_only_marks_delivered_ranges() {
     };
     let cx = Cx {
         now: NOW,
+        utc_offset_min: None,
         deadline: At(4000),
         cancel: Cancel::default(),
     };
@@ -104,6 +105,7 @@ fn heard(worker: &Engine) -> String {
     };
     let cx = Cx {
         now: NOW,
+        utc_offset_min: None,
         deadline: At(2500),
         cancel: Cancel::default(),
     };

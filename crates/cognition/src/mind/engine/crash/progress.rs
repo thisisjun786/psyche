@@ -50,6 +50,7 @@ fn talks(count: usize) -> Arc<Talks> {
                 session: "s".into(),
                 lines: vec![Line {
                     of: None,
+                    utc_offset_min: None,
                     source: source(&format!("line{n}")),
                     at: At(n.try_into().unwrap()),
                     what: What::Said {

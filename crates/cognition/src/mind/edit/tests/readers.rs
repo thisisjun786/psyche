@@ -50,6 +50,7 @@ fn opening_shows_the_correction_without_the_obsolete_words() {
         },
         &Cx {
             now: At(100),
+            utc_offset_min: None,
             deadline: At(3100),
             cancel: Cancel::default(),
         },
@@ -72,6 +73,7 @@ fn a_reopened_session_excludes_only_the_retained_correction() {
     };
     let cx = Cx {
         now: At(100),
+        utc_offset_min: None,
         deadline: At(3100),
         cancel: Cancel::default(),
     };

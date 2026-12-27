@@ -103,6 +103,7 @@ mod tests {
         let owner = Owner::new("p", "Vexa", "A").unwrap();
         let line = |id: &str, what| Line {
             of: None,
+            utc_offset_min: None,
             source: SourceRef {
                 id: id.into(),
                 revision: 2,

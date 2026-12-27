@@ -1,7 +1,4 @@
 [package]
-# Core still owns the integration tests and benchmark in this folder.
-autotests = false
-autobenches = false
 name = "psyche-cognition"
 version.workspace = true
 edition = "2024"

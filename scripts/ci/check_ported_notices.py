@@ -27,24 +27,14 @@ COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer"
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
 SPDX = re.compile(r"SPDX-Licen[cs]e-Identifier:\s*([^\n]*?)\s*(?:-->|\*/)?\s*$", re.IGNORECASE)
-CORE = ("core/", "apps/psyche-core/")
+CORE = "apps/psyche-core/"
+CORE_LICENCE = CORE + "LICENSE"
 SUL = "LicenseRef-Sustainable-Use-1.0"
 RETIRED = "LicenseRef-LINA-Module-1.1"
 MIT_SHA256 = "83fb719678bf5598f0d141fb5a9afca1d30825e25498760af1cf3cd0dd5aa726"
 TERMS = b"## Sustainable Use License\n"
+SCOPE_SHA256 = "496c98ea9d39a96d667e558b0d85c7e18ea2f94688b7905d7ccc7cee6e071ce3"
 TERMS_SHA256 = "919f3c042e934ce1f258c85c6f99f0aa57c34e20cccb023dd95b0c41ebed564e"
-MIT_EXCEPTIONS = {
-    "core/src/application/affection.rs",
-    "core/src/application/context.rs",
-    "core/src/application/friendships.rs",
-    "core/src/application/inner_events.rs",
-    "core/src/application/inner_layer.rs",
-    "core/src/application/relationship_line.rs",
-    "core/src/application/self_refiner.rs",
-    "core/src/application/tastes.rs",
-    "core/src/memory/impact.rs",
-    "core/src/talk/bond_guard.rs",
-}
 ORIGIN = re.compile(
     r"\b(derived|copied|translated) from (https?://|(?:www|github|gitlab|codeberg|bitbucket)\.|[\w.-]+/[\w.-]+(?![\w.-])(?= *(?:$|[(,;@]|v?\d|under\b)))"
     r"|\blicensed under\b(?! (?:the )?LINA\b)"
@@ -58,22 +48,15 @@ def check_terms(root: Path, tracked: set[str]) -> list[str]:
         errors.append("LICENSE is missing: commit the plain MIT licence at the repository root")
     elif hashlib.sha256(licence.read_bytes()).hexdigest() != MIT_SHA256:
         errors.append("LICENSE: expected plain MIT text. Restore it and keep scope notes in README.md and docs/licenses.md.")
-    for folder in CORE:
-        if folder == "apps/psyche-core/" and not any(p.startswith(folder) for p in tracked):
-            continue
-        path = folder + "LICENSE"
-        file = root / path
-        if path not in tracked or not file.is_file() or file.is_symlink():
-            errors.append(f"{path} is missing: commit the approved core licence")
-            continue
-        data = file.read_bytes()
-        _, heading, body = data.partition(TERMS)
-        if hashlib.sha256(heading + body).hexdigest() != TERMS_SHA256:
-            errors.append(f"{path}: differs from the text the owner approved. Restore the original terms.")
-        elif folder == "apps/psyche-core/" and (root / "core/LICENSE").is_file() and data != (root / "core/LICENSE").read_bytes():
-            errors.append(f"{path}: copy core/LICENSE including the scope note")
-    for path in sorted(MIT_EXCEPTIONS - tracked):
-        errors.append(f"{path}: missing MIT exception. Check its new location and update docs/licenses.md.")
+    file = root / CORE_LICENCE
+    if CORE_LICENCE not in tracked or not file.is_file() or file.is_symlink():
+        errors.append(f"{CORE_LICENCE} is missing: commit the approved core licence")
+        return errors
+    scope, heading, body = file.read_bytes().partition(TERMS)
+    if hashlib.sha256(heading + body).hexdigest() != TERMS_SHA256:
+        errors.append(f"{CORE_LICENCE}: differs from the text the owner approved. Restore the original terms.")
+    elif hashlib.sha256(scope).hexdigest() != SCOPE_SHA256:
+        errors.append(f"{CORE_LICENCE}: restore the approved scope note")
     return errors
 
 
@@ -94,7 +77,7 @@ def declarations(root: Path, path: str, text: str) -> list[tuple[int, str]]:
                 target = ((root / path).parent / license_file).resolve()
                 if target == (root / "LICENSE").resolve():
                     result.append((1, "MIT"))
-                elif target in {(root / folder / "LICENSE").resolve() for folder in CORE}:
+                elif target == (root / CORE_LICENCE).resolve():
                     result.append((1, SUL))
     elif Path(path).name == "package.json":
         value = json.loads(text).get("license")
@@ -104,21 +87,18 @@ def declarations(root: Path, path: str, text: str) -> list[tuple[int, str]]:
 
 
 def check_source(root: Path, path: str, in_row: bool) -> list[str]:
-    exception = path in MIT_EXCEPTIONS
-    core = path.startswith(CORE) and not exception
+    core = path.startswith(CORE)
     expected = SUL if core else "MIT"
     try:
         text = (root / path).read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
-        if exception or path.startswith(("crates/cognition/", "crates/world/")) or path.endswith(".rs"):
+        if path.startswith(("crates/cognition/", "crates/world/")) or path.endswith(".rs"):
             return [f"{path}: cannot verify licence of unreadable source"]
         return []
     try:
         names = declarations(root, path, text)
     except (tomllib.TOMLDecodeError, json.JSONDecodeError) as error:
         return [f"{path}: cannot read licence metadata: {error}"]
-    if exception and (in_row or not any(n <= 2 and name == "MIT" for n, name in names)):
-        return [f"{path}: keep the MIT engine exception marked in the first two lines and outside inherited slices"]
     for number, name in names:
         ids = set(re.findall(r"[\w.-]+", name))
         if RETIRED in ids or (not core and SUL in ids) or (core and "MIT" in ids):
@@ -136,7 +116,7 @@ def check_source(root: Path, path: str, in_row: bool) -> list[str]:
 
 
 def check_mit_workspace(root: Path, tracked: list[str], run_tests: bool) -> list[str]:
-    """Check the engines and slot with neither core directory on disk."""
+    """Check the engines and slot without Psyche Core on disk."""
     with tempfile.TemporaryDirectory(prefix="psyche-mit-") as directory:
         workspace = Path(directory).resolve()
         for path in tracked:
@@ -174,7 +154,7 @@ def check_mit_workspace(root: Path, tracked: list[str], run_tests: bool) -> list
             # A shared target can reuse binaries with CARGO_MANIFEST_DIR pointing at a deleted copy.
             for command in (["check", "--all-targets"], ["test", "--locked"]):
                 if subprocess.run(["cargo", *command, "--workspace", "--target-dir", "target"], cwd=workspace).returncode:
-                    return [f"cargo {command[0]} failed without the core directories"]
+                    return [f"cargo {command[0]} failed without Psyche Core"]
         return errors
 
 
@@ -276,7 +256,7 @@ def check(root: Path, *, test_mit: bool = False, release_dir: Path | None = None
             errors.append(f"Cannot check the MIT workspace: {error}")
     elif test_mit:
         errors.append("Cargo.toml is missing: cannot test the MIT workspace")
-    own = {"lina-server": {"core/LICENSE"}}
+    own = {"lina-server": {CORE_LICENCE}}
 
     carried, all_carried, release = {}, set(), root / RELEASE_LIST
     if not release.is_file():
@@ -303,7 +283,7 @@ def check(root: Path, *, test_mit: bool = False, release_dir: Path | None = None
             if path != RELEASE_LIST and path not in named_notices and path not in all_carried:
                 errors.append(f"{path}: no row of {TABLE} names it as a notice file")
             continue
-        if path in {"core/LICENSE", "apps/psyche-core/LICENSE"}:
+        if path == CORE_LICENCE:
             continue
         if not in_row and NOTICE_NAME.match(Path(path).name):
             errors.append(f"{path}: a licence, notice or source-record file outside every row of {TABLE}")
@@ -324,7 +304,7 @@ def check(root: Path, *, test_mit: bool = False, release_dir: Path | None = None
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--test-mit", action="store_true", help="also build and test without either core directory")
+    parser.add_argument("--test-mit", action="store_true", help="also build and test without Psyche Core")
     parser.add_argument("--release-dir", type=Path, help="also verify every .tar.gz in a directory of release archives")
     args = parser.parse_args()
     errors = check(args.root, test_mit=args.test_mit, release_dir=args.release_dir)

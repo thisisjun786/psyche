@@ -5,8 +5,6 @@ version.workspace = true
 edition = "2024"
 publish = false
 license = "MIT"
-# The inherited SQL targets are registered by core.
-autotests = false
 
 [dependencies]
 contracts = { package = "psyche-outlets", path = "../outlets" }

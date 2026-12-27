@@ -38,8 +38,8 @@ A `turn`, `goal_turn` or `subagent` row also keeps `conversation_id`, since a le
 
 | Role | Used by | Access |
 | --- | --- | --- |
-| `lina` | `lina-core migrate`, `storage backup`, `keep`, `PATCH /agents/{agent}` | cluster superuser (`LINA_STORE_OWNER_DSN`) |
-| `lina_app` | `lina-core serve`, `storage check` (`LINA_STORE_DSN`) | scoped to `lina.agent_id` via `lina_agent_rows` / `public.lina_apply_agent_rls`; shared reads on `scope = 'agents'` and `*` rows; restrictive person/group `holder` RLS (`public.lina_apply_holder_rls`, `public.lina_current_holders()`, `public.lina_current_person()`) on every `memory` table with `agent_id`, `talk.conversations`, and `talk.messages`, plus owner-only restrictive RLS on `goals.goals`, `goals.todos`, `goals.decisions`, and `goals.decision_feedback` (unnamed-person default `lina.holder_default_owner` stays `'on'` until multi-person chat opens); `talk.stored_files()` gives the removal pass and `storage check` the distinct large-file pointers (sha256, size) of every agent's messages and nothing else of a message, not the message or its agent; any agent's scope may call it |
+| `lina` | migrations, backup and restore through the owner connection | cluster superuser |
+| `lina_app` | the running application | scoped to `lina.agent_id` via `lina_agent_rows` / `public.lina_apply_agent_rls`; shared reads on `scope = 'agents'` and `*` rows; restrictive person/group `holder` RLS (`public.lina_apply_holder_rls`, `public.lina_current_holders()`, `public.lina_current_person()`) on every `memory` table with `agent_id`, `talk.conversations`, and `talk.messages`, plus owner-only restrictive RLS on `goals.goals`, `goals.todos`, `goals.decisions`, and `goals.decision_feedback` (unnamed-person default `lina.holder_default_owner` stays `'on'` until multi-person chat opens); `talk.stored_files()` gives the removal pass and `storage check` the distinct large-file pointers (sha256, size) of every agent's messages and nothing else of a message, not the message or its agent; any agent's scope may call it |
 
 - Agent-scoped queries run inside `Store::scoped` (`SET LOCAL lina.agent_id`). Shared goal and dispatch queries run inside `Store::shared`, where RLS hides agent-private rows.
 - `memory.milestones` identifies a project page's deliverable, kind and occurrence. `memory.correct_milestone` records a claim and its evidence in the page's scope. A repeated source key returns the original claim. `memory.support_claim` attaches another line in that scope to the current claim by ID. `memory.milestone_due` reads the interval from recording up to, but excluding, replacement. Deleting the last supporting line removes the claim even from historical reads. The previous claim keeps its replacement time, so the current date stays unknown.
@@ -58,25 +58,17 @@ A `turn`, `goal_turn` or `subagent` row also keeps `conversation_id`, since a le
 
 ## Migrations
 
-`lina-core migrate` connects with `LINA_STORE_OWNER_DSN` and applies pending `NNNN_<name>.sql` files from `crates/storage/postgres/migrations/` inside individual transactions recorded in `public.schema_migrations`.
+The files in `crates/storage/postgres/migrations/` are the published schema history. Apply each `NNNN_<name>.sql` with the owner connection in its own transaction and record it in `public.schema_migrations`. The original server and its `migrate` command were removed ([#34](https://github.com/thisisjun786/psyche/issues/34)). CI replays the chain and rehearses the latest upgrade with `crates/storage/tests/upgrade.sh`. A seat runs its own migrations in `crates/seat-pg/`.
 
 - Never edit or delete an already applied migration.
 - Never add destructive `DROP`, `DELETE`, or `TRUNCATE` statements (`scripts/ci/check_migration_data.py`). Reviewed drops must be listed in `REVIEWED_DROPS` in that script; `CASCADE`, `DELETE`, and `TRUNCATE` remain rejected.
-- Migration `0206` moves tables to domain schemas and drops the old schemas (`brain`, `channel`, `reports`, `roster`, `vec`, `work`) once empty. `lina-core migrate` moves `schema_migrations` from `memory` to `public` once before reading it.
-- Migrations `0002`, `0003`, and `0015` grant to `honcho` (dropped by `0204`), and `0016` creates `lina_refiner` (dropped by `0205`). Because PostgreSQL roles are cluster-wide, `lina-core migrate` creates `honcho` without login on fresh stores before `0002`, and `0204`/`0205` drop each role once no other database in the cluster holds grants to it.
+- Migration `0206` moves tables to domain schemas and drops the old schemas (`brain`, `channel`, `reports`, `roster`, `vec`, `work`) once empty. A store from before the split keeps `schema_migrations` in `memory`. Move it to `public` before reading it.
+- Migrations `0002`, `0003`, and `0015` grant to `honcho` (dropped by `0204`), and `0016` creates `lina_refiner` (dropped by `0205`). Because PostgreSQL roles are cluster-wide, create `honcho` without login on a fresh store before `0002`, and `0204`/`0205` drop each role once no other database in the cluster holds grants to it.
 - New migrations must take the next number above `main` before merging (`scripts/ci/check_migration_numbers.py`). Out-of-order files below the highest applied version are refused.
 
 ## Backups and integrity checks
 
-```sh
-lina-core storage backup <folder> --forge <git url with {repo}> [--store-container <name>] [--record <name>]
-lina-core storage check --forge <git url with {repo}> [--record <name>]
-lina-core storage restore <folder> <date> --forge <git url with {repo}> [--store-container <name>]
-lina-core data report <file> [--before <report>]
-```
+[`psyche-storage`](../crates/storage/README.md#recovering-a-postgresql-installation) captures, verifies and restores an installation. `Plan::upgrade` rehearses an upgrade on a restored copy and compares the contents first.
 
-- `data report` inspects all user tables inside one read-only snapshot transaction (`LINA_STORE_OWNER_DSN`), recording column lists, row counts, and order-independent MD5 row digests. With `--before`, it exits `0` only on `"only additions"` and `1` if any row changed or vanished. Two kinds of rows a migration writes again in place count as `rewritten by a migration`: a table `crates/storage/postgres/renames.tsv` marks `rows`, when the report was taken before it moved; and a column a migration of `IN_PLACE` in `core/src/data_report.rs` sets from one value to another (`0212`, `public.events.source`), only when that migration ran after the report and only for the rows its transaction wrote (their `xmin` is its ledger row's), which must hold the new value and, with the old one put back, give the report's count and digest.
-- `storage backup` and `storage check` take the sign-in to a Git host from `LINA_FORGE_SIGN_IN`.
-- `storage backup` writes `db.dump` (`pg_dump`, or the store container's with `--store-container`) and Forge bundles under `<folder>/<UTC date>/`. `storage check` verifies DB, Forge refs/blobs, and large-file objects, after a restore or at any time. Their results are stored: always for a backup you run yourself, only with `--record` for a check.
-- `storage restore` puts a set with a `manifest.json` into a clean cluster, roles and grants included, and applies newer withdrawals before the store opens. `public.backup_runs` keeps one row for each backup the core started by itself, and `public.installation` holds the id that ties `withdrawals.json` to this store. `world.agent_server_changes` keeps when each tool server last came onto an agent's list or left it, written by a trigger on `world.agents`. A `memory.forgotten` row a restore replayed has no `order_message_id`.
-- Restoring by hand a dump taken before migration `0204` or `0205` into a fresh cluster requires `CREATE ROLE honcho NOLOGIN` (pre-`0204`) or `CREATE ROLE lina_refiner NOLOGIN` (pre-`0205`) first; `lina-core migrate` drops them afterward.
+- `public.backup_runs` and `public.installation` keep the original server's backup history and store ID. `world.agent_server_changes` keeps when each tool server last came onto an agent's list or left it, written by a trigger on `world.agents`.
+- Restoring by hand a dump taken before migration `0204` or `0205` into a fresh cluster requires `CREATE ROLE honcho NOLOGIN` (pre-`0204`) or `CREATE ROLE lina_refiner NOLOGIN` (pre-`0205`) first. Those migrations drop them afterward.

@@ -2,7 +2,7 @@
 
 > [Larnax](../README.md)
 
-These manifests describe how an inherited host integration packages work for a worker. The standalone [`psyche-method` kit API](../src/kit.rs) does not parse these files. Each kit is one folder, `crates/method/kits/<kind>/`, with four parts.
+These manifests describe how a host packages work for a worker. The standalone [`psyche-method` kit API](../src/kit.rs) does not parse these files. Each kit is one folder, `crates/method/kits/<kind>/`, with four parts.
 
 | Part | Where | What it holds |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Review kit changes through a pull request. Keep shared kits immutable at runtime
 
 ## The manifest
 
-`kits::parse` in [`crates/method/src/platform/assets/kits.rs`](../src/platform/assets/kits.rs) reads a manifest from the text the build holds and opens no file. Every key is required except `writes` and `unavailable`, and an unknown key is refused, so a kit states what it does not use with an empty value.
+A host parses a manifest from the text its build holds. Every key is required except `writes` and `unavailable`, and an unknown key is refused, so a kit states what it does not use with an empty value.
 
 ```yaml
 kind: sample
@@ -59,9 +59,9 @@ origin: {source: lina, commit: lina, approval: merge, sandbox: true}
 | `checks.proof` | Deterministic checks the host runs again or verifies itself: `forge` (the forge's check of the branch), `artifacts` (the files the result names), `rerun: <skill>/<path>` (a script one of the kit's skills ships, by its path under [`../skills/`](../skills/)). |
 | `checks.judged` | Checks a model judges, by name. |
 | `result.artifacts` | What a finished run names under `artifacts` in `RESULT.md`. |
-| `origin` | Where the kit comes from. Keep the four bundled values above exactly as written. The source and commit are fixed identifiers in the inherited parser. A plugin gives an https `source`, the full `commit` it is pinned to, `approval: owner` and `sandbox: true`. |
+| `origin` | Where the kit comes from. Keep the four bundled values above exactly as written. The source and commit are fixed identifiers. A plugin gives an https `source`, the full `commit` it is pinned to, `approval: owner` and `sandbox: true`. |
 
-Rules the parser holds:
+Rules a host parser holds:
 
 - A name (a kind, skill, tool, secret, step, check or artifact) is 1 to 64 ASCII letters, digits, `.`, `_` and `-`, and starts with a letter or digit. It is a YAML string, so a name such as `123` or `null` is written in quotes.
 - A skill stands in one of the four skill lists, once.
@@ -83,7 +83,7 @@ The manifest is the ceiling, and the owner's config chooses inside it. A config 
 
 ## Which skills a run is given
 
-`Skills::gives(name, requested, kits)` answers for one skill, where `requested` holds the skills the task names and `kits` are the kits shipped beside this one (`kits::bundled()`):
+For one skill, the skills the task names and the kits shipped beside this one decide:
 
 1. A skill under `never` is not given.
 2. A skill under `entry` is given.
@@ -93,13 +93,11 @@ The manifest is the ceiling, and the owner's config chooses inside it. A config 
 
 The same answer applies to a skill another skill calls.
 
-## Inherited checks on this folder
+## Checks on this folder
 
-The [standalone test configuration](../Cargo.toml) excludes the application harness described here.
+`crates/method/tests/shipped.rs` reads every kit folder here and fails when one lacks a part: a manifest whose `kind` is the folder name, a sample config that is a YAML mapping, a skill folder for each name in the four skill lists, and the file of each `rerun` script. It does not check every field of the table above. A host parser does.
 
-`crates/method/tests/kits.rs` reads every kit folder here and fails when one lacks a part: a manifest that parses, a sample config that is a YAML mapping, a skill folder for each name in the four skill lists, and the file of each `rerun` script. It parses the example above too. `kits::bundled()` holds the manifest of every kit folder here, and the same tests fail when a folder is missing from it, so a new kit adds its manifest there.
-
-The kit tests check relative Markdown links starting with `./` or `../` in skill pages and explicit principle names. They also flag links to skills the same kit never provides. References in ordinary prose can be missed.
+It also checks relative Markdown links starting with `./` or `../` in skill pages and explicit principle names, and flags links to skills the same kit never provides. References in ordinary prose can be missed.
 
 ## What a change reaches
 

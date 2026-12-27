@@ -66,7 +66,7 @@ RULE_FIXTURES: dict[str, RuleFixture] = {
         ],
     ),
     "rust-ignored-test": RuleFixture(
-        "core/src/sample.rs",
+        "crates/storage/src/sample.rs",
         [
             "#[ignore]\n#[test]\nfn skipped() {}\n",
             '#[ ignore = "flaky" ]\n#[test]\nfn flaky() {}\n',
@@ -82,7 +82,7 @@ RULE_FIXTURES: dict[str, RuleFixture] = {
         ],
     ),
     "rust-prod-stub": RuleFixture(
-        "core/src/sample.rs",
+        "crates/storage/src/sample.rs",
         [
             "pub fn pending() {\n    todo!();\n}\n",
             'pub fn missing() -> i32 {\n    unimplemented!("wire later")\n}\n',
@@ -360,14 +360,14 @@ def test_cli_exits_one_on_rust_prod_stub_after_inline_test_mod(tmp_path: Path):
     _write_files(
         tmp_path,
         {
-            "core/src/sample.rs": source,
-            "core/src/tests.rs": "fn test_only() { todo!(); }\n",
-            "core/tests/integration.rs": "fn int_only() { unimplemented!(); }\n",
+            "crates/storage/src/sample.rs": source,
+            "crates/storage/src/tests.rs": "fn test_only() { todo!(); }\n",
+            "crates/storage/tests/integration.rs": "fn int_only() { unimplemented!(); }\n",
         },
     )
     proc = _run_cli(tmp_path)
     assert proc.returncode == 1, proc.stdout + proc.stderr
-    assert "::error file=core/src/sample.rs,line=8::[rust-prod-stub]" in proc.stdout
+    assert "::error file=crates/storage/src/sample.rs,line=8::[rust-prod-stub]" in proc.stdout
     assert "1 error(s), 0 warning(s)" in proc.stdout
 
 
@@ -392,14 +392,14 @@ def test_cli_scopes_inner_cfg_test_to_enclosing_module(tmp_path: Path):
     _write_files(
         tmp_path,
         {
-            "core/src/scoped.rs": source,
-            "core/src/file_test_only.rs": "#![cfg(test)]\nfn skipped() { todo!(); }\n",
+            "crates/storage/src/scoped.rs": source,
+            "crates/storage/src/file_test_only.rs": "#![cfg(test)]\nfn skipped() { todo!(); }\n",
         },
     )
     proc = _run_cli(tmp_path)
     assert proc.returncode == 1, proc.stdout + proc.stderr
-    assert "::error file=core/src/scoped.rs,line=2::[rust-prod-stub]" in proc.stdout
-    assert "::error file=core/src/scoped.rs,line=14::[rust-prod-stub]" in proc.stdout
+    assert "::error file=crates/storage/src/scoped.rs,line=2::[rust-prod-stub]" in proc.stdout
+    assert "::error file=crates/storage/src/scoped.rs,line=14::[rust-prod-stub]" in proc.stdout
     assert "line=9" not in proc.stdout
     assert "file_test_only.rs" not in proc.stdout
     assert "2 error(s), 0 warning(s)" in proc.stdout
@@ -435,14 +435,14 @@ def test_cli_bounds_cfg_test_on_variants_fields_and_match_arms(tmp_path: Path):
     _write_files(
         tmp_path,
         {
-            "core/src/outbound.rs": outbound_like,
-            "core/src/arms.rs": struct_and_match,
+            "crates/storage/src/outbound.rs": outbound_like,
+            "crates/storage/src/arms.rs": struct_and_match,
         },
     )
     proc = _run_cli(tmp_path)
     assert proc.returncode == 1, proc.stdout + proc.stderr
-    assert "::error file=core/src/outbound.rs,line=8::[rust-prod-stub]" in proc.stdout
-    assert "::error file=core/src/arms.rs,line=11::[rust-prod-stub]" in proc.stdout
+    assert "::error file=crates/storage/src/outbound.rs,line=8::[rust-prod-stub]" in proc.stdout
+    assert "::error file=crates/storage/src/arms.rs,line=11::[rust-prod-stub]" in proc.stdout
     assert "line=10" not in proc.stdout
     assert "2 error(s), 0 warning(s)" in proc.stdout
 

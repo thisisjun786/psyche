@@ -8,30 +8,24 @@ When a missing check starts running, update this page and its workflow in the sa
 
 | What | Why | When it comes back |
 | --- | --- | --- |
-| `core/` | It includes texts and data of LINA, so it is named under `exclude` in `Cargo.toml` | When these places are cut |
 | Live rollback rehearsal | [The protected trial](https://github.com/thisisjun786/psyche/actions/runs/51929272411) covered three checks. The current four-check recovery path runs against local merge histories and recorded Actions responses | Rehearse the four checks on a protected trial branch |
 | Dependabot | No update configuration is installed. Rust workspace already checks dependency licenses with `cargo deny check` | Configure updates for Psyche's own manifests |
 
 ## Cradle
 
-The `psyche-world` crate builds and its tests run in CI. The older World simulation in `crates/world/` is not part of it: its modules still use the core's store and model client.
-The excluded `core` package points to these sources and to the `world_runner` and `world_runner_live`
-tests. CI builds neither that simulation nor those tests. The live test also needs `real-model`
-and model credentials.
+The `psyche-world` crate builds and its tests run in CI.
 
 ## Mnemosyne
 
-The PostgreSQL job rehearses the store upgrade with `crates/storage/tests/upgrade.sh` and then runs the recovery suite in `crates/storage/tests/recovery.rs`, including local Git restoration. The separate links suite needs a disposable Neo4j Query API endpoint in addition to PostgreSQL. The older CLI and memory suite still depend on the excluded core.
+The PostgreSQL job rehearses the store upgrade with `crates/storage/tests/upgrade.sh` and then runs the recovery suite in `crates/storage/tests/recovery.rs`, including local Git restoration. The separate links suite needs a disposable Neo4j Query API endpoint in addition to PostgreSQL.
 
 The four server restart tests in `crates/seat-pg/tests/server.rs` need the private container and volume managed by `crates/seat-pg/tests/live.sh`. The CI job uses a shared PostgreSQL service and cannot kill it during other suites.
 
 ## Larnax
 
-The workspace runs the method library and `crates/method/tests/layers.rs`. The legacy kit harness in `crates/method/tests/kits.rs` still imports the excluded core's kit and spending APIs.
+The workspace runs the method library, `crates/method/tests/layers.rs` and `crates/method/tests/shipped.rs`. No test here parses every field of a kit manifest or scenario ([#353](https://github.com/thisisjun786/psyche/issues/353)).
 
 ## Moirai
-
-Database-backed interpretation and recall in `crates/cognition/src/memory/` and `crates/cognition/src/application/` still depend on the excluded core. Until the core builds, `autotests = false` and `autobenches = false` keep `crates/cognition/tests/` and `crates/cognition/benches/` out of the cognition crate. The core manifest and harness own them. The history and person grounding tests still need the missing `confirmation.sql` fixture.
 
 The offline model test in `crates/embed/tests/offline.rs` requires both default models in `PSYCHE_EMBED_CACHE`. CI does not download them.
 

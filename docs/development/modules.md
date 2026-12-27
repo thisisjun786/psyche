@@ -68,11 +68,6 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 | `psyche-method` | [`crates/method/`](../../crates/method/README.md) | Larnax | MIT | Larnax method selection, package review and kit checks |
 | `psyche-mock-magpie` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | RIYA | MIT | Local HTTP server for deterministic model tests |
 
-## Legacy folders
-
-- `core/`: excluded from `Cargo.toml`; holds unmigrated code from the original product tracked in [not-running-yet.md](not-running-yet.md).
-- `crates/cognition/src/memory/`, `crates/cognition/src/application/`, `crates/world/src/world/`, `crates/storage/src/cli/`: uncompiled legacy files kept beside the live crates until migration completes.
-
 ## Record ownership
 
 A shared event belongs to the world engine (Cradle). The cognition engine (Moirai) interprets an agent's permitted observations and owns what they mean to it, including affection, friendship and tastes ([0034](../decisions/0034-psyche-proposes-core-commits.md)). The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.

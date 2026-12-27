@@ -22,8 +22,8 @@ from collections import Counter
 from pathlib import Path
 
 CROSSINGS = ".github/psyche-crossings.txt"
-# Where LINA keeps or kept files. A path in here is LINA's when this repository does not have it, as with the half of core/
-# that was deleted. A first part alone, such as core/ or apps/, is too common in other projects.
+# Where LINA keeps or kept files. A path in here is LINA's when this repository does not have it, as with core/, which
+# was deleted. A first part alone, such as core/ or apps/, is too common in other projects.
 PRODUCT_PATHS = (
     "agents/prompts", "behavior-engine/prompts", "crates/behavior/base",
     "apps/client", "apps/dist", "apps/glasses", "apps/native", "apps/scripts", "apps/web", "contracts/openapi",

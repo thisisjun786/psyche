@@ -1,42 +1,8 @@
-# Core domain crossings tracked by scripts/ci/check_domain_boundaries.py. Permanent allowances are separate below.
+# Domain crossings tracked by scripts/ci/check_domain_boundaries.py. Permanent allowances are separate below.
 # One crossing per line: <path> <use|read|write|call> <target> [<count>], as the script's docstring defines.
 # The list only shrinks: when code stops crossing, run the script with --shrink, so the crossing cannot come back.
 # An added line accepts a new crossing; the pull request says why the owning domain's code cannot serve it.
-core/src/memory/people.rs use crate::goals::cards
-core/src/memory/people.rs use crate::goals::cards::identity
-core/src/memory/people.rs use crate::goals::cards::keeper
-core/src/memory/people.rs use crate::goals::cards::open_identity
-core/src/memory/people.rs use crate::goals::cards::update_identity
 # Existing crossings found when coverage expanded to all core files, lina-node and SQL definitions (lina#1874).
-core/src/platform/models/model.rs read goals.goals
-core/src/application/services/mcp.rs write permissions.mcp_results
-core/src/adapters/tools/open.rs call memory.open_channel_message
-core/src/adapters/tools/open.rs call memory.read_span
-core/src/adapters/tools/open.rs call memory.span_readable
-core/src/adapters/tools/open.rs read goals.decisions
-core/src/adapters/tools/open.rs read goals.goals 2
-core/src/adapters/tools/open.rs read goals.todos
-core/src/adapters/tools/open.rs read memory.lines
-core/src/adapters/tools/open.rs read memory.pages
-core/src/adapters/tools/open.rs read memory.sources
-core/src/adapters/tools/open.rs read memory.spans
-core/src/adapters/tools/remember.rs call memory.page_of
-core/src/adapters/tools/remember.rs call memory.remember_line
-core/src/adapters/tools/remember.rs read memory.lines
-core/src/adapters/tools/rule.rs call memory.record_standing_rule
-core/src/adapters/tools/rule.rs call memory.rule_reason
-core/src/adapters/tools/rule.rs read memory.corrections
-core/src/adapters/tools/rule.rs read memory.standing_rules 3
-core/src/adapters/tools/rule.rs write memory.corrections
-core/src/adapters/tools/search.rs call memory.fold
-core/src/adapters/tools/search.rs call memory.search
-core/src/adapters/tools/search.rs call memory.search_channels
-core/src/adapters/tools/search.rs call memory.term
-core/src/adapters/tools/search.rs read memory.line_sources
-core/src/adapters/tools/search.rs read memory.lines
-core/src/adapters/tools/search.rs read memory.pages
-core/src/application/evaluation/voice.rs read goals.items
-core/src/application/evaluation/voice.rs read goals.todos
 crates/storage/postgres/migrations/0206_domain_schemas.sql:memory.taste_check_evidence read talk.messages
 crates/storage/postgres/migrations/0269_extraction_outbox.sql:memory.expand_turns read talk.messages
 crates/storage/postgres/migrations/0269_extraction_outbox.sql:memory.kept_for_source read talk.messages
@@ -84,24 +50,6 @@ crates/storage/postgres/migrations/0384_channel_records.sql:memory.promotion_evi
 crates/storage/postgres/migrations/0384_channel_records.sql:talk.settle_mail_report read memory.routine_bindings
 # Permanent allowances. Keep each scoped to the listed operation and count.
 # In 0281, permissions.withdraw_grounds enforces the same source integrity through the transition table gone.
-core/src/main.rs read talk.conversations  # permanent: data lines restores missing session lines
-core/src/main.rs read talk.session_lines  # permanent: data lines restores missing session lines
-core/src/application/upkeep/removal.rs call talk.stored_files  # permanent: removal checks stored references before deleting files
-core/src/application/upkeep/removal.rs read goals.artifacts 2  # permanent: removal checks stored references before deleting files
-core/src/application/upkeep/removal.rs read goals.runs 2  # permanent: removal checks stored references before deleting files
-crates/storage/src/cli/storage_check.rs call talk.stored_files  # permanent: storage checks verify references across schemas
-crates/storage/src/cli/storage_check.rs read goals.artifacts  # permanent: storage checks verify references across schemas
-crates/storage/src/cli/storage_check.rs read goals.pull_request_checks  # permanent: storage checks verify references across schemas
-crates/storage/src/cli/storage_check.rs read goals.pull_requests  # permanent: storage checks verify references across schemas
-crates/storage/src/cli/storage_check.rs read goals.runs 2  # permanent: storage checks verify references across schemas
-core/src/store.rs call talk.recover_turns  # permanent: startup settles interrupted turns under the core lock
-core/src/application/evaluation/voice.rs write goals.todos  # permanent: voice check prepares and retires fixtures
-core/src/application/evaluation/voice.rs write memory.lines  # permanent: voice check prepares and retires fixtures
-core/src/application/evaluation/voice.rs write memory.pages  # permanent: voice check prepares and retires fixtures
-core/src/application/evaluation/voice.rs write talk.conversations  # permanent: voice check prepares and retires fixtures
-core/src/application/evaluation/voice.rs write talk.messages 2  # permanent: voice check prepares and retires fixtures
-core/src/application/evaluation/voice.rs write talk.turns  # permanent: voice check prepares and retires fixtures
-core/src/application/evaluation/voice.rs write world.agents 3  # permanent: voice check prepares and retires fixtures
 crates/storage/postgres/migrations/0383_forget_expand_ask_results.sql:talk.forget_message read memory.forgotten
 crates/storage/postgres/migrations/0383_forget_expand_ask_results.sql:talk.forget_message read memory.line_sources
 crates/storage/postgres/migrations/0383_forget_expand_ask_results.sql:talk.forget_message read memory.lines

@@ -31,11 +31,6 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 | Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |
 | Plans for model gateway and terminal screen | `model-gateway/`, `terminal/` |
 
-## Legacy folders (do not use as specs for new work)
-
-- `core/` (excluded from `Cargo.toml`) remains only until remaining pieces finish migrating.
-- Inside `crates/cognition/`, `crates/cognition/src/memory/` and `crates/cognition/src/application/` are legacy LINA code outside `lib.rs`. Inside `crates/world/`, `crates/world/src/world/` is legacy simulation code.
-
 ## Live model baseline
 
 Whenever Psyche calls a live LLM in a test, benchmark, or evaluation, use `deepseek-flash-latest` with `high` reasoning effort via the `experiential` API (`https://api.experientiallabs.ai/v1`) as the official baseline.
@@ -52,7 +47,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
 - Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 21 workspace crates and doctests.
 
-See [current gaps](docs/development/not-running-yet.md) for what still depends on legacy folders.
+See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 
 For documentation and repo invariants:
 
@@ -73,7 +68,7 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
   cannot grant permission. Preserve the core's ability to stop work.
 - If a call ends without a receipt, establish what happened before retrying
   an external action. Cover the uncertain outcome in a test.
-- Keep MIT engine crates independent of `apps/psyche-core/` and `core/` ([0038](docs/decisions/0038-licence-boundary.md)).
+- Keep MIT engine crates independent of `apps/psyche-core/` ([0038](docs/decisions/0038-licence-boundary.md)).
 
 Use the [module map](docs/development/modules.md) for ownership details and
 the [decision records](docs/decisions/README.md) for durable boundary rules.

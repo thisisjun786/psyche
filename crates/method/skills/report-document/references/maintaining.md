@@ -22,4 +22,4 @@ The trial sends each source file to the gateway. Use files that may go there.
 
 ## Rollback
 
-Revert the change that added `report_guide`. By hand, all of this goes together: `core/src/adapters/tools/report_guide.rs` with its registration in `tools.rs`, its name in `core/src/talk/attempts.rs` and `core/src/talk/run.rs`, the length limit in `core/src/adapters/tools/report/length.rs` (its test compiles in `scripts/length-cases.json`), this folder, its name in `crates/method/kits/code/manifest.yaml`, the KP notice rows, and the names in the tests that list tools and skills. `report` then needs its definition back in `core/src/adapters/tools/report.rs`. Reports already written stay as they are.
+Revert the change that added `report_guide` in the host, with its registration and length limit. Remove this folder, its name in `crates/method/kits/code/manifest.yaml` and the KP notice rows in the same change. The host's `report` tool then needs its own definition back. Reports already written stay as they are.

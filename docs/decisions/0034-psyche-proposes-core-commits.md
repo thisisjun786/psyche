@@ -48,6 +48,6 @@ Much of Mnemosyne and Larnax is still inside the core's code. Backup, restore an
 
 Larnax does not yet test everything it hands out: a skill that an agent writes is [active at once](https://github.com/lina-system/lina/issues/2606). Official methods still change only through a reviewed release, whatever an agent learns.
 
-Affection, friendship and tastes moved from the world code to `core/src/memory/` ([issue 3069](https://github.com/lina-system/lina/issues/3069)).
+Affection, friendship and tastes moved from the world code to the memory code ([issue 3069](https://github.com/lina-system/lina/issues/3069)).
 
 A later change must keep a model out of the foundation engines, and must keep the commit of every record in the core.

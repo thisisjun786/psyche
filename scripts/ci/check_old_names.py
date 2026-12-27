@@ -95,8 +95,8 @@ CHANNEL_FORMS = re.compile(
 CHANNEL_WORD = re.compile(r"(?i)[\w./:<>{}$-]*channel[\w./:<>{}-]*")
 # A name in code: a path, a file, a flag, a field, a type.
 CHANNEL_NAME = re.compile(r"[_<{$]|::|^-|^/|\w\.\w|/.*/|[a-z]Channel|Channels?[A-Z]")
-# The domain's own files, where the bare word is the messenger: a path that names it, and the readers of each messenger.
-CHANNEL_HOMES = re.compile(r"(?i)channel|^core/src/memory/readers\b")
+# The domain's own files, where the bare word is the messenger: a path that names it.
+CHANNEL_HOMES = re.compile(r"(?i)channel")
 # Path prefixes that use the word otherwise on purpose, and why.
 CHANNEL_EXCEPTIONS = {
     "apps/web/tests/chat-layout.spec.ts": "the channels of a CSS colour",
@@ -153,33 +153,22 @@ ALLOWED = {
     # The node program moves the folder and the marker the earlier program wrote.
     "services/node/src/main.rs": {"program"},
     "services/node/src/skills.rs": {"program"},
-    "core/tests/node_suite.rs": {"program"},
     "docs/core/nodes.md": {"program"},
-    # The core refuses the earlier header.
-    "core/tests/goals_suite/cors.rs": {"header"},
-    # `migrate` moves its ledger from the old schema, and the tests write stores and reports of before the move.
-    "core/src/main.rs": {"store"},
     # Before it goes back to an older release, the restore script reads that release's store.
     "deploy/server/install.sh": {"store"},
     "scripts/release/check_upgrade.sh": {"store"},
-    "core/tests/memory_suite/migrate.rs": {"store", "settings key", "events source"},
-    "crates/storage/tests/memory_suite/data_report.rs": {"store", "events source"},
-    # The core moves each agent's folder once, and the notes say where it was.
-    "core/src/world/folders.rs": {"agent folder"},
-    "core/src/adapters/serve.rs": {"agent folder"},
     "docs/core/README.md": {"agent folder"},
-    # The migration renames the events' source, and its test seeds the old one.
+    # The migration renames the events' source.
     f"{MIGRATIONS}0212_events_source_goals.sql": {"events source"},
     # An applied migration names the node table where it was, and 0220 moves the platform tables to public.
     f"{MIGRATIONS}0213_todo_default.sql": {"store"},
     f"{MIGRATIONS}0220_platform_tables.sql": {"store"},
-    # These migrations and the upgrade fixture use the summary tree before its move to memory.
+    # These migrations use the summary tree before its move to memory.
     f"{MIGRATIONS}0248_search_forgotten_lines.sql": {"store"},
     f"{MIGRATIONS}0311_embeddings_2048.sql": {"store"},
     f"{MIGRATIONS}0312_search_width_cast.sql": {"store"},
     f"{MIGRATIONS}0321_forget_source.sql": {"store"},
     f"{MIGRATIONS}0336_summary_tree.sql": {"store"},
-    "crates/cognition/tests/memory_suite/summaries.rs": {"store"},
     # These applied migrations name the channel tables and functions in memory, and 0384 moves them to channels.
     f"{MIGRATIONS}0254_channel_confirmation.sql": {"store"},
     f"{MIGRATIONS}0281_withdrawn_decisions.sql": {"store"},
@@ -211,8 +200,6 @@ ALLOWED = {
     f"{MIGRATIONS}0451_world_misreading_and_counted_silence.sql": {"store"},
     f"{MIGRATIONS}0453_memory_exclusions.sql": {"store"},
     f"{MIGRATIONS}0461_cognition_owns_affection.sql": {"store"},
-    "crates/cognition/tests/fixtures/affection_before_0461.sql": {"store"},
-    "crates/cognition/tests/memory_suite/affection_moves.rs": {"store"},
     # Dated research records say where these tables were when they were read.
     "docs/research/2166-long-term-behaviour.md": {"store"},
     "docs/research/2166-seed-and-rubric.md": {"store"},

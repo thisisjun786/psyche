@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Modified from `core/src/adapters/wire/landlock.rs` (Copyright (c) 2026 LINA).
+//! Modified from the original `wire/landlock.rs` (Copyright (c) 2026 LINA).
 //! The shell requires signal scoping, a fixed runtime and a syscall allowlist
 //! in addition to the filesystem rules.
 //! Descendants may start new sessions. The worker must remain a child

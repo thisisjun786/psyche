@@ -97,9 +97,7 @@ and its material into a checked proposal. Today it uses one tool-free private
 run with a stable lane and fixed instructions. Only input varies. A test
 substitutes two scripted calls under the same recovery scenarios.
 
-The inherited `src/world/` and `tests/world_runner*.rs` still belong to the
-excluded core's database build. Agent identity and assignments stay in
-[`core/src/world/`](../../core/src/world/). The [source table](SOURCES.md)
-describes which decisions were modified for this worker.
+Agent identity and assignments stay with the core. The [source table](SOURCES.md)
+describes which inherited decisions were modified for this worker.
 
 [How the engines share responsibility](../../docs/decisions/0034-psyche-proposes-core-commits.md)

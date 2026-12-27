@@ -18,8 +18,8 @@ import check_ported_notices as cpn
 HEAD = "| " + " | ".join(cpn.COLUMNS) + " |\n|" + " --- |" * len(cpn.COLUMNS) + "\n"
 ROW = "| Vendor | `vendor/` | example.org | MIT | `vendor/LICENSE` | None | `lina-server` | Keep. |\n"
 OWN = "| Path | What |\n| --- | --- |\n| `LICENSE` | Own. |\n"
-RELEASE = "LICENSE lina-server\nvendor/LICENSE lina-server\ncore/LICENSE lina-server\n"
-TERMS = (REPO / "core/LICENSE").read_bytes()
+RELEASE = "LICENSE lina-server\nvendor/LICENSE lina-server\napps/psyche-core/LICENSE lina-server\n"
+TERMS = (REPO / "apps/psyche-core/LICENSE").read_bytes()
 MIT_TEXT = (REPO / "LICENSE").read_bytes()
 MIT = "// SPDX-License-Identifier: MIT\n"
 SUL = f"// SPDX-License-Identifier: {cpn.SUL}\n"
@@ -32,9 +32,8 @@ def _tree(root: Path, files: dict[str, str | bytes]) -> Path:
         "vendor/LICENSE": "MIT\n",
         "vendor/code.rs": "// Vendored from example.org\n",
         "src/own.rs": MIT,
-        "core/LICENSE": TERMS,
-        "core/src/lib.rs": SUL,
-        **dict.fromkeys(cpn.MIT_EXCEPTIONS, MIT),
+        "apps/psyche-core/LICENSE": TERMS,
+        "apps/psyche-core/src/lib.rs": SUL,
         cpn.TABLE: HEAD + ROW + "\n" + OWN,
         cpn.RELEASE_LIST: RELEASE,
     }
@@ -82,7 +81,7 @@ def release(tmp_path):
     return directory
 
 
-SERVER_NOTICES = ("LICENSE", "core/LICENSE", "vendor/LICENSE", "LICENSES/extra.txt", "CRATE-NOTICES.txt")
+SERVER_NOTICES = ("LICENSE", "apps/psyche-core/LICENSE", "vendor/LICENSE", "LICENSES/extra.txt", "CRATE-NOTICES.txt")
 
 
 @pytest.fixture
@@ -197,7 +196,7 @@ def test_a_row_with_no_notice_or_no_archive_fails(tmp_path, row, said):
     assert any(said in error for error in errors), errors
 
 
-@pytest.mark.parametrize("path", ["vendor/LICENSE", "core/LICENSE", "LICENSE"])
+@pytest.mark.parametrize("path", ["vendor/LICENSE", "apps/psyche-core/LICENSE", "LICENSE"])
 def test_a_required_notice_missing_from_the_server_release_fails(tmp_path, path):
     release = "".join(line for line in RELEASE.splitlines(keepends=True) if line.split()[0] != path)
     errors = cpn.check(_tree(tmp_path, {cpn.RELEASE_LIST: release}))
@@ -252,34 +251,20 @@ def test_an_unreadable_engine_source_fails(tmp_path):
     ("engine/prompts/judge.md", RETIRED),
     ("vendor/copy.rs", RETIRED),
     ("vendor/mixed.rs", SUL.rstrip() + " AND Apache-2.0"),
-    ("core/src/lib.rs", MIT),
-    ("core/src/lib.rs", SUL + MIT),
-    ("core/src/lib.rs", RETIRED),
+    ("core/lib.rs", SUL),
     ("apps/psyche-core/src/lib.rs", MIT),
+    ("apps/psyche-core/src/lib.rs", SUL + MIT),
+    ("apps/psyche-core/src/lib.rs", RETIRED),
     ("apps/psyche-core/Cargo.toml", '[package]\nlicense = "MIT"\n'),
     ("apps/psyche-core/Cargo.toml", '[package]\nlicense-file = "../../LICENSE"\n'),
     ("apps/psyche-core/Cargo.toml", '[package]\nlicense.workspace = true\n'),
-    ("engine/Cargo.toml", '[package]\nlicense-file = "../core/LICENSE"\n'),
+    ("engine/Cargo.toml", '[package]\nlicense-file = "../apps/psyche-core/LICENSE"\n'),
     ("vendor/Cargo.toml", f'[workspace.package]\nlicense = "MIT AND {cpn.SUL}"'),
     ("package.json", f'{{"license": "{cpn.RETIRED}"}}'),
 ])
 def test_declaration_on_wrong_side_fails_even_inside_a_slice(tmp_path, path, declaration):
-    errors = cpn.check(_tree(tmp_path, {"apps/psyche-core/LICENSE": TERMS, path: declaration}))
+    errors = cpn.check(_tree(tmp_path, {path: declaration}))
     assert len(errors) == 1 and errors[0].startswith(path + ":"), errors
-
-
-@pytest.mark.parametrize("content", ["fn recall() {}", SUL, MIT + SUL, "\n\n" + MIT])
-def test_engine_exception_requires_an_explicit_early_mit_header(tmp_path, content):
-    path = "core/src/memory/impact.rs"
-    errors = cpn.check(_tree(tmp_path, {path: content}))
-    assert len(errors) == 1 and errors[0].startswith(path + ":"), errors
-
-
-def test_renaming_an_exception_requires_review(tmp_path):
-    path = "core/src/talk/bond_guard.rs"
-    root = _tree(tmp_path, {})
-    (root / path).unlink()
-    assert any(error.startswith(path + ":") for error in cpn.check(root))
 
 
 @pytest.mark.parametrize("text", [
@@ -302,30 +287,23 @@ def test_missing_root_licence_fails(tmp_path):
 
 def test_a_core_without_its_terms_fails(tmp_path):
     root = _tree(tmp_path, {})
-    (root / "core/LICENSE").unlink()
-    assert any(error.startswith("core/LICENSE is missing") for error in cpn.check(root))
-
-
-def test_first_showroom_file_requires_its_own_copy(tmp_path):
-    errors = cpn.check(_tree(tmp_path, {"apps/psyche-core/README.md": "Showroom\n"}))
-    assert len(errors) == 1 and errors[0].startswith("apps/psyche-core/LICENSE is missing")
+    (root / "apps/psyche-core/LICENSE").unlink()
+    assert any(error.startswith("apps/psyche-core/LICENSE is missing") for error in cpn.check(root))
 
 
 def test_showroom_and_inherited_mixed_source_pass(tmp_path):
-    files = {"apps/psyche-core/LICENSE": TERMS, "apps/psyche-core/src/lib.rs": SUL,
-             "vendor/mixed.rs": MIT.rstrip() + " AND Apache-2.0\n"}
-    assert cpn.check(_tree(tmp_path, files)) == []
+    assert cpn.check(_tree(tmp_path, {"vendor/mixed.rs": MIT.rstrip() + " AND Apache-2.0\n"})) == []
 
 
 def test_showroom_keeps_the_scope_note(tmp_path):
     errors = cpn.check(_tree(tmp_path, {"apps/psyche-core/LICENSE": b"Different scope\n" + TERMS}))
-    assert errors == ["apps/psyche-core/LICENSE: copy core/LICENSE including the scope note"]
+    assert errors == ["apps/psyche-core/LICENSE: restore the approved scope note"]
 
 
-@pytest.mark.parametrize("path", ["core/LICENSE", "apps/psyche-core/LICENSE"])
 @pytest.mark.parametrize("text", [TERMS.replace(b"written", b"spoken", 1), TERMS + b"\n", TERMS.replace(b"\n", b"\r\n"), b""],
                          ids=["a changed word", "an added line", "other line ends", "no text"])
-def test_terms_that_are_not_the_approved_text_fail(tmp_path, path, text):
+def test_terms_that_are_not_the_approved_text_fail(tmp_path, text):
+    path = "apps/psyche-core/LICENSE"
     assert text != TERMS
     errors = cpn.check(_tree(tmp_path, {path: text}))
     assert len(errors) == 1 and errors[0].startswith(f"{path}: differs from the text the owner approved"), errors

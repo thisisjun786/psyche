@@ -74,11 +74,11 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. |
 | **Pieria** | [`crates/behavior/`](crates/behavior/README.md) compiles product definitions into instructions and supplies context through Icarus Outlets. |
 | **Moirai** | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the trust ranking, the ontology rules and the packing of memories. The older database-backed interpretation lives beside the crate and still uses core |
-| **Cradle** | [`crates/world/`](crates/world/README.md) moves meetings and days of characters forward, as a worker for Icarus. The older simulation beside it still uses core |
+| **Cradle** | [`crates/world/`](crates/world/README.md) moves meetings and days of characters forward, as a worker for Icarus. |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
 | **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
 | **RIYA** | The [built-in gateway](model-gateway/README.md) sends calls to a Chat Completions provider. By default, Psyche uses an external gateway such as Magpie. |
-| **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. `core/` holds older parts: memory, World, permission, records, policy, model connections and backup. They are excluded from the workspace. |
+| **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. |
 | **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 
 ## Why it is built this way
@@ -92,7 +92,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 ## Licence
 
-The [MIT licence](LICENSE) covers Psyche's own code and text except `core/` and `apps/psyche-core/`, the directory of **Psyche Core**. Both directories fall under the [Sustainable Use License 1.0](core/LICENSE), except for ten MIT-marked engine files in `core/`. Third-party material keeps its own terms.
+The [MIT licence](LICENSE) covers Psyche's own code and text except `apps/psyche-core/`, the directory of **Psyche Core**. That directory falls under the [Sustainable Use License 1.0](apps/psyche-core/LICENSE). Third-party material keeps its own terms.
 
 Icarus, Moirai, Cradle, the published SQL migrations and the Core Slot are MIT licensed. Companies may use Psyche Core, the built-in example and terminal app, internally. Nobody may sell it or offer it as a paid service.
 

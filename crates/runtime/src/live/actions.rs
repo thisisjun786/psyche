@@ -279,6 +279,17 @@ impl Driver {
         for (id, call) in self.calls()? {
             let a = call.act;
             if let Some(result) = replies.remove(&a) {
+                // Masking cannot silently change a verified file or its identity.
+                let result = match result {
+                    ActResult::Completed(text)
+                        if self.app.child
+                            && self.app.parts.external_tool.is_some()
+                            && self.session.stored_text(&text) != text =>
+                    {
+                        ActResult::Unknown
+                    }
+                    other => other,
+                };
                 entries.push(result.into_entry(id));
                 continue;
             }

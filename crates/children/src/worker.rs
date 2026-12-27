@@ -44,3 +44,26 @@ pub fn verify(root: &Path, outputs: &[String], claims: Vec<Artifact>) -> Option<
         })
         .collect()
 }
+
+/// A dedicated external child delivers the checked receipts in journal order.
+/// Its model cannot substitute an answer for a missing or uncertain result.
+pub fn settlement(items: &[psyche_types::Item]) -> (&'static str, Option<String>) {
+    use psyche_types::{Entry, How};
+    let mut receipts = Vec::new();
+    let mut failed = false;
+    for item in items {
+        if let Entry::ToolResult { how, text, .. } | Entry::LateTool { how, text, .. } = &item.event
+        {
+            match how {
+                How::Done => receipts.push(text.as_str()),
+                How::Unknown | How::Cut => return ("unknown", None),
+                How::Blocked | How::Failed => failed = true,
+            }
+        }
+    }
+    if failed || receipts.is_empty() {
+        ("failed", None)
+    } else {
+        ("done", Some(receipts.join("\n")))
+    }
+}

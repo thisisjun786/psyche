@@ -323,16 +323,25 @@ impl Driver {
                     result: "The child outcome is unknown.".into(),
                 })
             }));
-            let why = if self.app.child {
+            let mut why = if self.app.child {
                 child::reason(self.run.why).into()
             } else {
                 format!("{:?}", self.run.why)
             };
-            let answer = if self.run.why == Why::Answer {
+            let mut answer = if self.run.why == Why::Answer {
                 self.answer.take()
             } else {
                 None
             };
+            if self.app.child && self.app.parts.external_tool.is_some() && self.app.hands.is_some()
+            {
+                let (reason, receipts) = psyche_children::worker::settlement(self.session.items()?);
+                // A later model failure cannot settle an unknown effect either.
+                if self.run.why == Why::Answer || reason == "unknown" {
+                    why = reason.into();
+                    answer = receipts;
+                }
+            }
             if let (Some(advisor), Some(text)) = (&self.app.parts.advisor, &answer) {
                 let context = self.advice_context()?;
                 let safe = self.session.stored_text(text);

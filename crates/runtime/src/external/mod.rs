@@ -23,7 +23,7 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 
-pub struct ExternalWorker {
+struct ExternalWorker {
     session: SessionKey,
     tool: String,
     program: PathBuf,
@@ -32,27 +32,31 @@ pub struct ExternalWorker {
     send: mpsc::Sender<Progress>,
 }
 
-impl ExternalWorker {
-    /// Bind a host-selected executable and a private, persistent state directory
-    /// outside any worker's writable tree. Never derive either from model input.
-    pub fn new(
-        session: SessionKey,
-        tool: String,
-        program: PathBuf,
-        state: PathBuf,
-        protocol: Protocol,
-        send: mpsc::Sender<Progress>,
-    ) -> Self {
-        Self {
-            session,
-            tool,
-            program,
-            state,
+/// Install a dedicated child tool factory. The host owns the executable
+/// and a private persistent state directory outside writable project trees.
+/// Keep both paths independent of model input.
+pub fn install(
+    parts: &mut crate::Parts,
+    tool: String,
+    program: PathBuf,
+    state: PathBuf,
+    protocol: Protocol,
+    send: mpsc::Sender<Progress>,
+) {
+    parts.external_tool = Some(tool.clone());
+    parts.child_hands = Some(Arc::new(move |key, _| {
+        Ok(Arc::new(ExternalWorker {
+            session: key.clone(),
+            tool: tool.clone(),
+            program: program.clone(),
+            state: state.clone(),
             protocol,
-            send,
-        }
-    }
+            send: send.clone(),
+        }))
+    }));
+}
 
+impl ExternalWorker {
     fn prepare(&self, begun: Begun) -> Option<Handle> {
         let call = begun.call();
         if begun.session() != &self.session
@@ -129,9 +133,8 @@ impl ExternalWorker {
             } else {
                 None
             };
-            if gone {
-                let _ = fs::remove_dir_all(work);
-            }
+            // The core owns retention. Even a verified result has not
+            // reached durable storage yet and may lose a race with stop.
             let result = verified.map_or(ActResult::Unknown, |files| {
                 ActResult::Completed(wire::receipt(&id, files))
             });

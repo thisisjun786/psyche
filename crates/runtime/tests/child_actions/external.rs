@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use psyche_outlets::worker::{Progress, Protocol};
-use psyche_runtime::{Decision, Live, Stopped as StopStatus, external::ExternalWorker};
+use psyche_runtime::{Decision, Live, Stopped as StopStatus, external};
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 use tokio::{sync::mpsc, time::timeout};
@@ -20,17 +20,18 @@ impl Model for Propose {
         Box::pin(async move {
             let text = std::str::from_utf8(&wire.bytes).unwrap();
             let parent = text.contains("assign report");
-            let retry = !parent
-                && self.0 == "crash"
+            let retry = ((!parent && self.0 == "crash") || (parent && self.0 == "repeat"))
                 && text.contains("tool_result")
                 && !text.contains("retry");
-            let pieces = if text.contains("tool_result") && !retry {
+            let pieces = if (text.contains("tool_result") && !retry)
+                || (!parent && self.0 == "skip")
+            {
                 vec![Piece::Text("acknowledged".into()), Piece::End(Stop::Done)]
             } else {
                 let (tool, args) = if parent {
                     (
                         "delegate",
-                        json!({"name":"review", "task":"review file", "tools":["write"]}),
+                        json!({"name": if retry { "another" } else { "review" }, "task":"review file", "tools":["write"]}),
                     )
                 } else {
                     (
@@ -76,7 +77,11 @@ impl Scene {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_owned();
         let program = root.join("worker");
-        fs::write(&program, include_bytes!("worker.py")).unwrap();
+        let source = match protocol {
+            Protocol::JsonLines => include_str!("worker.py"),
+            Protocol::JsonRpc => include_str!("report.py"),
+        };
+        fs::write(&program, source).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
         let state = root.join("state");
         fs::create_dir(&state).unwrap();
@@ -85,17 +90,7 @@ impl Scene {
             FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
         });
         let (send, progress) = mpsc::channel(8);
-        parts.child_hands = Some(Arc::new(move |key, grant| {
-            assert_eq!(grant.tools, ["write"]);
-            Ok(Arc::new(ExternalWorker::new(
-                key.clone(),
-                "write".into(),
-                program.clone(),
-                state.clone(),
-                protocol,
-                send.clone(),
-            )))
-        }));
+        external::install(&mut parts, "write".into(), program, state, protocol, send);
         parts.hidden = vec!["secret-password".into()];
         let mut settings = opening(dir.path(), Format::Messages);
         let mut key = parent();
@@ -178,7 +173,11 @@ fn result(items: &[Item]) -> (How, &str) {
 #[tokio::test]
 async fn two_cores_release_once_and_receive_verified_artifacts() {
     for protocol in [Protocol::JsonLines, Protocol::JsonRpc] {
-        let mut scene = Scene::start("ok", protocol).await;
+        let (task, expected) = match protocol {
+            Protocol::JsonLines => ("ok", "review"),
+            Protocol::JsonRpc => ("quality report", "2 words"),
+        };
+        let mut scene = Scene::start(task, protocol).await;
         let items = scene.finish().await;
         let (how, text) = result(&items);
         assert_eq!(how, How::Done, "{items:?}");
@@ -189,7 +188,7 @@ async fn two_cores_release_once_and_receive_verified_artifacts() {
         assert_eq!(receipt["id"], event.id);
         assert_eq!(
             receipt["artifacts"],
-            json!([{"path":"result.txt","text":"review"}])
+            json!([{"path":"result.txt","text":expected}])
         );
         assert!(scene.progress.try_recv().is_err());
     }
@@ -197,13 +196,21 @@ async fn two_cores_release_once_and_receive_verified_artifacts() {
 
 #[tokio::test]
 async fn only_a_matching_receipt_and_actual_file_count() {
-    for mode in ["missing", "wrong", "link", "changed", "prose", "crash"] {
+    for mode in ["missing", "wrong", "masked", "changed", "prose", "crash"] {
         let mut scene = Scene::start(mode, Protocol::JsonLines).await;
         let items = scene.finish().await;
         assert_eq!(result(&items).0, How::Unknown, "{mode}");
-        assert_eq!(scene.progress.try_recv().unwrap().percent, 17);
+        let progress = scene.progress.try_recv().unwrap();
+        assert_eq!(progress.percent, 17);
         assert!(scene.progress.try_recv().is_err());
         if mode == "crash" {
+            let partial = scene
+                .dir
+                .path()
+                .join("state")
+                .join(progress.id)
+                .join("work/partial");
+            assert_eq!(fs::read_to_string(partial).unwrap(), "started");
             assert!(items.iter().any(
                 |i| matches!(&i.event,Entry::ToolResult{id,how:How::Unknown,..} if id=="retry")
             ));
@@ -257,7 +264,7 @@ async fn parent_stop_reaps_grandchild_and_discards_early_receipt() {
 
 #[tokio::test]
 async fn surviving_tree_keeps_parent_stop_unconfirmed() {
-    let mut scene = Scene::start("wait", Protocol::JsonRpc).await;
+    let mut scene = Scene::start("wait", Protocol::JsonLines).await;
     let event = timeout(Duration::from_secs(5), scene.progress.recv())
         .await
         .unwrap()
@@ -290,7 +297,7 @@ async fn surviving_tree_keeps_parent_stop_unconfirmed() {
         StopStatus::StillRunning(_)
     ));
     timeout(Duration::from_secs(5), async {
-        while !root.join("gone").exists() || root.join("work").exists() {
+        while !root.join("gone").exists() || Path::new("/proc").join(&pid).exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -303,4 +310,102 @@ async fn surviving_tree_keeps_parent_stop_unconfirmed() {
             .iter()
             .any(|i| matches!(i.event, Entry::ToolResult { how: How::Done, .. }))
     );
+}
+
+#[tokio::test]
+async fn new_child_name_cannot_repeat_an_uncertain_action() {
+    let mut scene = Scene::start("repeat", Protocol::JsonLines).await;
+    let mut events = scene.live.events_after(0);
+    loop {
+        match events.recv().await.unwrap().kind {
+            EventKind::Question {
+                id, call, reason, ..
+            } if call.act.id > 0 => {
+                assert_eq!(reason, psyche_runtime::Reason::Unknown);
+                scene.live.answer(id, Decision::No).await.unwrap();
+                break;
+            }
+            EventKind::Failure(e) => panic!("{e}"),
+            EventKind::Ended { .. } => panic!("no warning"),
+            _ => {}
+        }
+    }
+    scene.finish().await;
+    let items = journal(scene.dir.path(), scene.key.clone()).await;
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(&i.event,Entry::ChildSettled(end) if end.how == ChildHow::Unknown))
+    );
+    assert_eq!(scene.progress.try_recv().unwrap().percent, 17);
+    assert!(scene.progress.try_recv().is_err());
+}
+
+#[test]
+fn artifact_evidence_must_be_a_private_regular_file_with_exact_bytes() {
+    use psyche_outlets::worker::Artifact;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("report");
+    let source = dir.path().join("original");
+    let verify = || {
+        psyche_children::worker::verify(
+            dir.path(),
+            &["report".into()],
+            vec![Artifact {
+                path: "report".into(),
+                text: "review".into(),
+            }],
+        )
+    };
+    fs::write(&source, "review").unwrap();
+    std::os::unix::fs::symlink(&source, &file).unwrap();
+    assert!(verify().is_none());
+    fs::remove_file(&file).unwrap();
+    fs::hard_link(&source, &file).unwrap();
+    assert!(verify().is_none());
+    fs::remove_file(&source).unwrap();
+    assert!(verify().is_some());
+    fs::write(file, "broken").unwrap();
+    assert!(verify().is_none());
+}
+
+#[test]
+fn supervisor_confines_real_workers() {
+    assert!(
+        Command::new("/usr/bin/python3")
+            .arg("-ISB")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/external/test_supervisor.py"
+            ))
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[tokio::test]
+async fn child_prose_cannot_replace_a_verified_receipt() {
+    for (mode, outcome) in [
+        ("skip", ChildHow::Failed),
+        ("masked", ChildHow::Unknown),
+        ("ok", ChildHow::Done),
+    ] {
+        let scene = Scene::start(mode, Protocol::JsonLines).await;
+        let child = scene.finish().await;
+        let parent = journal(scene.dir.path(), scene.key.clone()).await;
+        let settled = parent
+            .iter()
+            .find_map(|i| match &i.event {
+                Entry::ChildSettled(end) => Some(end),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(settled.how, outcome);
+        if outcome == ChildHow::Done {
+            assert_eq!(settled.result, result(&child).1);
+        } else {
+            assert!(settled.result.is_empty());
+        }
+    }
 }

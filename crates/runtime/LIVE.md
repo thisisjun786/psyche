@@ -215,9 +215,10 @@ scripted models, a gated tool adapter and real files.
 ## External workers
 
 An editor can request a patch and a batch host can request a report.
-Bind [ExternalWorker](src/external/mod.rs) in `parts.child_hands` to the
-supplied key, one outward tool, a fixed executable, a private persistent
-state directory, a protocol and a bounded progress channel. Keep the
+Call [external::install](src/external/mod.rs) with mutable `Parts`, one
+outward tool name, a fixed executable, a private persistent
+state directory, a protocol and a bounded progress channel. It installs
+the child tool factory and restricts child grants to that tool. Keep the
 executable and state outside writable project trees. The core validates
 the exact call and decides what to do with the returned files. The worker
 cannot edit the project. Keep secrets in `parts.hidden` and pass only
@@ -246,4 +247,12 @@ descendants. It compares each nonempty text file byte for byte and returns
 the verified contents in the journal result. Cancellation closes the control
 pipe. Missing termination evidence keeps the stop unconfirmed. A missing
 or invalid receipt leaves effects unknown and prevents automatic retry.
-Retain the per-launch proof alongside its journal for recovery.
+The parent receives verified receipts in journal order. A model answer
+cannot replace them. Masking that changes a receipt makes it uncertain.
+Re-delegating the same task after uncertainty requires a risk decision,
+even with a new child name.
+
+Keep the per-launch proof alongside its journal for recovery. The host owns
+retention of the private `<state>/<launch-id>/work` directory. It can inspect
+partial files after a crash. Remove staged files only after durable settlement
+and reconciliation of any uncertain effects.

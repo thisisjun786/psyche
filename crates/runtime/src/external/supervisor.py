@@ -92,6 +92,14 @@ def seccomp(lib):
         allow("fcntl", Arg(1, eq, cmd))
     allow("ioctl", Arg(1, eq, 0x5451))  # FIOCLEX: Python marks its script close-on-exec.
     allow("prlimit64", Arg(0, eq, 0), Arg(2, eq, 0))
+    # Allow local event loops and ordinary pthreads. Force glibc to use
+    # clone with visible flags instead of passing a pointer to clone3.
+    for name in ("pipe", "pipe2", "epoll_create1", "epoll_ctl", "epoll_wait",
+                 "epoll_pwait", "eventfd2", "sched_getaffinity"):
+        allow(name)
+    clone3 = lib.seccomp_syscall_resolve_name(b"clone3")
+    checked(lib.seccomp_rule_add_array(ctx, 0x00050000 | errno.ENOSYS, clone3, 0, None))
+    allow("clone", Arg(0, eq, 0x003D0F00))  # glibc pthread_create
     # glibc fork: CHILD_SETTID | CHILD_CLEARTID | SIGCHLD, no CLONE_PARENT.
     allow("clone", Arg(0, eq, 0x01200000 | signal.SIGCHLD))
     checked(lib.seccomp_load(ctx))

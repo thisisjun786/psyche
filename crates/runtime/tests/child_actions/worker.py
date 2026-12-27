@@ -8,11 +8,10 @@ import time
 
 line = sys.stdin.readline()
 request = json.loads(line)
-rpc = "jsonrpc" in request
-params = request["params"] if rpc else request
+params = request
 task = request["id"]
 mode = params["task"]
-assert set(params) == ({"task", "outputs"} if rpc else {"id", "task", "outputs"})
+assert set(params) == {"id", "task", "outputs"}
 assert not set(os.environ) - {"LC_CTYPE"}
 assert params["outputs"] == ["result.txt"]
 assert "private" not in line and "secret" not in line
@@ -37,28 +36,20 @@ if mode == "wait":
     with open("pids", "w") as f:
         print(os.getpid(), child, file=f)
 
-if rpc:
-    assert request["method"] == "session/prompt"
-    emit({"jsonrpc": "2.0", "method": "session/update",
-          "params": {"id": task, "percent": 17}})
-else:
-    emit({"id": task, "percent": 17})
-if mode == "crash":
+emit({"id": task, "percent": 17})
+if mode in ("crash", "repeat"):
+    with open("partial", "w") as f:
+        f.write("started")
     os._exit(7)
 if mode == "prose":
     print("done")
     sys.exit(0)
 if mode == "wrong":
     task = "different"
-if mode == "link":
-    os.symlink("/etc/passwd", "result.txt")
-elif mode != "missing":
+text = "secret-password in config" if mode == "masked" else "review"
+if mode != "missing":
     with open("result.txt", "w") as f:
-        f.write("different" if mode == "changed" else "review")
-artifacts = [{"path": "result.txt", "text": "review"}]
-if rpc:
-    emit({"jsonrpc": "2.0", "id": task, "result": {"artifacts": artifacts}})
-else:
-    emit({"id": task, "artifacts": artifacts})
+        f.write("broken" if mode == "changed" else text)
+emit({"id": task, "artifacts": [{"path": "result.txt", "text": text}]})
 if mode == "wait":
     time.sleep(60)

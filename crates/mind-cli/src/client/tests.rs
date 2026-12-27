@@ -4,6 +4,25 @@ use std::{fs::File, io::Write, net::TcpListener, process::Command, time::Duratio
 #[path = "../../tests/gateway/mod.rs"]
 mod gateway;
 
+const OPUS: &str = "test/opus";
+
+#[test]
+fn an_explicit_format_wins_and_an_unknown_model_needs_one() {
+    let pick = |model, chosen: Option<&str>| format(model, chosen.map(std::ffi::OsStr::new)).ok();
+    assert_eq!(pick("test/Opus", None), Some(Format::Messages));
+    assert_eq!(pick("test/astra", None), Some(Format::Responses));
+    assert_eq!(
+        pick("test/opus", Some("openai-responses")),
+        Some(Format::Responses)
+    );
+    assert_eq!(
+        pick("other", Some("anthropic-messages")),
+        Some(Format::Messages)
+    );
+    assert_eq!(pick("other", None), None);
+    assert_eq!(pick("test/opus", Some("unknown")), None);
+}
+
 #[tokio::test]
 async fn only_the_active_send_can_exceed_the_limit() {
     // Run the client in a child so gateway settings never leak to other tests.
@@ -24,6 +43,7 @@ async fn only_the_active_send_can_exceed_the_limit() {
             .env("ICARUS_API_KEY", "synthetic")
             .env("PSYCHE_MEMORY_MODEL", OPUS)
             .env("PSYCHE_SLOT_ROOT", dir.path())
+            .env_remove("PSYCHE_FORMAT")
             .env_remove("PSYCHE_SLOT_LIMIT")
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -43,7 +63,7 @@ async fn only_the_active_send_can_exceed_the_limit() {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(events[0]["event"], "slot_wait");
-        assert_eq!(events[0]["limit"], 6);
+        assert_eq!(events[0]["limit"], 8);
         let events = &events[1..];
         assert_eq!(events[0]["outcome"], "over_limit");
         assert_eq!(events[1]["outcome"], "answer");
@@ -58,7 +78,7 @@ async fn only_the_active_send_can_exceed_the_limit() {
     let root = std::path::PathBuf::from(env::var_os("PSYCHE_SLOT_ROOT").unwrap())
         .join(OPUS.replace('/', "_"));
     std::fs::create_dir_all(&root).unwrap();
-    let locks: Vec<_> = (0..6)
+    let locks: Vec<_> = (0..8)
         .map(|i| {
             let file = File::create(root.join(i.to_string())).unwrap();
             file.lock().unwrap();

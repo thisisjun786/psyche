@@ -178,7 +178,7 @@ impl Pending {
 pub(super) struct Meter {
     limit: Duration,
     stage: String,
-    model: &'static str,
+    model: String,
     gateway: Gateway,
     pending: Arc<Mutex<Pending>>,
     report: Arc<Report>,
@@ -207,7 +207,7 @@ impl Meter {
         Arc::new(Self {
             limit,
             stage: stage.into(),
-            model: client.model,
+            model: client.model.clone(),
             gateway,
             pending,
             report: client.report.clone(),
@@ -285,7 +285,7 @@ impl Model for Meter {
                 lock(&self.pending).backoff_us = start.elapsed().as_micros();
             }
             let start = std::time::Instant::now();
-            let slot = super::slots::acquire(self.model).await?;
+            let slot = super::slots::acquire(&self.model).await?;
             lock(&self.pending).slot_us = start.elapsed().as_micros();
             let deadline = Instant::now() + self.limit;
             let stream = timed(deadline, &self.pending, self.gateway.send(wire, cancel)).await??;

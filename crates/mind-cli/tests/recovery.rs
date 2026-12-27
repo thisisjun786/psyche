@@ -71,7 +71,8 @@ fn with_jobs(dir: &tempfile::TempDir, listener: &TcpListener, jobs: &str) -> Com
     .env_remove("PSYCHE_MIND_DATABASE_URL")
     .env_remove("PSYCHE_MIND_CACHE")
     .env("PSYCHE_HOME", dir.path())
-    .env("PSYCHE_MEMORY_MODEL", "hub/claude/claude-opus-5-6")
+    .env("PSYCHE_MEMORY_MODEL", "test/opus")
+    .env_remove("PSYCHE_FORMAT")
     .args(["ingest", "--space", "restart", "--jobs", jobs])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
@@ -300,7 +301,8 @@ fn missing_reply_retries_then_empty_reply_leaves_work_pending() {
         .env("PSYCHE_SLOT_ROOT", dir.path().join("slots"))
         .env_remove("PSYCHE_MIND_DATABASE_URL")
         .env("PSYCHE_HOME", dir.path())
-        .env("PSYCHE_MEMORY_MODEL", "hub/claude/claude-opus-5-6")
+        .env("PSYCHE_MEMORY_MODEL", "test/opus")
+        .env_remove("PSYCHE_FORMAT")
         .args(["ingest", "--space", "empty", "--no-think", "--jobs", "1"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -308,7 +310,7 @@ fn missing_reply_retries_then_empty_reply_leaves_work_pending() {
     // All 21 sources belong to one failed step.
     let child = ingest(&mut cmd, 21, true);
     let mut first = receive(&listener);
-    let slot = std::fs::File::open(dir.path().join("slots/hub_claude_claude-opus-5-6/0")).unwrap();
+    let slot = std::fs::File::open(dir.path().join("slots/test_opus/0")).unwrap();
     assert!(matches!(
         slot.try_lock(),
         Err(std::fs::TryLockError::WouldBlock)

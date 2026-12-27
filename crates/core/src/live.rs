@@ -6,7 +6,6 @@ use crate::{
     assembly, bridge::Bridge, config, hands, index, input, listing, session, timeline::Timeline,
 };
 use psyche_model::{Clock, Gateway};
-use psyche_outlets::commit::Commit;
 use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
 use psyche_outlets::posts::{PostError, Posts};
 use psyche_outlets::store::{Opened, StoreError, Writer};
@@ -188,9 +187,10 @@ impl Store for Locked {
     }
 }
 
-fn timer() -> std::io::Result<tokio::runtime::Runtime> {
+/// For a command that opens no conversation.
+fn alone() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_current_thread()
-        .enable_time()
+        .enable_all()
         .build()
 }
 
@@ -352,34 +352,31 @@ impl Backend for App {
         index::fork(dir, from, to)
     }
     fn post(&self, dir: &Path, text: String) -> Result<u64, Failure> {
-        let timeline = Timeline::at(dir)?;
-        let post = timer()?.block_on(timeline.post(text));
-        post.map(|post| post.id).map_err(posting)
+        alone()?.block_on(async {
+            let post = Timeline::at(dir).await?.post(text).await;
+            post.map(|post| post.id).map_err(posting)
+        })
     }
     fn withdraw(&self, dir: &Path, number: u64) -> Result<(), Failure> {
-        let timeline = Timeline::at(dir)?;
-        timer()?
-            .block_on(timeline.withdraw(number))
-            .map_err(|e| match e {
+        alone()?.block_on(async {
+            let done = Timeline::at(dir).await?.withdraw(number).await;
+            done.map_err(|e| match e {
                 PostError::Unsure(cause) => {
                     let cause = format!("repeat this to finish taking the post back: {cause}");
                     Failure(Exit::Failed, cause)
                 }
                 other => posting(other),
             })
+        })
     }
     fn timeline(&self, dir: &Path) -> Result<Vec<listing::Posted>, Failure> {
         let home = config::home().map_err(|e| Failure::new(Exit::Config, e))?;
-        let posts = Timeline::at(dir)?;
-        let seat = posts.seat();
-        timer()?
-            .block_on(crate::cradle::timeline(
-                &home,
-                &index::owner(),
-                seat,
-                &posts,
-            ))
-            .map_err(|e| Failure(Exit::Failed, e))
+        alone()?.block_on(async {
+            let posts = Timeline::at(dir).await?;
+            let person = index::owner();
+            let shown = crate::cradle::timeline(&home, &person, posts.seat(), &posts).await;
+            shown.map_err(|e| Failure(Exit::Failed, e))
+        })
     }
     fn open(
         &self,

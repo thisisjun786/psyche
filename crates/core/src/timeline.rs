@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! What the person posts for the village to read, kept in a journal of its own.
 //! It is owned by World, so no conversation lists or reads it.
-use crate::{cli::Exit, hands, program::Failure};
+use crate::{hands, program::Failure};
 use psyche_outlets::{
     BoxFuture,
     commit::Commit,
@@ -116,24 +116,13 @@ impl Timeline {
         }
     }
 
-    /// The person's own timeline beside their conversations.
-    pub(crate) fn at(dir: &Path) -> Result<Self, Failure> {
-        let db = Sessions::at(dir);
-        let person = crate::index::owner();
-        let key = key(&person);
-        // The first use of a new home also makes its private folder.
-        match db.create(&key) {
-            Err(e) if e.kind() != ErrorKind::AlreadyExists => {
-                return Err(Failure(
-                    Exit::Session,
-                    format!("cannot open the timeline: {e}"),
-                ));
-            }
-            _ => {}
-        }
-        let seat = crate::seat::open(dir.join("engines.json"))
-            .map_err(|_| Failure::new(Exit::Session, "cannot open engine storage"))?;
-        Ok(Self::new(db, &person, Arc::new(seat)))
+    /// The person's own timeline beside their conversations, on the same engine storage.
+    pub(crate) async fn at(dir: &Path) -> Result<Self, Failure> {
+        let mut hidden = vec![];
+        let setting = std::env::var_os("PSYCHE_SEAT_POSTGRES");
+        let seat = crate::seat::select(dir, setting.as_deref(), &mut hidden).await?;
+        let db = Sessions::at(dir).with_hidden(hidden);
+        Ok(Self::new(db, &crate::index::owner(), seat))
     }
 
     pub(crate) fn seat(&self) -> Arc<dyn Commit> {

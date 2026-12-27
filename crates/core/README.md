@@ -45,7 +45,7 @@ switches to the file seat on a connection error.
 
 An invalid setting stops startup without printing its value. Once a
 folder uses PostgreSQL, you must supply the setting on every conversation
-open, even with all engines disabled. If the server goes away during a
+open, even with all engines disabled, and for `post` and `timeline`. If the server goes away during a
 conversation, operations that need it report an engine storage error.
 Psyche stops before sending a request whose sources it cannot check.
 

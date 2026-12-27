@@ -150,7 +150,7 @@ impl PrivateHost {
                     }
                     let result = stream::answer(
                         self.model.as_ref(),
-                        &request,
+                        &mut request,
                         &mut wire,
                         control,
                         usage,

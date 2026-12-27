@@ -3,6 +3,7 @@
 pub mod dispatch;
 pub mod graph;
 pub mod history;
+pub(crate) mod outbound;
 pub mod private;
 pub mod session;
 use psyche_outlets::{

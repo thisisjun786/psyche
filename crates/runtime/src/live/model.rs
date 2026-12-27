@@ -82,6 +82,7 @@ impl Driver {
             .unwrap_or(1);
         let mut send = Attempt {
             model: self.app.parts.model.clone(),
+            hidden: self.app.parts.hidden.clone(),
             request,
             format,
             reset,

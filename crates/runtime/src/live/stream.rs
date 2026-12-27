@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! One model send. Only a matching terminal piece makes its blocks replayable.
+use crate::host::outbound::Privacy;
 use psyche_model::usage;
 use psyche_outlets::model::Model;
 use psyche_types::{
@@ -12,6 +13,7 @@ use tokio::time::sleep;
 pub(super) struct Attempt {
     pub model: Arc<dyn Model>,
     pub request: Request,
+    pub hidden: Vec<String>,
     pub format: Format,
     pub reset: Option<Reset>,
     pub number: u64,
@@ -38,7 +40,7 @@ pub(super) fn now_ms() -> u64 {
 }
 
 impl Attempt {
-    pub async fn send(self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
+    pub async fn send(mut self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
         let mut report = Report {
             receipt: None,
             answer: Answer {
@@ -54,10 +56,10 @@ impl Attempt {
             report.error = Some(ModelError::Cancelled);
             return report;
         }
-        let wire = match self
-            .model
-            .wire_after(&self.request, self.breakpoint.as_ref())
-        {
+        let privacy = Privacy(&self.hidden);
+        let wire = match privacy.wire(&mut self.request, |request| {
+            self.model.wire_after(request, self.breakpoint.as_ref())
+        }) {
             Ok(wire) => wire,
             Err(error) => {
                 report.error = Some(error);
@@ -130,6 +132,11 @@ impl Attempt {
             counts,
             self.previous.as_ref(),
         ));
+        if let Err(error) = privacy.received(&mut report.answer.blocks) {
+            report.answer.blocks.clear();
+            report.error = Some(error);
+            return report;
+        }
         report.text = visible(&mut report.answer.blocks, deltas);
         let calls = report
             .answer
@@ -137,7 +144,7 @@ impl Attempt {
             .iter()
             .any(|b| matches!(b, Block::Call { .. }));
         report.error = match result {
-            Err(error) => Some(error),
+            Err(error) => Some(privacy.error(error)),
             Ok(_) if cancel.is_cancelled() => Some(ModelError::Cancelled),
             Ok(Stop::CutOff) => {
                 report.answer.end = Some(Stop::CutOff);

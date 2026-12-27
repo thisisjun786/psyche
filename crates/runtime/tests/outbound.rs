@@ -1,0 +1,603 @@
+// SPDX-License-Identifier: MIT
+//! Observe what enters the adapter and the exact bytes handed to the transport.
+use psyche_outlets::{
+    BoxFuture,
+    model::{Answering, Model},
+    outlets::Cx,
+    run::{Host, Looks, WorkerError},
+    store::StoreError,
+};
+use psyche_permission::{Gate, Rules};
+use psyche_record::FileStore;
+use psyche_runtime::{EventKind, How, Icarus, Parts, host::private::PrivateHost};
+use psyche_types::*;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+type Script = Vec<Result<Piece, ModelError>>;
+
+#[derive(Default)]
+struct Capture {
+    requests: Mutex<Vec<Request>>,
+    sends: Mutex<Vec<Wire>>,
+    replies: Mutex<VecDeque<Script>>,
+}
+
+struct Stream(std::vec::IntoIter<Result<Piece, ModelError>>);
+
+impl Answering for Stream {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        Box::pin(async { self.0.next() })
+    }
+}
+
+impl Model for Capture {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        self.requests.lock().unwrap().push(request.clone());
+        psyche_model::wire::wire(request, Format::Messages, "stable")
+    }
+
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        self.sends.lock().unwrap().push(wire.clone());
+        Box::pin(async {
+            let reply =
+                self.replies.lock().unwrap().pop_front().unwrap_or_else(|| {
+                    vec![Ok(Piece::Text("1".into())), Ok(Piece::End(Stop::Done))]
+                });
+            Ok(Box::new(Stream(reply.into_iter())) as Box<dyn Answering>)
+        })
+    }
+}
+
+fn fragments() -> [&'static str; 7] {
+    [
+        "before\nAuthorization: Bearer a1B2c3D4",
+        "e5F6g7H8i9J0\npass",
+        "word: spring882\n4111 1111 ",
+        "1111 1111\naccount number: 98237",
+        "065432\n900101-",
+        "1234567\npassword=",
+        "winter774\nafter",
+    ]
+}
+
+fn check_safe(text: &str) {
+    for part in [
+        "a1B2c3D4",
+        "e5F6g7H8i9J0",
+        "spring882",
+        "4111 1111",
+        "1111 1111",
+        "98237",
+        "065432",
+        "900101",
+        "1234567",
+        "winter774",
+    ] {
+        assert!(!text.contains(part), "a sensitive fragment escaped");
+    }
+}
+
+impl Capture {
+    fn check(&self, count: usize) {
+        let requests = self.requests.lock().unwrap();
+        let sends = self.sends.lock().unwrap();
+        assert_eq!(requests.len(), count);
+        assert_eq!(sends.len(), count);
+        for (request, wire) in requests.iter().zip(sends.iter()) {
+            assert_eq!(request.model, "example-model-2026");
+            check_safe(&format!("{request:?}"));
+            for payload in [&wire.bytes, &wire.plain] {
+                let body = std::str::from_utf8(payload).unwrap();
+                check_safe(body);
+                assert!(body.contains("example-model-2026"));
+            }
+        }
+    }
+}
+
+fn private() -> Private {
+    Private {
+        looks: vec![],
+        owner: Owner::new("app", "reader", "guide").unwrap(),
+        label: "count".into(),
+        lane: Lane("facts".into()),
+        model: "example-model-2026".into(),
+        effort: "low".into(),
+        instructions: "Count only.".into(),
+        input: "Start".into(),
+        shape: Shape {
+            name: "count".into(),
+            schema: Json(r#"{"type":"integer"}"#.into()),
+            tries: 2,
+        },
+        urgency: Urgency::Work,
+        limits: Limits {
+            turns: 4,
+            retries: 1,
+            deaths: 1,
+            all_deaths: 2,
+            ms: 5000,
+        },
+    }
+}
+
+async fn execute(model: &Arc<Capture>, run: Private) -> Finished {
+    PrivateHost::new(model.clone(), 128)
+        .private(run, None, &Cancel::default())
+        .await
+}
+
+fn split_reply(blocks: bool) -> Script {
+    fragments()
+        .into_iter()
+        .map(|s| {
+            Ok(if blocks {
+                Piece::Block(Block::Text(s.into()))
+            } else {
+                Piece::Text(s.into())
+            })
+        })
+        .chain([Ok(Piece::End(Stop::Done))])
+        .collect()
+}
+
+#[tokio::test]
+async fn private_input_and_repair_mask_both_streamed_and_finished_text() {
+    for blocks in [true, false] {
+        let model = Arc::new(Capture::default());
+        model.replies.lock().unwrap().push_back(split_reply(blocks));
+        let mut run = private();
+        run.instructions = fragments().concat();
+        run.input = fragments().concat();
+        let result = execute(&model, run).await;
+        assert_eq!(result.end, PrivateEnd::Answer(Json("1".into())));
+        model.check(2);
+        let sends = model.sends.lock().unwrap();
+        assert!(sends[0].is_continued_by(&sends[1]));
+        let body = std::str::from_utf8(&sends[1].bytes).unwrap();
+        assert_eq!(body.matches("before").count(), 3);
+        assert_eq!(body.matches("after").count(), 3);
+    }
+}
+
+#[tokio::test]
+async fn structural_values_are_never_rewritten_or_shown_to_the_adapter() {
+    for field in ["model", "name", "schema", "escaped", "lane"] {
+        let mut run = private();
+        match field {
+            "model" => run.model = "900101-1234567".into(),
+            "name" => run.shape.name = "password: spring882".into(),
+            "schema" => run.shape.schema = Json(r#"{"const":4111111111111111}"#.into()),
+            "escaped" => run.shape.schema = Json(r#"{"description":"900101-\u0031234567"}"#.into()),
+            "lane" => run.lane = Lane("account number: 98237065432".into()),
+            _ => unreachable!(),
+        }
+        let model = Arc::new(Capture::default());
+        let result = execute(&model, run).await;
+        model.check(0);
+        assert!(result.usage.is_empty());
+        assert!(matches!(
+            result.end,
+            PrivateEnd::ModelFailed(_) | PrivateEnd::Refused(_)
+        ));
+        check_safe(&format!("{:?}", result.end));
+    }
+}
+
+fn signed(raw: &str) -> Block {
+    Block::Opaque {
+        model: private().model,
+        provider: Format::Messages.name().into(),
+        raw: Json(raw.into()),
+    }
+}
+
+#[tokio::test]
+async fn a_sensitive_signature_stops_before_replay_and_clean_bytes_stay_exact() {
+    for (raw, safe) in [
+        (r#"{ "signature" : "v1-exact", "thinking":"safe" }"#, true),
+        (r#"{"signature":"900101-1234567"}"#, false),
+        (
+            r#"{"signature":"900101-\u0031234567","signature":"clean"}"#,
+            false,
+        ),
+    ] {
+        let model = Arc::new(Capture::default());
+        model.replies.lock().unwrap().push_back(vec![
+            Ok(Piece::Block(signed(raw))),
+            Ok(Piece::Text("not a number".into())),
+            Ok(Piece::End(Stop::Done)),
+        ]);
+        let result = execute(&model, private()).await;
+        if safe {
+            model.check(2);
+            let sends = model.sends.lock().unwrap();
+            assert!(std::str::from_utf8(&sends[1].bytes).unwrap().contains(raw));
+        } else {
+            model.check(1);
+            assert_eq!(result.usage.len(), 1);
+            assert!(!matches!(result.end, PrivateEnd::Answer(_)));
+            check_safe(&format!("{:?}", result.end));
+        }
+    }
+}
+
+#[tokio::test]
+async fn private_provider_diagnostics_are_safe_to_record() {
+    for error in [
+        ModelError::Refused(fragments().concat()),
+        ModelError::Fatal(fragments().concat()),
+    ] {
+        let model = Arc::new(Capture::default());
+        model.replies.lock().unwrap().push_back(vec![Err(error)]);
+        let result = execute(&model, private()).await;
+        model.check(1);
+        check_safe(&format!("{:?}", result.end));
+    }
+}
+
+struct Deny;
+impl Rules for Deny {
+    fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+        Some(false)
+    }
+}
+
+async fn live(model: &Arc<Capture>, run: Private, turns: usize) -> (String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let result = open_live(
+        model,
+        run,
+        turns,
+        &path,
+        How::Create,
+        vec!["violet meadow".into()],
+    )
+    .await;
+    (result, std::fs::read_to_string(path).unwrap())
+}
+
+async fn open_live(
+    model: &Arc<Capture>,
+    run: Private,
+    turns: usize,
+    path: &std::path::Path,
+    how: How,
+    hidden: Vec<String>,
+) -> String {
+    let file = path.to_owned();
+    let mut parts = Parts::new(model.clone(), Gate::new(Box::new(Deny)), move |_| {
+        FileStore::open(&file).map_err(|e| StoreError::Unsure(e.to_string()))
+    });
+    parts.hidden = hidden;
+    let key = SessionKey {
+        owner: run.owner,
+        name: "chat".into(),
+    };
+    let opening = Opening {
+        affinity: key.clone(),
+        format: Format::Messages,
+        model: run.model,
+        effort: run.effort,
+        thinking: None,
+        max_output: 128,
+        lane: run.lane,
+        fixed: run.instructions,
+        tail: String::new(),
+        tools: vec![],
+        shape: None,
+        grant: ChildGrant {
+            folder: "/work".into(),
+            tools: vec![],
+            limits: run.limits,
+        },
+        parent: None,
+    };
+    let session = Icarus::new(parts)
+        .open(key, opening, how, None)
+        .await
+        .unwrap();
+    let mut events = session.events();
+    let mut observed = String::new();
+    for _ in 0..turns {
+        session.say(&run.input, Delivery::Immediate).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                observed.push_str(&format!("{:?}", event.kind));
+                if matches!(event.kind, EventKind::Ended { .. }) {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+    }
+    session.close().await.unwrap();
+    observed
+}
+
+#[tokio::test]
+async fn live_replay_masks_splits_before_journaling_and_sending() {
+    for blocks in [true, false] {
+        let model = Arc::new(Capture::default());
+        model.replies.lock().unwrap().push_back(split_reply(blocks));
+        let mut run = private();
+        run.input = fragments().concat();
+        let (events, journal) = live(&model, run, 2).await;
+        model.check(2);
+        check_safe(&events);
+        check_safe(&journal);
+        let sends = model.sends.lock().unwrap();
+        assert!(sends[0].is_continued_by(&sends[1]));
+        let body = std::str::from_utf8(&sends[1].bytes).unwrap();
+        assert_eq!(body.matches("before").count(), 3);
+        assert_eq!(body.matches("after").count(), 3);
+    }
+}
+
+#[tokio::test]
+async fn live_structural_failure_has_no_receipt_and_no_model_attempt() {
+    let model = Arc::new(Capture::default());
+    let mut run = private();
+    run.model = "900101-1234567".into();
+    let (events, _) = live(&model, run, 1).await;
+    model.check(0);
+    assert!(events.contains("Failure") && !events.contains("Used"));
+    check_safe(&events);
+}
+
+#[tokio::test]
+async fn live_provider_diagnostics_are_safe_in_events_and_on_disk() {
+    let model = Arc::new(Capture::default());
+    model
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(vec![Err(ModelError::Fatal(fragments().concat()))]);
+    let (events, journal) = live(&model, private(), 1).await;
+    model.check(1);
+    assert!(events.contains("Failure"));
+    check_safe(&events);
+    check_safe(&journal);
+}
+
+#[tokio::test]
+async fn newly_protected_signature_on_resume_prevents_even_encoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let old = Arc::new(Capture::default());
+    old.replies.lock().unwrap().push_back(vec![
+        Ok(Piece::Block(signed(r#"{"signature":"violet meadow"}"#))),
+        Ok(Piece::Block(Block::Text("answer".into()))),
+        Ok(Piece::End(Stop::Done)),
+    ]);
+    open_live(&old, private(), 1, &path, How::Create, vec![]).await;
+    old.check(1);
+    let model = Arc::new(Capture::default());
+    let events = open_live(
+        &model,
+        private(),
+        1,
+        &path,
+        How::Resume,
+        vec!["violet meadow".into()],
+    )
+    .await;
+    model.check(0);
+    assert!(events.contains("Failure") && !events.contains("Used"));
+    assert!(!events.contains("violet"));
+}
+
+#[tokio::test]
+async fn a_signed_fragment_cannot_leak_into_a_failed_live_attempt() {
+    let model = Arc::new(Capture::default());
+    model.replies.lock().unwrap().push_back(vec![
+        Ok(Piece::Block(signed(r#"{"signature":"900101-1234567"}"#))),
+        Err(ModelError::Fatal("provider stopped".into())),
+    ]);
+    let (events, journal) = live(&model, private(), 1).await;
+    model.check(1);
+    check_safe(&events);
+    check_safe(&journal);
+}
+
+#[tokio::test]
+async fn a_split_across_signed_and_plain_blocks_is_not_replayed() {
+    let model = Arc::new(Capture::default());
+    model.replies.lock().unwrap().push_back(vec![
+        Ok(Piece::Block(Block::Text("4111 1111 ".into()))),
+        Ok(Piece::Block(signed(r#"{"signature":"v1-exact"}"#))),
+        Ok(Piece::Block(Block::Text("1111 1111".into()))),
+        Ok(Piece::End(Stop::Done)),
+    ]);
+    let result = execute(&model, private()).await;
+    model.check(1);
+    assert!(!matches!(result.end, PrivateEnd::Answer(_)));
+}
+
+struct Reader;
+impl Looks for Reader {
+    fn look<'a>(
+        &'a self,
+        _: &'a Step,
+        _: &'a str,
+        args: &'a Json,
+        _: &'a Cx,
+    ) -> BoxFuture<'a, Result<String, WorkerError>> {
+        Box::pin(async move {
+            Ok(match args.0.as_str() {
+                r#"{"part":"first"}"# => "4111 1111 ".into(),
+                r#"{"part":"last"}"# => "1111 1111".into(),
+                _ => fragments().concat(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn private_look_descriptions_and_results_are_masked_but_call_ids_and_json_are_exact() {
+    let mut run = private();
+    run.looks.push(Look {
+        name: "read".into(),
+        about: fragments().concat(),
+        schema: Json(r#"{"type":"object"}"#.into()),
+    });
+    let step = Step {
+        engine: "reader".into(),
+        owner: run.owner.clone(),
+        key: StepKey("step".into()),
+        basis: vec![],
+        seen: None,
+    };
+    let args = r#"{ "scope" : "example" }"#;
+    let model = Arc::new(Capture::default());
+    model.replies.lock().unwrap().push_back(vec![
+        Ok(Piece::Block(Block::Call {
+            id: "id-012".into(),
+            item_id: Some("item-345".into()),
+            tool: "read".into(),
+            args: Json(args.into()),
+        })),
+        Ok(Piece::End(Stop::Calls)),
+    ]);
+    let result = PrivateHost::new(model.clone(), 128)
+        .private(run, Some((&step, &Reader)), &Cancel::default())
+        .await;
+    assert_eq!(result.end, PrivateEnd::Answer(Json("1".into())));
+    model.check(2);
+    let sends = model.sends.lock().unwrap();
+    let body = std::str::from_utf8(&sends[1].bytes).unwrap();
+    assert!(body.contains(args));
+    assert_eq!(body.matches("id-012").count(), 2);
+    assert_eq!(body.matches("before").count(), 2);
+    assert_eq!(body.matches("after").count(), 2);
+}
+
+#[test]
+fn single_character_streams_never_release_a_sensitive_prefix() {
+    for (label, number) in [
+        ("account number", "12345678"),
+        ("account", "210456789012"),
+        ("SSN", "123-45-6789"),
+        ("IBAN", "GB82 WEST 1234 5698 7654 32"),
+        ("Paid with", "4111 1111 1111 1111"),
+        ("ID", "900101-1234567"),
+    ] {
+        let mut stream = psyche_record::StreamingMasker::new(vec![]);
+        let mut shown = String::new();
+        let expected = format!("{label} «redacted-secret»");
+        for ch in format!("{label} {number}").chars() {
+            shown.push_str(&stream.push(&ch.to_string()));
+            assert!(
+                expected.starts_with(&shown),
+                "stream emitted an undecided prefix"
+            );
+        }
+        shown.push_str(&stream.finish());
+        assert_eq!(shown, expected);
+    }
+}
+
+#[tokio::test]
+async fn configured_literals_split_between_finished_blocks_leave_no_fragments_on_disk() {
+    let model = Arc::new(Capture::default());
+    model.replies.lock().unwrap().push_back(vec![
+        Ok(Piece::Block(Block::Text("left violet".into()))),
+        Ok(Piece::Block(Block::Text(" meadow right".into()))),
+        Ok(Piece::End(Stop::Done)),
+    ]);
+    let (events, journal) = live(&model, private(), 2).await;
+    model.check(2);
+    let sends = model.sends.lock().unwrap();
+    for text in [
+        &events[..],
+        &journal,
+        std::str::from_utf8(&sends[1].bytes).unwrap(),
+    ] {
+        assert!(!text.contains("violet") && !text.contains("meadow"));
+        assert!(text.contains("left «redacted-secret» right"));
+    }
+}
+
+#[tokio::test]
+async fn a_new_hidden_value_is_removed_from_replay_and_the_summary_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let model = Arc::new(Capture::default());
+    let mut original = private();
+    original.input = r"before violet\u0020meadow after".into();
+    open_live(&model, original, 1, &path, How::Create, vec![]).await;
+    model.replies.lock().unwrap().extend([
+        vec![Err(ModelError::TooLong)],
+        vec![Err(ModelError::TooLong)],
+    ]);
+    open_live(
+        &model,
+        private(),
+        1,
+        &path,
+        How::Resume,
+        vec!["violet meadow".into()],
+    )
+    .await;
+    model.check(4);
+    let sends = model.sends.lock().unwrap();
+    assert!(
+        std::str::from_utf8(&sends[0].bytes)
+            .unwrap()
+            .contains("violet")
+    );
+    for wire in &sends[1..] {
+        for payload in [&wire.bytes, &wire.plain] {
+            let body = std::str::from_utf8(payload).unwrap();
+            assert!(!body.contains("violet") && !body.contains("meadow"));
+            assert!(body.contains("before «redacted-secret» after"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_number_spanning_distinct_result_slots_blocks_the_follow_up() {
+    let mut run = private();
+    run.looks.push(Look {
+        name: "read".into(),
+        about: "Read a fragment".into(),
+        schema: Json(r#"{"type":"object"}"#.into()),
+    });
+    let step = Step {
+        engine: "reader".into(),
+        owner: run.owner.clone(),
+        key: StepKey("step".into()),
+        basis: vec![],
+        seen: None,
+    };
+    let read = |id: &str| {
+        Ok(Piece::Block(Block::Call {
+            id: id.into(),
+            item_id: None,
+            tool: "read".into(),
+            args: Json(format!(r#"{{"part":"{id}"}}"#)),
+        }))
+    };
+    let model = Arc::new(Capture::default());
+    model.replies.lock().unwrap().push_back(vec![
+        read("first"),
+        read("last"),
+        Ok(Piece::End(Stop::Calls)),
+    ]);
+    let result = PrivateHost::new(model.clone(), 128)
+        .private(run, Some((&step, &Reader)), &Cancel::default())
+        .await;
+    model.check(1);
+    assert!(!matches!(result.end, PrivateEnd::Answer(_)));
+}

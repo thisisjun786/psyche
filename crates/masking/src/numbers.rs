@@ -45,6 +45,25 @@ static PHONE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+// A number's last group and check digit can change the decision for
+// its entire prefix. Do not forget the preceding groups between deltas.
+pub(super) fn pending(text: &str) -> usize {
+    static TAIL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?-u:\b)(?:[A-Z]{1,2}|[A-Z]{2}\d{1,2}[ A-Z0-9]{0,38}|\d[0-9 -]*)\z").unwrap()
+    });
+    static COUNTER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?-u:\b)(?:item|page|part|reply|step|turn|version) +[0-9]\z").unwrap()
+    });
+    let Some(found) = TAIL.find(text) else {
+        return text.len();
+    };
+    // Keep the existing immediate delivery of single-digit counters.
+    if found.len() == 1 && COUNTER.is_match(text) {
+        return text.len();
+    }
+    found.start()
+}
+
 pub(super) fn mask(text: &str) -> String {
     let text = labelled(text);
     let text = checked(&text, &IBAN, iban);

@@ -13,7 +13,7 @@ use tempfile::TempDir;
 use tokio::task::JoinSet;
 
 /// A host-authorized goal. Declaration order is independent of execution order.
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Goal {
     pub steps: Vec<Step>,
 }
@@ -31,7 +31,7 @@ impl Goal {
         Self { steps: reviews }
     }
 
-    fn order(&mut self) -> Result<()> {
+    pub(super) fn order(&mut self) -> Result<()> {
         let mut remaining = BTreeMap::new();
         for step in &self.steps {
             let uses: BTreeSet<_> = step

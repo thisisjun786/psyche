@@ -70,7 +70,7 @@ impl<'a> Day<'a> {
             agent: self.who.id.clone(),
             day: self.day,
             at: self.at,
-            next_wake: clock::wakes_after(self.setting, self.who, self.at),
+            next_wake: clock::rises(self.setting, self.life, self.who, self.at),
             went: vec![],
             summary: None,
             post: None,

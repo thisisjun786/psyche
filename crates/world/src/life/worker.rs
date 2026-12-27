@@ -215,7 +215,7 @@ impl Living {
             basis: vec![],
             seen: Some(seen),
         };
-        let mut made_from = vec![];
+        let mut made_from = said(&life, &due);
         let ready = match &due {
             Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, &life, *at))),
             Due::Open { at, encounter } | Due::Chat { at, encounter } => {
@@ -272,7 +272,8 @@ impl Living {
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         }
         let minds = minds(&life, &due);
-        step.basis = outside_records(&life, &minds);
+        step.basis = made_from;
+        step.basis.extend(outside_records(&life, &minds));
         let remembered = self.remember(&minds, at, &mut step.basis).await?;
         step.basis.sort();
         step.basis.dedup();
@@ -320,7 +321,7 @@ impl Living {
         if asked.is_some() && memory::copied(&written, &notes, &[]) {
             return Err(WorkerError(memory::REASON.into()));
         }
-        self.proposal(&body, *at, vec![])
+        self.proposal(&body, *at, step.basis.clone())
     }
 }
 
@@ -340,6 +341,22 @@ fn minds(life: &Life, due: &Due) -> Vec<AgentId> {
     }
 }
 
+/// What the two said, from which the end of a talk is made. Withdrawing a line takes along
+/// what they agreed on and what they thought of it.
+fn said(life: &Life, due: &Due) -> Vec<SourceRef> {
+    match (due, &life.meeting) {
+        (Due::Close { .. }, Some(running)) => running.records.iter().map(|s| source(*s)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn source(seq: Seq) -> SourceRef {
+    SourceRef {
+        id: format!("record:{seq}"),
+        revision: 1,
+    }
+}
+
 /// Records of outside words these characters may be shown. Withdrawing one
 /// while a model reads it refuses the commit.
 fn outside_records(life: &Life, minds: &[AgentId]) -> Vec<SourceRef> {
@@ -354,13 +371,7 @@ fn outside_records(life: &Life, minds: &[AgentId]) -> Vec<SourceRef> {
         .flatten()
         .filter(|known| matches!(known.how, How::Told { .. }))
         .map(|known| known.seq);
-    posts
-        .chain(told)
-        .map(|seq| SourceRef {
-            id: format!("record:{seq}"),
-            revision: 1,
-        })
-        .collect()
+    posts.chain(told).map(source).collect()
 }
 
 impl Worker for Living {

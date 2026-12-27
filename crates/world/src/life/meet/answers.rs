@@ -154,8 +154,16 @@ fn quotes(note: &str, turns: &[Turn]) -> bool {
         .iter()
         .filter_map(|t| t.words.as_ref())
         .map(|w| w.say.trim())
+        .filter(|say| !say.is_empty())
         .collect();
-    said.contains(&note.trim()) || memory::copied(&note.into(), &said, &[])
+    // A line of a word or two counts where it stands by itself, not inside another word.
+    let whole = |say: &&str| {
+        note.match_indices(*say).any(|(i, _)| {
+            !note[..i].ends_with(char::is_alphanumeric)
+                && !note[i + say.len()..].starts_with(char::is_alphanumeric)
+        })
+    };
+    said.iter().any(whole) || memory::copied(&note.into(), &said, &[])
 }
 
 pub(super) fn side(

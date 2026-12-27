@@ -95,7 +95,7 @@ def reflects_key(value, key):
 def unique_object(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
-        fail("duplicate response field")
+        raise ValueError("duplicate response field")
     return obj
 
 

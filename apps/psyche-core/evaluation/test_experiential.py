@@ -200,7 +200,25 @@ class AdapterTest(unittest.TestCase):
         encoded = json.dumps(KEY).replace("test", "\\u0074est")
         self.assertNotIn(KEY, encoded)
         duplicate = '{"answer":' + encoded + ',"answer":null,"sources":[]}'
-        self.assert_failure(self.invoke(reply("```json\u00a0" + duplicate + "\u2003```")))
+        content = "```json\u00a0" + duplicate + "\u2003```"
+        code, out, err = self.invoke(reply(content, {"total_tokens": 27}))
+        self.assertEqual((code, json.loads(out), err), (0, {"content": "", "tokens": 27}, ""))
+
+    @unittest.skipUnless(HAS_YAML, "optional PyYAML is unavailable")
+    def test_duplicate_answer_preserves_stage1_receipt_but_ambiguous_usage_fails(self):
+        settings = dict(provider="experiential", model="deepseek-flash-latest",
+                        reasoning_effort="high", max_tokens=2048)
+        data = json.dumps(dict(PROMPTS, settings=settings))
+        self.config.return_value = CONFIG
+        duplicate = '{"answer":null,"answer":null,"sources":[]}'
+        envelope = json.loads(reply(duplicate, {"total_tokens": 27}))
+        raw = json.dumps(dict(envelope, model=settings["model"])).encode()
+        with patch.object(sys, "argv", [str(SCRIPT), "--stage1"]):
+            code, out, err = self.invoke(raw, data=data)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(json.loads(out), {"content": "", "tokens": 27, "model": settings["model"]})
+            ambiguous = raw.replace(b'"total_tokens": 27', b'"total_tokens": 27, "total_tokens": 1')
+            self.assert_failure(self.invoke(ambiguous, data=data))
 
     def test_uninspectable_json_preserves_only_usage(self):
         code, out, _ = self.invoke(reply("unparseable", {"total_tokens": 27}))

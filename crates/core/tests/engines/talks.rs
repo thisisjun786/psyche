@@ -126,6 +126,20 @@ fn notes(root: &Path, session: &str) -> Vec<(String, psyche_types::Note)> {
         .collect()
 }
 
+/// The plugs that failed. An empty list means that none did: a missing note had nothing to say.
+fn failures(root: &Path, session: &str) -> Vec<String> {
+    Sessions::at(root.join("sessions"))
+        .entries(&key(session))
+        .unwrap()
+        .items
+        .into_iter()
+        .filter_map(|item| match item.event {
+            Entry::PlugFailed { plug, outlet, why } => Some(format!("{plug} at {outlet}: {why}")),
+            _ => None,
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn village_notes_are_optional_and_never_change_the_work() {
     for mode in ["off", "broken", "absent", "on"] {
@@ -142,7 +156,9 @@ async fn village_notes_are_optional_and_never_change_the_work() {
         let requests = work(root, "first", if mode == "off" { "none" } else { "cradle" });
         let saved = notes(root, "first");
         if mode == "on" {
-            assert_eq!(saved.len(), 2);
+            let names: Vec<_> = saved.iter().map(|(name, _)| name).collect();
+            let failed = failures(root, "first");
+            assert_eq!(saved.len(), 2, "saved {names:?}, failed plugs {failed:?}");
             assert_eq!(saved[0].0, "cradle.today");
             assert!(saved[0].1.text.contains("Waters the roses."));
             assert_eq!(saved[1].0, "cradle.heard");

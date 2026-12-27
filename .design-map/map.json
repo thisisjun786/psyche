@@ -168,26 +168,26 @@
     {
       "id": "first-release",
       "version": "0.0.1",
-      "label": "첫 출시",
+      "label": "First release",
       "github_milestone": "First release",
       "note": "Psyche runs by itself"
     },
     {
       "id": "next",
       "version": "0.1.0",
-      "label": "다음",
+      "label": "Next",
       "github_milestone": "Next",
       "note": "The release after 0.0.1"
     },
     {
       "id": "later",
-      "label": "후속",
+      "label": "Later",
       "github_milestone": "Later",
       "note": "Wanted, without a version yet"
     },
     {
       "id": "rolling",
-      "label": "상시",
+      "label": "Rolling",
       "github_milestone": "Rolling",
       "note": "Upkeep that never ends"
     }

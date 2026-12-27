@@ -17,10 +17,10 @@
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · 첫 출시 | 6 / 24 | 18 | Psyche runs by itself |
-| 0.1.0 · 다음 | 0 / 6 | 6 | The release after 0.0.1 |
-| 후속 | 0 / 1 | 1 | Wanted, without a version yet |
-| 상시 | 0 / 0 | 0 | Upkeep that never ends |
+| 0.0.1 · First release | 6 / 24 | 18 | Psyche runs by itself |
+| 0.1.0 · Next | 0 / 6 | 6 | The release after 0.0.1 |
+| Later | 0 / 1 | 1 | Wanted, without a version yet |
+| Rolling | 0 / 0 | 0 | Upkeep that never ends |
 
 ## Modules & Pillars
 
@@ -32,9 +32,9 @@
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `core-slot/propose-commit-safety` | P0 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
-| `core-slot/product-contract-host-api` | P0 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 제품 연결 규격 (Product Contract & Host API) | 새 앱을 프시케 위에 얹을 때 프시케 내부를 뜯지 않고 제품 계약(contract) 폴더와 고정 호스트 인터페이스만으로 바로 연결한다. |
-| `core-slot/inter-app-handoff` | P2 | 대담 완료 | `planned` | 후속 | 프시케 앱 간 에이전트 작업 핸드오프 | 한 컴퓨터에서 문서 앱이 표 계산을 다른 앱에 맡긴다. 필요한 표와 작업 목표만 건네고 받는 앱의 사용자가 승인해 코어가 수락하면 결과와 근거를 돌려받는다. |
+| `core-slot/propose-commit-safety` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
+| `core-slot/product-contract-host-api` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 제품 연결 규격 (Product Contract & Host API) | 새 앱을 프시케 위에 얹을 때 프시케 내부를 뜯지 않고 제품 계약(contract) 폴더와 고정 호스트 인터페이스만으로 바로 연결한다. |
+| `core-slot/inter-app-handoff` | P2 | 대담 완료 | `planned` | Later | 프시케 앱 간 에이전트 작업 핸드오프 | 한 컴퓨터에서 문서 앱이 표 계산을 다른 앱에 맡긴다. 필요한 표와 작업 목표만 건네고 받는 앱의 사용자가 승인해 코어가 수락하면 결과와 근거를 돌려받는다. |
 
 ### 프시케 코어 (Psyche Core · SUL 1.0) — `module`
 
@@ -44,9 +44,9 @@
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `psyche-core/reference-assembly` | P0 | 대담 완료 | `verified` | 0.0.1 · 첫 출시 | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
-| `psyche-core/work-orchestration` | P1 | 대담 완료 | `planned` | 0.0.1 · 첫 출시 | 한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개 | 두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다. |
-| `psyche-core/t3-code-bridge` | P1 | 대담 완료 | `planned` | 0.1.0 · 다음 | Two-way T3 Code integration in Psyche Core | Psyche Core asks a T3 Code worker to review a change and checks the result. A T3 Code user can also run a Psyche agent directly. |
+| `psyche-core/reference-assembly` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
+| `psyche-core/work-orchestration` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개 | 두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다. |
+| `psyche-core/t3-code-bridge` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | Two-way T3 Code integration in Psyche Core | Psyche Core asks a T3 Code worker to review a change and checks the result. A T3 Code user can also run a Psyche agent directly. |
 
 ### 이카루스 (Runtime) — `module`
 
@@ -56,8 +56,8 @@
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `icarus/rust-session-loop` | P0 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약 | 세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다. |
-| `icarus/external-worker-adapter` | P1 | 대담 완료 | `planned` | 0.1.0 · 다음 | External workers with child session safeguards | A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop. |
+| `icarus/rust-session-loop` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약 | 세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다. |
+| `icarus/external-worker-adapter` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | External workers with child session safeguards | A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop. |
 
 ### 피에리아 (Behavior) — `module`
 
@@ -67,9 +67,9 @@
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `pieria/role-prompt-assembly` | P1 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 턴별 컨텍스트 조립 · 근거 선별과 전달 확인 | 긴 대화에서도 방금 고친 수치와 오늘 약속한 보고를 먼저 챙긴다. 이번 답에 담지 못한 기억은 다음 질문에 필요하면 다시 고를 수 있다. |
-| `pieria/online-action-selection` | P1 | 대담 완료 | `planned` | 0.1.0 · 다음 | 메인 대화·추론 · 다섯 행동과 3단계 선제 발화 | 여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다. |
-| `pieria/behavior-adaptation` | P1 | 대담 완료 | `planned` | 0.1.0 · 다음 | 정정 학습 · 적용 범위와 담당 인격·실행 워커 분리 | 정산표 양식을 한 번 고치면 그 표만 바뀐다. 다른 정산에서도 같은 수정이 반복되면 승인을 받아 다음 정산에 적용한다. 워커에게는 사적인 대화를 넘기지 않는다. |
+| `pieria/role-prompt-assembly` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 턴별 컨텍스트 조립 · 근거 선별과 전달 확인 | 긴 대화에서도 방금 고친 수치와 오늘 약속한 보고를 먼저 챙긴다. 이번 답에 담지 못한 기억은 다음 질문에 필요하면 다시 고를 수 있다. |
+| `pieria/online-action-selection` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 메인 대화·추론 · 다섯 행동과 3단계 선제 발화 | 여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다. |
+| `pieria/behavior-adaptation` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 정정 학습 · 적용 범위와 담당 인격·실행 워커 분리 | 정산표 양식을 한 번 고치면 그 표만 바뀐다. 다른 정산에서도 같은 수정이 반복되면 승인을 받아 다음 정산에 적용한다. 워커에게는 사적인 대화를 넘기지 않는다. |
 
 ### 모이라이 (Cognition) — `module`
 
@@ -79,11 +79,11 @@
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `moirai/honcho-peer-reasoning` | P0 | 대담 완료 | `shallow` | 0.0.1 · 첫 출시 | Honcho 피어카드 · LLM 기억 추론 체계 | 현재 모이라이는 원문 추출·회상 장부 중심이다. 관찰자×대상 피어카드와 2단계 Dreamer LLM 추론 체계가 깊이 있게 구현되지 않았다. |
-| `moirai/hindsight-recall` | P0 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다. |
-| `moirai/lcm-x-trace` | P1 | 대담 완료 | `verified` | 0.0.1 · 첫 출시 | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
-| `moirai/gbrain-time-lineage` | P1 | 대담 완료 | `verified` | 0.0.1 · 첫 출시 | GBrain · Graphiti 시간 유효기간 · 공동 지식 계보 | 사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다. |
-| `moirai/three-loop-write-authority` | P1 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리 | 정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다. |
+| `moirai/honcho-peer-reasoning` | P0 | 대담 완료 | `shallow` | 0.0.1 · First release | Honcho 피어카드 · LLM 기억 추론 체계 | 현재 모이라이는 원문 추출·회상 장부 중심이다. 관찰자×대상 피어카드와 2단계 Dreamer LLM 추론 체계가 깊이 있게 구현되지 않았다. |
+| `moirai/hindsight-recall` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다. |
+| `moirai/lcm-x-trace` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
+| `moirai/gbrain-time-lineage` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | GBrain · Graphiti 시간 유효기간 · 공동 지식 계보 | 사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다. |
+| `moirai/three-loop-write-authority` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리 | 정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다. |
 
 ### 크래들 (World) — `module`
 
@@ -93,8 +93,8 @@
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `cradle/people-autonomous-life` | P1 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | People식 자율 일상 · 복귀 후 대화 연결 | 자리를 비운 사이 에이전트가 스스로 일하고 누군가를 만나며, 돌아왔을 때 자연스럽게 이야기하되 월드를 꺼도 업무와 기억은 그대로 돌아간다. |
-| `cradle/risuai-turn-order` | P1 | 대담 완료 | `verified` | 0.0.1 · 첫 출시 | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
+| `cradle/people-autonomous-life` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | People식 자율 일상 · 복귀 후 대화 연결 | 자리를 비운 사이 에이전트가 스스로 일하고 누군가를 만나며, 돌아왔을 때 자연스럽게 이야기하되 월드를 꺼도 업무와 기억은 그대로 돌아간다. |
+| `cradle/risuai-turn-order` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
 
 ### 므네모시네 (Storage) — `module`
 
@@ -104,8 +104,8 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
-| `mnemosyne/local-git-forge` | P1 | 대담 완료 | `planned` | 0.0.1 · 첫 출시 | Local Git Forge and point-in-time restore | Two agents review changes offline in separate worktrees. After a crash, Mnemosyne restores the database, Git and large files to one point. |
+| `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
+| `mnemosyne/local-git-forge` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | Local Git Forge and point-in-time restore | Two agents review changes offline in separate worktrees. After a crash, Mnemosyne restores the database, Git and large files to one point. |
 
 ### 라르낙스 (Method) — `module`
 
@@ -115,8 +115,8 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `larnax/agent-skills-layers` | P1 | 대담 완료 | `verified` | 0.0.1 · 첫 출시 | Agent Skills 계층 · 지연 로딩 · 검증 후 활성화 | 공식·에이전트·사용자·팀 스킬을 같은 형식으로 다루되 목록에는 이름과 설명만 올리고, 에이전트가 새로 쓴 스킬은 검증 통과 후에만 활성화한다. |
-| `larnax/design-map-integration` | P1 | 대담 완료 | `planned` | 0.1.0 · 다음 | design-map 완전 흡수 · 대담·설계 지도·공통 검증 키트 | 사용자와 설계를 대담하면 라르낙스 공식 스킬이 결정을 설계 지도와 결정 피드에 남긴다. 지도 검사와 공통 CI도 외부 레포 없이 프시케 안에서 돈다. |
+| `larnax/agent-skills-layers` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Agent Skills 계층 · 지연 로딩 · 검증 후 활성화 | 공식·에이전트·사용자·팀 스킬을 같은 형식으로 다루되 목록에는 이름과 설명만 올리고, 에이전트가 새로 쓴 스킬은 검증 통과 후에만 활성화한다. |
+| `larnax/design-map-integration` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | design-map 완전 흡수 · 대담·설계 지도·공통 검증 키트 | 사용자와 설계를 대담하면 라르낙스 공식 스킬이 결정을 설계 지도와 결정 피드에 남긴다. 지도 검사와 공통 CI도 외부 레포 없이 프시케 안에서 돈다. |
 
 ### 리야 (RIYA · Model Gateway) — `module`
 
@@ -126,7 +126,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `riya/core-routed-gateway` | P1 | 대담 완료 | `planned` | 0.0.1 · 첫 출시 | 코어 지정 모델 게이트웨이 · 사용량 영수증 | 게이트웨이는 모델이나 계정을 스스로 고르지 않고 코어가 지정한 경로로만 호출을 전달하며, 응답과 정확한 사용량 영수증을 돌려준다. |
+| `riya/core-routed-gateway` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 코어 지정 모델 게이트웨이 · 사용량 영수증 | 게이트웨이는 모델이나 계정을 스스로 고르지 않고 코어가 지정한 경로로만 호출을 전달하며, 응답과 정확한 사용량 영수증을 돌려준다. |
 
 ### 횡단 개념 · 원칙 (Platform Pillars) — `pillar`
 
@@ -136,14 +136,14 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `pillar/safety-isolation` | P0 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수, 철회 데이터 부활이 구조적으로 불가능해야 한다. |
-| `pillar/failure-mode-policy` | P0 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
-| `pillar/eval-and-trace` | P0 | 대담 완료 | `verified` | 0.0.1 · 첫 출시 | 횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트 | 프시케의 모든 실모델 테스트·벤치·평가는 experiential의 deepseek-flash-latest(추론 강도 high)를 기준으로 한다. 엔진을 고칠 때마다 싼 모델 페어 비교와 장기 기억 회귀 벤치로 겉핥기와 품질 후퇴를 자동 감지한다. |
-| `pillar/version-compat` | P1 | 대담 완료 | `planned` | 0.0.1 · 첫 출시 | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
-| `pillar/cost-model-tier` | P1 | 대담 완료 | `planned` | 0.1.0 · 다음 | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
-| `pillar/licence-boundary` | P1 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계 | 엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다. |
-| `pillar/naming-positioning` | P1 | 대담 완료 | `planned` | 0.0.1 · 첫 출시 | 횡단 원칙 · 첫 공개 패키지 이름과 상표·용어 점검 | 첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다. |
-| `pillar/ci-cd-delivery-gate` | P0 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 횡단 원칙 · CI/CD 빠른 레인과 전달 게이트 | Merge Queue 없이 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main은 전체 검증·2회 재현 자동 롤백·Scope Canary로 자가 개선하며 공통 CI는 design-map에서 재사용한다. |
+| `pillar/safety-isolation` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수, 철회 데이터 부활이 구조적으로 불가능해야 한다. |
+| `pillar/failure-mode-policy` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
+| `pillar/eval-and-trace` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트 | 프시케의 모든 실모델 테스트·벤치·평가는 experiential의 deepseek-flash-latest(추론 강도 high)를 기준으로 한다. 엔진을 고칠 때마다 싼 모델 페어 비교와 장기 기억 회귀 벤치로 겉핥기와 품질 후퇴를 자동 감지한다. |
+| `pillar/version-compat` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
+| `pillar/cost-model-tier` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
+| `pillar/licence-boundary` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계 | 엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다. |
+| `pillar/naming-positioning` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 횡단 원칙 · 첫 공개 패키지 이름과 상표·용어 점검 | 첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다. |
+| `pillar/ci-cd-delivery-gate` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · CI/CD 빠른 레인과 전달 게이트 | Merge Queue 없이 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main은 전체 검증·2회 재현 자동 롤백·Scope Canary로 자가 개선하며 공통 CI는 design-map에서 재사용한다. |
 
 ## Decisions & Open Gates
 

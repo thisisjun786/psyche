@@ -21,6 +21,7 @@ mod stream;
 pub(crate) use stream::visible;
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};
+pub(crate) use events::child_outcome;
 pub use events::{Event, EventKind, Reason};
 use psyche_outlets::{
     BoxFuture, Store,
@@ -150,6 +151,8 @@ impl std::error::Error for Error {}
 
 type Sessions = dyn Fn(&SessionKey) -> Result<Journal, StoreError> + Send + Sync;
 pub struct Parts {
+    pub unfinished: Option<Arc<crate::advice::Outstanding>>,
+    pub advisor: Option<Arc<dyn crate::advice::Advisor>>,
     pub model: Arc<dyn Model>,
     /// Total context tokens for the assembled model. None waits for a length refusal.
     pub context_window: Option<u64>,
@@ -177,6 +180,8 @@ impl Parts {
     ) -> Self {
         Self {
             model,
+            unfinished: None,
+            advisor: None,
             context_window: None,
             gate,
             hands: None,

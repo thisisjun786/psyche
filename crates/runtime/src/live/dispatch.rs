@@ -194,6 +194,14 @@ impl Driver {
                         )
                         .await;
                 }
+                if let Some(advisor) = &self.app.parts.advisor
+                    && self.run.acts[a.id as usize].1 == Mark::Proposed
+                {
+                    let context = self.advice_context()?;
+                    if advisor.object(context, &call) {
+                        advisor.warn(context, crate::advice::Warning::ToolObjection { act: a.id });
+                    }
+                }
                 let objection = self.outlets().before(&call).await?;
                 let items = self.session.items()?;
                 let opening = delegation::settings(items)?;

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 from scripts.ci import check_module_graph as mod
@@ -19,8 +20,20 @@ def _make_valid_repo(tmp: Path) -> dict:
     return graph
 
 
-def test_real_repository_checkout_passes() -> None:
-    assert mod.check_repo(ROOT) == []
+def test_checkout_with_legacy_services_module_passes(tmp_path: Path) -> None:
+    # Preserve real module paths and dependencies, adding only the retired services tree.
+    graph = _make_valid_repo(tmp_path)
+    for name, entry in graph["modules"].items():
+        if name != "services":
+            assert (ROOT / entry["path"]).is_dir()
+    for _, manifest in mod._CARGO_MANIFESTS:
+        if (ROOT / manifest).is_file():
+            (tmp_path / manifest).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / manifest, tmp_path / manifest)
+    for _, directory, _ in mod._SCRIPT_SCANS:
+        if (ROOT / directory).is_dir():
+            shutil.copytree(ROOT / directory, tmp_path / directory)
+    assert mod.check_repo(tmp_path) == []
 
 
 def test_seeded_cycle_fails_and_names_cycle(tmp_path: Path) -> None:

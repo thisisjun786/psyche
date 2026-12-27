@@ -11,6 +11,19 @@
 
 Every push has its own run. A newer commit to a pull request replaces its previous run.
 
+## Design map
+
+Run `bash scripts/ci/check_design_map.sh` with Git and Node.js 24 to repeat
+the Checks job's design map validation. Use `--root DIR` or `--repo DIR` to
+check a different checkout. The script fetches the pinned toolkit, validates
+the map and its evidence, then renders and verifies a temporary summary.
+Fix errors in `.design-map/` and leave `docs/DESIGN-MAP.md` out of feature PRs.
+
+After a merge, [Sync design map summary](../../.github/workflows/sync-design-map-doc.yml)
+runs the same script with `--write-doc` to regenerate and verify
+`docs/DESIGN-MAP.md` in the latest `main` checkout. It updates one summary-only
+PR and enables auto-merge under the usual checks and review.
+
 ## Icarus replay and loop exploration
 
 `tests/icarus-replay/` has its own Cargo workspace and lockfile. To repeat

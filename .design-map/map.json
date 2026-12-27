@@ -2445,12 +2445,16 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         ".config/nextest.toml",
+        ".github/ci-stages.yml",
         ".github/workflows/ci.yml",
         ".github/workflows/auto-revert.yml",
         ".github/workflows/lint-workflows.yml",
         ".github/workflows/review-gate.yml",
         ".github/workflows/verify-card.yml",
+        ".github/workflows/sync-design-map-doc.yml",
         ".github/workflows/scope-canary.yml",
+        "scripts/ci/check_design_map.sh",
+        "tests/ci/",
         "scripts/ci/psyche_lanes.py",
         "scripts/ci/revert_status.py",
         "deny.toml"

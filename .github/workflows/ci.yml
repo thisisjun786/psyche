@@ -167,9 +167,9 @@ jobs:
       - name: Check dependencies
         run: cargo deny check advisories bans sources
       - name: Lint workspace
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --features psyche-mind-cli/test-embed -- -D warnings
       - name: Test workspace
-        run: cargo nextest run --locked --workspace
+        run: cargo nextest run --locked --workspace --features psyche-mind-cli/test-embed
       - name: Test workspace doctests
         run: cargo test --locked --workspace --doc
 

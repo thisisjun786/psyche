@@ -98,6 +98,27 @@ The inherited server archive carries the root MIT licence, `core/LICENSE`, the H
 the four files in the Work-instruction skills row and the additional dependency and
 interface notices listed for that archive.
 
+### Check the finished archives
+
+Set `ARCHIVE` to the server identifier in the second column of
+`LICENSES/release-notices.txt`. Stage the two targets in
+`stage/${ARCHIVE}-linux-arm64` and `stage/${ARCHIVE}-linux-x64`.
+For each target folder, run `scripts/release/add_notices.sh "$ARCHIVE" "$FOLDER"`
+and put the generated Rust dependency notices in `licenses/CRATE-NOTICES.txt`
+alongside the listed files.
+
+Run [`scripts/release/pack_archives.sh stage out`](../scripts/release/pack_archives.sh)
+to pack all targets. It creates the new output directory only after every
+`.tar.gz` passes. To repeat the check before publishing, run
+`python3 scripts/ci/check_ported_notices.py --release-dir out` on the directory
+containing only those archives.
+
+Each archive must contain one folder matching its filename without `.tar.gz`.
+Each listed notice must appear exactly once under that folder's `licenses/`
+as a regular file with the same bytes as the repository copy. The checker
+requires a nonempty Rust dependency notice on servers. It cannot compare
+generated text with a repository copy.
+
 ## What this page does not cover
 
 Dependency notices depend on the packages each build resolves from its lockfile.

@@ -141,3 +141,48 @@ fn concurrent_withdrawal_preserves_the_independent_match() {
     assert!(notes[0].text.contains("orchid") && !notes[0].text.contains("Oslo"));
     assert!(!notes[0].from.contains(&record(1)));
 }
+
+#[test]
+fn a_correction_during_ranking_requires_no_separate_follower() {
+    let mut f = setup(Kind::Fact);
+    f.journal = Journal::new("second", "Seoul");
+    let (notes, calls) = speak(f.follow().0, move || {
+        f.correct().unwrap();
+    });
+    assert_eq!(calls, 2);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].text.contains("Seoul"));
+}
+
+#[test]
+fn a_new_question_cannot_resurface_an_interpretation_of_a_corrected_value() {
+    let mut f = setup(Kind::Fact);
+    f.journal = Journal::new("second", "Seoul");
+    write(&*f.seat, "think/1/reading", vec![reading(&f)]);
+    let (old, _) = speak(f.follow().0, || {});
+    assert!(old[0].text.contains("enjoys living in Oslo"));
+    block(f.edits.correct(&owner(), &f.journal, f.journal.edit(1, 2))).unwrap();
+    let (notes, _) = speak(f.follow().0, || {});
+    assert!(notes[0].text.contains("Seoul"));
+    assert!(!notes[0].text.contains("enjoys living in Oslo"));
+}
+
+#[test]
+fn unrelated_unprojected_records_do_not_exhaust_note_retries() {
+    let f = setup(Kind::Fact);
+    let (baseline, _) = speak(f.follow().0, || {});
+    let (notes, calls) = timed(f.follow().0, move |attempt| {
+        let method = crate::mind::hypothesis::Method::Suggest {
+            text: "Offer a walk".into(),
+            sources: vec![1],
+            hypothesis: None,
+        };
+        write(
+            &*f.seat,
+            &format!("method/1/{attempt}"),
+            vec![method.proposal(At(10))],
+        );
+    });
+    assert_eq!(notes.unwrap(), baseline);
+    assert_eq!(calls, 1);
+}

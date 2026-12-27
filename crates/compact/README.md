@@ -42,6 +42,25 @@ runtime owns the session lock, the model, cancellation and durable appends.
    that text behind. `fork` selects a complete visible prefix. The record
    layer copies it to a new key with the original affinity.
 
+## Evaluating retention and carrying unfinished work
+
+After a successful plan, use `Reduction::candidates()` for the unprotected
+exchanges about to leave the tail. Resolve only their listed lines against
+the same snapshot, respecting visibility and masked result views. Match a
+bounded batch of advisory values by first sequence with `score_retention`.
+Return `None` for missing results. Values outside 0–100 are ignored. Scores
+have no effect on planning, the request, retained notes or permission.
+
+After `finish`, pass the pending shortening record and current host-verified
+work to `retain_unfinished` once before recording each cut.
+Include already masked obligation and evidence text and all contributing
+source revisions. Use an empty source list only for source-free work.
+Pass remaining token room after reserving the summary, fixed costs, other
+notes, protected exchanges and tail. Charge framing too. Discard the attempt
+on error. Omit settled work on the next cut. These model-only notes survive
+even if the model misses them. Replay and rebuild use the recorded
+notes and their withdrawal rules.
+
 ## When a request exceeds the window
 
 Pass `recover` the full journal and `Accepted` from the last successful

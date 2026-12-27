@@ -23,6 +23,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Default)]
 pub struct App {
     signals: bool,
+    advisor: Option<Arc<dyn psyche_runtime::advice::Advisor>>,
+    unfinished: Option<Arc<psyche_runtime::advice::Outstanding>>,
     product: OnceLock<Result<Product, Failure>>,
 }
 
@@ -34,6 +36,21 @@ impl App {
             signals: true,
             ..Self::default()
         }
+    }
+
+    /// Observe live warnings and retention rankings without changing the session policy.
+    pub fn with_advisor(mut self, advisor: Arc<dyn psyche_runtime::advice::Advisor>) -> Self {
+        self.advisor = Some(advisor);
+        self
+    }
+
+    /// Supply verified work to preserve across conversation cuts.
+    pub fn with_unfinished(
+        mut self,
+        outstanding: Arc<psyche_runtime::advice::Outstanding>,
+    ) -> Self {
+        self.unfinished = Some(outstanding);
+        self
     }
 
     /// Bind host-authorized work to the same product, owner and storage as chat.
@@ -502,6 +519,8 @@ impl Backend for App {
                 .map(|file| Locked(Arc::new(file)))
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
+        parts.advisor = self.advisor.clone();
+        parts.unfinished = self.unfinished.clone();
         parts.context_window = context_window;
         parts.hidden = hidden.clone();
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir)?;

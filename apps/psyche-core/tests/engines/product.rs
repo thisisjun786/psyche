@@ -78,6 +78,13 @@ fn invalid_incompatible_and_agentless_products_never_start_a_session() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(3), "{case}: {output:?}");
+        if case == "incompatible" {
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                message.contains("made_for") && message.contains(VERSION),
+                "{message}"
+            );
+        }
         assert!(gateway.requests().is_empty(), "{case}");
         let offline = crate::support::binary()
             .env("PSYCHE_HOME", root)
@@ -145,30 +152,32 @@ fn world_and_feelings_can_be_switched_off_independently() {
 }
 
 #[test]
-fn moirai_can_still_read_with_both_features_off() {
-    let dir = tempfile::tempdir().unwrap();
-    let read = response(json!({
-        "type":"function_call", "call_id":"note", "name":"read",
-        "arguments": json!({"path":"note.txt"}).to_string()
-    }));
-    let gateway = Gateway::new(vec![read, answer()]);
-    let mut command = pieria(dir.path(), &gateway, "reading");
-    fs::write(dir.path().join("work/note.txt"), "Tide at noon").unwrap();
-    finish(
-        command
-            .env("PSYCHE_WORLD", "off")
-            .env("PSYCHE_FEELINGS", "off"),
-        "Read note.txt",
-    );
-    let [first, next]: [Value; 2] = gateway.requests().try_into().unwrap();
-    check_moirai(&first, false, false);
-    assert!(next["input"].as_array().unwrap().iter().any(|item| {
-        item["type"] == "function_call_output"
-            && item["call_id"] == "note"
-            && item["output"]
-                .as_str()
-                .is_some_and(|text| text.contains("Tide at noon"))
-    }));
+fn moirai_can_still_read_with_either_or_both_features_off() {
+    for (world, feelings) in [("on", "off"), ("off", "on"), ("off", "off")] {
+        let dir = tempfile::tempdir().unwrap();
+        let read = response(json!({
+            "type":"function_call", "call_id":"note", "name":"read",
+            "arguments": json!({"path":"note.txt"}).to_string()
+        }));
+        let gateway = Gateway::new(vec![read, answer()]);
+        let mut command = pieria(dir.path(), &gateway, "reading");
+        fs::write(dir.path().join("work/note.txt"), "Tide at noon").unwrap();
+        finish(
+            command
+                .env("PSYCHE_WORLD", world)
+                .env("PSYCHE_FEELINGS", feelings),
+            "Read note.txt",
+        );
+        let [first, next]: [Value; 2] = gateway.requests().try_into().unwrap();
+        check_moirai(&first, world == "on", feelings == "on");
+        assert!(next["input"].as_array().unwrap().iter().any(|item| {
+            item["type"] == "function_call_output"
+                && item["call_id"] == "note"
+                && item["output"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("Tide at noon"))
+        }));
+    }
 }
 
 #[test]

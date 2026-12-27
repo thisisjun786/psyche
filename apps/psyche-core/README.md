@@ -16,11 +16,22 @@ start the command interface. Put Cargo's install directory on your `PATH`.
 cargo install --locked --path crates/tools && cargo install --locked --path apps/psyche-core && psyche --help
 ```
 
-`psyche --version` works without settings. Live commands require
-`ICARUS_BASE_URL` and `ICARUS_API_KEY` and exit 3 if either is missing.
-`sessions`, `cache` and `fork` work offline. Keep `psyche-worker` beside
-`psyche`. Choose a working folder that contains neither the installed
-worker nor the sessions directory.
+Keep `psyche`, `psyche-worker` and [`psyche-terminal`](../../terminal/README.md)
+together. Once installed, the bundled product needs no checkout, Psyche
+account or database server. Start in an empty working folder. Keep the
+executables and sessions directory outside it.
+
+`psyche --version` works without settings. `sessions`, `cache` and `fork`
+work offline. For a first conversation, set `ICARUS_BASE_URL` and
+`ICARUS_API_KEY` for a compatible external gateway. The bundled agent
+also needs `PSYCHE_MODEL` and a [request format](#model-settings).
+Missing required settings cause exit 3. RIYA is still planned.
+
+```sh
+psyche chat --session tour "Show me the Courtyard."
+# Enter /close when idle, then reopen from the same working folder.
+psyche resume tour
+```
 
 Run the library and integration tests from the repository root.
 
@@ -29,7 +40,20 @@ cargo test --locked -p psyche-core
 ```
 
 The integration tests use the file journal and both request encoders.
-The scripted tests run without gateway credentials.
+The scripted tests run without gateway credentials. To exercise just
+the standalone installation layout, approvals, restart, memory and usage
+receipts against the local mock gateway, run
+`cargo test --locked -p psyche-core --test stop_work standalone`.
+
+## Use a reviewed skill
+
+Start a session with `psyche chat --skill aim` to clarify a goal or
+`psyche chat --skill tdd` to work from a failing test. Core reads the
+selected Larnax release from the binary. Each `--skill` appends its name,
+layer, revision hash and instructions in order alongside any
+`--append-instructions`. It grants no tool permissions. Resume without
+repeating the option to keep the recorded revision. Start a new session
+to change skills.
 
 ## Choose a product
 
@@ -461,6 +485,23 @@ For `send_to`, use the same trusted lookup as for ordered work. The core
 records the file before exposing its dispatch. It only queries delivery
 records on resume. A pending dispatch never authorizes a send. A damaged
 file associated with a delivery must be restored before work can continue.
+
+### Reviewing a work plan
+
+Call [Goal::advise](src/completion/advice.rs) before `Records::orchestrate`.
+Authorize descriptive step IDs, dependency edges and worker metadata for
+the judgment scope. Recipe text, file contents and destinations stay local.
+Each registered route fixes a worker, role,
+model, tier and upper cost per step. Supply one visibility scope for the goal
+and the full budget across all steps. The recommendation covers target,
+reasoning effort and execution shape together. Check the suggestion for each
+task with `Advice::for_task` in the worker callback. Only the host chooses
+a route. The scheduler still waits for every prerequisite and verifies the files.
+
+A missing, late or uncertain estimate falls back to a sequential plan using
+a permitted standard route and medium effort if it fits. A hold gives no
+assignment. External delivery still requires separate authorization and
+a matching receipt.
 
 ## Library example
 

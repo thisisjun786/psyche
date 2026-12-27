@@ -63,32 +63,56 @@ fn read_schemas<'de, D: serde::Deserializer<'de>>(
     serde_norway::from_value(Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
+/// A startup refusal safe to display without echoing product data.
+#[derive(Debug, thiserror::Error)]
+pub enum StartupError {
+    #[error("invalid product contract")]
+    Invalid,
+    #[error("unsupported product format, this core reads {FORMAT}")]
+    Format,
+    #[error("incompatible made_for, this core runs {0}")]
+    Incompatible(Version),
+}
+
 impl Contract {
     /// Reads the contract in `folder` for a core of the version `running`.
     pub fn read(folder: &Path, running: &Version) -> Result<Self, Unreadable> {
+        Self::checked(folder, running).map_err(|(details, _)| details)
+    }
+
+    /// Same checks as `read`, with a diagnostic suitable for a public pipe.
+    pub fn for_startup(folder: &Path, running: &Version) -> Result<Self, StartupError> {
+        Self::checked(folder, running).map_err(|(_, safe)| safe)
+    }
+
+    fn checked(folder: &Path, running: &Version) -> Result<Self, (Unreadable, StartupError)> {
         let mut reader = Reader {
             folder,
+            running,
             faults: Vec::new(),
+            startup: StartupError::Invalid,
         };
-        let contract = reader.contract(running);
+        let contract = reader.contract();
         match contract {
             Some(contract) if reader.faults.is_empty() => Ok(contract),
-            _ => Err(Unreadable(reader.faults)),
+            _ => Err((Unreadable(reader.faults), reader.startup)),
         }
     }
 }
 
 struct Reader<'a> {
     folder: &'a Path,
+    running: &'a Version,
     faults: Vec<Fault>,
+    startup: StartupError,
 }
 
 impl Reader<'_> {
     /// None only after a fault.
-    fn contract(&mut self, running: &Version) -> Option<Contract> {
+    fn contract(&mut self) -> Option<Contract> {
         let known = [PRODUCT, WORLD, "README.md", "agents/", "texts/", "methods/"];
         let root = self.entries("", &known);
-        let product = self.product(running);
+        let product = self.product();
         let world = if root.contains(WORLD) {
             self.world()
         } else {
@@ -122,27 +146,14 @@ impl Reader<'_> {
         })
     }
 
-    fn product(&mut self, running: &Version) -> Option<Product> {
+    fn product(&mut self) -> Option<Product> {
         let product: Product = self.yaml(PRODUCT)?;
         if product.format != FORMAT {
-            self.fault(
-                PRODUCT,
-                format!(
-                    "format is {:?}, and this core reads {FORMAT:?}",
-                    product.format
-                ),
-            );
+            self.refuse_format(&product.format);
+            return None;
         }
         self.line(PRODUCT, "name", &product.name);
-        if let Some(remedy) = misfit(&product.made_for, running) {
-            self.fault(
-                PRODUCT,
-                format!(
-                    "made_for is {}, and the running version is {running}: {remedy}",
-                    product.made_for
-                ),
-            );
-        }
+        self.check_version(&product.made_for)?;
         for (name, migrations) in &product.schemas {
             if !is_schema_name(name) {
                 self.fault(PRODUCT, format!("invalid product schema name {name:?}"));
@@ -155,6 +166,19 @@ impl Reader<'_> {
             }
         }
         Some(product)
+    }
+
+    fn check_version(&mut self, made_for: &Version) -> Option<()> {
+        let running = self.running;
+        if let Some(remedy) = misfit(made_for, running) {
+            self.startup = StartupError::Incompatible(running.clone());
+            self.fault(
+                PRODUCT,
+                format!("made_for is {made_for}, and the running version is {running}: {remedy}"),
+            );
+            return None;
+        }
+        Some(())
     }
 
     fn world(&mut self) -> Option<Setting> {
@@ -309,12 +333,35 @@ impl Reader<'_> {
         }
     }
 
+    fn refuse_format(&mut self, format: &str) {
+        self.startup = StartupError::Format;
+        self.fault(
+            PRODUCT,
+            format!("format is {format:?}, and this core reads {FORMAT:?}"),
+        );
+    }
+
     fn yaml<T: DeserializeOwned>(&mut self, file: &str) -> Option<T> {
         let text = self.text(file)?;
         // Broken YAML gets its error from the second reading, which names the line.
-        if let Ok(value) = serde_norway::from_str::<Value>(&text) {
+        if let Ok(value) = &serde_norway::from_str::<Value>(&text) {
+            // A newer product can use names reserved by this release. Read
+            // its header before applying this release's field and duty rules.
+            if file == PRODUCT {
+                if let Some(format) = value.get("format").and_then(Value::as_str)
+                    && format != FORMAT
+                {
+                    self.refuse_format(format);
+                    return None;
+                }
+                if let Some(version) = value.get("made_for").and_then(Value::as_str)
+                    && let Ok(made_for) = Version::parse(version)
+                {
+                    self.check_version(&made_for)?;
+                }
+            }
             // A duty gets an answer of its own, not only "unknown field".
-            if let Some(named) = duty_named(&value) {
+            if let Some(named) = duty_named(value) {
                 self.fault(
                     file,
                     format!(
@@ -326,7 +373,7 @@ impl Reader<'_> {
                 return None;
             }
             // Check before deserialization collapses a missing value and an empty string.
-            self.check_values(file, &value, "");
+            self.check_values(file, value, "");
         }
         match serde_norway::from_str(&text) {
             Ok(value) => Some(value),

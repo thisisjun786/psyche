@@ -33,7 +33,7 @@ fn open(engine: &Engine, chars: usize) -> Vec<Note> {
     open_at(engine, chars, 1)
 }
 
-fn open_at(engine: &Engine, chars: usize, now: u64) -> Vec<Note> {
+pub(super) fn open_at(engine: &Engine, chars: usize, now: u64) -> Vec<Note> {
     let _clock = crate::mind::clock::freeze();
     let notes = block(engine.opening(
         &OpeningIn {
@@ -254,4 +254,21 @@ fn oversized_request_leaves_room_for_smaller_entries_and_reports_the_gap() {
     assert!(notes[0].text.contains("project 001"));
     assert_eq!(data["more_requests"], 1);
     assert!(!notes[0].text.contains('花'));
+}
+
+#[test]
+fn an_opening_does_not_repeat_an_interpretation_of_the_corrected_value() {
+    let mut f = setup(Kind::Fact);
+    f.journal = Journal::new("second", "Seoul");
+    write(&*f.seat, "think/1/reading", vec![reading(&f)]);
+    let engine = f.follow().0;
+    assert!(
+        open_at(&engine, 16000, 10)[0]
+            .text
+            .contains("enjoys living in Oslo")
+    );
+    block(f.edits.correct(&owner(), &f.journal, f.journal.edit(1, 2))).unwrap();
+    let fresh = open_at(&f.follow().0, 16000, 40);
+    assert!(fresh[0].text.contains("Seoul"));
+    assert!(!fresh[0].text.contains("Oslo"));
 }

@@ -14,13 +14,16 @@ pub(super) async fn configure(tx: &Transaction<'_>) -> Result<()> {
         SET LOCAL extra_float_digits=3; SET LOCAL bytea_output='hex'; SET LOCAL synchronous_commit=on").await?;
     let versions: Vec<i32> = tx
         .query_one(
-            "SELECT array_agg(version ORDER BY version) FROM psyche_seat.migrations",
+            "SELECT ARRAY(SELECT version FROM psyche_seat.migrations ORDER BY version)",
             &[],
         )
         .await?
         .try_get(0)?;
-    if versions != [1, 2, 3, 4, 5, 6] {
-        return Err(Error::Mismatch("seat migrations".into()));
+    const SUPPORTED: [i32; 6] = [1, 2, 3, 4, 5, 6];
+    if versions != SUPPORTED {
+        return Err(Error::Mismatch(format!(
+            "unsupported seat schema {versions:?}, expected {SUPPORTED:?}"
+        )));
     }
     Ok(())
 }
@@ -197,7 +200,7 @@ impl Plan {
         Ok(expected)
     }
 
-    pub(super) async fn registered(&self, tx: &Transaction<'_>, mode: &str) -> Result<Self> {
+    pub(super) async fn lock_tables(&self, tx: &Transaction<'_>, mode: &str) -> Result<()> {
         // Exclude registration before the snapshot fixes the table list.
         tx.batch_execute(&format!(
             "LOCK TABLE psyche_product.history IN SHARE MODE NOWAIT;
@@ -205,7 +208,18 @@ impl Plan {
             self.names()
         ))
         .await?;
+        Ok(())
+    }
+
+    pub(super) async fn restore_target(&self, tx: &Transaction<'_>) -> Result<Self> {
+        // An offline target may predate the registry or even the recovery table.
+        // Report the unsupported version before touching either relation.
         configure(tx).await?;
+        self.lock_tables(tx, "ACCESS EXCLUSIVE").await?;
+        self.registered(tx, "ACCESS EXCLUSIVE").await
+    }
+
+    pub(super) async fn registered(&self, tx: &Transaction<'_>, mode: &str) -> Result<Self> {
         let mut plan = self.clone();
         let sql = r#"SELECT namespace, created_table FROM psyche_product.history
                      WHERE created_table IS NOT NULL

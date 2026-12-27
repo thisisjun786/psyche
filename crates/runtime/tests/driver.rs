@@ -302,3 +302,72 @@ async fn cancel_during_read_releases_and_withdrawal_prevents_next_send() {
             .is_empty()
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_model_answer_releases_the_step_for_immediate_reselection() {
+    use psyche_outlets::seat_test::block;
+    let scene = Scene::new().await;
+    let seat = scene.seat();
+    let mut step = Step {
+        engine: scene.name().into(),
+        owner: scene.owner.clone(),
+        key: StepKey("peer".into()),
+        basis: vec![source()],
+        seen: Some(0),
+    };
+    let Claimed::Yours(peer) = seat.claim(step.clone(), At(0), 100, 1).await.unwrap() else {
+        panic!("expected peer lease");
+    };
+    let peer = Mutex::new(Some(peer));
+    let script = Script {
+        replies: Mutex::new(vec![answer(), answer()].into_iter()),
+        during: &|| {
+            if let Some(lease) = peer.lock().unwrap().take() {
+                assert_eq!(
+                    block(seat.commit(lease, vec![proposal("peer")])).unwrap(),
+                    Committed::Written(vec![1])
+                );
+            }
+        },
+    };
+    let result = scene
+        .driver(&script)
+        .work(&scene, At(0), &scene.cancel)
+        .await;
+    assert_eq!(
+        result.outcome,
+        Outcome::Committed(Committed::Refused(Refusal::Changed))
+    );
+    step.key = StepKey("k".into());
+    step.seen = Some(1);
+    // Reopen before the original hold expires. With one allowed attempt,
+    // either a surviving lease or a charged retry would block this claim.
+    let retry = scene.seat().claim(step, At(1), 100, 1).await.unwrap();
+    assert!(matches!(retry, Claimed::Yours(_)), "retry={retry:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_uncertain_finish_does_not_release_or_replay_the_attempt() {
+    let scene = Scene::new().await;
+    let seat = scene.seat();
+    let Some(Todo::Ask(step, _)) = scene.next(&scene.owner, At(0)).await.unwrap() else {
+        panic!("expected model request");
+    };
+    let Claimed::Yours(claim) = seat.claim(step.clone(), At(0), 100, 1).await.unwrap() else {
+        panic!("expected lease");
+    };
+    let result = claim
+        .commit_with(seat.as_ref(), |_, _| {
+            Box::pin(async { Err(Unsure("missing receipt".into())) })
+        })
+        .await;
+    assert_eq!(result.unwrap_err().0, "missing receipt");
+    assert_eq!(
+        seat.claim(step.clone(), At(1), 100, 1).await.unwrap(),
+        Claimed::Held(At(100))
+    );
+    assert!(matches!(
+        seat.claim(step, At(100), 100, 1).await.unwrap(),
+        Claimed::GiveUp(_)
+    ));
+}

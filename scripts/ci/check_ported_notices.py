@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """Check project licence boundaries, inherited sources and notices in release archives.
 
-    python3 scripts/ci/check_ported_notices.py [--root <checkout>] [--test-mit]
+    python3 scripts/ci/check_ported_notices.py [--root <checkout>] [--test-mit] [--release-dir DIR]
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
-from pathlib import Path
+import zlib
+from pathlib import Path, PurePosixPath
 
 TABLE = "docs/licenses.md"
 RELEASE_LIST = "LICENSES/release-notices.txt"
@@ -168,13 +171,57 @@ def check_mit_workspace(root: Path, tracked: list[str], run_tests: bool) -> list
         ]
         if run_tests and not errors:
             # Removing the application lets Cargo prune its packages from the copy of Cargo.lock.
+            # A shared target can reuse binaries with CARGO_MANIFEST_DIR pointing at a deleted copy.
             for command in (["check", "--all-targets"], ["test", "--locked"]):
-                if subprocess.run(["cargo", *command, "--workspace"], cwd=workspace).returncode:
+                if subprocess.run(["cargo", *command, "--workspace", "--target-dir", "target"], cwd=workspace).returncode:
                     return [f"cargo {command[0]} failed without the core directories"]
         return errors
 
 
-def check(root: Path, *, test_mit: bool = False) -> list[str]:
+def check_archive(root: Path, file: Path, carried: dict[str, set[str]]) -> list[str]:
+    """Read the finished tarball without extracting the release payload."""
+    name = file.name.removesuffix(".tar.gz")
+    kind = next((a for a in ARCHIVES if name == a or name.startswith(a + "-")), None)
+    if not kind or name == file.name or file.is_symlink() or not file.is_file():
+        return [f"{file}: expected a .tar.gz file named for one of {sorted(ARCHIVES)}"]
+
+    licences = PurePosixPath(name, "licenses")
+    expected: dict[PurePosixPath, Path | None] = {licences / path: root / path for path in carried[kind]}
+    if kind == "lina-server":
+        # Generated from Cargo.lock at release time, with no repository copy.
+        expected[licences / "CRATE-NOTICES.txt"] = None
+
+    directories = {parent for notice in expected for parent in notice.parents}
+    errors, seen = [], set()
+    try:
+        with gzip.open(file, "rb") as stream, tarfile.open(fileobj=stream, mode="r|") as archive:
+            for member in archive:
+                path = PurePosixPath(member.name)
+                if not path.parts or path.parts[0] != name or ".." in path.parts:
+                    return [f"{file}: keep {member.name!r} under {name}/"]
+                if path not in expected:
+                    if path in directories and not member.isdir():
+                        return [f"{file}: expected a directory at {path}"]
+                    continue
+                if path in seen or not member.isfile():
+                    return [f"{file}: include {path} exactly once as a regular file"]
+                seen.add(path)
+                source = expected[path]
+                if source is None:
+                    if not any(line.strip() for line in archive.extractfile(member)):
+                        errors.append(f"{file}: regenerate the empty {path} with cargo-about")
+                elif member.size != source.stat().st_size or archive.extractfile(member).read() != source.read_bytes():
+                    errors.append(f"{file}: {path} differs from {source.relative_to(root)}")
+            # Tar stops at its end marker. Read through the gzip trailer to catch truncation.
+            while stream.read(65536):
+                pass
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as error:
+        return [f"{file}: cannot verify release notices: {error}"]
+    errors.extend(f"{file}: missing {path}" for path in sorted(expected.keys() - seen))
+    return errors
+
+
+def check(root: Path, *, test_mit: bool = False, release_dir: Path | None = None) -> list[str]:
     table = root / TABLE
     if not table.is_file():
         return [f"{TABLE} is missing: it holds one row for each inherited source"]
@@ -262,14 +309,25 @@ def check(root: Path, *, test_mit: bool = False) -> list[str]:
             errors.append(f"{path}: a licence, notice or source-record file outside every row of {TABLE}")
             continue
         errors.extend(check_source(root, path, in_row))
+    if release_dir is not None and not errors:
+        try:
+            files = sorted(release_dir.iterdir())
+        except OSError as error:
+            return [f"{release_dir}: cannot list release archives: {error}"]
+        if not files:
+            return [f"{release_dir}: no release archives to check"]
+        for file in files:
+            errors.extend(check_archive(root, file, carried))
     return errors
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--test-mit", action="store_true", help="also build and test without either core directory")
+    parser.add_argument("--release-dir", type=Path, help="also verify every .tar.gz in a directory of release archives")
     args = parser.parse_args()
-    errors = check(args.root, test_mit=args.test_mit)
+    errors = check(args.root, test_mit=args.test_mit, release_dir=args.release_dir)
     for error in errors:
         print(error, file=sys.stderr)
     if errors:

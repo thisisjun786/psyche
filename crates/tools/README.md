@@ -13,6 +13,12 @@ issue the matching release after it syncs the launch. A cancelled `finish`
 leaves the handle available for `stop`. On restart use `Session::recover`.
 An arbitrary shell effect without a receipt stays unknown after termination.
 
+Install the worker and host from the same workspace build. Before sending
+a new request, the host asks the launched process for its protocol and
+package version on the private metadata pipe. A mismatch or missing reply
+within two seconds blocks dispatch. Recovery of a previous launch still
+uses its saved identity and never resends the request.
+
 The host must supply a trusted worker executable and a private session folder.
 Keep the journal and executable outside it. Exclude external hard links,
 nested mounts and concurrent moves out of the folder. The file tools open
@@ -143,3 +149,21 @@ one is `Unknown`. Only the record masks results. Apply `output::page` and
 `output::preview` to the full masked text.
 
 Run `cargo test --locked -p psyche-tools` from the workspace root.
+
+## Checking a screen location
+
+A browser or desktop host can await `location::verify_location` with a
+`JudgmentOutlet`, the current scope, cancellation signal, element id,
+opaque viewport image handle and live lookup. Bind the image and element
+to the scope's source revision. Resolve the id afresh on each lookup and
+advance the revision on any surface change, including replacement under
+the same id. Each identifier, handle and scope string is limited to 4096
+bytes. Viewport dimensions cannot exceed 2^24 pixels per axis.
+
+One batch asks for position (Box) and presence (Noul) without disclosing
+the expected rectangle. The runner skips unsupported Box questions and
+the check returns `Disabled` even if Noul confirms presence. A match needs
+both Box confidence and the probability of presence in [0.8, 1.0]. Each
+normalized edge must equal the pixel edge divided by its viewport dimension
+as an f32. The final lookup must still match the entire original observation.
+The result is advisory. It neither executes an action nor grants permission.

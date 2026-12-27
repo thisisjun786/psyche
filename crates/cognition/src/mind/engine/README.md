@@ -52,6 +52,25 @@ Before a reading or page is proposed, the worker traces its parents and
 checks quoted ranges against the journal again, including on resumed turns.
 The journal must serve those originals at the requested revisions.
 
+## Bind writers to the same ledger
+
+Keep the unrestricted seat in the host. Bind each role to the authenticated
+owner with `Role::writer`. The present loop reads only. The past loop writes
+claims, derived memories and their bookkeeping. The future loop can append
+only `Method` events under the method prefix. All three share `engine::NAME`,
+so an edit advances the same receipt cursor for every reader.
+
+Keep the selected step's `seen` cursor when claiming it. For parallel past
+work use `authority::publish_past`, which can renew a lease across independent
+peer results. On `Changed`, discard the proposal and select again. Reusing
+the engine lets it read the new receipts and records since the last selection.
+
+Read advice with `Engine::suggestions`. Method events stay outside the search
+index. Advice based on a reading, even indirectly, needs a tentative reason
+and a positive idle lifetime. Append `Used` only when the method was applied
+and `Refuted` when disproved. Reading or replaying a suggestion never renews
+it. The host decides when to propose and apply methods.
+
 ## Recover from an embedding model change
 
 `Heard` and `Opening` still index new text when the configured model name

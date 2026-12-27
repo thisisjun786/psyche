@@ -108,11 +108,35 @@ impl Outlet for Opening {
 }
 /// New words came and a request is about to be made. Notes stand right after those words, at the end.
 pub struct Heard;
+#[derive(Clone)]
 pub struct HeardIn {
     pub owner: Owner,
     pub session: String,
     pub words: String,
 }
+
+/// Leave the words unplaced and retry selection after shortening history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NeedsCompaction;
+
+/// Trusted host policy between collection and recording. The request is replayed
+/// through the new words. Retained notes are already in that request.
+/// Active plugs use their registered names. An empty name identifies an
+/// anonymous summary note. Only indices into candidates may be returned,
+/// in the order they should follow those words. No write or tool authority.
+pub trait SelectNotes: Sync {
+    /// Check the exact revision against the entire current audience.
+    fn allows(&self, input: &HeardIn, source: &SourceRef) -> bool;
+
+    fn select(
+        &self,
+        input: &HeardIn,
+        request: crate::model::Request,
+        retained: &[(String, Note)],
+        candidates: &[(String, Note)],
+    ) -> Result<Vec<usize>, NeedsCompaction>;
+}
+
 impl Outlet for Heard {
     type In = HeardIn;
     type Out = Vec<Note>;

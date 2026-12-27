@@ -136,10 +136,13 @@ pub struct Seat {
     dir: PathBuf,
     pause: bool,
     pub pause_after_commit: bool,
+    pub earliest_read: std::sync::atomic::AtomicU64,
     pub fallen_calls: std::sync::atomic::AtomicUsize,
     pub unavailable: std::sync::atomic::AtomicBool,
     pub pending_first: bool,
     pub pending_done: bool,
+    pub pending_commit: bool,
+    pub pending_release: bool,
 }
 
 impl Seat {
@@ -149,10 +152,13 @@ impl Seat {
             dir: dir.into(),
             pause: false,
             pause_after_commit: false,
+            earliest_read: std::sync::atomic::AtomicU64::new(u64::MAX),
             fallen_calls: Default::default(),
             unavailable: Default::default(),
             pending_first: false,
             pending_done: false,
+            pending_commit: false,
+            pending_release: false,
         }
     }
 
@@ -333,7 +339,11 @@ impl Commit for Seat {
                     *tries -= 1;
                     *lease = None;
                 }
-            })
+            })?;
+            if self.pending_release {
+                yield_once().await;
+            }
+            Ok(())
         })
     }
 
@@ -343,6 +353,9 @@ impl Commit for Seat {
         proposals: Vec<Proposal>,
     ) -> BoxFuture<'a, Result<Committed, Unsure>> {
         Box::pin(async move {
+            if self.pending_commit {
+                yield_once().await;
+            }
             let result = self.access(|d| {
                 let s = claim.step();
                 if d.0.get(&s.engine) != Some(&(true, claim.generation())) {
@@ -409,6 +422,8 @@ impl Commit for Seat {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
         Box::pin(async move {
+            self.earliest_read
+                .fetch_min(after, std::sync::atomic::Ordering::Relaxed);
             self.access(|d| {
                 rows(d, engine, owner, after)
                     .filter_map(|(seq, (k, kind, at, body, from, deps))| {

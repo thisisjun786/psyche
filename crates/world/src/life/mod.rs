@@ -138,3 +138,16 @@ impl Life {
         Ok(())
     }
 }
+
+/// Preserve candidate order on ties. No recommendation is a valid result.
+fn rank<T>(items: impl IntoIterator<Item = T>, mut score: impl FnMut(&T) -> Option<f64>) -> Vec<T> {
+    let mut ranked: Vec<_> = items
+        .into_iter()
+        .filter_map(|item| {
+            let value = score(&item)?;
+            (value > 0.0 && value <= 1.0).then_some((value, item))
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    ranked.into_iter().map(|(_, item)| item).collect()
+}

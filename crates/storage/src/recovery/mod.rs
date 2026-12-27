@@ -145,6 +145,8 @@ impl Plan {
         // EXCLUSIVE also prevents SELECT FOR UPDATE from holding a seat row
         // while it waits for the upgrade to let it write.
         let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
+        self.lock_tables(&tx, mode).await?;
+        postgres::configure(&tx).await?;
         let plan = self.registered(&tx, mode).await?;
         Ok((tx, plan))
     }
@@ -181,7 +183,7 @@ impl Plan {
         let mut guard = log.lock()?;
         let manifest = self.inspect(set, &guard).await?;
         let tx = target.transaction().await?;
-        self.registered(&tx, "ACCESS EXCLUSIVE")
+        self.restore_target(&tx)
             .await?
             .load(&tx, set, &manifest, &guard, None)
             .await?;
@@ -210,7 +212,7 @@ impl Plan {
         guard.seal(plan.write(&live, files, set, log.id()).await?)?;
         let manifest = self.inspect(set, &guard).await?;
         let trial = empty.transaction().await?;
-        self.registered(&trial, "ACCESS EXCLUSIVE")
+        self.restore_target(&trial)
             .await?
             .load(&trial, set, &manifest, &guard, Some(&live))
             .await?;

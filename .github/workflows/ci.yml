@@ -326,6 +326,12 @@ jobs:
             tests/seat-kit
       - name: Check PostgreSQL migrations and seat contracts
         run: cargo test --locked -p psyche-seat-pg --test migrations --test erase --test conformance --test inputs --test settings --test transactions -- --ignored --test-threads=1
+      - name: Rehearse the store upgrade and restore sealed snapshots
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: |
+          bash crates/storage/tests/upgrade.sh
+          cargo test --locked -p psyche-storage --features postgres-tests --test recovery -- --test-threads=1
       - name: Kill and recover PostgreSQL clients
         run: cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --features postgres --test postgres -- --nocapture --test-threads=1
       - name: Check local engine storage selection

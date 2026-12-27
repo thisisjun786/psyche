@@ -163,6 +163,24 @@ fn keyboard() -> Receiver<io::Result<Keyboard>> {
     rx
 }
 
+fn terminal_disconnected() -> io::Result<bool> {
+    let stdin = io::stdin();
+    #[cfg(unix)]
+    {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+        // On macOS a hung-up PTY still passes is_terminal(). Request readability
+        // to surface HUP without consuming input reserved for Crossterm.
+        let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
+        rustix::io::retry_on_intr(|| poll(&mut fds, Some(&Timespec::default())))?;
+        if fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR) {
+            return Ok(true);
+        }
+    }
+    // macOS can report POLLNVAL even for a live /dev/tty.
+    Ok(!stdin.is_terminal())
+}
+
 fn drive(
     app: &mut Screen,
     input: &mut ChildStdin,
@@ -198,7 +216,7 @@ fn drive(
             }
             dirty = true;
         }
-        if quit.load(Ordering::Relaxed) || !io::stdin().is_terminal() {
+        if quit.load(Ordering::Relaxed) || terminal_disconnected()? {
             if let Some(request) = app.session.stop_or_close() {
                 send(input, request)?;
             }

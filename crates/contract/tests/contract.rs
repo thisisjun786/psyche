@@ -351,3 +351,31 @@ fn rejects_invalid_schema_declarations() {
         );
     }
 }
+
+#[test]
+fn a_future_layout_is_refused_without_disclosing_its_contents() {
+    let folder = Folder::new(&[("product.yaml", "format: unstable-9\nprivate: unreported\n")]);
+    let error = Contract::for_startup(&folder.0, &running("1.0.0")).unwrap_err();
+    assert!(matches!(error, psyche_contract::StartupError::Format));
+    assert!(error.to_string().contains(psyche_contract::FORMAT));
+    assert!(!error.to_string().contains("unreported"));
+}
+
+#[test]
+fn newer_contracts_report_version_before_unknown_features_or_fields() {
+    for field in [
+        "new_optional: 1",
+        "features: [telepathy]",
+        "future: {stop: true}",
+        "features: [stop]",
+    ] {
+        let product = format!("format: unstable-1\nname: Harbor\nmade_for: 9.0.0\n{field}\n");
+        let folder = Folder::new(&[("product.yaml", &product)]);
+        let version = running("0.1.0");
+        assert!(
+            matches!(Contract::for_startup(&folder.0, &version), Err(psyche_contract::StartupError::Incompatible(v)) if v == version)
+        );
+        let details = Contract::read(&folder.0, &version).unwrap_err();
+        assert!(details.to_string().contains("made_for is 9.0.0"));
+    }
+}

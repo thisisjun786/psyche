@@ -2,7 +2,7 @@
 //! Private process transport. The journal-facing adapter owns the only
 //! production call site. The request travels over stdin to the worker.
 use crate::CLEANUP_UNCONFIRMED;
-use crate::catalog::{Action, parse};
+use crate::catalog::{Action, WORKER_HELLO, parse};
 use crate::output::MAX_BYTES;
 use crate::tree;
 use std::fs::File;
@@ -30,6 +30,37 @@ pub(crate) struct Process {
     pub raw_len: usize,
     limit: Option<Duration>,
     deadline: Option<Instant>,
+}
+
+// Use the very process that will receive the request. A separate version
+// probe would allow a replacement between the probe and launch.
+fn check_worker(stderr: &mut std::process::ChildStderr) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut greeting = [0; WORKER_HELLO.len()];
+    let mut filled = 0;
+    while filled < greeting.len() && Instant::now() < deadline {
+        match stderr.read(&mut greeting[filled..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                filled += n;
+                if !WORKER_HELLO.starts_with(&greeting[..filled]) {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if greeting != WORKER_HELLO {
+        return Err(io::Error::other(concat!(
+            "incompatible or missing psyche-worker version, expected ",
+            env!("CARGO_PKG_VERSION")
+        )));
+    }
+    Ok(())
 }
 
 impl Process {
@@ -87,6 +118,7 @@ impl Process {
             command.arg("--confined");
         }
         command
+            .arg("--handshake")
             .current_dir(root)
             .env_remove("ICARUS_API_KEY")
             .env_remove("ICARUS_BASE_URL")
@@ -106,16 +138,18 @@ impl Process {
         }
         let mut child = command.spawn()?;
         let start = match tree::started(child.id()).and_then(|start| {
-            let stderr = child.stderr.as_ref().ok_or(io::ErrorKind::BrokenPipe)?;
+            let stderr = child.stderr.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
             // SAFETY: this is the parent's live, private metadata read end.
             if unsafe { libc::fcntl(stderr.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
                 return Err(io::Error::last_os_error());
             }
+            check_worker(stderr)?;
             Ok(start)
         }) {
             Ok(start) => start,
             Err(e) => {
                 drop(child.stdin.take());
+                let _ = child.kill();
                 std::thread::spawn(move || child.wait());
                 return Err(e);
             }

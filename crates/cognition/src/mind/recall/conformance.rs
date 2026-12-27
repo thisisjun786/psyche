@@ -3,7 +3,7 @@
 use super::record;
 use crate::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref, Relation, Replaces, Span, Standing, Verdict, Why},
-    ports::{Batch, Item, Kept, Mark, Said, Scope, View},
+    ports::{Batch, Item, Kept, Mark, STALE_MARK, Said, Scope, View},
 };
 use psyche_outlets::Owner;
 
@@ -212,25 +212,38 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
         ..Batch::default()
     };
     view.apply(owner, &removal).await.unwrap();
-    // An equal mark with different contents must also be a no-op.
-    let stale = Batch {
-        upto: removal.upto,
-        ..next.clone()
-    };
-    for batch in [&stale, &next, &initial] {
-        view.apply(owner, batch).await.unwrap();
+    // A replay cannot add a line. Neither counter can compensate for a
+    // regression of the other, even when the combined mark sorts later.
+    let extra = line(4, 60, "Uncommitted dispatch.");
+    for (batch, record, withdrawal) in [
+        (&next, 31, 2),
+        (&next, 31, 0),
+        (&initial, 1, 0),
+        (&initial, 30, 2),
+        (&initial, 30, 3),
+        (&next, 32, 1),
+    ] {
+        let mut replay = batch.clone();
+        replay.said.push((extra.clone(), vec![]));
+        replay.upto = Mark { record, withdrawal };
+        let result = view.apply(owner, &replay).await;
+        if replay.upto == removal.upto {
+            result.expect("equal mark");
+        } else {
+            assert_eq!(result.expect_err("regressing mark").0, STALE_MARK);
+        }
         assert_eq!(view.mark(owner).await.unwrap(), removal.upto);
+        assert!(
+            view.lines(owner, &[extra.source.clone(), third.source.clone()], 0)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             view.verdicts(owner, &[2, 19]).await.unwrap(),
             change.verdicts
         );
         assert!(view.claims(owner, &[19]).await.unwrap().is_empty());
-        assert!(
-            view.lines(owner, std::slice::from_ref(&third.source), 0)
-                .await
-                .unwrap()
-                .is_empty()
-        );
     }
     let remaining = view.versions(owner, 1).await.unwrap();
     assert_eq!(remaining, [old, middle]);
@@ -461,8 +474,13 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
         view.clear(owner).await.unwrap();
         view.apply(owner, &original).await.unwrap();
         assert_eq!(view.verdicts(owner, &[3]).await.unwrap(), original.verdicts);
-        for delta in [&fall, &original, &late] {
-            view.apply(owner, delta).await.unwrap();
+        for (delta, stale) in [(&fall, false), (&original, true), (&late, false)] {
+            let result = view.apply(owner, delta).await;
+            if stale {
+                assert_eq!(result.unwrap_err().0, STALE_MARK);
+            } else {
+                result.unwrap();
+            }
             assert!(
                 view.supplement(
                     owner,

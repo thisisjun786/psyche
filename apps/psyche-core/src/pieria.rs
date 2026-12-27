@@ -65,8 +65,8 @@ impl Product {
             }
         };
         let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
-        let contract = Contract::read(folder, &version)
-            .map_err(|_| config("invalid product contract or incompatible made_for version"))?;
+        let contract =
+            Contract::for_startup(folder, &version).map_err(|error| config(&error.to_string()))?;
         let selected = env::var_os("PSYCHE_AGENT");
         let agent = contract
             .agents
@@ -150,7 +150,7 @@ impl Product {
     }
 
     /// Repeating additions is allowed only after the exact product prefix
-    /// or one of the two historical fixed prefixes. Never reapply either.
+    /// or a historical fixed prefix. Never reapply an old prefix.
     pub fn matches_additions(&self, saved: &str, tools: &[Tool], additions: &str) -> bool {
         let Some(prefix) = saved
             .strip_suffix(additions)
@@ -172,6 +172,9 @@ impl Product {
                 base16ct::lower::encode_string(&Sha256::digest(prefix)).as_str(),
                 "19ee202d90764b0c1a500898165f1e38f2784dd36b37736ff6b707cdbe41c906"
                     | "978b9b136ad95a7dbf755ff04729ba283a97ef4af0e1d83ca16d862032e11acd"
+                    // Five-door Courtyard with feelings on or off.
+                    | "c37018ff645b821d795b94cca84e5df24233f5dc5b53d5009360238b9be62af3"
+                    | "530490c9d31137b8c1c688a120475de55c69a006458be2ea5902be445a9f62c9"
             )
     }
 }
@@ -263,6 +266,23 @@ mod tests {
             + "\none";
         assert!(product.matches_additions(&saved, &tools, "one"));
         assert!(!product.matches_additions(&saved, &tools, "two"));
+    }
+
+    #[test]
+    fn additions_to_the_five_door_courtyard_still_match() {
+        let product = Product::load().unwrap();
+        let tools = hands::tools();
+        for feelings in [true, false] {
+            let method = product.method(true, feelings);
+            let old = method
+                .split_once("\n- The Studio (Pieria)")
+                .unwrap()
+                .0
+                .replace("Seven doors", "Five doors");
+            let saved = product.definition(&old).compile(&names(&tools)).unwrap() + "\nMetric";
+            assert!(product.matches_additions(&saved, &tools, "Metric"));
+            assert!(!product.matches_additions(&saved, &tools, "Imperial"));
+        }
     }
 
     #[test]

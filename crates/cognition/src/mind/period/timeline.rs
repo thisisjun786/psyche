@@ -75,6 +75,7 @@ pub fn timeline(
     edges.sort_by_key(|&(_, new, _)| std::cmp::Reverse(super::reported(&rows[&new])));
     let mut invalid = BTreeSet::new();
     let mut stops = BTreeSet::new();
+    let mut successors = BTreeMap::<u64, Vec<u64>>::new();
     for &(old, new, v) in &edges {
         match v.standing {
             Standing::Replaces(Why::Corrected) => {
@@ -95,6 +96,7 @@ pub fn timeline(
                         prior.claim.held.to = Some(at);
                     }
                     prior.replaced_by = Some(new);
+                    successors.entry(old).or_default().push(new);
                 }
             }
             Standing::Replaces(Why::Reread)
@@ -127,11 +129,13 @@ pub fn timeline(
         if let Some(at) = row.claim.held.from {
             order.insert(row.seq, at);
         }
-        if let (Some(next), Some(&at)) = (row.replaced_by, order.get(&row.seq)) {
-            order
-                .entry(next)
-                .and_modify(|t| *t = at.max(*t))
-                .or_insert(at);
+        if let Some(&at) = order.get(&row.seq) {
+            for &next in successors.get(&row.seq).into_iter().flatten() {
+                order
+                    .entry(next)
+                    .and_modify(|t| *t = at.max(*t))
+                    .or_insert(at);
+            }
         }
         for peers in [&mut row.undecided, &mut row.repeats] {
             peers.sort_unstable();

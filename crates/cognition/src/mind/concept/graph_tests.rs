@@ -156,6 +156,19 @@ fn successor(previous: u64, why: Why, from: i64) -> Kept {
 }
 
 #[test]
+fn a_second_inline_successor_can_end_a_relation_earlier() {
+    let mut old = kept(1, "", edge("a", "kind_of", "b"));
+    old.replaced_by = Some(2);
+    let first = successor(1, Why::Changed, 20);
+    let mut second = successor(1, Why::Changed, 10);
+    second.seq = 3;
+    assert_eq!(
+        above(&[old, first, second], "a", "", Moment(10)),
+        set(["c"])
+    );
+}
+
+#[test]
 fn change_and_end_keep_history_until_each_successor_begins() {
     let mut old = kept(1, "", edge("a", "kind_of", "b"));
     old.replaced_by = Some(2);

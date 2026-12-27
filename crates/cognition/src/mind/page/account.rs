@@ -110,59 +110,62 @@ impl<'a> Draft<'a> {
         let mut lines = Vec::new();
         let mut past = BTreeSet::new();
         let mut linked = BTreeSet::new();
+        let index: BTreeMap<_, _> = self.rows.iter().map(|&k| (record(k.seq), k)).collect();
         for old in self.rows.iter().rev() {
-            let change = self.verdicts.iter().find_map(|(_, v)| match v.standing {
-                Standing::Replaces(why) if v.earlier == record(old.seq) => Some((why, v)),
-                _ => None,
-            });
-            if change.is_none() && old.replaced_by.is_none() {
-                continue;
+            let mut changes = BTreeMap::new();
+            if let Some(next) = old.replaced_by {
+                changes.insert(record(next), None);
             }
-            let Some(new) = self.rows.iter().find(|k| {
-                change.map_or(old.replaced_by == Some(k.seq), |(_, v)| {
-                    record(k.seq) == v.later
-                })
-            }) else {
-                continue;
-            };
-            let at = change.and_then(|(_, v)| v.boundary);
-            let end = at.map(date).unwrap_or_else(|| "unknown date".into());
-            let why = change.map(|(why, _)| why);
-            let label = match why {
-                Some(Why::Changed) => format!("Changed at {end}"),
-                Some(Why::Ended) => format!("Ended at {end}, no successor"),
-                Some(Why::Corrected) => "Correction of a mistaken account".into(),
-                Some(Why::Reread) => "Reinterpreted".into(),
-                None => "Replacement (reason unknown)".into(),
-            };
-            let future =
-                at.is_some_and(|t| t > now) && matches!(why, Some(Why::Changed | Why::Ended));
-            let status = if future { "Scheduled" } else { "Recorded" };
-            let ids = BTreeSet::from([old.seq, new.seq]);
-            linked.extend(ids.iter().copied());
-            if !future {
-                past.insert(old.seq);
+            for (_, v) in &self.verdicts {
+                if let Standing::Replaces(why) = v.standing
+                    && v.earlier == record(old.seq)
+                {
+                    changes.insert(v.later.clone(), Some((why, v.boundary)));
+                }
             }
-            if why == Some(Why::Ended) {
-                past.insert(new.seq);
+            for (next, change) in changes {
+                let Some(new) = index.get(&next) else {
+                    continue;
+                };
+                let at = change.and_then(|(_, boundary)| boundary);
+                let end = at.map(date).unwrap_or_else(|| "unknown date".into());
+                let why = change.map(|(why, _)| why);
+                let label = match why {
+                    Some(Why::Changed) => format!("Changed at {end}"),
+                    Some(Why::Ended) => format!("Ended at {end}, no successor"),
+                    Some(Why::Corrected) => "Correction of a mistaken account".into(),
+                    Some(Why::Reread) => "Reinterpreted".into(),
+                    None => "Replacement (reason unknown)".into(),
+                };
+                let future =
+                    at.is_some_and(|t| t > now) && matches!(why, Some(Why::Changed | Why::Ended));
+                let status = if future { "Scheduled" } else { "Recorded" };
+                let ids = BTreeSet::from([old.seq, new.seq]);
+                linked.extend(ids.iter().copied());
+                if !future {
+                    past.insert(old.seq);
+                }
+                if why == Some(Why::Ended) {
+                    past.insert(new.seq);
+                }
+                let role = if future
+                    || new.replaced_by.is_some()
+                    || why == Some(Why::Ended)
+                    || new.claim.held.to.is_some_and(|t| t <= now)
+                {
+                    "report"
+                } else {
+                    "current report"
+                };
+                lines.push(Sentence {
+                    text: format!(
+                        "{status} {label} — {role} {} ← prior report {}",
+                        dated(new),
+                        dated(old)
+                    ),
+                    ids,
+                });
             }
-            let role = if future
-                || new.replaced_by.is_some()
-                || why == Some(Why::Ended)
-                || new.claim.held.to.is_some_and(|t| t <= now)
-            {
-                "report"
-            } else {
-                "current report"
-            };
-            lines.push(Sentence {
-                text: format!(
-                    "{status} {label} — {role} {} ← prior report {}",
-                    dated(new),
-                    dated(old)
-                ),
-                ids,
-            });
         }
         let mut disputed = BTreeSet::new();
         let active: Vec<_> = self

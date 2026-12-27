@@ -75,16 +75,21 @@ fn reachable<'a>(links: &Links<'a>, seed: &'a str) -> BTreeSet<&'a str> {
     seen
 }
 
-fn holds(row: &Kept, by_seq: &BTreeMap<u64, &Kept>, at: Option<Moment>) -> bool {
+fn holds(row: &Kept, successors: &[&Kept], at: Option<Moment>) -> bool {
     let claim = &row.claim;
     if !row.undecided.is_empty() || claim.replaces.as_ref().is_some_and(|r| r.why == Why::Ended) {
         return false;
     }
     let mut span = claim.held;
-    if let Some(seq) = row.replaced_by {
-        let Some(next) = by_seq.get(&seq) else {
-            return false;
-        };
+    let mut accounted = row.replaced_by.is_none();
+    for next in successors {
+        if next.claim.fiction != claim.fiction
+            || next.claim.kind != claim.kind
+            || next.claim.holder != claim.holder
+        {
+            continue;
+        }
+        accounted |= row.replaced_by == Some(next.seq);
         match next.claim.replaces.as_ref().map(|r| r.why) {
             Some(Why::Changed | Why::Ended) => {
                 let Some(end) = next.claim.held.from else {
@@ -100,7 +105,10 @@ fn holds(row: &Kept, by_seq: &BTreeMap<u64, &Kept>, at: Option<Moment>) -> bool 
     {
         return false;
     }
-    at.is_none_or(|t| span.from.is_none_or(|from| from <= t) && span.to.is_none_or(|to| t < to))
+    accounted
+        && at.is_none_or(|t| {
+            span.from.is_none_or(|from| from <= t) && span.to.is_none_or(|to| t < to)
+        })
 }
 
 struct Graph<'a> {
@@ -127,7 +135,14 @@ impl<'a> Graph<'a> {
                         .is_some_and(|r| r.predicate == "kind_of")))
                 && (row.claim.kind != Kind::Reading || row.claim.holder == holder)
         };
-        let by_seq = rows.iter().filter(visible).map(|r| (r.seq, r)).collect();
+        let mut successors = BTreeMap::<&str, Vec<&Kept>>::new();
+        for row in rows.iter().filter(visible) {
+            if let Some(link) = &row.claim.replaces
+                && link.claim.revision == 1
+            {
+                successors.entry(&link.claim.id).or_default().push(row);
+            }
+        }
         let mut aliases = Links::new();
         let mut kinds = Vec::new();
         let mut distinct = Vec::new();
@@ -136,7 +151,10 @@ impl<'a> Graph<'a> {
             let Some(edge) = &claim.relation else {
                 continue;
             };
-            if !holds(row, &by_seq, at) {
+            let next = successors
+                .get(format!("record:{}", row.seq).as_str())
+                .map_or(&[][..], Vec::as_slice);
+            if !holds(row, next, at) {
                 continue;
             }
             let (a, b) = (edge.subject.as_str(), edge.object.as_str());

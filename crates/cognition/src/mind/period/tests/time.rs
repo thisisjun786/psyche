@@ -2,6 +2,32 @@
 use super::*;
 
 #[test]
+fn all_undated_successors_follow_their_predecessor() {
+    let mut rows = [
+        claim(1, "Oslo", 1),
+        claim(2, "York", 2),
+        claim(3, "Bath", 3),
+    ];
+    let links = [2, 3].map(|id| Verdict {
+        earlier: record(1),
+        later: record(id),
+        standing: Standing::Replaces(Why::Changed),
+        boundary: None,
+        learned_at: NOW,
+    });
+    for k in &mut rows[1..] {
+        k.claim.held.from = None;
+    }
+    assert_eq!(
+        history(&rows, &links, None)
+            .iter()
+            .map(|k| k.seq)
+            .collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+}
+
+#[test]
 fn undated_rebuild_changes_a_state_and_can_itself_be_superseded() {
     let mut rows = [claim(1, "", 1), claim(2, "", 2), claim(3, "", 3)];
     for (row, (kind, text)) in rows.iter_mut().zip([

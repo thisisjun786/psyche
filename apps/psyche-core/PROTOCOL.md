@@ -312,6 +312,23 @@ the session busy until the turn ends. Other sessions remain available.
 If Core stops a prompt or recovery without client cancellation, the caller
 receives an error. A failed recovery releases the session for retry.
 
+### Message withdrawal
+
+Both profiles accept a prompt such as `Forget my locker number`. Core
+resolves it locally. The reply appears as ACP agent text or MCP tool
+content, with details in the final result's `_meta["psyche/withdrawal"]`.
+The client should display the reply and discard cached copies of withdrawn
+messages. The response never includes the matching message bodies.
+
+- `forget_question` lists matching message numbers in `matches`. If
+  `proposed` is a number, the next prompt in this session can be `yes` to
+  withdraw that whole message or `no` to cancel. If it is null, specify
+  the topic again. To select a number directly, send `Forget message N`.
+- `forget_cancelled` leaves the messages in place.
+- Only `forgotten` confirms withdrawal. It identifies the message in `seq`
+  and describes the limits in `scope`. If the bridge reports an unconfirmed
+  withdrawal, check history before retrying.
+
 ### Decisions
 
 Core asks for each read, edit or write. The client displays the exact

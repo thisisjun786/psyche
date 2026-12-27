@@ -167,7 +167,7 @@ impl Client {
         };
         self.send(json!({"jsonrpc":"2.0","id":id,"result":result}));
     }
-    fn finished(&self, id: u64, expected: &str) {
+    fn finished(&self, id: u64, expected: &str) -> Value {
         let mut streamed = String::new();
         loop {
             let packet = self.next();
@@ -183,7 +183,7 @@ impl Client {
                     );
                 }
                 assert!(streamed.contains(expected), "{streamed}");
-                break;
+                return packet["result"].clone();
             }
             assert_eq!(
                 packet["method"],
@@ -480,4 +480,77 @@ fn numeric_request_ids_are_also_checked_before_echo() {
     let mut c = Client::with_key(root.path(), &server, "acp", json!({}), "83742913");
     c.call(83742913, "ping", json!({}));
     assert!(c.next()["id"].is_null());
+}
+
+#[test]
+fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
+    for mode in ["acp", "mcp"] {
+        let root = tempfile::tempdir().unwrap();
+        let server = Gateway::new(vec![text("first"), text("second"), text("checked")]);
+        let mut c = Client::start(root.path(), &server, mode);
+        let s = c.open(3, root.path());
+        c.prompt(4, &s, &format!("My locker is north-4422 {PRIVATE}"));
+        c.finished(4, "first");
+        c.prompt(5, &s, &format!("My locker is south-8811 {PRIVATE}"));
+        c.finished(5, "second");
+        c.prompt(6, &s, "Forget my locker");
+        let result = c.finished(6, "Reply yes or no");
+        let question = &result["_meta"]["psyche/withdrawal"];
+        assert_eq!(question["type"], "forget_question");
+        let matches = question["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 2);
+        assert!(matches[0].as_u64().unwrap() < matches[1].as_u64().unwrap());
+        assert_eq!(question["proposed"], matches[1]);
+        c.prompt(7, &s, "no");
+        let cancelled = c.finished(7, "Nothing was removed");
+        assert_eq!(
+            cancelled["_meta"]["psyche/withdrawal"]["type"],
+            "forget_cancelled"
+        );
+        c.prompt(8, &s, "Forget my locker");
+        assert_eq!(
+            c.finished(8, "Reply yes or no")["_meta"]["psyche/withdrawal"],
+            *question
+        );
+        c.prompt(9, &s, "yes");
+        let confirmed = c.finished(9, "Withdrawn from this journal");
+        let receipt = &confirmed["_meta"]["psyche/withdrawal"];
+        assert_eq!(receipt["type"], "forgotten");
+        assert_eq!(receipt["seq"], matches[1]);
+        assert_eq!(server.requests().len(), 2);
+        c.prompt(10, &s, "What remains?");
+        c.finished(10, "checked");
+        let request = server.requests()[2].to_string();
+        assert!(request.contains("north-4422"));
+        assert!(!request.contains("south-8811"));
+        let direct = if c.acp {
+            c.prompt(11, &s, "Forget my locker");
+            c.finished(11, "Forgot message")
+        } else {
+            // MCP clients need a receipt even without progress notifications.
+            c.call(
+                11,
+                "tools/call",
+                json!({"name":"psyche_prompt",
+                "arguments":{"sessionId":s,"text":"Forget my locker"}}),
+            );
+            let result = c.result(11);
+            assert!(
+                result["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Forgot message")
+            );
+            assert!(!result.to_string().contains("north-4422"));
+            result
+        };
+        assert_eq!(direct["_meta"]["psyche/withdrawal"]["seq"], matches[0]);
+        c.prompt(12, &s, "Forget my locker");
+        let empty = c.finished(12, "Nothing was removed");
+        assert_eq!(
+            empty["_meta"]["psyche/withdrawal"],
+            json!({"type":"forget_question","matches":[],"proposed":null})
+        );
+        assert_eq!(server.requests().len(), 3);
+    }
 }

@@ -131,6 +131,7 @@ impl<C: Connection> Session<C> {
         &mut self,
         wire: &mut Wire<'_>,
         id: &Value,
+        name: &str,
         text: String,
         progress: Value,
     ) -> io::Result<()> {
@@ -140,20 +141,19 @@ impl<C: Connection> Session<C> {
         }
         self.scope.enable();
         let events = self.connection.send(request)?;
-        for event in events {
-            if matches!(event, Event::Accepted { .. }) {
-                self.state.observe(&event);
-                self.turn = Some(Turn {
-                    id: id.clone(),
-                    progress,
-                    index: 0,
-                    loading: false,
-                    stopping: false,
-                });
-                return Ok(());
-            }
-        }
-        wire.error(id, -32000, "Turn was not started")
+        // Core resolves withdrawal requests synchronously, without starting a run.
+        let Some(event) = events.iter().find(|e| matches!(e, Event::Accepted { .. })) else {
+            return wire.immediate_reply(id, name, &progress, &events);
+        };
+        self.state.observe(event);
+        self.turn = Some(Turn {
+            id: id.clone(),
+            progress,
+            index: 0,
+            loading: false,
+            stopping: false,
+        });
+        Ok(())
     }
 
     pub fn decide(&mut self, id: &str, approved: bool) -> io::Result<bool> {
@@ -289,11 +289,7 @@ impl<C: Connection> Session<C> {
                         wire.opened(id, name, true, Some(&answer))?;
                         return Ok(Registration::Keep);
                     }
-                    let result = match wire.mode {
-                        Acp => json!({"stopReason":"end_turn"}),
-                        Mcp => json!({"content":[{"type":"text","text":answer}]}),
-                    };
-                    wire.reply(id, result)?;
+                    wire.answer(id, &answer, None)?;
                     return Ok(Registration::Keep);
                 }
                 return Ok(on_failure);

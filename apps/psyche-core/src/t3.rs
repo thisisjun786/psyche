@@ -245,10 +245,13 @@ impl Server<'_> {
             if !progress.is_null() && !self.token(progress) {
                 return invalid(&mut self.wire);
             }
-            let Some(session) = name.and_then(|n| self.sessions.get_mut(n)) else {
+            let Some(name) = name else {
                 return invalid(&mut self.wire);
             };
-            return session.prompt(&mut self.wire, id, text, progress.clone());
+            let Some(session) = self.sessions.get_mut(name) else {
+                return invalid(&mut self.wire);
+            };
+            return session.prompt(&mut self.wire, id, name, text, progress.clone());
         }
         if identity(&self.scope.folder).ok() != Some(self.scope.identity) {
             return invalid(&mut self.wire);

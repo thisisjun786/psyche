@@ -102,6 +102,67 @@ impl Wire<'_> {
             "params":{"progressToken":token,"progress":index,"message":text}}))
     }
 
+    pub fn answer(&mut self, id: &Value, text: &str, withdrawal: Option<Value>) -> io::Result<()> {
+        let mut result = match self.mode {
+            Acp => json!({"stopReason":"end_turn"}),
+            Mcp => json!({"content":[{"type":"text","text":text}]}),
+        };
+        if let Some(details) = withdrawal {
+            result["_meta"] = json!({"psyche/withdrawal":details});
+        }
+        self.reply(id, result)
+    }
+
+    pub fn immediate_reply(
+        &mut self,
+        id: &Value,
+        session: &str,
+        progress: &Value,
+        events: &[Event],
+    ) -> io::Result<()> {
+        // Include only message numbers and Core's public receipt, never source text.
+        let (text, details) = match events {
+            [
+                Event::ForgetQuestion {
+                    matches, proposed, ..
+                },
+            ] => {
+                let text = match proposed {
+                    Some(seq) => format!(
+                        "Matching messages {matches:?}. Forget only message {seq} in full, including attachments? Reply yes or no, or send 'Forget message N' with a matching number."
+                    ),
+                    None => "Nothing was removed. Specify a topic or send 'Forget message N' with a message number.".to_owned(),
+                };
+                (
+                    text,
+                    json!({"type":"forget_question","matches":matches,"proposed":proposed}),
+                )
+            }
+            [Event::ForgetCancelled { .. }] => (
+                "Cancelled. Nothing was removed.".to_owned(),
+                json!({"type":"forget_cancelled"}),
+            ),
+            [Event::Forgotten { seq, scope, .. }] => (
+                format!("Forgot message {seq}. {scope}"),
+                json!({"type":"forgotten","seq":seq,"scope":scope}),
+            ),
+            [Event::Error { code, .. }] if code == "withdrawal_unconfirmed" => {
+                return self.error(
+                    id,
+                    -32000,
+                    "Withdrawal unconfirmed. Check session history before retrying.",
+                );
+            }
+            _ => return self.error(id, -32000, "Turn was not started"),
+        };
+        match self.mode {
+            Acp => self.text(session, &text, false)?,
+            Mcp if !progress.is_null() => self.progress(progress, 1, &text)?,
+            Mcp => {}
+        }
+        self.answer(id, &text, Some(details))
+    }
+
     pub fn ask(&mut self, session: &str, id: &str, event: &Event) -> io::Result<()> {
         let Event::Permission {
             tool,
@@ -153,6 +214,40 @@ impl Wire<'_> {
                     && result["outcome"]["optionId"] == "allow"
             }
             Mcp => result["action"] == "accept" && result["content"]["allow"] == true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uncertain_withdrawal_is_an_error_without_the_underlying_cause() {
+        for mode in [Acp, Mcp] {
+            let mut bytes = Vec::new();
+            let mut wire = Wire {
+                mode,
+                out: &mut bytes,
+                elicit: false,
+            };
+            let error = Event::Error {
+                id: Some(1),
+                run: None,
+                code: "withdrawal_unconfirmed".into(),
+                cause: "private detail".into(),
+            };
+            wire.immediate_reply(&json!(7), "session", &json!(7), &[error])
+                .unwrap();
+            let reply: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(reply["id"], 7);
+            assert!(
+                reply["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("unconfirmed")
+            );
+            assert!(!reply.to_string().contains("private detail"));
         }
     }
 }

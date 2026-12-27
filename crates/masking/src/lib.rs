@@ -1220,7 +1220,7 @@ fn conceal(name: &str, value: &str, reject_clock: bool) -> bool {
 struct Field {
     label: Label,
     password: bool,
-    /// Named in Korean as in [`KOREAN_LABEL`], which reads values in ASCII only: `"비밀번호": "필수"` stays.
+    /// A Korean label leaves Hangul text such as `"비밀번호": "필수"` readable.
     korean: bool,
 }
 
@@ -1259,7 +1259,12 @@ impl Field {
     }
 
     fn hides(self, value: &str) -> bool {
-        (!self.korean || value.is_ascii()) && masks(Some(self.label), value, self.password)
+        // Punctuation around an ASCII value does not make it Hangul text.
+        let eligible = !self.korean
+            || value.is_ascii()
+            || (value.contains(|c: char| c.is_ascii_alphanumeric())
+                && !value.contains(|c: char| !c.is_ascii() && c.is_alphanumeric()));
+        eligible && masks(Some(self.label), value, self.password)
     }
 }
 
@@ -2079,6 +2084,8 @@ mod tests {
             ("password: &pw !!str summer", "password: &pw !!str {S}"),
             ("password: !!str &pw summer", "password: !!str &pw {S}"),
             ("비밀번호: !!str summer", "비밀번호: !!str {S}"),
+            ("비밀번호: !!str summer…", "비밀번호: !!str {S}"),
+            ("비밀번호: &login summer…", "비밀번호: &login {S}"),
             ("- 개인 키: !!str summer", "- 개인 키: !!str {S}"),
             ("7|로그인 코드: !!int 483921", "7|로그인 코드: !!int {S}"),
             ("password: !Passw0rd & user: kim", "password: {S} & user: kim"),
@@ -2109,6 +2116,8 @@ mod tests {
             "const PIN: &str = \"SELECT 1\";",
             "title: !!str summer",
             "비밀번호: !secret name",
+            "비밀번호: !!str 필수",
+            "비밀번호: &login 여름",
         ] {
             assert_eq!(file_content(input, false), input, "{input}");
         }

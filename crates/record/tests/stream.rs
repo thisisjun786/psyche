@@ -82,6 +82,8 @@ fn yaml_and_korean_fields_stay_decidable_across_every_split() {
         "개인 키 PEM 파일\n",
         "액세스 키 ID를 입력하세요\n",
         "비밀번호: summer…\n",
+        "비밀번호: !!str summer…\n",
+        "비밀번호: &login summer…\n",
         "password=demo,rest&x=1",
         "token: \"access\" 회원 이름: \"kim\"",
         "token: \"access\" member name: \"kim\"",

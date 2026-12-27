@@ -100,6 +100,15 @@ pub(super) fn only_the_day_differs(a: &str, b: &str) -> bool {
         "전날",
         "그날",
     ];
+    const QUOTES: [(char, char); 7] = [
+        ('\'', '\''),
+        ('"', '"'),
+        ('‘', '’'),
+        ('“', '”'),
+        ('「', '」'),
+        ('『', '』'),
+        ('《', '》'),
+    ];
     // The particle after a day changes with the word before it.
     const PARTICLES: [&str; 8] = ["은", "는", "이", "가", "을", "를", "과", "와"];
     const ENGLISH: [&str; 12] = [
@@ -116,28 +125,51 @@ pub(super) fn only_the_day_differs(a: &str, b: &str) -> bool {
         "Now",
         "Then",
     ];
-    // How much of a text that begins with a word is one that names a day.
-    fn day(text: &str) -> Option<usize> {
+    // How much of a text that begins with a word is one that names a day, and whether more of
+    // the word follows.
+    fn day(text: &str) -> Option<(usize, bool)> {
         let word = |t: &str| t.find(|c: char| !c.is_alphanumeric()).unwrap_or(t.len());
         if let Some(w) = KOREAN.iter().find(|w| text.starts_with(**w)) {
             let after = &text[w.len()..];
-            let particle = PARTICLES.iter().find(|p| after[..word(after)] == ***p);
-            return Some(w.len() + particle.map_or(0, |p| p.len()));
+            let after = &after[..word(after)];
+            return Some(if PARTICLES.contains(&after) {
+                (w.len() + after.len(), false)
+            } else {
+                (w.len(), !after.is_empty())
+            });
         }
         let end = word(text);
-        ENGLISH.contains(&&text[..end]).then_some(end)
+        ENGLISH.contains(&&text[..end]).then_some((end, false))
     }
+    // What stands in quotes is a name or a label, and so is a capital within a sentence.
     fn rest(text: &str) -> String {
-        let (mut plain, mut left, mut inside) = (String::new(), text, false);
+        let (mut plain, mut left) = (String::new(), text);
+        let (mut last, mut closing) = (None::<char>, None::<char>);
         while let Some(c) = left.chars().next() {
-            let named = if inside { None } else { day(left) };
-            let taken = named.unwrap_or(c.len_utf8());
-            if named.is_some() {
+            let next = left[c.len_utf8()..].chars().next();
+            let in_word = last.is_some_and(char::is_alphanumeric);
+            let apostrophe = matches!(c, '\'' | '’')
+                && last.is_some_and(|l| l.is_ascii_alphanumeric())
+                && next.is_some_and(|n| n.is_ascii_alphanumeric());
+            let sentence = matches!(
+                plain.trim_end().chars().last(),
+                None | Some('.' | '!' | '?')
+            );
+            let free = !in_word && closing.is_none() && (sentence || !c.is_ascii_uppercase());
+            let taken = if let Some((end, more)) = day(left).filter(|_| free) {
                 plain.truncate(plain.trim_end().len());
+                plain.extend(more.then_some('\0'));
+                end
             } else {
+                if closing == Some(c) && !apostrophe {
+                    closing = None;
+                } else if closing.is_none() && !in_word {
+                    closing = QUOTES.iter().find(|q| q.0 == c).map(|q| q.1);
+                }
                 plain.push(c);
-            }
-            inside = named.is_some() || c.is_alphanumeric();
+                c.len_utf8()
+            };
+            last = left[..taken].chars().last();
             left = &left[taken..];
         }
         plain.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -147,13 +179,27 @@ pub(super) fn only_the_day_differs(a: &str, b: &str) -> bool {
 
 /// Without the note `dated` adds, for words a model copied from what it was shown.
 pub(super) fn undated(text: &str) -> String {
+    const WEEK: [&str; 7] = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    let date = |text: &str| {
+        let shape = text.len() == 10
+            && text.bytes().enumerate().all(|(i, b)| match i {
+                4 | 7 => b == b'-',
+                _ => b.is_ascii_digit(),
+            });
+        shape && ("01"..="12").contains(&&text[5..7]) && ("01"..="31").contains(&&text[8..])
+    };
     let stamp = |note: &str| {
-        let mut parts = note.trim_end_matches('.').split(' ');
-        let date = parts
-            .next()
-            .is_some_and(|d| d.len() == 10 && d.bytes().all(|b| b.is_ascii_digit() || b == b'-'));
-        let time = parts.nth(1).is_some_and(|t| minute(&json!(t)).is_some());
-        date && time && parts.next().is_none()
+        let parts: Vec<_> = note.strip_suffix('.').unwrap_or(note).split(' ').collect();
+        matches!(parts[..], [day, week, time]
+            if date(day) && WEEK.contains(&week) && minute(&json!(time)).is_some())
     };
     let mut parts = text.split(NOTE);
     let mut plain = parts.next().unwrap_or_default().to_owned();

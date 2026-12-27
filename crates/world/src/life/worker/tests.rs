@@ -85,6 +85,13 @@ fn a_silent_meeting_ends(recalled: &'static str) {
         let seq = seat.done.len() as Seq + 1;
         assert_eq!(step.seen, Some(seq - 1));
         let [proposal] = <[_; 1]>::try_from(proposals).unwrap();
+        // Every line so far is behind the step, so that none can be taken back while it is
+        // out. Once written, it stands without them.
+        let cited = step.basis.iter().map(|s| s.id.clone());
+        let cited: Vec<_> = cited.filter(|id| id.starts_with("record:")).collect();
+        let said: Vec<_> = (3..seq).map(|n| format!("record:{n}")).collect();
+        assert_eq!(cited, said);
+        assert!(proposal.made_from.is_empty());
         let written = Record {
             seq,
             engine: step.engine,

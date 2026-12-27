@@ -547,6 +547,35 @@ fn of_two_dates_for_one_aim_only_the_one_taken_back_goes() {
 }
 
 #[test]
+fn what_they_agreed_on_twice_is_one_plan_until_both_are_taken_back() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    // Two hours that pass while they talk both become the end of the talk.
+    for times in [[(18, 0), (18, 0)], [(12, 1), (12, 2)]] {
+        let first = start(&s);
+        let mut l = first.clone();
+        for (n, (hour, minute)) in [(1, times[0]), (3, times[1])] {
+            speak(&s, &mut l, offer(at(0, hour, minute), "pier"));
+            speak(&s, &mut l, answer(n, true));
+        }
+        let turns = l.meeting.as_ref().unwrap().turns.clone();
+        let close = finish(&s, &l);
+        assert_eq!(close.agreed.len(), 1, "{times:?}");
+        let key = due(&s, &l).unwrap().key();
+        for (gone, plans) in [(vec![], 1), (vec![1], 1), (vec![3], 1), (vec![1, 3], 0)] {
+            let mut left = first.clone();
+            for t in turns.iter().filter(|t| !gone.contains(&t.n)) {
+                push(&s, &mut left, &Body::Turn(t.clone()));
+            }
+            let end = record(left.seq + 1, &key, AT, &Body::Close(close.clone()));
+            left.apply(&s, &end).unwrap();
+            let made = left.plans.keys().filter(|id| id.starts_with(&key));
+            assert_eq!(made.count(), plans, "{times:?} without {gone:?}");
+        }
+    }
+}
+
+#[test]
 fn two_silences_with_a_line_taken_back_between_them_end_nothing() {
     let mut s = setting();
     s.rules.turns = 6;

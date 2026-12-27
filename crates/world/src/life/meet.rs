@@ -35,6 +35,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 life.meeting = Some(Running {
                     open: o.clone(),
                     turns: vec![],
+                    records: vec![],
                 });
             }
         }
@@ -53,6 +54,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                     || n < t.n && r.open.encounter.agents.contains(&t.agent))
             {
                 r.turns.push(t.clone());
+                r.records.push(entry.seq);
             }
         }
         Body::Close(c) => {
@@ -178,7 +180,14 @@ fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
         });
     }
     agreed.retain(|o| o.plan.is_none() || o.over || o.next.is_some());
-    agreed
+    // Agreed on twice, it is still one thing to do.
+    let mut once: Vec<Offer> = Vec::new();
+    for offer in agreed {
+        if !once.contains(&offer) {
+            once.push(offer);
+        }
+    }
+    once
 }
 
 /// The step as it stands when the talk is over. Nobody can set out before that, so

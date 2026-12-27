@@ -75,6 +75,7 @@ impl PgView {
                 &[&owner, &bodies],
             ).await.map_err(unsure)?;
         }
+        write::retire_older(&tx, &owner, lines.iter()).await?;
         let mut seen = HashSet::new();
         let mut keys = Vec::new();
         let mut values = Vec::new();

@@ -3,7 +3,7 @@ use super::*;
 use crate::mind::{claim::Claim, engine::ledger::claim_record};
 use serde_json::Value;
 
-fn draw(worker: &Engine, step: &Step, run: &Private) -> Vec<Proposal> {
+pub(super) fn draw(worker: &Engine, step: &Step, run: &Private) -> Vec<Proposal> {
     let input: Value = serde_json::from_str(&run.input).unwrap();
     let claims: Vec<_> = input["new"]
         .as_array()
@@ -22,12 +22,21 @@ fn draw(worker: &Engine, step: &Step, run: &Private) -> Vec<Proposal> {
     )
 }
 
-fn joint() -> (Scratch, Arc<Seat>, Engine) {
+pub(super) fn joint() -> (Scratch, Arc<Seat>, Engine) {
     joined(0, false)
 }
 
 #[test]
 fn changed_joint_claim_routes_by_position_and_never_supplies_evidence() {
+    check_joint_correction(false);
+}
+
+#[test]
+fn removing_a_line_in_a_new_revision_recompares_the_survivor_with_the_correction() {
+    check_joint_correction(true);
+}
+
+fn check_joint_correction(replace: bool) {
     use crate::mind::{
         claim::{Moment, Ref, Standing, Verdict, Why},
         engine::{
@@ -38,7 +47,7 @@ fn changed_joint_claim_routes_by_position_and_never_supplies_evidence() {
         },
         thought::Offer,
     };
-    let (_dir, seat, worker) = joint();
+    let (_dir, seat, mut worker) = joint();
     let ledger = block(Ledger::load(&*seat, &owner())).unwrap();
     let m = block(worker.material(&owner(), &[1, 2], &Numbers::default())).unwrap();
     let change = Verdict {
@@ -65,7 +74,11 @@ fn changed_joint_claim_routes_by_position_and_never_supplies_evidence() {
         vec![record(1), record(2)],
     );
     write(&seat, step, rows);
-    seat.withdraw("home");
+    if replace {
+        remove_first_line(&mut worker);
+    } else {
+        seat.withdraw("home");
+    }
     let (step, run) = ask(&worker);
     write(&seat, step.clone(), draw(&worker, &step, &run));
     let (compare, run) = ask(&worker);
@@ -124,17 +137,21 @@ fn joined(first: usize, overlap: bool) -> (Scratch, Arc<Seat>, Engine) {
     (dir, seat, worker)
 }
 
-#[test]
-fn revised_stretch_reopens_only_the_joint_observation() {
-    let (_dir, seat, mut worker) = joint();
+fn remove_first_line(worker: &mut Engine) {
     let ended = block(worker.past.ended(&owner())).unwrap();
     let mut talk = block(worker.past.stretch(&owner(), &ended[0].0))
         .unwrap()
         .unwrap();
-    seat.withdraw("home");
     talk.lines.remove(0);
     talk.source.revision += 1;
     worker.past = Arc::new(fixture::Talk(talk));
+}
+
+#[test]
+fn revised_stretch_reopens_only_the_joint_observation() {
+    let (_dir, seat, mut worker) = joint();
+    seat.withdraw("home");
+    remove_first_line(&mut worker);
     let mut batch = block(worker.ready(&owner(), 8)).unwrap();
     assert_eq!(batch.len(), 1);
     let Todo::Ask(step, runs) = batch.pop().unwrap() else {

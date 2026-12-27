@@ -6,8 +6,8 @@ use deadpool_postgres::Pool;
 use psyche_cognition::mind::{
     claim::{Moment, Ref, Span, Verdict},
     ports::{
-        Batch, Difference, EmbeddingSpace, Hit, Impact, Inspection, Item, Kept, Mark, Said, Scope,
-        View, Walk,
+        Batch, Difference, EmbeddingSpace, Hit, Impact, IndexedLine, Inspection, Item,
+        JournalDelta, Kept, Mark, Said, Scope, View, Walk,
     },
 };
 use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
@@ -362,7 +362,68 @@ impl View for PgView {
         })
     }
     fn apply<'a>(&'a self, owner: &'a Owner, batch: &'a Batch) -> Reply<'a, ()> {
-        Box::pin(self.store(key(owner), batch))
+        Box::pin(async move { self.store(key(owner), batch, None).await.map(|_| ()) })
+    }
+    fn apply_journal<'a>(
+        &'a self,
+        owner: &'a Owner,
+        batch: &'a Batch,
+        delta: &'a JournalDelta,
+    ) -> Reply<'a, bool> {
+        Box::pin(self.store(key(owner), batch, Some(delta)))
+    }
+    fn indexed_lines<'a>(&'a self, owner: &'a Owner) -> Reply<'a, Vec<IndexedLine>> {
+        Box::pin(async move {
+            self.rows(
+                "SELECT ref,body->'stretch',body->>'session' FROM psyche_recall.docs WHERE owner=$1 AND seq IS NULL AND NOT fallen
+                 ORDER BY ref->>'id' COLLATE \"C\",ref->'revision'",
+                &[&key(owner)],
+            )
+            .await?
+            .iter()
+            .map(|row| {
+                let source = serde_json::from_value(row.get(0)).map_err(unsure)?;
+                let stretch = row.get::<_, Option<serde_json::Value>>(1).map(serde_json::from_value).transpose().map_err(unsure)?;
+                Ok((source, row.try_get(2).map_err(unsure)?, stretch))
+            })
+            .collect()
+        })
+    }
+    fn has_retired<'a>(&'a self, owner: &'a Owner, sources: &'a [Ref]) -> Reply<'a, bool> {
+        Box::pin(async move {
+            let keys: Vec<_> = sources
+                .iter()
+                .flat_map(|r| [json!(r), json!({"retired":r})])
+                .collect();
+            let hits = self
+                .rows(
+                    "SELECT 1 FROM psyche_recall.falls WHERE owner=$1 AND ref=ANY($2) LIMIT 1",
+                    &[&key(owner), &keys],
+                )
+                .await?;
+            Ok(!hits.is_empty())
+        })
+    }
+    fn retired_records<'a>(&'a self, owner: &'a Owner) -> Reply<'a, Vec<u64>> {
+        Box::pin(async move {
+            self.rows(
+                "SELECT split_part(ref->>'id', ':', 2) FROM psyche_recall.falls
+                 WHERE owner=$1 AND ref->>'id' ~ '^record:[0-9]+$' AND ref->'revision'='1'::jsonb",
+                &[&key(owner)],
+            )
+            .await?
+            .iter()
+            .map(|row| row.get::<_, &str>(0).parse().map_err(unsure))
+            .collect()
+        })
+    }
+    fn retire<'a>(
+        &'a self,
+        owner: &'a Owner,
+        expected: Mark,
+        sources: &'a [Ref],
+    ) -> Reply<'a, bool> {
+        Box::pin(self.retire_sources(key(owner), expected, sources))
     }
     fn supplement<'a>(
         &'a self,

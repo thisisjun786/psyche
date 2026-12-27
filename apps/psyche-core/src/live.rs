@@ -566,6 +566,9 @@ impl Backend for App {
         } else {
             crate::guides::on_resume(&items, &folder.guides, |s| journal.stored_text(s))
         };
+        let pending_answer = items.last().is_some_and(|item| {
+            psyche_record::publication::Publication::pending(journal.read(), item.run)
+        });
         drop(journal);
         let resumed = !items.is_empty();
         let mut opening = settings(product, &key, &options, &folder, &items)?;
@@ -685,11 +688,12 @@ impl Backend for App {
         {
             crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
         }
-        let active = items.last().is_some_and(|last| {
-            let mut run = items.iter().rev().take_while(|i| i.run == last.run);
-            !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
-                && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
-        });
+        let active = pending_answer
+            || items.last().is_some_and(|last| {
+                let mut run = items.iter().rev().take_while(|i| i.run == last.run);
+                !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
+                    && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
+            });
         if active && matches!(start, Start::Run(_)) && update.is_some() {
             let pending = std::sync::Mutex::new(update.take());
             plugs

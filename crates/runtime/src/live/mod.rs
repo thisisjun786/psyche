@@ -15,6 +15,8 @@ pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
 mod model;
 mod opening;
+mod publication;
+use psyche_record::publication::Publication;
 mod replay;
 mod risk;
 mod stream;

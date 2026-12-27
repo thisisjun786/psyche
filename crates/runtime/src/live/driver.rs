@@ -24,6 +24,8 @@ pub(super) struct Driver {
     pub(super) opened: u64,
     pub(super) feed: Feed,
     pub(super) active: bool,
+    /// A previously committed end and the workers still to probe before release.
+    pub(super) held: Option<Vec<Module>>,
     pub(super) workers: Option<Workers>,
     pub(super) children: child::Group,
     pub(super) timeout: Duration,
@@ -88,7 +90,7 @@ impl Driver {
     }
     fn publish(&mut self) -> Result<(), Error> {
         let items = self.session.items()?;
-        let latest = items.last().map_or(0, |i| i.seq);
+        let latest = self.session.read().len() as u64;
         if latest > self.published {
             for event in self
                 .projector
@@ -363,20 +365,7 @@ impl Driver {
                 why: why.clone(),
                 answer,
             });
-            self.check_health()?;
-            self.session.record_batch(entries).await?;
-            self.check_health()?;
-            // A tool request may also contain prose. Only the durable final
-            // answer can be released when the session depends on engines.
-            if self.defer_preview()
-                && let Some(Entry::Ended {
-                    answer: Some(text), ..
-                }) = self.session.items()?.last().map(|i| &i.event)
-                && !text.is_empty()
-            {
-                self.feed
-                    .transient(self.session.run(), EventKind::Text(text.clone()));
-            }
+            self.save_end(entries).await?;
             self.active = false;
             self.wake = None;
             self.unsure = self.run.why == Why::StillRunning;
@@ -503,7 +492,11 @@ impl Driver {
             _ => return result,
         };
         self.app.health.stop(part);
-        self.publish().ok();
+        // An interrupted end is still private, even if its last write
+        // succeeded and the store could not confirm the outcome.
+        if !self.active || self.run.state != State::Ended {
+            self.publish().ok();
+        }
         self.cancel.cancel();
         if let Some(workers) = &mut self.workers {
             workers.signal();

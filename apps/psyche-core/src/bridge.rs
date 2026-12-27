@@ -454,7 +454,7 @@ impl Bridge {
                 let entries = self.journal.db.entries(&self.journal.key)?;
                 Event::History {
                     id,
-                    messages: visible_history(history, &entries),
+                    messages: visible_history(history, &entries, snapshot(&self.live)),
                 }
             }
             Request::Forget { seq, .. } => {
@@ -545,16 +545,18 @@ pub(crate) fn user_source(
     Ok(crate::evidence::source(key, item, &entries.origins))
 }
 
-fn visible_history(history: Vec<Item>, entries: &Entries) -> Vec<VisibleMessage> {
-    // The model response may have been saved before a worker stopped the run.
-    // Only the final record confirms release. Keep text from public history.
-    let released: std::collections::HashSet<_> = entries
-        .items
-        .iter()
-        .filter_map(|item| match &item.event {
-            Entry::Ended {
+fn visible_history(
+    history: Vec<Item>,
+    entries: &Entries,
+    events: impl Iterator<Item = psyche_runtime::Event>,
+) -> Vec<VisibleMessage> {
+    // A durable end can still be waiting for a worker. Only the public feed
+    // confirms release. Continue to take text from the withdrawal-filtered view.
+    let released: std::collections::HashSet<_> = events
+        .filter_map(|event| match event.kind {
+            EventKind::Ended {
                 answer: Some(text), ..
-            } if !text.is_empty() => Some(item.run),
+            } if !text.is_empty() => Some(event.run),
             _ => None,
         })
         .collect();
@@ -739,24 +741,33 @@ mod tests {
             withdrawn: Default::default(),
             launches: vec![],
         };
-        let show = |entries: &Entries| visible_history(vec![saved.clone()], entries);
-        assert!(show(&entries).is_empty());
         entries.items.push(Item {
             seq: 2,
             event: Entry::Ended {
-                why: "Stopped".into(),
-                answer: None,
+                why: "Answer".into(),
+                answer: Some("held".into()),
             },
             ..saved.clone()
         });
-        assert!(show(&entries).is_empty());
-        entries.items[1].event = Entry::Ended {
-            why: "Answer".into(),
-            answer: Some("held".into()),
+        let show = |entries: &Entries, event: Option<psyche_runtime::Event>| {
+            visible_history(vec![saved.clone()], entries, event.into_iter())
         };
-        assert_eq!(show(&entries)[0].text, "held");
+        let end = |why: &str, answer| {
+            Some(psyche_runtime::Event {
+                run: saved.run,
+                seq: Some(3),
+                kind: EventKind::Ended {
+                    why: why.into(),
+                    answer,
+                },
+            })
+        };
+        assert!(show(&entries, None).is_empty());
+        assert!(show(&entries, end("Stopped", None)).is_empty());
+        let released = end("Answer", Some("held".into()));
+        assert_eq!(show(&entries, released.clone())[0].text, "held");
         entries.withdrawn.insert(saved.seq);
-        assert!(show(&entries).is_empty());
+        assert!(show(&entries, released).is_empty());
     }
 
     #[test]

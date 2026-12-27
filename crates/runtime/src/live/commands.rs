@@ -218,7 +218,18 @@ impl Driver {
         WORKERS
             .into_iter()
             .filter(|(part, _)| self.app.health.required().contains(part))
-            .map(|(part, _)| (part, self.streak(part).expect("known worker").1))
+            .map(|(part, _)| {
+                let count = if self
+                    .held
+                    .as_ref()
+                    .is_some_and(|workers| workers.contains(&part))
+                {
+                    Live::WORKER_FAILURE_LIMIT
+                } else {
+                    self.streak(part).expect("known worker").1
+                };
+                (part, count)
+            })
     }
 
     pub(super) fn needs_repair(&self) -> bool {
@@ -239,6 +250,9 @@ impl Driver {
                 return Err(Error::Unavailable(part));
             }
             self.session.note(&marker).await?;
+        }
+        if success && let Some(workers) = &mut self.held {
+            workers.retain(|&worker| worker != part);
         }
         Ok(count)
     }

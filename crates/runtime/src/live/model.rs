@@ -288,6 +288,7 @@ impl Driver {
         } else if end == Some(Stop::Calls) {
             Input::Called { attempt, kinds }
         } else {
+            self.hold_answer().await?;
             self.answer = Some(report.text);
             Input::Answered { attempt }
         };

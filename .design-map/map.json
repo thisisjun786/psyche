@@ -2299,6 +2299,7 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/masking/",
+        "crates/record/",
         "crates/runtime/",
         "crates/permission/",
         "apps/psyche-core/"

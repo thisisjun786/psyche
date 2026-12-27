@@ -282,9 +282,9 @@
         240
       ],
       "proof": {
-        "commit": "1631e5124415d6af19973941a5cbfbfd05368045",
+        "commit": "dc177832bf6b80d4034d21d738eb95b85e510ef3",
         "checked_at": "2026-12-28",
-        "evidence": "Workspace 2634 passed, 63 skipped. 20 doctests. Cross-session correction with Mind, child write parity and two live variants. PG 18.7 RLS, withdrawal, dump restore and upgrade passed."
+        "evidence": "Workspace 2638 passed, 63 skipped. 20 doctests. Cross-session correction with Mind, child write parity and two live variants. PG 18.7 RLS, withdrawal, dump restore and upgrade passed."
       }
     },
     {

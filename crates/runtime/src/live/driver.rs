@@ -314,7 +314,10 @@ impl Driver {
             let text = match &mut stopped[index].1 {
                 // finish won the race. Let complete_slots record the original
                 // result (including its truncation boundary) alongside Gone.
-                ActResult::Completed(_) | ActResult::Failed(_) | ActResult::Truncated { .. } => {
+                ActResult::Blocked
+                | ActResult::Completed(_)
+                | ActResult::Failed(_)
+                | ActResult::Truncated { .. } => {
                     return Ok(());
                 }
                 ActResult::Stopped { text, .. } => std::mem::take(text),

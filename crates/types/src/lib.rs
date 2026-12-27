@@ -107,6 +107,8 @@ pub struct Call {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ActResult {
+    /// The gate stayed closed. The worker was never released.
+    Blocked,
     Completed(String),
     Failed(String),
     /// Trusted byte boundary where the tool stopped collecting output.

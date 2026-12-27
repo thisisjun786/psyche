@@ -121,6 +121,30 @@ pub(super) fn check_copy(line: &str, hidden: &[String], seq: u64) -> Result<(), 
         .ok_or(StoreError::Damaged { seq })
 }
 
+impl<S: Store> Session<S> {
+    /// A tool call can become a public question or another session's task.
+    /// Inspect decoded argument strings too. Never rewrite an approval target.
+    pub fn copies_private_note(&self, id: &str, call: &Call) -> Result<bool, StoreError> {
+        let mut private = Vec::new();
+        for item in self.items()? {
+            let notes = match &item.event {
+                Entry::Note(_, note) => std::slice::from_ref(note),
+                Entry::Shortened(s) => &s.notes[..],
+                _ => continue,
+            };
+            private.extend(
+                notes
+                    .iter()
+                    .filter(|n| n.seen == Seen::ModelOnly && !n.text.trim().is_empty())
+                    .map(|n| n.text.clone()),
+            );
+        }
+        let inspect = Inspect(&private);
+        Ok(!private.is_empty()
+            && (!inspect.clear(id) || !inspect.clear(&call.tool) || !inspect.json(&call.args)))
+    }
+}
+
 /// Reserved journal representation of a blocked call. Never dispatch it,
 /// including when restoring a run before its permission decision.
 pub const MASKED_ARGUMENTS: &str = r#"{"_psyche_masked":true}"#;

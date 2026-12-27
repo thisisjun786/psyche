@@ -8,7 +8,7 @@ const LAYERS: usize = 8;
 pub(super) struct Inspect<'a>(pub(super) &'a [String]);
 
 impl Inspect<'_> {
-    fn clear(&self, text: &str) -> bool {
+    pub(super) fn clear(&self, text: &str) -> bool {
         self.0.is_empty() || super::configured(text, self.0, None) == text
     }
 

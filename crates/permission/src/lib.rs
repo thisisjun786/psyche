@@ -4,11 +4,18 @@
 
 use psyche_types::{Call, Kind, RunId, SessionKey};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The host's policy. Return `None` to request a human decision.
 pub trait Rules: Send + Sync {
     fn may(&self, who: &SessionKey, call: &Call, said_yes: bool) -> Option<bool>;
+
+    /// A current, explicit grant the host would apply to a new question
+    /// for this exact call. Never infer this from a previous approval.
+    fn standing_grant(&self, _who: &SessionKey, _call: &Call) -> bool {
+        false
+    }
 
     /// Does this invocation independently grant a previously approved,
     /// unstarted action? Interactive hosts ask again by default.
@@ -86,9 +93,10 @@ pub enum Decision {
     Ask,
 }
 
+#[derive(Clone)]
 pub struct Gate {
     id: u64,
-    rules: Box<dyn Rules>,
+    rules: Arc<dyn Rules>,
 }
 
 impl Gate {
@@ -97,7 +105,10 @@ impl Gate {
         let id = NEXT
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .expect("gate identifiers exhausted");
-        Self { id, rules }
+        Self {
+            id,
+            rules: rules.into(),
+        }
     }
 
     pub fn id(&self) -> u64 {
@@ -106,6 +117,22 @@ impl Gate {
 
     pub fn may_resume(&self, who: &SessionKey, call: &Call) -> bool {
         self.rules.may_resume(who, call)
+    }
+
+    /// A child cannot ask a person or borrow the parent's approval of
+    /// another act. A standing grant can answer a question, never a denial.
+    pub fn permits_child(&self, parent: &SessionKey, child: &SessionKey, call: &Call) -> bool {
+        parent != child
+            && parent.owner == child.owner
+            && call.act.kind != Kind::Child
+            && self.rules.may(child, call, false) == Some(true)
+            && match self.rules.may(parent, call, false) {
+                Some(allowed) => allowed,
+                None => {
+                    self.rules.standing_grant(parent, call)
+                        && self.rules.may(parent, call, true) == Some(true)
+                }
+            }
     }
 
     pub fn decide(

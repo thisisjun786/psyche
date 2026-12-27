@@ -87,6 +87,13 @@ pub async fn opening_batch(
     cancel: &Cancel,
     mut settings: Settings,
 ) -> Result<Vec<Entry>, Error> {
+    if settings.parent.is_some() {
+        // Both strings can contain private plug output. A child starts
+        // with the task alone, even through the lower-level host API.
+        settings.fixed.clear();
+        settings.tail.clear();
+        return Ok(vec![Entry::Opened(Box::new(settings))]);
+    }
     let input = || OpeningIn {
         owner: key.owner.clone(),
         session: key.name.clone(),
@@ -130,6 +137,13 @@ impl<S: Store> SessionOutlets<'_, S> {
             Ok(())
         } else {
             Err(Error::AmbiguousNoteNames)
+        }
+    }
+
+    fn parent(&self) -> Result<Option<&SessionKey>, Error> {
+        match self.session.items()?.first().map(|i| &i.event) {
+            Some(Entry::Opened(o)) => Ok(o.parent.as_ref().map(|first| &first.parent)),
+            _ => Err(Error::Sequence),
         }
     }
 
@@ -177,6 +191,13 @@ impl<S: Store> SessionOutlets<'_, S> {
         };
         // Do not invoke heard while a provider result slot is still open.
         psyche_model::replay::replay(self.session.key(), &items).map_err(|_| Error::Sequence)?;
+        if self.parent()?.is_some() {
+            if self.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            self.session.record(Entry::Placed(id)).await?;
+            return Ok(());
+        }
         let report = self.plugs.heard_groups(input, self.cancel).await;
         let mut batch = failures(report.failures);
         if self.cancel.is_cancelled() {
@@ -210,15 +231,24 @@ impl<S: Store> SessionOutlets<'_, S> {
 
     /// A successful response still requires the permission gate and begin.
     pub async fn before(&mut self, call: &Call) -> Result<Narrow, Error> {
-        let OpeningIn { owner, session } = self.input();
-        let input = ActIn {
-            owner,
-            session,
+        let input = |key: &SessionKey| ActIn {
+            owner: key.owner.clone(),
+            session: key.name.clone(),
             tool: call.tool.clone(),
             args: Json(call.args.clone()),
             outward: call.act.kind == Kind::Outward,
         };
-        let report = self.plugs.act_before(input, self.cancel).await;
+        // A child inherits objections from the delegating session as well
+        // as its own. No plug can turn either objection into permission.
+        let mut report = self
+            .plugs
+            .act_before(input(self.session.key()), self.cancel)
+            .await;
+        if let Some(parent) = self.parent()? {
+            let inherited = self.plugs.act_before(input(parent), self.cancel).await;
+            report.value = report.value.with(inherited.value);
+            report.failures.extend(inherited.failures);
+        }
         let objection = self.recorded(report).await?;
         if self.cancel.is_cancelled() {
             return Err(Error::Cancelled);
@@ -236,6 +266,9 @@ impl<S: Store> SessionOutlets<'_, S> {
     pub(crate) async fn after_entries(&self, settled: Vec<Settled>) -> Result<Vec<Entry>, Error> {
         if settled.is_empty() {
             return Err(Error::Sequence);
+        }
+        if self.parent()?.is_some() {
+            return Ok(vec![]);
         }
         self.validate_names()?;
         let OpeningIn { owner, session } = self.input();
@@ -264,19 +297,23 @@ impl<S: Store> SessionOutlets<'_, S> {
         mut summary: Shortened,
         mut batch: Vec<Entry>,
     ) -> Result<(), Error> {
-        let OpeningIn { owner, session } = self.input();
-        let report = self
-            .plugs
-            .shortening(ShorteningIn { owner, session }, self.cancel)
-            .await;
-        batch.extend(failures(report.failures));
+        if self.parent()?.is_some() {
+            summary.notes.clear();
+        } else {
+            let OpeningIn { owner, session } = self.input();
+            let report = self
+                .plugs
+                .shortening(ShorteningIn { owner, session }, self.cancel)
+                .await;
+            batch.extend(failures(report.failures));
+            summary
+                .notes
+                .extend(report.value.into_iter().map(|(_, n)| n));
+        }
         if self.cancel.is_cancelled() {
             self.session.record_batch(batch).await?;
             return Err(Error::Cancelled);
         }
-        summary
-            .notes
-            .extend(report.value.into_iter().map(|(_, n)| n));
         if !super::history::known(self.session.items()?).is_empty() {
             super::history::Withdrawals::project(self.session, &mut self.session.items()?.to_vec())
                 .redact(&mut summary.summary);

@@ -138,8 +138,10 @@ impl Driver {
         match effect {
             Do::Judge(a) => {
                 self.settled().await?;
-                let (_, call) = self.call(a)?;
-                let refusal = if call.args == psyche_record::MASKED_ARGUMENTS {
+                let (call_id, call) = self.call(a)?;
+                let refusal = if call.args == psyche_record::MASKED_ARGUMENTS
+                    || self.session.copies_private_note(&call_id, &call)?
+                {
                     Some(HIDDEN_CALL.to_owned())
                 } else if a.kind == Kind::Outward
                     && let Some(workers) = &mut self.workers
@@ -171,6 +173,7 @@ impl Driver {
                         child.is_some()
                     } else {
                         self.workers.is_some()
+                            && (!self.app.child || (self.app.parts.child_tools)(&call.tool))
                     };
                 let old_outward = a.kind == Kind::Outward
                     && self
@@ -356,6 +359,7 @@ impl Driver {
                     .ok_or(Error::Invalid("tools unavailable"))?;
                 match w.launch(&mut self.session, begun).await {
                     Ok(()) => {}
+                    Err(LaunchError::Revoked) => w.enqueue_failure(a, ActResult::Blocked),
                     Err(LaunchError::Spawn(reason)) => {
                         w.enqueue_failure(a, ActResult::Failed(reason))
                     }

@@ -39,6 +39,11 @@ fn settings(
     compare!(
         format, model, effort, thinking, max_output, tools, lane, shape, grant, parent
     );
+    // A legacy child may still have workers to reconcile. Its old instructions
+    // are never replayed to a model (see Job::drive).
+    if actual.parent.is_some() {
+        return Ok(());
+    }
     let line: serde_json::Value =
         serde_json::from_str(&first.0).map_err(|_| Error::Invalid("invalid opening"))?;
     // Legacy journals only identify the complete frozen strings. Never
@@ -85,6 +90,9 @@ impl Driver {
         feed: Feed,
     ) -> Result<Self, Error> {
         let parts = &app.parts;
+        if opening.affinity.owner != key.owner {
+            return Err(Error::Setting("owner"));
+        }
         if opening.parent.is_some() != app.child {
             return Err(Error::Invalid("child sessions require their parent"));
         }
@@ -159,9 +167,6 @@ impl Driver {
             let lengths = [opening.fixed.len(), opening.tail.len()];
             let batch = match creation {
                 Some(entries) => entries,
-                // The child inherits the parent's already resolved instructions.
-                // Appending plug text again would also break settings on revival.
-                None if app.child => vec![Entry::Opened(Box::new(opening))],
                 None => opening_batch(&key, &parts.plugs, &cancel, opening).await?,
             };
             if let Some(Entry::Opened(saved)) = batch.first()

@@ -33,6 +33,10 @@ struct Policy {
 }
 
 impl Rules for Policy {
+    fn standing_grant(&self, key: &SessionKey, call: &Call) -> bool {
+        self.parent.as_ref() == Some(key) && worker_tool(&call.tool) && self.may_resume(key, call)
+    }
+
     fn may_resume(&self, key: &SessionKey, call: &Call) -> bool {
         self.parent.as_ref().is_some_and(|parent| {
             key.owner == parent.owner

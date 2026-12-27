@@ -3,7 +3,7 @@
 use super::{driver::Driver, *};
 use psyche_children::{Action, Children};
 use psyche_loop::{Event as Input, Why};
-use psyche_types::{ChildStarted, Item};
+use psyche_types::{ChildStarted, Entry, Item};
 use std::time::Duration;
 use tokio::task::JoinSet;
 
@@ -166,7 +166,20 @@ impl Job {
         let now = stream::now_ms();
         let remaining = self.expires.saturating_sub(now).min(grant.limits.ms);
         let initial = *control.borrow_and_update();
-        if matches!(action, Action::Stop(_)) || initial == Control::Stop || remaining == 0 {
+        // Older journals may contain a parent's resolved instructions or
+        // notes. Reconcile the original worker above, then stop before any
+        // request or tool can reuse that history, including a derived summary.
+        let inherited = items.iter().any(|item| match &item.event {
+            Entry::Opened(o) => !o.fixed.is_empty() || !o.tail.is_empty(),
+            Entry::Note(..) => true,
+            Entry::Shortened(s) => !s.notes.is_empty(),
+            _ => false,
+        });
+        if inherited
+            || matches!(action, Action::Stop(_))
+            || initial == Control::Stop
+            || remaining == 0
+        {
             driver.queue.clear();
             driver.input(Input::Stop).await?;
         } else if initial == Control::Park {

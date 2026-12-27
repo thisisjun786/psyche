@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 
-use crate::editor::{printable, width};
+use crate::editor::clip;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use unicode_segmentation::UnicodeSegmentation;
 
 const STATUS_LIMIT: u64 = 256 * 1024;
 
@@ -58,7 +57,7 @@ impl Files {
             Some(text) if text.is_empty() => vec!["(empty file)".into()],
             Some(text) => text
                 .lines()
-                .map(|line| safe(&line.replace('\t', "    ")))
+                .map(|line| line.replace('\t', "    "))
                 .collect(),
             None => vec!["Preview unavailable".into()],
         };
@@ -124,26 +123,6 @@ impl Files {
     }
 }
 
-fn safe(text: &str) -> String {
-    printable(text).replace(
-        |c: char| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
-        " ",
-    )
-}
-
-fn clip(text: &str, columns: usize) -> String {
-    let mut left = columns;
-    text.graphemes(true)
-        .take_while(|g| {
-            let Some(n) = left.checked_sub(width(g)) else {
-                return false;
-            };
-            left = n;
-            true
-        })
-        .collect()
-}
-
 fn scan(cwd: &Path) -> Option<Files> {
     let cwd = cwd.canonicalize().ok()?;
     let root = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
@@ -184,14 +163,14 @@ fn scan(cwd: &Path) -> Option<Files> {
             records.next()?;
         }
         changes.push(Change {
-            status: safe(&String::from_utf8_lossy(&record[..2])),
+            status: String::from_utf8_lossy(&record[..2]).into_owned(),
             path: path.to_vec(),
-            label: safe(&String::from_utf8_lossy(path)),
+            label: String::from_utf8_lossy(path).into_owned(),
         });
     }
     Some(Files {
         root: Some(directory),
-        branch: safe(branch),
+        branch: branch.into(),
         changes,
         ..Files::default()
     })

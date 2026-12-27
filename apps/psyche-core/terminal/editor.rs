@@ -6,7 +6,12 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 pub(crate) fn width(s: &str) -> usize {
-    s.width()
+    static CJK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *CJK.get_or_init(|| std::env::var("PSYCHE_AMBIGUOUS_WIDTH").as_deref() == Ok("2")) {
+        s.width_cjk()
+    } else {
+        s.width()
+    }
 }
 
 /// Keep line feeds for layout. Show terminal controls, Unicode line separators
@@ -25,6 +30,18 @@ pub(crate) fn printable(s: &str) -> String {
         }
     }
     out
+}
+
+// A terminal control is never part of a printable row, even after Markdown decoding.
+pub(crate) fn clip(text: &str, cols: usize) -> String {
+    let text = printable(text).replace('\n', "\\n");
+    let mut used = 0;
+    text.graphemes(true)
+        .take_while(|g| {
+            used += width(g);
+            used <= cols
+        })
+        .collect()
 }
 
 pub(crate) fn wrap(s: &str, width: usize) -> Vec<String> {
@@ -148,12 +165,12 @@ mod tests {
 
     #[test]
     fn wraps_by_cells_without_losing_spaces_blank_lines_or_graphemes() {
-        assert_eq!(width("한e\u{301}👩🏽‍💻"), 5);
+        assert_eq!(width("\u{d55c}e\u{301}👩🏽‍💻"), 5);
         assert_eq!(
-            wrap(" 한글 \n\ne\u{301}👩🏽‍💻\n", 3),
-            [" 한", "글 ", "", "e\u{301}👩🏽‍💻", ""]
+            wrap(" \u{d55c}\u{ae00} \n\ne\u{301}👩🏽‍💻\n", 3),
+            [" \u{d55c}", "\u{ae00} ", "", "e\u{301}👩🏽‍💻", ""]
         );
-        assert_eq!(wrap("a👩🏽‍💻한b", 1), ["a", "👩🏽‍💻", "한", "b"]);
+        assert_eq!(wrap("a👩🏽‍💻\u{d55c}b", 1), ["a", "👩🏽‍💻", "\u{d55c}", "b"]);
         assert_eq!(wrap("", 0), [""]);
     }
 
@@ -177,14 +194,14 @@ mod tests {
     #[test]
     fn editing_moves_and_deletes_whole_graphemes() {
         let mut editor = Editor::default();
-        editor.insert("한e\u{301}👩🏽‍💻!");
+        editor.insert("\u{d55c}e\u{301}👩🏽‍💻!");
         editor.left();
         editor.backspace();
-        assert_eq!(editor.text(), "한e\u{301}!");
+        assert_eq!(editor.text(), "\u{d55c}e\u{301}!");
         editor.home();
         editor.right();
         editor.delete();
-        assert_eq!(editor.text(), "한!");
+        assert_eq!(editor.text(), "\u{d55c}!");
         editor.clear();
         editor.backspace();
         editor.delete();
@@ -209,7 +226,7 @@ mod tests {
     #[test]
     fn home_and_end_use_pasted_lines_even_when_wrapped() {
         let mut editor = Editor::default();
-        editor.insert("a\n한글\nb");
+        editor.insert("a\n\u{d55c}\u{ae00}\nb");
         editor.home();
         editor.left();
         editor.home();
@@ -218,25 +235,33 @@ mod tests {
         assert_eq!(
             editor.layout(3),
             (
-                vec!["a".into(), ">한".into(), "글".into(), "b".into()],
+                vec![
+                    "a".into(),
+                    ">\u{d55c}".into(),
+                    "\u{ae00}".into(),
+                    "b".into()
+                ],
                 2,
                 2
             )
         );
         editor.delete();
-        assert_eq!(editor.text(), "a\n>한글b");
+        assert_eq!(editor.text(), "a\n>\u{d55c}\u{ae00}b");
     }
 
     #[test]
     fn cursor_tracks_soft_wraps_full_rows_and_narrow_screens() {
         let mut editor = Editor::default();
-        editor.insert("ab한");
+        editor.insert("ab\u{d55c}");
         assert_eq!(
             editor.layout(2),
-            (vec!["ab".into(), "한".into(), "".into()], 2, 0)
+            (vec!["ab".into(), "\u{d55c}".into(), "".into()], 2, 0)
         );
         editor.left();
-        assert_eq!(editor.layout(3), (vec!["ab".into(), "한".into()], 1, 0));
+        assert_eq!(
+            editor.layout(3),
+            (vec!["ab".into(), "\u{d55c}".into()], 1, 0)
+        );
         editor.right();
         for columns in 1..=5 {
             let (rows, row, column) = editor.layout(columns);
@@ -247,13 +272,13 @@ mod tests {
     #[test]
     fn cursor_counts_visible_escapes_while_input_stays_intact() {
         let mut editor = Editor::default();
-        editor.insert("\x1b한\n");
+        editor.insert("\x1b\u{d55c}\n");
         editor.left();
         editor.left();
         assert_eq!(
             editor.layout(4),
-            (vec!["\\u{1".into(), "b}한".into(), "".into()], 1, 2)
+            (vec!["\\u{1".into(), "b}\u{d55c}".into(), "".into()], 1, 2)
         );
-        assert_eq!(editor.text(), "\x1b한\n");
+        assert_eq!(editor.text(), "\x1b\u{d55c}\n");
     }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use crate::{
-    editor::{Editor, printable, width},
+    editor::{Editor, clip, width},
     files::Files,
     session::Session,
 };
@@ -16,7 +16,6 @@ use std::{
     env,
     io::{self, Write},
 };
-use unicode_segmentation::UnicodeSegmentation;
 
 const WIDE: usize = 160;
 const LARGE: &[&str] = &[
@@ -65,18 +64,6 @@ pub struct Frame {
     cursor: Option<(usize, usize)>,
 }
 
-// A terminal control is never part of a printable row, even after Markdown decoding.
-fn clip(text: &str, cols: usize) -> String {
-    let text = printable(text).replace('\n', "\\n");
-    let mut used = 0;
-    text.graphemes(true)
-        .take_while(|g| {
-            used += width(g);
-            used <= cols
-        })
-        .collect()
-}
-
 fn tint() -> Option<(Color, Color)> {
     if env::var_os("NO_COLOR").is_some() {
         return None;
@@ -91,6 +78,13 @@ fn tint() -> Option<(Color, Color)> {
 }
 
 impl Frame {
+    pub fn hold_keys(&mut self) {
+        let height = self.lines.len();
+        if height >= 4 && self.split >= 38 {
+            self.lines[height - 2].left = "Waiting for keys to be released...".into();
+        }
+    }
+
     pub fn draw(&self, previous: &Frame, out: &mut impl Write) -> io::Result<()> {
         let mut bytes = Vec::new();
         queue!(bytes, Hide)?;
@@ -245,7 +239,7 @@ impl Screen {
             for (n, line) in frame.lines.iter_mut().enumerate() {
                 let text = side.get(n).map(String::as_str).unwrap_or_default();
                 let mark = if self.in_files && n == 0 { ">" } else { "|" };
-                line.right = format!("{mark}  {}", clip(text, room));
+                line.right = format!("{mark}  {text}");
             }
         }
         frame
@@ -255,6 +249,12 @@ impl Screen {
         if self.session.run.is_some() || self.session.waiting() {
             return None;
         }
+        if !crate::valid_id(&id) {
+            self.session
+                .log
+                .notice("Use /open followed by a session ID.");
+            return None;
+        }
         self.open = Some(id);
         self.session.stop_or_close()
     }
@@ -262,9 +262,6 @@ impl Screen {
     pub fn key(&mut self, key: KeyEvent, cols: usize, height: usize) -> Option<Request> {
         use KeyCode::*;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if ctrl && key.code == Char('c') {
-            return self.session.stop_or_close();
-        }
         if self.session.question().is_some() {
             if !key.modifiers.is_empty() {
                 return None;
@@ -314,9 +311,15 @@ impl Screen {
                 let text = self.editor.text();
                 let request = if let Some(id) = text.strip_prefix("/open ") {
                     self.resume(id.trim().to_owned())
-                } else if text == "/stop" && self.session.run.is_some()
-                    || text == "/close" && self.session.run.is_none()
-                {
+                } else if matches!(text, "/stop" | "/close") {
+                    if (text == "/stop") != self.session.run.is_some() {
+                        self.session.log.notice(if text == "/stop" {
+                            "Already idle."
+                        } else {
+                            "Stop work before closing."
+                        });
+                        return None;
+                    }
                     self.session.stop_or_close()
                 } else if let Some(words) = text.strip_prefix("/interrupt ") {
                     self.session.submit(words, true)

@@ -6,38 +6,6 @@ use crate::{
 };
 use psyche_core::protocol::{Outcome, Role};
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_and_blocked_steps_remain_after_folding() {
-        let mut log = Transcript::default();
-        log.tool("r", "1", "read", None);
-        log.tool("r", "2", "write", Some(Outcome::Blocked));
-        log.tool("r", "1", "read", Some(Outcome::Done));
-        log.tool("r", "3", "exec", Some(Outcome::Failed));
-        log.finish("r", Some("answer".into()));
-        let view = log.view(90, 12).join(" ");
-        assert!(view.contains("write") && view.contains("exec"));
-        assert!(!view.contains("read"));
-        log.toggle();
-        assert!(log.view(90, 12).join(" ").contains("read"));
-    }
-
-    #[test]
-    fn stream_is_joined_and_replaced_by_the_authoritative_answer() {
-        let mut log = Transcript::default();
-        log.chunk("r", "one");
-        assert_eq!(log.view(20, 1), ["one"]);
-        log.chunk("r", "two\nthree");
-        assert_eq!(log.view(20, 2), ["onetwo", "three"]);
-        log.finish("r", Some("corrected".into()));
-        let text = log.view(20, 5).join(" ");
-        assert!(text.contains("corrected") && !text.contains("onetwo"));
-    }
-}
-
 struct Step {
     call: String,
     tool: String,
@@ -91,8 +59,9 @@ impl Block {
                     let mut rows = Vec::new();
                     if *folded {
                         let hint = if expanded { "fold" } else { "expand" };
+                        let unit = if steps.len() == 1 { "step" } else { "steps" };
                         rows.extend(wrap(
-                            &format!("{} steps   Ctrl+O to {hint}", steps.len()),
+                            &format!("{} {unit}   Ctrl+O to {hint}", steps.len()),
                             cols,
                         ));
                     }
@@ -261,5 +230,37 @@ impl Transcript {
         }
         visible.reverse();
         visible
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_and_blocked_steps_remain_after_folding() {
+        let mut log = Transcript::default();
+        log.tool("r", "1", "read", None);
+        log.tool("r", "2", "write", Some(Outcome::Blocked));
+        log.tool("r", "1", "read", Some(Outcome::Done));
+        log.tool("r", "3", "exec", Some(Outcome::Failed));
+        log.finish("r", Some("answer".into()));
+        let view = log.view(90, 12).join(" ");
+        assert!(view.contains("write") && view.contains("exec"));
+        assert!(!view.contains("read"));
+        log.toggle();
+        assert!(log.view(90, 12).join(" ").contains("read"));
+    }
+
+    #[test]
+    fn stream_is_joined_and_replaced_by_the_authoritative_answer() {
+        let mut log = Transcript::default();
+        log.chunk("r", "one");
+        assert_eq!(log.view(20, 1), ["one"]);
+        log.chunk("r", "two\nthree");
+        assert_eq!(log.view(20, 2), ["onetwo", "three"]);
+        log.finish("r", Some("corrected".into()));
+        let text = log.view(20, 5).join(" ");
+        assert!(text.contains("corrected") && !text.contains("onetwo"));
     }
 }

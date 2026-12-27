@@ -44,9 +44,14 @@ psyche-world = { path = "../../crates/world" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 
 [dev-dependencies]
+rustix = { version = "1", features = ["pty", "termios"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [[example]]
 name = "memory-eval"
 path = "evaluation/main.rs"
 test = true
+
+[[test]]
+name = "terminal"
+path = "terminal/pty.rs"

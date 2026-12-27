@@ -70,6 +70,13 @@ impl Drop for Terminal {
     }
 }
 
+fn valid_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 fn recent(core: &Path) -> Vec<(String, String)> {
     let Ok(output) = Command::new(core)
         .arg("sessions")
@@ -88,7 +95,7 @@ fn recent(core: &Path) -> Vec<(String, String)> {
             let [_, id, title, _, _, state] = row.split('\t').collect::<Vec<_>>()[..] else {
                 return None;
             };
-            (state != "damaged").then(|| (id.to_owned(), title.to_owned()))
+            (state != "damaged" && valid_id(id)).then(|| (id.to_owned(), title.to_owned()))
         })
         .take(3)
         .collect()
@@ -127,9 +134,10 @@ fn drive(
     app.session.refresh = true;
     let mut previous = Frame::default();
     let mut dirty = true;
-    let mut guard_until = Instant::now();
-    let mut size = terminal::size()?;
-    let (mut cols, mut height) = (usize::from(size.0), usize::from(size.1));
+    const QUIET: Duration = Duration::from_millis(250);
+    let mut guard_until = None;
+    let (w, h) = terminal::size()?;
+    let (mut cols, mut height) = (usize::from(w), usize::from(h));
     loop {
         // Bound each batch so a continuously streaming core never starves input.
         for _ in 0..256 {
@@ -172,18 +180,27 @@ fn drive(
                 let _ = tx.send(Files::scan(Path::new(".")));
             });
         }
+        if guard_until.is_some_and(|deadline| Instant::now() >= deadline)
+            && !event::poll(Duration::ZERO)?
+        {
+            guard_until = None;
+            dirty = true;
+        }
         if dirty {
             let fresh = app
                 .session
                 .question()
                 .is_some_and(|q| q.fresh(cols, height));
-            let frame = app.frame(cols, height);
+            let mut frame = app.frame(cols, height);
+            if (fresh || guard_until.is_some()) && app.session.question().is_some() {
+                frame.hold_keys();
+            }
             frame.draw(&previous, &mut io::stdout())?;
             previous = frame;
             dirty = false;
             if fresh {
                 // Drain type-ahead and require quiet after the first visible frame.
-                guard_until = Instant::now() + Duration::from_millis(250);
+                guard_until = Some(Instant::now() + QUIET);
             }
         }
         if !event::poll(Duration::from_millis(12))? {
@@ -195,12 +212,21 @@ fn drive(
             let asking = app.session.question().is_some();
             match event {
                 Input::Resize(w, h) => {
-                    size = (w, h);
-                    (cols, height) = (usize::from(size.0), usize::from(size.1));
+                    (cols, height) = (usize::from(w), usize::from(h));
                     break;
                 }
-                _ if asking && Instant::now() < guard_until => {
-                    guard_until = Instant::now() + Duration::from_millis(250);
+                Input::Key(key)
+                    if key.kind == KeyEventKind::Press
+                        && key.code == event::KeyCode::Char('c')
+                        && key.modifiers.contains(event::KeyModifiers::CONTROL) =>
+                {
+                    if let Some(request) = app.session.stop_or_close() {
+                        send(input, request)?;
+                    }
+                    break;
+                }
+                _ if asking && guard_until.is_some() => {
+                    guard_until = Some(Instant::now() + QUIET);
                 }
                 Input::Paste(text) if !asking && !app.in_files => {
                     app.editor
@@ -231,7 +257,7 @@ fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let mut session = match args.as_slice() {
         [] => None,
-        [flag, id] if flag == "--session" => Some(id.clone()),
+        [flag, id] if flag == "--session" && valid_id(id) => Some(id.clone()),
         [flag] if flag == "-h" || flag == "--help" => {
             println!("{HELP}");
             return Ok(());

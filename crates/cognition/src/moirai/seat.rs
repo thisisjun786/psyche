@@ -126,6 +126,7 @@ pub struct Seat {
     pub fallen_calls: std::sync::atomic::AtomicUsize,
     pub unavailable: std::sync::atomic::AtomicBool,
     pub pending_first: bool,
+    pub before_full_read: Option<fn(&Seat) -> Result<(), Unsure>>,
 }
 
 impl Seat {
@@ -138,6 +139,7 @@ impl Seat {
             fallen_calls: Default::default(),
             unavailable: Default::default(),
             pending_first: false,
+            before_full_read: None,
         }
     }
 
@@ -394,6 +396,11 @@ impl Commit for Seat {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
         Box::pin(async move {
+            if after == 0
+                && let Some(before) = self.before_full_read
+            {
+                before(self)?;
+            }
             self.access(|d| {
                 rows(d, engine, owner, after)
                     .filter_map(|(seq, (k, kind, at, body, from, deps))| {

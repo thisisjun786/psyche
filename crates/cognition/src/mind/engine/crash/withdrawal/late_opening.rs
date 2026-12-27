@@ -8,6 +8,8 @@ use psyche_outlets::{
 };
 use std::{task::Context, time::Duration};
 
+mod budget;
+
 const REQUEST: &str = "Use metric units.";
 const QUESTION: &str = "Volcanoes";
 

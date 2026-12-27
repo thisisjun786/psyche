@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 blocking = "1"
-ort = "=2.0.0-rc.12"
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-rustls", "api-24"] }
 psyche-cognition = { path = "../cognition" }
 psyche-outlets = { path = "../outlets" }
 sha2 = "0.10"

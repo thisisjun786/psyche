@@ -1,15 +1,33 @@
 -- SPDX-License-Identifier: MIT
-WITH centers AS (
-    SELECT ref,body->>'session' AS session FROM psyche_recall.docs
-    WHERE owner=$1 AND ref NOT IN (SELECT psyche_recall.restricted($1,false)) AND ref=ANY($2::jsonb[]) AND seq IS NULL AND NOT fallen
+WITH blocked AS MATERIALIZED (
+    SELECT psyche_recall.restricted($1,false) AS ref
+), requested AS (
+    SELECT ref,body,
+        CASE WHEN ref IN (SELECT ref FROM blocked) THEN (
+            SELECT coalesce(jsonb_agg(q),'[]'::jsonb)
+            FROM psyche_recall.dependencies dep
+            JOIN psyche_recall.docs c ON c.owner=$1 AND c.ref=dep.child AND NOT c.fallen
+            CROSS JOIN LATERAL jsonb_array_elements(c.body->'evidence') q
+            WHERE dep.owner=$1 AND dep.source=l.ref AND NOT dep.required
+              AND dep.child NOT IN (SELECT ref FROM blocked) AND q->'line'=l.ref
+        ) END AS quotes
+    FROM psyche_recall.docs l
+    WHERE owner=$1 AND ref=ANY($2::jsonb[]) AND seq IS NULL AND NOT fallen
+), centers AS (
+    SELECT * FROM requested WHERE quotes IS DISTINCT FROM '[]'::jsonb
+), context AS (
+    SELECT * FROM centers
+    UNION ALL
+    SELECT ref,body,NULL FROM psyche_recall.docs
+    WHERE $3::bigint>0 AND owner=$1 AND seq IS NULL AND NOT fallen
+      AND ref<>ALL($2) AND ref NOT IN (SELECT ref FROM blocked)
+      AND body->>'session' IN (SELECT body->>'session' FROM centers)
 ), ordered AS (
-    SELECT ref,body,body->>'session' AS session,
+    SELECT ref,body,quotes,body->>'session' AS session,
         row_number() OVER (PARTITION BY body->>'session'
             ORDER BY (body->>'place')::numeric, ref->>'id' COLLATE "C",ref->'revision') AS pos
-    FROM psyche_recall.docs
-    WHERE owner=$1 AND ref NOT IN (SELECT psyche_recall.restricted($1,false)) AND seq IS NULL AND NOT fallen
-      AND body->>'session' IN (SELECT session FROM centers)
+    FROM context
 )
-SELECT l.body FROM ordered l WHERE EXISTS (
+SELECT l.body,l.quotes FROM ordered l WHERE $3=0 OR EXISTS (
     SELECT FROM ordered c WHERE c.session=l.session AND c.ref=ANY($2) AND abs(l.pos-c.pos)<=$3
 ) ORDER BY l.session COLLATE "C",l.pos

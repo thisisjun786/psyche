@@ -129,15 +129,15 @@ fn write(seat: &dyn Commit, key: &str, proposals: Vec<Proposal>) {
 }
 
 fn setup(kind: Kind) -> Fixture {
-    setup_with(kind, Span::default(), Some(540))
+    setup_with(kind, |_| {})
 }
 
-fn setup_with(kind: Kind, held: Span, utc_offset_min: Option<i32>) -> Fixture {
+fn setup_with(kind: Kind, configure: impl FnOnce(&mut Claim)) -> Fixture {
     let dir = std::env::temp_dir().join(format!("edit-{}", uuid::Uuid::new_v4()));
     let seat = Arc::new(seat::Seat::open(&dir));
     block(seat.start(NAME)).unwrap();
     seat.put(&source("first"));
-    let original = Claim {
+    let mut original = Claim {
         confidence: None,
         visibility: Default::default(),
         revision_state: None,
@@ -151,9 +151,9 @@ fn setup_with(kind: Kind, held: Span, utc_offset_min: Option<i32>) -> Fixture {
             object: "Oslo".into(),
         }),
         about: vec!["Oslo".into()],
-        held,
+        held: Span::default(),
         said_at: Some(Moment(1)),
-        utc_offset_min,
+        utc_offset_min: Some(540),
         held_utc_offset_min: None,
         learned_at: Moment(2),
         fiction: false,
@@ -166,6 +166,7 @@ fn setup_with(kind: Kind, held: Span, utc_offset_min: Option<i32>) -> Fixture {
         derived_from: vec![],
         replaces: None,
     };
+    configure(&mut original);
     write(
         &*seat,
         "seed",
@@ -228,6 +229,34 @@ fn keeps_history_but_only_the_correction_is_current() {
 }
 
 #[test]
+fn corrections_preserve_private_access_without_inheriting_approval() {
+    for (visibility, holder) in [(Visibility::Private, "Ben"), (Visibility::Shared, "Ada")] {
+        let f = setup_with(Kind::Fact, |claim| {
+            claim.visibility = visibility;
+            claim.holder = "Ben".into();
+            claim.revision_state = Some(RevisionState::Approved);
+        });
+        assert_eq!(f.correct(), Ok(2));
+        let (_, view) = f.follow();
+        let listing = block(f.edits.list(&owner(), &*view, 0)).unwrap();
+        let [old, new] = listing.claims.as_slice() else {
+            panic!()
+        };
+        assert_eq!(old.claim.revision_state, Some(RevisionState::Approved));
+        assert_eq!(new.claim.revision_state, Some(RevisionState::Edited));
+        assert_eq!(new.claim.visibility, visibility);
+        assert_eq!(new.claim.holder, holder);
+        assert!(new.claim.visible_to("Ben"));
+        assert_eq!(
+            new.claim.visible_to("Ada"),
+            visibility == Visibility::Shared
+        );
+        let hits = block(view.by_words(&owner(), "서울", Default::default(), 10)).unwrap();
+        assert_eq!(hits.is_empty(), visibility == Visibility::Private);
+    }
+}
+
+#[test]
 fn an_edit_keeps_its_own_calendar_and_an_inherited_interval_keeps_its_old_one() {
     let day = Span {
         from: Some(Moment(0)),
@@ -242,7 +271,10 @@ fn an_edit_keeps_its_own_calendar_and_an_inherited_interval_keeps_its_old_one() 
         (Span::default(), None, true, None),
         (day, None, false, None),
     ] {
-        let mut f = setup_with(Kind::Fact, held, old);
+        let mut f = setup_with(Kind::Fact, |claim| {
+            claim.held = held;
+            claim.utc_offset_min = old;
+        });
         f.journal.0.lines[0].utc_offset_min = Some(540);
         let mut edit = f.journal.edit(1, 1);
         if inherit {

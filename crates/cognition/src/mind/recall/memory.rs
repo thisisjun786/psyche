@@ -100,6 +100,8 @@ struct Index {
     // Access follows required parents even if a child arrived first.
     hidden: HashSet<u64>,
     unshared: HashSet<u64>,
+    // Comparisons may span holders but never cross private ancestry.
+    private: HashSet<u64>,
     fallen: HashSet<Ref>,
     withdrawn_ids: HashSet<String>,
 }

@@ -84,7 +84,11 @@ impl Link {
             standing,
             boundary,
         };
-        if standing == Standing::Replaces(Why::Changed) {
+        // An explicit revision chain orders editions, even when a later
+        // revision has retroactive effect or neither has a validity date.
+        if standing == Standing::Replaces(Why::Changed)
+            && !(a.revision_state.is_some() && b.revision_state.is_some())
+        {
             match (a.held.from, b.held.from) {
                 (Some(first), Some(second)) if first > second => {
                     link.earlier = later;

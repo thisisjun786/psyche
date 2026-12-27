@@ -111,18 +111,9 @@ impl PgView {
     ) -> Result<Vec<Said>, Unsure> {
         let refs: Vec<_> = of.iter().map(|r| json!(r)).collect();
         let count = i64::try_from(around).unwrap_or(i64::MAX);
-        let rows = if around == 0 {
-            self.rows(
-                "SELECT body FROM psyche_recall.docs WHERE owner=$1 AND ref=ANY($2::jsonb[])
-                AND seq IS NULL AND NOT fallen  AND ref NOT IN (SELECT psyche_recall.restricted($1,false)) ORDER BY body->>'session' COLLATE \"C\",
-                (body->>'place')::numeric,ref->>'id' COLLATE \"C\",ref->'revision'",
-                &[&key(owner), &refs],
-            )
-            .await?
-        } else {
-            self.rows(include_str!("lines.sql"), &[&key(owner), &refs, &count])
-                .await?
-        };
+        let rows = self
+            .rows(include_str!("lines.sql"), &[&key(owner), &refs, &count])
+            .await?;
         rows.iter()
             .map(|row| {
                 let mut b: Value = row.get(0);
@@ -138,7 +129,7 @@ impl PgView {
                 } else {
                     None
                 };
-                Ok(Said {
+                let line = Said {
                     of,
                     utc_offset_min: serde_json::from_value(b["utc_offset_min"].take())
                         .map_err(unsure)?,
@@ -149,8 +140,16 @@ impl PgView {
                     person: b["person"] == true,
                     at: serde_json::from_value(b["at"].take()).map_err(unsure)?,
                     text: serde_json::from_value(b["text"].take()).map_err(unsure)?,
-                })
+                };
+                if let Some(quotes) = row.get::<_, Option<Value>>(1) {
+                    let quotes: Vec<psyche_cognition::mind::claim::Quote> =
+                        serde_json::from_value(quotes).map_err(unsure)?;
+                    Ok(line.quoted(&quotes))
+                } else {
+                    Ok(Some(line))
+                }
             })
-            .collect()
+            .collect::<Result<Vec<_>, Unsure>>()
+            .map(|lines| lines.into_iter().flatten().collect())
     }
 }

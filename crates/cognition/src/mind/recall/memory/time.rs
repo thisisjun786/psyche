@@ -88,7 +88,13 @@ impl Index {
                 let Standing::Replaces(why) = e.standing else {
                     continue;
                 };
-                if e.later == id || self.hidden.contains(&e.later) {
+                if e.later == id {
+                    continue;
+                }
+                // A hidden edit is not a visible decision, but a later public
+                // approval can still retire this edition through that edit.
+                pending.push(e.later);
+                if self.hidden.contains(&e.later) {
                     continue;
                 }
                 if (current == id && matches!(why, Why::Corrected | Why::Ended))
@@ -98,7 +104,6 @@ impl Index {
                 {
                     return false;
                 }
-                pending.push(e.later);
             }
         }
         true

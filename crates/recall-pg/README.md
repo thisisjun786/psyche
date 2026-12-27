@@ -37,7 +37,9 @@ and seat. Leave the shared extension installed.
 The host sets optional `confidence` and `revision_state` on each claim.
 An untagged record cannot establish approval. Use `Scope.edition` to request
 `Latest` or `Approved` at the inclusive knowledge cutoff. A replacement
-chain can have several edits after an approval. A subsequent approval,
+chain orders tagged editions even when their effective dates are missing
+or retroactive. An intervening private edit stays hidden when tracing
+the next visible approval. A subsequent approval,
 explicit correction or ending of the approved record retires it. Recall
 quotes only the selected edition and its own evidence. Ordinary recall
 keeps the history.
@@ -45,8 +47,10 @@ keeps the history.
 `Visibility::Private` and readings are for the authenticated agent matching
 the holder. Shared entity searches and factual walks exclude both, even
 as seeds or intermediates. Required descendants inherit restrictions.
-`differences` is a separate inspection comparing non-private readings.
-Raw claim and verdict inspection is for the trusted host.
+`differences` compares readings across holders and excludes private
+ancestors. For a source cited by both visible and hidden claims, only
+the visible quote ranges can be retrieved as evidence. Blank spaces
+preserve the original UTF-8 byte offsets. Raw claim and verdict inspection is for the trusted host.
 
 ## Source lineage
 

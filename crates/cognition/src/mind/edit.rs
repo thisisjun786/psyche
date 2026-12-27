@@ -17,7 +17,9 @@ mod inspect;
 mod tests;
 
 use super::{
-    claim::{Claim, Kind, Moment, Quote, Ref, Span, Standing, Verdict, Why},
+    claim::{
+        Claim, Kind, Moment, Quote, Ref, RevisionState, Span, Standing, Verdict, Visibility, Why,
+    },
     engine::{NAME, kind},
     ports::{Kept, View},
 };
@@ -156,10 +158,9 @@ impl Edits {
             let learned_at = moment(edit.now)?;
             let claim = Claim {
                 confidence: None,
-                visibility: Default::default(),
-                revision_state: None,
+                visibility: old.visibility,
+                revision_state: old.revision_state.map(|_| RevisionState::Edited),
                 kind: old.kind,
-                holder: owner.person().into(),
                 origin: None,
                 text: text.clone(),
                 relation: None,
@@ -171,6 +172,11 @@ impl Edits {
                 held_utc_offset_min: (edit.held.is_none() && held != Span::default())
                     .then(|| old.held_offset().unwrap_or_default())
                     .filter(|offset| *offset != line.utc_offset_min.unwrap_or_default()),
+                // For private claims the holder also determines who may read the correction.
+                holder: match old.visibility {
+                    Visibility::Private => old.holder,
+                    Visibility::Shared => owner.person().into(),
+                },
                 learned_at,
                 fiction: old.fiction,
                 always: old.always && !old.fiction,

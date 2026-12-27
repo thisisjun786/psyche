@@ -123,17 +123,27 @@ impl Index {
     pub(super) fn restrict(&mut self, holder: &str, batch: &Batch) {
         let mut hidden = Vec::new();
         let mut unshared = Vec::new();
+        let mut private = Vec::new();
         for (id, _, _) in &batch.claims {
             let Some(c) = self.claim(*id) else { continue };
             let parents = || c.derived_from.iter().filter_map(sequence);
             if !c.visible_to(holder) || parents().any(|n| self.hidden.contains(&n)) {
                 hidden.push(*id);
             }
+            if c.visibility == crate::mind::claim::Visibility::Private
+                || parents().any(|n| self.private.contains(&n))
+            {
+                private.push(*id);
+            }
             if !c.shared() || parents().any(|n| self.unshared.contains(&n)) {
                 unshared.push(*id);
             }
         }
-        for (mut pending, blocked) in [(hidden, &mut self.hidden), (unshared, &mut self.unshared)] {
+        for (mut pending, blocked) in [
+            (hidden, &mut self.hidden),
+            (unshared, &mut self.unshared),
+            (private, &mut self.private),
+        ] {
             while let Some(id) = pending.pop() {
                 if blocked.insert(id) {
                     pending.extend(
@@ -163,6 +173,7 @@ impl Index {
             }
             let seq = sequence(&source);
             if let Some(id) = seq {
+                self.private.remove(&id);
                 self.hidden.remove(&id);
                 self.unshared.remove(&id);
                 self.verdicts.remove(&id);

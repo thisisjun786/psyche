@@ -278,7 +278,6 @@ pub(super) async fn replay(v: &dyn View, o: &Owner) {
         for (id, date, city) in [(1, 6, "Kyoto"), (2, 1, "Oslo")] {
             let mut c = depot(&line(id, 9 + date, city), city, date);
             c.learned_at = Moment(20 + id as i64);
-            c.revision_state = Some(RevisionState::Edited);
             if !dated {
                 c.held = Span::default();
             }
@@ -291,10 +290,8 @@ pub(super) async fn replay(v: &dyn View, o: &Owner) {
         batch.verdicts.push((3, change));
         batch.upto.record = 3;
         v.apply(o, &batch).await.unwrap();
-        let scope = Scope {
-            edition: Some(crate::mind::ports::Edition::Latest),
-            ..Scope::default()
-        };
+        // These are untagged facts, not an explicit document revision chain.
+        let scope = Scope::default();
         let before = Scope {
             known_by: Some(Moment(29)),
             ..scope
@@ -311,7 +308,7 @@ pub(super) async fn replay(v: &dyn View, o: &Owner) {
             assert_eq!(rows[1].replaced_by, Some(1));
             assert_eq!(verdict, &replacement([2, 1], Why::Changed, (6, 30)));
         } else {
-            assert!(hits.is_empty(), "{hits:?}");
+            assert_eq!(hits.len(), 2, "both unresolved accounts remain available");
             assert!(rows.iter().all(|r| r.replaced_by.is_none()));
             assert_eq!(rows[0].undecided, [2]);
             assert_eq!(verdict.standing, Standing::Undecided);

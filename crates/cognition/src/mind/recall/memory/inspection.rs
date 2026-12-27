@@ -89,7 +89,7 @@ impl Index {
             let (Item::Claim(id), Body::Claim(c)) = (&doc.item, &doc.body) else {
                 return None;
             };
-            if c.visibility == crate::mind::claim::Visibility::Private
+            if self.private.contains(id)
                 || c.fiction != r.fiction
                 || r.known_by.is_some_and(|t| c.learned_at > t)
                 || (c.relation.is_some()

@@ -10,5 +10,6 @@ FROM psyche_recall.docs a, psyche_recall.docs b
 WHERE v.owner=$1 AND v.standing->>'replaces'='changed'
   AND (v.ref=ANY($2::jsonb[]) OR v.earlier=ANY($2) OR v.later=ANY($2))
   AND a.owner=$1 AND a.ref=v.earlier AND b.owner=$1 AND b.ref=v.later
+  AND (a.body->>'revision_state' IS NULL OR b.body->>'revision_state' IS NULL)
   AND (a.starts>b.starts OR (a.starts IS NULL AND b.starts IS NULL
        AND v.boundary IS NULL AND a.body->'kind'=b.body->'kind'))

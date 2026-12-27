@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What the mind needs from outside, apart from the outlets. Nothing here is a source of truth: a `View` can be dropped
 //! and filled again from the journal and the commit seat.
-use super::claim::{Claim, Moment, Ref, Span, Verdict};
+use super::claim::{Claim, Moment, Quote, Ref, Span, Verdict};
 use psyche_outlets::{BoxFuture, Cancel, Owner, commit::Unsure};
 pub use psyche_outlets::{Embed, PortError, Use};
 
@@ -21,6 +21,30 @@ pub struct Said {
     /// Minutes east of UTC when the line was spoken, if recorded.
     pub utc_offset_min: Option<i32>,
     pub text: String,
+}
+
+impl Said {
+    /// A line also cited by a restricted claim can support a visible claim
+    /// only at the bytes the latter actually quotes. Keep UTF-8 offsets stable.
+    pub fn quoted(mut self, quotes: &[Quote]) -> Option<Self> {
+        let mut bytes = vec![b' '; self.text.len()];
+        let mut any = false;
+        for q in quotes {
+            let range = q.start as usize..q.end as usize;
+            if q.line == self.source
+                && !range.is_empty()
+                && let Some(part) = self.text.get(range.clone())
+            {
+                bytes[range].copy_from_slice(part.as_bytes());
+                any = true;
+            }
+        }
+        if !any {
+            return None;
+        }
+        self.text = String::from_utf8(bytes).ok()?;
+        Some(self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]

@@ -36,8 +36,11 @@ worker reconciliation. Both sessions' action restrictions still apply.
 
 Calls that copy private notes or session instructions are blocked before
 asking for approval or delegating. This checks direct text copies, including
-decoded argument strings. It cannot recognize arbitrary paraphrases.
-Permitted questions retain the exact proposed call.
+decoded argument strings and excerpts spanning the session instruction
+boundary. Fragments shorter than eight characters must match a whole
+argument value or call ID, so common headings and status words can occur
+in other text and field names. The check cannot recognize arbitrary
+paraphrases. Permitted questions retain the exact proposed call.
 
 Icarus calls the synchronous store factory on a blocking thread. It must open
 or create a separate journal for each supplied same-owner key.

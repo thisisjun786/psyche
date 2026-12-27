@@ -108,17 +108,48 @@ pub(super) fn stored(text: &str, hidden: &[String], cut: Option<usize>) -> Strin
 // acquire a different meaning. Check nested JSON strings without rewriting
 // any provider bytes or changing the permission fingerprint.
 pub(super) fn check(value: &Value, hidden: &[String], seq: u64) -> Result<(), StoreError> {
-    Inspect(hidden)
+    Inspect::new(hidden)
         .entry(value)
         .then_some(())
         .ok_or(StoreError::Damaged { seq })
 }
 
 pub(super) fn check_copy(line: &str, hidden: &[String], seq: u64) -> Result<(), StoreError> {
-    Inspect(hidden)
+    Inspect::new(hidden)
         .copied_entry(line)
         .then_some(())
         .ok_or(StoreError::Damaged { seq })
+}
+
+// A short heading or status is evidence only when copied as a whole
+// value. Longer passages can be recognized inside free-form arguments.
+const EMBEDDED_CHARS: usize = 8;
+
+// The model sees one concatenated tail. Check the complete text and
+// excerpts across the join. Longer excerpts contain an eight-character
+// window across it. Shorter ones only count as entire values.
+fn joined_tail(tail: &str, split: usize, out: &mut Vec<String>) {
+    let (left, right) = tail.split_at(split);
+    if left.is_empty() || right.is_empty() {
+        return;
+    }
+    out.push(tail.into());
+    for (n, (start, _)) in left
+        .char_indices()
+        .rev()
+        .take(EMBEDDED_CHARS - 1)
+        .enumerate()
+    {
+        if left[start..].trim().is_empty() {
+            continue;
+        }
+        for (i, c) in right.char_indices().take(EMBEDDED_CHARS - n - 1) {
+            let end = i + c.len_utf8();
+            if !right[..end].trim().is_empty() {
+                out.push(tail[start..split + end].into());
+            }
+        }
+    }
 }
 
 // A note can contain a collection of facts, or several labelled lines of
@@ -184,6 +215,7 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
                 if let (Some(extra), Some((tail, session))) =
                     (o.fixed.get(caller[0]..), o.tail.split_at_checked(caller[1]))
                 {
+                    joined_tail(&o.tail, caller[1], &mut private);
                     for text in [extra, tail, session] {
                         private_text(text, &[], &mut private);
                     }
@@ -200,9 +232,17 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
             private_text(&note.text, &note.from, &mut private);
         }
     }
-    let inspect = Inspect(&private);
-    !private.is_empty()
-        && (!inspect.clear(id) || !inspect.clear(&call.tool) || !inspect.json(&call.args))
+    if private.is_empty() {
+        return false;
+    }
+    let (hidden, exact): (Vec<_>, Vec<_>) = private
+        .into_iter()
+        .partition(|s| s.trim().chars().nth(EMBEDDED_CHARS - 1).is_some());
+    let inspect = Inspect {
+        hidden: &hidden,
+        exact: &exact,
+    };
+    !inspect.value(id) || !inspect.clear(&call.tool) || !inspect.json(&call.args)
 }
 
 /// Reserved journal representation of a blocked call. Never dispatch it,
@@ -238,7 +278,7 @@ pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<us
         let Block::Call { args, .. } = block else {
             continue;
         };
-        if args.0 == MASKED_ARGUMENTS || !Inspect(hidden).json(&args.0) {
+        if args.0 == MASKED_ARGUMENTS || !Inspect::new(hidden).json(&args.0) {
             args.0 = MASKED_ARGUMENTS.into();
             blocked.push(index);
         }

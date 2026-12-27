@@ -176,7 +176,10 @@ async fn survey(
                 r#"{"facts":[{"text":"private orchard","quote":"garden gate"}]}"#,
             )),
             Box::new(Context("day", "Today\n- Noon: a private outing.")),
-            Box::new(Context("mood", r#"{"state":{"feeling":"private relief"}}"#)),
+            Box::new(Context(
+                "mood",
+                r#"{"state":{"feeling":"private relief","status":"up","mode":"write"}}"#,
+            )),
         ],
         heard: vec![Box::new(Context("feeling", "private feeling"))],
         acts_after: vec![Box::new(Context("world", "private world"))],
@@ -333,10 +336,42 @@ async fn revocation_during_worker_preparation_prevents_release() {
 }
 
 #[tokio::test]
+async fn short_note_fragments_do_not_block_unrelated_arguments_or_field_names() {
+    for args in [
+        r#"{"body":"Today, inspect the bridge."}"#,
+        r#"{"up":"update"}"#,
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let (_, questions, _) = survey(d.path(), "write", args, true, false).await;
+        assert!(
+            matches!(questions.as_slice(), [EventKind::Question { call, .. }] if call.args == args)
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_argument_crossing_the_session_instruction_boundary_is_private() {
+    // The host's tail ends in "session" and the instruction plug starts
+    // with "private". Neither side was copied in full.
+    for tool in ["delegate", "write"] {
+        let d = tempfile::tempdir().unwrap();
+        let args = r#"{"name":"east","task":"inspect session\u0070rivate again"}"#;
+        let (_, questions, log) = survey(d.path(), tool, args, true, false).await;
+        assert!(questions.is_empty());
+        assert!(
+            !log.iter()
+                .any(|i| matches!(i.event, Entry::Question { .. } | Entry::ChildStarted(_)))
+        );
+    }
+}
+
+#[tokio::test]
 async fn each_fact_in_a_private_note_is_protected_individually() {
     for value in [
         "private orchard",
         "private relief",
+        "ionpri",
+        "up",
         "garden gate",
         "a private outing.",
         "private mood",

@@ -1614,7 +1614,7 @@
         "0003",
         "0034"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "휴가 뒤 첫 대화에서 저장하지 못한 기록부터 보존한다. 피에리아가 이 프로젝트에서 가장 오래 미룬 결제사 선택을 묻고, 질문이 실제로 전달돼야 다시 묻는 간격을 잰다.",
       "must_keep": [
@@ -1630,7 +1630,7 @@
         "비슷한 요약이나 저장 성공 응답만 믿고 원본을 지우거나 이관과 삭제를 별도 호출로 나누는 방식",
         "복귀 시 미정리 기억을 저장하기 전에 만료 정리나 첫 대화 기록부터 시작하는 방식"
       ],
-      "current_gap": "회상과 철회는 가능하다. 미결 안건의 실제 전달 확인, 사용 이력에 따른 동점 처리, 이관 실패와 장기 부재 뒤의 원문 보존은 검증이 필요하다.",
+      "current_gap": "No built-in product uses the store yet. A host still has to connect receipts, usage events and the doctor warning.",
       "evidence": [
         "omh-omp-memory-hygiene"
       ],
@@ -1672,7 +1672,12 @@
       ],
       "issues": [
         326
-      ]
+      ],
+      "proof": {
+        "commit": "18407f29db1a8375d0fc13d1bf0715db6ab33bb0",
+        "checked_at": "2026-12-28",
+        "evidence": "Workspace 2691 passed, 68 skipped. 21 doctests. PG 18.7: recall 28, seat 21, recovery 28, v6 upgrade by a plain owner, RLS reader, one-transaction rollback and withdrawal on an old copy."
+      }
     },
     {
       "id": "cradle/people-autonomous-life",

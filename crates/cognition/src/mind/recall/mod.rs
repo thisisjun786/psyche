@@ -15,9 +15,11 @@ mod render;
 #[cfg(test)]
 mod tests;
 mod typed;
+mod usage;
 mod window;
 
 pub use typed::{ClaimAdvice, RecallAdvice, RecallScore, TypedJudge};
+pub use usage::{RankAudit, RankReason, Selection, Usage};
 
 pub use conformance::assert_view;
 pub use evidence::{Trace, trace};
@@ -37,9 +39,9 @@ use psyche_outlets::{
     commit::{Commit, Unsure},
     outlets::{Heard, Note, Outlet, SourceRef},
 };
-use std::time::Duration;
 #[cfg(test)]
 use std::time::Instant;
+use std::{collections::BTreeMap, time::Duration};
 
 fn record(seq: u64) -> Ref {
     Ref {
@@ -80,6 +82,9 @@ pub struct Query<'a> {
     /// UTF-8 ranges still visible in this request, after compaction.
     pub given: &'a [Quote],
     pub judge: Option<&'a dyn Judge>,
+    /// Opt into tie breaking and per-hit audit with counts for this owner
+    /// and snapshot only. Missing items have zero usage.
+    pub usage: Option<&'a BTreeMap<Item, Usage>>,
     /// Supply the commit seat whenever the view can lag withdrawals.
     /// None is for self-contained snapshots such as MemoryView.
     pub seat: Option<&'a dyn Withdrawals>,
@@ -107,6 +112,7 @@ impl<'a> Query<'a> {
             seeds: &[],
             given: &[],
             judge: None,
+            usage: None,
             seat: None,
             per_path: 100,
             chars: Heard::MAX_CHARS,
@@ -202,12 +208,16 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
                     }
                     if complete {
                         ranking.hits.truncate(direct.max(texts.len()));
-                        ranking.hits[..texts.len()].sort_by(|a, b| {
+                        let scored = &mut ranking.hits[..texts.len()];
+                        scored.sort_by(|a, b| {
                             b.judged
                                 .partial_cmp(&a.judged)
                                 .unwrap_or(std::cmp::Ordering::Equal)
                         });
-                        evidence.rank_support(&mut ranking.hits[..texts.len()]);
+                        let relevance = evidence.rank_support(scored);
+                        evidence.break_ties(scored, query, relevance);
+                        let rest = &mut ranking.hits[texts.len()..];
+                        evidence.break_ties(rest, query, |hit| hit.score);
                         Status::Complete
                     } else {
                         Status::Failed("incomplete relevance scores".into())
@@ -219,16 +229,30 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
                 ranking.hits.truncate(direct);
             }
         }
+        // Usage must not influence what the judge sees or its context.
+        if ranking.judge != Some(Status::Complete) {
+            evidence.break_ties(&mut ranking.hits, query, |hit| hit.score);
+        }
         let page = until(
             deadline - budget / 20,
             pages::select(view, query, &ranking, &mut evidence),
         )
         .await
         .flatten();
-        let (note, delivered) = render::select(&ranking, &mut evidence, query.chars, page)
+        let (note, delivered) = render::select(&mut ranking, &mut evidence, query.chars, page)
             .map_or_else(|| (None, vec![]), |(note, ranges)| (Some(note), ranges));
-        if let Some(note) = &note {
-            query.check(&note.from).await?;
+        // The returned ranking also reports hits that did not fit the note.
+        // Check them at delivery without adding them to the note's provenance.
+        if query.seat.is_some() {
+            let mut refs = evidence.ranked_sources(&ranking);
+            if let Some(note) = &note {
+                refs.extend_from_slice(&note.from);
+            }
+            refs.sort_unstable();
+            refs.dedup();
+            if !refs.is_empty() {
+                query.check(&refs).await?;
+            }
         }
         if query.cancel.is_cancelled() {
             return Err(Unsure("recall cancelled".into()));

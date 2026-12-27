@@ -327,7 +327,7 @@ async fn opening_v2_erases_bodies_already_fallen() {
             )
             .await
             .unwrap();
-        assert_eq!(versions.get::<_, Vec<i32>>(0), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(versions.get::<_, Vec<i32>>(0), [1, 2, 3, 4, 5, 6, 7]);
     })
     .await;
 }

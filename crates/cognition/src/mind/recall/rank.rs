@@ -35,6 +35,8 @@ pub struct Ranked {
     pub score: f64,
     pub judged: Option<f32>,
     pub advice: Option<super::RecallAdvice>,
+    /// Present for each eligible hit when the query supplies usage.
+    pub audit: Option<super::RankAudit>,
 }
 
 impl Ranked {
@@ -184,6 +186,7 @@ pub(super) async fn expand(
                 score: Ranked::contribution(rank),
                 judged: None,
                 advice: None,
+                audit: None,
             });
         }
     }
@@ -243,6 +246,7 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
             ranks,
             judged: None,
             advice: None,
+            audit: None,
         })
         .collect();
     ranking.hits.sort_by(|a, b| b.score.total_cmp(&a.score));

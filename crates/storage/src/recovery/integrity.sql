@@ -20,3 +20,8 @@ SELECT EXISTS (
     JOIN psyche_seat.sources c ON c.seat=e.seat AND c.id='record:'||e.child
     WHERE p.id IS NULL OR (p.fallen IS NOT NULL AND c.fallen IS NULL)
 )
+OR EXISTS (
+    SELECT FROM psyche_seat.memories m
+    LEFT JOIN psyche_seat.sources s ON s.seat=m.seat AND s.id=m.source
+    WHERE s.id IS NULL OR (s.fallen IS NOT NULL AND m.payload IS NOT NULL)
+)

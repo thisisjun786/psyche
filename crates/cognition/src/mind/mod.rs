@@ -4,9 +4,11 @@
 pub mod authority;
 pub mod claim;
 pub mod concept;
+pub mod decision;
 pub mod edit;
 pub mod engine;
 pub mod form;
+pub mod hygiene;
 pub mod hypothesis;
 pub mod page;
 pub mod period;

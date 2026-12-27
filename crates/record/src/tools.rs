@@ -4,7 +4,7 @@
 
 use super::{Begun, Refused, Session, Store, identity};
 use psyche_outlets::{BoxFuture, store::StoreError};
-use psyche_types::{ActResult, RunId, SessionKey};
+use psyche_types::{ActResult, Entry, RunId, SessionKey};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -42,6 +42,8 @@ mod run_id {
 #[derive(Debug)]
 pub enum LaunchError {
     Refused(Refused),
+    /// A current permission check failed before release. No worker could act.
+    Revoked,
     /// No worker can act.
     Spawn(String),
     /// The receipt is durable but gate delivery is uncertain. Recover it.
@@ -149,7 +151,7 @@ impl<S: Store> Session<S> {
         if let Some(error) = &self.failed {
             return Err(LaunchError::Refused(Refused::Store(error.clone())));
         }
-        if begun.allowed.gate() != self.gate {
+        if begun.allowed.gate() != self.gate.id() {
             return Err(LaunchError::Refused(Refused::OtherGate));
         }
         if begun.session() != self.key() {
@@ -160,6 +162,19 @@ impl<S: Store> Session<S> {
         }
         let run = begun.run();
         let act = begun.call().act;
+        // The authenticated opening identifies the delegator.
+        let child = match self.items.first().map(|item| &item.event) {
+            Some(Entry::Opened(o)) => o.parent.as_ref(),
+            _ => None,
+        };
+        let permitted = self
+            .gate
+            .recheck(&begun.allowed, child.map(|first| &first.parent));
+        if child.is_some_and(|first| !first.grant.tools.contains(&begun.call().tool))
+            || !permitted()
+        {
+            return Err(LaunchError::Revoked);
+        }
         let pending = tools.launch(begun).await.map_err(LaunchError::Spawn)?;
         let receipt = Launched {
             run,
@@ -171,6 +186,11 @@ impl<S: Store> Session<S> {
         self.append(json!({"session": identity(self.key()), "launched": receipt,"at":at.0}))
             .await
             .map_err(|error| LaunchError::Refused(Refused::Store(error)))?;
+        // Preparation and the durable write both yield. Dropping Pending
+        // leaves the gate shut even if authority disappeared during either.
+        if !permitted() {
+            return Err(LaunchError::Revoked);
+        }
         match pending.release(Release(&receipt)) {
             Some(worker) => Ok((receipt, worker)),
             None => Err(LaunchError::Unknown(receipt)),

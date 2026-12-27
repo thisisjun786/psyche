@@ -8,13 +8,22 @@ one kind byte (outward 0, read 1, child 2),
 the little-endian u64 byte length of the tool name, the name and the exact
 arguments in UTF-8. The policy can still deny the request.
 
+Keep `Rules::may` repeatable. The writer checks the same call before
+preparing a worker and again after saving its receipt, immediately before
+release. A changed decision keeps the worker's gate closed.
+
+A child needs its own permission and its parent's current permission for
+the same action. It cannot borrow a one-time answer or ask a person.
+When a parent would ask, only an explicit `Rules::standing_grant` for
+this invocation can supply consent. The policy can still refuse.
+
 `Allowed` owns the approved call. Callers cannot mint, duplicate or edit it.
 
 ```compile_fail,E0451
 use psyche_permission::Allowed;
 use psyche_types::{SessionKey, Call, RunId};
 fn forge(session: SessionKey, run: RunId, call: Call) -> Allowed {
-    Allowed { gate: 1, session, run, call }
+    Allowed { gate: 1, session, run, call, said_yes: true }
 }
 ```
 

@@ -147,6 +147,10 @@ async fn run(dir: &Path, scene: Scene, format: Format, kill: Option<usize>) {
     let mut parts = Parts::new(script.clone(), Gate::new(Box::new(Allow)), move |key| {
         disk.store(key)
     });
+    // On recovery a fresh approval can race the redirect. This scene
+    // interrupts a running command, so wait for release unless a previous
+    // process already launched it and recovery must only reconcile it.
+    let wait_for_shell = scene == Scene::Shell && !dir.join("shell-started").exists();
     let shell = Arc::new(shell::Shell::new(dir));
     if scene == Scene::Shell {
         parts.hands = Some(shell.clone());
@@ -172,7 +176,7 @@ async fn run(dir: &Path, scene: Scene, format: Format, kill: Option<usize>) {
     let mut issued = stopped || redirected || ended;
     let mut ready = std::pin::pin!(async {
         script.entered.notified().await;
-        if scene == Scene::Shell && !resume {
+        if wait_for_shell {
             shell.started().await;
         }
     });
@@ -189,7 +193,7 @@ async fn run(dir: &Path, scene: Scene, format: Format, kill: Option<usize>) {
                 }
                 if scene.child() {
                     assert!(!script.held.lock().unwrap().as_ref().unwrap().is_cancelled());
-                    if scene == Scene::Shell && !resume {
+                    if wait_for_shell {
                         assert!(dir.join("shell-stopped").exists());
                     }
                 } else {

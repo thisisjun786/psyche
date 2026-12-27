@@ -269,6 +269,9 @@ async fn an_unconfirmed_stop_says_so_and_later_that_it_is_over() {
             let mut events = live.events_after(u64::MAX);
             live.say("go on", Delivery::Immediate).await.unwrap();
             finish(&mut events).await;
+            // Ended is published before outlet delivery. A round trip to
+            // the writer waits for those notices without changing history.
+            live.take_back(MessageId(u64::MAX)).await.unwrap();
             assert_eq!(heard.take(), ["stopped true", "ended Answer"]);
         } else {
             assert_eq!(live.stop().await.unwrap(), Report::Stopped);

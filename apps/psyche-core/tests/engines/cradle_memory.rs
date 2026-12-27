@@ -24,7 +24,7 @@ fn input(request: &Request) -> Value {
     .unwrap()
 }
 
-fn respond(request: &Request, facet: &str) -> Reply {
+fn respond(request: &Request, facet: Option<&str>) -> Reply {
     let text = match request.body["text"]["format"]["name"].as_str() {
         Some("form_draw") => {
             let line = &input(request)["new"][0];
@@ -37,8 +37,9 @@ fn respond(request: &Request, facet: &str) -> Reply {
                 json!({"claims":[]})
             }
         }
-        Some("moirai_deduce") => json!({"observations":[{"kind":facet,"topic":"garden",
-            "text":"Enjoyed our time together."}]}),
+        Some("moirai_deduce") => json!({"observations":facet.map(|facet| json!({
+            "kind":facet,"topic":"garden","text":"Enjoyed our time together."}))
+            .into_iter().collect::<Vec<_>>()}),
         Some("moirai_induce") => json!({"patterns":[{"text":"Seems at ease with me in the garden.",
             "confidence":"medium"}]}),
         None => return Reply::Raw(answer()),
@@ -70,7 +71,8 @@ fn world_events() -> [Value; WORDS.len()] {
     ]
 }
 
-async fn interpret(facet: &'static str) {
+/// Without a facet, the person has switched feelings off.
+async fn interpret(facet: Option<&'static str>) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let sessions = root.join("sessions");
@@ -139,6 +141,10 @@ async fn interpret(facet: &'static str) {
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("PSYCHE_MIND", "on")
             .env("PSYCHE_PEER_FEELINGS", "on")
+            .env(
+                "PSYCHE_FEELINGS",
+                if facet.is_some() { "on" } else { "off" },
+            )
             .env("PSYCHE_PEER_POLICY", policy.to_string())
             .env("PSYCHE_WORLD", "off")
             .args(["--engines", "moirai,cradle", "--wait-engines"]),
@@ -161,6 +167,10 @@ async fn interpret(facet: &'static str) {
             assert!(!body.contains(secret), "{secret}");
         }
         if request.body["text"]["format"]["name"] == "moirai_deduce" {
+            let schema = request.body["text"]["format"].to_string();
+            for kind in ["\"feeling\"", "\"relationship\""] {
+                assert_eq!(schema.contains(kind), facet.is_some(), "{kind}");
+            }
             let data = input(&request);
             seen.push((data["quote"].clone(), data["witnessed_event"].clone()));
         } else {
@@ -197,18 +207,19 @@ async fn interpret(facet: &'static str) {
         .filter(|r| r.proposal.kind == kind::PEER)
         .map(|r| serde_json::from_str(&r.proposal.body.0).unwrap())
         .collect();
-    assert_eq!(peers.len(), 1);
-    let peer = &peers[0];
-    assert_eq!(json!(peer.kind), facet);
-    assert!(peer.valid_for(&owner));
-    assert_eq!(peer.target, owner.person());
-    assert_eq!(peer.evidence.len(), 2);
-    for i in 0..2 {
-        assert!(
-            peer.evidence
-                .iter()
-                .any(|e| e.world_record == Some(originals[i].seq) && e.reason == WORDS[i])
-        );
+    assert_eq!(peers.len(), usize::from(facet.is_some()));
+    for peer in &peers {
+        assert_eq!(json!(peer.kind), json!(facet));
+        assert!(peer.valid_for(&owner));
+        assert_eq!(peer.target, owner.person());
+        assert_eq!(peer.evidence.len(), 2);
+        for i in 0..2 {
+            assert!(
+                peer.evidence
+                    .iter()
+                    .any(|e| e.world_record == Some(originals[i].seq) && e.reason == WORDS[i])
+            );
+        }
     }
     assert_eq!(
         seat.read("world", &world, 0, usize::MAX).await.unwrap(),
@@ -221,6 +232,11 @@ async fn interpret(facet: &'static str) {
 
 #[tokio::test]
 async fn only_witnessed_meetings_inform_feelings_and_relationships_with_world_off() {
-    interpret("feeling").await;
-    interpret("relationship").await;
+    interpret(Some("feeling")).await;
+    interpret(Some("relationship")).await;
+}
+
+#[tokio::test]
+async fn switching_feelings_off_overrides_the_launcher() {
+    interpret(None).await;
 }

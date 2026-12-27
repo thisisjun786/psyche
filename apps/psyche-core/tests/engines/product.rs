@@ -231,13 +231,11 @@ fn a_product_with_its_own_world_receives_nothing_from_the_bundled_one() {
     let world = bundled.world.unwrap();
     let agent = &bundled.agents[0];
     let mut foreign = world.places;
-    foreign.extend([
-        world.setting,
-        agent.specialty.clone(),
-        agent.voice.clone(),
-        format!("You are {}", agent.name),
-        "Courtyard".into(),
-    ]);
+    foreign.extend([format!("You are {}", agent.name), "Courtyard".into()]);
+    // Compare sentence by sentence to catch a partial leak.
+    for text in [&world.setting, &agent.specialty, &agent.voice] {
+        foreign.extend(text.split(". ").map(String::from));
+    }
     let rules = bundled.texts.every_agent.unwrap();
     foreign.extend(rules.lines().map(String::from));
 

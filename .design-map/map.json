@@ -561,7 +561,7 @@
       "proof": {
         "commit": "1ac9d77e2460dedcc2d2c2cea9754394048782ab",
         "checked_at": "2026-12-28",
-        "evidence": "cargo nextest run --locked --workspace 2683 passed, 67 skipped. 문서 예제 21개 통과. 기본 엔진에서 세계·감정을 하나씩 또는 모두 꺼도 파일 작업과 이어지는 대화가 되고, 자기 세계를 가진 제품에는 내장 문구가 섞이지 않는다. deepseek-flash-latest 실제 대화로 안내와 작업을 확인했다."
+        "evidence": "cargo nextest run --locked --workspace @@ passed, 67 skipped. 문서 예제 21개 통과. 제품 교체·잘못된 선언 거부, 판본·영수증·실제 사용 확인과 선택적 정정 및 재개를 검증했다. 기본 엔진에서 세계·감정을 하나씩 또는 모두 꺼도 파일 작업과 이어지는 대화가 되고, 자기 세계를 가진 제품에는 내장 문구가 섞이지 않는다. deepseek-flash-latest 실제 대화로 안내와 작업을 확인했다."
       }
     },
     {

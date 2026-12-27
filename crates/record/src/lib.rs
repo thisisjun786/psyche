@@ -159,6 +159,24 @@ impl<S: Store> Session<S> {
             store,
         })
     }
+
+    /// Move this validated session to another run without reopening the store.
+    pub fn enter_run(
+        &mut self,
+        key: &SessionKey,
+        run: RunId,
+        gate: &Gate,
+    ) -> Result<(), StoreError> {
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
+        if self.writer.key() != key || self.gate != gate.id() {
+            return Err(StoreError::Taken);
+        }
+        self.run = run;
+        self.request_through = None;
+        Ok(())
+    }
 }
 
 struct Validated {

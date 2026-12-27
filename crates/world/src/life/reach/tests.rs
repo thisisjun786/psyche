@@ -608,3 +608,35 @@ fn only_the_latest_conversation_with_each_partner_is_news() {
     assert!(tell(&s, &life, "reed", &numbers(&note)).is_none());
     assert!(tell(&s, &life, "moss", &BTreeSet::new()).is_none());
 }
+
+#[test]
+fn the_opening_note_keeps_the_meeting_but_omits_the_private_diary() {
+    let s = setting();
+    let night = at(0, 22, 0);
+    let sleep = Body::Sleep(Sleep {
+        agent: "reed".into(),
+        day: 0,
+        at: night,
+        next_wake: at(1, 7, 30),
+        went: vec![],
+        summary: Some("A private guess about Kite.".into()),
+        post: None,
+        matters: vec![],
+    });
+    let life = fold(
+        &s,
+        &[
+            chat(0, "kite", Some("Returned a book.")),
+            ("life/reed/0/sleep".into(), night, sleep),
+        ],
+    );
+    assert!(
+        known::brief(&s, &life, "reed")
+            .to_string()
+            .contains("private guess")
+    );
+    let note = today(&s, &life, "reed").unwrap();
+    assert!(note.text.contains("Returned a book."));
+    assert!(!note.text.contains("private guess"));
+    assert_eq!(numbers(&note), [1].into());
+}

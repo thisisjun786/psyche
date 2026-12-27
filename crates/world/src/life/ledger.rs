@@ -715,6 +715,8 @@ pub enum How {
     TookPart,
     /// A shared account of a conversation, distinct from simply being at the same place.
     Met,
+    /// A private bedtime summary, distinct from an account of one event.
+    Summary,
     Saw,
     Heard {
         from: AgentId,

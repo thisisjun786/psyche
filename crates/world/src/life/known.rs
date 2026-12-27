@@ -157,7 +157,10 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             }
             add(
                 &sleep.agent,
-                Known::direct(seq, sleep.at, sleep.summary.as_deref().unwrap_or_default()),
+                Known {
+                    how: How::Summary,
+                    ..Known::direct(seq, sleep.at, sleep.summary.as_deref().unwrap_or_default())
+                },
             );
         }
         Body::In(words) => {
@@ -299,12 +302,7 @@ pub(super) fn recent<'a>(life: &'a Life, agent: &str) -> Vec<&'a Known> {
     let mut recent = Vec::new();
     let mut days = usize::from(life.days.get(agent).is_some_and(|d| d.awake));
     for item in history(life, agent).iter().rev() {
-        // Only a day's summary is a solitary, placeless event of its own.
-        if item.how == How::TookPart
-            && item.seq == item.event
-            && item.place.is_none()
-            && item.with.is_empty()
-        {
+        if item.how == How::Summary {
             days += 1;
         } else if days > 2 {
             continue;

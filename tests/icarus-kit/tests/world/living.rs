@@ -706,7 +706,11 @@ async fn days_follow_each_other_in_one_sound_world() {
     for id in VILLAGERS {
         for note in [living.tell(&life, id, &[]), living.today(&life, id)] {
             let Some(note) = note else { continue };
-            assert!(!note.text.contains("between-"), "{}", note.text);
+            assert!(
+                !note.text.contains("between-") && !note.text.contains("secret-"),
+                "{}",
+                note.text
+            );
             told += 1;
         }
     }
@@ -724,7 +728,7 @@ async fn days_follow_each_other_in_one_sound_world() {
 #[tokio::test]
 async fn a_meeting_can_be_interpreted_privately_while_world_is_off() {
     use psyche_cognition::mind::{
-        claim::{Claim, Kind, Moment, Quote, Ref, Span},
+        claim::{Claim, Kind, Moment, Quote, Ref, Span, Visibility},
         engine::{NAME, kind},
         ports::Kept,
         reading::Reading,
@@ -774,9 +778,14 @@ async fn a_meeting_can_be_interpreted_privately_while_world_is_off() {
     let kite = who("kite");
     let seat = town.seat();
     seat.start(NAME).await.unwrap();
+    let source = records.iter().find(|row| row.seq == event.seq).unwrap();
+    let offset = source.proposal.body.0.find(&event.what).unwrap();
     let observation = Claim {
         holder: "kite".into(),
         kind: Kind::Event,
+        confidence: None,
+        visibility: Visibility::Private,
+        revision_state: None,
         text: event.what.clone(),
         about: event.with.clone(),
         fiction: true,
@@ -795,8 +804,8 @@ async fn a_meeting_can_be_interpreted_privately_while_world_is_off() {
                 id: format!("record:{}", event.seq),
                 revision: 1,
             },
-            start: 0,
-            end: event.what.len().try_into().unwrap(),
+            start: offset.try_into().unwrap(),
+            end: (offset + event.what.len()).try_into().unwrap(),
         }],
     };
     let seq = keep(
@@ -834,6 +843,7 @@ async fn a_meeting_can_be_interpreted_privately_while_world_is_off() {
     assert_eq!(reading.kind, Kind::Reading);
     assert_eq!(reading.holder, "kite");
     assert!(reading.fiction && !reading.always);
+    assert!(reading.visible_to("kite") && !reading.visible_to(other));
     assert_eq!(
         reading.rests_on(),
         [SourceRef {

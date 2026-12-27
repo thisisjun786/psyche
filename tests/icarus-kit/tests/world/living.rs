@@ -83,7 +83,7 @@ pub fn act(input: &Value) -> Value {
                 .then(|| json!({"toward": input["other"], "text": private("matter")}))
                 .into_iter()
                 .collect();
-            return json!({"felt": private("felt"), "told": [], "heard": [],
+            return json!({"felt": private("felt"), "manner": private("manner"), "told": [], "heard": [],
                 "matters": {"held": held, "new": new},
                 "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private("note")}]});
         };
@@ -566,6 +566,14 @@ async fn days_follow_each_other_in_one_sound_world() {
     let life = town.life().await;
     sound(&records, &life);
     private(&model.sent.lock().unwrap());
+    let again = |wire: &Wire| {
+        let input = input(wire);
+        input["turn"].is_u64() && input["toward"]["manner"].is_string()
+    };
+    assert!(
+        model.sent.lock().unwrap().iter().any(again),
+        "nobody was told how they last spoke to the other"
+    );
     assert!(records.iter().all(|r| r.proposal.kind.starts_with("life_")));
     assert_eq!(count(&records, "life_wake"), 16);
     assert_eq!(count(&records, "life_sleep"), 16);

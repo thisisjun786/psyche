@@ -2,7 +2,7 @@
 //! Reads the committed records into a `Life` and keeps it current.
 use super::{body, ledger::*};
 use contracts::{commit::Commit, outlets::SourceRef, run::WorkerError};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 // A file seat reads its whole file for every page.
 const PAGE: usize = 4096;
@@ -12,6 +12,8 @@ pub(super) struct Book {
     life: Life,
     seen: Seq,
     sources: Vec<SourceRef>,
+    /// Keys of every finished step, also of those whose record was withdrawn.
+    finished: Arc<BTreeSet<String>>,
     /// The last withdrawal taken into account.
     fallen: u64,
 }
@@ -23,8 +25,13 @@ impl Book {
             setting,
             seen: 0,
             sources: Vec::new(),
+            finished: Arc::default(),
             fallen: 0,
         }
+    }
+
+    pub(super) fn finished(&self) -> Arc<BTreeSet<String>> {
+        self.finished.clone()
     }
 
     fn start_over(&mut self) {
@@ -95,11 +102,12 @@ impl Book {
             if page.is_empty() {
                 break;
             }
-            for (seq, _) in page {
+            for (seq, key) in page {
                 if seq <= through {
                     return Err(WorkerError("unordered world progress".into()));
                 }
                 through = seq;
+                Arc::make_mut(&mut self.finished).insert(key.0);
             }
         }
 

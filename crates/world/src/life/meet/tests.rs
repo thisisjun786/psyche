@@ -332,6 +332,13 @@ fn what_both_keep_names_only_who_the_other_can_name() {
         &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
     );
     assert_eq!(names(&s, &l, &chat), [Value::Null, Value::Null]);
+    let mut told = s.clone();
+    let kite = told.cast.iter_mut().find(|p| p.id == "kite").unwrap();
+    kite.name = "Maribel".into();
+    kite.character = "Maribel draws maps.".into();
+    kite.voice = "Maribel hums.".into();
+    let input = ask(&told, &l, &chat, &[]).unwrap().first.input;
+    assert!(input.contains("draws maps.") && !input.contains("Maribel"));
     // A passing exchange tells no names, whatever is written of it.
     let b = script(&s, &l, &[json!({"what":"They waved."})]).unwrap();
     push(&s, &mut l, &b);

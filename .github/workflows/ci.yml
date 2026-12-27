@@ -119,7 +119,7 @@ jobs:
       - name: Design map integrity and generated doc sync
         run: |
           git init "$RUNNER_TEMP/design-map"
-          git -C "$RUNNER_TEMP/design-map" fetch --depth 1 https://github.com/thisisjun786/design-map.git a5b4d6192d34bc99f97092aaf49ed9e5d6405fce
+          git -C "$RUNNER_TEMP/design-map" fetch --depth 1 https://github.com/thisisjun786/design-map.git 12265491250c2588797b196645cc229e701f0f67
           git -C "$RUNNER_TEMP/design-map" checkout --detach FETCH_HEAD
           node "$RUNNER_TEMP/design-map/bin/design-map.mjs" check --dir . --check-doc
       - name: Tests of the scripts

@@ -3,29 +3,40 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 21 items — 겉핥기·보완 필요 1 · 진행 중 11 · 설계 전 9 · 깊이 검증됨 0
+- **Totals:** 26 items — 겉핥기·보완 필요 1 · 진행 중 14 · 설계 전 11 · 깊이 검증됨 0
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 1 | 6 | 1 | 0 | 8 |
-| P1 | 0 | 5 | 7 | 0 | 12 |
+| P0 | 1 | 8 | 1 | 0 | 10 |
+| P1 | 0 | 6 | 9 | 0 | 15 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Modules & Pillars
 
-### 프시케 코어 (Core Slot & Contract) — `module`
+### 코어 슬롯 (Core Slot · MIT) — `module`
 
-제품 계약(contract)을 읽고 권한·확정·즉시 중단과 안전 바닥선을 쥔다
+에이전트 서비스가 자기 코어를 꽂아 쓰는 커넥터 규약(빈자리)과 안전 바닥선
 
-- **Live paths:** `crates/core/`, `crates/contract/`, `crates/outlets/`, `crates/permission/`
+- **Live paths:** `crates/contract/`, `crates/outlets/`, `crates/permission/`
 
 | ID | Tier | Status | Title | Focus |
 | --- | --- | --- | --- | --- |
-| `psyche-core/propose-commit-safety` | P0 | `in_progress` | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
-| `psyche-core/product-contract-host-api` | P0 | `in_progress` | 제품 연결 규격 (Product Contract & Host API) | 새 앱을 프시케 위에 얹을 때 프시케 내부를 뜯지 않고 제품 계약(contract) 폴더와 고정 호스트 인터페이스만으로 바로 연결한다. |
-| `psyche-core/inter-app-handoff` | P2 | `planned` | 프시케 앱 간 에이전트 작업 핸드오프 | 프시케 기반 A앱의 에이전트가 B앱의 에이전트에게 필요한 자료만 넘겨 일을 맡기고, 기억·권한은 섞지 않은 채 결과와 근거만 돌려받는다. |
+| `core-slot/propose-commit-safety` | P0 | `in_progress` | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
+| `core-slot/product-contract-host-api` | P0 | `in_progress` | 제품 연결 규격 (Product Contract & Host API) | 새 앱을 프시케 위에 얹을 때 프시케 내부를 뜯지 않고 제품 계약(contract) 폴더와 고정 호스트 인터페이스만으로 바로 연결한다. |
+| `core-slot/inter-app-handoff` | P2 | `planned` | 프시케 앱 간 에이전트 작업 핸드오프 | 프시케 기반 A앱의 에이전트가 B앱의 에이전트에게 필요한 자료만 넘겨 일을 맡기고, 기억·권한은 섞지 않은 채 결과와 근거만 돌려받는다. |
+
+### 프시케 코어 (Psyche Core · SUL 1.0) — `module`
+
+코어 슬롯에 기본으로 꽂는 내장 예시 코어: 엔진 조립, CLI, 한 컴퓨터 안의 간소화 작업 조율
+
+- **Live paths:** `crates/core/`, `terminal/`
+
+| ID | Tier | Status | Title | Focus |
+| --- | --- | --- | --- | --- |
+| `psyche-core/reference-assembly` | P0 | `in_progress` | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
+| `psyche-core/work-orchestration` | P1 | `planned` | 한 컴퓨터에서 작업 분할·순서 조율·결과 검증 | 자료를 나눠 검토하고 합쳐 보고서를 만들 때 프시케 코어가 독립된 검토를 나눠 맡기고, 필요한 결과가 확인된 뒤에만 다음 일을 시작한다. |
 
 ### 이카루스 (Runtime) — `module`
 
@@ -39,13 +50,14 @@
 
 ### 피에리아 (Behavior) — `module`
 
-제품 정의에서 에이전트의 말투, 성격, 역할 지시문과 위임 제안을 조립한다
+에이전트가 어떻게 말하고 반응하고 행동을 제안할지 맡는 메인 행동 엔진. 저장·권한·실행은 안 맡는다
 
 - **Live paths:** `crates/behavior/`
 
 | ID | Tier | Status | Title | Focus |
 | --- | --- | --- | --- | --- |
 | `pieria/role-prompt-assembly` | P1 | `in_progress` | 행동·역할 지시문 조립 · 위임 책임 경계 | 제품이 넘긴 캐릭터·역할 정의로 에이전트 말투와 지시문을 조립하고, 위임은 제안만 하며 책임 이전은 코어 수락에만 맡긴다. |
+| `pieria/behavior-adaptation` | P1 | `planned` | 정정에서 배우는 행동 원칙과 상대별 적용 범위 | 정산표를 한 번 고치면 그 표만 바뀐다. 같은 정정이 반복되면 다음 정산에도 반영하되 특정 상대에게 고친 인사말은 다른 사람에게 옮기지 않는다. |
 
 ### 모이라이 (Cognition) — `module`
 
@@ -59,6 +71,7 @@
 | `moirai/hindsight-recall` | P0 | `in_progress` | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다. |
 | `moirai/lcm-x-trace` | P1 | `in_progress` | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
 | `moirai/gbrain-time-lineage` | P1 | `planned` | GBrain · Graphiti 시간 유효기간 · 공동 지식 계보 | 사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다. |
+| `moirai/three-loop-write-authority` | P1 | `in_progress` | 하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리 | 정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다. |
 
 ### 크래들 (World) — `module`
 
@@ -105,11 +118,12 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 모든 프시케 기반 앱과 엔진을 가로지르는 안전·평가·호환·비용·라이선스·네이밍 규칙
 
-- **Live paths:** `docs/decisions/`, `crates/contract/`, `crates/outlets/`
+- **Live paths:** `docs/decisions/`
 
 | ID | Tier | Status | Title | Focus |
 | --- | --- | --- | --- | --- |
 | `pillar/safety-isolation` | P0 | `in_progress` | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수, 철회 데이터 부활이 구조적으로 불가능해야 한다. |
+| `pillar/failure-mode-policy` | P0 | `in_progress` | 활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
 | `pillar/eval-and-trace` | P0 | `planned` | 횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트 | 프시케 엔진을 고칠 때마다 겉핥기나 품질 후퇴를 사람 눈이 아니라 싼 모델 페어 비교와 장기 기억 회귀 벤치로 자동 적발한다. |
 | `pillar/version-compat` | P1 | `planned` | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
 | `pillar/cost-model-tier` | P1 | `planned` | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
@@ -119,6 +133,9 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 ## Decisions & Open Gates
 
+- **[확인 필요] 2026-12-28 — 피에리아에 대담 기능을 내장할지와 그 범위:** 에이전트의 주된 행동은 피에리아에 둔다. 대담 내장은 유력한 방향이며 미확정이다. 누가 대화하고 먼저 시작하며 무엇을 남길지 정하면 계획 항목으로 올린다.
+- **[확인 필요] 2026-12-28 — 프시케 코어 기본 에이전트와 기본 세계 프리셋 구성:** 프시케 코어가 단독 실행될 때 기본 에이전트의 이름·성격과 기본 세계 구성을 아직 확정하지 않았다. 결정 전까지 임시 설정을 사용한다.
+- **[정한 것] 2026-12-28 — 엔진·코어 슬롯·제품 코어의 세 층과 작업 조율의 소유권:** 엔진(하위 실행 하네스·런타임)과 코어 슬롯(빈자리·연결 규격)은 MIT다. 슬롯에 꽂는 프시케 코어(SUL 1.0)나 LINA Core가 OMH/OMO식 에이전트 조율을 맡는다. 내장 코어는 crates/core/에서 apps/psyche-core/로 옮길 예정이다.
 - **[정한 것] 2026-12-27 — Merge Queue 없는 빠른 PR · 2회 재현 자동 롤백 · Scope Canary 표준:** Merge Queue 대신 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main 전체 검증에서 2회 재현 실패 시 자동 롤백하며 스킵 누락은 Scope Canary로 분류 규칙에 자동 환류한다. 공통 워크플로는 design-map 레포에서 재사용한다.
 - **[정한 것] 2026-12-27 — CI 경로별 빠른 레인 · 병렬 Rust · 비가역 변경 요약 알림 정책:** PR은 psyche_lanes.py로 영향 레인만 병렬 실행(nextest·rust-cache)하고 비가역 경계 변경은 Step Summary 경고로 알린다. main 푸시·dispatch·빈 diff는 전체 실행한다.
 - **[정한 것] 2026-12-27 — 모이라이 Honcho 피어카드·2단계 Dreamer 추론 깊이 필수화:** 관찰자×대상 피어카드와 2단계 LLM Dreamer(연역→귀납) 없이 키워드·벡터 회상만 붙이는 구현은 shallow로 판정하고 완료를 금지한다.
@@ -128,7 +145,6 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 - **[바뀐 결정] 2026-12-26 — 제품 코어를 프시케 규격 슬롯으로 분리:** 프시케가 코어 슬롯 규격과 7개 엔진을 제공하고, 각 제품은 규격에 맞는 자체 코어를 붙여 쓴다. 다중 기기·제품 역할은 호스트 제품이 맡는다. _(was: 단일 코어를 프시케 시스템 밖에 고정 배치하고, 역할 분담과 다중 기기 관리까지 한곳에 묶어 두었다.)_
 - **[바뀐 결정] 2026-12-26 — 프시케 단독 완결 및 워크스페이스 일괄 분리:** 프시케 코드를 독립 저장소로 먼저 옮기고, 외부 제품 없이 혼자 동작하는 Rust 워크스페이스와 코어 규격을 1단계에서 완성한다. _(was: 기존 저장소에서 엔진을 하나씩 옮긴 뒤 관문 직전에 분리할 계획이었다.)_
 - **[정한 것] 2026-12-26 — 모델 게이트웨이는 코어 지정 경로 전달과 영수증에 집중:** 모델·계정 선택은 코어가 결정하고 게이트웨이 모듈은 전달·사용량 영수증 반환만 맡는다. 임의 모델 폴백은 금지한다.
-- **[정한 것] 2026-12-26 — 싼 모델 페어 비교 기반 품질 채택 기준:** 새 추론·회상 방식은 저렴한 모델 페어 비교에서 개선이 확인될 때만 채택하며, 동일 조건의 회귀 지표와 후퇴 사례를 함께 기록한다.
 
 ---
 Run `design-map brief <id> --agent` for the full anti-shallow agent brief and `design-map check --check-doc` to verify sync.

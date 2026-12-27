@@ -1,0 +1,11 @@
+{
+  "ref": "concordia",
+  "kind": "코드 대조",
+  "date": "2026-12-21",
+  "finding": "순차 엔진은 참가자의 행동 제안을 먼저 진행자에게 알린다. 진행자가 판정한 결과는 다른 표식을 붙여 다시 전달한다.",
+  "takeaway": "행동 제안과 진행자 판정 결과를 다른 표식으로 분리해 전달한다.",
+  "avoid": "진행자에게 전달한 기록만으로 모든 참가자가 사건을 보았거나 영구 보관했다고 보지 않는다.",
+  "question": "문을 열겠다고 말했지만 문이 잠겼다면 다른 참가자에게 어떤 사건을 알려야 할까?",
+  "limit": "전달까지만 확인했고 영구 저장과 실제 집단 행동에 대한 예측력은 확인되지 않았다.",
+  "url": "https://github.com/google-deepmind/concordia/blob/9ecd48c918c5c2f51fa7abe844c0df1735029be5/concordia/environment/engines/sequential.py#L93-L389"
+}

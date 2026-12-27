@@ -283,6 +283,22 @@ fn opening() -> Opening {
     }
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn opening_the_file_handle_runs_off_the_executor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(key().name);
+    let executor = std::thread::current().id();
+    let parts = Parts::new(automatic(reply), Gate::new(Box::new(Deny)), move |_| {
+        assert_ne!(std::thread::current().id(), executor);
+        FileStore::open(&path).map_err(|e| StoreError::Unsure(e.to_string()))
+    });
+    let live = Icarus::new(parts)
+        .open(key(), opening(), How::Create, None)
+        .await
+        .unwrap();
+    live.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_missing_journal_reports_the_loss_before_sending_any_words() {
     let dir = tempfile::tempdir().unwrap();

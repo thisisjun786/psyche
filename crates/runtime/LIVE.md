@@ -28,8 +28,9 @@ canonical parent directory. The child cannot delegate or ask a person.
 Only the parent's remaining turns are available, and the child's deadline
 runs from its recorded start, including time spent offline.
 
-The store factory must open or create a separate journal for each supplied
-same-owner key. Set `parts.child_hands` to a factory that binds a fresh
+Icarus calls the synchronous store factory on a blocking thread. It must open
+or create a separate journal for each supplied same-owner key.
+Set `parts.child_hands` to a factory that binds a fresh
 tool adapter to the child key and confines it to the granted directory.
 The host must verify directory identity on reopen and enforce confinement
 on every access. Without this factory a child can only use the model.

@@ -96,7 +96,17 @@ impl Driver {
         } else {
             None
         };
-        let journal = (parts.sessions)(&key)?;
+        // The synchronous factory can create a file and sync its directory
+        // before Store::open starts. Drop cancels a still-queued reservation.
+        let mut pending = tokio::task::JoinSet::new();
+        let factory = parts.clone();
+        let requested = key.clone();
+        pending.spawn_blocking(move || (factory.sessions)(&requested));
+        let journal = pending
+            .join_next()
+            .await
+            .expect("one session factory")
+            .map_err(|_| Error::Failure("Could not open session storage.".into()))??;
         let mut session = Session::open(key.clone(), RunId(1), &parts.gate, journal.clone())
             .await?
             .with_hidden(parts.hidden.clone());

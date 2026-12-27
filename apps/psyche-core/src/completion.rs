@@ -308,7 +308,7 @@ impl Records {
         let ledger = Ledger::start(self.seat.as_ref(), self.owner.clone(), id, directory).await?;
         let mut log = ledger.read().await?;
         let edition = ledger
-            .write("edition", 1, &mut log, |fence| {
+            .write("edition", 1, &mut log, |fence, _| {
                 let mut edition = Edition {
                     location: ledger.location()?,
                     revision: 1,
@@ -365,7 +365,7 @@ impl Work<'_> {
             return Ok(report);
         }
         self.ledger
-            .write("completed", report.revision, &mut log, |_| {
+            .write("completed", report.revision, &mut log, |_, _| {
                 // Lookup may have taken time or changed the directory.
                 self.edition.verify(&self.ledger)?;
                 Ok(report)
@@ -393,7 +393,7 @@ impl Work<'_> {
         let mut changed = Vec::new();
         let edition = self
             .ledger
-            .write("edition", revision, &mut log, |fence| {
+            .write("edition", revision, &mut log, |fence, _| {
                 let mut next = Edition {
                     location: self.edition.location,
                     revision,

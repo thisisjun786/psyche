@@ -166,7 +166,7 @@ impl<'a> Ledger<'a> {
         kind: &str,
         revision: u64,
         log: &mut Log,
-        prepare: impl FnOnce(u64) -> Result<T>,
+        prepare: impl FnOnce(u64, &Log) -> Result<T>,
     ) -> Result<T> {
         // Each predecessor has just one possible successor key. Other work
         // under this owner can advance independently of this chain.
@@ -217,7 +217,7 @@ impl<'a> Ledger<'a> {
             Claimed::Held(_) => return Err("work in progress"),
             Claimed::No(_) => return Err("work refused"),
         };
-        let prepared = prepare(claim.fence()).and_then(|value| {
+        let prepared = prepare(claim.fence(), log).and_then(|value| {
             let body = serde_json::to_string(&value).map_err(|_| "cannot encode work")?;
             Ok((value, Json(body)))
         });

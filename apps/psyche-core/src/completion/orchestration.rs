@@ -175,7 +175,7 @@ impl Records {
         match &log.plan {
             Some(previous) if previous != &plan => return Err("work goal or directory changed"),
             Some(_) => {}
-            None => log.plan = Some(ledger.write("plan", 1, &mut log, |_| Ok(plan)).await?),
+            None => log.plan = Some(ledger.write("plan", 1, &mut log, |_, _| Ok(plan)).await?),
         }
         let mut run = Run {
             ledger,
@@ -191,6 +191,34 @@ impl Records {
             return Err(error);
         }
         Ok(run.progress)
+    }
+}
+
+impl Log {
+    // A receipt lookup or another worker can invalidate an earlier input
+    // while its consumer is running. Check the entire dependency chain,
+    // but hand the worker only the direct inputs authorized by this step.
+    fn checked_inputs(
+        &self,
+        ledger: &Ledger<'_>,
+        step: &Step,
+    ) -> Result<BTreeMap<String, Vec<u8>>> {
+        let mut inputs = BTreeMap::new();
+        let direct: BTreeSet<_> = step.requires.iter().collect();
+        let mut pending: Vec<_> = step.requires.iter().collect();
+        let mut checked = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !checked.insert(id) {
+                continue;
+            }
+            let output = self.outputs.get(id).ok_or("missing prerequisite")?;
+            let bytes = output.read(ledger)?;
+            if direct.contains(id) {
+                inputs.insert(id.clone(), bytes);
+            }
+            pending.extend(output.used.keys());
+        }
+        Ok(inputs)
     }
 }
 
@@ -220,6 +248,8 @@ impl Run<'_> {
                     waiting.push(step);
                     continue;
                 }
+                self.check_location()?;
+                let inputs = self.log.checked_inputs(&self.ledger, &step)?;
                 if let Some(saved) = self.log.outputs.get(&step.id) {
                     let (bytes, used) = self.compose(&step)?;
                     if saved.step != step
@@ -240,15 +270,6 @@ impl Run<'_> {
                         continue;
                     }
                 }
-                self.check_location()?;
-                let inputs = step
-                    .requires
-                    .iter()
-                    .map(|id| {
-                        let bytes = self.log.outputs[id].read(&self.ledger)?;
-                        Ok((id.clone(), bytes))
-                    })
-                    .collect::<Result<_>>()?;
                 let stage = tempfile::tempdir_in(&self.ledger.directory)
                     .map_err(|_| "cannot stage task")?;
                 let task = Task {
@@ -257,6 +278,9 @@ impl Run<'_> {
                     output: stage.path().join("output"),
                     cancel: self.cancel.clone(),
                 };
+                if self.cancel.is_cancelled() {
+                    break;
+                }
                 let future = worker(task);
                 self.running
                     .spawn(async move { (step, stage, future.await) });
@@ -315,7 +339,12 @@ impl Run<'_> {
         let ledger = &self.ledger;
         let (kind, revision) = self.log.next();
         let output = ledger
-            .write(kind, revision, &mut self.log, |fence| {
+            .write(kind, revision, &mut self.log, |fence, log| {
+                // Acquiring the seat can suspend us after the worker has exited.
+                if ledger.location()? != self.location {
+                    return Err("output directory changed");
+                }
+                log.checked_inputs(ledger, step)?;
                 let output = Output {
                     step: step.clone(),
                     revision: 1,
@@ -349,6 +378,9 @@ impl Run<'_> {
         }
         self.check_location()?;
         output.read(&self.ledger)?;
+        if self.cancel.is_cancelled() {
+            status = Status::Stopped;
+        }
         self.progress
             .paths
             .insert(id.into(), output.path(&self.ledger));

@@ -438,7 +438,9 @@ assert_eq!(std::fs::read(progress.path("book").unwrap()).unwrap(), b"Front\nBack
 For a custom goal, give each step a unique ID. List each input once in
 `requires` and include it in the recipe with `Part::Use`. The core checks
 the graph before starting work. It compares each staged file with the
-recipe, records a private copy and passes checked bytes to consumers.
+recipe and records a private copy. It rechecks the full chain of required
+files before starting a task and before publishing its result. Each
+worker receives only its direct inputs.
 
 Keep the output directory private. Workers must only prepare local files
 and honor the stop signal. Call `stop.cancel()` and await the run for

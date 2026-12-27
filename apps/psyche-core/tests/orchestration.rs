@@ -455,3 +455,105 @@ async fn a_ready_merge_checks_its_own_bytes_while_an_unrelated_worker_is_waiting
     assert_eq!(result.states["report"], Status::Invalid);
     assert!(result.path("report").is_none());
 }
+
+fn chained_delivery() -> Goal {
+    let mut goal = Goal::report("proof", vec![Step::value("source", "A")]);
+    goal.steps[1].send_to = Some("editor".into());
+    goal.steps.push(Step {
+        id: "archive".into(),
+        requires: vec!["proof".into()],
+        parts: vec![Part::Use("proof".into())],
+        send_to: None,
+    });
+    goal
+}
+
+async fn copy(task: Task) -> Outcome {
+    fs::write(task.output, "A").unwrap();
+    Outcome::Done
+}
+
+#[tokio::test]
+async fn a_missing_ancestor_blocks_start_and_publication_even_if_the_direct_input_matches() {
+    for during_lookup in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let first = reopen(dir.path(), chained_delivery(), copy, |_| None)
+            .await
+            .unwrap();
+        let source = first.path("source").unwrap();
+        let mut started = vec![];
+        let result = reopen(
+            dir.path(),
+            chained_delivery(),
+            |task| {
+                started.push(task.id.clone());
+                if !during_lookup {
+                    fs::remove_file(source).unwrap();
+                }
+                copy(task)
+            },
+            |query| {
+                if during_lookup {
+                    fs::remove_file(source).unwrap();
+                }
+                Some(delivered(query))
+            },
+        )
+        .await;
+        assert!(result.is_err());
+        if during_lookup {
+            assert!(started.is_empty());
+        } else {
+            assert_eq!(started, ["archive"]);
+        }
+        fs::write(source, "A").unwrap();
+        // No archive produced from invalid evidence may survive a reopen.
+        let mut resumed = vec![];
+        let report = reopen(
+            dir.path(),
+            chained_delivery(),
+            |task| {
+                resumed.push(task.id.clone());
+                copy(task)
+            },
+            |query| Some(delivered(query)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resumed, ["archive"]);
+        assert!(report.complete());
+    }
+}
+
+#[tokio::test]
+async fn stopping_during_the_last_lookup_preserves_the_file_without_claiming_completion() {
+    let dir = tempfile::tempdir().unwrap();
+    let records = records(dir.path()).await;
+    let goal = || {
+        let mut review = Step::value("left", "A");
+        review.send_to = Some("editor".into());
+        Goal {
+            steps: vec![review],
+        }
+    };
+    let cancel = Cancel::default();
+    let stopped = records
+        .orchestrate("proof", dir.path(), goal(), cancel.clone(), copy, |query| {
+            cancel.cancel();
+            Some(delivered(query))
+        })
+        .await
+        .unwrap();
+    assert!(!stopped.complete());
+    assert_eq!(stopped.states["left"], Status::Stopped);
+    let finished = reopen(
+        dir.path(),
+        goal(),
+        |_| async { panic!("replayed") },
+        |query| Some(delivered(query)),
+    )
+    .await
+    .unwrap();
+    assert!(finished.complete());
+    assert_eq!(finished.path("left"), stopped.path("left"));
+}

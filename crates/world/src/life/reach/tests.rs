@@ -423,6 +423,24 @@ fn what_a_cited_record_ended_or_held_is_shown_with_it() {
     assert_eq!(numbers(&note), [1, 2].into());
     assert!(note.text.contains("Coffee.") && note.text.contains("Dropped: Chart. No ink."));
     assert!(tell(&s, &life, "reed", &numbers(&note)).is_none());
+    // Later its first step is kept. The waking that gave the aim is still cited.
+    let mut step = trip(2, "Ground the beans.", Outcome::Went);
+    if let Body::Tick(tick) = &mut step.2 {
+        tick.verdicts[0].attempt.plan = Some("life/reed/1/wake#0".into());
+    }
+    let mut woke = wake(vec![]);
+    woke.0 = "life/reed/2/wake".into();
+    woke.1 = at(2, 0, 0);
+    if let Body::Wake(w) = &mut woke.2 {
+        (w.day, w.at) = (2, woke.1);
+    }
+    let kept = fold(&s, &[nets.clone(), swap, woke, step]);
+    assert_eq!(kept.plans["life/reed/1/wake#0"].trail, [2, 4]);
+    // It also ended the chart, which stood since the first record.
+    assert_eq!(
+        numbers(&today(&s, &kept, "reed").unwrap()),
+        [1, 2, 4].into()
+    );
 
     let gap = Body::Gap(Gap {
         from: at(1, 8, 0),

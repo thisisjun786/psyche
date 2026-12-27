@@ -773,7 +773,7 @@
         "0013",
         "0015"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다.",
       "must_keep": [
@@ -787,11 +787,12 @@
         "저널에 시작 기록을 남기기 전에 외부 도구를 먼저 실행해 크래시 시 중복 실행을 부르는 구현",
         "엔진 전용 로직을 런타임 루프 내부에 하드코딩해 아웃렛 없이 결합하는 구현"
       ],
-      "current_gap": "crates/runtime·loop·record·children·tools는 동작 중이며 아웃렛 계약 정리(#52)가 남았다.",
       "evidence": [
         "review-temporal",
         "review-restate-rust-sdk",
-        "review-senpi"
+        "review-senpi",
+        "icarus-session-admission",
+        "icarus-session-replay"
       ],
       "decision_lines": [
         {
@@ -834,7 +835,12 @@
         251,
         252,
         253
-      ]
+      ],
+      "proof": {
+        "commit": "330a05e9f5b050852c23e01d4cf978e2879681ed",
+        "checked_at": "2026-12-28",
+        "evidence": "Locked workspace nextest passed 2619, skipped 63. All 20 doctests and four repository checks passed. Admission and replay evidence cover all eight guarantees. Both plug checks caught injected faults."
+      }
     },
     {
       "id": "icarus/external-worker-adapter",

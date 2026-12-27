@@ -1,0 +1,8 @@
+{
+  "ref": "icarus/rust-session-loop #52",
+  "kind": "Session and receipt tests",
+  "date": "2026-12-28",
+  "finding": "5. publish_matches_project_opening_publishes_history_once finishes another chat, reopens and launches once. 6. immediate_during_the_initial_prompt_is_in_the_replacement_request and unconfirmed_child_stop. 7. engine_work_does_not_change_the_session_or_its_request reads both receipt logs. 8. stop_returns_queued_ids_on_live_and_replay and withdrawn_words_stay_out_of_reopened_and_forked_requests.",
+  "takeaway": "Resume after a complete journal item. Unread shares a cursor with Ended, and ToolOutput with ToolEnded.",
+  "limit": "A separate local run with the kit village and PrivateHost::recording saved four Cradle receipts (17 input, 4 output each) and one chat receipt (33 input, 4 output). Model replies and usage were scripted."
+}

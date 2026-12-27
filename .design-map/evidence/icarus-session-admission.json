@@ -1,0 +1,8 @@
+{
+  "ref": "icarus/rust-session-loop #52",
+  "kind": "Admission and recovery tests",
+  "date": "2026-12-28",
+  "finding": "1. resumed_permission_keeps_the_question_and_proposal_and_accepts_yes_once holds launches until the start is saved. 2. outward_death_continues_with_an_unknown_result checks once and never relaunches. 3. a_complete_outward_call_in_a_cut_off_answer_never_launches. 4. no_decision_at_release_keeps_the_worker_closed_without_plugs and an_unconfirmed_world_budget_blocks_the_gateway_before_connecting.",
+  "takeaway": "A grant identifies the exact act. Only a committed start can give a tool its execution token.",
+  "limit": "Permission and metered background admission are separate. The damaged ledger test uses a loopback listener. No external action was sent."
+}

@@ -6,7 +6,11 @@ use psyche_runtime::{
 };
 use psyche_seat_pg::PostgresSeat;
 use psyche_types::{Owner, SourceRef, Unsure};
+#[cfg(test)]
 use std::path::PathBuf;
+
+mod selection;
+pub(crate) use selection::select;
 
 /// A completed key can return Already before claim checks its source revision.
 /// Check and register the line even when replaying a memory action.
@@ -44,6 +48,7 @@ fn allows(engine: &str, _: &Owner, kind: &str) -> bool {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn open(path: PathBuf) -> Result<impl AppSeat, Unsure> {
     Ok(FileSeat::open(path)?.with_kind_policy(allows))
 }
@@ -52,5 +57,3 @@ pub(crate) fn open(path: PathBuf) -> Result<impl AppSeat, Unsure> {
 pub(crate) mod alternate;
 #[cfg(test)]
 mod kinds;
-#[cfg(test)]
-mod selection;

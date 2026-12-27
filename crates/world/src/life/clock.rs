@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! Which step comes next, and what a gap closes.
-use super::{Entry, ledger::*};
+use super::{Entry, ledger::*, meet};
 
 #[cfg(test)]
 mod tests;
 
 const HOUR: Ms = 3_600_000;
 
-pub(super) fn first_wake(setting: &Setting, person: &Character) -> Ms {
+fn first_wake(setting: &Setting, person: &Character) -> Ms {
     if setting.begin.is_multiple_of(60_000) && setting.minute(setting.begin) == person.wakes {
         setting.begin
     } else {
@@ -30,10 +30,8 @@ pub(super) fn wakes_after(setting: &Setting, person: &Character, at: Ms) -> Ms {
     setting.upcoming(earliest - 1, person.wakes)
 }
 
-/// When someone who falls asleep now gets up: at the usual hour, or in time for an earlier
-/// date of theirs, but not before they have slept enough.
-pub(super) fn rises(setting: &Setting, life: &Life, person: &Character, at: Ms) -> Ms {
-    let rested = at.saturating_add(setting.rules.min_sleep_ms.max(60_000));
+/// The usual waking, or an earlier one in time for a date of theirs, never before `rested`.
+fn in_time(setting: &Setting, life: &Life, person: &Character, rested: Ms, usual: Ms) -> Ms {
     life.plans
         .values()
         .filter(|p| p.state == PlanState::Open && p.active_for(&person.id))
@@ -42,7 +40,25 @@ pub(super) fn rises(setting: &Setting, life: &Life, person: &Character, at: Ms) 
             let way = setting.travel(&person.home, &n.place);
             n.at.saturating_sub(way).max(rested)
         })
-        .fold(wakes_after(setting, person, at), Ms::min)
+        .fold(usual, Ms::min)
+}
+
+/// When someone who falls asleep now gets up.
+pub(super) fn rises(setting: &Setting, life: &Life, person: &Character, at: Ms) -> Ms {
+    let rested = at.saturating_add(setting.rules.min_sleep_ms.max(60_000));
+    in_time(
+        setting,
+        life,
+        person,
+        rested,
+        wakes_after(setting, person, at),
+    )
+}
+
+/// When someone gets up for the first time.
+pub(super) fn first_rise(setting: &Setting, life: &Life, person: &Character) -> Ms {
+    let usual = first_wake(setting, person);
+    in_time(setting, life, person, setting.begin, usual)
 }
 
 /// Whether they can be there then, as they sleep night after night from now on. They get up
@@ -66,7 +82,7 @@ pub(super) fn up_for(setting: &Setting, life: &Life, agent: &str, talk: Ms, next
         }
         // This waking is settled already.
         Some(d) => (d.until, 0),
-        None => (first_wake(setting, person), 0),
+        None => (first_rise(setting, life, person), 0),
     };
     if at < wakes.saturating_add(way) {
         return slept >= rest;
@@ -81,11 +97,12 @@ pub(super) fn up_for(setting: &Setting, life: &Life, agent: &str, talk: Ms, next
     (at - bed) % round >= rest
 }
 
-fn resume(setting: &Setting, person: &Character, old: Option<&DayState>, to: Ms) -> DayState {
+fn resume(setting: &Setting, life: &Life, person: &Character, to: Ms) -> DayState {
+    let old = life.days.get(&person.id);
     let (day, earliest) = match old {
         Some(d) if d.awake => (d.day.saturating_add(1), to),
         Some(d) => (d.day, d.until),
-        None => (0, first_wake(setting, person)),
+        None => (0, first_rise(setting, life, person)),
     };
     let waking_hours = usually_up(setting, person, to);
     let until = if earliest > to {
@@ -93,7 +110,13 @@ fn resume(setting: &Setting, person: &Character, old: Option<&DayState>, to: Ms)
     } else if waking_hours {
         to
     } else {
-        setting.upcoming(to, person.wakes)
+        in_time(
+            setting,
+            life,
+            person,
+            to,
+            setting.upcoming(to, person.wakes),
+        )
     };
     DayState {
         day,
@@ -157,7 +180,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         Body::Gap(g) => {
             life.unweighed.clear();
             for person in &setting.cast {
-                let day = resume(setting, person, before.days.get(&person.id), g.to);
+                let day = resume(setting, before, person, g.to);
                 life.days.insert(person.id.clone(), day);
             }
         }
@@ -184,6 +207,9 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             {
                 let agents = &m.open.encounter.agents;
                 for (n, offer) in c.agreed.iter().enumerate() {
+                    if !meet::stands(before, c, offer) {
+                        continue;
+                    }
                     if offer.plan.is_some() && (offer.over || offer.next.is_some()) {
                         for agent in agents {
                             if let Some(d) = life.days.get_mut(agent) {
@@ -302,7 +328,7 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
         let state = life.days.get(agent);
         // Nobody falls asleep in the middle of a talk.
         let until = state.map_or_else(
-            || first_wake(setting, person),
+            || first_rise(setting, life, person),
             |d| match life.stays.get(agent) {
                 Some(s) if d.awake => d.until.max(s.talk_until),
                 _ => d.until,

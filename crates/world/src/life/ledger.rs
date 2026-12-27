@@ -640,8 +640,6 @@ pub struct Stay {
 pub struct Running {
     pub open: Open,
     pub turns: Vec<Turn>,
-    /// The records of the turns.
-    pub records: Vec<Seq>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

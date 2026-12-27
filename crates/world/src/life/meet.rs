@@ -35,7 +35,6 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 life.meeting = Some(Running {
                     open: o.clone(),
                     turns: vec![],
-                    records: vec![],
                 });
             }
         }
@@ -54,7 +53,6 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                     || n < t.n && r.open.encounter.agents.contains(&t.agent))
             {
                 r.turns.push(t.clone());
-                r.records.push(entry.seq);
             }
         }
         Body::Close(c) => {
@@ -123,7 +121,9 @@ fn last(r: &Running) -> u32 {
 
 fn ending(setting: &Setting, r: &Running) -> Option<Ending> {
     match r.turns.as_slice() {
-        [.., a, b] if a.words.is_none() && b.words.is_none() => Some(Ending::Silent),
+        [.., a, b] if a.words.is_none() && b.words.is_none() && b.n == a.n + 1 => {
+            Some(Ending::Silent)
+        }
         [.., a, _] if a.words.as_ref().is_some_and(|w| w.leaves) => Some(Ending::Left),
         _ if last(r) >= setting.rules.turns => Some(Ending::Limit),
         _ => None,
@@ -183,6 +183,18 @@ fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
     }
     agreed.retain(|o| o.plan.is_none() || o.over || o.next.is_some());
     agreed
+}
+
+/// Whether the lines in which they agreed on it are still there.
+pub(super) fn stands(before: &Life, close: &Close, offer: &Offer) -> bool {
+    let running = before.meeting.as_ref();
+    running
+        .filter(|r| r.open.meeting == close.meeting)
+        .is_none_or(|r| {
+            answers::agreements(&r.turns)
+                .iter()
+                .any(|o| (&o.plan, &o.aim, o.over) == (&offer.plan, &offer.aim, offer.over))
+        })
 }
 
 fn close(setting: &Setting, life: &Life, r: &Running) -> Close {

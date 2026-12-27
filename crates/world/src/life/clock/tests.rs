@@ -539,7 +539,6 @@ fn meeting() -> (Sim, Open) {
     sim.life.meeting = Some(Running {
         open: open.clone(),
         turns: vec![],
-        records: vec![],
     });
     (sim, open)
 }
@@ -752,6 +751,32 @@ fn agreement() -> (Sim, String) {
         aim: "Draw a map.".into(),
         next: Some(date(t)),
     });
+    let words = |offer, answer| {
+        Some(Words {
+            say: "Well.".into(),
+            does: None,
+            offer,
+            answer,
+            mentions: vec![],
+            leaves: false,
+        })
+    };
+    let turn = |n, agent: &str, words| Turn {
+        meeting: open.meeting.clone(),
+        n,
+        agent: agent.into(),
+        words,
+    };
+    for (offer, n) in offers.iter().zip([1, 3, 5]) {
+        let yes = Answer {
+            offer: n,
+            yes: true,
+        };
+        sim.life.meeting.as_mut().unwrap().turns.extend([
+            turn(n, "fern", words(Some(offer.clone()), None)),
+            turn(n + 1, "kite", words(None, Some(yes))),
+        ]);
+    }
     let key = close(&mut sim, &open, open.at, offers.into());
     (sim, format!("{key}#1"))
 }
@@ -775,6 +800,33 @@ fn agreement_replaces_collisions_for_both() {
     }
     assert_eq!(sim.step(t), Some(Due::Tick { at: t }));
     assert!(sim.life.days.values().all(|d| d.tries.is_empty()));
+}
+
+#[test]
+fn an_early_date_wakes_them_the_first_time_and_after_a_gap_too() {
+    let mut s = setting();
+    let reed = s.person("reed").unwrap().clone();
+    let way = s.travel(&reed.home, "pier");
+    let early = |day| Next {
+        at: at(day, 7, 30),
+        place: "pier".into(),
+        what: "Reads the gauge.".into(),
+    };
+    let promise = |next| Promise {
+        agents: vec!["reed".into()],
+        aim: "Read the gauge.".into(),
+        next,
+        since: MIDNIGHT,
+    };
+    s.promises = vec![promise(early(0)), promise(early(3))];
+    let life = Life::start(&s);
+    assert_eq!(super::first_rise(&s, &life, &reed), at(0, 7, 30) - way);
+    let gap = Body::Gap(Gap {
+        from: at(0, 1, 0),
+        to: at(3, 2, 0),
+    });
+    let life = fold(&s, &[("gap".into(), at(3, 2, 0), gap)]);
+    assert_eq!(life.days["reed"].until, at(3, 7, 30) - way);
 }
 
 #[test]

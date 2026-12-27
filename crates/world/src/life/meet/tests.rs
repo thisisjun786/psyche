@@ -506,6 +506,55 @@ fn a_line_taken_back_leaves_what_the_two_agreed_on_after_it() {
 }
 
 #[test]
+fn two_silences_with_a_line_taken_back_between_them_end_nothing() {
+    let mut s = setting();
+    s.rules.turns = 6;
+    let mut l = start(&s);
+    let first = l.clone();
+    let quiet = give_up(&s, &l, &due(&s, &l).unwrap());
+    push(&s, &mut l, &quiet);
+    speak(&s, &mut l, say("Hm?"));
+    let quiet = give_up(&s, &l, &due(&s, &l).unwrap());
+    push(&s, &mut l, &quiet);
+    speak(&s, &mut l, offer(at(0, 15, 0), "pier"));
+    speak(&s, &mut l, answer(4, true));
+    let turns = l.meeting.as_ref().unwrap().turns.clone();
+    let mut left = first;
+    for t in turns.iter().filter(|t| t.n != 2) {
+        push(&s, &mut left, &Body::Turn(t.clone()));
+    }
+    assert_eq!(left.meeting.as_ref().unwrap().turns.len(), 4);
+    speak(&s, &mut left, say("Bye."));
+    assert_eq!(finish(&s, &left).agreed.len(), 1);
+}
+
+#[test]
+fn a_kept_agreement_outlives_the_goodbye_but_not_its_own_words() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    let first = start(&s);
+    let mut l = first.clone();
+    speak(&s, &mut l, offer(at(0, 15, 0), "pier"));
+    speak(&s, &mut l, answer(1, true));
+    speak(&s, &mut l, say("See you."));
+    speak(&s, &mut l, say("Bye."));
+    let turns = l.meeting.as_ref().unwrap().turns.clone();
+    let (key, close) = (due(&s, &l).unwrap().key(), Body::Close(finish(&s, &l)));
+    let id = format!("{key}#0");
+    for (gone, stands) in [(3, true), (2, true), (1, false), (0, false)] {
+        let mut left = first.clone();
+        let rest = turns.iter().enumerate().filter(|(i, _)| *i != gone);
+        for (_, t) in rest {
+            push(&s, &mut left, &Body::Turn(t.clone()));
+        }
+        let end = record(left.seq + 1, &key, AT, &close);
+        left.apply(&s, &end).unwrap();
+        assert_eq!(left.plans.contains_key(&id), stands, "without line {gone}");
+        assert!(left.meeting.is_none());
+    }
+}
+
+#[test]
 fn about_one_plan_the_last_word_counts() {
     let mut s = setting();
     s.rules.turns = 4;

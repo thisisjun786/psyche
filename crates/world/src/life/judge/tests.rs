@@ -356,7 +356,6 @@ fn only_words_make_strangers_known_to_each_other() {
                 agent: "fern".into(),
                 words,
             }],
-            records: vec![],
         });
         life.chatted.insert("fern+moss".into(), t);
         let close = Body::Close(Close {
@@ -691,7 +690,6 @@ fn meeting_holds_both_until_close_without_shortening_a_stay() {
     life.meeting = Some(Running {
         open,
         turns: vec![],
-        records: vec![],
     });
     for id in ["fern", "kite"] {
         plan(&mut life, id, visit("pier", t + 20 * MINUTE, &[]));

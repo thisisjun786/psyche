@@ -2,6 +2,7 @@
 use super::{Living, News, check};
 use crate::{
     Memories, Memory,
+    draw::memory,
     life::{
         body,
         book::tests::{Pages, history},
@@ -10,12 +11,13 @@ use crate::{
     },
 };
 use contracts::{
-    At, BoxFuture, Owner,
+    At, BoxFuture, Json, Owner,
     commit::Record,
     outlets::SourceRef,
-    run::{Todo, Worker, WorkerError},
+    run::{Asked, Todo, Worker, WorkerError},
     seat_test::block,
 };
+use serde_json::json;
 use std::sync::Arc;
 
 struct Recalled(&'static str);
@@ -219,12 +221,6 @@ fn life_goes_on_whichever_record_is_withdrawn() {
     let kinds: std::collections::BTreeSet<_> =
         seat.rows.iter().map(|r| r.proposal.kind.clone()).collect();
     assert!(kinds.len() >= 7, "{kinds:?}");
-    let of = |kind: &'static str| seat.rows.iter().filter(move |r| r.proposal.kind == kind);
-    let lines: Vec<_> = of("life_turn")
-        .map(|r| format!("record:{}", r.seq))
-        .collect();
-    let end = &of("life_close").next().unwrap().proposal.made_from;
-    assert!(!lines.is_empty() && end.iter().map(|s| &s.id).eq(&lines));
     for seq in 1..=seat.done.len() as Seq {
         let mut left = seat.clone();
         let gone = SourceRef {
@@ -236,14 +232,11 @@ fn life_goes_on_whichever_record_is_withdrawn() {
             .retain(|r| r.seq != seq && !r.proposal.made_from.contains(&gone));
         left.withdrawn = Some(gone.clone());
         let mail = seat.keys[&seq].0.starts_with("in/");
-        if mail {
-            let kept = left.rows.len() + 1;
-            assert_eq!(
-                kept,
-                seat.rows.len(),
-                "words taken back leave the days of those who read them"
-            );
-        }
+        assert_eq!(
+            left.rows.len() + 1,
+            seat.rows.len(),
+            "whatever is taken back leaves the rest of the days as they were"
+        );
         go_on(&mut left, &setting, &mut now.clone(), 20);
         let stuck = left.keys.values().find(|key| key.0.ends_with("/after/2"));
         assert_eq!(stuck, None, "passed over once and still due");
@@ -253,6 +246,59 @@ fn life_goes_on_whichever_record_is_withdrawn() {
             .any(|r| r.proposal.body.0.contains("The ferry is late."));
         assert_eq!(text, !mail, "withdrawn words stay out");
     }
+}
+
+#[test]
+fn outside_words_are_never_recorded_word_for_word() {
+    let setting = setting();
+    let letter = Body::In(In {
+        source: "letter".into(),
+        revision: 1,
+        author: "visitor".into(),
+        to: vec!["reed".into()],
+        text: "The ferry is late until the storm is over.".into(),
+        at: setting.begin,
+    });
+    let mut seat = Pages {
+        rows: vec![record(1, "in/letter@1", setting.begin, &letter)],
+        done: vec![1],
+        ..Pages::default()
+    };
+    let mut now = At(setting.begin);
+    let (living, step, runs) = loop {
+        let living = Living::new(setting.clone(), Arc::new(seat.clone())).unwrap();
+        match block(living.next(&setting.owner, now)).unwrap() {
+            Some(Todo::Ask(step, runs)) if step.key.0 == "life/reed/0/wake" => {
+                break (living, step, runs);
+            }
+            Some(_) => go_on(&mut seat, &setting, &mut now, 1),
+            None => now = block(living.wake_at(&setting.owner, now)).unwrap().unwrap(),
+        }
+    };
+    let copy = "The ferry is late until the storm is over.";
+    let one = |what: &str, hour: u32| json!({"at":format!("{hour}:00"),"until":format!("{hour}:30"),"place":"pier","what":what,"with":[]});
+    let read = |tries: serde_json::Value| {
+        let answer = json!({"tries":tries,"plans":[
+            {"move":"new","purpose":copy,"next":null},
+            {"move":"new","purpose":"Learn to row.","next":null}
+        ],"comments":[]});
+        let asked = [Asked {
+            run: &runs.first,
+            answer: &Json(answer.to_string()),
+        }];
+        living.read(&step, &asked)
+    };
+    let tries = json!([
+        one("Watches the water.", 10),
+        one(&format!("Writes: {copy}"), 11)
+    ]);
+    // They are asked once to use their own words.
+    assert_eq!(read(tries.clone()).unwrap_err().0, memory::REASON);
+    let [proposal] = <[_; 1]>::try_from(read(tries).unwrap()).unwrap();
+    assert!(proposal.made_from.is_empty() && !proposal.body.0.contains("ferry"));
+    assert!(
+        proposal.body.0.contains("Watches the water.") && proposal.body.0.contains("Learn to row.")
+    );
 }
 
 struct Talking;

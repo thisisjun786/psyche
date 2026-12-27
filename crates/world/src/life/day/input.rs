@@ -91,7 +91,7 @@ impl Day<'_> {
                 Some(d) => (!d.awake).then_some(d.until),
                 None => {
                     let person = self.setting.person(a)?;
-                    Some(crate::life::clock::first_wake(self.setting, person))
+                    Some(clock::first_rise(self.setting, self.life, person))
                 }
             })
             .fold(self.at, Ms::max)
@@ -175,6 +175,10 @@ impl Day<'_> {
         let today: Vec<_> = agenda.today.iter().map(|a| json!(a)).collect();
         let mut input = json!({"now":self.setting.stamp(self.at),"bedtime":self.setting.stamp(self.until()),
             "here":here,"free_from":self.setting.stamp(free),"places":places,"people":people,"plans":plans,"today":today,"unanswered":agenda.unanswered});
+        let others = self.setting.cast.iter().filter(|c| c.id != *id);
+        let shared: BTreeSet<_> = others.flat_map(|c| &c.knows).collect();
+        let alone = self.who.knows.iter().filter(|k| !shared.contains(k));
+        input["only_you_know"] = alone.map(|k| json!(k)).collect();
         if let Due::Rethink { about, .. } = self.due {
             let doing = self.life.stays.get(id).filter(|s| s.busy_until > free);
             input["doing"] = json!(doing.map(|s| json!({"what":s.what,"until":s.busy_until})));

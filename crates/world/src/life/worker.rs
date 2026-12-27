@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Joins the parts into one worker for the runtime driver.
-use super::{KIND, bond, book::Book, clock, day, ledger::*, meet, reach};
+use super::{KIND, bond, book::Book, clock, copies, day, ledger::*, meet, reach};
 use crate::{Memories, draw::memory};
 use contracts::{
     At, BoxFuture, Json, Owner,
@@ -41,6 +41,8 @@ pub struct Living {
     // Taken out while reading. A cancelled read drops it, and the next one starts over.
     book: Mutex<Option<Book>>,
     chosen: Mutex<Option<Chosen>>,
+    /// The step last asked to be written again without outside words.
+    rewriting: Mutex<Option<StepKey>>,
 }
 
 fn lost<T>(_: T) -> WorkerError {
@@ -59,6 +61,7 @@ impl Living {
             memories: None,
             book: Mutex::new(None),
             chosen: Mutex::new(None),
+            rewriting: Mutex::new(None),
         })
     }
 
@@ -215,7 +218,7 @@ impl Living {
             basis: vec![],
             seen: Some(seen),
         };
-        let mut made_from = said(&life, &due);
+        let mut made_from = vec![];
         let ready = match &due {
             Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, &life, *at))),
             Due::Open { at, encounter } | Due::Chat { at, encounter } => {
@@ -272,8 +275,7 @@ impl Living {
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         }
         let minds = minds(&life, &due);
-        step.basis = made_from;
-        step.basis.extend(outside_records(&life, &minds));
+        step.basis = outside_records(&life, &minds);
         let remembered = self.remember(&minds, at, &mut step.basis).await?;
         step.basis.sort();
         step.basis.dedup();
@@ -309,7 +311,7 @@ impl Living {
             due,
             Due::Wake { .. } | Due::Rethink { .. } | Due::Sleep { .. }
         );
-        let body = match (asked, daily) {
+        let mut body = match (asked, daily) {
             (Some(asked), true) => day::read(&self.setting, life, due, asked)?,
             (Some(asked), false) => meet::read(&self.setting, life, due, asked)?,
             (None, true) => day::give_up(&self.setting, life, due),
@@ -321,8 +323,17 @@ impl Living {
         if asked.is_some() && memory::copied(&written, &notes, &[]) {
             return Err(WorkerError(memory::REASON.into()));
         }
-        // What they read stays with the step only: taking it back leaves their day as it was.
-        self.proposal(&body, *at, said(life, due))
+        let words = copies::outside(life);
+        if asked.is_some() && copies::has(&body, &words) {
+            // Asked once to say it in their own words. After that only the copy is left out.
+            let mut rewriting = self.rewriting.lock().map_err(lost)?;
+            if rewriting.as_ref() != Some(&step.key) {
+                *rewriting = Some(step.key.clone());
+                return Err(WorkerError(memory::REASON.into()));
+            }
+            copies::leave_out(&mut body, &words);
+        }
+        self.proposal(&body, *at, vec![])
     }
 }
 
@@ -342,22 +353,6 @@ fn minds(life: &Life, due: &Due) -> Vec<AgentId> {
     }
 }
 
-/// What the two said, from which the end of a talk is made. Withdrawing a line takes along
-/// what they agreed on and what they thought of it.
-fn said(life: &Life, due: &Due) -> Vec<SourceRef> {
-    match (due, &life.meeting) {
-        (Due::Close { .. }, Some(running)) => running.records.iter().map(|s| source(*s)).collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn source(seq: Seq) -> SourceRef {
-    SourceRef {
-        id: format!("record:{seq}"),
-        revision: 1,
-    }
-}
-
 /// Records of outside words these characters may be shown. Withdrawing one
 /// while a model reads it refuses the commit.
 fn outside_records(life: &Life, minds: &[AgentId]) -> Vec<SourceRef> {
@@ -372,7 +367,13 @@ fn outside_records(life: &Life, minds: &[AgentId]) -> Vec<SourceRef> {
         .flatten()
         .filter(|known| matches!(known.how, How::Told { .. }))
         .map(|known| known.seq);
-    posts.chain(told).map(source).collect()
+    posts
+        .chain(told)
+        .map(|seq| SourceRef {
+            id: format!("record:{seq}"),
+            revision: 1,
+        })
+        .collect()
 }
 
 impl Worker for Living {

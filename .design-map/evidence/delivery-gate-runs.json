@@ -1,0 +1,9 @@
+{
+  "ref": "thisisjun786/psyche issue 38",
+  "kind": "GitHub Actions run evidence",
+  "date": "2026-12-28",
+  "finding": "Before partitioning, docs run 52169709941 and map run 52169356968 passed all four gates in 116s and 134s with no heavy jobs. Code runs 52164728532 and 52165406610 took 294s and 306s. Run 52169279763 passed cargo deny and spent 186s executing workspace tests. Main run 52168740157 passed both kits, PostgreSQL, workspace and Toolbox.",
+  "takeaway": "Verify Card 52169710241, lint 52166754455 and summary sync 52170169176 passed with pinned tools.",
+  "limit": "Run times include queueing. The protected recovery trial 51929272411 used three gates. The four-gate rehearsal uses local Git merges and recorded Actions responses. Scope Canary tests generate the alert without posting it.",
+  "url": "https://github.com/thisisjun786/psyche/actions/runs/52168740157"
+}

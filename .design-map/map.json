@@ -2738,8 +2738,10 @@
         "Merge Queue로 모든 PR 머지를 직렬 대기시키거나, 1회 플레이키 실패만으로 main 커밋을 성급히 되돌리는 구성",
         "레포마다 CI 스크립트를 복붙해 버전이 갈라지거나, main에서 스킵 누락이 나도 분류 규칙이 개선되지 않는 구성"
       ],
-      "current_gap": "PR 키트·직접 DB 분리, mold·nextest, revert_status 4게이트 정렬과 design-map 재사용 워크플로(lint·verify-card·scope-canary) 연동 완료. 실 런 속도·자동 롤백 검증 후 verified 승격 남음.",
-      "evidence": [],
+      "current_gap": "Local four-gate recovery and Scope Canary trials passed. Verify the partitioned PR run and its timing on GitHub.",
+      "evidence": [
+        "delivery-gate-runs"
+      ],
       "decision_lines": [
         {
           "name": "빠른 PR 레인 · 완전한 main 검증",

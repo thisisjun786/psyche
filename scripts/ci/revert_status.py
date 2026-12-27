@@ -72,7 +72,7 @@ def verify(api: Api, repo: str, ref: str, sha: str, run_id: int) -> dict[str, st
     jobs = page.get("jobs")
     total_count = page.get("total_count")
     if (not isinstance(jobs, list) or type(total_count) is not int
-            or total_count != len(jobs) or len(jobs) < len(JOBS)):
+            or total_count != len(jobs)):
         raise Unproved("Incomplete CI job list.")
     results = {}
     auxiliary = {}
@@ -95,10 +95,11 @@ def verify(api: Api, repo: str, ref: str, sha: str, run_id: int) -> dict[str, st
             auxiliary[name] = result
         else:
             raise Unproved("Missing, duplicate or inconclusive CI job.")
-    if set(results) != set(JOBS):
+    if set(results) != set(JOBS) or set(auxiliary) != AUXILIARY_JOBS:
         raise Unproved("Incomplete CI job list.")
-    if "failure" in auxiliary.values() and "failure" not in results.values():
-        raise Unproved("Auxiliary and gate CI jobs disagree.")
+    for name, gate in RUST_LANES.values():
+        if results[gate] == "success" and (auxiliary["Changes"] != "success" or auxiliary[name] != "success"):
+            raise Unproved(f"{gate} passed without successful prerequisites.")
     _require(run, conclusion="failure" if "failure" in results.values() else "success")
     return results
 

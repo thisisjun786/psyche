@@ -46,6 +46,14 @@ the standalone installation layout, approvals, restart, memory and usage
 receipts against the local mock gateway, run
 `cargo test --locked -p psyche-core --test stop_work standalone`.
 
+## Connect T3 Code
+
+Launch `psyche t3 acp` as a text agent or `psyche t3 mcp` as a tool server
+in the approved project folder. See the [stdio handshake, permissions and
+recovery examples](PROTOCOL.md#t3-code). For the other direction, use the
+[Linux worker API](T3-WORKER.md) to request a checked review or patch from
+a compatible T3 Code process. The two interfaces run independently.
+
 ## Use a reviewed skill
 
 Start a session with `psyche chat --skill aim` to clarify a goal or

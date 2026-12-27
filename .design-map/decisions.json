@@ -2,6 +2,16 @@
   "version": 1,
   "entries": [
     {
+      "id": "moirai-peer-answer",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Private interpretations belong to the answer display",
+      "now": "The host authorizes original experiences and chat prompts. Moirai selects a public phrase for live display after work ends. Private prose stays inside Moirai.",
+      "item_ids": [
+        "moirai/honcho-peer-reasoning"
+      ]
+    },
+    {
       "id": "moirai-peer-grounding",
       "kind": "decided",
       "date": "2026-12-28",

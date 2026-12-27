@@ -205,7 +205,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "shallow",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "에이전트마다 상대를 보는 피어카드가 따로 쌓이고, LLM이 사실에서 결론과 반복 패턴을 추론해 다음 대화에 자연스럽게 녹여낸다.",
       "must_keep": [
@@ -221,7 +221,6 @@
         "자기카드와 대상 카드를 구분하지 않거나 답변 컨텍스트에 실제 주입하지 않는 구현",
         "여러 에이전트의 서로 다른 시점(perspective)을 하나의 공용 프로필로 합쳐버리는 구현"
       ],
-      "current_gap": "관찰자별 카드와 2단계 추론은 엔진에 연결했다. 실제 답변에 관련 카드만 전달하는 경로, 감정 완화와 별도 스위치, 분위기별 작업 결과와 두 모델 대화 비교가 남았다.",
       "evidence": [
         "atlas-honcho-cards",
         "atlas-honcho-dream",
@@ -231,7 +230,8 @@
         "atlas-honcho-asof",
         "atlas-honcho-removal",
         "atlas-honcho-compare-observer",
-        "moirai-peer-grounding"
+        "moirai-peer-grounding",
+        "moirai-peer-answer"
       ],
       "decision_lines": [
         {
@@ -260,7 +260,8 @@
         "crates/cognition/src/mind/",
         "crates/cognition/src/moirai/",
         "crates/recall-pg/",
-        "crates/outlets/"
+        "crates/outlets/",
+        "apps/psyche-core/src/live.rs"
       ],
       "ignore_paths": [
         "crates/cognition/src/memory/",
@@ -279,7 +280,12 @@
       ],
       "issues": [
         240
-      ]
+      ],
+      "proof": {
+        "commit": "f49548a65f8cf8f7fd79c6e13b58ca5df8d30482",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 2632 passed, 63 skipped. 20 doctests. Child write parity and two live variants. PG 18.7 RLS, withdrawal, dump restore and upgrade passed."
+      }
     },
     {
       "id": "core-slot/propose-commit-safety",

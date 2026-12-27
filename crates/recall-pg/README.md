@@ -35,6 +35,13 @@ before delivery. Under the mark lock, a loss of the entry, a claim, a
 deduction or an original removes the whole entry and blocks delayed writes.
 An exact retirement leaves other revisions eligible.
 
+For a dump rehearsal, run the ignored `private_patterns_recheck` test in
+the `view` suite with two disposable databases on one PostgreSQL 18 server.
+Point `DATABASE_URL` at the source and set `RECALL_RESTORE_TEST_DATABASE`
+to the name of the empty destination. Use matching `PGHOST`, `PGPORT` and
+`PGUSER` for the client utilities. The test restores the old projection
+after the seat withdraws a witness and checks the first engine read.
+
 Each search uses a single statement snapshot. `known_by` checks both claims
 and the time of the verdict. `replaced` includes past versions, with the
 effective end clipped by any known Changed or Ended boundary. `Kept` retains

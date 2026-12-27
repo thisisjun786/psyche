@@ -7,7 +7,7 @@ registers each **Plug** at its **Outlet** and provides the [JSONL protocol](PROT
 
 Icarus runs the session. The `--engines` option selects Pieria (instructions),
 Moirai (memory) and Cradle (daily life). The [module map](../../docs/development/modules.md)
-also covers Mnemosyne (storage), Larnax (methods) and RIYA (the planned model gateway).
+also covers Mnemosyne (storage), Larnax (methods) and RIYA (the model gateway).
 See the [Psyche Core license](LICENSE).
 From the repository root, use the pinned Rust toolchain to install and
 start the command interface. Put Cargo's install directory on your `PATH`.
@@ -25,7 +25,8 @@ executables and sessions directory outside it.
 work offline. For a first conversation, set `ICARUS_BASE_URL` and
 `ICARUS_API_KEY` for a compatible external gateway. The bundled agent
 also needs `PSYCHE_MODEL` and a [request format](#model-settings).
-Missing required settings cause exit 3. RIYA is still planned.
+Missing required settings cause exit 3. For the built-in gateway, see
+[RIYA](../../model-gateway/README.md).
 
 ```sh
 psyche chat --session tour "Show me the Courtyard."
@@ -123,6 +124,35 @@ the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 Set `PSYCHE_CONTEXT_WINDOW` to the model's total context size in tokens
 to shorten long conversations before reaching the limit. Leave it unset
 to shorten only after the provider rejects a request for length.
+
+The core sends chat and delegated turns to the session model. Set
+`PSYCHE_BACKGROUND_MODEL` to a lightweight model on the same gateway and
+account for memory, world activity, periodic checks and summaries. The
+default is `deepseek-flash-latest`. An unavailable route never switches to
+the chat model. With RIYA, both profiles must support Chat Completions.
+
+Each session shares these background limits across restarts. Set them to
+nonnegative integers. A zero token or call limit pauses background sends.
+
+| Setting | Default | Applies to |
+| --- | --- | --- |
+| `PSYCHE_BACKGROUND_TOKENS` | 100000 | Reported prompt and output tokens |
+| `PSYCHE_BACKGROUND_COST_MICROS` | unset | Millionths of a US dollar |
+| `PSYCHE_BACKGROUND_CALLS` | 64 | Sends including retries and judgment chunks |
+| `PSYCHE_BACKGROUND_RETRIES` | 2 | Retries after consecutive failures in one task class |
+
+A send can cross a limit. The core checks before each new send and admits
+only one background send at a time. It counts partial usage on failure or
+cancellation. Missing counts stay marked incomplete. The call limit still
+applies. With a cost limit, an unknown charge pauses further sends. Each
+decimal charge rounds up to the next whole microdollar.
+
+The private `budget-*.jsonl` files in the sessions directory record admissions
+and receipts without prompts or answers. Keep them with the journals. An
+unsettled admission after a crash suspends background sends for that session.
+Chat, cancellation and safety alerts remain available. The host can inspect
+usage by task with `Bridge::usage` and bind a dedicated probability provider
+with `Bridge::judgments`. Release the runner before reopening the session.
 
 Start a named session.
 

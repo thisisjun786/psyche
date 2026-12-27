@@ -61,12 +61,16 @@ impl Measurement {
     }
 }
 
+#[derive(Clone)]
 struct Recorder {
     clock: Arc<dyn Clock>,
     emit: Arc<dyn Fn(Measurement) + Send + Sync>,
 }
 
 struct SendGuard<'a> {
+    permit: Option<crate::budget::Permit>,
+    completed: bool,
+    prompt: Option<u64>,
     rejected: bool,
     recorder: &'a Recorder,
     billing: Option<riya::Billing<'a>>,
@@ -81,6 +85,9 @@ struct SendGuard<'a> {
 impl Recorder {
     fn start(&self, model: String, format: Format) -> SendGuard<'_> {
         SendGuard {
+            permit: None,
+            completed: false,
+            prompt: None,
             rejected: false,
             recorder: self,
             billing: None,
@@ -113,6 +120,15 @@ impl Drop for SendGuard<'_> {
             usage: std::mem::take(&mut self.usage),
             retry_reason: self.retry_reason,
         };
+        if let Some(permit) = self.permit.take() {
+            let billing = self.billing.as_ref();
+            let charge = crate::budget::Charge::measured(
+                &measurement.usage,
+                billing.and_then(|b| b.prompt).or(self.prompt),
+                billing.and_then(|b| b.cost.as_deref()),
+            );
+            permit.finish(charge, !self.completed);
+        }
         if let Some(billing) = self.billing.take() {
             billing.finish(&measurement);
         }

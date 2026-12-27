@@ -39,6 +39,14 @@ pub(super) async fn answer(
         declined: false,
     };
     let result = receive(model, wire, control, &mut attempt).await;
+    if matches!(result, Err(ModelError::BudgetDeferred(_))) {
+        if let Some(log) = &attempt.measurement {
+            log.deferred();
+        }
+        attempt.direct = false;
+        attempt.declined = true;
+        return result;
+    }
     attempt.declined =
         !attempt.started && matches!(result, Err(ModelError::TooLong | ModelError::Refused(_)));
     result

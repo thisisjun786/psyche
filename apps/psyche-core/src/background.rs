@@ -278,6 +278,11 @@ impl Background {
                             refused_until = Some(until);
                             (MODEL_REFUSED, true)
                         }
+                        Outcome::BudgetDeferred(psyche_types::BudgetStop::Busy) => ("background model busy", true),
+                        Outcome::BudgetDeferred(reason) => {
+                            eprintln!("psyche: {} deferred by background budget ({reason:?}). Leaving work pending.", worker.name());
+                            return;
+                        }
                         Outcome::ModelFailed(_) => ("model unavailable", exhausted),
                         Outcome::Worker(_) => ("worker could not select work", exhausted),
                         Outcome::Unsure(_) => ("engine storage could not confirm the step", exhausted),

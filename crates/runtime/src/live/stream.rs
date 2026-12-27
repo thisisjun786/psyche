@@ -114,6 +114,10 @@ impl Attempt {
             }
             result = receive => result,
         };
+        if matches!(result, Err(ModelError::BudgetDeferred(_))) {
+            report.error = result.err();
+            return report;
+        }
         report.receipt = Some(usage::receipt_after(
             usage::Attempt {
                 rejected: first_piece_ms.is_none()

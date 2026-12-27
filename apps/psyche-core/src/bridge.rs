@@ -4,6 +4,7 @@ use crate::guides::Snapshot;
 use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, Request, Role, VisibleMessage};
 use crate::session::Input;
+use psyche_model::budget::{Budget, Task, Totals};
 use psyche_record::{Entries, Sessions};
 use psyche_runtime::{Decision, Error, EventKind, Live, Status, Stopped};
 use psyche_types::{
@@ -11,12 +12,14 @@ use psyche_types::{
 };
 use std::collections::HashMap;
 use std::io;
+use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
+    budget: Arc<Budget>,
     pending_folder: Option<String>,
     background: crate::background::Background,
     interrupted: Option<crate::signals::Interrupted>,
@@ -188,6 +191,21 @@ fn snapshot(live: &Live) -> impl Iterator<Item = psyche_runtime::Event> {
 }
 
 impl Bridge {
+    /// Bind the host's dedicated probability provider to this session's
+    /// background allowance. The writing route never supplies judgments.
+    pub fn judgments(
+        &self,
+        provider: Arc<dyn psyche_outlets::judgment::JudgmentProvider>,
+        host: Arc<dyn psyche_runtime::judgment::JudgmentHost>,
+    ) -> psyche_runtime::judgment::JudgmentRunner {
+        psyche_runtime::judgment::JudgmentRunner::new(Some(provider), host)
+            .with_budget(self.budget.clone())
+    }
+
+    pub fn usage(&self, task: Task) -> Totals {
+        self.budget.totals(task)
+    }
+
     /// Announce the committed opening before starting the independent reader.
     ///
     /// # Errors
@@ -198,11 +216,12 @@ impl Bridge {
         db: Sessions,
         key: SessionKey,
         events: SyncSender<Input>,
-        (resumed, first, background, pending_folder): (
+        (resumed, first, background, pending_folder, budget): (
             bool,
             bool,
             crate::background::Background,
             Option<String>,
+            Arc<Budget>,
         ),
         interrupted: Option<crate::signals::Interrupted>,
     ) -> Result<Self, Failure> {
@@ -320,6 +339,7 @@ impl Bridge {
             }
         });
         Ok(Self {
+            budget,
             pending_folder,
             background,
             interrupted,

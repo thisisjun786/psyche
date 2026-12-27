@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 use super::{Clock, Measurement, Recorder, SendGuard};
-use crate::wire;
+use crate::{
+    budget::{Budget, Task},
+    wire,
+};
 use psyche_types::{Format, Receipt, Request};
 use std::sync::Arc;
 use std::{collections::VecDeque, env, time::Duration};
@@ -82,7 +85,9 @@ fn gateway_client(url: &reqwest::Url) -> ClientBuilder {
 #[cfg(test)]
 mod tests;
 
+#[derive(Clone)]
 pub struct Gateway {
+    budget: Option<(Arc<Budget>, Task, String)>,
     pub(crate) previous: Option<Receipt>,
     recorder: Recorder,
     client: Client,
@@ -116,6 +121,14 @@ impl Model for Gateway {
 }
 
 impl Gateway {
+    /// Pin the route supplied by the core. Rebinding an engine's journal
+    /// observer must never remove admission checks or accounting.
+    pub fn metered(&self, budget: Arc<Budget>, task: Task, model: &str) -> Self {
+        let mut route = self.clone();
+        route.budget = Some((budget, task, model.to_owned()));
+        route
+    }
+
     /// Use the previous distinct request, never another attempt of this one.
     pub fn with_previous(mut self, previous: Option<Receipt>) -> Self {
         self.previous = previous;
@@ -123,19 +136,9 @@ impl Gateway {
     }
     /// Bind the caller's journal sink to this attempt while sharing the same HTTP pool.
     pub fn with_observer(&self, emit: impl Fn(Measurement) + Send + Sync + 'static) -> Self {
-        Self {
-            client: self.client.clone(),
-            previous: self.previous.clone(),
-            url: self.url.clone(),
-            key: self.key.clone(),
-            riya: self.riya.clone(),
-            affinity: self.affinity.clone(),
-            format: self.format,
-            recorder: Recorder {
-                clock: self.recorder.clock.clone(),
-                emit: Arc::new(emit),
-            },
-        }
+        let mut route = self.clone();
+        route.recorder.emit = Arc::new(emit);
+        route
     }
     /// The base is the API root, with or without a final `/v1`.
     pub fn from_env(
@@ -248,6 +251,7 @@ impl Gateway {
             .build()
             .map_err(|_| invalid())?;
         Ok(Self {
+            budget: None,
             previous: None,
             client,
             url,
@@ -271,6 +275,13 @@ impl Gateway {
         let Header { model } = serde_json::from_slice(&wire.bytes).map_err(|_| malformed())?;
         if wire.ends.last().is_some_and(|&end| end > wire.plain.len()) {
             return Err(malformed());
+        }
+        if let Some((_, _, expected)) = &self.budget
+            && expected != &model
+        {
+            return Err(ModelError::Fatal(
+                "Model differs from the core route".into(),
+            ));
         }
         let affinity = self.affinity.as_str();
         let request = self
@@ -313,7 +324,16 @@ impl Gateway {
             ),
         };
         let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
+        let permit = if let Some((budget, task, _)) = &self.budget {
+            if cancel.is_cancelled() {
+                return Err(ModelError::Cancelled);
+            }
+            Some(budget.begin(*task).map_err(ModelError::BudgetDeferred)?)
+        } else {
+            None
+        };
         let mut attempt = self.recorder.start(model, self.format);
+        attempt.permit = permit;
         if let Some(route) = &self.riya {
             attempt.bind_riya(route);
         }
@@ -423,6 +443,11 @@ impl SendGuard<'_> {
         } else {
             let response = body.get("response").unwrap_or(body);
             let mut counts = crate::usage::Observations::new(self.format);
+            if self.format == Format::Responses {
+                self.prompt = response["error"]["usage"]["input_tokens"]
+                    .as_u64()
+                    .or_else(|| response["usage"]["input_tokens"].as_u64());
+            }
             counts.observe(&response["usage"]);
             counts.observe(&response["error"]["usage"]);
             let update = counts.usage(
@@ -503,15 +528,19 @@ impl Answer<'_> {
                 }
             }
             Decoder::Messages(d) => self.pieces = d.event(raw)?.into(),
-            Decoder::Responses(d) => match d.event(raw) {
-                Ok(pieces) => self.pieces = pieces.into(),
-                Err(error) if d.usage != psyche_types::Usage::default() => {
-                    self.pieces
-                        .push_back(Piece::Usage(std::mem::take(&mut d.usage)));
-                    self.pending_error = Some(error);
+            Decoder::Responses(d) => {
+                let result = d.event(raw);
+                attempt.prompt = d.prompt;
+                match result {
+                    Ok(pieces) => self.pieces = pieces.into(),
+                    Err(error) if d.usage != psyche_types::Usage::default() => {
+                        self.pieces
+                            .push_back(Piece::Usage(std::mem::take(&mut d.usage)));
+                        self.pending_error = Some(error);
+                    }
+                    Err(error) => return Err(error),
                 }
-                Err(error) => return Err(error),
-            },
+            }
         }
         Ok(())
     }
@@ -564,6 +593,9 @@ impl Answering for Answer<'_> {
             let result = self.read().await;
             if let Some(attempt) = &mut self.attempt {
                 match result {
+                    Ok(Piece::End(psyche_types::Stop::Done | psyche_types::Stop::Calls)) => {
+                        attempt.completed = true
+                    }
                     Ok(Piece::End(psyche_types::Stop::Refused)) => {
                         attempt.rejected = attempt.first_piece.is_none()
                     }

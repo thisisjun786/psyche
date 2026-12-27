@@ -215,6 +215,9 @@ impl PrivateHost {
                         Err(ModelError::TooLong) => return PrivateEnd::TooLong,
                         Err(ModelError::Cancelled) => return PrivateEnd::Cancelled,
                         Err(ModelError::Refused(reason)) => return PrivateEnd::Refused(reason),
+                        Err(ModelError::BudgetDeferred(reason)) => {
+                            return PrivateEnd::BudgetDeferred(reason);
+                        }
                         Err(ModelError::Fatal(reason)) => return PrivateEnd::ModelFailed(reason),
                     }
                 }

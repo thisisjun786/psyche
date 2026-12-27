@@ -267,3 +267,85 @@ fn failed_private_request_preserves_successful_conversation() {
         "{stderr}"
     );
 }
+
+#[test]
+fn riya_defers_pending_memory_across_restart_without_charging_chat_to_its_cap() {
+    let dir = seed();
+    let root = dir.path();
+    let key = root.join("test-key");
+    std::fs::write(&key, "fixture-only-credential").unwrap();
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    server.set_nonblocking(true).unwrap();
+    let start = || Run {
+        root: root.into(),
+        child: support::binary()
+            .current_dir(root.join("work"))
+            .env("PSYCHE_HOME", root)
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("PSYCHE_GATEWAY", "RIYA")
+            .env("RIYA_ACCOUNT", "fixture")
+            .env("PSYCHE_BACKGROUND_MODEL", "small")
+            .env("PSYCHE_BACKGROUND_TOKENS", "10")
+            .env(
+                "ICARUS_BASE_URL",
+                format!("http://{}/v1", server.local_addr().unwrap()),
+            )
+            .env("ICARUS_API_KEY", format!("RIYA_FILE:{}", key.display()))
+            .args([
+                "run",
+                "--model",
+                "interactive",
+                "--session",
+                "limited",
+                "--engines",
+                "moirai",
+                "--wait-engines",
+                "Hello",
+            ])
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(root.join("stdout")).unwrap())
+            .stderr(std::fs::File::create(root.join("stderr")).unwrap())
+            .spawn()
+            .unwrap(),
+    };
+    let answer = |request: Request, model: &str, text: &str| {
+        assert_eq!(request.body["model"], model);
+        let data = json!({"model":model,"choices":[{"index":0,"delta":{"content":text},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":8,"prompt_tokens_details":{"cached_tokens":5},"completion_tokens":2,"cost":0.000001}});
+        request.reply(
+            "200 OK",
+            "text/event-stream",
+            &format!("data: {data}\n\ndata: [DONE]\n\n"),
+        );
+    };
+    let run = start();
+    let mut chat = Request::accept(&server);
+    let mut memory = Request::accept(&server);
+    if !chat.body["response_format"].is_null() {
+        std::mem::swap(&mut chat, &mut memory);
+    }
+    assert_eq!(
+        memory.body["response_format"]["json_schema"]["name"],
+        "moirai_draw"
+    );
+    answer(chat, "interactive", "DONE");
+    answer(memory, "small", r#"{"facts":[]}"#);
+    let deferred = |run: Run| {
+        let stderr = run.success(LIMIT);
+        assert!(
+            stderr.contains("deferred by background budget (Tokens)"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("missing"), "{stderr}");
+    };
+    deferred(run);
+    let resumed = start();
+    answer(Request::accept(&server), "interactive", "DONE");
+    deferred(resumed);
+    assert_eq!(server.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    let files = psyche_runtime::drive::receipts::FileReceipts::at(root.join("sessions"));
+    let owner = Owner::new("psyche", "local", "core").unwrap();
+    let report = files.read(&owner).unwrap();
+    assert_eq!(report.attempts.len(), 1);
+    assert_eq!(report.attempts[0].receipt.model, "small");
+}

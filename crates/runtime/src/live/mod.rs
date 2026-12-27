@@ -154,6 +154,10 @@ pub struct Parts {
     pub unfinished: Option<Arc<crate::advice::Outstanding>>,
     pub advisor: Option<Arc<dyn crate::advice::Advisor>>,
     pub model: Arc<dyn Model>,
+    /// A core-selected, separately metered route for both kinds of summary.
+    pub summary_model: Option<(String, Arc<dyn Model>)>,
+    /// Direct private checks use the core's background route when provided.
+    pub private_model: Option<Arc<dyn Model>>,
     /// Total context tokens for the assembled model. None waits for a length refusal.
     pub context_window: Option<u64>,
     pub gate: Gate,
@@ -180,6 +184,8 @@ impl Parts {
     ) -> Self {
         Self {
             model,
+            summary_model: None,
+            private_model: None,
             unfinished: None,
             advisor: None,
             context_window: None,
@@ -206,7 +212,13 @@ pub struct Icarus {
 }
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
-        let private = Arc::new(PrivateHost::new(parts.model.clone(), 4096));
+        let private = Arc::new(PrivateHost::new(
+            parts
+                .private_model
+                .clone()
+                .unwrap_or_else(|| parts.model.clone()),
+            4096,
+        ));
         Self {
             child: false,
             task_sources: Vec::new(),

@@ -4,7 +4,8 @@ use crate::cli::{Exit, Options};
 use crate::pieria::Product;
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
-use psyche_model::{Clock, Gateway};
+mod tiers;
+use psyche_model::{Clock, Gateway, budget::Task};
 use psyche_outlets::commit::Commit;
 use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
 use psyche_outlets::store::{Opened, StoreError, Writer};
@@ -489,12 +490,8 @@ impl Backend for App {
             |_| {},
         )
         .map_err(|_| Failure::new(Exit::Config, "invalid gateway configuration"))?;
-        let gateway = Arc::new(gateway);
-        let host = Arc::new(psyche_runtime::host::private::PrivateHost::recording(
-            gateway.clone(),
-            4096,
-            Arc::new(psyche_runtime::drive::receipts::FileReceipts::at(dir)),
-        ));
+        let tiers = tiers::Tiers::open(dir, &key, gateway, &hidden)?;
+        let gateway = tiers.foreground(&opening.model);
         let parent = key.clone();
         let writer = Arc::downgrade(&store.0);
         let sessions = db.clone();
@@ -519,6 +516,8 @@ impl Backend for App {
                 .map(|file| Locked(Arc::new(file)))
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
+        parts.summary_model = Some((tiers.background.clone(), tiers.background(Task::Summary)));
+        parts.private_model = Some(tiers.background(Task::Periodic));
         parts.advisor = self.advisor.clone();
         parts.unfinished = self.unfinished.clone();
         parts.context_window = context_window;
@@ -575,7 +574,7 @@ impl Backend for App {
                     writer,
                 },
                 seat.clone(),
-                opening.model.clone(),
+                tiers.background.clone(),
                 resumed,
                 &mut plugs,
             )
@@ -623,8 +622,6 @@ impl Backend for App {
         };
         let app = Icarus::new(parts);
         let mut background = crate::background::Background::new(options.wait_engines);
-        let model = opening.model.clone();
-        let effort = opening.effort.clone();
         let mut first = first;
         let delayed = if !active && update.is_some() {
             first.take()
@@ -646,12 +643,23 @@ impl Backend for App {
             db.set_title(&key, &name)?;
         }
         if moirai {
-            let memory = psyche_cognition::moirai::Moirai::new(seat.clone(), model.clone(), effort)
-                .with_past(Arc::new(db.clone()));
-            background.start(&rt, host.clone(), seat.clone(), key.owner.clone(), memory);
+            let memory = psyche_cognition::moirai::Moirai::new(
+                seat.clone(),
+                tiers.background.clone(),
+                "low".into(),
+            )
+            .with_past(Arc::new(db.clone()));
+            background.start(
+                &rt,
+                tiers.host(Task::Memory),
+                seat.clone(),
+                key.owner.clone(),
+                memory,
+            );
         }
         if let Some((owner, engine)) = cradle {
             use crate::cradle::Engine;
+            let host = tiers.host(Task::World);
             match engine {
                 Engine::Planned(world) => {
                     background.start(&rt, host, seat, owner, *world);
@@ -667,7 +675,7 @@ impl Backend for App {
             db,
             key,
             events,
-            (resumed, with_words, background, update),
+            (resumed, with_words, background, update, tiers.budget),
             interrupted,
         )
     }

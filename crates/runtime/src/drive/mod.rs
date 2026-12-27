@@ -99,6 +99,7 @@ pub enum Runner<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
+    BudgetDeferred(psyche_types::BudgetStop),
     Quiet,
     Already,
     Held(At),
@@ -316,6 +317,9 @@ impl Driver<'_> {
                     PrivateEnd::Answer(json) => {
                         answers.push((asked, json));
                         break;
+                    }
+                    PrivateEnd::BudgetDeferred(reason) => {
+                        return Err(Outcome::BudgetDeferred(reason));
                     }
                     PrivateEnd::Unreadable => return Err(Outcome::Unreadable),
                     PrivateEnd::Refused(reason) => {

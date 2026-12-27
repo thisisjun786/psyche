@@ -242,6 +242,7 @@ pub struct Private {
 }
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum PrivateEnd {
+    BudgetDeferred(BudgetStop),
     /// Parsed as JSON and checked against the schema. Whether it is true is for the engine and the commit seat.
     Answer(Json),
     Unreadable,
@@ -384,8 +385,21 @@ pub enum Piece {
     Usage(Usage),
     End(Stop),
 }
+/// A local admission decision, never a provider refusal.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BudgetStop {
+    Tokens,
+    Cost,
+    Calls,
+    Retries,
+    Busy,
+    Unconfirmed,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ModelError {
+    /// No provider request was made. Keep the work pending.
+    BudgetDeferred(BudgetStop),
     Later {
         after_ms: Option<u64>,
     },

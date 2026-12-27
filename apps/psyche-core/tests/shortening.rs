@@ -39,6 +39,7 @@ fn configured_window_shortens_before_the_next_turn_without_showing_the_summary()
                 .env("PSYCHE_ENGINES", "none")
                 .env("PSYCHE_FORMAT", format.name())
                 .env("PSYCHE_CONTEXT_WINDOW", "18384")
+                .env("PSYCHE_BACKGROUND_MODEL", "small")
                 .env("ICARUS_BASE_URL", server.base_url())
                 .env("ICARUS_API_KEY", "local")
                 .args(["run", "--session", "long", "--model", "fixture", prompt])
@@ -53,6 +54,9 @@ fn configured_window_shortens_before_the_next_turn_without_showing_the_summary()
         assert!(answer.contains("final answer"));
         let sent = server.requests();
         assert_eq!(sent.len(), 3);
+        assert_eq!(sent[0]["model"], "fixture");
+        assert_eq!(sent[1]["model"], "small");
+        assert_eq!(sent[2]["model"], "fixture");
         let summary = sent[1].to_string();
         assert!(summary.contains("old inventory"));
         assert!(summary.contains("concise handoff"));

@@ -312,6 +312,12 @@ impl Driver {
         }
         // A change in history invalidates summary text, never a provider wait.
         if let Some(error) = report.error.take_if(|e| !matches!(e, ModelError::TooLong)) {
+            if !overflow && let ModelError::BudgetDeferred(reason) = error {
+                self.failure(format!(
+                    "Summary deferred by background budget ({reason:?})."
+                ));
+                return self.send_unshortened(report).await;
+            }
             if !overflow && matches!(error, ModelError::Later { .. }) && !self.run.can_retry() {
                 return self.send_unshortened(report).await;
             }

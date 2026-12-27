@@ -2,7 +2,9 @@
 //! Installation recovery for the PostgreSQL seat and registered product tables.
 //! Only the trusted registration supplies SQL identifiers. Archive contents are data.
 mod archive;
+mod backups;
 mod copies;
+pub use backups::Backups;
 pub mod forge;
 mod ledger;
 mod postgres;
@@ -49,7 +51,8 @@ fn digest(bytes: &[u8]) -> Sha256 {
 
 /// Conversation, Derived and Files rows have (seat bigint, source text).
 /// Originals have independent provenance, e.g. events in the simulated world.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Role {
     Conversation,
     Permission,
@@ -69,6 +72,7 @@ struct Table {
 
 #[derive(Clone)]
 pub struct Plan {
+    set_id: Option<String>,
     tables: Vec<Table>,
     forge: Option<forge::Forge>,
 }
@@ -125,6 +129,7 @@ impl Plan {
             return Err(Error::Registration);
         }
         Ok(Self {
+            set_id: None,
             tables,
             forge: None,
         })
@@ -149,6 +154,9 @@ impl Plan {
         self.lock_tables(&tx, mode).await?;
         postgres::configure(&tx).await?;
         let plan = self.registered(&tx, mode).await?;
+        if self.set_id.is_some() {
+            plan.check_registration(&tx).await?;
+        }
         Ok((tx, plan))
     }
 

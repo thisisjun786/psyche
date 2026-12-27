@@ -74,3 +74,22 @@ fn a_live_reader_rejects_joint_rollback_of_the_log_and_its_witness() {
     fs::write(witness, previous.1).unwrap();
     assert!(matches!(reader.checkpoint(), Err(Error::Ledger)));
 }
+
+#[test]
+fn tracked_checkpoint_outlives_both_ledger_files() {
+    let dir = Temp::new();
+    let host = Temp::new();
+    let checkpoint = host.0.join("checkpoint");
+    let log = Ledger::create_tracked(&dir.0, &checkpoint).unwrap();
+    let file = dir.0.join("recovery.log");
+    let witness = dir.0.join("recovery.head");
+    let previous = (fs::read(&file).unwrap(), fs::read(&witness).unwrap());
+    log.withdraw(&log.id().to_string(), "seat", "source")
+        .unwrap();
+    Ledger::open_tracked(&dir.0, &checkpoint).unwrap();
+    fs::write(file, previous.0).unwrap();
+    fs::write(witness, previous.1).unwrap();
+    assert!(Ledger::open_tracked(&dir.0, &checkpoint).is_err());
+    fs::remove_file(&checkpoint).unwrap();
+    assert!(Ledger::open_tracked(&dir.0, &checkpoint).is_err());
+}

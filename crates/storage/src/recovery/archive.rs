@@ -163,6 +163,9 @@ impl Plan {
         fs::create_dir(set).await?;
         let target = LargeFiles::built_in(set.to_owned());
         let mut manifest = format!("psyche-backup-v{SNAPSHOT_VERSION}\n");
+        if let Some(id) = &self.set_id {
+            manifest.push_str(&format!("set\t{id}\n"));
+        }
         for t in &self.tables {
             let schema = t.schema(tx).await?;
             let (hash, rows) = t.export(tx, set).await?;
@@ -221,6 +224,11 @@ impl Plan {
             return Err(Error::Mismatch(format!(
                 "unsupported snapshot version {found}, expected {SNAPSHOT_VERSION}"
             )));
+        }
+        if let Some(id) = &self.set_id
+            && lines.next() != Some(format!("set\t{id}").as_str())
+        {
+            return Err(Error::Mismatch("backup time".into()));
         }
         let mut tables = Vec::new();
         // Offline verification can read sealed product parts without a database.
@@ -284,6 +292,39 @@ impl Plan {
             check(&set.join(key), hash, Some(size)).await?;
             objects.insert(key.to_owned(), size);
         }
+        if self.set_id.is_some() {
+            // Retention may only remove files owned by this exact backup.
+            // Check directory entries too, including symlinks and extra files.
+            let mut expected = std::collections::HashSet::from([set.join("manifest")]);
+            expected.extend(self.tables.iter().map(|t| t.path(set)));
+            expected.extend(objects.keys().map(|key| set.join(key)));
+            expected.extend(
+                bundles
+                    .keys()
+                    .map(|key| set.join("git").join(key.to_string())),
+            );
+            let mut folders = vec![set.to_owned()];
+            while let Some(folder) = folders.pop() {
+                let mut entries = fs::read_dir(&folder).await?;
+                while let Some(entry) = entries.next_entry().await? {
+                    let kind = entry.file_type().await?;
+                    if kind.is_dir()
+                        && folder == set
+                        && matches!(
+                            entry.file_name().to_str(),
+                            Some("git" | "files" | "brain" | "partial")
+                        )
+                    {
+                        folders.push(entry.path());
+                    } else if !kind.is_file() || !expected.remove(&entry.path()) {
+                        return Err(Error::Mismatch(entry.path().display().to_string()));
+                    }
+                }
+            }
+            if !expected.is_empty() {
+                return Err(bad());
+            }
+        }
         Ok(Manifest {
             tables,
             objects,
@@ -315,6 +356,7 @@ async fn only_authenticated_manifests_report_unsupported_versions() {
     fs::create_dir(&dir).await.unwrap();
     let log = super::Ledger::create(&dir).unwrap();
     let plan = Plan {
+        set_id: None,
         tables: Vec::new(),
         forge: None,
     };

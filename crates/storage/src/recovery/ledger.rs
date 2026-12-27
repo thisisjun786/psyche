@@ -25,6 +25,7 @@ pub struct Ledger {
     file: PathBuf,
     id: Uuid,
     floor: Arc<Mutex<Sha256>>,
+    checkpoint: Option<PathBuf>,
 }
 
 /// A review is specific to one restore, even when restoring the same set twice.
@@ -50,6 +51,7 @@ pub(super) struct Locked {
     file: LedgerFile,
     witness: PathBuf,
     floor: Arc<Mutex<Sha256>>,
+    checkpoint: Option<PathBuf>,
     head: Sha256,
     pub withdrawals: Vec<(String, String)>,
     pub seals: HashSet<Sha256>,
@@ -152,6 +154,9 @@ impl Locked {
             .write_all(format!("{next}\t{entry}\n").as_bytes())?;
         self.file.0.sync_all()?;
         publish(&self.witness, next)?;
+        if let Some(path) = &self.checkpoint {
+            publish(path, next)?;
+        }
         *self.floor.lock().map_err(|_| Error::Ledger)? = next;
         self.head = next;
         Ok(())
@@ -204,14 +209,54 @@ impl Ledger {
         Ok(Self {
             file,
             id: ledger,
+            checkpoint: None,
             floor: Arc::new(Mutex::new(digest(header.as_bytes()))),
         })
+    }
+
+    /// Track every acknowledged event in an independently retained host file.
+    /// All writers of this installation must use open_tracked on restart.
+    pub fn create_tracked(folder: &Path, checkpoint: &Path) -> Result<Self> {
+        if checkpoint.try_exists()? {
+            return Err(Error::Ledger);
+        }
+        let mut log = Self::create(folder)?;
+        let mut file = File::create_new(checkpoint)?;
+        file.write_all(&log.checkpoint()?.head.0)?;
+        file.sync_all()?;
+        File::open(checkpoint.parent().ok_or(Error::Ledger)?)?.sync_all()?;
+        log.checkpoint = Some(checkpoint.into());
+        Ok(log)
+    }
+
+    pub fn open_tracked(folder: &Path, checkpoint: &Path) -> Result<Self> {
+        let file = folder.join("recovery.log");
+        let header = BufReader::new(File::open(&file).map_err(|_| Error::Ledger)?)
+            .lines()
+            .next()
+            .ok_or(Error::Ledger)??;
+        let id = header
+            .strip_prefix("psyche-recovery-v1\t")
+            .and_then(|s| s.parse().ok())
+            .ok_or(Error::Ledger)?;
+        let head = std::fs::read(checkpoint).map_err(|_| Error::Ledger)?;
+        let log = Self {
+            file,
+            id,
+            floor: Arc::new(Mutex::new(Sha256(
+                head.try_into().map_err(|_| Error::Ledger)?,
+            ))),
+            checkpoint: Some(checkpoint.into()),
+        };
+        log.lock()?;
+        Ok(log)
     }
 
     pub fn open(folder: &Path, floor: Checkpoint) -> Result<Self> {
         let log = Self {
             file: folder.join("recovery.log"),
             id: floor.ledger,
+            checkpoint: None,
             floor: Arc::new(Mutex::new(floor.head)),
         };
         log.lock()?;
@@ -308,7 +353,13 @@ impl Ledger {
             }
         }
         let witness = self.file.with_extension("head");
-        if !matched || std::fs::read(&witness)? != head.0 {
+        if !matched
+            || std::fs::read(&witness).map_err(|_| Error::Ledger)? != head.0
+            || self
+                .checkpoint
+                .as_ref()
+                .is_some_and(|path| !std::fs::read(path).is_ok_and(|value| value == head.0))
+        {
             return Err(Error::Ledger);
         }
         let mut blocked = Blocked::default();
@@ -320,6 +371,7 @@ impl Ledger {
         *self.floor.lock().map_err(|_| Error::Ledger)? = head;
         Ok(Locked {
             floor: self.floor.clone(),
+            checkpoint: self.checkpoint.clone(),
             file,
             witness,
             head,

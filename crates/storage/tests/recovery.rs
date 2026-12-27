@@ -1337,3 +1337,68 @@ async fn unsupported_seat_history_stops_restore_before_import() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn rotation_only_prunes_verified_sets_and_keeps_foreign_directories() {
+    use psyche_storage::recovery::Backups;
+    databases(|mut source, _, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let folder = dir.0.join("sets");
+        fs::create_dir(&folder).unwrap();
+        let foreign = folder.join("personal");
+        fs::create_dir(&foreign).unwrap();
+        let mut backups = Backups::open(
+            &folder,
+            plan(),
+            log,
+            60.try_into().unwrap(),
+            2.try_into().unwrap(),
+        )
+        .unwrap();
+        source
+            .batch_execute("CREATE TABLE app.unregistered (message text)")
+            .await
+            .unwrap();
+        assert!(backups.run(&mut source, &files, false).await.is_err());
+        assert!(backups.list().unwrap().is_empty());
+        source
+            .batch_execute("DROP TABLE app.unregistered")
+            .await
+            .unwrap();
+        let first = backups
+            .run(&mut source, &files, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            backups
+                .run(&mut source, &files, false)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let second = backups
+            .run(&mut source, &files, true)
+            .await
+            .unwrap()
+            .unwrap();
+        let third = backups
+            .run(&mut source, &files, true)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(foreign.exists());
+        assert!(!folder.join(first).exists());
+        assert_eq!(backups.list().unwrap(), [second.clone(), third.clone()]);
+        let extra = folder.join(&second).join("unrelated");
+        fs::write(&extra, "belongs to the operator").unwrap();
+        assert!(backups.run(&mut source, &files, true).await.is_err());
+        assert!(extra.exists());
+        fs::remove_file(extra).unwrap();
+        fs::write(folder.join(&third).join("app.chat.copy"), "damaged").unwrap();
+        assert!(backups.run(&mut source, &files, true).await.is_err());
+        assert!(folder.join(second).exists());
+        assert!(backups.verify("../personal").await.is_err());
+    })
+    .await;
+}

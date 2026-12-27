@@ -147,6 +147,42 @@ struct Survivors {
 }
 
 impl Plan {
+    /// A managed backup must cover the dedicated product database. A folder
+    /// journal cannot be reconstructed from its PostgreSQL binding alone.
+    pub async fn check_registration(&self, db: &impl tokio_postgres::GenericClient) -> Result<()> {
+        let mut expected: std::collections::BTreeSet<_> =
+            self.tables.iter().map(|t| t.name.as_str()).collect();
+        expected.insert("psyche_seat.migrations");
+        for row in db
+            .query(
+                "SELECT quote_ident(n.nspname)||'.'||quote_ident(c.relname)
+             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+             WHERE c.relkind IN ('r','p','f') AND n.nspname !~ '^pg_'
+             AND n.nspname <> 'information_schema'",
+                &[],
+            )
+            .await?
+        {
+            let name: &str = row.try_get(0)?;
+            if !expected.remove(name) {
+                return Err(Error::Mismatch(format!("unregistered table {name}")));
+            }
+        }
+        if let Some(name) = expected.first() {
+            return Err(Error::Mismatch(format!("missing table {name}")));
+        }
+        if db
+            .query_opt("SELECT FROM psyche_seat.journals LIMIT 1", &[])
+            .await?
+            .is_some()
+        {
+            return Err(Error::Mismatch(
+                "file-backed conversation journals need a separate recovery path".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn names(&self) -> String {
         self.tables
             .iter()
@@ -255,6 +291,9 @@ impl Plan {
             .ne(manifest.tables.iter().map(|p| &p.name))
         {
             return Err(Error::Registration);
+        }
+        if self.set_id.is_some() {
+            self.check_registration(tx).await?;
         }
         for (t, part) in self.tables.iter().zip(&manifest.tables) {
             if t.schema(tx).await? != part.schema {

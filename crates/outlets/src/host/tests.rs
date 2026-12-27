@@ -23,7 +23,7 @@ fn open() -> Slot<Mailbox> {
 #[derive(Default)]
 struct Mailbox {
     received: Vec<(Delivery, String)>,
-    stopping: bool,
+    stops: usize,
     closed: bool,
 }
 
@@ -37,8 +37,8 @@ impl Work for Mailbox {
     }
 
     fn stop(&mut self) -> bool {
-        self.stopping = !self.closed;
-        self.stopping
+        self.stops += 1;
+        !self.closed && self.stops == 1
     }
 }
 
@@ -92,9 +92,12 @@ fn only_the_named_live_run_can_receive_words_or_stop() {
             (Delivery::Immediate, "berth".into())
         ]
     );
-    assert!(!slot.work().unwrap().stopping);
+    assert_eq!(slot.work().unwrap().stops, 0);
     assert!(send(&mut slot, json!({"type":"stop","id":8,"run":current})).is_none());
-    assert!(slot.work().unwrap().stopping);
+    assert_eq!(slot.work().unwrap().stops, 1);
+    rejected(send(&mut slot, json!({"type":"stop","id":11,"run":old})));
+    assert!(send(&mut slot, json!({"type":"stop","id":12,"run":current})).is_none());
+    assert_eq!(slot.work().unwrap().stops, 2);
     rejected(send(&mut slot, words(9, current, "follow")));
     rejected(send(
         &mut slot,

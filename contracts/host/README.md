@@ -26,7 +26,7 @@ Route extension events separately and never infer completion from them.
 | start | Send a prompt while idle. Use a new request ID on every line. |
 | running | Use the run token from the acceptance or status on this connection. |
 | interrupt / follow | Send words only to that run, immediately or after its current work. Never retry them as a new prompt. |
-| cancel / stopping | Request stop and keep reading. A list of remaining calls, even an empty one, does not confirm exit. |
+| cancel / stopping | Stop sending words. After `still_running`, another stop with a fresh ID for the same run can confirm exit. Keep reading until a terminal event. |
 | inspect / idle | Read a snapshot. A null run means idle. Status ID zero announces resumed work. |
 | preview | Display the text without committing an answer. |
 | completed / stopped / failed | End only the named run. Discard late input and results. |

@@ -15,7 +15,8 @@ pub use wire::{Direction, decode, max_request_bytes};
 pub trait Work {
     fn words(&mut self, when: Delivery, text: &str) -> bool;
     /// Return true if cancellation won. Return false if the run already
-    /// committed its end and that event is still in transit.
+    /// committed its end and that event is still in transit. A repeated
+    /// stop checks for exit without repeating the work.
     fn stop(&mut self) -> bool;
 }
 
@@ -112,16 +113,23 @@ impl<W: Work> Slot<W> {
                 let Some(active) = &mut self.active else {
                     return reject(Some(id), "No active run.");
                 };
-                if frame["run"] != active.run || active.phase != Phase::Live {
+                if frame["run"] != active.run || active.phase == Phase::EndInTransit {
                     return reject(Some(id), "No matching live run.");
                 }
                 if meaning == "cancel" {
-                    active.phase = if active.work.stop() {
-                        Phase::Cancelling
-                    } else {
-                        Phase::EndInTransit
-                    };
+                    let cancelled = active.work.stop();
+                    // A recheck cannot undo a cancellation that already won.
+                    if active.phase == Phase::Live {
+                        active.phase = if cancelled {
+                            Phase::Cancelling
+                        } else {
+                            Phase::EndInTransit
+                        };
+                    }
                     return None;
+                }
+                if active.phase == Phase::Cancelling {
+                    return reject(Some(id), "Run is stopping.");
                 }
                 let when = if meaning == "interrupt" {
                     Delivery::Immediate

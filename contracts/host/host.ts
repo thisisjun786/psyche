@@ -70,7 +70,7 @@ export class Connection {
     const meaning = decode('request', frame)
     if (!this.#ready || meaning === 'invalid') throw new Error('Invalid request or missing greeting.')
     if (meaning === 'start' && this.#run !== null) throw new Error('Run in progress.')
-    if ('run' in frame && (this.#run !== frame.run || this.#stopping)) {
+    if ('run' in frame && (this.#run !== frame.run || (this.#stopping && meaning !== 'cancel'))) {
       throw new Error('No matching live run.')
     }
     const line = JSON.stringify(frame) + '\n'

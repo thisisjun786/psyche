@@ -56,7 +56,7 @@ fn batch<'a>(
         .collect();
     let vocabulary: Vec<_> = labels
         .iter()
-        .map(|(name, k)| (name, k.map(|r| r.seq)))
+        .map(|(name, rows)| (name, rows.keys().collect::<Vec<_>>()))
         .collect();
     let key = json!(["concept-v3", m.holder, fiction, vocabulary, sources]).to_string();
     let schema = json!({

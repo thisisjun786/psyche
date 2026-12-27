@@ -336,8 +336,11 @@ impl Driver {
             if self.app.child && self.app.parts.external_tool.is_some() && self.app.hands.is_some()
             {
                 let (reason, receipts) = psyche_children::worker::settlement(self.session.items()?);
-                // A later model failure cannot settle an unknown effect either.
-                if self.run.why == Why::Answer || reason == "unknown" {
+                // A failed or exhausted follow-up cannot erase verified work.
+                // Stops still suppress success and unknown effects always win.
+                if matches!(self.run.why, Why::Answer | Why::ModelFailed | Why::Limit)
+                    || reason == "unknown"
+                {
                     why = reason.into();
                     answer = receipts;
                 }

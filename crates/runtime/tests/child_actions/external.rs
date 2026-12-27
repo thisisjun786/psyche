@@ -20,6 +20,13 @@ impl Model for Propose {
         Box::pin(async move {
             let text = std::str::from_utf8(&wire.bytes).unwrap();
             let parent = text.contains("assign report");
+            if !parent && text.contains("tool_result") {
+                match self.0 {
+                    "offline" => return Err(ModelError::Fatal("offline".into())),
+                    "exhaust" => return Err(ModelError::Later { after_ms: Some(1) }),
+                    _ => {}
+                }
+            }
             let retry = ((!parent && self.0 == "crash") || (parent && self.0 == "repeat"))
                 && text.contains("tool_result")
                 && !text.contains("retry");
@@ -95,6 +102,10 @@ impl Scene {
         external::install(&mut parts, "write".into(), program, state, protocol, send);
         parts.hidden = vec!["secret-password".into()];
         let mut settings = opening(dir.path(), Format::Messages);
+        if mode == "limit" {
+            // One parent request leaves the child just its worker call.
+            settings.grant.limits.turns = 2;
+        }
         let mut key = parent();
         if protocol == Protocol::JsonRpc {
             key.owner = Owner::new("editor", "author", "reviewer").unwrap();
@@ -405,11 +416,14 @@ fn supervisor_confines_real_workers() {
 }
 
 #[tokio::test]
-async fn child_prose_cannot_replace_a_verified_receipt() {
+async fn child_prose_or_model_failure_cannot_replace_a_verified_receipt() {
     for (mode, outcome) in [
         ("skip", ChildHow::Failed),
         ("masked", ChildHow::Unknown),
         ("ok", ChildHow::Done),
+        ("offline", ChildHow::Done),
+        ("exhaust", ChildHow::Done),
+        ("limit", ChildHow::Done),
     ] {
         let scene = Scene::start(mode, Protocol::JsonLines).await;
         let child = scene.finish().await;
@@ -421,7 +435,7 @@ async fn child_prose_cannot_replace_a_verified_receipt() {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(settled.how, outcome);
+        assert_eq!(settled.how, outcome, "{mode}");
         if outcome == ChildHow::Done {
             assert_eq!(settled.result, result(&child).1);
         } else {

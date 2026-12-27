@@ -247,8 +247,9 @@ descendants. It compares each nonempty text file byte for byte and returns
 the verified contents in the journal result. Cancellation closes the control
 pipe. Missing termination evidence keeps the stop unconfirmed. A missing
 or invalid receipt leaves effects unknown and prevents automatic retry.
-The parent receives verified receipts in journal order. A model answer
-cannot replace them. Masking that changes a receipt makes it uncertain.
+The parent receives verified receipts in journal order, even if the next
+model call fails or the child runs out of turns. A model answer cannot
+replace them. Masking that changes a receipt makes it uncertain.
 Re-delegating the same task after uncertainty requires a risk decision,
 even with a new child name.
 

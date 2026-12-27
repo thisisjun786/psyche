@@ -115,24 +115,34 @@ impl Billing<'_> {
         if let Some(emit) = &self.route.emit {
             emit(RiyaReceipt {
                 measurement: measurement.clone(),
-                prompt_tokens: self.prompt,
+                prompt_tokens: self.prompt.or_else(|| {
+                    let usage = &measurement.usage;
+                    usage.input?.checked_add(usage.cache_read?)
+                }),
                 cost_usd: self.cost,
             });
         }
     }
 
     fn observe(&mut self, usage: &mut Usage, value: &Value) {
-        self.prompt = value["prompt_tokens"].as_u64().or(self.prompt);
-        usage.cache_read = value["prompt_tokens_details"]["cached_tokens"]
+        let prompt = value["prompt_tokens"].as_u64();
+        let hits = value["prompt_tokens_details"]["cached_tokens"]
             .as_u64()
-            .or_else(|| value["prompt_cache_hit_tokens"].as_u64())
-            .or(usage.cache_read);
-        usage.input = self
-            .prompt
-            .zip(usage.cache_read)
-            .and_then(|(total, read)| total.checked_sub(read))
-            .or_else(|| value["prompt_cache_miss_tokens"].as_u64())
-            .or(usage.input);
+            .or_else(|| value["prompt_cache_hit_tokens"].as_u64());
+        usage.cache_read = hits.or(usage.cache_read);
+        if let Some(misses) = value["prompt_cache_miss_tokens"].as_u64() {
+            // A fresh plain count supersedes any earlier total. Derive a
+            // missing total only at the end, as hits can arrive separately.
+            usage.input = Some(misses);
+            self.prompt = prompt;
+        } else if prompt.is_some() || hits.is_some() {
+            self.prompt = prompt.or(self.prompt);
+            usage.input = self
+                .prompt
+                .zip(usage.cache_read)
+                .and_then(|(total, read)| total.checked_sub(read))
+                .or(usage.input);
+        }
         usage.output = value["completion_tokens"].as_u64().or(usage.output);
         for reported in [&value["cost_usd"], &value["cost"]] {
             let amount = match reported {

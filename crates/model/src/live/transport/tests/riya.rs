@@ -494,6 +494,38 @@ async fn refusal_withholds_calls_and_preserves_deepseek_counts() {
 }
 
 #[tokio::test]
+async fn newer_cache_misses_replace_a_stale_prompt_total_even_on_errors() {
+    let mut f = Fixture::new().await;
+    let first = json!({"choices":[],"usage":{"prompt_tokens":10,"prompt_cache_hit_tokens":2}});
+    let fresh = json!({"prompt_cache_miss_tokens":12,"prompt_cache_hit_tokens":3});
+    let error = json!({"error":{"code":"server_error","usage":fresh}});
+    let failed = f
+        .exchange(&format!("{HEAD}data: {first}\n\ndata: {error}\n\n"))
+        .await;
+    assert_eq!(failed.result, Err(later()));
+    assert_eq!(
+        (failed.journal.plain, failed.journal.read),
+        (Some(12), Some(3))
+    );
+    assert_eq!(failed.bill.prompt_tokens, Some(15));
+
+    let misses = json!({"choices":[],"usage":{"prompt_cache_miss_tokens":12}});
+    let hits = json!({"choices":[],"usage":{"prompt_cache_hit_tokens":3}});
+    let stop = json!({"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"completion_tokens":1}});
+    let completed = f
+        .exchange(&format!(
+            "{HEAD}data: {first}\n\ndata: {misses}\n\ndata: {hits}\n\ndata: {stop}\n\n{DONE}"
+        ))
+        .await;
+    assert!(completed.result.is_ok());
+    assert_eq!(
+        (completed.journal.plain, completed.journal.read),
+        (Some(12), Some(3))
+    );
+    assert_eq!(completed.bill.prompt_tokens, Some(15));
+}
+
+#[tokio::test]
 async fn a_missing_cost_does_not_erase_a_reported_amount() {
     let mut f = Fixture::new().await;
     let usage = json!({"choices":[],"usage":{"cost_usd":null,"cost":0.0123}});

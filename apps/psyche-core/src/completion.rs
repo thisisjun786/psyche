@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! File and delivery evidence for a host-authorized, ordered recipe.
+//! File and delivery evidence for host-authorized recipes and concurrent work.
 //! The host owns the output directory and receipt lookup. Neither a model
 //! response nor the contents of an output file can supply a receipt.
 mod ledger;
+mod orchestration;
+
+pub use orchestration::{Goal, Outcome, Progress, Status, Task};
 
 use ledger::Ledger;
 use psyche_outlets::commit::Commit;
@@ -20,13 +23,13 @@ use std::{
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Part {
     Text(String),
     Use(String),
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub id: String,
     /// Results that must actually be consumed for the work to be complete.
@@ -43,6 +46,26 @@ impl Step {
             parts: vec![Part::Text(text.into())],
             send_to: None,
         }
+    }
+
+    fn compose<'a>(
+        &self,
+        ledger: &Ledger<'_>,
+        input: impl Fn(&str) -> Result<&'a Output>,
+    ) -> Result<(Vec<u8>, BTreeMap<String, u64>)> {
+        let mut bytes = Vec::new();
+        let mut used = BTreeMap::new();
+        for part in &self.parts {
+            match part {
+                Part::Text(text) => bytes.extend_from_slice(text.as_bytes()),
+                Part::Use(id) => {
+                    let input = input(id)?;
+                    bytes.extend(input.read(ledger)?);
+                    used.insert(id.clone(), input.revision);
+                }
+            }
+        }
+        Ok((bytes, used))
     }
 }
 
@@ -131,21 +154,11 @@ impl Edition {
                     report.unused.push((step.id.clone(), id.clone()));
                 }
             }
-            let Some(destination) = &step.send_to else {
+            let Some(dispatch) = output.dispatch(ledger) else {
                 continue;
             };
-            let dispatch = Dispatch {
-                owner: ledger.owner.clone(),
-                work: ledger.id.clone(),
-                step: step.id.clone(),
-                revision: output.revision,
-                digest: output.digest.clone(),
-                destination: destination.clone(),
-            };
             match lookup(&dispatch) {
-                Some(r) if r.dispatch == dispatch && !r.confirmation.trim().is_empty() => {
-                    report.receipts.push(r)
-                }
+                Some(r) if r.confirms(&dispatch) => report.receipts.push(r),
                 _ => report.pending.push(dispatch),
             }
         }
@@ -183,18 +196,7 @@ impl Edition {
     }
 
     fn render(&mut self, ledger: &Ledger<'_>, step: Step, fence: u64) -> Result<()> {
-        let mut bytes = Vec::new();
-        let mut used = BTreeMap::new();
-        for part in &step.parts {
-            match part {
-                Part::Text(text) => bytes.extend_from_slice(text.as_bytes()),
-                Part::Use(id) => {
-                    let input = self.output(id)?;
-                    bytes.extend(input.read(ledger)?);
-                    used.insert(id.clone(), input.revision);
-                }
-            }
-        }
+        let (bytes, used) = step.compose(ledger, |id| self.output(id))?;
         let output = Output {
             step,
             revision: self.revision,
@@ -202,15 +204,7 @@ impl Edition {
             digest: digest(&bytes),
             used,
         };
-        let mut file = File::options()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(output.path(ledger))
-            .map_err(|_| "cannot create output")?;
-        file.write_all(&bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|_| "cannot save output")?;
+        output.write(ledger, &bytes)?;
         self.outputs.push(output);
         Ok(())
     }
@@ -220,7 +214,36 @@ fn digest(bytes: &[u8]) -> String {
     base16ct::lower::encode_string(&Sha256::digest(bytes))
 }
 
+impl Receipt {
+    fn confirms(&self, dispatch: &Dispatch) -> bool {
+        self.dispatch == *dispatch && !self.confirmation.trim().is_empty()
+    }
+}
+
 impl Output {
+    fn dispatch(&self, ledger: &Ledger<'_>) -> Option<Dispatch> {
+        Some(Dispatch {
+            owner: ledger.owner.clone(),
+            work: ledger.id.clone(),
+            step: self.step.id.clone(),
+            revision: self.revision,
+            digest: self.digest.clone(),
+            destination: self.step.send_to.clone()?,
+        })
+    }
+
+    fn write(&self, ledger: &Ledger<'_>, bytes: &[u8]) -> Result<()> {
+        let mut file = File::options()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(self.path(ledger))
+            .map_err(|_| "cannot create output")?;
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|_| "cannot save output")
+    }
+
     fn path(&self, ledger: &Ledger<'_>) -> PathBuf {
         // The seat fence keeps a crashed or superseded writer's files separate.
         let owner = &ledger.owner;
@@ -283,9 +306,9 @@ impl Records {
             return Err("empty recipe");
         }
         let ledger = Ledger::start(self.seat.as_ref(), self.owner.clone(), id, directory).await?;
-        let log = ledger.read().await?;
+        let mut log = ledger.read().await?;
         let edition = ledger
-            .write("edition", 1, &log, |fence| {
+            .write("edition", 1, &mut log, |fence, _| {
                 let mut edition = Edition {
                     location: ledger.location()?,
                     revision: 1,
@@ -327,7 +350,7 @@ impl Work<'_> {
         &mut self,
         mut lookup: impl FnMut(&Dispatch) -> Option<Receipt>,
     ) -> Result<Report> {
-        let log = self.ledger.current(self.edition.revision).await?;
+        let mut log = self.ledger.current(self.edition.revision).await?;
         self.edition.verify(&self.ledger)?;
         let last = log.history.last();
         if let Some(done) = last.filter(|r| r.revision == self.edition.revision) {
@@ -342,7 +365,7 @@ impl Work<'_> {
             return Ok(report);
         }
         self.ledger
-            .write("completed", report.revision, &log, |_| {
+            .write("completed", report.revision, &mut log, |_, _| {
                 // Lookup may have taken time or changed the directory.
                 self.edition.verify(&self.ledger)?;
                 Ok(report)
@@ -352,7 +375,7 @@ impl Work<'_> {
 
     /// Replace one literal value after completion, then follow recorded reads in order.
     pub async fn correct(&mut self, id: &str, value: &str, reason: &str) -> Result<Vec<String>> {
-        let log = self.ledger.current(self.edition.revision).await?;
+        let mut log = self.ledger.current(self.edition.revision).await?;
         if log.history.last().map(|r| r.revision) != Some(self.edition.revision) {
             return Err("only completed work can be corrected");
         }
@@ -370,7 +393,7 @@ impl Work<'_> {
         let mut changed = Vec::new();
         let edition = self
             .ledger
-            .write("edition", revision, &log, |fence| {
+            .write("edition", revision, &mut log, |fence, _| {
                 let mut next = Edition {
                     location: self.edition.location,
                     revision,

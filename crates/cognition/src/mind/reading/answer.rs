@@ -183,6 +183,8 @@ impl Context<'_> {
             about: item.about,
             held: Span::default(),
             said_at: None,
+            utc_offset_min: None,
+            held_utc_offset_min: None,
             learned_at: now,
             fiction: self.fiction,
             always: false,

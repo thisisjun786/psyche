@@ -212,6 +212,8 @@ impl Draft<'_> {
             about: vec![self.subject.into()],
             held: Span::default(),
             said_at: None,
+            utc_offset_min: None,
+            held_utc_offset_min: None,
             learned_at: now,
             fiction: self.fiction,
             always: false,

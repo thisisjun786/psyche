@@ -74,6 +74,9 @@ pub(super) fn assertion(claim: &Claim) -> bool {
 }
 
 pub(super) fn identifies(text: &str, a: &str, b: &str) -> bool {
+    // Scripts without case may attach a particle or verb directly to a name,
+    // so only a cased letter or a digit shows that the name continues.
+    let joined = |ch: char| ch.is_lowercase() || ch.is_uppercase() || ch.is_numeric();
     let text = text.trim().trim_end_matches(['.', '。', '!']);
     let (first, last) = if text.ends_with(a) { (b, a) } else { (a, b) };
     let Some(before_last) = text.strip_suffix(last) else {
@@ -85,9 +88,9 @@ pub(super) fn identifies(text: &str, a: &str, b: &str) -> bool {
     if prefix.contains(['.', ';', ':', '?', '!'])
         || matches!(between, "-" | "–")
         || prefix.contains(last)
-        || prefix.ends_with(char::is_alphanumeric)
-        || between.starts_with(char::is_alphanumeric)
-        || between.ends_with(char::is_alphanumeric)
+        || prefix.ends_with(joined)
+        || between.starts_with(joined)
+        || between.ends_with(joined)
     {
         return false;
     }

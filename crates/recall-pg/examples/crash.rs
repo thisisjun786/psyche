@@ -30,10 +30,12 @@ fn batch(n: u64) -> Result<Batch> {
     vector[0] = 1.0;
     let line = Said {
         of: None,
+        utc_offset_min: None,
         source: reference(format!("line:{n}")),
         session: "crash".into(),
         place: n,
         speaker: "writer".into(),
+        person: false,
         at: Moment(i64::try_from(n)?),
         text: format!("Line {n} contains three facts."),
     };
@@ -51,6 +53,8 @@ fn batch(n: u64) -> Result<Batch> {
             about: Vec::new(),
             held: Span::default(),
             said_at: Some(line.at),
+            utc_offset_min: line.utc_offset_min,
+            held_utc_offset_min: None,
             learned_at: line.at,
             fiction: false,
             always: false,

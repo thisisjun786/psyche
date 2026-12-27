@@ -132,10 +132,12 @@ impl Record {
         let at = held.from.ok_or("missing start")?;
         let line = Said {
             of: None,
+            utc_offset_min: None,
             source: source.clone(),
             session: format!("session-{}", (seq - 1) / 50),
             place: (seq - 1) % 50,
             speaker: "user".into(),
+            person: false,
             at,
             text: format!("{text} Please update the team calendar."),
         };
@@ -158,6 +160,8 @@ impl Record {
             }),
             held,
             said_at: Some(at),
+            utc_offset_min: line.utc_offset_min,
+            held_utc_offset_min: None,
             learned_at: at,
             always: false,
             derived_from: Vec::new(),

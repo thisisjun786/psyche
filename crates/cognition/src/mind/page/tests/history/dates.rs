@@ -16,6 +16,28 @@ fn report(kind: Kind, from: i64, to: Option<i64>) -> String {
 }
 
 #[test]
+fn local_history_uses_the_successors_day_for_the_boundary() {
+    let mut m = scene(&["The ferry used dock A.", "The ferry moved to dock B."]);
+    m.said[1].session = "later".into();
+    m.fresh[0].claim.utc_offset_min = Some(-210);
+    m.fresh[1].claim.utc_offset_min = Some(540);
+    m.fresh[0].replaced_by = Some(2);
+    m.verdicts.push((
+        3,
+        Verdict {
+            earlier: record(1),
+            later: record(2),
+            standing: Standing::Replaces(Why::Changed),
+            boundary: Some(Moment(2 * DAY - 32_400_000)),
+            learned_at: NOW,
+        },
+    ));
+    let p = Page.settled(&m, NOW).claims.remove(0);
+    assert!(p.text.starts_with("Until 1970-01-03 — "), "{}", p.text);
+    assert!(p.text.contains("since 1970-01-01"));
+}
+
+#[test]
 fn one_day_event_does_not_imply_an_end_to_its_result() {
     assert_eq!(
         report(Kind::Event, 4, Some(5)),

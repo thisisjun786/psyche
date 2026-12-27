@@ -19,10 +19,14 @@ impl Candidate<'_> {
 
     pub fn input(&self) -> Value {
         let context = |k: &Kept| {
-            json!({
+            let mut value = json!({
                 "speaker": k.claim.holder, "text": k.claim.text, "held": k.claim.held,
                 "fiction":k.claim.fiction
-            })
+            });
+            if let Some(offset) = k.claim.held_offset() {
+                value["utc_offset_min"] = json!(offset);
+            }
+            value
         };
         json!({"subject":self.subject,"peer":self.peer,
             "source":context(self.row),"related":self.other.map(context)})
@@ -45,6 +49,17 @@ impl Candidate<'_> {
             span.to = span.to.into_iter().chain(other.claim.held.to).min();
         }
         (!matches!((span.from,span.to),(Some(a),Some(b)) if a>=b)).then_some(span)
+    }
+
+    // A link has one calendar. Prefer the source of its start, then its end.
+    pub fn offset(&self, held: Span) -> Option<i32> {
+        let first = &self.row.claim;
+        if let Some(other) = self.other
+            && (held.from != first.held.from || held.from.is_none() && held.to != first.held.to)
+        {
+            return other.claim.held_offset();
+        }
+        first.held_offset()
     }
 }
 

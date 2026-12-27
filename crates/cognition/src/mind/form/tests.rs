@@ -9,6 +9,7 @@ fn lines(texts: &[&str]) -> Vec<Said> {
         .enumerate()
         .map(|(i, text)| Said {
             of: None,
+            utc_offset_min: None,
             source: Ref {
                 id: format!("secret-{i}"),
                 revision: 7,
@@ -16,6 +17,7 @@ fn lines(texts: &[&str]) -> Vec<Said> {
             session: "one".into(),
             place: i.try_into().unwrap(),
             speaker: "Assistant".into(),
+            person: true,
             at: Moment(-1),
             text: (*text).into(),
         })
@@ -62,6 +64,97 @@ fn finish(draft: &Draft, verdicts: Value) -> Formed {
             answer: &answer,
         }])
         .unwrap()
+}
+
+#[test]
+fn explicit_utc_keeps_the_original_prompts_and_input() {
+    let owner = Owner::new("one", "two", "three").unwrap();
+    let requests = |offset| {
+        let mut rows = lines(&["Remember this."]);
+        rows[0].utc_offset_min = offset;
+        let chunk = &chunks(&rows, 0, false)[0];
+        let mut raw = item(1, &rows[0].text);
+        raw["always"] = json!(true);
+        let draft = draw(chunk, json!([raw]));
+        (chunk.request(&model(&owner)), draft.checks()[0].clone())
+    };
+    assert_eq!(requests(None), requests(Some(0)));
+}
+
+#[test]
+fn local_yesterday_at_five_in_the_morning_is_leap_day() {
+    let mut rows = lines(&["I arrived yesterday."]);
+    rows[0].at = Moment(1_709_236_800_000);
+    rows[0].utc_offset_min = Some(540);
+    let chunk = &chunks(&rows, 0, false)[0];
+    let owner = Owner::new("one", "two", "three").unwrap();
+    let request = chunk.request(&model(&owner));
+    let input: Value = serde_json::from_str(&request.input).unwrap();
+    assert_eq!(input["new"][0]["date"], "2024-03-01");
+    assert!(request.instructions.contains("local date"));
+    let mut raw = item(1, &rows[0].text);
+    raw["text"] = json!("I arrived on 2024-02-29.");
+    raw["from"] = json!("2024-02-29");
+    raw["through"] = json!("2024-02-29");
+    raw["always"] = json!(true);
+    let draft = draw(chunk, json!([raw]));
+    let check = &draft.checks()[0];
+    let input: Value = serde_json::from_str(&check.input).unwrap();
+    assert_eq!(input["date"], "2024-03-01");
+    assert!(check.instructions.contains("local date"));
+    let result = finish(&draft, json!([{"number":1,"verdict":"supported"}]));
+    let claim = &result.claims[0];
+    assert_eq!(claim.said_at, Some(rows[0].at));
+    assert_eq!(claim.utc_offset_min, Some(540));
+    assert_eq!(claim.held.from, Some(Moment(1_709_132_400_000)));
+    assert_eq!(claim.held.to, Some(Moment(1_709_218_800_000)));
+}
+
+#[test]
+fn local_today_changes_at_year_end_between_eleven_and_one() {
+    let mut rows = lines(&["Today", "Today", "Today"]);
+    for (row, (ms, offset)) in rows.iter_mut().zip([
+        (1_735_653_600_000, 540),
+        (1_735_660_800_000, 540),
+        (1_735_660_800_000, -210),
+    ]) {
+        row.at = Moment(ms);
+        row.utc_offset_min = Some(offset);
+    }
+    let items: Vec<_> = ["2024-12-31", "2025-01-01", "2024-12-31"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, day)| {
+            let mut raw = item(i + 1, "Today");
+            raw["always"] = json!(true);
+            raw["from"] = json!(day);
+            raw["through"] = json!(day);
+            raw
+        })
+        .collect();
+    let draft = draw(&chunks(&rows, 0, false)[0], json!(items));
+    let input: Value = serde_json::from_str(&draft.checks()[0].input).unwrap();
+    assert_eq!(input["lines"][1][3], "2025-01-01");
+    assert_eq!(input["lines"][2].as_array().unwrap().len(), 3);
+    let starts = [1_735_570_800_000, 1_735_657_200_000, 1_735_615_800_000];
+    for (entry, start) in draft.entries.iter().zip(starts) {
+        assert_eq!(entry.claim.held.from, Some(Moment(start)));
+        assert_eq!(entry.claim.held.to, Some(Moment(start + 86_400_000)));
+    }
+}
+
+#[test]
+fn local_midnights_include_fractional_hours_and_open_bounds() {
+    for offset in [-210, 330, 345, 0] {
+        let mut rows = lines(&["Today"]);
+        rows[0].utc_offset_min = Some(offset);
+        let mut raw = item(1, "Today");
+        raw["from"] = json!("1970-01");
+        let draft = draw(&chunks(&rows, 0, false)[0], json!([raw]));
+        let span = draft.entries[0].claim.held;
+        assert_eq!(span.from, Some(Moment(-i64::from(offset) * 60_000)));
+        assert_eq!(span.to, None);
+    }
 }
 
 #[test]
@@ -156,6 +249,7 @@ fn only_the_persons_standing_request_can_survive_review_as_always() {
         "Please use footnotes in future replies.",
     ]);
     rows[0].speaker = "Pip".into();
+    rows[0].person = false;
     rows[1].speaker = "Rio".into();
     let owner = Owner::new("studio", "Rio", "Pip").unwrap();
     let model = model(&owner);
@@ -199,6 +293,7 @@ fn earlier_context_can_resolve_a_value_without_becoming_its_source() {
     let mut rows = lines(&["We need a dozen crates.", "How many?", "Actually, sixteen."]);
     rows[0].speaker = "Rio".into();
     rows[1].speaker = "Pip".into();
+    rows[1].person = false;
     rows[2].speaker = "Rio".into();
     let owner = Owner::new("studio", "Rio", "Pip").unwrap();
     let chunk = &chunks(&rows, 2, false)[0];
@@ -469,6 +564,7 @@ fn changes_are_events_and_never_directly_replace_an_old_claim() {
 fn background_is_citable_once_and_available_to_independent_later_chunks() {
     let mut rows = lines(&["turn"; 26]);
     rows[0].speaker.clear();
+    rows[0].person = false;
     rows[0].text = "Mia is Leo's aunt".into();
     let all = chunks(&rows, 0, false);
     let mut raw = item(1, &rows[0].text);

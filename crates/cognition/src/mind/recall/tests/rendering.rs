@@ -113,6 +113,63 @@ fn repeats_keep_every_source_and_withdrawal_restores_independent_statements() {
 }
 
 #[test]
+fn local_original_keeps_the_speakers_fractional_offset() {
+    let mut source = line(1, "cedar");
+    source.utc_offset_min = Some(-210);
+    let text = ask(&load(vec![source], vec![]), "cedar").note.unwrap().text;
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        json["memory_data"][0]["said"],
+        "1969-12-31T20:30:00.001-03:30"
+    );
+}
+
+#[test]
+fn local_end_uses_the_offset_of_the_earliest_change() {
+    let mut old = claim(1, "cedar");
+    old.utc_offset_min = Some(-210);
+    let mut new = claim(2, "spruce");
+    new.utc_offset_min = Some(345);
+    let view = load(vec![], vec![(1, old), (2, new), (3, claim(3, "fir"))]);
+    decide(
+        &view,
+        1,
+        3,
+        Standing::Replaces(Why::Changed),
+        Some(Moment(90_000_000)),
+    );
+    decide(
+        &view,
+        1,
+        2,
+        Standing::Replaces(Why::Ended),
+        Some(Moment(72_000_000)),
+    );
+    let text = ask(&view, "cedar").note.unwrap().text;
+    let json: Value = serde_json::from_str(&text).unwrap();
+    let before = &json["memory_data"][0][0]["before"];
+    assert_eq!(before["until"], "1970-01-02T01:45+05:45");
+    assert_eq!(before["since"], "1969-12-31T20:30-03:30");
+}
+
+#[test]
+fn local_occurrence_keeps_month_precision_and_original_time() {
+    let mut event = claim(1, "cedar");
+    event.kind = Kind::Event;
+    event.utc_offset_min = Some(330);
+    event.held.from = Some(Moment(-19_800_000));
+    event.held.to = Some(Moment(31 * 86_400_000 - 19_800_000));
+    let view = load(vec![], vec![(1, event)]);
+    let text = ask(&view, "cedar").note.unwrap().text;
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["memory_data"][0]["happened"], "1970-01");
+    assert_eq!(
+        json["memory_data"][0]["said"],
+        "1970-01-01T05:30:00.001+05:30"
+    );
+}
+
+#[test]
 fn verdict_boundary_is_independent_of_when_the_successor_began() {
     let view = load(
         vec![],

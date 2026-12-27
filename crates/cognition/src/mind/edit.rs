@@ -163,6 +163,11 @@ impl Edits {
                 about: vec![],
                 held,
                 said_at: Some(moment(line.at)?),
+                utc_offset_min: line.utc_offset_min,
+                // An inherited interval keeps the calendar that set its bounds.
+                held_utc_offset_min: (edit.held.is_none() && held != Span::default())
+                    .then(|| old.held_offset().unwrap_or_default())
+                    .filter(|offset| *offset != line.utc_offset_min.unwrap_or_default()),
                 learned_at,
                 fiction: old.fiction,
                 always: old.always && !old.fiction,

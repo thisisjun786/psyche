@@ -122,7 +122,8 @@ impl Evidence {
     }
 
     fn raw(&self, line: &Said) -> Value {
-        let mut value = json!({"original":line.text,"who":line.speaker,"said":timestamp(line.at)});
+        let said = timestamp(line.at, line.utc_offset_min);
+        let mut value = json!({"original":line.text,"who":line.speaker,"said":said});
         if self.fiction.contains(&line.source) {
             value["fiction"] = json!(true);
         }
@@ -161,18 +162,19 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
         }
     }
     if let Some(at) = c.said_at {
-        value["said"] = json!(timestamp(at));
+        value["said"] = json!(timestamp(at, c.utc_offset_min));
     }
     if c.kind == Kind::Event {
-        if let Some(when) = occurrence(c.held) {
+        if let Some(when) = occurrence(c.held, c.held_offset()) {
             value[HAPPENED] = json!(when);
         }
         return value;
     }
-    for (key, date) in [("since", c.held.from), ("until", data.changes.end(row))] {
-        if let Some(at) = date {
-            value[key] = json!(timestamp(at));
-        }
+    if let Some(at) = c.held.from {
+        value["since"] = json!(timestamp(at, c.held_offset()));
+    }
+    if let Some((at, source)) = data.changes.end(row) {
+        value["until"] = json!(timestamp(at, data.claims[&source].claim.held_offset()));
     }
     value
 }
@@ -248,7 +250,7 @@ impl Group {
                         peer["origin"] = json!(origin);
                     }
                     if let Some(at) = c.said_at {
-                        peer["said"] = json!(timestamp(at));
+                        peer["said"] = json!(timestamp(at, c.utc_offset_min));
                     }
                     if !data.covered.contains(seq)
                         && words.insert(c.text.split_whitespace().collect::<Vec<_>>())

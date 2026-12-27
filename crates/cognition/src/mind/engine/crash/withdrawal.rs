@@ -124,6 +124,66 @@ fn just_ended_words_are_available_before_the_first_step() {
 }
 
 #[test]
+fn local_yesterday_reaches_recall_from_the_hosts_line_and_context() {
+    use crate::mind::recall::MemoryView;
+    use psyche_outlets::{
+        outlets::SourceRef,
+        past::{By, Line, Stretch, What},
+    };
+    let source = |id: &str| SourceRef {
+        id: id.into(),
+        revision: 1,
+    };
+    let line = |id: &str, at, offset| Line {
+        utc_offset_min: offset,
+        of: None,
+        source: source(id),
+        at: At(at),
+        what: What::Said {
+            by: By::Person,
+            text: id.into(),
+        },
+    };
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    block(seat.start(NAME)).unwrap();
+    for (offset, order) in [
+        (None, ["first", "second"]),
+        (Some(540), ["second", "first"]),
+    ] {
+        let past = fixture::Talk(Stretch {
+            source: source("talk"),
+            session: "session".into(),
+            lines: vec![
+                line("first", 1_709_110_000_000, None),
+                line("second", 1_709_200_000_000, Some(-210)),
+            ],
+        });
+        let worker = Engine::new(
+            seat.clone(),
+            Arc::new(past),
+            Arc::new(MemoryView::default()),
+            "fixture".into(),
+        );
+        let input = HeardIn {
+            owner: owner(),
+            session: "new".into(),
+            words: "yesterday".into(),
+        };
+        let cx = Cx {
+            utc_offset_min: offset,
+            now: At(1_709_236_800_000),
+            deadline: At(1_709_236_803_000),
+            cancel: Cancel::default(),
+        };
+        let notes = block(Plug::<Heard>::at(&worker, &input, &cx)).unwrap();
+        let [a, b] = order.map(|text| notes[0].text.find(text).unwrap());
+        assert!(a < b, "{offset:?} {}", notes[0].text);
+        assert!(notes[0].text.contains("-03:30"), "{}", notes[0].text);
+    }
+}
+
+#[test]
 fn withdrawn_before_form_is_neither_a_source_nor_context() {
     let (_dir, seat, worker) = setup();
     seat.withdraw("home");

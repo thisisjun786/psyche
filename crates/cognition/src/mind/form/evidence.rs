@@ -195,7 +195,7 @@ impl Chunk<'_> {
         };
         let origin =
             name(&raw["origin"]).filter(|n| quote.contains(n) && kind == Some(Kind::Hearsay));
-        let span = held(raw);
+        let span = held(raw).and_then(|span| span.into_utc(line.utc_offset_min));
         let oversized = text.chars().count() > 512 || text.contains('\0');
         // Never truncate a sentence into a stronger assertion. Retain the
         // original quoted words when the proposed paraphrase cannot fit.
@@ -220,12 +220,13 @@ impl Chunk<'_> {
                 .collect(),
             held: span.unwrap_or_default(),
             said_at: Some(line.at),
+            utc_offset_min: line.utc_offset_min,
+            held_utc_offset_min: None,
             learned_at,
             fiction: self.fiction,
             always: raw["always"] == true
                 && !self.fiction
-                && !line.speaker.is_empty()
-                && line.speaker != owner.agent()
+                && line.person
                 && matches!(kind, Some(Kind::Opinion | Kind::Fact)),
             evidence: vec![Quote {
                 line: line.source.clone(),

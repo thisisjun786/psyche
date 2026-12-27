@@ -57,7 +57,9 @@ impl Line {
             session: format!("fixture:{person}"),
             place: self.id,
             speaker: self.speaker,
+            person: false,
             at: moment(self.said_at),
+            utc_offset_min: None,
             text: self.text,
         })
     }
@@ -223,6 +225,8 @@ impl Fixture {
                 to: c.to.map(moment),
             },
             said_at: c.said_at.map(moment),
+            utc_offset_min: None,
+            held_utc_offset_min: None,
             learned_at: moment(c.learned_at),
             fiction: false,
             always: false,
@@ -287,6 +291,8 @@ impl Fixture {
                 about: vec![],
                 held: Span::default(),
                 said_at: None,
+                utc_offset_min: None,
+                held_utc_offset_min: None,
                 learned_at: moment(0),
                 fiction: false,
                 always: false,

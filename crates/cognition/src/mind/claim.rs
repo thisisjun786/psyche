@@ -7,11 +7,47 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Moment(pub i64);
 
+impl Moment {
+    /// Shift only for calendar calculations. Stored instants stay in UTC.
+    pub(super) fn local(self, offset: Option<i32>) -> Self {
+        let delta = i64::from(offset.unwrap_or_default()) * 60_000;
+        Self(self.0.saturating_add(delta))
+    }
+}
+
+pub(super) fn offset_suffix(minutes: i32) -> String {
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let n = minutes.unsigned_abs();
+    format!("{sign}{:02}:{:02}", n / 60, n % 60)
+}
+
 /// When something held. `from` is included and `to` is not. `None` is unknown or still open.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     pub from: Option<Moment>,
     pub to: Option<Moment>,
+}
+
+impl Span {
+    pub(super) fn local(self, offset: Option<i32>) -> Self {
+        Self {
+            from: self.from.map(|t| t.local(offset)),
+            to: self.to.map(|t| t.local(offset)),
+        }
+    }
+
+    /// Convert local calendar boundaries back to UTC without closing open ends.
+    pub(super) fn into_utc(self, offset: Option<i32>) -> Option<Self> {
+        let delta = i64::from(offset.unwrap_or_default()) * 60_000;
+        let bound = |at: Option<Moment>| match at {
+            Some(t) => t.0.checked_sub(delta).map(|ms| Some(Moment(ms))),
+            None => Some(None),
+        };
+        Some(Self {
+            from: bound(self.from)?,
+            to: bound(self.to)?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -104,6 +140,12 @@ pub struct Claim {
     pub about: Vec<String>,
     pub held: Span,
     pub said_at: Option<Moment>,
+    /// Minutes east of UTC at the source. Missing offsets use UTC for arithmetic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utc_offset_min: Option<i32>,
+    /// The calendar that set `held`, only when it differs from the source's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_utc_offset_min: Option<i32>,
     pub learned_at: Moment,
     /// It happened in the simulated world. Whatever rests on such a claim is fiction too, and none of it is evidence
     /// about the real person, their work or a permission.
@@ -117,6 +159,11 @@ pub struct Claim {
 }
 
 impl Claim {
+    /// The offset for showing `held`. `utc_offset_min` is for `said_at`.
+    pub(super) fn held_offset(&self) -> Option<i32> {
+        self.held_utc_offset_min.or(self.utc_offset_min)
+    }
+
     /// Everything it rests on. If any of the claims it was made from falls, it falls and is made again from the rest.
     pub fn rests_on(&self) -> Vec<SourceRef> {
         let mut all: Vec<SourceRef> = self

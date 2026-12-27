@@ -114,7 +114,7 @@ impl<'a> Proposals<'a> {
         {
             return Err("missing holder or invalid endpoints");
         }
-        let mut basis = c.basis();
+        let mut source = c;
         let mut held = c.span().ok_or("no common time")?;
         let edge = Relation {
             subject: c.subject.into(),
@@ -146,13 +146,14 @@ impl<'a> Proposals<'a> {
                             candidate.span().map(|span| (candidate, span))
                         })
                         .ok_or("category outside the source period")?;
-                    basis = grounded.basis();
+                    source = grounded;
                     held = overlap;
                 }
                 "belongs under"
             }
             _ => return Err("unsupported predicate"),
         };
+        let basis = source.basis();
         if self.rows.iter().any(|k| {
             k.claim.holder == self.holder
                 && k.claim.relation.as_ref() == Some(&edge)
@@ -176,6 +177,8 @@ impl<'a> Proposals<'a> {
             held,
             learned_at: self.now,
             said_at: None,
+            utc_offset_min: source.offset(held),
+            held_utc_offset_min: None,
             always: false,
             evidence: vec![],
             derived_from: basis,

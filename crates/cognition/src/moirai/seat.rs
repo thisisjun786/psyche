@@ -4,7 +4,7 @@ use psyche_outlets::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef, 
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
 };
 
@@ -154,8 +154,8 @@ impl Seat {
                 .open(self.dir.join("lock"))?;
             lock.lock()?;
             let path = self.dir.join("seat.json");
-            let mut d: State = match File::open(&path) {
-                Ok(file) => serde_json::from_reader(file)?,
+            let mut d: State = match fs::read(&path) {
+                Ok(bytes) => serde_json::from_slice(&bytes)?,
                 Err(e) if e.kind() == ErrorKind::NotFound => State::default(),
                 Err(e) => return Err(e),
             };
@@ -163,8 +163,9 @@ impl Seat {
             let result = f(&mut d);
             if d != before {
                 let tmp = self.dir.join("seat.tmp");
-                let file = File::create(&tmp)?;
-                serde_json::to_writer(&file, &d)?;
+                let mut file = File::create(&tmp)?;
+                // One write: serializing into the file makes a system call per token.
+                file.write_all(&serde_json::to_vec(&d)?)?;
                 file.sync_all()?;
                 if self.pause && d.4.len() > before.4.len() {
                     super::crash::pause(&self.dir);

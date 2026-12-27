@@ -2,7 +2,9 @@
 use super::{AppSeat, FileSeat, PostgresSeat, allows};
 use crate::{cli::Exit, program::Failure};
 use psyche_seat_pg::{Journal, local_config};
+use psyche_storage::recovery::{Checkpoint, Ledger};
 use std::{
+    env,
     ffi::OsStr,
     fs::{self, File},
     io::{self, Write},
@@ -17,6 +19,39 @@ const INVALID: &str = "PSYCHE_SEAT_POSTGRES must specify a running local Postgre
 
 fn unavailable(_: impl Sized) -> Failure {
     Failure::new(Exit::Session, "cannot open engine storage for this folder")
+}
+
+// The trusted host retains both values outside the backup. Never infer a
+// checkpoint from the restored files or initialize a missing ledger here.
+fn recovery(postgres: bool) -> Result<Option<Ledger>, Failure> {
+    let invalid = || {
+        Failure::new(
+            Exit::Config,
+            "PostgreSQL recovery requires PSYCHE_SEAT_POSTGRES, an absolute PSYCHE_RECOVERY_DIR and PSYCHE_RECOVERY_CHECKPOINT (UUID:SHA256)",
+        )
+    };
+    let (dir, checkpoint) = match (
+        env::var_os("PSYCHE_RECOVERY_DIR"),
+        env::var_os("PSYCHE_RECOVERY_CHECKPOINT"),
+    ) {
+        (None, None) => return Ok(None),
+        (Some(dir), Some(mark)) if postgres && Path::new(&dir).is_absolute() => (dir, mark),
+        _ => return Err(invalid()),
+    };
+    let (id, head) = checkpoint
+        .to_str()
+        .and_then(|s| s.split_once(':'))
+        .ok_or_else(invalid)?;
+    let floor = Checkpoint {
+        ledger: id.parse().map_err(|_| invalid())?,
+        head: head.parse().map_err(|_| invalid())?,
+    };
+    Ledger::open(Path::new(&dir), floor).map(Some).map_err(|_| {
+        Failure::new(
+            Exit::Session,
+            "cannot verify the PostgreSQL recovery ledger",
+        )
+    })
 }
 
 fn binding(path: &Path) -> Result<Option<Journal>, Failure> {
@@ -63,6 +98,7 @@ pub(crate) async fn select(
                 .ok_or_else(|| Failure::new(Exit::Config, INVALID))
         })
         .transpose()?;
+    let ledger = recovery(config.is_some())?;
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -129,6 +165,12 @@ pub(crate) async fn select(
             "cannot open PostgreSQL engine storage; check the local server and folder binding",
         )
     })?;
+    // An enrolled seat refuses withdrawal without a log, including when
+    // both host settings were omitted. The seat checks enrollment under lock.
+    let seat = match ledger {
+        Some(log) => seat.with_withdrawal_log(move |id, seat, root| log.withdraw(id, seat, root)),
+        None => seat,
+    };
     if fresh {
         // A crash before publication can leave only an unused, empty seat.
         publish(dir, seat.journal().ok_or_else(|| unavailable(()))?).map_err(unavailable)?;

@@ -39,12 +39,14 @@ psyche-cognition = { path = "../../crates/cognition" }
 psyche-permission = { path = "../../crates/permission" }
 psyche-runtime = { path = "../../crates/runtime" }
 psyche-seat-pg = { path = "../../crates/seat-pg" }
+psyche-storage = { path = "../../crates/storage" }
 psyche-tools = { path = "../../crates/tools" }
 psyche-world = { path = "../../crates/world" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 
 [dev-dependencies]
 rustix = { version = "1", features = ["pty", "termios"] }
+tokio-postgres = "0.7.18"
 tokio = { version = "1", features = ["test-util"] }
 
 [[example]]

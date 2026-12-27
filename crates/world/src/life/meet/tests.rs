@@ -374,10 +374,30 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
         })
         .into();
     assert_eq!(manner(&l, "kite", "reed"), Value::Null);
+    let (closed, c_side) = (c.clone(), c.sides[0].clone());
     push(&s, &mut l, &Body::Close(c));
     assert_eq!(manner(&l, "kite", "reed"), "Polite.");
     assert_eq!(manner(&l, "reed", "kite"), Value::Null);
     assert_eq!(manner(&l, "kite", "fern"), Value::Null);
+    // Nothing is written while it stays the same, and nothing is lost by that.
+    let mut same = l.clone();
+    crate::life::bond::apply(
+        &mut same,
+        &l,
+        &s,
+        &Entry {
+            seq: l.seq + 1,
+            key: "later",
+            body: &Body::Close(Close {
+                sides: vec![Side {
+                    manner: None,
+                    ..c_side.clone()
+                }],
+                ..closed.clone()
+            }),
+        },
+    );
+    assert_eq!(manner(&same, "kite", "reed"), "Polite.");
     // Records from before this field still read.
     let old = json!({"agent":"kite","felt":"Fine.","told":[],"heard":[],"shifts":[],"matters":[]});
     assert_eq!(serde_json::from_value::<Side>(old).unwrap().manner, None);

@@ -2318,13 +2318,18 @@
       "live_paths": [
         "LICENSE",
         "core/LICENSE",
+        "apps/psyche-core/LICENSE",
+        "LICENSES/release-notices.txt",
         "docs/licenses.md",
-        "scripts/ci/check_ported_notices.py"
+        "scripts/ci/check_ported_notices.py",
+        "scripts/release/",
+        "tests/ci/test_release_notices.py"
       ],
       "ignore_paths": [],
       "done_when": [
         "모든 MIT 엔진 크레이트가 apps/psyche-core 없이 cargo test를 통과한다 (check)",
-        "docs/licenses.md와 라이선스 검사 스크립트가 현재 디렉터리 구조와 100% 일치한다 (check)"
+        "docs/licenses.md와 라이선스 검사 스크립트가 현재 디렉터리 구조와 100% 일치한다 (check)",
+        "배포 압축 파일 중 하나라도 필수 고지가 빠지거나 원본과 다르면 배포를 중단한다 (test)"
       ],
       "issues": [
         187

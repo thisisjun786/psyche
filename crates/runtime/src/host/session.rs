@@ -104,30 +104,25 @@ pub async fn opening_batch(
         owner: key.owner.clone(),
         session: key.name.clone(),
     };
-    let (required, optional) = tokio::join!(
-        plugs.instructing(input(), cancel),
-        plugs.opening_notes(input(), cancel)
-    );
+    // A failed instruction must not consume uncommitted recall notes.
+    let required = plugs.instructing(input(), cancel).await;
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    let optional = optional?;
     let Some(parts) = required.value else {
-        return Err(Error::Instructions(
-            required
-                .failures
-                .into_iter()
-                .chain(optional.failures)
-                .collect(),
-        ));
+        return Err(Error::Instructions(required.failures));
     };
+    let notes = plugs.opening_notes(input(), cancel).await?;
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
     for (_, part) in parts {
         settings.fixed.push_str(&part.fixed);
         settings.tail.push_str(&part.session);
     }
     let mut batch = vec![Entry::Opened(Box::new(settings))];
-    batch.extend(failures(optional.failures));
-    add_notes(&mut batch, optional.value);
+    batch.extend(failures(notes.failures));
+    add_notes(&mut batch, notes.value);
     Ok(batch)
 }
 

@@ -85,23 +85,30 @@ impl Dispatcher {
         mut log: Option<&mut dyn RetryLog>,
     ) -> Result<Report<Vec<(String, Vec<Note>)>>, Error> {
         let input = Arc::new(input);
-        let mut report = call::dispatch(slots, input.clone(), cancel, &self.clock).await;
-        if report.failures.is_empty() {
-            return Ok(report);
-        }
-        let mut optional = vec![];
-        for mut failure in report.failures {
-            let Some(module) = Module::contribution(&failure.plug) else {
-                optional.push(failure);
-                continue;
-            };
-            let slot = slots
-                .iter()
-                .find(|s| s.name == failure.plug)
-                .expect("dispatched slot");
-            let used = prior.iter().filter(|name| **name == failure.plug).count();
+        // Cradle reads delivery from the journal. Moirai marks a fact as
+        // delivered when it returns, so reserve that lookup until Cradle
+        // succeeds. An optional plug can also consume a one-time update.
+        let mut ready = Vec::new();
+        let mut required: Vec<_> = slots
+            .iter()
+            .filter_map(|slot| Module::contribution(&slot.name).map(|part| (part, slot)))
+            .collect();
+        required.sort_by_key(|(module, _)| *module == Module::Moirai);
+        for (module, slot) in required {
+            let used = prior.iter().filter(|name| **name == slot.name).count();
             let mut waits = WAITS_MS.iter().skip(used);
             loop {
+                let mut attempt = call::dispatch(
+                    std::slice::from_ref(slot),
+                    input.clone(),
+                    cancel,
+                    &self.clock,
+                )
+                .await;
+                let Some(failure) = attempt.failures.pop() else {
+                    ready.extend(attempt.value);
+                    break;
+                };
                 if cancel.is_cancelled() {
                     return Err(Error::Cancelled);
                 }
@@ -126,22 +133,17 @@ impl Dispatcher {
                     _ = cancel.cancelled() => return Err(Error::Cancelled),
                     _ = tokio::time::sleep(Duration::from_millis(ms)) => {}
                 }
-                let mut retry = call::dispatch(
-                    std::slice::from_ref(slot),
-                    input.clone(),
-                    cancel,
-                    &self.clock,
-                )
-                .await;
-                if let Some(next) = retry.failures.pop() {
-                    failure = next;
-                } else {
-                    report.value.extend(retry.value);
-                    break;
-                }
             }
         }
-        report.failures = optional;
+        let mut report = call::dispatch_if(slots, input, cancel, &self.clock, |name| {
+            Module::contribution(name).is_none()
+        })
+        .await;
+        if ready.is_empty() {
+            return Ok(report);
+        }
+        // Preserve registration order in the journal and on the wire.
+        report.value.extend(ready);
         report
             .value
             .sort_by_key(|(name, _)| slots.iter().position(|s| s.name == *name));

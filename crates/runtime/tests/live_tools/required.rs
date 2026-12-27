@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError, Plugs};
+use psyche_outlets::outlets::{Cx, Heard, HeardIn, Outlet, Plug, PlugError, Plugs};
 use psyche_runtime::host::dispatch::Dispatcher;
 
 struct Search(&'static str, Arc<AtomicUsize>, usize);
@@ -17,6 +17,137 @@ impl Plug<Heard> for Search {
             }
         })
     }
+}
+
+// Recall marks a fact as delivered as soon as it returns the note. Cradle
+// reads delivery from the journal and can fail before the batch is written.
+struct Lookup(&'static str, AtomicUsize);
+
+impl<O: Outlet<Out = Vec<Note>>> Plug<O> for Lookup {
+    fn name(&self) -> &str {
+        self.0
+    }
+    fn at<'a>(&'a self, _: &'a O::In, _: &'a Cx) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async move {
+            let attempt = self.1.fetch_add(1, SeqCst);
+            let text = if self.0.starts_with("moirai.") {
+                if attempt > 0 {
+                    return Ok(vec![]);
+                }
+                "remembered fact"
+            } else {
+                if attempt < 3 {
+                    return Err(PlugError("world offline".into()));
+                }
+                "current world"
+            };
+            Ok(vec![Note {
+                text: text.into(),
+                seen: Seen::ModelOnly,
+                from: vec![],
+            }])
+        })
+    }
+}
+
+async fn recover_notes(at_open: bool) {
+    use super::interruptions::scenarios::scenario;
+    use psyche_runtime::{Error, Module};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let (mut parts, _) = scenario(&path, &[], false);
+    let lookup = |name| Box::new(Lookup(name, 0.into()));
+    let mut plugs = Plugs::default();
+    if at_open {
+        plugs.opening = vec![lookup("moirai.opening"), lookup("cradle.today")];
+    } else {
+        plugs.heard = vec![lookup("moirai.heard"), lookup("cradle.heard")];
+    }
+    parts.plugs = Dispatcher::new(plugs).unwrap();
+    let app = Icarus::new(parts);
+    let first = || Some(("go".into(), Delivery::Immediate));
+    let attempt = app.open(key(), opening("read"), How::Create, first()).await;
+    let live = if at_open {
+        assert!(matches!(attempt, Err(Error::Unavailable(Module::Cradle))));
+        assert!(!path.exists());
+        app.open(key(), opening("read"), How::Create, first()).await
+    } else {
+        let live = attempt.unwrap();
+        let mut events = live.events();
+        assert!(matches!(
+            next_action(&mut events).await,
+            EventKind::Failure(_)
+        ));
+        assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+        assert!(
+            !fs::read_to_string(&path)
+                .unwrap()
+                .contains("remembered fact")
+        );
+        app.open(key(), opening("read"), How::Resume, None).await
+    }
+    .unwrap();
+    let mut events = live.events();
+    let EventKind::Ended {
+        answer: Some(answer),
+        ..
+    } = next_action(&mut events).await
+    else {
+        panic!("expected the recovered model request to complete");
+    };
+    live.close().await.unwrap();
+    assert_eq!(answer.matches("remembered fact").count(), 1, "{answer}");
+    assert_eq!(answer.matches("current world").count(), 1, "{answer}");
+    assert!(answer.find("remembered fact").unwrap() < answer.find("current world").unwrap());
+}
+
+#[tokio::test]
+async fn same_assembly_retries_opening_without_losing_undelivered_memory() {
+    recover_notes(true).await;
+}
+
+#[tokio::test]
+async fn same_assembly_resumes_placement_without_losing_undelivered_memory() {
+    recover_notes(false).await;
+}
+
+#[tokio::test]
+async fn failed_instructions_leave_recall_available_for_a_new_open() {
+    use psyche_outlets::outlets::{Instructing, OpeningIn};
+    use psyche_runtime::host::session::{Error, opening_batch};
+    struct InstructionsOnce(AtomicUsize);
+    impl Plug<Instructing> for InstructionsOnce {
+        fn name(&self) -> &str {
+            "instructions"
+        }
+        fn at<'a>(
+            &'a self,
+            _: &'a OpeningIn,
+            _: &'a Cx,
+        ) -> BoxFuture<'a, Result<Instructions, PlugError>> {
+            Box::pin(async move {
+                if self.0.fetch_add(1, SeqCst) == 0 {
+                    return Err(PlugError("unavailable".into()));
+                }
+                Ok(Instructions {
+                    fixed: String::new(),
+                    session: String::new(),
+                })
+            })
+        }
+    }
+    let plugs = Dispatcher::new(Plugs {
+        instructing: vec![Box::new(InstructionsOnce(0.into()))],
+        opening: vec![Box::new(Lookup("moirai.opening", 0.into()))],
+        ..Default::default()
+    })
+    .unwrap();
+    let cancel = Cancel::default();
+    let key = key();
+    let batch = || opening_batch(&key, &plugs, &cancel, opening("read"));
+    assert!(matches!(batch().await, Err(Error::Instructions(_))));
+    assert!(matches!(batch().await.unwrap().as_slice(),
+        [Entry::Opened(_), Entry::Note(_, note)] if note.text == "remembered fact"));
 }
 
 async fn conversation(

@@ -78,6 +78,10 @@ Icarus, Mnemosyne and the selected gateway are required. Registering
 Moirai or Cradle contributions activates those engines. Set `Parts::world`
 for a scheduled world without a resident. A failed lookup retries only its
 own slot after 50 and 100 ms. The journal retains the count across restarts.
+Session creation resolves instructions before requesting notes. Opening and
+placement read Cradle before Moirai because recall tracks a fact as delivered
+when it returns. Optional notes run together after the required lookups.
+The journal and the model still receive notes in registration order.
 `Live::health` shares the first terminal cause with children and workers.
 An unfinished run cannot resume with a required engine removed.
 

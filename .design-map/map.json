@@ -2315,6 +2315,9 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "apps/psyche-core/",
+        "crates/runtime/",
+        "crates/types/",
         "crates/model/",
         "crates/cognition/src/moirai/",
         "crates/world/src/life/"

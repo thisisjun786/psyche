@@ -751,3 +751,49 @@ listed model settings, bound its own runtime and return a JSON object with
 `content` (string) and `tokens` (integer or null) on stdout. Exit 75 signals a
 temporary failure. Timing includes process startup and retries. The harness
 does not install the runtimes or verify an external adapter's model choice.
+
+### LongMemEval-style Stage 1
+
+```sh
+cargo run --locked -p psyche-core --example memory-eval -- --longmemeval
+cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --live
+```
+
+The first command checks isolation and prints contexts without calling a model.
+The second needs Python 3, PyYAML and the Experiential entry in
+`~/.omp/agent/models.yml`. It ignores environment keys. Two trials rotate the
+three arms in a fixed order (seed 89). Each trial asks the same 12 questions
+and four safety probes per arm, for 96 live calls. The seed controls order.
+Model answers and elapsed time can vary.
+
+The [original questions](evaluation/stage1/cases.rs) use eight sessions and
+a separate two-session safety history. This measures retrieval and reading
+on fixed facts. All arms start with a fresh file seat. The import supplies
+verbatim claims through the engine's checked worker interface. It also seeds
+a private interpretation for the safety probes. No model extracts facts or
+generates cards in this comparison.
+
+- Honcho-only ranks speaker sessions by topic overlap and repeated interests.
+- Hindsight-only fuses word overlap, corpus co-occurrence similarity, links
+  through names and dates by reciprocal rank.
+- Moirai calls the live Mind engine's follower and heard plug with a fresh
+  memory view and short-fact support. Only attributed words reach the reader.
+
+The first two are [local strategy baselines](evaluation/stage1/baselines.rs).
+These results establish no score for upstream products or the public dataset.
+In [Core](src/live.rs), selecting Moirai still defaults to short-fact recall.
+Set `PSYCHE_MIND=on` to select Mind. The evaluation selects it directly.
+
+The blind reader gets the question and up to four records (512 serialized
+bytes total), with the same model, effort and output limit as above.
+The judge checks the value and exact unordered source set. A correct guess
+cannot repair missing evidence. Recall counts gold IDs reaching the reader.
+Conditional reader accuracy excludes questions with incomplete or no required
+evidence. Abstention requires an explicit null and no citations. Safety
+requires every withdrawal, owner, observer and private-card probe to pass.
+A failed safety gate or incomplete call exits nonzero. There are no retries.
+Each probe checks both the warm index and a fresh view. Recall timing covers
+the fresh query, excluding setup and safety controls. Reader time includes
+adapter startup. Usage comes from each response with the pinned model ID.
+Malformed answers count as format failures. An integer and its decimal
+string have the same value.

@@ -90,6 +90,37 @@ class AdapterTest(unittest.TestCase):
             ],
         })
 
+    def test_stage1_rejects_settings_drift_before_config_or_network(self):
+        settings = dict(provider="experiential", model="deepseek-flash-latest",
+                        reasoning_effort="high", max_tokens=2048)
+        with patch.object(sys, "argv", [str(SCRIPT), "--stage1"]):
+            for name in settings:
+                data = json.dumps(dict(PROMPTS, settings={**settings, name: "different"}))
+                self.assert_failure(self.invoke(data=data))
+                self.config.assert_not_called()
+                self.https.assert_not_called()
+
+    @unittest.skipUnless(HAS_YAML, "optional PyYAML is unavailable")
+    def test_stage1_uses_only_omp_and_sends_the_frozen_settings(self):
+        settings = dict(model="deepseek-flash-latest", reasoning_effort="high", max_tokens=2048)
+        data = json.dumps(dict(PROMPTS, settings=dict(settings, provider="experiential")))
+        os.environ["EXPERIENTIAL_API_KEY"] = "ignored"
+        self.config.return_value = CONFIG
+        with patch.object(sys, "argv", [str(SCRIPT), "--stage1"]):
+            for response in (reply(), json.dumps(dict(json.loads(reply()), model="other")).encode()):
+                self.assert_failure(self.invoke(response, data=data))
+            response = json.dumps(dict(json.loads(reply()), model=settings["model"])).encode()
+            code, out, _ = self.invoke(response, data=data)
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["model"], settings["model"])
+        sent = self.connection.request.call_args.kwargs
+        self.assertEqual(sent["headers"]["Authorization"], "Bearer " + KEY)
+        body = json.loads(sent["body"])
+        self.assertEqual(body.pop("messages"), [
+            {"role": role, "content": text} for role, text in PROMPTS.items()
+        ])
+        self.assertEqual(body, settings)
+
     def test_only_known_nonnegative_integer_totals_count(self):
         for usage in (None, {}, {"prompt_tokens": 4, "completion_tokens": 8},
                       {"total_tokens": -1}, {"total_tokens": True}, {"total_tokens": "5"}):
@@ -163,6 +194,17 @@ class AdapterTest(unittest.TestCase):
         encoded = json.dumps({"answer": KEY}).replace("test", "\\u0074est")
         self.assert_failure(self.invoke(reply(encoded)))
         self.assert_failure(self.invoke(reply("```json\n" + encoded + "\n```")))
+        self.assert_failure(self.invoke(reply("```json\u00a0" + encoded + "\u2003```")))
+
+    def test_duplicate_fields_cannot_hide_an_escaped_credential(self):
+        encoded = json.dumps(KEY).replace("test", "\\u0074est")
+        self.assertNotIn(KEY, encoded)
+        duplicate = '{"answer":' + encoded + ',"answer":null,"sources":[]}'
+        self.assert_failure(self.invoke(reply("```json\u00a0" + duplicate + "\u2003```")))
+
+    def test_uninspectable_json_preserves_only_usage(self):
+        code, out, _ = self.invoke(reply("unparseable", {"total_tokens": 27}))
+        self.assertEqual((code, json.loads(out)), (0, {"content": "", "tokens": 27}))
 
     def test_a_cut_off_reply_is_not_an_answer(self):
         self.assert_failure(self.invoke(reply().replace(b'"stop"', b'"length"')))

@@ -2,6 +2,17 @@
   "version": 1,
   "entries": [
     {
+      "id": "moirai-stage1-paired",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Separate evidence retrieval from reading on a frozen history",
+      "now": "Use one blind reader and an exact citation judge. Require every safety probe to pass. Local retrieval strategies cannot establish scores for upstream products.",
+      "item_ids": [
+        "pillar/eval-and-trace",
+        "moirai/hindsight-recall"
+      ]
+    },
+    {
       "id": "moirai-peer-answer",
       "kind": "decided",
       "date": "2026-12-28",

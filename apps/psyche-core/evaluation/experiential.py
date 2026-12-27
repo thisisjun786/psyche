@@ -42,15 +42,21 @@ def api_key():
     return key
 
 
-def request_body():
+def request_body(stage1=False):
     prompts = json.load(sys.stdin.buffer)
+    settings = {
+        "model": "deepseek-flash-latest",
+        "reasoning_effort": "high",
+        "max_tokens": 2048,
+    }
+    if stage1 and (not isinstance(prompts, dict)
+                   or prompts.pop("settings", None) != dict(settings, provider="experiential")):
+        raise ValueError
     if (not isinstance(prompts, dict) or prompts.keys() != {"system", "user"}
             or not all(isinstance(value, str) for value in prompts.values())):
         raise ValueError
     return json.dumps({
-        "model": "deepseek-flash-latest",
-        "reasoning_effort": "high",
-        "max_tokens": 2048,
+        **settings,
         "messages": [
             {"role": "system", "content": prompts["system"]},
             {"role": "user", "content": prompts["user"]},
@@ -86,8 +92,15 @@ def reflects_key(value, key):
     return isinstance(value, str) and key in value
 
 
-def result(data, key):
-    response = json.loads(data.decode("utf-8"))
+def unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        fail("duplicate response field")
+    return obj
+
+
+def result(data, key, stage1=False):
+    response = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
     choice = response["choices"][0]
     if choice.get("finish_reason") != "stop":
         fail("incomplete answer")
@@ -98,11 +111,12 @@ def result(data, key):
     # Check the decoded strings too so escaped credentials cannot enter a trace.
     text = content.strip()
     if text.startswith("```json") and text.endswith("```"):
-        text = text[7:-3]
+        text = text[7:-3].strip()
     try:
-        decoded = json.loads(text)
+        decoded = json.loads(text, object_pairs_hook=unique_object)
     except ValueError:
-        pass  # The caller records an unparseable completion and its usage.
+        # Keep the usage receipt. Never forward content we could not inspect.
+        content = ""
     else:
         if reflects_key(decoded, key):
             fail("unusable response content")
@@ -110,12 +124,20 @@ def result(data, key):
     tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
     if type(tokens) is not int or tokens < 0:
         tokens = None
-    return {"content": content, "tokens": tokens}
+    output = {"content": content, "tokens": tokens}
+    if stage1:
+        if response.get("model") != "deepseek-flash-latest":
+            fail("unexpected model identity")
+        output["model"] = response["model"]
+    return output
 
 
 def main():
     try:
-        body = request_body()
+        stage1 = sys.argv[1:] == ["--stage1"]
+        body = request_body(stage1)
+        if stage1:
+            os.environ.pop("EXPERIENTIAL_API_KEY", None)
     except (OSError, ValueError, RecursionError):
         fail("expected one JSON object with system and user strings", 2)
     key = api_key()
@@ -128,7 +150,7 @@ def main():
     except (OSError, HTTPException):
         fail("HTTPS request failed")
     try:
-        output = result(data, key)
+        output = result(data, key, stage1)
     except (ValueError, KeyError, TypeError, IndexError, RecursionError):
         fail("invalid chat response")
     print(json.dumps(output))

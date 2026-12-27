@@ -149,6 +149,12 @@ async fn exercise(urls: Vec<String>) {
     };
     let invoke = |args: &[&str]| command(args).output().unwrap();
     success(invoke(&["backup", "init"]));
+    let checkpoint = root.join("state/checkpoint");
+    let saved = fs::read(&checkpoint).unwrap();
+    fs::remove_file(&checkpoint).unwrap();
+    failure(invoke(&["backup", "init"]), "ledger");
+    assert!(!checkpoint.exists());
+    fs::write(&checkpoint, saved).unwrap();
     let source: Config = urls[0].parse().unwrap();
     let (db, driver) = source.connect(NoTls).await.unwrap();
     let closed = tokio::spawn(driver);

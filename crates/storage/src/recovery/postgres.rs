@@ -155,9 +155,13 @@ impl Plan {
         expected.insert("psyche_seat.migrations");
         for row in db
             .query(
-                "SELECT quote_ident(n.nspname)||'.'||quote_ident(c.relname)
+                "SELECT n.nspname||'.'||c.relname
              FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-             WHERE c.relkind IN ('r','p','f') AND n.nspname !~ '^pg_'
+             WHERE (c.relkind IN ('r','p','f') OR (c.relkind='S' AND NOT EXISTS (
+                 SELECT FROM pg_catalog.pg_depend d WHERE d.classid='pg_class'::regclass
+                 AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
+                 AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
+             AND n.nspname !~ '^pg_'
              AND n.nspname <> 'information_schema'",
                 &[],
             )
@@ -165,7 +169,9 @@ impl Plan {
         {
             let name: &str = row.try_get(0)?;
             if !expected.remove(name) {
-                return Err(Error::Mismatch(format!("unregistered table {name}")));
+                return Err(Error::Mismatch(format!(
+                    "unregistered table or standalone sequence {name}"
+                )));
             }
         }
         if let Some(name) = expected.first() {

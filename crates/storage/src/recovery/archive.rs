@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
-use super::{
-    Error, Plan, Result, Role, Sha256, digest,
-    ledger::{Locked, Seal},
-};
+use super::{Error, Plan, Result, Role, Sha256, digest, ledger::Seal};
 use crate::large_files::{Bucket, BuiltIn, For, LargeFiles, LargeFilesError};
 use futures_util::{Stream, stream};
 use sha2::Digest;
-use std::{collections::BTreeMap, io, path::Path};
+use std::{
+    collections::{BTreeMap, HashSet},
+    io,
+    path::Path,
+};
 use tokio::{
     fs::{self, File},
     io::{AsyncReadExt, AsyncWriteExt},
@@ -203,12 +204,17 @@ impl Plan {
         })
     }
 
-    pub(super) async fn inspect(&self, set: &Path, guard: &Locked) -> Result<Manifest> {
+    pub(super) async fn inspect(
+        &self,
+        set: &Path,
+        seals: &HashSet<Sha256>,
+        match_registration: bool,
+    ) -> Result<Manifest> {
         let bad = || Error::Mismatch("manifest".into());
         let manifest = fs::read_to_string(set.join("manifest"))
             .await
             .map_err(|_| bad())?;
-        if !guard.seals.contains(&digest(manifest.as_bytes())) {
+        if !seals.contains(&digest(manifest.as_bytes())) {
             return Err(bad());
         }
         let mut lines = manifest.lines().peekable();
@@ -231,30 +237,41 @@ impl Plan {
             return Err(Error::Mismatch("backup time".into()));
         }
         let mut tables = Vec::new();
-        // Offline verification can read sealed product parts without a database.
-        // Only the target's own registry supplies identifiers for SQL.
-        while tables.len() < self.tables.len()
-            || lines.peek().is_some_and(|l| l.starts_with("product_"))
+        let mut table_files = HashSet::new();
+        while lines
+            .peek()
+            .is_some_and(|line| line.split('\t').count() >= 5)
         {
             let line = lines.next().ok_or_else(bad)?;
             let fields: Vec<_> = line.split('\t').collect();
             let [name, role, schema, data, rows, positions @ ..] = fields.as_slice() else {
                 return Err(bad());
             };
-            let expected = if let Some(t) = self.tables.get(tables.len()) {
-                if *name != t.name {
+            // Rotation checks each sealed inventory even after a product adds
+            // tables. Import also matches the target's trusted registry.
+            if match_registration {
+                let expected = if let Some(t) = self.tables.get(tables.len()) {
+                    if *name != t.name {
+                        return Err(Error::Registration);
+                    }
+                    t.role
+                } else {
+                    if !crate::products::relation(name) {
+                        return Err(Error::Registration);
+                    }
+                    Some(Role::Derived)
+                };
+                if *role != format!("{expected:?}") {
                     return Err(Error::Registration);
                 }
-                t.role
-            } else {
-                if !crate::products::relation(name) {
-                    return Err(Error::Registration);
-                }
-                Some(Role::Derived)
-            };
-            if *role != format!("{expected:?}") {
-                return Err(Error::Registration);
             }
+            if !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.'))
+            {
+                return Err(bad());
+            }
+            let path = set.join(format!("{name}.copy"));
             let part = Part {
                 name: name.to_string(),
                 schema: schema.parse().map_err(|_| bad())?,
@@ -271,8 +288,14 @@ impl Plan {
                     })
                     .collect::<Result<_>>()?,
             };
-            check(&set.join(format!("{name}.copy")), part.data, None).await?;
+            check(&path, part.data, None).await?;
+            if !table_files.insert(path) {
+                return Err(bad());
+            }
             tables.push(part);
+        }
+        if match_registration && tables.len() < self.tables.len() {
+            return Err(Error::Registration);
         }
         let mut objects = Objects::new();
         let mut bundles = super::forge::backup::Bundles::new();
@@ -295,8 +318,8 @@ impl Plan {
         if self.set_id.is_some() {
             // Retention may only remove files owned by this exact backup.
             // Check directory entries too, including symlinks and extra files.
-            let mut expected = std::collections::HashSet::from([set.join("manifest")]);
-            expected.extend(self.tables.iter().map(|t| t.path(set)));
+            let mut expected = table_files;
+            expected.insert(set.join("manifest"));
             expected.extend(objects.keys().map(|key| set.join(key)));
             expected.extend(
                 bundles

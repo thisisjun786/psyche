@@ -196,12 +196,17 @@ impl Plan {
         let (tx, plan) = self.snapshot(db, false).await?;
         let seal = plan.write(&tx, files, set, log.id()).await?;
         tx.commit().await?;
-        log.lock()?.seal(seal)
+        log.capture_lock().await?.seal(seal)
     }
 
     /// Verify every database and file part without opening the target.
     pub async fn verify(&self, set: &Path, log: &Ledger) -> Result<()> {
-        self.inspect(set, &log.lock()?).await.map(|_| ())
+        // Offline hashing can take minutes. Withdrawals and dispatches only
+        // need to wait for the read of the append-only seals.
+        let seals = std::mem::take(&mut log.capture_lock().await?.seals);
+        self.inspect(set, &seals, self.set_id.is_none()).await?;
+        log.capture_lock().await?;
+        Ok(())
     }
 
     /// The caller supplies an offline, freshly migrated database and a new folder.
@@ -214,7 +219,7 @@ impl Plan {
         log: &Ledger,
     ) -> Result<Review> {
         let mut guard = log.lock()?;
-        let manifest = self.inspect(set, &guard).await?;
+        let manifest = self.inspect(set, &guard.seals, true).await?;
         let tx = target.transaction().await?;
         self.restore_target(&tx)
             .await?
@@ -229,13 +234,18 @@ impl Plan {
         self.restore_files(&tx, set, &staged).await?;
         self.restore_git(&tx, set, &staged, &manifest.bundles, &guard)
             .await?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o700))?;
+        }
         fs::File::open(&staged)?.sync_all()?;
         // Reserve the name exclusively, even if another process created an
         // empty directory while the transfer was running.
         fs::create_dir(&dest)?;
+        let review = guard.pause()?;
         fs::rename(staged, &dest)?;
         fs::File::open(parent)?.sync_all()?;
-        let review = guard.pause()?;
         tx.commit().await?;
         Ok(review)
     }
@@ -255,7 +265,7 @@ impl Plan {
         let (live, plan) = self.snapshot(source, true).await?;
         let mut guard = log.lock()?;
         guard.seal(plan.write(&live, files, set, log.id()).await?)?;
-        let manifest = self.inspect(set, &guard).await?;
+        let manifest = self.inspect(set, &guard.seals, true).await?;
         let trial = empty.transaction().await?;
         self.restore_target(&trial)
             .await?

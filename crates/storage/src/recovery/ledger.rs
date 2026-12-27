@@ -189,6 +189,16 @@ fn reserve(cursors: &mut BTreeMap<String, i64>, name: String, cursor: i64) {
     *current = (*current).max(cursor);
 }
 
+fn ledger_id(file: &Path) -> Result<Uuid> {
+    BufReader::new(File::open(file).map_err(|_| Error::Ledger)?)
+        .lines()
+        .next()
+        .ok_or(Error::Ledger)??
+        .strip_prefix("psyche-recovery-v1\t")
+        .and_then(|s| s.parse().ok())
+        .ok_or(Error::Ledger)
+}
+
 impl Ledger {
     /// One new log per installation. Never create a replacement on open failure.
     pub fn create(folder: &Path) -> Result<Self> {
@@ -220,25 +230,42 @@ impl Ledger {
         if checkpoint.try_exists()? {
             return Err(Error::Ledger);
         }
-        let mut log = Self::create(folder)?;
-        let mut file = File::create_new(checkpoint)?;
-        file.write_all(&log.checkpoint()?.head.0)?;
-        file.sync_all()?;
+        // Only an unenrolled, header-only ledger may finish first creation.
+        // An installation that has ever recorded an event needs its own head.
+        let file = folder.join("recovery.log");
+        if !file.try_exists()? {
+            Self::create(folder)?;
+        }
+        let stream = File::open(&file)?;
+        stream.try_lock().map_err(|_| Error::Busy)?;
+        let header = format!("psyche-recovery-v1\t{}\n", ledger_id(&file)?);
+        if stream.metadata()?.len() != header.len() as u64
+            || std::fs::read(file)? != header.as_bytes()
+        {
+            return Err(Error::Ledger);
+        }
+        let head = digest(header.as_bytes());
+        let witness = folder.join("recovery.head");
+        if witness.try_exists()? {
+            if std::fs::read(witness)? != head.0 {
+                return Err(Error::Ledger);
+            }
+        } else {
+            publish(&witness, head)?;
+        }
+        // Never overwrite another enrollment, including a concurrent one.
+        let stage = checkpoint.with_extension(Uuid::new_v4().to_string());
+        publish(&stage, head)?;
+        std::fs::hard_link(&stage, checkpoint)?;
+        std::fs::remove_file(stage)?;
         File::open(checkpoint.parent().ok_or(Error::Ledger)?)?.sync_all()?;
-        log.checkpoint = Some(checkpoint.into());
-        Ok(log)
+        stream.unlock()?;
+        Self::open_tracked(folder, checkpoint)
     }
 
     pub fn open_tracked(folder: &Path, checkpoint: &Path) -> Result<Self> {
         let file = folder.join("recovery.log");
-        let header = BufReader::new(File::open(&file).map_err(|_| Error::Ledger)?)
-            .lines()
-            .next()
-            .ok_or(Error::Ledger)??;
-        let id = header
-            .strip_prefix("psyche-recovery-v1\t")
-            .and_then(|s| s.parse().ok())
-            .ok_or(Error::Ledger)?;
+        let id = ledger_id(&file)?;
         let head = std::fs::read(checkpoint).map_err(|_| Error::Ledger)?;
         let log = Self {
             file,
@@ -274,6 +301,18 @@ impl Ledger {
         })
     }
 
+    // A capture can finish just as a short withdrawal or delivery starts.
+    // Wait only where the caller holds no database locks or transaction.
+    pub(super) async fn capture_lock(&self) -> Result<Locked> {
+        for _ in 0..40 {
+            match self.lock() {
+                Err(Error::Busy) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+                result => return result,
+            }
+        }
+        Err(Error::Busy)
+    }
+
     // Never block the executor waiting for a restore that also needs it.
     pub(super) fn lock(&self) -> Result<Locked> {
         let file = OpenOptions::new()
@@ -291,6 +330,7 @@ impl Ledger {
         let mut head = digest(line.as_bytes());
         let floor = *self.floor.lock().map_err(|_| Error::Ledger)?;
         let mut matched = head == floor;
+        let mut previous = head;
         let mut withdrawals = Vec::new();
         let mut bindings = BTreeMap::<_, Vec<_>>::new();
         let mut seals = HashSet::new();
@@ -306,6 +346,7 @@ impl Ledger {
                 .strip_suffix('\n')
                 .and_then(|s| s.split_once('\t'))
                 .ok_or(Error::Ledger)?;
+            previous = head;
             head = chain(head, event);
             if hash != head.to_string() {
                 return Err(Error::Ledger);
@@ -353,13 +394,27 @@ impl Ledger {
             }
         }
         let witness = self.file.with_extension("head");
-        if !matched
-            || std::fs::read(&witness).map_err(|_| Error::Ledger)? != head.0
-            || self
-                .checkpoint
-                .as_ref()
-                .is_some_and(|path| !std::fs::read(path).is_ok_and(|value| value == head.0))
-        {
+        if !matched {
+            return Err(Error::Ledger);
+        }
+        let read_head = |path: &Path| std::fs::read(path).map_err(|_| Error::Ledger);
+        let seen = read_head(&witness)?;
+        if let Some(path) = &self.checkpoint {
+            // A crash can leave either witness one append behind. Advance
+            // only from the immediate parent of a fully validated log entry.
+            // Never repair a missing head, a fork, or a rollback of the log.
+            let retained = read_head(path)?;
+            if seen != head.0 || retained != head.0 {
+                if retained != previous.0 || (seen != previous.0 && seen != head.0) {
+                    return Err(Error::Ledger);
+                }
+                file.0.sync_all()?;
+                if seen != head.0 {
+                    publish(&witness, head)?;
+                }
+                publish(path, head)?;
+            }
+        } else if seen != head.0 {
             return Err(Error::Ledger);
         }
         let mut blocked = Blocked::default();

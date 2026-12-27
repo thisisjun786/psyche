@@ -27,7 +27,7 @@ impl Forge {
         name(branch)?;
         let start = from.unwrap_or(branch);
         name(start)?;
-        let guard = self.guard(db).await?;
+        let mut guard = self.guard(db).await?;
         let tmp = Scratch::new(&self.root)?;
         let View { dir, .. } = self.view(db, repo, &guard, &tmp).await?;
         let work = tmp.0.join("work");
@@ -39,7 +39,7 @@ impl Forge {
             forge: self.clone(),
             repo: repo.to_owned(),
             branch: branch.to_owned(),
-            blocked: guard.blocked,
+            blocked: std::mem::take(&mut guard.blocked),
             tmp,
         })
     }

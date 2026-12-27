@@ -435,7 +435,9 @@ are filtered by existing rules and cannot change them.
 Use a dedicated local database with named seats, registered product tables,
 published local Git repositories and the built-in file store. This path
 refuses unregistered tables and seats bound to file-backed conversations.
-It cannot back up the default chat sessions folder or private Git drafts.
+Keep disposable recall projections in another database. Standalone sequences
+must be replaced with column-owned sequences before enrollment. This workflow
+cannot back up the default chat sessions folder or private Git drafts.
 A repair shop and a lab can register different tables with the same roles.
 
 Use a private installation folder and separate, private absolute directories
@@ -474,7 +476,8 @@ and Git. The commands never copy the environment or the settings file.
    `psyche backup init` once. Before resuming, attach the tracked ledger
    to **every** withdrawal writer as described in the storage guide.
 2. Run `psyche backup watch` in the foreground, or call `psyche backup due`
-   from a timer. Both capture immediately when no set exists. A missed
+   from a timer more often than the configured interval to allow for jitter.
+   Both capture immediately when no set exists. A missed
    interval is reported on catch-up. Repeated failures report once until
    a successful tick. The timer command still exits nonzero on every failure.
    Restart the watcher after changing settings. Use `psyche backup run` to
@@ -482,13 +485,16 @@ and Git. The commands never copy the environment or the settings file.
 3. Run `psyche backup list` for IDs in time order. An ID is `set-` followed
    by the capture time in Unix nanoseconds. Select a set and run
    `psyche verify SET`. Recovery selects a whole snapshot, with every
-   subsequent withdrawal applied.
+   subsequent withdrawal applied. Verification and retention use each set’s
+   sealed inventory. Keep the corresponding product schema and ordered table
+   registration for restoring sets captured before a schema change.
 4. Stop other clients. Set `PSYCHE_TARGET_POSTGRES` to a fresh local database
    with matching empty product tables. Run `psyche restore SET NEW_FOLDER`.
    Keep the target offline until success. On interruption, keep the old
    installation untouched and use a fresh database and folder for a retry.
    Switch the product to the recovered database and folder together.
-   Rebuild disposable indexes. Delivery stays paused until the host shows
+   Rebuild disposable indexes. Even a practice restore pauses delivery for
+   the entire installation. Delivery stays paused until the host shows
    permissions and schedules to the operator and confirms the pending review.
 
 ### Update the installed executable

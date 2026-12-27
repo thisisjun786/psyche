@@ -1443,3 +1443,67 @@ async fn broken_source_or_file_cannot_displace_the_last_good_set_or_leak_staging
     })
     .await;
 }
+
+#[tokio::test]
+async fn historical_inventory_survives_registration_changes_and_free_sequences_are_refused() {
+    use psyche_storage::recovery::Backups;
+    databases(|mut source, _, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let root = dir.0.join("sets");
+        fs::create_dir(&root).unwrap();
+        let open = |plan| {
+            Backups::open(
+                &root,
+                plan,
+                log.clone(),
+                1.try_into().unwrap(),
+                1.try_into().unwrap(),
+            )
+            .unwrap()
+        };
+        let first = open(plan())
+            .run(&mut source, &files, true)
+            .await
+            .unwrap()
+            .unwrap();
+        source
+            .batch_execute(
+                "CREATE SEQUENCE app.free;
+            ALTER TABLE app.work ALTER COLUMN progress SET DEFAULT nextval('app.free')",
+            )
+            .await
+            .unwrap();
+        assert!(open(plan()).run(&mut source, &files, true).await.is_err());
+        source
+            .batch_execute(
+                "ALTER TABLE app.work ALTER COLUMN progress DROP DEFAULT;
+            DROP SEQUENCE app.free; CREATE TABLE app.extra(body text)",
+            )
+            .await
+            .unwrap();
+        let mut backups = open(
+            Plan::new(&[
+                ("app.chat", Role::Conversation),
+                ("app.permissions", Role::Permission),
+                ("app.work", Role::Unfinished),
+                ("app.dates", Role::Schedule),
+                ("app.memories", Role::Derived),
+                ("app.files", Role::Files),
+                ("app.world", Role::Original),
+                ("app.extra", Role::Original),
+            ])
+            .unwrap(),
+        );
+        let (verified, dispatched) = tokio::join!(biased;
+            backups.verify(&first), async {log.dispatch("report", || Ok(()))});
+        verified.unwrap();
+        dispatched.unwrap();
+        let new = backups
+            .run(&mut source, &files, true)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(backups.list().unwrap(), [new]);
+    })
+    .await;
+}

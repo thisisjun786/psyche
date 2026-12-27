@@ -57,6 +57,16 @@ impl Settings {
         if !settings.data.is_absolute() {
             return Err("data must be an absolute path".into());
         }
+        if settings.data.try_exists()? {
+            let data = settings.data.canonicalize()?;
+            if !data.is_dir()
+                || roots
+                    .iter()
+                    .any(|p| p.starts_with(&data) || data.starts_with(p))
+            {
+                return Err("keep live data separate from backups, state and ledger".into());
+            }
+        }
         Ok(settings)
     }
 
@@ -74,6 +84,14 @@ impl Settings {
             let log = if checkpoint.try_exists()? {
                 Ledger::open_tracked(&self.ledger, &checkpoint)?
             } else {
+                if source
+                    .query_opt("SELECT FROM psyche_seat.recovery LIMIT 1", &[])
+                    .await
+                    .map_err(Error::Database)?
+                    .is_some()
+                {
+                    return Err(Error::Ledger.into());
+                }
                 Ledger::create_tracked(&self.ledger, &checkpoint)?
             };
             plan.with_forge(&Forge::new(self.data.join("git"), log.clone()))
@@ -160,7 +178,7 @@ async fn offline(db: &Client) -> Result<()> {
     let busy: bool = db
         .query_one(
             "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
-         AND pid<>pg_backend_pid() AND backend_type='client backend')",
+         AND pid<>pg_backend_pid() AND (backend_type IS NULL OR backend_type='client backend'))",
             &[],
         )
         .await

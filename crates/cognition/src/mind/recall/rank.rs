@@ -34,6 +34,7 @@ pub struct Ranked {
     pub ranks: BTreeMap<Path, u32>,
     pub score: f64,
     pub judged: Option<f32>,
+    pub advice: Option<super::RecallAdvice>,
 }
 
 impl Ranked {
@@ -182,6 +183,7 @@ pub(super) async fn expand(
                 ranks: BTreeMap::from([(Path::Links, rank)]),
                 score: Ranked::contribution(rank),
                 judged: None,
+                advice: None,
             });
         }
     }
@@ -240,6 +242,7 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
             score: ranks.values().copied().map(Ranked::contribution).sum(),
             ranks,
             judged: None,
+            advice: None,
         })
         .collect();
     ranking.hits.sort_by(|a, b| b.score.total_cmp(&a.score));

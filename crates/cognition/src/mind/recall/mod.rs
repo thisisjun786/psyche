@@ -14,7 +14,10 @@ mod rank;
 mod render;
 #[cfg(test)]
 mod tests;
+mod typed;
 mod window;
+
+pub use typed::{ClaimAdvice, RecallAdvice, RecallScore, TypedJudge};
 
 pub use conformance::assert_view;
 pub use evidence::{Trace, trace};
@@ -180,19 +183,17 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
                     Item::Claim(id) => evidence.claims[id].claim.text.clone(),
                 })
                 .collect::<Vec<_>>();
-            let scores = until(
-                deadline - budget / 10,
-                judge.score(query.question, &texts, &query.cancel),
-            )
-            .await;
+            let scores = until(deadline - budget / 10, judge.score_recall(query, &texts)).await;
             ranking.judge = Some(match scores {
                 None => Status::Late,
                 Some(Err(error)) => Status::Failed(error.0),
                 Some(Ok(scores))
-                    if scores.len() == texts.len() && scores.iter().all(|s| s.is_finite()) =>
+                    if scores.len() == texts.len()
+                        && scores.iter().all(|s| s.score.is_finite()) =>
                 {
                     for (hit, score) in ranking.hits.iter_mut().zip(scores) {
-                        hit.judged = Some(score);
+                        hit.judged = Some(score.score);
+                        hit.advice = score.advice;
                     }
                     ranking.hits.sort_by(|a, b| {
                         b.judged

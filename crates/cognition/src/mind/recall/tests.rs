@@ -16,6 +16,7 @@ mod pages;
 mod properties;
 mod rendering;
 mod repeats;
+mod typed;
 mod window;
 
 struct Signal(thread::Thread);

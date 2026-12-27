@@ -236,16 +236,16 @@ async fn exercise(format: Format, case: Case) {
             .unwrap();
         let mut masked = 0;
         for item in journal.items().unwrap() {
-            if let Entry::Answer { answer, .. } = item.event {
+            if let Entry::Answer { answer, .. } = &item.event {
                 if immutable {
                     assert!(answer.blocks.is_empty() && answer.end.is_none());
                 }
-                for block in answer.blocks {
+                for block in &answer.blocks {
                     if let Block::Call { id, args, .. } = block {
                         if id == "clean" {
                             assert_eq!(args.0, ARGS);
                         } else {
-                            assert_eq!(id, format!("bad_{masked}"));
+                            assert_eq!(id.as_str(), format!("bad_{masked}"));
                             assert_eq!(args.0, MASKED);
                             let value: Value = serde_json::from_str(&args.0).unwrap();
                             assert_eq!(value, json!({"_psyche_masked":true}));

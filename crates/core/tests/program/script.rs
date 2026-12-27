@@ -135,7 +135,7 @@ pub(super) struct Journal {
 
 impl Journal {
     fn items(&self) -> Vec<Item> {
-        self.session.items().unwrap()
+        self.session.items().unwrap().to_vec()
     }
 
     fn append(&mut self, entry: Entry) -> Item {

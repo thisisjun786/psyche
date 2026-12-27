@@ -78,6 +78,7 @@ async fn journal(dir: &Path, key: SessionKey) -> Vec<Item> {
         .unwrap()
         .items()
         .unwrap()
+        .to_vec()
 }
 
 async fn run(dir: &Path, format: Format, order: [usize; 2], kill: Option<usize>) {

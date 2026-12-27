@@ -51,8 +51,10 @@ impl Driver {
         }
         debug_assert_eq!(self.run.attempt, attempt);
         let items = self.session.items()?;
-        let request = self.plan_summary(&items, request)?;
-        self.launch_model(format, request, reset, &items);
+        let (request, planned) =
+            compact::plan_summary(&self.app, self.run.compacted, items, request)?;
+        self.summary = planned;
+        self.launch_model(format, request, reset, None)?;
         Ok(())
     }
 
@@ -61,9 +63,12 @@ impl Driver {
         format: Format,
         request: psyche_types::Request,
         reset: Option<psyche_types::Reset>,
-        items: &[psyche_types::Item],
-    ) {
-        self.session.mark_request();
+        override_items: Option<&[psyche_types::Item]>,
+    ) -> Result<(), Error> {
+        let items = match override_items {
+            Some(items) => items,
+            None => self.session.items()?,
+        };
         let number=items.iter().filter(|i| matches!(&i.event,Entry::Answer{answer,..} if matches!(answer.end,Some(Stop::Done|Stop::Calls)))).count() as u64+1;
         let try_no = items
             .iter()
@@ -93,6 +98,7 @@ impl Driver {
             },
             timeout: self.timeout,
         };
+        self.session.mark_request();
         if let Some(compact::Summary::Overflow(_, accepted)) = &self.summary {
             // The refused suffix was never accepted as a cache breakpoint.
             send.previous = Some(accepted.clone());
@@ -113,6 +119,7 @@ impl Driver {
             })
             .await
         }));
+        Ok(())
     }
     pub(super) async fn receipt(&mut self, report: &mut Report) -> Result<(), Error> {
         if let Some(r) = report.receipt.take() {

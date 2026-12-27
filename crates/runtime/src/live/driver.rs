@@ -32,6 +32,7 @@ pub(super) struct Driver {
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
     pub(super) allowed: HashMap<u64, psyche_permission::Allowed>,
+    pub(super) projector: events::Projector,
     pub(super) published: u64,
     pub(super) delay: u64,
     pub(super) closing: bool,
@@ -53,7 +54,7 @@ impl Driver {
         let items = self.session.items()?;
         let latest = items.last().map_or(0, |i| i.seq);
         if latest > self.published {
-            for event in events::project(&items, self.session.read()) {
+            for event in self.projector.advance(items, self.session.read()) {
                 if event.seq.is_some_and(|n| n > self.published) {
                     self.feed.push(event)
                 }
@@ -223,11 +224,11 @@ impl Driver {
             for item in self
                 .session
                 .items()?
-                .into_iter()
+                .iter()
                 .filter(|i| i.run == self.session.run())
             {
-                match item.event {
-                    Entry::ChildStarted(start) => children.push(start),
+                match &item.event {
+                    Entry::ChildStarted(start) => children.push(start.clone()),
                     Entry::ChildSettled(end) => children.retain(|c| c.call_id != end.call_id),
                     _ => {}
                 }

@@ -166,7 +166,7 @@ async fn reopen(path: &Path) -> psyche_runtime::Live {
 async fn resume(path: &Path) -> Vec<Item> {
     let live = reopen(path).await;
     live.close().await.unwrap();
-    let items = journal(path).await.items().unwrap();
+    let items = journal(path).await.items().unwrap().to_vec();
     assert!(items.iter().all(|i| i.run == RunId(7)));
     assert_eq!(
         items
@@ -253,7 +253,7 @@ async fn stop_after_reopening_parked_children() {
     let live = reopen(&path).await;
     assert_eq!(live.stop().await, Ok(psyche_runtime::Stopped::Stopped));
     live.close().await.unwrap();
-    let items = journal(&path).await.items().unwrap();
+    let items = journal(&path).await.items().unwrap().to_vec();
     let mut open = std::collections::HashSet::new();
     let mut settled = 0;
     for item in &items {
@@ -291,7 +291,7 @@ async fn reopening_after_settlements_only_appends_the_missing_end() {
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(86));
-    let prefix = journal(&path).await.items().unwrap();
+    let prefix = journal(&path).await.items().unwrap().to_vec();
     assert_eq!(
         prefix.last().unwrap().event,
         settlement("north", ChildHow::Unknown, "no report")

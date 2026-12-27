@@ -75,6 +75,22 @@ def test_core_can_read_a_contract_without_a_reverse_dependency(workspace: Path) 
     assert any("psyche-contract -> psyche-core" in error for error in errors)
 
 
+def test_only_core_tests_can_use_the_mock_gateway(workspace: Path) -> None:
+    manifest = workspace / "Cargo.toml"
+    manifest.write_text(manifest.read_text().replace('["crates/*"]', '["crates/*", "apps/*"]'))
+    crate(workspace / "crates/mock-gateway", "psyche-mock-magpie")
+    crate(workspace / "crates/method", "psyche-method")
+    dep = 'psyche-mock-magpie = { path = "../../crates/mock-gateway" }'
+    app = workspace / "apps/psyche-core"
+    crate(app, "psyche-core",
+          'psyche-method = { path = "../../crates/method" }\n[dev-dependencies]\n' + dep)
+    assert check_icarus_layers.check_repo(workspace) == []
+    path = app / "Cargo.toml"
+    path.write_text(path.read_text().replace("[dev-dependencies]", ""))
+    assert any("psyche-core -> psyche-mock-magpie (normal)" in error
+               for error in check_icarus_layers.check_repo(workspace))
+
+
 def test_core_can_select_the_postgres_seat(workspace: Path) -> None:
     crate(workspace / "crates/seat-pg", "psyche-seat-pg")
     crate(workspace / "apps/psyche-core", "psyche-core", 'psyche-seat-pg = { path = "../../crates/seat-pg" }')

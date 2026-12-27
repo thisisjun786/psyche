@@ -231,3 +231,24 @@ mod tests {
         );
     }
 }
+
+/// A proposed substitution in an authorized text snapshot. Require an
+/// unambiguous match, including overlapping occurrences, before allocating.
+pub struct Change<'a> {
+    pub before: &'a str,
+    pub after: &'a str,
+}
+
+impl Change<'_> {
+    pub fn draft(&self, original: &str, remaining: usize) -> Option<String> {
+        let start = original.find(self.before)?;
+        if self.before.trim().is_empty()
+            || self.before == self.after
+            || original.rfind(self.before)? != start
+            || (original.len() - self.before.len()).checked_add(self.after.len())? > remaining
+        {
+            return None;
+        }
+        Some(original.replacen(self.before, self.after, 1))
+    }
+}

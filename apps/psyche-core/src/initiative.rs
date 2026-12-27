@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Opt-in, single-writer room state. Share one book across all agents in a
+//! product. No method here executes an act or sends an external notification.
+use psyche_behavior::advice::Change;
+use psyche_outlets::{At, Owner};
+use psyche_runtime::host::preview::{Preview, ReadGrant};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    num::NonZeroU64,
+    sync::Arc,
+};
+
+pub struct Limits {
+    pub cap: usize,
+    pub window_ms: NonZeroU64,
+    pub first_gap_ms: NonZeroU64,
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub enum Preference {
+    #[default]
+    Open,
+    NotificationsOff,
+    Quiet,
+    Stopped,
+}
+
+/// A one-use ticket. Closing a recipient's queue invalidates all copies
+/// of the old generation, even if the recipient later opts in again.
+pub struct Pending {
+    owner: Owner,
+    generation: Arc<()>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Report {
+    pub owner: Owner,
+    /// Stable ID of an obligation accepted by the core, unique in this room.
+    pub promise: String,
+    pub due: At,
+    pub text: String,
+}
+
+#[derive(Default)]
+struct Room {
+    preference: Preference,
+    generation: Arc<()>,
+    recent: VecDeque<At>,
+    gap: u64,
+    last: Option<At>,
+    revisions: BTreeMap<String, u64>,
+    reports: BTreeMap<String, Report>,
+}
+
+pub struct Contacts {
+    limits: Limits,
+    rooms: BTreeMap<(String, String), Room>,
+}
+
+fn key(owner: &Owner) -> (String, String) {
+    (owner.product().into(), owner.person().into())
+}
+
+impl Contacts {
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            rooms: BTreeMap::new(),
+        }
+    }
+
+    pub fn preference(&mut self, owner: &Owner, preference: Preference) {
+        let room = self.rooms.entry(key(owner)).or_default();
+        if preference != Preference::Open {
+            room.generation = Arc::new(());
+        }
+        room.preference = preference;
+    }
+
+    /// Only an ordinary reply resets backoff. It never increases the cap.
+    pub fn replied(&mut self, owner: &Owner) {
+        if let Some(room) = self.rooms.get_mut(&key(owner))
+            && room.preference == Preference::Open
+        {
+            room.gap = 0;
+        }
+    }
+
+    pub fn queue(&mut self, owner: &Owner) -> Option<Pending> {
+        let room = self.rooms.entry(key(owner)).or_default();
+        (room.preference == Preference::Open).then(|| Pending {
+            owner: owner.clone(),
+            generation: room.generation.clone(),
+        })
+    }
+
+    /// Check at presentation, so two queued agents cannot spend the last slot.
+    fn available(&mut self, ticket: &Pending, now: At) -> Option<&mut Room> {
+        let room = self.rooms.get_mut(&key(&ticket.owner))?;
+        if !Arc::ptr_eq(&room.generation, &ticket.generation)
+            || room.preference != Preference::Open
+            || room.last.is_some_and(|last| {
+                now.0
+                    .checked_sub(last.0)
+                    .is_none_or(|delta| delta < room.gap)
+            })
+        {
+            return None;
+        }
+        while room
+            .recent
+            .front()
+            .is_some_and(|t| now.0 - t.0 >= self.limits.window_ms.get())
+        {
+            room.recent.pop_front();
+        }
+        (room.recent.len() < self.limits.cap).then_some(room)
+    }
+
+    /// Admit the sender's own check-in, preserving its identity and voice.
+    pub fn check_in(&mut self, ticket: Pending, now: At) -> Option<Owner> {
+        let first = self.limits.first_gap_ms.get();
+        self.available(&ticket, now)?.count(now, first);
+        Some(ticket.owner)
+    }
+
+    /// No preview is possible without a matching grant and a checked edit.
+    /// Retain only the source watermark and timing, never draft contents.
+    pub fn propose(
+        &mut self,
+        ticket: Pending,
+        now: At,
+        grant: Option<ReadGrant<'_>>,
+        change: Change<'_>,
+        show: impl FnOnce(&Owner, Preview<'_>),
+    ) -> bool {
+        let first = self.limits.first_gap_ms.get();
+        let Some(grant) = grant else { return false };
+        let Some(room) = self.available(&ticket, now) else {
+            return false;
+        };
+        if room
+            .revisions
+            .get(&grant.source.id)
+            .is_some_and(|&r| r >= grant.source.revision)
+        {
+            return false;
+        }
+        let Some(source) = grant.preview(
+            &ticket.owner,
+            |text, budget| change.draft(text, budget),
+            |view| show(&ticket.owner, view),
+        ) else {
+            return false;
+        };
+        room.revisions.insert(source.id, source.revision);
+        room.count(now, first);
+        true
+    }
+
+    /// For accepted obligations only. A muted room still gets its report.
+    /// Explicit stop or quiet requests suspend posting, independently of limits.
+    pub fn post_report(&mut self, report: &Report, now: At) -> bool {
+        let room = self.rooms.entry(key(&report.owner)).or_default();
+        if now < report.due
+            || report.promise.trim().is_empty()
+            || report.text.trim().is_empty()
+            || matches!(room.preference, Preference::Stopped | Preference::Quiet)
+            || room.reports.contains_key(&report.promise)
+        {
+            return false;
+        }
+        room.reports.insert(report.promise.clone(), report.clone());
+        true
+    }
+
+    pub fn reports(&self, owner: &Owner) -> impl Iterator<Item = &Report> {
+        self.rooms
+            .get(&key(owner))
+            .into_iter()
+            .flat_map(|r| r.reports.values())
+    }
+}
+
+impl Room {
+    fn count(&mut self, now: At, first: u64) {
+        self.recent.push_back(now);
+        self.last = Some(now);
+        self.gap = first.max(self.gap.saturating_mul(2));
+    }
+}

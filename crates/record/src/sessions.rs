@@ -335,6 +335,8 @@ impl Sessions {
         crate::text::check(&crate::identity(&key), &self.hidden, seq)?;
         let mut prefix = Vec::new();
         let mut position = 0;
+        let mut last_copied = 0;
+        let mut omitted = std::collections::HashMap::new();
         for item in all {
             if item.seq <= seq {
                 while position + 1 < item.seq {
@@ -346,9 +348,22 @@ impl Sessions {
                     item.event,
                     Entry::RebuildProgress { .. } | Entry::PlugFailed { .. }
                 ) {
+                    omitted.insert(item.seq, last_copied);
                     prefix.push(Json(r#"{"note":""}"#.into()));
                 } else {
-                    prefix.push(lines[prefix.len()].clone());
+                    last_copied = item.seq;
+                    let mut line = lines[prefix.len()].clone();
+                    // A cut may land on a private checkpoint. Keep its covered
+                    // messages and the node ID when the fork drops that item.
+                    if let Entry::Shortened(s) = &item.event
+                        && let Some(cut) = omitted.get(&s.cut)
+                    {
+                        let mut data: serde_json::Value =
+                            serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
+                        data["item"]["data"]["cut"] = serde_json::json!(cut);
+                        line = Json(data.to_string());
+                    }
+                    prefix.push(line);
                 }
             } else if matches!(item.event, Entry::Withdrawn { .. }) {
                 // Renumber the withdrawal without losing its original metadata.

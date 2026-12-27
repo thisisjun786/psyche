@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use psyche_record::{SummaryId, SummaryPage};
+
+fn shortened(cut: u64, text: &str) -> Entry {
+    Entry::Shortened(Shortened {
+        cut,
+        summary: text.into(),
+        from: vec![],
+        notes: vec![],
+        anchors: Anchors::default(),
+        reason: "budget".into(),
+        views: vec![],
+    })
+}
+
+#[tokio::test]
+async fn pages_follow_handoffs_then_placed_originals_across_a_fork() {
+    let dir = Folder::new("trace");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let delayed = MessageId(22);
+    s.record(Entry::Words(Message {
+        id: delayed,
+        delivery: Delivery::Immediate,
+        text: "delayed".into(),
+    }))
+    .await
+    .unwrap();
+    let cut = say(&mut s, 2, "둘째").await;
+    let tail = say(&mut s, 3, "tail").await;
+    let second = s.record(shortened(cut, "two")).await.unwrap().seq;
+    let end = s.record(Entry::Placed(delayed)).await.unwrap().seq;
+    let third = s.record(shortened(end, "three")).await.unwrap().seq;
+    let fork = db.fork(&key(), third, "copy").await.unwrap();
+    drop(s);
+
+    for journal in [key(), fork] {
+        let entries = db.entries(&journal).unwrap();
+        let trace = entries.summary_trace();
+        let root = SummaryId::Recorded(third);
+        assert_eq!(trace.latest().unwrap().id, root);
+        let Some(SummaryPage::Summaries(first)) = trace.expand(root, 0, 1) else {
+            panic!()
+        };
+        assert_eq!(first.len(), 1);
+        assert_eq!(
+            (first[0].id, first[0].cut, first[0].text.as_str()),
+            (SummaryId::Recorded(second), cut, "two")
+        );
+        let Some(SummaryPage::Summaries(next)) = trace.expand(root, 1, usize::MAX) else {
+            panic!()
+        };
+        assert_eq!(next.len(), 1);
+        let Some(SummaryPage::Messages(last)) = trace.expand(next[0].id, 0, 10) else {
+            panic!()
+        };
+        assert_eq!(
+            last.iter().map(|i| i.seq).collect::<Vec<_>>(),
+            [tail - 1, 12]
+        );
+        assert!(
+            matches!(&last[1].event, Entry::Words(m) if m.id == delayed && m.text == "delayed")
+        );
+
+        let Some(SummaryPage::Summaries(children)) = trace.expand(first[0].id, 0, 2) else {
+            panic!()
+        };
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].id, SummaryId::Recorded(10));
+        let Some(SummaryPage::Messages(added)) = trace.expand(children[1].id, 0, 2) else {
+            panic!()
+        };
+        assert_eq!(added.len(), 1);
+        assert!(matches!(&added[0].event, Entry::Words(m) if m.text == "둘째"));
+        let leaf = children[0].id;
+        let Some(SummaryPage::Messages(start)) = trace.expand(leaf, 0, 2) else {
+            panic!()
+        };
+        assert_eq!(start.iter().map(|i| i.seq).collect::<Vec<_>>(), [2, 5]);
+        let Some(SummaryPage::Messages(rest)) = trace.expand(leaf, 2, 8) else {
+            panic!()
+        };
+        assert_eq!(rest.iter().map(|i| i.seq).collect::<Vec<_>>(), [7, 8]);
+        assert!(matches!(&rest[1].event, Entry::ToolResult {text, ..} if text == "full output"));
+        assert_eq!(
+            trace.expand(leaf, usize::MAX, 1),
+            Some(SummaryPage::Messages(vec![]))
+        );
+        assert_eq!(
+            trace.expand(root, 0, 0),
+            Some(SummaryPage::Summaries(vec![]))
+        );
+        assert_eq!(trace.expand(SummaryId::Recorded(cut), 0, 1), None);
+    }
+}
+
+#[tokio::test]
+async fn a_summary_cannot_advance_into_a_raw_gap_or_move_the_cursor_back() {
+    let dir = Folder::new("trace-cut");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    s.note("raw gap").await.unwrap();
+    for cut in [12, 7] {
+        assert!(s.record(shortened(cut, "invalid")).await.is_err());
+    }
+    let next = say(&mut s, 2, "after").await;
+    s.record(shortened(next, "valid")).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_crash_after_saving_a_summary_recovers_its_exact_cursor_or_neither() {
+    const CHILD: &str = "PSYCHE_TRACE_WRITER";
+    if let Some(path) = env::var_os(CHILD) {
+        let db = Sessions::at(PathBuf::from(path));
+        let mut s = start(&db).await;
+        let cut = say(&mut s, 2, "committed").await;
+        say(&mut s, 3, "still in the tail").await;
+        s.record(shortened(cut, "saved")).await.unwrap();
+        // No destructors, close protocol, cursor update or next turn.
+        process::exit(71);
+    }
+    let dir = Folder::new("trace-crash");
+    let status = process::Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "trace::a_crash_after_saving_a_summary_recovers_its_exact_cursor_or_neither",
+        ])
+        .env(CHILD, &dir.0)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(71));
+    let db = Sessions::at(&dir.0);
+    let path = dir.journal();
+    let bytes = fs::read(&path).unwrap();
+    for (torn, id, cut, text) in [(false, 16, 13, "saved"), (true, 10, 8, "summary")] {
+        if torn {
+            fs::write(&path, &bytes[..bytes.len() - 18]).unwrap();
+        }
+        let s = resume(&db, &key()).await;
+        assert_eq!(s.torn(), torn);
+        let entries = db.entries(&key()).unwrap();
+        let trace = entries.summary_trace();
+        let last = trace.latest().unwrap();
+        assert_eq!(
+            (last.id, last.cut, last.text.as_str()),
+            (SummaryId::Recorded(id), cut, text)
+        );
+        assert_eq!(trace.expand(SummaryId::Recorded(16), 0, 1).is_some(), !torn);
+        let tail: Vec<_> = s
+            .items()
+            .unwrap()
+            .iter()
+            .filter_map(|i| match &i.event {
+                Entry::Placed(id) if i.seq > last.cut => Some(id.0),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tail, if torn { vec![2, 3] } else { vec![3] });
+    }
+}
+
+#[tokio::test]
+async fn withdrawn_words_cannot_return_through_an_older_handoff() {
+    let dir = Folder::new("trace-withdrawn");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let cut = say(&mut s, 2, "remove this").await;
+    let source = s.line_source(&s.items().unwrap()[11], 0);
+    let stale = s
+        .record(shortened(cut, "mentions remove this"))
+        .await
+        .unwrap()
+        .seq;
+    let copy = db.fork(&key(), stale, "copy").await.unwrap();
+    s.record(Entry::Withdrawn { source }).await.unwrap();
+    for journal in [key(), copy] {
+        let trace = db.entries(&journal).unwrap().summary_trace();
+        let latest = trace.latest().unwrap();
+        assert_eq!(latest.cut, cut);
+        assert!(latest.text.is_empty());
+        assert!(trace.expand(SummaryId::Added(stale), 0, 1).is_none());
+    }
+    let rebuilt = s.record(shortened(cut, "clean")).await.unwrap().seq;
+    let trace = db.entries(&key()).unwrap().summary_trace();
+    assert_eq!(trace.latest().unwrap().text, "clean");
+    let Some(SummaryPage::Messages(lines)) = trace.expand(SummaryId::Recorded(rebuilt), 0, 10)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        lines.iter().map(|i| i.seq).collect::<Vec<_>>(),
+        [2, 5, 7, 8]
+    );
+}
+
+#[tokio::test]
+async fn a_fork_omitting_private_progress_keeps_a_replayable_summary_boundary() {
+    let dir = Folder::new("trace-private");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let last_message = say(&mut s, 2, "included").await;
+    let checkpoint = s
+        .record(Entry::RebuildProgress {
+            target: 10,
+            upto: 8,
+            summary: "private work".into(),
+            from: vec![],
+        })
+        .await
+        .unwrap()
+        .seq;
+    let through = s.record(shortened(checkpoint, "ready")).await.unwrap().seq;
+    let copy = db.fork(&key(), through, "copy").await.unwrap();
+    let entries = db.entries(&copy).unwrap();
+    assert!(!entries.items.iter().any(|i| i.seq == checkpoint));
+    let trace = entries.summary_trace();
+    let latest = trace.latest().unwrap();
+    assert_eq!(
+        (latest.id, latest.cut),
+        (SummaryId::Recorded(through), last_message)
+    );
+    assert_eq!(
+        db.entries(&key())
+            .unwrap()
+            .summary_trace()
+            .latest()
+            .unwrap()
+            .cut,
+        checkpoint
+    );
+}

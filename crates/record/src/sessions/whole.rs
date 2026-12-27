@@ -62,6 +62,10 @@ impl Sessions {
         let mut withdrawn = BTreeSet::new();
         let mut ranges = origins.iter().peekable();
         let mut hidden_answers = HashSet::new();
+        // Older handoffs only list note dependencies. Their prompts can also
+        // contain any earlier line, including the retained tail. Until the
+        // writer observes its withdrawal, the handoff cannot be trusted.
+        let mut unacknowledged = HashSet::new();
         for item in &mut items {
             while ranges.peek().is_some_and(|(end, _)| *end < item.seq) {
                 ranges.next();
@@ -70,8 +74,14 @@ impl Sessions {
             let missing =
                 origin.is_some_and(|k| through.get(&k.name).copied().unwrap_or(0) < item.seq);
             let id = crate::identity(origin.unwrap_or(key)).to_string();
-            let lost =
-                |part| missing || fallen.contains(&line_source(&id, item.seq, part, item.revision));
+            let mut lost = |part| {
+                let source = line_source(&id, item.seq, part, item.revision);
+                if missing || fallen.contains(&source) {
+                    unacknowledged.insert(source);
+                    return true;
+                }
+                false
+            };
             let depends = |from: &[SourceRef]| from.iter().any(|s| fallen.contains(s));
             match &mut item.event {
                 Entry::Words(m) if lost(0) => m.text.clear(),
@@ -108,8 +118,15 @@ impl Sessions {
                 Entry::RebuildProgress { summary, from, .. } if missing || depends(from) => {
                     summary.clear()
                 }
+                Entry::Withdrawn { source } => {
+                    unacknowledged.remove(source);
+                    continue;
+                }
                 Entry::Shortened(s)
-                    if missing || depends(&s.from) || s.notes.iter().any(|n| depends(&n.from)) =>
+                    if missing
+                        || !unacknowledged.is_empty()
+                        || depends(&s.from)
+                        || s.notes.iter().any(|n| depends(&n.from)) =>
                 {
                     s.summary.clear();
                     for n in &mut s.notes {

@@ -194,10 +194,7 @@ pub fn plan(
             _ => None,
         })
         .collect();
-    let prior = items.iter().rev().find_map(|i| match &i.event {
-        Entry::Shortened(s) => Some(s),
-        _ => None,
-    });
+    let prior = crate::replay::latest(items)?.map(|(_, s)| s);
     let mut from = BTreeSet::new();
     if let Some(s) = prior {
         if s.from.iter().any(|src| fallen.contains(src)) {

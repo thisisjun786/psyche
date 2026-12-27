@@ -388,6 +388,28 @@ impl<S: Store> Session<S> {
         lines: &mut Vec<Json>,
         recovering: bool,
     ) -> Result<(), StoreError> {
+        // New handoffs must name a real item in this journal or batch.
+        // Keep older journals readable even if a fork omitted a checkpoint.
+        if let Entry::Shortened(s) = &event {
+            let previous =
+                self.items
+                    .iter()
+                    .chain(batch.iter())
+                    .rev()
+                    .find_map(|i| match &i.event {
+                        Entry::Shortened(old) => Some(old.cut),
+                        _ => None,
+                    });
+            if previous.is_some_and(|old| old > s.cut)
+                || ![self.items.as_slice(), batch.as_slice()]
+                    .into_iter()
+                    .any(|items| items.binary_search_by_key(&s.cut, |i| i.seq).is_ok())
+            {
+                return Err(StoreError::Damaged {
+                    seq: self.lines.len() as u64 + batch.len() as u64 + 1,
+                });
+            }
+        }
         let mut output_cut = None;
         if let Entry::Truncated {
             id,

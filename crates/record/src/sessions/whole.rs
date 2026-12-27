@@ -31,14 +31,31 @@ pub struct Entries {
     pub launches: Vec<Launch>,
 }
 
+// An unavailable answer can have several parts. A withdrawal of its
+// first part cannot acknowledge the loss of the entire original.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Omission {
+    Missing(u64),
+    Withdrawn(SourceRef),
+}
+
 // Sorted, length-delimited identities avoid storing conversation data or
 // an unbounded list of source references with every rebuilt handoff.
-fn omissions(sources: &BTreeSet<SourceRef>) -> [u8; 32] {
+fn omissions(sources: &BTreeSet<Omission>) -> [u8; 32] {
     let mut digest = Sha256::new();
     for source in sources {
-        digest.update((source.id.len() as u64).to_le_bytes());
-        digest.update(&source.id);
-        digest.update(source.revision.to_le_bytes());
+        match source {
+            Omission::Missing(seq) => {
+                digest.update([0]);
+                digest.update(seq.to_le_bytes());
+            }
+            Omission::Withdrawn(source) => {
+                digest.update([1]);
+                digest.update((source.id.len() as u64).to_le_bytes());
+                digest.update(&source.id);
+                digest.update(source.revision.to_le_bytes());
+            }
+        }
     }
     digest.finalize().into()
 }
@@ -100,9 +117,13 @@ impl Sessions {
                 origin.is_some_and(|k| through.get(&k.name).copied().unwrap_or(0) < item.seq);
             let id = crate::identity(origin.unwrap_or(key)).to_string();
             let mut lost = |part| {
+                if missing {
+                    unacknowledged.insert(Omission::Missing(item.seq));
+                    return true;
+                }
                 let source = line_source(&id, item.seq, part, item.revision);
-                if missing || fallen.contains(&source) {
-                    unacknowledged.insert(source);
+                if fallen.contains(&source) {
+                    unacknowledged.insert(Omission::Withdrawn(source));
                     return true;
                 }
                 false
@@ -121,7 +142,7 @@ impl Sessions {
                 Entry::Answer { answer, .. } if missing => {
                     // A copied answer can consist solely of calls or images.
                     // No part can be checked against the missing original.
-                    unacknowledged.insert(line_source(&id, item.seq, 0, item.revision));
+                    unacknowledged.insert(Omission::Missing(item.seq));
                     answer.blocks.clear();
                     hidden_answers.insert(item.run);
                 }
@@ -151,18 +172,19 @@ impl Sessions {
                     summary.clear()
                 }
                 Entry::Withdrawn { source } => {
-                    unacknowledged.remove(source);
+                    unacknowledged.remove(&Omission::Withdrawn(source.clone()));
                     continue;
                 }
                 Entry::Shortened(s) => {
                     // A fork cannot observe a later withdrawal as a local
                     // event. Only a rebuild from the same visible inputs can
                     // acknowledge it. A new loss invalidates the match.
-                    if !missing
-                        && journal
-                            .summary_omissions
-                            .get(&item.seq)
-                            .is_some_and(|stamp| *stamp == omissions(&unacknowledged))
+                    if missing {
+                        unacknowledged.insert(Omission::Missing(item.seq));
+                    } else if journal
+                        .summary_omissions
+                        .get(&item.seq)
+                        .is_some_and(|stamp| *stamp == omissions(&unacknowledged))
                     {
                         unacknowledged.clear();
                     }

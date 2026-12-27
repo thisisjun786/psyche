@@ -486,3 +486,45 @@ async fn rebuilding_in_a_fork_acknowledges_only_losses_seen_by_that_snapshot() {
         }
     }
 }
+
+#[tokio::test]
+async fn losing_the_rest_of_an_answer_invalidates_a_partial_rebuild() {
+    let dir = Folder::new("trace-missing-part");
+    let db = Sessions::at(&dir.0);
+    let mut root = start(&db).await;
+    let path = dir.journal();
+    let prefix = fs::read(&path).unwrap();
+    let answer = root
+        .record(reply(
+            vec![Block::Text("remove".into()), Block::Text("keep".into())],
+            Stop::Done,
+        ))
+        .await
+        .unwrap();
+    let copy = db.fork(&key(), answer.seq, "copy").await.unwrap();
+    root.record(Entry::Withdrawn {
+        source: root.line_source(&answer, 0),
+    })
+    .await
+    .unwrap();
+    drop(root);
+    let mut s = resume(&db, &copy).await;
+    let view = db.rebuild_view(&copy).unwrap();
+    let Entry::Shortened(clean) = shortened(answer.seq, "keep") else {
+        unreachable!()
+    };
+    let rebuilt = s.record_rebuilt(&view, clean).await.unwrap();
+    let latest = || {
+        db.entries(&copy)
+            .unwrap()
+            .summary_trace()
+            .latest()
+            .unwrap()
+            .text
+            .clone()
+    };
+    assert_eq!(latest(), "keep");
+    fs::write(&path, prefix).unwrap();
+    assert!(db.entries(&copy).unwrap().withdrawn.contains(&rebuilt.seq));
+    assert!(latest().is_empty());
+}

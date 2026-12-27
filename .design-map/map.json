@@ -575,7 +575,7 @@
         "0034",
         "0035"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다.",
       "must_keep": [
@@ -589,7 +589,6 @@
         "재개할 때 완료한 작업까지 다시 실행하거나 결과가 불명확한 외부 행동을 확인 없이 반복하는 구현",
         "여러 기기의 팀 배정과 일정·메신저 운영까지 기본 코어에 넣는 구현"
       ],
-      "current_gap": "이카루스에 자식 세션 실행과 복구 경로가 있다. 프시케 코어가 목표를 나누고 산출물 검증에 따라 후속 작업을 열거나 중단 지점부터 재개하는 조율은 계획 단계다.",
       "evidence": [
         "review-temporal",
         "review-restate-rust-sdk"
@@ -619,7 +618,14 @@
         "외부 행동의 결과가 불명확하면 실제 반영 여부를 확인하기 전까지 재실행과 후속 작업을 막는다 (test)",
         "프시케 코어를 빼고 다른 코어를 꽂아도 슬롯과 엔진을 수정하지 않고 다른 순서로 실행할 수 있다 (test)"
       ],
-      "issues": []
+      "issues": [
+        281
+      ],
+      "proof": {
+        "commit": "dea9833036616012da2a88af43538a014d2cc1b8",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace passed 2115 tests, 47 skipped. 18 doctests passed. Verified parallel reviews, ancestor checks, pending receipts, stop, resume and alternate core order."
+      }
     },
     {
       "id": "psyche-core/t3-code-bridge",

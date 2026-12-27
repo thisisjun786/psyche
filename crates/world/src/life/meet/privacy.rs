@@ -258,6 +258,7 @@ fn only_known_mentions_become_the_listeners_hearsay() {
     let Body::Close(c) = &b else { panic!() };
     assert_eq!(c.what.as_deref(), Some("They spoke."));
     assert_eq!(c.sides[0].felt, "Ashamed.");
+    assert_eq!(c.sides[0].manner.as_deref(), Some("Plain, Ashamed."));
     assert_eq!(c.sides[0].told, ["I failed."]);
     assert!(c.sides[0].heard.is_empty());
     assert_eq!(

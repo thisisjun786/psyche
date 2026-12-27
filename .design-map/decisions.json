@@ -331,6 +331,16 @@
         "mnemosyne/product-db-schema-extension",
         "mnemosyne/pg-single-backup"
       ]
+    },
+    {
+      "id": "omh-omp-memory-hygiene",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "미결 질문은 전달을 확인하고 작업 기억은 보존을 확인한 뒤 비운다",
+      "now": "0.0.1에서 모이라이는 미결 상태를 관리하고 피에리아는 전달을 확인한다. 실제 사용은 관련성 동점에만 반영한다. 므네모시네와 이관·제거를 한 번에 확정하고 복귀 시 정리와 새 기록보다 미저장 기억을 먼저 보존한다.",
+      "item_ids": [
+        "moirai/open-decision-and-usage-hygiene"
+      ]
     }
   ]
 }

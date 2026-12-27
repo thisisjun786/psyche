@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 #[path = "../src/process.rs"]
@@ -329,18 +330,19 @@ fn human_stop_and_cut_preserve_output() {
 }
 
 #[test]
-fn default_shell_inherits_environment_without_icarus_credentials() {
+fn default_shell_inherits_environment_without_host_credentials() {
     const CHILD: &str = "PSYCHE_TEST_SHELL_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "default_shell_inherits_environment_without_icarus_credentials",
+                "default_shell_inherits_environment_without_host_credentials",
             ])
             .env(CHILD, "1")
             .env("WORKER_TEST_VALUE", "synthetic value")
             .env("ICARUS_API_KEY", "synthetic-key")
             .env("ICARUS_BASE_URL", "https://example.invalid")
+            .env("PSYCHE_SEAT_POSTGRES", "synthetic-seat-marker")
             .status()
             .unwrap();
         assert!(status.success());
@@ -351,6 +353,7 @@ fn default_shell_inherits_environment_without_icarus_credentials() {
         test "$WORKER_TEST_VALUE" = "synthetic value" &&
         test -z "${ICARUS_API_KEY+x}" &&
         test -z "${ICARUS_BASE_URL+x}" &&
+        test -z "${PSYCHE_SEAT_POSTGRES+x}" &&
         printf clean'"#;
     let mut worker = session.gate("shell", json!({"command":command}));
     worker.release().unwrap();

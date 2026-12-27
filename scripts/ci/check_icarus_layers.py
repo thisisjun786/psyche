@@ -25,7 +25,7 @@ ALLOWED = {
     "psyche-record": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-masking"},
     "psyche-tools": {"psyche-types", "psyche-outlets", "psyche-record"},
     "psyche-seat-pg": {"psyche-types", "psyche-outlets", "psyche-runtime"},
-    "psyche-core": {"psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world"},
+    "psyche-core": {"psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-seat-pg", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world"},
 }
 OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-runtime", "psyche-cognition", "psyche-tools", "psyche-world", "psyche-seat-pg", "psyche-core"}
 

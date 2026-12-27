@@ -62,7 +62,8 @@ system call or waiting for the session lock requires host cancellation.
 
 Shell calls run with the caller's environment and working folder by default.
 They can access the same files and programs as the caller, so authorize only
-commands you trust. Every worker removes `ICARUS_API_KEY` and `ICARUS_BASE_URL`.
+commands you trust. The host removes `ICARUS_API_KEY`, `ICARUS_BASE_URL` and
+`PSYCHE_SEAT_POSTGRES` before launching any worker.
 File workers and explicitly confined shells start with an empty environment
 apart from the launch marker. The parent retains the request until the journal has synced the
 launch identity. Closing the gate before the last byte leaves the request
@@ -75,6 +76,10 @@ the call. A confined shell has a limited set of
 system utilities, runtime libraries and read access to the null device.
 File contents and directory listings outside the session are restricted.
 Some metadata queries can still succeed.
+
+A confined shell needs standalone utilities. On distributions that combine
+core utilities into one program that looks up its own executable, those
+commands fail in a confined shell but work in an ordinary shell.
 
 The foreground command determines success. When it exits, the worker ends
 remaining background jobs and reports that cleanup. Linux uses pidfds and

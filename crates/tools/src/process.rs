@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Private process transport. The journal-facing adapter owns the only
 //! production call site. The request travels over stdin to the worker.
 use crate::CLEANUP_UNCONFIRMED;
@@ -89,6 +90,7 @@ impl Process {
             .current_dir(root)
             .env_remove("ICARUS_API_KEY")
             .env_remove("ICARUS_BASE_URL")
+            .env_remove("PSYCHE_SEAT_POSTGRES")
             .env("PSYCHE_LAUNCH", &nonce)
             .stdin(Stdio::piped())
             .stdout(writer)

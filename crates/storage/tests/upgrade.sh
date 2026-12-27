@@ -27,13 +27,16 @@ for sql in "${migrations[@]}"; do
     printf 'BEGIN;\n\\i %s\nCOMMIT;\n' "$sql"
 done | psql -Xq -v ON_ERROR_STOP=1 >/dev/null
 
-psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
-INSERT INTO world.tastes(agent_id,target_kind,label,label_hash,valence,strength,status,origin)
+# Use the same table mapping as a product comparing the two backups.
+source_table=$(awk '$1 == "table" && $3 == "memory.tastes" {print $2}' /store/renames.tsv)
+[[ $source_table =~ ^[a-z_]+[.][a-z_]+$ ]]
+psql -Xq -v ON_ERROR_STOP=1 <<SQL
+INSERT INTO $source_table(agent_id,target_kind,label,label_hash,valence,strength,status,origin)
 VALUES ('pilot','topic','tea',sha256('tea'),'like',0.6,'candidate','exposure');
 SQL
 createdb --template previous upgraded
 psql -Xq -d upgraded -v ON_ERROR_STOP=1 -1 -f /store/migrations/0461_cognition_owns_affection.sql >/dev/null
-before=$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT to_jsonb(t) || jsonb_build_object('holder','owner') FROM world.tastes t")
+before=$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT to_jsonb(t) || jsonb_build_object('holder','owner') FROM $source_table t")
 after=$(psql -XAt -d upgraded -v ON_ERROR_STOP=1 -c 'SELECT to_jsonb(t) FROM memory.tastes t')
 [[ -n $before && $before == "$after" ]] || { echo "Preference changed during upgrade" >&2; exit 1; }
 echo "PostgreSQL 0460 -> 0461 preserved the complete preference row."

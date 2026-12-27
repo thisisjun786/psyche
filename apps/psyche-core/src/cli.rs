@@ -46,7 +46,7 @@ OPTIONS for chat, run and rpc:
   --name NAME                  Set the session name
   --instructions TEXT          Replace the default instructions
   --append-instructions TEXT   Append instructions in order (repeatable)
-  --skill NAME                 Request a Larnax skill (aim or tdd, repeatable)
+  --skill NAME                 Request a Larnax skill by name (repeatable)
   --mode default|plan          Set the session mode between turns (plan is read-only)
 
 Psyche Core fills the Core Slot. A Plug adds behavior at a named Outlet.
@@ -157,7 +157,9 @@ pub struct Options {
     pub name: Option<String>,
     pub instructions: Option<String>,
     pub append_instructions: Vec<String>,
-    pub skills: Vec<String>,
+    /// Number of preceding fixed additions, then the requested revision.
+    /// Older journals interleaved these two kinds of instruction.
+    pub skills: Vec<(usize, String)>,
     pub mode: Option<WorkMode>,
 }
 
@@ -304,7 +306,7 @@ fn option_value(value: Option<String>) -> Result<String, &'static str> {
 
 fn skill_instructions(name: &str) -> Result<String, &'static str> {
     let skill = psyche_method::Library::default()
-        .select("conversation", name)
+        .on_request("conversation", name)
         .map_err(|_| "unknown or unavailable Larnax skill")?;
     let name = &skill.summary().name;
     let layer = skill.layer();
@@ -374,7 +376,10 @@ fn conversation(
             "--append-instructions" => options.append_instructions.push(nonblank(args.next())?),
             "--skill" => {
                 let name = option_value(args.next())?;
-                options.skills.push(skill_instructions(&name)?);
+                options.skills.push((
+                    options.append_instructions.len(),
+                    skill_instructions(&name)?,
+                ));
             }
             "--mode" if options.mode.is_none() => {
                 options.mode = Some(match option_value(args.next())?.as_str() {
@@ -750,7 +755,7 @@ mod tests {
             Ok(Command::Run {
                 options: Options {
                     append_instructions: vec!["between".into()],
-                    skills: vec![expected("aim"), expected("tdd")],
+                    skills: vec![(0, expected("aim")), (1, expected("tdd"))],
                     ..Options::default()
                 },
                 input: vec![Input::Text("go".into())],

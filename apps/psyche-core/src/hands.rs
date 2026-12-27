@@ -5,6 +5,7 @@ use psyche_permission::{Gate, Rules};
 use psyche_record::tools::Tools;
 use psyche_tools::{Hands, catalog};
 use psyche_types::{Call, Kind, SessionKey};
+use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -31,6 +32,7 @@ struct Policy {
     parent: Option<SessionKey>,
     allow: Vec<String>,
     plan: bool,
+    tools: Option<BTreeSet<String>>,
 }
 
 impl Rules for Policy {
@@ -40,6 +42,10 @@ impl Rules for Policy {
 
     fn may_resume(&self, key: &SessionKey, call: &Call) -> bool {
         !self.plan
+            && self
+                .tools
+                .as_ref()
+                .is_none_or(|tools| tools.contains(&call.tool))
             && self.parent.as_ref().is_some_and(|parent| {
                 key.owner == parent.owner
                     && (key == parent || worker_tool(&call.tool))
@@ -50,7 +56,13 @@ impl Rules for Policy {
     }
 
     fn may(&self, key: &SessionKey, call: &Call, said_yes: bool) -> Option<bool> {
-        if call.act.kind != classify(&call.tool) || (self.plan && call.act.kind != Kind::Read) {
+        if self
+            .tools
+            .as_ref()
+            .is_some_and(|tools| !tools.contains(&call.tool))
+            || call.act.kind != classify(&call.tool)
+            || (self.plan && call.act.kind != Kind::Read)
+        {
             return Some(false);
         }
         if let Some(parent) = &self.parent
@@ -77,14 +89,21 @@ pub fn gate() -> Gate {
         parent: None,
         allow: Vec::new(),
         plan: false,
+        tools: None,
     }))
 }
 
-pub(crate) fn live_gate(parent: SessionKey, allow: Vec<String>, plan: bool) -> Gate {
+pub(crate) fn live_gate(
+    parent: SessionKey,
+    allow: Vec<String>,
+    plan: bool,
+    tools: Option<BTreeSet<String>>,
+) -> Gate {
     Gate::new(Box::new(Policy {
         parent: Some(parent),
         allow,
         plan,
+        tools,
     }))
 }
 

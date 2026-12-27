@@ -87,6 +87,23 @@ impl Package {
         Self::index(name, files).expect("bundled skill must have valid front matter")
     }
 
+    // This private path accepts only a release selected by the host from
+    // the on_request list. It never publishes the package to a catalog.
+    pub(crate) fn requested(name: &str, bytes: &'static [u8]) -> Result<Draft, Error> {
+        let (summary, _) = header(Cursor::new(bytes), true)?;
+        if summary.name != name {
+            return Err(Error::Invalid("skill name"));
+        }
+        let package = Self {
+            summary,
+            folder: name.into(),
+            document: "SKILL.md",
+            preferred_uppercase: false,
+            files: [("SKILL.md".into(), Asset(Source::Builtin(bytes)))].into(),
+        };
+        Arc::new(package).read_draft(true)
+    }
+
     /// Select the filename before resolving conflicts between different sources.
     pub fn index(folder: &str, mut files: BTreeMap<String, Asset>) -> Result<Self, Error> {
         if files.keys().any(|path| !valid_path(path)) {
@@ -102,7 +119,7 @@ impl Package {
             .get(document)
             .ok_or(Error::Invalid("missing SKILL.md"))?;
         // Do not read ahead into the procedure, even for a short document.
-        let (summary, _) = header(BufReader::with_capacity(1, file.open()?))?;
+        let (summary, _) = header(BufReader::with_capacity(1, file.open()?), false)?;
         if normalize(folder) != summary.name {
             return Err(Error::Invalid("folder name"));
         }
@@ -127,8 +144,12 @@ impl Package {
     }
 
     pub(crate) fn load(self: Arc<Self>) -> Result<Draft, Error> {
+        self.read_draft(false)
+    }
+
+    fn read_draft(self: Arc<Self>, requested: bool) -> Result<Draft, Error> {
         let mut page = self.files[self.document].read()?;
-        let (summary, offset) = header(Cursor::new(&page))?;
+        let (summary, offset) = header(Cursor::new(&page), requested)?;
         if summary != self.summary {
             return Err(Error::Changed);
         }
@@ -199,7 +220,7 @@ fn valid_path(path: &str) -> bool {
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-fn header(reader: impl BufRead) -> Result<(Summary, usize), Error> {
+fn header(reader: impl BufRead, requested: bool) -> Result<(Summary, usize), Error> {
     // Bound malformed or unterminated headers independently of the body.
     let mut reader = reader.take(64 * 1024);
     let mut yaml = String::new();
@@ -256,6 +277,7 @@ fn header(reader: impl BufRead) -> Result<(Summary, usize), Error> {
     }
     if let Some(disabled) = metadata.get("disable-model-invocation")
         && disabled.as_bool() != Some(false)
+        && !(requested && disabled.as_bool() == Some(true))
     {
         return Err(Error::Invalid("disabled for model invocation"));
     }

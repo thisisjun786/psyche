@@ -13,7 +13,21 @@ See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 - `Package::draft` freezes a candidate for testing. The host submits case results for its hash and domain through `Library::review`. Keep the results and replay them when restoring the library. Failures become required regression cases. `withdraw` rolls back that domain only. A permanent handoff exports just the requested agent files for independent review by the next owner.
 - A [kit](src/kit.rs) assembles a pinned skill with a scenario in the same domain, advice, tools and required checks. Only failed or missing requirements create blockers. Evidence must match the scenario and kit.
 
-Run `cargo nextest run --locked -p psyche-method` for the library tests. The inherited workflows, product integrations and application-specific test harness described below are separate from the standalone release.
+Run `cargo nextest run --locked -p psyche-method` for the library tests. The application-specific test harness remains separate.
+
+## Opening a session or worker
+
+The host supplies a [registration](src/start.rs), declared capabilities and
+available tool names to `Registration::pin`. For conversations and goals it
+combines the portable criteria marked by `goal` in one method and one target.
+A worker uses one kit instead. The code, operations, research and browser
+kits provide portable instructions in `working.md`. A host can also supply
+its own kit. Store the selected text in the opening and reuse it on replay.
+
+Call `Library::on_request` only for a person's explicit request. It checks
+the [code manifest](kits/code/manifest.yaml) for the restricted playbooks
+`arena`, `interrogate` and `swarm`. They stay outside the default catalog.
+Append the requested revision to the turn history after the opening.
 
 ## Inherited host assets
 

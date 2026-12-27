@@ -257,12 +257,35 @@ fn runtime_failure(mut error: psyche_runtime::Error, hidden: &[String]) -> Failu
     }
 }
 
+// Before layer 3, explicit skills and additions were one ordered block.
+fn legacy_skills(options: &Options) -> Option<String> {
+    if options.skills.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<_> = options
+        .append_instructions
+        .iter()
+        .map(String::as_str)
+        .collect();
+    for (position, skill) in options.skills.iter().rev() {
+        if *position > parts.len() {
+            return None;
+        }
+        parts.insert(*position, skill);
+    }
+    if let Some(text) = &options.instructions {
+        parts.insert(0, text);
+    }
+    Some(parts.join("\n"))
+}
+
 fn settings(
     product: &Product,
     key: &SessionKey,
     options: &Options,
     folder: &Folder,
     items: &[Item],
+    moirai: bool,
 ) -> Result<Opening, Failure> {
     if let Some(item) = items.first() {
         let Entry::Opened(saved) = &item.event else {
@@ -303,14 +326,14 @@ fn settings(
                 "effort differs from the recorded session",
             ));
         }
+        let matches = |fixed: &str| {
+            fixed == saved.fixed
+                || (options.instructions.is_none()
+                    && product.matches_additions(&saved.fixed, fixed))
+        };
         if (options.instructions.is_some() || !options.append_instructions.is_empty())
-            && folder.instructions.fixed != saved.fixed
-            && !(options.instructions.is_none()
-                && product.matches_additions(
-                    &saved.fixed,
-                    &saved.tools,
-                    &folder.instructions.fixed,
-                ))
+            && !matches(&folder.instructions.fixed)
+            && !legacy_skills(options).is_some_and(|fixed| matches(&fixed))
         {
             return Err(Failure::new(
                 Exit::Session,
@@ -322,7 +345,13 @@ fn settings(
     let model =
         config::model_with_default(options.model.as_deref(), product.agent.model.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
-    let tools = hands::tools();
+    let mut tools = hands::tools();
+    if moirai {
+        tools.extend(crate::memory::tools());
+    }
+    if let Some(names) = &product.agent.tools {
+        tools.retain(|tool| names.contains(&tool.name));
+    }
     Ok(Opening {
         affinity: key.clone(),
         format: model.format,
@@ -424,7 +453,7 @@ impl Backend for App {
                 ));
             }
         };
-        let gate = hands::live_gate(key.clone(), vec![], false);
+        let gate = hands::gate();
         let mut session = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store))
             .map_err(storage)?
@@ -534,16 +563,54 @@ impl Backend for App {
                 "sensitive session key: the session name or owner contains a hidden value",
             ));
         }
+        // A masked policy key would silently drop the selected mode on replay.
+        let mode_note = options.mode.map(|mode| match mode {
+            WorkMode::Plan => (
+                "mode-plan",
+                "Mode: plan. Inspect and propose a plan. Only reads are available.",
+            ),
+            WorkMode::Default => (
+                "mode-default",
+                "Mode: default. Resume work under the current permissions.",
+            ),
+        });
+        if let Some((name, _)) = mode_note
+            && hidden.iter().any(|value| name.contains(value))
+        {
+            return Err(Failure::new(
+                Exit::Session,
+                "cannot persist the selected mode",
+            ));
+        }
+        let pieria = engines.iter().any(|name| name == "pieria");
+        let moirai = engines.iter().any(|name| name == "moirai");
+        let prepare = |items: &[Item]| {
+            let opening = settings(product, &key, &options, &folder, items, moirai)?;
+            let behavior = if items.is_empty() && pieria && options.instructions.is_none() {
+                Some(product.behavior(&opening.tools, matches!(start, Start::Run(_)))?)
+            } else {
+                None
+            };
+            // The kit's tool ceiling applies even when instructions are disabled.
+            let worker = if pieria || product.agent.worker.is_some() {
+                let mut worker = product.worker(&opening.tools)?;
+                if !pieria {
+                    worker.fixed.clear();
+                }
+                Some(worker)
+            } else {
+                None
+            };
+            Ok::<_, Failure>((opening, behavior, worker))
+        };
+        let mut fresh = None;
         let store = match db.resume(&key) {
             Ok(store) => store,
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound && !matches!(start, Start::Resume) =>
             {
-                config::model_with_default(
-                    options.model.as_deref(),
-                    product.agent.model.as_deref(),
-                )
-                .map_err(|e| Failure::new(Exit::Config, e))?;
+                // Validate before reserving a durable name for a new session.
+                fresh = Some(prepare(&[])?);
                 db.create(&key)
                     .map_err(|e| Failure(Exit::Session, e.to_string()))?
             }
@@ -569,24 +636,22 @@ impl Backend for App {
         };
         drop(journal);
         let resumed = !items.is_empty();
-        let mut opening = settings(product, &key, &options, &folder, &items)?;
-        let moirai = engines.iter().any(|name| name == "moirai");
-        if moirai && !resumed {
-            for tool in crate::memory::tools() {
-                opening.grant.tools.push(tool.name.clone());
-                opening.tools.push(tool);
-            }
-        }
-        if !resumed && let Some(names) = &product.agent.tools {
-            opening.tools.retain(|tool| names.contains(&tool.name));
-            opening.grant.tools.retain(|name| names.contains(name));
-        }
+        let (opening, behavior, worker_opening) = match fresh {
+            Some(fresh) => fresh,
+            None => prepare(&items)?,
+        };
         let active = items.last().is_some_and(|last| {
             let mut run = items.iter().rev().take_while(|i| i.run == last.run);
             !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
                 && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
         });
-        if active && (options.mode.is_some() || !options.skills.is_empty()) {
+        let skills: Vec<_> = options
+            .skills
+            .into_iter()
+            .map(|(_, skill)| skill)
+            .filter(|skill| !opening.fixed.contains(skill))
+            .collect();
+        if active && (options.mode.is_some() || !skills.is_empty()) {
             return Err(Failure::new(
                 Exit::Session,
                 "finish the active turn before changing mode or requesting skills",
@@ -604,6 +669,7 @@ impl Backend for App {
             key.clone(),
             std::mem::take(&mut folder.child_allow),
             mode == Some(WorkMode::Plan),
+            product.agent.tools.clone(),
         );
         let affinity = Sha256::new()
             .chain_update(dir.canonicalize()?.as_os_str().as_encoded_bytes())
@@ -709,12 +775,9 @@ impl Backend for App {
         } else {
             None
         };
-        if engines.iter().any(|name| name == "pieria") {
-            parts.worker = Some(product.worker(&opening.tools)?);
-            if !resumed && options.instructions.is_none() {
-                let behavior = product.behavior(&opening.tools, matches!(start, Start::Run(_)))?;
-                crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
-            }
+        parts.worker = worker_opening;
+        if let Some(behavior) = behavior {
+            crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
         }
         if active && matches!(start, Start::Run(_)) && update.is_some() {
             let pending = std::sync::Mutex::new(update.take());
@@ -754,20 +817,10 @@ impl Backend for App {
         background.window_seconds = tiers.budget.window_seconds();
         let mut first = first;
         let mut notes = Vec::new();
-        if let Some(mode) = options.mode {
-            let (name, text) = match mode {
-                WorkMode::Plan => (
-                    "mode-plan",
-                    "Mode: plan. Inspect and propose a plan. Only reads are available.",
-                ),
-                WorkMode::Default => (
-                    "mode-default",
-                    "Mode: default. Resume work under the current permissions.",
-                ),
-            };
+        if let Some((name, text)) = mode_note {
             notes.push((name, text.to_owned()));
         }
-        for skill in options.skills {
+        for skill in skills {
             notes.push(("skill", skill));
         }
         let delayed = if !active && (update.is_some() || !notes.is_empty()) {

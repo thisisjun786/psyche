@@ -358,12 +358,13 @@ fn a_goal_pins_one_specialist_and_only_requested_skills_follow_the_prefix() {
     });
     for args in [
         vec![],
-        vec!["--mode", "plan", "--skill", "aim"],
+        vec!["--mode", "plan", "--skill", "interrogate"],
         vec!["--mode", "default"],
     ] {
         finish(
             pieria(root, &gateway, "saved")
                 .env("PSYCHE_PRODUCT", &folder)
+                .args(["--append-instructions", "Use metric units."])
                 .args(args),
             "Check the tides",
         );
@@ -374,8 +375,9 @@ fn a_goal_pins_one_specialist_and_only_requested_skills_follow_the_prefix() {
     assert_eq!(fixed.matches("# Method: work-on").count(), 1);
     assert!(fixed.contains("# Target: code"));
     assert!(fixed.contains("Speak in short sentences."));
+    assert!(fixed.contains("Use metric units."));
     assert!(!fixed.contains("reply only when addressed") && !fixed.contains("second source"));
-    let skill = "Read the data and propose the intent";
+    let skill = "Adversaries try to break a change";
     assert!(!requests[0].to_string().contains(skill));
     assert!(requests[1]["input"].to_string().contains(skill));
     assert!(requests[1]["input"].to_string().contains("Mode: plan"));
@@ -410,6 +412,19 @@ fn non_coding_agents_can_decline_the_entire_file_toolset() {
         assert!(!fixed.contains("code") && !fixed.contains("shell") && !fixed.contains("file"));
         assert!(fixed.contains(name));
     }
+}
+
+#[test]
+fn a_mode_change_must_survive_journal_masking() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = Gateway::new(vec![answer()]);
+    let output = pieria(root.path(), &gateway, "masked")
+        .env("ICARUS_API_KEY", "mode-plan")
+        .args(["--mode", "plan", "Inspect this."])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(gateway.requests().is_empty());
 }
 
 #[test]
@@ -587,4 +602,31 @@ fn live_non_coding_roles_stay_on_task() {
         );
         println!("{name}: {text}");
     }
+}
+
+#[test]
+fn unknown_workflow_does_not_reserve_a_session_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("harbor");
+    harbor(
+        &folder,
+        VERSION,
+        Some(
+            "name: Pat\ncapabilities: [writing]\ngoal: {how: unknown, what: draft, capability: writing, tools: [read]}\n",
+        ),
+    );
+    let gateway = Gateway::new(vec![]);
+    let output = pieria(dir.path(), &gateway, "invalid")
+        .env("PSYCHE_PRODUCT", folder)
+        .arg("Hello")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let sessions = Sessions::at(dir.path().join("sessions"));
+    assert!(
+        sessions
+            .list(&Owner::new("Harbor", "local", "pilot").unwrap())
+            .unwrap()
+            .is_empty()
+    );
 }

@@ -9,6 +9,9 @@ use psyche_types::{Instructions, Owner, Tool};
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::Path};
 
+// Separate caller text from the frozen product, even after the product changes.
+const ADDITIONS: &str = "\n\n# Additional instructions\n";
+
 pub(crate) struct Product {
     pub owner: Owner,
     pub agent: AgentEntry,
@@ -151,12 +154,12 @@ impl Product {
         }) else {
             return Ok(String::new());
         };
-        let pair = (&*workflow.how, &*workflow.what);
+
         let registration = Registration {
             procedure: if goal {
-                Procedure::Goal(pair.0, pair.1)
+                Procedure::Goal(&workflow.how, &workflow.what)
             } else {
-                Procedure::Conversation(pair.0, pair.1)
+                Procedure::Conversation(&workflow.how, &workflow.what)
             },
             capability: &workflow.capability,
             tools: &workflow.tools,
@@ -183,6 +186,12 @@ impl Product {
         let available: Vec<_> = names(inventory)
             .into_iter()
             .filter(|t| crate::hands::worker_tool(t))
+            .filter(|t| {
+                self.agent
+                    .tools
+                    .as_ref()
+                    .is_none_or(|tools| tools.contains(*t))
+            })
             .collect();
         let (body, kit_tools) = if let Some(kit) = &self.agent.worker {
             let registration = Registration {
@@ -209,29 +218,19 @@ impl Product {
         Ok(psyche_runtime::Worker { fixed, kit_tools })
     }
 
-    /// Repeating additions is allowed only after the exact product prefix
-    /// or a historical fixed prefix. Never reapply an old prefix.
-    pub fn matches_additions(&self, saved: &str, tools: &[Tool], additions: &str) -> bool {
+    /// Only compare the complete addition. Never re-select a procedure on resume.
+    pub fn matches_additions(&self, saved: &str, additions: &str) -> bool {
+        if let Some((_, recorded)) = saved.split_once(ADDITIONS) {
+            return recorded == additions;
+        }
         let Some(prefix) = saved
             .strip_suffix(additions)
             .and_then(|s| s.strip_suffix('\n'))
         else {
             return false;
         };
-        // A saved session keeps its own features, even after a switch
-        // changes. Compare whole possible prefixes, never an arbitrary suffix.
-        let tools = names(tools);
-        [false, true].into_iter().any(|goal| {
-            self.specialist(&tools, goal).is_ok_and(|specialist| {
-                [(true, true), (true, false), (false, true), (false, false)]
-                    .into_iter()
-                    .any(|(world, feelings)| {
-                        self.definition(&self.method(world, feelings))
-                            .compile_with_specialist(&tools, &specialist)
-                            .is_ok_and(|fixed| prefix == fixed)
-                    })
-            })
-        }) || matches!(
+        // Earlier releases did not separate additions from the bundled preset.
+        matches!(
             base16ct::lower::encode_string(&Sha256::digest(prefix)).as_str(),
             "19ee202d90764b0c1a500898165f1e38f2784dd36b37736ff6b707cdbe41c906"
                     | "978b9b136ad95a7dbf755ff04729ba283a97ef4af0e1d83ca16d862032e11acd"
@@ -243,7 +242,49 @@ impl Product {
                     | "d43c262c7f908700ed9e3303e3a957f4cd17f2965cc40844e590f4e77b955167"
                     | "7c0bd6a749aea68f40eb8dfca703352e079e4f21a758852fd9662f96a92849c1"
                     | "fc751be26734a8758cb1bc8e1368e330991edd95636b463249e403b129075845"
-        )
+        ) || self.legacy_product(prefix)
+    }
+
+    // Match the complete earlier external definition, including an embedded
+    // common block, without using that text to assemble any new session.
+    fn legacy_product(&self, prefix: &str) -> bool {
+        const OLD_FLOOR_BYTES: usize = 602;
+        let rules = self.rules.trim();
+        let (before, after) = rules.split_once("{{shared}}").unwrap_or(("", rules));
+        let Some((old, rest)) = prefix
+            .strip_prefix(before)
+            .and_then(|s| s.split_at_checked(OLD_FLOOR_BYTES))
+        else {
+            return false;
+        };
+        if base16ct::lower::encode_string(&Sha256::digest(old))
+            != "1162564f49383abfded5039ba43ca112823990bc84c0ae203fd57fd875f5685f"
+        {
+            return false;
+        }
+        let separator = if !rules.is_empty() && !rules.contains("{{shared}}") {
+            "\n\n"
+        } else {
+            ""
+        };
+        [(true, true), (true, false), (false, true), (false, false)]
+            .into_iter()
+            .any(|(world, feelings)| {
+                let method = self.method(world, feelings).replacen(
+                    "Distinguish preparing a result",
+                    "Work within the available tools and permissions. Distinguish creating a file",
+                    1,
+                );
+                let d = self.definition(&method);
+                rest == format!(
+                    "{separator}{after}\n\nYou are {}, a {} agent.\nYour domain: {}\n\n{}\n{}",
+                    d.name,
+                    d.product,
+                    d.duties.trim(),
+                    d.voice.trim(),
+                    method.trim()
+                )
+            })
     }
 }
 
@@ -255,7 +296,7 @@ pub(crate) fn register(plugs: &mut Plugs, behavior: Behavior, caller: &mut Instr
     plugs.instructing.push(Box::new(behavior));
     // Icarus concatenates contributions verbatim.
     if !caller.fixed.is_empty() {
-        caller.fixed.insert(0, '\n');
+        caller.fixed.insert_str(0, ADDITIONS);
     }
 }
 
@@ -311,35 +352,51 @@ mod tests {
             ..Options::default()
         };
         let product = Product::load().unwrap();
-        let tools = hands::tools();
         let front = opening(&options, "/work").await;
-        assert!(product.matches_additions(&front.fixed, &tools, "one\n two\n"));
-        assert!(!product.matches_additions(&front.fixed, &tools, " two\n"));
+        assert!(product.matches_additions(&front.fixed, "one\n two\n"));
+        assert!(!product.matches_additions(&front.fixed, " two\n"));
         options.instructions = Some("custom".into());
         let replaced = opening(&options, "/work").await;
         assert_eq!(replaced.fixed, "custom\none\n two\n");
         assert_eq!(replaced.session, front.session);
-        assert!(!product.matches_additions(&replaced.fixed, &tools, "one\n two\n"));
+        assert!(!product.matches_additions(&replaced.fixed, "one\n two\n"));
     }
 
     #[test]
     fn additions_to_an_earlier_default_are_recognized() {
         let product = Product::load().unwrap();
-        let tools = hands::tools();
         // A session from before contract loading. No legacy definition is
         // available for opening a new conversation.
         let saved = include_str!("../tests/fixtures/previous-opening.txt")
             .trim_end()
             .to_owned()
             + "\none";
-        assert!(product.matches_additions(&saved, &tools, "one"));
-        assert!(!product.matches_additions(&saved, &tools, "two"));
+        assert!(product.matches_additions(&saved, "one"));
+        assert!(!product.matches_additions(&saved, "two"));
+    }
+
+    #[test]
+    fn legacy_external_additions_must_match_in_full() {
+        let mut product = Product::load().unwrap();
+        product.rules = "Chart tides.{{shared}}Be precise.".into();
+        product.name = "Harbor".into();
+        product.agent.name = "Mara".into();
+        product.agent.voice = "Be brief.".into();
+        product.agent.specialty = "Sailing".into();
+        let old = include_str!("../tests/fixtures/previous-opening.txt")
+            .split_once("\n\n")
+            .unwrap()
+            .0;
+        let saved = format!(
+            "Chart tides.{old}Be precise.\n\nYou are Mara, a Harbor agent.\nYour domain: Sailing\n\nBe brief.\nWork within the available tools and permissions. Distinguish creating a file from confirming its delivery.\nMetric\nUnits"
+        );
+        assert!(product.matches_additions(&saved, "Metric\nUnits"));
+        assert!(!product.matches_additions(&saved, "Units"));
     }
 
     #[test]
     fn additions_to_the_previous_product_still_match() {
         let product = Product::load().unwrap();
-        let tools = hands::tools();
         let previous = include_str!("../tests/fixtures/previous-opening.txt")
             .split_once("\n\n")
             .unwrap()
@@ -355,8 +412,8 @@ mod tests {
                     "{previous}\n\n{old_rules}\n\nYou are Moirai, a Psyche agent.\nYour domain: {}\n\n{}\n{method}\nMetric",
                     product.agent.specialty, product.agent.voice
                 );
-                assert!(product.matches_additions(&saved, &tools, "Metric"));
-                assert!(!product.matches_additions(&saved, &tools, "Imperial"));
+                assert!(product.matches_additions(&saved, "Metric"));
+                assert!(!product.matches_additions(&saved, "Imperial"));
                 if world {
                     let five = saved
                         .split_once("\n- The Studio (Pieria)")
@@ -364,7 +421,7 @@ mod tests {
                         .0
                         .replace("Seven doors", "Five doors")
                         + "\nMetric";
-                    assert!(product.matches_additions(&five, &tools, "Metric"));
+                    assert!(product.matches_additions(&five, "Metric"));
                 }
             }
         }

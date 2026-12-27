@@ -602,3 +602,43 @@ fn coding_requires_both_a_declaration_and_real_tools() {
         }
     }
 }
+
+#[test]
+fn only_a_human_request_opens_a_restricted_playbook() {
+    let library = Library::default();
+    for name in ["arena", "swarm", "interrogate"] {
+        assert!(library.select("code", name).is_err());
+        assert!(library.catalog("code").iter().all(|s| s.name != name));
+        let pin = library.on_request("code", name).unwrap();
+        assert_eq!(pin.summary().name, name);
+        assert!(pin.body().contains("## "));
+        assert_eq!(pin.layer(), Layer::Official);
+    }
+    assert!(library.on_request("code", "which-skill").is_err());
+}
+
+#[test]
+fn portable_workflows_do_not_prescribe_unavailable_host_commands() {
+    use psyche_method::start::{Procedure, Registration};
+    for how in ["verify", "write"] {
+        let body = Registration {
+            procedure: Procedure::Conversation(how, "topic"),
+            capability: "support",
+            tools: &["read".into()],
+            instructions: "",
+        }
+        .pin(&["support".into()], &["read"])
+        .unwrap()
+        .unwrap();
+        assert!(body.contains("# Target: topic"));
+        for unavailable in [
+            "`bash`",
+            "`search`",
+            "`web_search`",
+            "`open`",
+            "`goal_open`",
+        ] {
+            assert!(!body.contains(unavailable));
+        }
+    }
+}

@@ -5,7 +5,7 @@ goal: [1, 2, 3, 4, 5, 6]
 # Method: verify
 
 1. Restate the claim so a check can falsify it: what should hold, where, and as of when.
-2. Check the real thing directly (`read`, `bash`, `open`, `web_search`); a self-report, log line, or clean build is not proof.
+2. Check the actual result directly. A self-report, log line or clean build alone cannot establish it.
 3. Look for what only pretends to work: a fake, placeholder, swallowed error, or fallback hiding the real path.
 4. For any number, state what limits it and what else it could be measuring.
 5. For a test or evaluation, check whether independent outside truth entered it rather than self-confirmation.

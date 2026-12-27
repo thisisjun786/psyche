@@ -340,8 +340,9 @@ your words, `cradle.heard` can add news whose sources have not already
 been shared in this owner's conversations. Delegated tasks receive no
 village notes and their journals do not count as delivery. These private model notes are
 appended to the journal. Reopening preserves the recorded prefix and
-does not add another opening note. A missing, broken or slow village
-does not prevent a reply.
+does not add another opening note. A new session without a plan leaves
+Cradle idle. If a run started with an active world, it needs that world
+to resume. A failed or timed-out startup stops the run.
 
 The village receives the time of each exchange's first end and a stable
 identifier, without the words or answer. A fork can finish an exchange
@@ -370,6 +371,11 @@ specifying a different `--model` or `--effort` gives code 2.
 The model reads the new text at the next safe boundary, after pending
 work settles and before the next model request.
 One invocation waits for the run to finish and all input to be read.
+
+If a worker failed after the answer was saved but before it appeared,
+Psyche holds the answer and declines new input. Use `psyche resume first`
+without a new prompt. After the worker confirms recovery, Psyche delivers
+the saved answer once. Stopping the run discards the held answer.
 
 If a command you ran directly in the session outlives Psyche, reopening leaves it
 running and reports its outcome as unknown. You can send messages and

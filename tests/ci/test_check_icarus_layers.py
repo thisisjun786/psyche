@@ -63,6 +63,18 @@ def test_seat_pg_can_use_types_outlets_and_runtime(workspace: Path) -> None:
     assert check_icarus_layers.check_repo(workspace) == []
 
 
+def test_core_can_read_a_contract_without_a_reverse_dependency(workspace: Path) -> None:
+    manifest = workspace / "Cargo.toml"
+    manifest.write_text(manifest.read_text().replace('["crates/*"]', '["crates/*", "apps/*"]'))
+    crate(workspace / "crates/contract", "psyche-contract")
+    crate(workspace / "apps/psyche-core", "psyche-core",
+          'psyche-contract = { path = "../../crates/contract" }')
+    assert check_icarus_layers.check_repo(workspace) == []
+    add(workspace, "contract", '[dev-dependencies]\npsyche-core = { path = "../../apps/psyche-core" }')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any("psyche-contract -> psyche-core" in error for error in errors)
+
+
 def test_core_can_select_the_postgres_seat(workspace: Path) -> None:
     crate(workspace / "crates/seat-pg", "psyche-seat-pg")
     crate(workspace / "apps/psyche-core", "psyche-core", 'psyche-seat-pg = { path = "../../crates/seat-pg" }')

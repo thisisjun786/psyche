@@ -226,3 +226,28 @@ async fn local_journal_identity_and_kind_policy() {
     assert!(refused(&b, value).await.contains("engine storage"));
     assert!(!b.join("engines.json").exists());
 }
+
+#[tokio::test]
+async fn host_completion_survives_reopening_the_selected_store() {
+    use crate::{completion::Step, live::App};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let app = App::default();
+    let records = app.work_records(dir).await.unwrap();
+    let mut work = records
+        .create("estimate", dir, vec![Step::value("cost", "42")])
+        .await
+        .unwrap();
+    let done = work.check(|_| panic!("nothing to send")).await.unwrap();
+    assert!(done.complete());
+    drop(work);
+    drop(records);
+    let reopened = app.work_records(dir).await.unwrap();
+    let work = reopened.open("estimate", dir).await.unwrap();
+    assert_eq!(work.history().await.unwrap(), [done]);
+    let seat = select(dir, None, &mut vec![]).await.unwrap();
+    assert_eq!(
+        propose(seat.as_ref(), "world", &["completed"]).await,
+        Committed::Refused(Refusal::NotAllowed)
+    );
+}

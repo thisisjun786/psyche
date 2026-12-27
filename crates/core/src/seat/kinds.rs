@@ -185,6 +185,7 @@ async fn moirai_can_select_publish_and_replace_a_memory() {
     seat.start("moirai").await.unwrap();
     let owner = owner();
     let said = |id, text: &str| Line {
+        utc_offset_min: None,
         source: source(id),
         of: None,
         at: At(1),
@@ -201,6 +202,7 @@ async fn moirai_can_select_publish_and_replace_a_memory() {
     let prior = seat.read("moirai", &owner, 0, 1).await.unwrap();
     let body: Value = serde_json::from_str(&prior[0].proposal.body.0).unwrap();
     let note = Line {
+        utc_offset_min: None,
         source: source("note"),
         of: None,
         at: At(1),

@@ -149,6 +149,7 @@ mod tests {
                 args: args.to_string(),
             },
             Line {
+                utc_offset_min: None,
                 of: None,
                 source: SourceRef {
                     id: if correct { "two" } else { "one" }.into(),

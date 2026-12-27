@@ -279,6 +279,7 @@ fn immediate(dir: &Path, mode: &str, child: bool) {
         ("two", "Tuesday")
     };
     let line = Line {
+        utc_offset_min: None,
         of: None,
         source: SourceRef {
             id: id.into(),
@@ -517,6 +518,7 @@ mod corrections {
             words: words.into(),
         };
         let cx = Cx {
+            utc_offset_min: None,
             now: At(1),
             deadline: At(1000),
             cancel: Cancel::default(),
@@ -547,6 +549,7 @@ mod corrections {
                 source
             };
             let said = |(id, text): (&str, &str)| Line {
+                utc_offset_min: None,
                 source: source(id),
                 of: None,
                 at: At(0),
@@ -561,6 +564,7 @@ mod corrections {
             }
             let previous = heard(&seat, &owner, "Monday Friday").remove(0);
             let mut lines = vec![Line {
+                utc_offset_min: None,
                 source: source("given"),
                 of: None,
                 at: At(0),

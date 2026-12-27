@@ -22,6 +22,7 @@ fn emit(day: &str) {
     };
     let behavior = Behavior::new(owner.clone(), agent, &[]).unwrap();
     let cx = Cx {
+        utc_offset_min: None,
         now: At(day.parse().unwrap()),
         deadline: At(u64::MAX),
         cancel: Cancel::default(),

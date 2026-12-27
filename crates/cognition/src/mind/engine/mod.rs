@@ -11,6 +11,7 @@ mod material;
 mod notes;
 mod order;
 mod pages;
+mod reflect;
 mod think;
 pub mod usage;
 
@@ -81,6 +82,7 @@ enum Work {
 #[derive(Default)]
 struct Requests {
     withdrawal: u64,
+    retired: Arc<std::collections::HashSet<SourceRef>>,
     asks: HashMap<StepKey, Arc<Pending>>,
 }
 
@@ -201,6 +203,7 @@ impl Engine {
             .await?;
         // Take ownership across awaits. On cancellation or a partial read,
         // the next selection can always reconstruct from the seat.
+        let retired = self.retired(owner)?;
         let mut ledger = self
             .ledgers
             .lock()
@@ -208,7 +211,12 @@ impl Engine {
             .remove(owner)
             .unwrap_or_default();
         ledger
-            .refresh(self.seat.as_ref(), owner, !self.thoughts.is_empty())
+            .refresh(
+                self.seat.as_ref(),
+                owner,
+                !self.thoughts.is_empty(),
+                &retired,
+            )
             .await?;
         let mut pairs = link::Pairs::find(&ledger)?;
         let mut deferred = std::collections::HashSet::new();
@@ -264,6 +272,9 @@ impl Engine {
         let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         let cache = pending.entry(owner.clone()).or_default();
         // A concurrent follow can invalidate the snapshot during selection.
+        if !Arc::ptr_eq(&retired, &cache.retired) {
+            return Err(error("journal revision during selection"));
+        }
         if cache.withdrawal > ledger.withdrawal {
             return Err(error("withdrawal during selection"));
         }

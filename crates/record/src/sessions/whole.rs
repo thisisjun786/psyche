@@ -107,7 +107,9 @@ impl Sessions {
         // Older handoffs only list note dependencies. Their prompts can also
         // contain any earlier line, including the retained tail. Until the
         // writer observes its withdrawal, the handoff cannot be trusted.
-        let mut unacknowledged = BTreeSet::new();
+        let mut losses = BTreeSet::new();
+        let mut reconciled = false;
+        let mut previous_cut = None;
         for item in &mut items {
             while ranges.peek().is_some_and(|(end, _)| *end < item.seq) {
                 ranges.next();
@@ -118,12 +120,14 @@ impl Sessions {
             let id = crate::identity(origin.unwrap_or(key)).to_string();
             let mut lost = |part| {
                 if missing {
-                    unacknowledged.insert(Omission::Missing(item.seq));
+                    losses.insert(Omission::Missing(item.seq));
+                    reconciled = false;
                     return true;
                 }
                 let source = line_source(&id, item.seq, part, item.revision);
                 if fallen.contains(&source) {
-                    unacknowledged.insert(Omission::Withdrawn(source));
+                    losses.insert(Omission::Withdrawn(source));
+                    reconciled = false;
                     return true;
                 }
                 false
@@ -142,7 +146,8 @@ impl Sessions {
                 Entry::Answer { answer, .. } if missing => {
                     // A copied answer can consist solely of calls or images.
                     // No part can be checked against the missing original.
-                    unacknowledged.insert(Omission::Missing(item.seq));
+                    losses.insert(Omission::Missing(item.seq));
+                    reconciled = false;
                     answer.blocks.clear();
                     hidden_answers.insert(item.run);
                 }
@@ -172,24 +177,24 @@ impl Sessions {
                     summary.clear()
                 }
                 Entry::Withdrawn { source } => {
-                    unacknowledged.remove(&Omission::Withdrawn(source.clone()));
+                    losses.remove(&Omission::Withdrawn(source.clone()));
                     continue;
                 }
                 Entry::Shortened(s) => {
-                    // A fork cannot observe a later withdrawal as a local
-                    // event. Only a rebuild from the same visible inputs can
-                    // acknowledge it. A new loss invalidates the match.
+                    // Only incremental handoffs inherit a checked prefix.
+                    // Every rebuild must independently match all losses,
+                    // even if a prior rebuild already accounted for them.
+                    let prior = previous_cut.replace(s.cut);
                     if missing {
-                        unacknowledged.insert(Omission::Missing(item.seq));
-                    } else if journal
-                        .summary_omissions
-                        .get(&item.seq)
-                        .is_some_and(|stamp| *stamp == omissions(&unacknowledged))
-                    {
-                        unacknowledged.clear();
+                        losses.insert(Omission::Missing(item.seq));
+                        reconciled = false;
+                    } else if let Some(stamp) = journal.summary_omissions.get(&item.seq) {
+                        reconciled = *stamp == omissions(&losses);
+                    } else if prior == Some(s.cut) {
+                        reconciled = false;
                     }
                     if !missing
-                        && unacknowledged.is_empty()
+                        && (losses.is_empty() || reconciled)
                         && !depends(&s.from)
                         && !s.notes.iter().any(|n| depends(&n.from))
                     {
@@ -212,7 +217,7 @@ impl Sessions {
         Ok(RebuildView {
             key: key.clone(),
             through: journal.offsets.len(),
-            omissions: omissions(&unacknowledged),
+            omissions: omissions(&losses),
             entries: Entries {
                 items,
                 utc_offsets: journal.offsets,

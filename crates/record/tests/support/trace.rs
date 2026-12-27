@@ -524,7 +524,22 @@ async fn losing_the_rest_of_an_answer_invalidates_a_partial_rebuild() {
             .clone()
     };
     assert_eq!(latest(), "keep");
-    fs::write(&path, prefix).unwrap();
+    let partial = fs::read(&path).unwrap();
+    fs::write(&path, &prefix).unwrap();
     assert!(db.entries(&copy).unwrap().withdrawn.contains(&rebuilt.seq));
+    assert!(latest().is_empty());
+
+    // Rebuild twice as the original disappears and comes back. Neither
+    // rebuild may confer its own source visibility on the other one.
+    for (original, summary) in [(&prefix, "no answer"), (&partial, "keep again")] {
+        fs::write(&path, original).unwrap();
+        let view = db.rebuild_view(&copy).unwrap();
+        let Entry::Shortened(clean) = shortened(answer.seq, summary) else {
+            unreachable!()
+        };
+        s.record_rebuilt(&view, clean).await.unwrap();
+        assert_eq!(latest(), summary);
+    }
+    fs::write(&path, &prefix).unwrap();
     assert!(latest().is_empty());
 }

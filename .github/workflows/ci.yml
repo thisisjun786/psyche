@@ -128,8 +128,8 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets --features psyche-mind-cli/test-embed -- -D warnings
+      - run: cargo test --locked --workspace --features psyche-mind-cli/test-embed
       - name: Check Icarus replay formatting
         run: cargo fmt --manifest-path tests/icarus-replay/Cargo.toml -- --check
       - name: Lint Icarus replay

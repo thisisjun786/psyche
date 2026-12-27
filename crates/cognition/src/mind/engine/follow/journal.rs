@@ -49,14 +49,19 @@ impl Fresh {
     }
 }
 
-fn convert(owner: &Owner, stretch: Stretch, place: &mut u64) -> Result<Vec<Said>, WorkerError> {
+fn convert(
+    owner: &Owner,
+    person_label: &str,
+    stretch: Stretch,
+    place: &mut u64,
+) -> Result<Vec<Said>, WorkerError> {
     let mut lines = Vec::with_capacity(stretch.lines.len());
     for line in stretch.lines {
         let person = matches!(line.what, What::Said { by: By::Person, .. });
         let (speaker, text) = match line.what {
             What::Said { by, text } => {
                 let speaker = match by {
-                    By::Person => owner.person().to_owned(),
+                    By::Person => person_label.to_owned(),
                     By::Agent => owner.agent().to_owned(),
                     By::Other(label) => label,
                 };
@@ -97,6 +102,11 @@ impl Engine {
         let mut positions = HashMap::with_capacity(ended.len());
         let mut places = HashMap::<String, u64>::new();
         let mut talks = Vec::new();
+        let person_label = self
+            .person_label
+            .as_ref()
+            .filter(|(key, _)| key == owner)
+            .map_or(owner.person(), |(_, label)| label.as_str());
         // Past gives end order. A late insertion can move the positions of
         // later stretches of that session, but never of another session.
         for (source, at) in ended.iter().cloned() {
@@ -117,7 +127,7 @@ impl Engine {
             let session = stretch.session.clone();
             let place = places.entry(session.clone()).or_default();
             let start = *place;
-            let lines = convert(owner, stretch, place)?;
+            let lines = convert(owner, person_label, stretch, place)?;
             positions.insert(
                 source.clone(),
                 Position {
@@ -200,7 +210,7 @@ mod tests {
         stretch.lines[0].of = Some(origin.clone());
         stretch.lines[0].utc_offset_min = Some(345);
         let mut place = 5;
-        let lines = convert(&owner, stretch, &mut place).unwrap();
+        let lines = convert(&owner, owner.person(), stretch, &mut place).unwrap();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].of, Some(origin));
         assert_eq!(lines[1].of, None);
@@ -253,7 +263,7 @@ mod tests {
                     what: what.clone(),
                 }],
             };
-            let rows = convert(&owner, stretch, &mut 0).unwrap();
+            let rows = convert(&owner, owner.person(), stretch, &mut 0).unwrap();
             let model = Model {
                 owner: &owner,
                 model: "local",

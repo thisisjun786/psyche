@@ -107,6 +107,7 @@ pub struct Engine {
     sessions: Arc<notes::Sessions>,
     thoughts: Vec<Arc<dyn Thought>>,
     model: String,
+    person_label: Option<(Owner, String)>,
     pending: Arc<Mutex<HashMap<Owner, Requests>>>,
     ledgers: Arc<Mutex<HashMap<Owner, ledger::Ledger>>>,
 }
@@ -123,6 +124,7 @@ impl Engine {
             past,
             view,
             model,
+            person_label: None,
             embed: None,
             judge: None,
             sync: Arc::default(),
@@ -131,6 +133,13 @@ impl Engine {
             pending: Arc::default(),
             ledgers: Arc::default(),
         }
+    }
+
+    /// Display a host's speaker label for this owner's confirmed `By::Person`
+    /// lines. It never determines attribution or changes the storage key.
+    pub fn with_person_label(mut self, owner: Owner, label: String) -> Self {
+        self.person_label = Some((owner, label));
+        self
     }
 
     pub fn with_embed(mut self, embed: Arc<dyn Embed>) -> Self {
@@ -156,11 +165,21 @@ impl Engine {
     /// Select up to `width` independent steps. The host must claim each one
     /// and recheck its basis before sending. Uncommitted steps remain selectable.
     pub async fn ready(&self, owner: &Owner, width: usize) -> Result<Vec<Todo>, WorkerError> {
+        Ok(self.ready_with_follow(owner, width).await?.0)
+    }
+
+    /// Return the projection result from this selection without an extra follow.
+    pub async fn ready_with_follow(
+        &self,
+        owner: &Owner,
+        width: usize,
+    ) -> Result<(Vec<Todo>, Followed), WorkerError> {
         if width == 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Followed::default()));
         }
         let ended = self.past.ended(owner).await.map_err(|e| error(&e.0))?;
-        self.follow_ended(owner, &Cancel::default(), &ended, None)
+        let followed = self
+            .follow_ended(owner, &Cancel::default(), &ended, None)
             .await?;
         // Take ownership across awaits. On cancellation or a partial read,
         // the next selection can always reconstruct from the seat.
@@ -247,7 +266,7 @@ impl Engine {
                 }
             });
         }
-        Ok(todos)
+        Ok((todos, followed))
     }
 
     fn request(&self, step: &Step) -> Option<Arc<Pending>> {

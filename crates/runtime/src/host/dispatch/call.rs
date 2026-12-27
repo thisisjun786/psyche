@@ -16,6 +16,9 @@ use tokio::{runtime::Handle, sync::oneshot};
 /// Both readings and deadline notifications must use the same timeline.
 pub trait Clock: Send + Sync + 'static {
     fn now(&self) -> At;
+    fn utc_offset_min(&self, at: At) -> Option<i32> {
+        psyche_record::utc_offset_min(at)
+    }
     fn until(&self, deadline: At) -> BoxFuture<'_, ()>;
 }
 
@@ -148,7 +151,7 @@ where
     let (mut sender, reply) = oneshot::channel();
     let state = Arc::new(AtomicU8::new(WAITING));
     let cx = Cx {
-        utc_offset_min: None,
+        utc_offset_min: clock.utc_offset_min(now),
         now,
         deadline,
         cancel: Cancel::default(),

@@ -33,6 +33,7 @@ pub struct Ranked {
     /// One-based positions, at most one vote per path.
     pub ranks: BTreeMap<Path, u32>,
     pub score: f64,
+    /// The order within the judged window. A typed judge combines its axes here.
     pub judged: Option<f32>,
     pub advice: Option<super::RecallAdvice>,
     /// Present for each eligible hit when the query supplies usage.

@@ -4,7 +4,9 @@ use crate::cli::{Exit, Options, WorkMode};
 use crate::pieria::Product;
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
+mod judgments;
 mod tiers;
+pub use judgments::JudgmentObserver;
 use psyche_cognition::mind::{
     claim::Moment,
     engine::{
@@ -407,6 +409,7 @@ pub struct App {
     signals: bool,
     bridge_scope: Option<crate::t3::Scope>,
     advisor: Option<Arc<dyn psyche_runtime::advice::Advisor>>,
+    judgments: Option<Arc<dyn JudgmentObserver>>,
     unfinished: Option<Arc<psyche_runtime::advice::Outstanding>>,
     product: OnceLock<Result<Product, Failure>>,
 }
@@ -431,6 +434,12 @@ impl App {
     /// Observe live warnings and retention rankings without changing the session policy.
     pub fn with_advisor(mut self, advisor: Arc<dyn psyche_runtime::advice::Advisor>) -> Self {
         self.advisor = Some(advisor);
+        self
+    }
+
+    /// Observe recommendations and measurements from the dedicated route.
+    pub fn with_judgment_observer(mut self, observer: Arc<dyn JudgmentObserver>) -> Self {
+        self.judgments = Some(observer);
         self
     }
 
@@ -990,6 +999,13 @@ impl Backend for App {
             .enable_all()
             .build()?;
         let mut hidden = credentials.into_hidden();
+        let dedicated = psyche_model::judgment::JudgmentGateway::from_env()
+            .map_err(|e| Failure::new(Exit::Config, e))?;
+        if let Ok(key) = std::env::var("PSYCHE_JUDGMENT_API_KEY")
+            && config::mask_credential(&key)
+        {
+            hidden.push(key);
+        }
         let setting = std::env::var_os("PSYCHE_SEAT_POSTGRES");
         let seat = rt.block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))?;
         let db = Sessions::at(dir).with_hidden(hidden.clone());
@@ -1179,6 +1195,19 @@ impl Backend for App {
         )
         .map_err(|_| Failure::new(Exit::Config, "invalid gateway configuration"))?;
         let tiers = tiers::Tiers::open(dir, &key, gateway, &hidden)?;
+        // Without an observer nobody would receive the turn's advice.
+        let advise = pieria && self.judgments.is_some();
+        let judgments = dedicated.map(|gateway| {
+            Arc::new(judgments::Route::new(
+                gateway,
+                &key,
+                &tiers,
+                self.judgments.clone(),
+                seat.clone(),
+                advise,
+                &opening,
+            ))
+        });
         let gateway = tiers.foreground(&opening.model);
         let parent = key.clone();
         let writer = Arc::downgrade(&store.file);
@@ -1223,6 +1252,9 @@ impl Backend for App {
         parts.summary_model = Some((tiers.background.clone(), tiers.background(Task::Summary)));
         parts.private_model = Some(tiers.background(Task::Periodic));
         parts.advisor = self.advisor.clone();
+        if advise && let Some(route) = &judgments {
+            parts.turn_observer = Some(route.clone());
+        }
         parts.unfinished = self.unfinished.clone();
         parts.context_window = context_window;
         parts.hidden = hidden.clone();
@@ -1240,35 +1272,11 @@ impl Backend for App {
             moirai,
         ));
         let mut mind = None;
+        let mut short_facts = None;
         let mut display = None;
         if moirai {
             rt.block_on(seat.start("moirai"))
                 .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
-            let mut retained = Vec::new();
-            if resumed {
-                let mut notes = db
-                    .entries(&key)
-                    .map_err(storage)?
-                    .items
-                    .into_iter()
-                    .filter_map(|item| match item.event {
-                        Entry::Note(name, note)
-                            if name == "moirai.opening" || name == "moirai.heard" =>
-                        {
-                            Some(note)
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                // A withdrawn source takes its whole note out of the request.
-                // Leave that note out here so its other memories can return.
-                let sources: Vec<_> = notes.iter().flat_map(|n| n.from.clone()).collect();
-                let gone = rt
-                    .block_on(psyche_runtime::host::fallen(seat.as_ref(), &sources))
-                    .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
-                notes.retain(|n| n.from.iter().all(|source| !gone.contains(source)));
-                retained = notes;
-            }
             if switch("PSYCHE_MIND")? {
                 let mut engine = Mind::new(
                     seat.clone(),
@@ -1277,6 +1285,9 @@ impl Backend for App {
                     tiers.background.clone(),
                 )
                 .with_short_facts();
+                if let Some(route) = &judgments {
+                    engine = route.attach(engine);
+                }
                 if let Some(raw) = std::env::var_os("PSYCHE_PEER_POLICY") {
                     let mut policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
                         .map_err(|_| {
@@ -1302,14 +1313,13 @@ impl Backend for App {
                         });
                     }
                 }
-                engine.restore(&key.owner, &key.name, &retained);
                 plugs.opening.push(Box::new(engine.clone()));
                 plugs.heard.push(Box::new(engine.clone()));
                 plugs.ended.push(Box::new(engine.clone()));
                 mind = Some(engine);
             } else {
                 let recall = psyche_cognition::moirai::Recall::new(seat.clone());
-                recall.restore(&key.owner, &key.name, &retained);
+                short_facts = Some(recall.clone());
                 plugs.opening.push(Box::new(recall.clone()));
                 plugs.heard.push(Box::new(recall));
             }
@@ -1342,6 +1352,21 @@ impl Backend for App {
         let plugs = assembly::assemble(plugs, folder.instructions, guides);
         parts.plugs = Dispatcher::new(plugs)
             .map_err(|_| Failure::new(Exit::Config, "invalid plug registration"))?;
+        if moirai {
+            let engine = mind.clone();
+            parts.plugs = parts.plugs.with_delivery_restore(move |key, recorded| {
+                let notes: Vec<_> = recorded
+                    .iter()
+                    .filter(|(name, _)| matches!(name.as_str(), "moirai.opening" | "moirai.heard"))
+                    .map(|(_, note)| note.clone())
+                    .collect();
+                if let Some(engine) = &engine {
+                    engine.restore(&key.owner, &key.name, &notes);
+                } else if let Some(recall) = &short_facts {
+                    recall.restore(&key.owner, &key.name, &notes);
+                }
+            });
+        }
         let how = if resumed || matches!(start, Start::Resume) {
             How::Resume
         } else {
@@ -1378,7 +1403,13 @@ impl Backend for App {
             None
         };
         let live = rt
-            .block_on(app.open(key.clone(), opening, how, first))
+            .block_on(
+                app.open_with_health(key.clone(), opening, how, first, |health| {
+                    if let Some(route) = &judgments {
+                        route.bind(health);
+                    }
+                }),
+            )
             .map_err(|e| runtime_failure(e, &hidden))?;
         background.live = Some(live.clone());
         if let Some(engine) = mind {

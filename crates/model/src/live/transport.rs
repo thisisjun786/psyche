@@ -64,7 +64,7 @@ async fn lookup(name: Name) -> std::io::Result<Addrs> {
 const SILENCE: Duration = Duration::from_secs(300);
 const MAX_ATTEMPT: Duration = Duration::from_secs(2 * 60 * 60);
 
-fn loopback(url: &reqwest::Url) -> bool {
+pub(crate) fn loopback(url: &reqwest::Url) -> bool {
     // Decide from the normalized URL before DNS. A remote name can resolve
     // differently between requests and must keep the system proxy rules.
     let host = url.host_str().unwrap_or_default();
@@ -81,6 +81,22 @@ fn gateway_client(url: &reqwest::Url) -> ClientBuilder {
     } else {
         client
     }
+}
+
+pub(crate) fn http_client(url: &reqwest::Url) -> Option<ClientBuilder> {
+    if rustls::crypto::CryptoProvider::get_default().is_none()
+        && rustls::crypto::aws_lc_rs::default_provider()
+            .install_default()
+            .is_err()
+        && rustls::crypto::CryptoProvider::get_default().is_none()
+    {
+        return None;
+    }
+    Some(
+        gateway_client(url)
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never()),
+    )
 }
 #[cfg(test)]
 mod tests;
@@ -232,18 +248,9 @@ impl Gateway {
         }
         let mut key = HeaderValue::from_str(&format!("{prefix}{secret}")).map_err(|_| invalid())?;
         key.set_sensitive(true);
-        if rustls::crypto::CryptoProvider::get_default().is_none()
-            && rustls::crypto::aws_lc_rs::default_provider()
-                .install_default()
-                .is_err()
-            && rustls::crypto::CryptoProvider::get_default().is_none()
-        {
-            return Err(invalid());
-        }
-        let client = gateway_client(&parsed)
+        let client = http_client(&parsed)
+            .ok_or_else(invalid)?
             .dns_resolver(Arc::new(Resolver(lookup)))
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(30))
             .read_timeout(SILENCE)
             .timeout(MAX_ATTEMPT)

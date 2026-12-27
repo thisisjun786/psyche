@@ -170,10 +170,13 @@ impl Ledger {
         if used.calls >= limits.calls {
             return Err(Deferred::Calls);
         }
-        if self
-            .failures
-            .get(&task)
-            .is_some_and(|&n| n > limits.retries)
+        // The judgment gateway counts its own failures. Deferring here would
+        // hide a lasting outage and keep judgments off after it ends.
+        if task != Task::Judgment
+            && self
+                .failures
+                .get(&task)
+                .is_some_and(|&n| n > limits.retries)
         {
             return Err(Deferred::Retries);
         }

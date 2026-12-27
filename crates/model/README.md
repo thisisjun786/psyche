@@ -92,3 +92,75 @@ Later counts replace earlier readings. Responses includes
 cached tokens in its input count, so plain input requires both counts.
 Missing counts stay unknown. Use `usage::receipt` with the attempt timings,
 wire and normalized usage even when the stream was interrupted.
+
+## Dedicated judgments
+
+[`judgment::JudgmentGateway`](src/judgment.rs) implements
+[`JudgmentProvider`](../outlets/src/judgment.rs). A product chooses an endpoint
+that serves the typed protocol below for its model, such as Clef, Jev,
+Jev-Omni or Decider-4B. No writing model, writer credentials or text parser
+participate. Pass one shared gateway to the runtime across sessions.
+
+Use `JudgmentGateway::new(endpoint, model, api_key, batch_cap, supports_box)`
+with a full URL, model path, optional bearer key, nonzero batch size and a
+boolean capability. Alternatively, `JudgmentGateway::from_env()` returns
+`Ok(None)` when all five settings are absent. A partial or invalid configuration
+returns an error without exposing the values.
+
+| Setting | Meaning |
+| --- | --- |
+| `PSYCHE_JUDGMENT_URL` | Required full POST URL. HTTPS or loopback HTTP, without credentials, query or fragment. |
+| `PSYCHE_JUDGMENT_MODEL` | Required model path matching the scope exactly. |
+| `PSYCHE_JUDGMENT_API_KEY` | Optional bearer key for this endpoint only. |
+| `PSYCHE_JUDGMENT_BATCH_CAP` | 1 to 128 questions per call, default 16. |
+| `PSYCHE_JUDGMENT_BOX` | `true` only when the route supports boxes. Default `false` lets the runtime omit just those questions. |
+
+Each call sends one JSON POST with no redirects or retries. The host checks
+scope, masks inputs and groups independent questions. Owner, visibility,
+revision, reference time, deadline and confidence thresholds stay local.
+
+```json
+{"model":"Clef","questions":[{"id":1,"prompt":"Is the claim supported?","primitive":"noul"}]}
+```
+
+A successful HTTP response echoes the model and returns one result per ID in
+any order. The outer usage object is the gateway receipt.
+
+```json
+{
+  "model":"Clef",
+  "usage":{"input":14,"output":2,"cost_micros":3},
+  "results":[
+    {"id":1,"answer":{"noul":{"yes":0.82}},"usage":{"input":14,"output":2,"cost_micros":3}}
+  ]
+}
+```
+
+| Request primitive | Response answer |
+| --- | --- |
+| `"noul"` | `{"noul":{"yes":0.82}}` |
+| `{"choice":{"options":["A","B"]}}` | `{"choice":{"probabilities":[0.25,0.75]}}` |
+| `{"score":{"grades":[-1,0,1]}}` | `{"score":{"probabilities":[0.2,0.3,0.5]}}` |
+| `{"box":{"images":["ref"]}}` | `{"box":{"image_index":0,"bounds":[0.1,0.2,0.8,1.0],"confidence":0.77}}` |
+
+Distributions follow the given option or grade order. Box coordinates are
+normalized left, top, right and bottom. Image references are opaque and
+indices start at zero. The runtime applies confidence thresholds. The
+probabilities of a choice or score must sum to 1 within 0.00001. A rounded
+distribution such as three times 0.3333 invalidates the whole response and
+counts as a failure.
+
+Usage counts are unsigned 64-bit integers. Each row and receipt must include
+`input` (uncached) and `output`. Each of `cache_read`, `cache_write` and
+`cost_micros` (millionths of a US dollar) must be known everywhere or unknown
+everywhere. Omitted or null values are unknown. Each column must sum exactly
+to the receipt without overflow. A bad ID, answer or total invalidates the
+whole response. Known receipt amounts survive invalid answers and HTTP errors.
+
+Each body is limited to 1 MiB. The earlier of the scope deadline and 400 ms
+ends the attempt. Explicit cancellation stops the send without counting as
+an outage. A failed call returns `ProviderError::Transient`. The third
+consecutive failure and subsequent failures return `GatewayOutage` until a
+valid reply resets the count. A timeout counts only when the scope left at
+least the full 400 ms. The same applies to dropping an in-flight send. If
+the third send was dropped, the next call reports the outage before sending.

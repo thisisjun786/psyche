@@ -152,7 +152,7 @@ fn turns_and_three_closing_runs_keep_minds_separate() {
 }
 
 fn side(felt: &str) -> Value {
-    json!({"felt":felt,"told":["I failed."," "],"heard":[{"about":41,"text":"Lost it."},{"about":42,"text":"Found it."}],
+    json!({"felt":felt,"manner":format!("Plain, {felt}"),"told":["I failed."," "],"heard":[{"about":41,"text":"Lost it."},{"about":42,"text":"Found it."}],
         "shifts":[{"toward":"ghost","way":"closer","because":["this"],"note":"Hello."}],
         "matters":{"held":[],"new":[{"toward":"ghost","text":"Missing."}]}})
 }
@@ -258,6 +258,7 @@ fn only_known_mentions_become_the_listeners_hearsay() {
     let Body::Close(c) = &b else { panic!() };
     assert_eq!(c.what.as_deref(), Some("They spoke."));
     assert_eq!(c.sides[0].felt, "Ashamed.");
+    assert_eq!(c.sides[0].manner.as_deref(), Some("Plain, Ashamed."));
     assert_eq!(c.sides[0].told, ["I failed."]);
     assert!(c.sides[0].heard.is_empty());
     assert_eq!(

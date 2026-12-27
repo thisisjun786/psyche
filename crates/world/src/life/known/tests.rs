@@ -88,6 +88,7 @@ fn retelling_keeps_the_original_time_but_only_the_tellers_version() {
     let side = |id: &str, heard| Side {
         agent: id.into(),
         felt: format!("private {id}"),
+        manner: None,
         heard,
         told: vec![],
         shifts: vec![],
@@ -169,6 +170,7 @@ fn a_day_keeps_its_own_verdicts_meetings_and_words_until_the_next_waking() {
     let side = |id: &str, told: &str| Side {
         agent: id.into(),
         felt: format!("private {id}"),
+        manner: None,
         told: vec![told.into()],
         heard: vec![],
         shifts: vec![],
@@ -315,6 +317,45 @@ fn shared_changes_reach_only_the_other_partners() {
             assert_eq!((item.event, item.learned), (seq, at));
             assert!(item.what.contains(text));
         }
+    }
+}
+
+#[test]
+fn a_name_is_known_from_before_from_speech_or_from_words() {
+    let mut s = setting();
+    let mut life = Life::start(&s);
+    let sees = |s: &Setting, life: &Life, a, b| super::knows_name(s, life, a, b);
+    assert!(sees(&s, &life, "reed", "kite") && !sees(&s, &life, "reed", "fern"));
+    // One tie is enough for both.
+    s.ties.retain(|t| t.from == "reed");
+    assert!(sees(&s, &life, "kite", "reed"));
+    s.ties.clear();
+    assert!(!sees(&s, &life, "kite", "reed"));
+    life.met.insert(("kite".into(), "reed".into()));
+    assert!(sees(&s, &life, "kite", "reed") && !sees(&s, &life, "reed", "kite"));
+    for (how, knows) in [
+        (How::Saw, false),
+        (
+            How::Read {
+                author: "fern".into(),
+            },
+            true,
+        ),
+        (
+            How::Heard {
+                from: "fern".into(),
+                about: 1,
+            },
+            true,
+        ),
+    ] {
+        let item = Known {
+            how,
+            with: vec!["fern".into()],
+            ..Known::direct(1, MIDNIGHT, "The tide is out.")
+        };
+        life.known.insert("moss".into(), vec![item]);
+        assert_eq!(sees(&s, &life, "moss", "fern"), knows);
     }
 }
 

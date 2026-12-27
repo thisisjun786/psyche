@@ -74,10 +74,9 @@ impl Living {
         self
     }
 
-    /// The world as its records have it, folded again from the first one.
+    /// The world as its records have it. Only records added since the last read are read.
     pub async fn life(&self) -> Result<Life, WorkerError> {
-        let mut book = Book::new(self.setting.clone());
-        Ok(book.read(self.seat.as_ref()).await?.0)
+        Ok(self.read_book().await?.0)
     }
 
     /// What `agent` has to tell the person who comes back. `told` holds the

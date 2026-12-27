@@ -186,6 +186,7 @@ pub(super) fn side(
     Ok(Side {
         agent: agent.clone(),
         felt: required(&v["felt"])?,
+        manner: text(&v["manner"]).filter(|t| bond::text_ok(t)),
         told: items(&v["told"]).filter_map(text).collect(),
         heard,
         shifts,

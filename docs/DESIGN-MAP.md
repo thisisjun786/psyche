@@ -3,21 +3,21 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 10 · 구현 전 15 · 검증됨 8
+- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 10 · 구현 전 14 · 검증됨 9
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 1 | 6 | 1 | 3 | 11 |
-| P1 | 0 | 4 | 13 | 5 | 22 |
+| P1 | 0 | 4 | 12 | 6 | 22 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 8 / 26 | 18 | Psyche runs by itself |
+| 0.0.1 · First release | 9 / 26 | 17 | Psyche runs by itself |
 | 0.1.0 · Next | 0 / 7 | 7 | The release after 0.0.1 |
 | Later | 0 / 1 | 1 | Wanted, without a version yet |
 | Rolling | 0 / 0 | 0 | Upkeep that never ends |
@@ -45,7 +45,7 @@
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `psyche-core/reference-assembly` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
-| `psyche-core/work-orchestration` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개 | 두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다. |
+| `psyche-core/work-orchestration` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개 | 두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다. |
 | `psyche-core/judgment-dispatch-expansion` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | Work dispatch, answer checks, Cradle and Box | Two reviews can run together. A report must wait for both. If the answer claims an unfinished review is done, Icarus flags it. |
 | `psyche-core/t3-code-bridge` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | Two-way T3 Code integration in Psyche Core | Psyche Core asks a T3 Code worker to review a change and checks the result. A T3 Code user can also run a Psyche agent directly. |
 

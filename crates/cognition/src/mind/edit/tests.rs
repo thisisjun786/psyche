@@ -146,6 +146,7 @@ fn setup(kind: Kind) -> Fixture {
         about: vec!["Oslo".into()],
         held: Span::default(),
         said_at: Some(Moment(1)),
+        utc_offset_min: Some(540),
         learned_at: Moment(2),
         fiction: false,
         always: true,
@@ -216,6 +217,19 @@ fn keeps_history_but_only_the_correction_is_current() {
     assert_eq!(old.claim.text, "Oslo");
     assert_eq!(old.replaced_by, Some(2));
     assert_eq!(new.replaced_by, None);
+}
+
+#[test]
+fn an_inherited_interval_keeps_its_calendar() {
+    for (inherit, offset) in [(true, Some(540)), (false, None)] {
+        let f = setup(Kind::Fact);
+        let mut edit = f.journal.edit(1, 1);
+        if inherit {
+            edit.held = None;
+        }
+        assert_eq!(block(f.edits.correct(&owner(), &f.journal, edit)), Ok(2));
+        assert_eq!(f.list().claims[1].claim.utc_offset_min, offset);
+    }
 }
 
 #[test]

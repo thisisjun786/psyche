@@ -28,6 +28,7 @@ fn joint_proposals() {
             about: vec![text.into()],
             held: Span::default(),
             said_at: Some(Moment(5)),
+            utc_offset_min: None,
             learned_at: Moment(5),
             fiction: false,
             always: false,

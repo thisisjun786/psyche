@@ -38,6 +38,7 @@ fn convert(owner: &Owner, stretch: Stretch, place: &mut u64) -> Result<Vec<Said>
             place: *place,
             speaker,
             at: moment(line.at),
+            utc_offset_min: None,
             text,
         });
         *place = place

@@ -46,6 +46,7 @@ fn line(place: u64, text: &str) -> Said {
         place,
         speaker: "Zev".into(),
         at: Moment(5),
+        utc_offset_min: None,
         text: text.into(),
     }
 }
@@ -209,6 +210,7 @@ fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
         about: vec!["Zev".into()],
         held: Default::default(),
         said_at: None,
+        utc_offset_min: None,
         learned_at: Moment(6),
         fiction: false,
         always: false,

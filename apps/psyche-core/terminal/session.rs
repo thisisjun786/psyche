@@ -64,15 +64,27 @@ impl Session {
         let allow = self.question()?.key(key)?;
         let id = self.id();
         let q = self.queue.front_mut()?;
-        q.sent = Some(id);
-        Some(Request::Decision {
+        let refusal_reason = q
+            .question
+            .note()
+            .map(|editor| editor.text())
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_owned);
+        let request = Request::Decision {
             id,
             run: q.run.clone(),
             act: q.act,
             revision: q.revision,
             permission: q.permission.clone(),
             allow,
-        })
+            refusal_reason,
+        };
+        if !request.fits_line() {
+            q.question.too_large = true;
+            return None;
+        }
+        q.sent = Some(id);
+        Some(request)
     }
 
     pub fn request_close(&mut self, next: Option<String>) -> Option<Request> {
@@ -125,7 +137,7 @@ impl Session {
                 },
             },
         };
-        if serde_json::to_vec(&request).ok()?.len() >= 1024 * 1024 {
+        if !request.fits_line() {
             self.log
                 .notice("Message too large. Shorten it and try again.");
             return None;
@@ -270,10 +282,16 @@ impl Session {
                         && q.permission == permission)
                 });
             }
-            Event::Decision { id, taken } => {
+            Event::Decision {
+                id,
+                taken,
+                refusal_reason,
+            } => {
                 self.queue.retain(|q| q.sent != Some(id));
                 if !taken {
                     self.log.notice("Decision arrived too late.");
+                } else if refusal_reason.is_some() {
+                    self.log.notice("Refusal reason received.");
                 }
             }
             Event::Retrying {
@@ -379,6 +397,112 @@ mod tests {
             "act":act,"revision":revision,"permission":format!("p{revision}"),
             "call":"c","tool":"shell","arguments":"echo safe","reason":"permission"}),
         );
+    }
+
+    #[test]
+    fn a_note_commits_only_a_refusal_and_never_carries_to_another_revision() {
+        let mut s = started();
+        ask(&mut s, 1, 1);
+        s.question().unwrap().rows(60, 8);
+        s.answer(Tab);
+        s.answer(Char('r'));
+        for c in "  keep this! ".chars() {
+            assert!(s.answer(Char(c)).is_none());
+        }
+        s.answer(Backspace);
+        s.answer(Tab);
+        assert_eq!(
+            serde_json::to_value(s.answer(Enter).unwrap()).unwrap(),
+            json!({"type":"decision","id":2,"run":"r","act":1,"revision":1,
+                   "permission":"p1","allow":false,"refusal_reason":"  keep this!"})
+        );
+        ask(&mut s, 1, 2);
+        s.question().unwrap().rows(60, 8);
+        s.answer(Char('r'));
+        s.answer(Char('x'));
+        ask(&mut s, 1, 3);
+        s.question().unwrap().rows(60, 8);
+        assert!(matches!(
+            s.answer(Enter),
+            Some(Request::Decision {
+                allow: false,
+                refusal_reason: None,
+                revision: 3,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn pasted_controls_are_inert_and_escape_discards_even_an_oversized_note() {
+        let mut s = started();
+        ask(&mut s, 1, 1);
+        let q = s.question().unwrap();
+        q.rows(60, 8);
+        q.key(Char('r'));
+        assert!(!q.fresh(48, 6), "a resize must not suppress note input");
+        q.rows(48, 6);
+        q.note().unwrap().insert("line\n\x1b]52;copy\x07\u{202e}");
+        let rows = q.rows(60, 8);
+        assert!(
+            rows.iter()
+                .all(|row| !row.contains(char::is_control) && !row.contains('\u{202e}'))
+        );
+        assert!(rows.join("").contains("copy"));
+        q.note().unwrap().insert(&"\"".repeat(524288));
+        assert!(s.answer(Enter).is_none());
+        assert!(
+            s.question()
+                .unwrap()
+                .rows(60, 8)
+                .join("")
+                .contains("Too large")
+        );
+        assert!(matches!(
+            s.answer(Esc),
+            Some(Request::Decision {
+                allow: false,
+                refusal_reason: None,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn the_whole_inverse_edit_and_raw_arguments_must_be_seen_before_allow() {
+        let mut s = started();
+        let args = json!({"path":"notes\u{1b}.txt","edits":[
+            {"oldText":"first\nline","newText":""},
+            {"oldText":"last\u{202e}","newText":"restored"}
+        ]})
+        .to_string();
+        receive(
+            &mut s,
+            json!({"type":"permission","run":"r","seq":5,"proposed":2,
+            "act":1,"revision":2,"permission":"p","call":"c","tool":"edit",
+            "arguments":args,"reason":"permission"}),
+        );
+        let q = s.question().unwrap();
+        let page = q.rows(50, 6);
+        assert!(page.last().unwrap().contains("locked"));
+        q.key(Tab);
+        assert_eq!(q.key(Enter), Some(false));
+        let mut text = page[1..4].concat();
+        for _ in 0..12 {
+            q.key(PageDown);
+            let page = q.rows(50, 6);
+            text.push_str(&page[1..4].concat());
+            if !page.last().unwrap().contains("locked") {
+                break;
+            }
+        }
+        assert!(text.contains(r#"File: "notes\u001b.txt""#), "{text}");
+        assert!(text.contains(r#"Lose: "first\nline"Replace with: """#));
+        assert!(text.contains(r#"Lose: "last\u{202e}"Replace with: "restored""#));
+        assert!(!text.contains(['\x1b', '\u{202e}']));
+        assert_eq!(q.key(Enter), Some(false));
+        assert_eq!(q.key(Tab), None);
+        assert_eq!(q.key(Enter), Some(true));
     }
 
     #[test]

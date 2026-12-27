@@ -31,6 +31,7 @@ impl Controller {
             revision: *revision,
             permission: permission.clone(),
             allow,
+            refusal_reason: None,
         })
     }
 

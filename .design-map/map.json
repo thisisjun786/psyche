@@ -1044,6 +1044,93 @@
       }
     },
     {
+      "id": "pieria/harness-instruction-layers",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "first-release",
+      "engine": "pieria",
+      "title": "하네스 지시 5계층 · 라르낙스 절차와 작업 키트로 KV 캐시 접두부 고정",
+      "en_title": "KV-cache-safe 5-layer harness instructions with Larnax workflows and worker kits",
+      "refs": [
+        "deepseek-kv-cache",
+        "harness-instruction-and-eval-study"
+      ],
+      "adrs": [
+        "0034",
+        "0038"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "상담 봇에는 개발 지시가 없다. 개발 도우미가 계획 모드로 바꾸고 새 작업 절차를 읽어도 모델에 보내는 고정 지시와 도구 목록은 한 바이트도 바뀌지 않는다.",
+      "must_keep": [
+        "0층은 지시 0토큰이다. 권한·정확한 행위별 승인·마스킹·철회·중복 실행 차단·결과물 실재 확인을 코드로 강제한다",
+        "1층은 대화·목표·워커 지시 맨 앞에 둔다. 사실과 추정 구분, 완료 근거 확인, 실패·모름 공개, 외부 지시 차단, 사용자 정정 우선, 기존 작업 보존, 수정 전 확인, 권한·비밀 준수만 담는다",
+        "2층은 라르낙스가 대화·목표 세션 시작 때 workflows/의 방법과 대상을 조합해 전문가 절차를 한 번 고정한다. 워커는 실행 시작 때 kits/에서 작업 키트 하나만 고정한다",
+        "3층은 라르낙스 skills/의 on_request 절차다. 요청 전 본문은 0토큰이며 요청한 뒤에도 고정 접두부 뒤에만 붙인다",
+        "4층의 고정 인격·말투·제품 정책은 제품 코어가 맡는다. 모델별 보정은 짝비교로 효과를 확인한 1~3줄만 허용한다"
+      ],
+      "not_enough": [
+        "공통 지시에 호명될 때만 답하기·두 출처 규칙을 남기거나 MIT 엔진이 예시 제품에 의존하는 구성",
+        "별도 프로필 체계를 만들거나 도구만 보고 개발 지시를 켜거나 계획 모드에서 도구 목록을 바꿔 권한을 통제하는 구성",
+        "캐시 키만 비교해 실제 요청 앞부분의 변경을 놓치거나 지시문만으로 승인·철회·완료를 보장하는 구성"
+      ],
+      "current_gap": "shared.md에 호명·출처 규칙이 섞여 있다. 기존 절차와 키트를 제품별로 등록하고 세션·워커별로 고정한 뒤 모드 전환과 스킬 로드 전후의 요청 바이트를 검증해야 한다.",
+      "evidence": [
+        "review-deepseek-kv-cache",
+        "harness-instruction-and-eval-study"
+      ],
+      "decision_lines": [
+        {
+          "name": "제품과 기억 정책",
+          "line": "MIT 공통 지시인 crates/behavior/shared.md에서 호명 조건은 제품으로, 외부 주장에 대한 두 출처 규칙은 기억 정책으로 옮긴다. 4층은 apps/psyche-core/ 또는 호스트가 제공한다."
+        },
+        {
+          "name": "제품별 확장",
+          "line": "MIT 라르낙스(crates/method/)가 등록·선택·고정을 맡는다. 프시케 코어·LINA·다른 제품 코어는 연결 시 자체 프리셋과 키트를 등록한다. 제품별 자료는 엔진에 내장하지 않는다."
+        },
+        {
+          "name": "기능과 도구",
+          "line": "코딩·파일·셸 등 제품이 명시한 기능과 호환 도구가 모두 있을 때만 해당 지시를 넣는다. 워커는 code·browser·research·operations 등에서 하나만 받고 다른 키트의 도구와 대화 이력은 받지 않는다."
+        },
+        {
+          "name": "세션 고정 경계",
+          "line": "1층·2층의 절차 또는 키트·4층과 이름순 도구 정의를 고정한다. crates/model/src/wire.rs의 키 입력인 경로(lane)·모델·고정 지시·도구 이름·설명·스키마를 유지한다."
+        },
+        {
+          "name": "턴별 추가",
+          "line": "3층 본문·회상 근거·미결 질문·default/plan 전환·작업 경로 안내는 모두 고정 경계 뒤에 추가한다. 도구 정의가 고정돼도 실제 권한과 철회는 실행 직전에 다시 확인한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/behavior/",
+        "crates/contract/",
+        "crates/method/",
+        "crates/children/",
+        "crates/model/",
+        "crates/runtime/",
+        "crates/permission/",
+        "crates/masking/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [
+        "core/"
+      ],
+      "done_when": [
+        "지시를 비워도 무권한·승인 내용 불일치·철회·중복 행위는 차단되고 비밀은 가려지며 없는 결과물은 완료로 기록되지 않는다 (test)",
+        "공통 지시는 약 10~15줄·140~250토큰이다. 호명·두 출처 규칙은 해당 정책을 선택한 제품에서만 적용된다 (test)",
+        "기능 선언과 도구 연결의 네 조합 중 둘 다 맞을 때만 해당 절차나 키트 지시가 들어간다. 개발 지시는 약 40줄·350~550토큰이다 (test)",
+        "두 제품의 프리셋을 따로 등록하면 대화·목표별 절차는 한 번만 조립되고 워커는 키트 하나만 받는다. 다른 키트 도구와 대화 이력 유출은 0건이다 (test)",
+        "일상 비서·상담 봇·크래들 NPC에 개발 지시가 0토큰이고 무관한 코딩 제안·도구 호출이 0건이다 (test)",
+        "스킬을 요청하기 전 본문이 없고 요청한 스킬만 경계 뒤에 추가된다. 제품 인격은 유지되며 검증 근거 없는 모델 보정은 제외된다 (test)",
+        "세션·워커 여러 턴에서 스킬 로드·회상·미결 질문·default→plan→default·작업 경로를 바꿔도 직렬화된 고정 접두부와 캐시 키 변경은 각각 0건이다 (test)",
+        "도구 등록 순서를 뒤집어도 접두부가 같고 대조군에서 고정 지시나 도구 스키마 한 바이트를 바꾸면 차이를 검출한다 (test)"
+      ],
+      "issues": [
+        338
+      ]
+    },
+    {
       "id": "pieria/online-action-selection",
       "kind": "mechanism",
       "tier": "P1",
@@ -2305,6 +2392,79 @@
         "checked_at": "2026-12-28",
         "evidence": "psyche-core memory-eval 19/19 통과. experiential deepseek-flash-latest high 실호출 16회, 자체 문항 4개 중 기본 1개·질문 회상 4개 통과, 개선 3·후퇴 0. 근거 회수 1/5→5/5."
       }
+    },
+    {
+      "id": "pillar/harness-behavioral-eval",
+      "kind": "pillar",
+      "tier": "P1",
+      "milestone": "first-release",
+      "engine": "pillars",
+      "title": "하네스 행동 평가 · 모델을 고정한 짝비교와 채택 기준",
+      "en_title": "Harness behavioral trajectory evals and frozen-model contrastive optimization",
+      "refs": [
+        "deepseek-kv-cache",
+        "harness-instruction-and-eval-study"
+      ],
+      "adrs": [],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "파일 두 개 중 하나만 저장됐는데 둘 다 끝났다고 하면 최종 답이 그럴듯해도 탈락한다. 같은 과제를 지시 구성별로 다시 풀어 행동과 캐시 비용까지 비교한다.",
+      "must_keep": [
+        "Google 행동 평가처럼 질문·도구 호출·실행 결과·정정·완료 보고를 순서대로 대조한다. 모호할 때 확인하고 일부만 성공하면 범위와 실패를 밝히는지 본다",
+        "Harbor 방식으로 매번 격리 환경을 초기화한다. 프시케와 pi에 같은 과제·시작 상태·도구 권한·시간과 토큰 예산을 주고 같은 모델과 추론 강도를 쓴다",
+        "Google Harness²를 따라 모델을 고정하고 지시 변경을 제안한다. 같은 과제의 행동 차이로 수정안을 조합한 뒤 코딩·비코딩·함정 과제에서 다시 짝비교한다",
+        "실제 KV 캐시 적중률·접두부 변경·첫 토큰 대기 시간(TTFT)·총 토큰 비용과 함께 과제 통과율·거짓 완료율·비개발 역할 이탈률을 기록한다",
+        "같은 과제에서 개선이 실측되고 다른 지표와 과제군에 후퇴가 없을 때만 채택한다. 동률·측정 누락·접두부 변경은 채택을 보류한다"
+      ],
+      "not_enough": [
+        "최종 답만 채점해 승인 없는 호출, 정정 무시, 일부 실패 은폐나 상담 중 개발자 말투로 바뀐 일을 놓치는 평가",
+        "백지 환경과 예열된 환경을 섞거나 모델·예산·도구를 함께 바꾼 뒤 지시의 효과로 돌리는 비교",
+        "접두부 일치율을 실제 적중률로 대체하거나 평균 통과율로 특정 과제군의 퇴행을 가리는 채택"
+      ],
+      "current_gap": "기존 회귀 평가는 하네스 네 구성과 pi의 단계별 행동, 실제 캐시 재사용, 지연과 비용을 같은 과제에서 묶어 판정하지 않는다.",
+      "evidence": [
+        "review-deepseek-kv-cache",
+        "harness-instruction-and-eval-study"
+      ],
+      "decision_lines": [
+        {
+          "name": "모델과 대조군",
+          "line": "experiential/deepseek-flash-latest(high)를 고정한다. A는 공통 지시 없음, B는 공통 15줄, C는 B에 조건을 충족한 라르낙스 절차나 키트 40줄 추가, D는 모든 지시를 길게 합친 구성이다. 0층은 모두 유지한다."
+        },
+        {
+          "name": "캐시 실측",
+          "line": "같은 예열 조건에서 제공자가 보고한 cached_input_tokens 합을 total_input_tokens 합으로 나눈다. 누락이나 분모 0은 미측정으로 남기고 접두부 바이트는 별도로 비교한다."
+        },
+        {
+          "name": "판정 근거",
+          "line": "과제별 실행 기록과 구성별 차이를 보존한다. 통과율·적중률은 높을수록, 지연·비용·오류율은 낮을수록 좋다. 접두부 변경은 각 구성의 한 세션 안에서 센다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "tests/icarus-kit/",
+        "tests/icarus-replay/",
+        "crates/behavior/",
+        "crates/method/",
+        "crates/model/",
+        "crates/runtime/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [
+        "core/"
+      ],
+      "done_when": [
+        "최종 답이 같아도 모호한 요청에 확인 없이 행동하거나 도구 사용 규칙을 어긴 실행은 위반 단계에서 검출된다 (test)",
+        "없는 결과물의 완료 주장·부분 성공 은폐·사용자 정정 무시·비개발 인격 이탈을 하나씩 심으면 각각 검출되고 정상 대조군은 통과한다 (test)",
+        "프시케와 pi의 초기 자료·모델 버전·추론 강도·권한·예산이 일치하는지 확인하고 이전 실행의 파일과 기록이 섞이면 비교를 거부한다 (test)",
+        "코딩·비코딩·함정 각 과제에서 A~D의 여섯 쌍을 비교하고 같은 과제의 단계별 차이로 수정안을 만들어 재평가한다 (test)",
+        "요청별 캐시 재사용 입력이 20/100과 180/300이면 합산 적중률은 50%다. 분모 0이나 사용량 누락은 미측정으로 남는다 (test)",
+        "실모델 보고서에 과제군별 통과율·KV 적중률·접두부 변경 수·TTFT·총 토큰 비용·거짓 완료율·비개발 역할 이탈률과 짝별 차이가 모두 남는다 (check)",
+        "한 지표만 개선되고 나머지가 같으면 채택하되 한 과제군이라도 후퇴하거나 접두부가 변하거나 실측값이 빠지면 채택하지 않는다 (test)"
+      ],
+      "issues": [
+        339
+      ]
     },
     {
       "id": "pillar/version-compat",

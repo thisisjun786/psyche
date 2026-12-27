@@ -86,13 +86,16 @@ impl Rpc {
         writeln!(self.child.stdin.as_mut().unwrap(), "{request}").unwrap();
     }
 
+    pub(super) fn next_event(&self, deadline: Instant) -> Value {
+        self.events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("waiting for RPC event")
+    }
+
     pub(crate) fn until(&self, kind: &str) -> Value {
         let deadline = Instant::now() + LIMIT;
         loop {
-            let event = self
-                .events
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .unwrap_or_else(|err| panic!("waiting for {kind}: {err}"));
+            let event = self.next_event(deadline);
             if event["type"] == kind {
                 return event;
             }

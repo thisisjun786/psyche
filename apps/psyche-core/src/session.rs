@@ -218,6 +218,7 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                                 revision: *revision,
                                 permission: permission.clone(),
                                 allow: granted,
+                                refusal_reason: None,
                             },
                             err,
                         )?);

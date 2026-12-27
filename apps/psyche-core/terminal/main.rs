@@ -40,6 +40,7 @@ const HELP: &str = "Usage: psyche-terminal [--session ID]
 Keep psyche and psyche-worker next to this executable.
 Enter sends a message or queues a follow-up. Ctrl+J inserts a line.
 Ctrl+C stops work, or closes an idle session. Ctrl+O expands work.
+During review, Enter refuses. Press r to add a refusal reason.
 F1-F3 open recent sessions. Use /open ID to switch when idle.";
 
 struct Terminal;
@@ -293,10 +294,7 @@ fn drive(
                     break;
                 }
                 _ if asking && !review_keys.accepts(read_at) => (),
-                Input::Paste(text) if !asking && !app.in_files => {
-                    app.editor
-                        .insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
-                }
+                Input::Paste(text) => app.paste(&text),
                 Input::Key(key)
                     if key.kind == KeyEventKind::Press
                         || (!asking && key.kind == KeyEventKind::Repeat) =>

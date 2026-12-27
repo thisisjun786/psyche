@@ -1,0 +1,11 @@
+{
+  "ref": "harness-instruction-and-eval-study",
+  "kind": "Prompt audit and research synthesis",
+  "date": "2026-12-28",
+  "finding": "Prior audit (tokens): OpenCode 220, Hermes 152, Codex 4,365, OMP 4,690, Psyche crates/behavior/shared.md 136. T3 Code Beta 0.1.18 app.asar injects capability and mode instructions dynamically. IFScale, ManyIFEval, Context Rot, Evaluating AGENTS.md (2026) and the GPT-4.1 prompting guide motivate testing instruction load, placement and relevance.",
+  "takeaway": "Pair Google Harness² frozen-model contrasts with Behavioral Evaluations of each action in the trace.",
+  "avoid": "Do not infer quality from prompt length or count matching prefix bytes as provider cache hits.",
+  "question": "Which changes improve paired tasks without introducing coding behavior in other products, increasing false completions or degrading measured cache reuse?",
+  "limit": "Audit counts are snapshots with no shared tokenizer established. The four variants and budgets are Psyche hypotheses. Neither the studies nor the audit establish a Psyche win, time to first token or cache hit rate.",
+  "url": "https://arxiv.org/abs/2610.14224"
+}

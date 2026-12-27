@@ -393,14 +393,25 @@ impl Bridge {
             // Controller::check has matched the run, act and revision. The driver
             // checks the durable question again at the instant of the decision.
             Request::Decision {
-                permission, allow, ..
+                permission,
+                allow,
+                refusal_reason,
+                ..
             } => {
                 let number = permission
                     .parse()
                     .map_err(|_| Error::Invalid("invalid permission"))?;
                 let decision = if allow { Decision::Yes } else { Decision::No };
                 let taken = self.live.answer(QuestionId(number), decision).await? == Status::Taken;
-                Event::Decision { id, taken }
+                // A refusal is final even if privacy filtering cannot produce a receipt.
+                let refusal_reason = refusal_reason
+                    .filter(|words| taken && !allow && !words.trim().is_empty())
+                    .and_then(|words| self.exclusions.receipt(words));
+                Event::Decision {
+                    id,
+                    taken,
+                    refusal_reason,
+                }
             }
             Request::Stop { run, .. } => match self.live.stop().await? {
                 Stopped::Stopped => {

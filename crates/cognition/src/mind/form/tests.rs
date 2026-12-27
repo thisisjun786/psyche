@@ -575,6 +575,24 @@ fn paraphrase_of_a_clipped_quote_needs_review() {
 }
 
 #[test]
+fn wrapped_prose_is_one_sentence_but_list_items_are_not() {
+    for (line, reviews) in [
+        ("It is not true that\nI speak French.", 1),
+        ("- It is not true that\n  I speak French.", 1),
+        ("I speak French\nif asked.", 1),
+        ("- One thing\n- I speak French\n- Another", 0),
+        ("Notes\n\nI speak French\n\nMore", 0),
+        ("Notes:\n\n- I speak French\n\nMore", 0),
+    ] {
+        let mut raw = item(1, "Assistant speaks French.");
+        raw["quote"] = json!("I speak French");
+        let rows = lines(&[line]);
+        let draft = draw(&chunks(&rows, 0, false)[0], json!([raw]));
+        assert_eq!(draft.checks().len(), reviews, "{line}");
+    }
+}
+
+#[test]
 fn complete_sentence_inside_a_line_needs_no_extra_check() {
     let rows = lines(&["Hello! I speak French. Welcome."]);
     for quote in [&rows[0].text[..], "I speak French."] {

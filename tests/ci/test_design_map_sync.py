@@ -29,7 +29,7 @@ def test_only_main_can_publish_and_only_the_summary_can_be_committed():
     assert "pull_request" not in sync["on"]
     assert sync["concurrency"]["cancel-in-progress"] is False
     steps = sync["jobs"]["sync"]["steps"]
-    checkout, render, publish, merge = steps
+    checkout, _, render, publish, merge = steps
     assert checkout["with"]["ref"] == "main"
     assert render["run"] == "bash scripts/ci/check_design_map.sh --write-doc"
     assert publish["with"]["add-paths"] == "docs/DESIGN-MAP.md"

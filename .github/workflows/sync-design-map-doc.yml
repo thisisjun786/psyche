@@ -1,0 +1,61 @@
+name: Sync design map summary
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.design-map/**'
+      - 'docs/DESIGN-MAP.md'
+      - 'scripts/ci/check_design_map.sh'
+      - '.github/workflows/sync-design-map-doc.yml'
+  workflow_dispatch:
+
+# Coalesce bursts of merges. Even a queued run renders the latest main.
+concurrency:
+  group: sync-design-map-doc
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Render and verify the summary
+        run: bash scripts/ci/check_design_map.sh --write-doc
+      - name: Reconcile the single summary pull request
+        id: summary
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          # GitHub requires workflow approval for PRs created with the default token.
+          token: ${{ secrets.DESIGN_MAP_SYNC_TOKEN || github.token }}
+          base: main
+          branch: automation/design-map-summary
+          delete-branch: true
+          add-paths: docs/DESIGN-MAP.md
+          commit-message: 'docs: regenerate the design map summary'
+          title: 'docs: regenerate the design map summary'
+          body: Generated and verified from the latest design map on main. Supersedes earlier pending renders.
+      - name: Merge after the required checks and review
+        if: steps.summary.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ secrets.DESIGN_MAP_SYNC_TOKEN || github.token }}
+          PR: ${{ steps.summary.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.summary.outputs.pull-request-head-sha }}
+        run: |
+          pending=$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest == null')
+          if [[ "$pending" == true ]]; then
+            gh pr merge "$PR" --merge --auto --match-head-commit "$HEAD_SHA"
+          fi

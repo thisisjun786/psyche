@@ -2446,6 +2446,8 @@
         ".github/workflows/scope-canary.yml",
         "scripts/ci/psyche_lanes.py",
         "tests/ci/",
+        ".github/psyche-crossings.txt",
+        ".github/ci-stages.yml",
         "docs/development/not-running-yet.md",
         "scripts/ci/revert_status.py",
         "deny.toml"

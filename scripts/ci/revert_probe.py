@@ -151,6 +151,7 @@ _RUST_STEPS = {
     },
     "postgres-seat-run": {
         "Check PostgreSQL migrations and seat contracts": "test",
+        "Rehearse storage recovery and local Git restoration": "test",
         "Kill and recover PostgreSQL clients": "test",
         "Check local engine storage selection": "test",
         "Check sparse pages, withdrawal plans and competing writers": "test",
@@ -209,7 +210,7 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
                 suite = r"^ *Doc-tests ([\w-]+)$"
                 name = r"test (\S+\.rs - (?:\S+ )?\(line \d+\)) \.\.\. FAILED"
             else:
-                suite = r"/deps/([\w-]+)-[a-f0-9]+\)$"
+                suite = r"/(?:deps|build/[\w-]+/[a-f0-9]+/out)/([\w-]+)-[a-f0-9]+\)$"
                 name = r"test ([\w:]+) \.\.\. FAILED"
             binary = None
             for line in log.splitlines():

@@ -276,15 +276,19 @@ def test_cli_warns_without_failing_unless_strict(tmp_path: Path):
     assert "::warning file=apps/web/src/prod.ts,line=1::[unsafe-any-cast]" in strict.stdout
 
 
-def test_regex_with_backtick_in_real_product_file_does_not_hide_later_code(tmp_path: Path):
-    source = REPO / "apps" / "web" / "src" / "markdown.tsx"
+@pytest.mark.parametrize("suffix,probe,rule", [
+    (".mjs", "try { read(); } catch {}", "empty-catch"),
+    (".ts", "export const probe = (1 as any);", "unsafe-any-cast"),
+])
+def test_regex_with_backtick_in_real_product_file_does_not_hide_later_code(tmp_path: Path, suffix, probe, rule):
+    source = REPO / "crates/method/skills/report-document/scripts/check.mjs"
     text = source.read_text(encoding="utf-8")
-    assert "`" in text
-    probe = "export const probe = (1 as any);\n"
-    _write_files(tmp_path, {"apps/web/src/markdown.tsx": text.rstrip("\n") + "\n" + probe})
+    assert "`{3,}" in text
+    path = source.relative_to(REPO).with_suffix(suffix).as_posix()
+    _write_files(tmp_path, {path: text.rstrip("\n") + "\n" + probe})
     _, findings = cas.check(tmp_path)
     probe_line = text.rstrip("\n").count("\n") + 2
-    assert ("unsafe-any-cast", probe_line) in {(f.rule_id, f.line) for f in findings}
+    assert (rule, probe_line) in {(f.rule_id, f.line) for f in findings}
 
 
 _JSX_TEXT_TEST = """\

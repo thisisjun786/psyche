@@ -11,6 +11,7 @@ from tests.ci import _gha_expr as gha
 _REPO = Path(__file__).resolve().parents[2]
 _WORKFLOW = YAML(typ="safe").load((_REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))
 _JOBS = _WORKFLOW["jobs"]
+_LIMITS = YAML(typ="safe").load((_REPO / ".github/ci-stages.yml").read_text())
 _INPUTS = _WORKFLOW["on"]["workflow_dispatch"]["inputs"]
 _REQUIRED = {"checks": "Checks", "rust": "Rust", "postgres-seat": "PostgreSQL seat", "toolbox": "Toolbox"}
 _RUST = {"rust-workspace", "rust-kits-icarus", "rust-kits-storage"}
@@ -40,9 +41,10 @@ def test_checks_and_classification_start_together_then_each_lane_runs_independen
         assert _JOBS[job]["needs"] == ["changes"], job
     assert set(_JOBS["rust"]["needs"]) == {"changes", *_RUST}
     assert set(_JOBS["postgres-seat"]["needs"]) == {"changes", "postgres-seat-run"}
-    limits = {"changes": 5, "checks": 10, "rust": 5, "postgres-seat": 5, "toolbox": 15}
+    limits = _LIMITS["jobs"]
+    assert limits.keys() == _JOBS.keys()
     for name, job in _JOBS.items():
-        assert 0 < job["timeout-minutes"] <= limits.get(name, 20), name
+        assert 0 < job["timeout-minutes"] <= limits[name], name
         assert "macos" not in job["runs-on"], name
 
 
@@ -83,6 +85,13 @@ def test_jobs_and_toolbox_steps_for_each_event(event, paths, only, expected, too
            "__status__": {"cancelled": False}}
     started = {name for name, job in _JOBS.items() if gha.condition(job.get("if"), ctx)}
     assert started == expected
+
+    def chain(name):
+        job = _JOBS[name]
+        preceding = (chain(dep) for dep in job.get("needs", []) if dep in started)
+        return job["timeout-minutes"] + max(preceding, default=0)
+
+    assert max(map(chain, started)) <= _LIMITS["budgets"][event]
     # Without a status function GitHub implicitly requires successful dependencies,
     # so a skipped worker would also suppress its required result.
     for gate in ("rust", "postgres-seat"):
@@ -95,3 +104,9 @@ def test_jobs_and_toolbox_steps_for_each_event(event, paths, only, expected, too
             assert any("bun test" in step.get("run", "") for step in active)
         else:
             assert [step.get("name") for step in active] == ["Skip notice"]
+
+
+def test_script_suite_runs_without_exclusions_in_the_step_used_for_rollback():
+    [step] = [step for step in _JOBS["checks"]["steps"] if step.get("name") == "Tests of the scripts"]
+    assert "if" not in step and not step.get("continue-on-error")
+    assert step["run"].strip().splitlines()[-1].strip() == "python3 -m pytest tests/ci/"

@@ -11,7 +11,13 @@
   "modules": {
     "contracts": {
       "path": "contracts",
-      "allowed_dependencies": []
+      "allowed_dependencies": [],
+      "additional_paths": [
+        "crates/masking",
+        "crates/types",
+        "crates/outlets",
+        "crates/contract"
+      ]
     },
     "method-engine": {
       "path": "crates/method",
@@ -35,6 +41,10 @@
       "path": "crates/cognition",
       "allowed_dependencies": [
         "contracts"
+      ],
+      "additional_paths": [
+        "crates/embed",
+        "crates/recall-pg"
       ]
     },
     "world-engine": {
@@ -44,28 +54,54 @@
       ]
     },
     "core": {
-      "path": "core",
+      "path": "apps/psyche-core",
       "allowed_dependencies": [
         "contracts",
         "storage-engine",
         "behavior-engine",
         "cognition-engine",
-        "method-engine"
-      ]
-    },
-    "services": {
-      "path": "services",
-      "allowed_dependencies": [
-        "contracts",
-        "core"
+        "method-engine",
+        "world-engine",
+        "icarus",
+        "postgres-seat"
       ]
     },
     "apps": {
       "path": "apps",
       "allowed_dependencies": [
         "contracts",
-        "core"
+        "cognition-engine",
+        "icarus"
+      ],
+      "additional_paths": [
+        "crates/mind-cli"
       ]
+    },
+    "icarus": {
+      "path": "crates/runtime",
+      "additional_paths": [
+        "crates/children",
+        "crates/compact",
+        "crates/loop",
+        "crates/model",
+        "crates/permission",
+        "crates/record",
+        "crates/tools"
+      ],
+      "allowed_dependencies": [
+        "contracts"
+      ]
+    },
+    "postgres-seat": {
+      "path": "crates/seat-pg",
+      "allowed_dependencies": [
+        "contracts",
+        "icarus"
+      ]
+    },
+    "mock-gateway": {
+      "path": "crates/mock-gateway",
+      "allowed_dependencies": []
     }
   }
 }

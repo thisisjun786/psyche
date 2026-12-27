@@ -23,12 +23,12 @@ def ci_format_command(repo: Path) -> str:
 
 def make_temp_workspace(tmp: Path, repo: Path) -> Path:
     (tmp / "Cargo.toml").write_text(
-        '[workspace]\nmembers = ["core"]\nresolver = "3"\n',
+        '[workspace]\nmembers = ["apps/psyche-core"]\nresolver = "3"\n',
         encoding="utf-8",
     )
-    core = tmp / "core"
+    core = tmp / "apps" / "psyche-core"
     (core / "src").mkdir(parents=True)
-    (core / "tests" / "talk").mkdir(parents=True)
+    (core / "tests" / "engines").mkdir(parents=True)
     (core / "Cargo.toml").write_text(
         '[package]\nname = "fake-core"\nversion = "0.1.0"\nedition = "2024"\n\n'
         '[[test]]\nname = "engine_talk"\npath = "tests/engine_talk.rs"\n',
@@ -36,10 +36,10 @@ def make_temp_workspace(tmp: Path, repo: Path) -> Path:
     )
     (core / "src" / "lib.rs").write_text("pub fn clean() {}\n", encoding="utf-8")
     (core / "tests" / "engine_talk.rs").write_text(
-        'include!(concat!(env!("OUT_DIR"), "/talk_modules.rs"));\n',
+        '#[path = "engines/clean.rs"]\nmod clean;\n',
         encoding="utf-8",
     )
-    (core / "tests" / "talk" / "clean.rs").write_text("pub fn ok() {}\n", encoding="utf-8")
+    (core / "tests" / "engines" / "clean.rs").write_text("pub fn ok() {}\n", encoding="utf-8")
     script = repo / "scripts" / "ci" / "check_rust_fmt.py"
     if script.exists():
         dest = tmp / "scripts" / "ci" / "check_rust_fmt.py"
@@ -59,7 +59,7 @@ def run_ci_format(cwd: Path, command: str) -> subprocess.CompletedProcess[str]:
 
 
 class CheckRustFmtTest(unittest.TestCase):
-    def test_ci_format_command_rejects_unformatted_talk_files(self) -> None:
+    def test_ci_format_command_rejects_unformatted_engine_tests(self) -> None:
         command = ci_format_command(_REPO)
         with tempfile.TemporaryDirectory() as raw:
             root = make_temp_workspace(Path(raw), _REPO)
@@ -67,7 +67,7 @@ class CheckRustFmtTest(unittest.TestCase):
             clean = run_ci_format(root, command)
             self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
 
-            unlisted = root / "core" / "tests" / "talk" / "new_unlisted.rs"
+            unlisted = root / "apps" / "psyche-core" / "tests" / "engines" / "new_unlisted.rs"
             unlisted.write_text("fn bad(){let x=1;}\n", encoding="utf-8")
             bad_top = run_ci_format(root, command)
             self.assertNotEqual(
@@ -78,7 +78,7 @@ class CheckRustFmtTest(unittest.TestCase):
             self.assertIn("new_unlisted.rs", bad_top.stdout + bad_top.stderr)
 
             unlisted.unlink()
-            nested = root / "core" / "tests" / "talk" / "sub" / "nested_unlisted.rs"
+            nested = root / "apps" / "psyche-core" / "tests" / "engines" / "sub" / "nested_unlisted.rs"
             nested.parent.mkdir(parents=True)
             nested.write_text("fn bad(){let x=1;}\n", encoding="utf-8")
             bad_nested = run_ci_format(root, command)

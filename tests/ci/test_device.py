@@ -11,7 +11,7 @@ from ruamel.yaml import YAML
 
 from scripts.ci import device, revert_run
 from tests.ci.test_revert_probe import LIBTEST, NEXTEST, POSTGRES_STEP
-from tests.ci.test_revert_search import git, green, merge  # noqa: F401
+from tests.ci.test_revert_search import git, green_repo, merge  # noqa: F401
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
@@ -99,7 +99,10 @@ def test_retry_to_output(green, tmp_path, monkeypatch, case):
     ("rust-kits-icarus", "rust", "Test Icarus kit", NEXTEST),
     ("rust-kits-storage", "rust", "Test seat kit", NEXTEST),
     ("postgres-seat-run", "postgres-seat", POSTGRES_STEP, LIBTEST),
-], ids=["workspace", "icarus", "storage", "postgres"])
+    ("postgres-seat-run", "postgres-seat", "Rehearse storage recovery and local Git restoration",
+     "     Running tests/recovery.rs (target/debug/build/psyche-storage/abc123/out/recovery-abc123)\n"
+     "test forge::restore ... FAILED"),
+], ids=["workspace", "icarus", "storage", "postgres", "recovery"])
 def test_repeated_lane_failure_with_summary(green, tmp_path, monkeypatch, lane_id, gate_id, step, log):
     workflow = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]
     lane, gate = workflow[lane_id], workflow[gate_id]

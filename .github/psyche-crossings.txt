@@ -23,10 +23,7 @@ core/tests/talk/reads.rs contracts/openapi/talk.yaml
 docs/store.md core/src/data_report.rs
 ruff.toml services/helper/macos/unlock/tools/installer.py
 scripts/ci/check_domain_boundaries.py services/node/src
-scripts/ci/check_module_graph.py apps/native/Cargo.toml
 scripts/ci/check_module_graph.py apps/scripts
-scripts/ci/check_module_graph.py services/node/Cargo.toml
-scripts/ci/check_module_graph.py services/telegram/Cargo.toml
 scripts/ci/check_old_names.py apps/web/tests/chat-layout.spec.ts
 scripts/ci/check_old_names.py core/src/adapters/serve.rs
 scripts/ci/check_old_names.py core/src/main.rs
@@ -83,7 +80,6 @@ tests/ci/test_check_anti_slop.py apps/web/src/bad.test.ts 2
 tests/ci/test_check_anti_slop.py apps/web/src/focus.test.tsx
 tests/ci/test_check_anti_slop.py apps/web/src/hint.test.tsx
 tests/ci/test_check_anti_slop.py apps/web/src/kit/vendor.ts
-tests/ci/test_check_anti_slop.py apps/web/src/markdown.tsx
 tests/ci/test_check_anti_slop.py apps/web/src/prod.ts 3
 tests/ci/test_check_anti_slop.py apps/web/src/sample.test.ts
 tests/ci/test_check_anti_slop.py apps/web/src/sample.test.tsx

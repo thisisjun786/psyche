@@ -92,6 +92,8 @@ def test_postgres_features_and_live_targets_are_exercised():
     gated = {target["name"] for target in targets if "postgres" in target.get("required-features", [])}
     assert "postgres" in gated
     live = _cargo_commands("postgres-seat-run")
+    assert ["cargo", "test", "--locked", "-p", "psyche-storage", "--features", "postgres-tests",
+            "--test", "recovery", "--", "--test-threads=1"] in live
     for target in gated:
         assert ["cargo", "test", "--manifest-path", seat, "--locked", "--features", "postgres",
                 "--test", target, "--", "--nocapture", "--test-threads=1"] in live

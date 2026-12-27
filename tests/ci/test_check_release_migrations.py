@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -212,10 +213,23 @@ def test_misnumbered_migration_in_release_interval_fails_against_previous_tag(re
     assert f"{DIR}/0001_late.sql is numbered 0001, at or below 0001" in proc.stdout
 
 
-def test_real_repository_checkout_passes():
-    proc = _run(REPO)
+def test_real_repository_checkout_passes(repo: Path):
+    # Exercise the actual migration set with a local release tag, even in a
+    # shallow checkout or before Psyche publishes its first release.
+    _git(repo, "rm", "-r", DIR)
+    shutil.copytree(REPO / DIR, repo / DIR)
+    _git(repo, "add", DIR)
+    _commit(repo, {}, "release the current migration set")
+    _git(repo, "tag", "v0.1.0")
+    _commit(repo, {}, "candidate")
+    migrations = sorted((repo / DIR).glob("[0-9][0-9][0-9][0-9]_*.sql"))
+    assert migrations
+    proc = _run(repo)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "unchanged" in proc.stdout
+    assert f"all {len(migrations)} migration(s) from v0.1.0 are unchanged" in proc.stdout
+    _commit(repo, {f"{DIR}/{migrations[-1].name}": "-- replaced\n"})
+    changed = _run(repo)
+    assert changed.returncode == 1 and migrations[-1].name in changed.stdout
 
 
 @pytest.mark.parametrize("legacy_dir", ["services/store/migrations", "storage/postgres/migrations", "storage-engine/postgres/migrations"])

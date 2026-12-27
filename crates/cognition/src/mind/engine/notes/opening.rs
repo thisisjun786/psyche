@@ -190,7 +190,7 @@ pub(super) fn select(
             .as_ref()
             .map(|r| r.why)
             .or_else(|| edges.first().map(|(_, why)| *why));
-        let value = if c.always {
+        let mut value = if c.always {
             let mut value = json!({"who":c.holder,"text":c.text});
             if c.kind != Kind::Fact {
                 value["kind"] = json!(c.kind);
@@ -218,6 +218,14 @@ pub(super) fn select(
             json!({"kind":c.kind,"who":c.holder,"origin":c.origin,"text":c.text,
                 "held":c.held,"said":c.said_at,"change":change,"disputed":!row.undecided.is_empty()})
         };
+        if let Some(offset) = c.utc_offset_min
+            && (c.held != Default::default() || !value["said"].is_null())
+        {
+            value["utc_offset_min"] = json!(offset);
+        }
+        if let Some(offset) = c.held_utc_offset_min {
+            value["held_utc_offset_min"] = json!(offset);
+        }
         // Append sources in entry order so later entries cannot change
         // the encoded width of an earlier range index.
         let mut sources = BTreeSet::from([record(row.seq)]);

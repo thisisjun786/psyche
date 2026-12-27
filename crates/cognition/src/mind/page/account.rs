@@ -128,7 +128,9 @@ impl<'a> Draft<'a> {
                     continue;
                 };
                 let at = change.and_then(|(_, boundary)| boundary);
-                let end = at.map(date).unwrap_or_else(|| "unknown date".into());
+                let end = at
+                    .map(|t| date(t.local(new.claim.held_offset())))
+                    .unwrap_or_else(|| "unknown date".into());
                 let why = change.map(|(why, _)| why);
                 let label = match why {
                     Some(Why::Changed) => format!("Changed at {end}"),

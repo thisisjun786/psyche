@@ -101,7 +101,7 @@ async fn direct(
 }
 
 pub(super) async fn search(view: &dyn View, q: &Query<'_>, deadline: Instant) -> Ranking {
-    let hint = hints(q.question, q.now);
+    let hint = hints::local_hints(q.question, q.now, q.utc_offset_min);
     let (o, s) = (q.owner, q.scope);
     let limit = if q.per_path == 0 {
         0

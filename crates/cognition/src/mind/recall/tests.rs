@@ -46,6 +46,7 @@ fn owner(agent: &str) -> Owner {
 fn line(n: u64, text: &str) -> Said {
     Said {
         of: None,
+        utc_offset_min: None,
         source: Ref {
             id: format!("line-{n}"),
             revision: 1,
@@ -53,6 +54,7 @@ fn line(n: u64, text: &str) -> Said {
         session: "s".into(),
         place: n,
         speaker: "Mira".into(),
+        person: false,
         at: Moment(i64::try_from(n).unwrap()),
         text: text.into(),
     }
@@ -72,6 +74,8 @@ fn claim(n: u64, text: &str) -> Claim {
             to: None,
         },
         said_at: Some(source.at),
+        utc_offset_min: source.utc_offset_min,
+        held_utc_offset_min: None,
         learned_at: source.at,
         fiction: false,
         always: false,
@@ -139,12 +143,66 @@ fn decide(
 }
 
 #[test]
+fn stored_offsets_distinguish_unknown_from_explicit_utc() {
+    let legacy = serde_json::to_value(claim(1, "cedar")).unwrap();
+    assert!(legacy.get("utc_offset_min").is_none());
+    for offset in [None, Some(0), Some(-210), Some(345)] {
+        let mut body = legacy.clone();
+        if let Some(minutes) = offset {
+            body["utc_offset_min"] = Value::from(minutes);
+        }
+        let restored: Claim = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), body);
+    }
+}
+
+#[test]
 fn reference_satisfies_view_contract() {
     run(assert_view(
         &MemoryView::default(),
         &owner("a"),
         &owner("b"),
     ));
+}
+
+#[test]
+fn local_yesterday_ranks_by_the_askers_calendar() {
+    let mut earlier = line(1, "first");
+    earlier.at = Moment(1_709_110_000_000);
+    let mut later = line(2, "second");
+    later.at = Moment(1_709_200_000_000);
+    later.utc_offset_min = Some(-210);
+    let view = load(vec![earlier, later], vec![]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "yesterday", Moment(1_709_236_800_000));
+    for (offset, id) in [(None, 1), (Some(540), 2)] {
+        q.utc_offset_min = offset;
+        let found = run(recall(&view, &q)).unwrap();
+        assert_eq!(found.ranking.hits[0].item, Item::Said(line(id, "").source));
+    }
+}
+
+#[test]
+fn a_note_dates_the_report_and_its_interval_on_their_own_calendars() {
+    // Noted for 2024-02-28 in UTC, corrected at 00:30 on 2024-03-01 at UTC+9.
+    let mut edited = claim(1, "Mira works in the orchard.");
+    edited.held.from = Some(Moment(1_709_078_400_000));
+    edited.said_at = Some(Moment(1_709_220_600_000));
+    edited.utc_offset_min = Some(540);
+    edited.held_utc_offset_min = Some(0);
+    let view = load(vec![line(1, &edited.text)], vec![(1, edited)]);
+    let o = owner("a");
+    let found = run(recall(
+        &view,
+        &Query::new(&o, "orchard", Moment(1_709_300_000_000)),
+    ))
+    .unwrap();
+    let text = found.note.unwrap().text;
+    assert!(
+        text.contains(r#""said":"2024-03-01T00:30+09:00""#),
+        "{text}"
+    );
+    assert!(text.contains(r#""since":"2024-02-28""#), "{text}");
 }
 
 #[test]

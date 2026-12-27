@@ -129,6 +129,10 @@ fn write(seat: &dyn Commit, key: &str, proposals: Vec<Proposal>) {
 }
 
 fn setup(kind: Kind) -> Fixture {
+    setup_with(kind, Span::default(), Some(540))
+}
+
+fn setup_with(kind: Kind, held: Span, utc_offset_min: Option<i32>) -> Fixture {
     let dir = std::env::temp_dir().join(format!("edit-{}", uuid::Uuid::new_v4()));
     let seat = Arc::new(seat::Seat::open(&dir));
     block(seat.start(NAME)).unwrap();
@@ -144,8 +148,10 @@ fn setup(kind: Kind) -> Fixture {
             object: "Oslo".into(),
         }),
         about: vec!["Oslo".into()],
-        held: Span::default(),
+        held,
         said_at: Some(Moment(1)),
+        utc_offset_min,
+        held_utc_offset_min: None,
         learned_at: Moment(2),
         fiction: false,
         always: true,
@@ -216,6 +222,34 @@ fn keeps_history_but_only_the_correction_is_current() {
     assert_eq!(old.claim.text, "Oslo");
     assert_eq!(old.replaced_by, Some(2));
     assert_eq!(new.replaced_by, None);
+}
+
+#[test]
+fn an_edit_keeps_its_own_calendar_and_an_inherited_interval_keeps_its_old_one() {
+    let day = Span {
+        from: Some(Moment(0)),
+        to: Some(Moment(86_400_000)),
+    };
+    for (held, old, inherit, interval) in [
+        (day, None, true, Some(0)),
+        (day, Some(-210), true, Some(-210)),
+        // The same calendar needs no second offset.
+        (day, Some(540), true, None),
+        // There is no interval to inherit.
+        (Span::default(), None, true, None),
+        (day, None, false, None),
+    ] {
+        let mut f = setup_with(Kind::Fact, held, old);
+        f.journal.0.lines[0].utc_offset_min = Some(540);
+        let mut edit = f.journal.edit(1, 1);
+        if inherit {
+            edit.held = None;
+        }
+        assert_eq!(block(f.edits.correct(&owner(), &f.journal, edit)), Ok(2));
+        let new = &f.list().claims[1].claim;
+        assert_eq!(new.utc_offset_min, Some(540));
+        assert_eq!(new.held_utc_offset_min, interval, "{held:?} {old:?}");
+    }
 }
 
 #[test]

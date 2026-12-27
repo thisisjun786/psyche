@@ -165,6 +165,7 @@ impl Engine {
                     }
                     Request::Heard(i) => {
                         let mut query = Query::new(owner, &i.words, moment(cx.now));
+                        query.utc_offset_min = cx.utc_offset_min;
                         query.vector = &vector;
                         query.given = &given;
                         query.cancel = cx.cancel.clone();

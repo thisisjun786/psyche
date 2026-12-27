@@ -118,7 +118,8 @@ fn names_keep_spelling_and_internal_punctuation_once() {
 
 #[test]
 fn negative_milliseconds_belong_to_the_previous_utc_day() {
-    assert_eq!(timestamp(Moment(-1)), "1969-12-31T23:59:59.999Z");
-    assert_eq!(timestamp(Moment(0)), "1970-01-01");
-    assert_eq!(timestamp(MARCH), "2024-03-01T12:00Z");
+    assert_eq!(timestamp(Moment(-1), None), "1969-12-31T23:59:59.999Z");
+    assert_eq!(timestamp(Moment(0), None), "1970-01-01");
+    assert_eq!(timestamp(MARCH, None), "2024-03-01T12:00Z");
+    assert_eq!(timestamp(MARCH, Some(0)), "2024-03-01T12:00Z");
 }

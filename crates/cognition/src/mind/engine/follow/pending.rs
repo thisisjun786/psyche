@@ -320,6 +320,8 @@ mod tests {
                 to: None,
             },
             said_at: Some(Moment(1)),
+            utc_offset_min: None,
+            held_utc_offset_min: None,
             learned_at: Moment(1),
             fiction: false,
             always: false,

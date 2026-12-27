@@ -31,6 +31,7 @@ fn withdrawal_drops_private_postings_and_comparisons() {
     let owner = Owner::new("p", "reader", "a").unwrap();
     let line = Said {
         of: None,
+        utc_offset_min: None,
         source: Ref {
             id: "source".into(),
             revision: 1,
@@ -38,6 +39,7 @@ fn withdrawal_drops_private_postings_and_comparisons() {
         session: "s".into(),
         place: 1,
         speaker: "A".into(),
+        person: false,
         at: Moment(1),
         text: "amberorchid".into(),
     };

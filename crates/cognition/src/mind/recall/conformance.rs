@@ -37,6 +37,7 @@ fn replacement(pair: [u64; 2], why: Why, (boundary, learned_at): (i64, i64)) -> 
 fn line(place: u64, at: i64, text: &str) -> Said {
     Said {
         of: None,
+        utc_offset_min: None,
         source: Ref {
             id: format!("line-{place}"),
             revision: 1,
@@ -44,6 +45,7 @@ fn line(place: u64, at: i64, text: &str) -> Said {
         session: "dispatch".into(),
         place,
         speaker: "Ada".into(),
+        person: false,
         at: Moment(at),
         text: text.into(),
     }
@@ -66,6 +68,8 @@ fn depot(line: &Said, city: &str, from: i64) -> Claim {
             to: None,
         },
         said_at: Some(line.at),
+        utc_offset_min: line.utc_offset_min,
+        held_utc_offset_min: None,
         learned_at: line.at,
         fiction: false,
         always: false,
@@ -95,7 +99,9 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     for account in [owner, other] {
         view.clear(account).await.expect("initial clear");
     }
-    let first = line(1, 10, "The depot is in Rome.");
+    let mut first = line(1, 10, "The depot is in Rome.");
+    first.utc_offset_min = Some(345);
+    first.person = true;
     let initial = Batch {
         said: vec![(first.clone(), vec![0.8, 0.6])],
         claims: vec![(1, depot(&first, "Rome", -10), vec![1., 0.])],
@@ -111,7 +117,8 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
         .await
         .expect("same keys in another owner");
 
-    let second = line(2, 30, "The depot moved to Lima.");
+    let mut second = line(2, 30, "The depot moved to Lima.");
+    second.utc_offset_min = Some(0);
     let mut moved = depot(&second, "Lima", 20);
     moved.learned_at = Moment(40);
     let change = Batch {
@@ -126,6 +133,12 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     };
     view.apply(owner, &change).await.expect("change");
     view.apply(owner, &change).await.expect("replay");
+    assert_eq!(
+        view.lines(owner, std::slice::from_ref(&second.source), 0)
+            .await
+            .unwrap(),
+        std::slice::from_ref(&second)
+    );
     assert_eq!(view.mark(owner).await.unwrap(), change.upto);
     search::scopes(view, owner, [first.source.clone(), second.source.clone()]).await;
 

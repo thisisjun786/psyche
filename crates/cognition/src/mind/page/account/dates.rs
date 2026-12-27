@@ -3,7 +3,7 @@ use super::super::{Claim, Kind, Moment};
 
 const DAY: i64 = 86_400_000;
 
-// UTC civil date. March starts the arithmetic year so leap day comes last.
+// March starts the arithmetic year so leap day comes last.
 fn civil(at: Moment) -> (i64, i64, i64) {
     let days = at.0.div_euclid(DAY) + 719_468;
     let era = days.div_euclid(146_097);
@@ -22,7 +22,7 @@ pub(in super::super) fn date(at: Moment) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn clock(at: Moment) -> String {
+fn clock(at: Moment, offset: Option<i32>) -> String {
     let ms = at.0.rem_euclid(DAY);
     let mut time = format!("{:02}:{:02}", ms / 3_600_000, ms / 60_000 % 60);
     if ms % 60_000 != 0 {
@@ -30,6 +30,9 @@ fn clock(at: Moment) -> String {
     }
     if ms % 1000 != 0 {
         time.push_str(&format!(".{:03}", ms % 1000));
+    }
+    if let Some(minutes) = offset.filter(|n| *n != 0) {
+        time.push_str(&crate::mind::claim::offset_suffix(minutes));
     }
     time
 }
@@ -56,23 +59,25 @@ fn occurrence(from: Moment, to: Moment) -> String {
 }
 
 pub(super) fn when(c: &Claim) -> String {
-    let mut when = match (c.kind, c.held.from, c.held.to) {
+    let held = c.held.local(c.held_offset());
+    let said_at = c.said_at.map(|at| at.local(c.utc_offset_min));
+    let mut when = match (c.kind, held.from, held.to) {
         (Kind::Event, Some(from), Some(to)) if to > from => occurrence(from, to),
         (Kind::Fact, Some(from), _) => format!("since {}", date(from)),
         (_, Some(from), _) => date(from),
-        (_, None, _) => match c.said_at {
+        (_, None, _) => match said_at {
             Some(said) => format!("said {}", date(said)),
-            None => format!("learned {}", date(c.learned_at)),
+            None => format!("learned {}", date(c.learned_at.local(c.utc_offset_min))),
         },
     };
-    let report = c.held.from.zip(c.said_at).filter(|(a, b)| a != b);
+    let report = held.from.zip(said_at).filter(|_| c.held.from != c.said_at);
     if let Some((from, _)) = report
         && from.0.rem_euclid(DAY) != 0
         && (c.kind != Kind::Event || c.held.to.is_none())
     {
-        when.push_str(&format!(" {}", clock(from)));
+        when.push_str(&format!(" {}", clock(from, c.held_offset())));
     }
-    if let Some(to) = c.held.to
+    if let Some(to) = held.to
         && c.kind != Kind::Event
     {
         when.push_str(&format!(" until {}", date(to)))
@@ -84,7 +89,7 @@ pub(super) fn when(c: &Claim) -> String {
             when.push_str(&format!(" {}", date(said)));
         }
         if same_day || said.0.rem_euclid(DAY) != 0 {
-            when.push_str(&format!(" {}", clock(said)));
+            when.push_str(&format!(" {}", clock(said, c.utc_offset_min)));
         }
     }
     when

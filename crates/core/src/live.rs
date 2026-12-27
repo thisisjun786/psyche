@@ -487,12 +487,17 @@ impl Backend for App {
                     .items
                     .into_iter()
                     .filter_map(|item| match item.event {
-                        Entry::Note(name, note) if name == "moirai.heard" => Some(note),
+                        Entry::Note(name, note)
+                            if name == "moirai.opening" || name == "moirai.heard" =>
+                        {
+                            Some(note)
+                        }
                         _ => None,
                     })
                     .collect::<Vec<_>>();
                 recall.restore(&key.owner, &key.name, &notes);
             }
+            plugs.opening.push(Box::new(recall.clone()));
             plugs.heard.push(Box::new(recall));
         }
         let cradle = if engines.iter().any(|name| name == "cradle") {

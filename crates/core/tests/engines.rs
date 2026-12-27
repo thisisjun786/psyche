@@ -247,10 +247,10 @@ fn recall(root: &Path, session: &str, expected: &str) -> Value {
     };
     let entries = db.entries(&key).unwrap();
     let mut notes = entries.items.iter().filter_map(|item| match &item.event {
-        Entry::Note(name, note) if name == "moirai.heard" => Some(note),
+        Entry::Note(name, note) if name.starts_with("moirai.") => Some(note),
         _ => None,
     });
-    let note = notes.next().expect("missing words.heard recall");
+    let note = notes.next().expect("missing recall");
     assert!(notes.next().is_none());
     assert_eq!(note.seen, Seen::ModelOnly);
     let [request]: [Value; 1] = gateway.requests().try_into().unwrap();
@@ -302,4 +302,87 @@ fn correcting_a_recalled_location_replaces_the_private_fact_across_sessions() {
         json!({"old":old,"quote":next}),
     );
     recall(root, "after", next);
+}
+
+/// What Moirai added to a session, and the last request it sent.
+fn moirai_notes(root: &Path, session: &str, prompt: &str) -> (Vec<(String, String)>, String) {
+    let gateway = Gateway::new(vec![answer()]);
+    finish(
+        run(root, &gateway, session).args(["--engines", "moirai"]),
+        prompt,
+    );
+    let key = SessionKey {
+        owner: Owner::new("psyche", "local", "core").unwrap(),
+        name: session.into(),
+    };
+    let entries = Sessions::at(root.join("sessions")).entries(&key).unwrap();
+    let notes = entries
+        .items
+        .into_iter()
+        .filter_map(|item| match item.event {
+            Entry::Note(name, note) if name.starts_with("moirai.") => Some((name, note.text)),
+            _ => None,
+        });
+    (notes.collect(), gateway.requests()[0]["input"].to_string())
+}
+
+#[tokio::test]
+async fn standing_memory_opens_a_new_session_once_until_withdrawn() {
+    use psyche_outlets::{
+        At, Json,
+        commit::{Claimed, Committed, Proposal, Step, StepKey},
+        outlets::SourceRef,
+    };
+    let words = "Lengths go in centimetres";
+    for standing in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("sessions")).unwrap();
+        let path = root.join("sessions/engines.json");
+        let source = SourceRef {
+            id: "line".into(),
+            revision: 1,
+        };
+        {
+            let seat = FileSeat::open(&path).unwrap();
+            seat.start("moirai").await.unwrap();
+            let step = Step {
+                engine: "moirai".into(),
+                owner: Owner::new("psyche", "local", "core").unwrap(),
+                key: StepKey("seed".into()),
+                basis: vec![source.clone()],
+                seen: None,
+            };
+            let Claimed::Yours(claim) = seat.claim(step, At(1), 100, 3).await.unwrap() else {
+                panic!("missing step");
+            };
+            let fact = json!({"date":"2026-12-27","message":"line","text":words,"quote":words,
+                "standing":standing,"start":0,"end":words.len()});
+            let memory = Proposal {
+                kind: "memory".into(),
+                at: At(1),
+                body: Json(json!({"facts":[fact]}).to_string()),
+                made_from: vec![source],
+            };
+            assert!(matches!(
+                seat.commit(claim, vec![memory]).await.unwrap(),
+                Committed::Written(_)
+            ));
+        }
+        // No word of the first message matches the memory. The second does.
+        let (opened, sent) = moirai_notes(root, "later", "Hello");
+        assert_eq!(opened.len(), usize::from(standing));
+        assert_eq!(sent.contains(words), standing);
+        let (reopened, sent) = moirai_notes(root, "later", "Which centimetres?");
+        assert_eq!(reopened.len(), 1, "standing: {standing}");
+        assert_eq!(sent.matches(words).count(), 2, "text and quote, once each");
+        if standing {
+            assert_eq!(opened, reopened);
+            assert_eq!(opened[0].0, "moirai.opening");
+        }
+        FileSeat::open(&path).unwrap().withdraw("line").unwrap();
+        for (session, prompt) in [("later", "Go on"), ("fresh", "Hello")] {
+            assert!(!moirai_notes(root, session, prompt).1.contains(words));
+        }
+    }
 }

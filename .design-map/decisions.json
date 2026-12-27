@@ -2,6 +2,44 @@
   "version": 1,
   "entries": [
     {
+      "id": "external-worker-ownership",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Icarus runs external workers and each product core owns its integrations",
+      "now": "Pieria proposes delegation. The core authorizes it. MIT Icarus enforces child session safeguards. Psyche Core owns the two-way ACP/MCP bridge under SUL 1.0.",
+      "item_ids": [
+        "icarus/external-worker-adapter",
+        "psyche-core/t3-code-bridge",
+        "pieria/online-action-selection"
+      ]
+    },
+    {
+      "id": "self-contained-psyche-forge",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "One Psyche host runs PostgreSQL, an open-source Git Forge and large-file storage",
+      "now": "Design Map, issues and reviews run locally. GitHub is optional for sync, public mirrors and interim CI/CD. Psyche will also support self-hosted CI/CD.",
+      "item_ids": [
+        "mnemosyne/local-git-forge",
+        "mnemosyne/pg-single-backup",
+        "larnax/design-map-integration",
+        "pillar/ci-cd-delivery-gate"
+      ]
+    },
+    {
+      "id": "moirai-icarus-optimization-loops",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "LongMemEval and Icarus vs pi on deepseek-flash-latest (high) at equal budgets",
+      "now": "Moirai must beat Honcho-only and Hindsight-only in one thin runner and hold its score in Icarus. Retest latency, resources, recovery and safety until all pass.",
+      "item_ids": [
+        "moirai/honcho-peer-reasoning",
+        "moirai/hindsight-recall",
+        "icarus/rust-session-loop",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
       "id": "first-public-package-names",
       "kind": "decided",
       "date": "2026-12-28",

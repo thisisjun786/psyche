@@ -3,6 +3,7 @@
 //! model path and owns source visibility, accounting and the stop signal.
 pub use crate::drive::receipts::JudgmentReceipt;
 use crate::host::dispatch::{Clock, SystemClock};
+use crate::host::outbound::Privacy;
 use psyche_outlets::{At, BoxFuture, Cancel, judgment::*};
 use std::{
     collections::HashMap,
@@ -23,6 +24,7 @@ pub trait JudgmentHost: Send + Sync {
 pub struct JudgmentRunner {
     provider: Option<Arc<dyn JudgmentProvider>>,
     host: Arc<dyn JudgmentHost>,
+    hidden: Vec<String>,
     clock: SystemClock,
     outage: Cancel,
     alert: Once,
@@ -33,10 +35,17 @@ impl JudgmentRunner {
         Self {
             provider,
             host,
+            hidden: Vec::new(),
             clock: SystemClock::default(),
             outage: Cancel::default(),
             alert: Once::new(),
         }
+    }
+
+    /// Apply the product's hidden literals to judgment requests as well.
+    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
+        self.hidden = hidden;
+        self
     }
 
     fn check(&self, scope: &JudgmentScope, cancel: &Cancel) -> Result<(), JudgmentError> {
@@ -82,6 +91,9 @@ impl JudgmentRunner {
                 questions.push(q);
             }
         }
+        Privacy(&self.hidden)
+            .judgments(&mut questions)
+            .map_err(|_| JudgmentError::InvalidRequest)?;
         let cap = provider.batch_cap().get();
         for (chunk, indices) in questions.chunks(cap).zip(positions.chunks(cap)) {
             self.check(&scope, cancel)?;

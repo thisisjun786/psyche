@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! The last typed boundary before either model adapter sees a request.
+//! The last typed boundary before a model adapter sees a request.
+use psyche_types::judgment::{JudgmentQuestion, Primitive};
 use psyche_types::{Affinity, Answer, Block, Json, ModelError, Request, Wire};
 
 mod schema;
@@ -11,6 +12,50 @@ fn blocked() -> ModelError {
 }
 
 impl Privacy<'_> {
+    /// Screen the full batch before the first send. Options identify answers
+    /// by position and image references identify existing objects, so neither
+    /// can be rewritten. The runner has already validated a single scope.
+    pub(crate) fn judgments(&self, questions: &mut [JudgmentQuestion]) -> Result<(), ModelError> {
+        let Some(first) = questions.first() else {
+            return Ok(());
+        };
+        let scope = &first.scope;
+        self.exact(scope.owner.product())?;
+        self.exact(scope.owner.person())?;
+        self.exact(scope.owner.agent())?;
+        self.exact(&scope.model_path)?;
+        self.exact(&scope.visibility_scope)?;
+        for question in &mut *questions {
+            question.prompt = self.text(&question.prompt)?;
+            let fields = match &question.primitive {
+                Primitive::Choice { options } => options,
+                Primitive::Box { images } => images,
+                Primitive::Score { .. } | Primitive::Noul => continue,
+            };
+            self.exact_sequence(std::iter::once(&question.prompt).chain(fields))?;
+        }
+        self.exact_sequence(questions.iter().map(|q| &q.prompt))
+    }
+
+    // Check adjacent fields as well. An unrelated third field can hide
+    // the word boundary that identifies a number across the first two.
+    fn exact_sequence<'a>(
+        &self,
+        fields: impl Iterator<Item = &'a String>,
+    ) -> Result<(), ModelError> {
+        let mut previous = None;
+        let mut joined = String::new();
+        for field in fields {
+            self.exact(field)?;
+            if let Some(left) = previous {
+                self.exact(&format!("{left}{field}"))?;
+            }
+            previous = Some(field);
+            joined.push_str(field);
+        }
+        self.exact(&joined)
+    }
+
     /// Only free text can change. Routing, call targets, schemas and signed
     /// items must keep their original bytes or the whole attempt must stop.
     pub(crate) fn wire(

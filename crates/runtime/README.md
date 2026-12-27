@@ -157,6 +157,10 @@ The first receipt for the changed conversation records `Reset::Withdrawn`.
 The append-only journal still contains the original text. Assistant replies
 and tool results can still quote it. Start a new session to leave those behind.
 
+The dedicated judgment runner masks prompts before sending any part of a
+batch. A protected value in a choice, image reference or scope blocks the
+whole batch. Use `JudgmentRunner::with_hidden` for product-specific literals.
+
 ## Private work
 
 Share one `host::private::PrivateHost` per runtime. Hold its `person()`

@@ -68,6 +68,8 @@ impl Rules for Policy {
 struct Scene {
     dir: tempfile::TempDir,
     live: Live,
+    app: Icarus,
+    settings: Opening,
     progress: mpsc::Receiver<Progress>,
     key: SessionKey,
 }
@@ -99,10 +101,11 @@ impl Scene {
             settings.affinity = key.clone();
         }
         settings.tail = "private parent memory".into();
-        let live = Icarus::new(parts)
+        let app = Icarus::new(parts);
+        let live = app
             .open(
                 key.clone(),
-                settings,
+                settings.clone(),
                 Open::Create,
                 Some(("assign report secret-password".into(), Delivery::Immediate)),
             )
@@ -131,6 +134,8 @@ impl Scene {
         Self {
             dir,
             live,
+            app,
+            settings,
             progress,
             key,
         }
@@ -290,12 +295,27 @@ async fn surviving_tree_keeps_parent_stop_unconfirmed() {
             .success()
     };
     assert!(signal("-STOP"));
-    let stopped = timeout(Duration::from_secs(5), scene.live.stop()).await;
+    let stopped = timeout(Duration::from_secs(6), async {
+        let first = scene.live.stop().await?;
+        scene.live.close().await?;
+        scene.live = scene
+            .app
+            .open(
+                scene.key.clone(),
+                scene.settings.clone(),
+                Open::Resume,
+                None,
+            )
+            .await?;
+        let second = scene.live.stop().await?;
+        let third = scene.live.stop().await?;
+        Ok::<_, psyche_runtime::Error>([first, second, third])
+    })
+    .await;
     assert!(signal("-CONT"));
-    assert!(matches!(
-        stopped.unwrap().unwrap(),
-        StopStatus::StillRunning(_)
-    ));
+    for status in stopped.unwrap().unwrap() {
+        assert!(matches!(status, StopStatus::StillRunning(_)), "{status:?}");
+    }
     timeout(Duration::from_secs(5), async {
         while !root.join("gone").exists() || Path::new("/proc").join(&pid).exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;

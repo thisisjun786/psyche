@@ -213,17 +213,18 @@ def test_misnumbered_migration_in_release_interval_fails_against_previous_tag(re
     assert f"{DIR}/0001_late.sql is numbered 0001, at or below 0001" in proc.stdout
 
 
-def test_real_repository_checkout_passes(repo: Path):
-    # Exercise the actual migration set with a local release tag, even in a
-    # shallow checkout or before Psyche publishes its first release.
-    _git(repo, "rm", "-r", DIR)
-    shutil.copytree(REPO / DIR, repo / DIR)
-    _git(repo, "add", DIR)
-    _commit(repo, {}, "release the current migration set")
-    _git(repo, "tag", "v0.1.0")
-    _commit(repo, {}, "candidate")
-    migrations = sorted((repo / DIR).glob("[0-9][0-9][0-9][0-9]_*.sql"))
+def test_checkout_migrations_survive_a_release(repo: Path):
+    # A shallow checkout may have no prior release tag. Tag the real SQL in isolation.
+    _git(repo, "rm", "-q", f"{DIR}/0001_init.sql")
+    migrations = sorted((REPO / DIR).glob("*.sql"))
     assert migrations
+    (repo / DIR).mkdir(parents=True, exist_ok=True)
+    for migration in migrations:
+        shutil.copyfile(migration, repo / DIR / migration.name)
+    _git(repo, "add", DIR)
+    _commit(repo, {}, "release checkout migrations")
+    _git(repo, "tag", "v0.1.0")
+    _commit(repo, {}, "release candidate")
     proc = _run(repo)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert f"all {len(migrations)} migration(s) from v0.1.0 are unchanged" in proc.stdout

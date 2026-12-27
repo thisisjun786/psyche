@@ -1084,25 +1084,33 @@ def test_a_failed_queue_status_post_logs_stderr_and_continues(monkeypatch, capsy
     assert "#11 dev green @" in captured.out
 
 
-@pytest.fixture
-def review_workflow():
+def _review_workflow():
     from ruamel.yaml import YAML
 
-    path = SCRIPT.parents[2] / ".github" / "workflows" / "review-gate.yml"
-    return YAML(typ="safe").load(path.read_text())
+    return YAML(typ="safe").load((SCRIPT.parents[2] / ".github/workflows/review-gate.yml").read_text())
 
 
-def test_review_gate_runs_only_for_main_pull_request_events(review_workflow):
-    assert review_workflow["name"] == "Review Gate"
-    assert review_workflow["on"] == {
-        "pull_request": {
-            "branches": ["main"],
-            "types": ["opened", "synchronize", "reopened", "ready_for_review", "labeled", "unlabeled"],
-        },
-    }
+@pytest.mark.parametrize("action", ["opened", "synchronize", "reopened", "ready_for_review", "labeled", "unlabeled"])
+def test_review_runs_for_the_affected_pull_request_only(action):
+    """A map refresh or label change must judge one PR without sweeping all open PRs."""
+    from tests.ci import _gha_expr
+
+    workflow = _review_workflow()
+    assert set(workflow["on"]) == {"pull_request"}
+    trigger = workflow["on"]["pull_request"]
+    assert trigger["branches"] == ["main"]
+    assert action in trigger["types"]
+    assert not {"paths", "paths-ignore"} & trigger.keys()
+    job = workflow["jobs"]["review"]
+    event = {"action": action, "pull_request": {"number": 7, "draft": False, "base": {"ref": "main"}}}
+    assert _gha_expr.condition(job.get("if"), {"github": {"event_name": "pull_request", "event": event}})
+    assert job["uses"] == (
+        "thisisjun786/design-map/.github/workflows/reusable-review-gate.yml@" + job["with"]["design_map_ref"]
+    )
 
 
-def test_review_gate_calls_the_pinned_design_map_workflow(review_workflow):
+def test_review_gate_calls_the_pinned_design_map_workflow():
+    review_workflow = _review_workflow()
     ref = "d3f623f5050fbd187c9dcfc6569576a75c6e8a15"
     review = review_workflow["jobs"]["review"]
     assert review["name"] == "Review"
@@ -1117,26 +1125,25 @@ def test_review_gate_calls_the_pinned_design_map_workflow(review_workflow):
     assert "secrets" not in review
 
 
-def test_review_gate_grants_only_read_access_to_the_review_job(review_workflow):
+def test_review_gate_grants_only_read_access_to_the_review_job():
+    review_workflow = _review_workflow()
     assert review_workflow["permissions"] == {}
     assert set(review_workflow["jobs"]) == {"review"}
     assert review_workflow["jobs"]["review"]["permissions"] == {"contents": "read", "pull-requests": "read"}
 
 
-@pytest.mark.parametrize("pull,run_id,expected", [
-    ({"number": 7}, 101, "review-gate-7"),
-    ({"number": 7}, 102, "review-gate-7"),
-    ({"number": 8}, 103, "review-gate-8"),
-    ({}, 104, "review-gate-104"),
-    ({}, 105, "review-gate-105"),
-])
-def test_review_gate_cancels_superseded_runs_by_pull_number(review_workflow, pull, run_id, expected):
+def test_only_reviews_of_the_same_pull_request_replace_each_other():
     from tests.ci import _gha_expr
 
-    concurrency = review_workflow["concurrency"]
+    concurrency = _review_workflow()["concurrency"]
     assert concurrency["cancel-in-progress"] is True
-    context = {"github": {"event": {"pull_request": pull}, "run_id": run_id}}
-    assert _gha_expr.render(concurrency["group"], context) == expected
+
+    def group(number, run_id):
+        event = {"pull_request": {"number": number}}
+        return _gha_expr.render(concurrency["group"], {"github": {"event": event, "run_id": run_id}})
+
+    assert group(7, 1) == group(7, 2) != group(8, 3)
+    assert group(None, 101) != group(None, 102)
 
 
 @pytest.mark.parametrize("failing,which", [

@@ -31,6 +31,15 @@ def test_engine_targets_include_nested_gates_but_exclude_whole_targets(tmp_path:
     assert engine_targets(tmp_path) == ["mixed"]
 
 
+def test_legacy_engine_selection_separates_whole_targets_from_mixed_cases() -> None:
+    root = Path(__file__).resolve().parents[2]
+    core = root / "core"
+    manifest = tomllib.loads((core / "Cargo.toml").read_text())
+    full = {t["name"] for t in manifest["test"] if "engine" in t.get("required-features", [])}
+    assert full == {"engine_talk", "engine_contract", "contract", "engine_api", "goal_suite", "todo_suite", "voice"}
+    assert engine_targets(core) == ["worker_engine"]
+
+
 _ROOT = Path(__file__).resolve().parents[2]
 _JOBS = YAML(typ="safe").load((_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))["jobs"]
 
@@ -267,6 +276,16 @@ def test_only_the_last_partition_runs_the_doc_tests(monkeypatch) -> None:
 def test_an_archive_is_never_written_for_one_partition(monkeypatch) -> None:
     with pytest.raises(SystemExit):
         _calls(monkeypatch, "--write-archive", "a.tar.zst", "--workspace", partition="hash:2/2")
+
+
+def test_archive_preserves_the_ci_workspace_and_feature_selection(monkeypatch) -> None:
+    steps = _JOBS["rust-workspace"]["steps"]
+    [command] = [shlex.split(step["run"]) for step in steps if step.get("name") == "Test workspace"]
+    selection = ["--workspace", "--features", "psyche-mind-cli/test-embed"]
+    assert command == ["cargo", "nextest", "run", "--locked", *selection]
+    docs, archive = _calls(monkeypatch, "--write-archive", "ci.tar.zst", *command[4:], partition=None)
+    assert docs == ["cargo", "test", "--locked", *selection, "--doc"]
+    assert archive == ["cargo", "nextest", "archive", "--locked", *selection, "--archive-file", "ci.tar.zst"]
 
 
 def test_workspace_checks_all_targets_with_test_embed_and_runs_doctests_once():

@@ -1,17 +1,18 @@
-# Maximum minutes per job and along the longest dependency chain.
-# These are limits, not measurements of pull request latency.
+# Reserve each job's full timeout in minutes. The longest dependency chain
+# must fit the event budget, excluding queue time and runner provisioning.
+# Stages describe a full run. Manual selections can narrow the job set.
 budgets:
   pull_request: 30
   push: 30
   workflow_dispatch: 30
 
 jobs:
-  changes: 5
-  checks: 10
-  rust-workspace: 20
-  rust-kits-icarus: 20
-  rust-kits-storage: 20
-  rust: 5
-  postgres-seat-run: 20
-  postgres-seat: 5
-  toolbox: 15
+  changes: {stages: [pull_request, push, workflow_dispatch], minutes: 5}
+  checks: {stages: [pull_request, push, workflow_dispatch], minutes: 10}
+  rust-workspace: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
+  rust-kits-icarus: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
+  rust-kits-storage: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
+  rust: {stages: [pull_request, push, workflow_dispatch], minutes: 5}
+  postgres-seat-run: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
+  postgres-seat: {stages: [pull_request, push, workflow_dispatch], minutes: 5}
+  toolbox: {stages: [pull_request, push, workflow_dispatch], minutes: 15}

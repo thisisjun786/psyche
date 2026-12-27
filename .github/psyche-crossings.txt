@@ -80,6 +80,7 @@ tests/ci/test_check_anti_slop.py apps/web/src/bad.test.ts 2
 tests/ci/test_check_anti_slop.py apps/web/src/focus.test.tsx
 tests/ci/test_check_anti_slop.py apps/web/src/hint.test.tsx
 tests/ci/test_check_anti_slop.py apps/web/src/kit/vendor.ts
+tests/ci/test_check_anti_slop.py apps/web/src/markdown.tsx
 tests/ci/test_check_anti_slop.py apps/web/src/prod.ts 3
 tests/ci/test_check_anti_slop.py apps/web/src/sample.test.ts
 tests/ci/test_check_anti_slop.py apps/web/src/sample.test.tsx

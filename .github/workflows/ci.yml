@@ -120,12 +120,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - name: Design map integrity and generated doc sync
-        run: |
-          git init "$RUNNER_TEMP/design-map"
-          git -C "$RUNNER_TEMP/design-map" fetch --depth 1 https://github.com/thisisjun786/design-map.git 2a935767973ed2a197b73e2ef9b2da1b78d09f30
-          git -C "$RUNNER_TEMP/design-map" checkout --detach FETCH_HEAD
-          node "$RUNNER_TEMP/design-map/bin/design-map.mjs" check --dir . --check-doc
+      - name: Validate the design map and a temporary render
+        run: bash scripts/ci/check_design_map.sh
       - name: Tests of the scripts
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"

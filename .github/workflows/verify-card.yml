@@ -21,7 +21,7 @@ jobs:
     with:
       design_map_ref: 2a935767973ed2a197b73e2ef9b2da1b78d09f30
       design_map_check: true
-      check_doc: true
+      check_doc: false
       post_pr_comment: true
       irreversible_prefixes: |
         .github/workflows/

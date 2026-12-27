@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Which step comes next, and what a gap closes.
-use super::{Entry, ledger::*, meet};
+use super::{Entry, ledger::*, meet, plan};
 
 #[cfg(test)]
 mod tests;
@@ -146,7 +146,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                     tries: w.tries.clone(),
                 },
             );
-            follow_plans(life, before, entry.key, &w.agent, &w.plans);
+            follow_plans(life, before, (entry.key, w.at), &w.agent, &w.plans);
             move_shared(life, before, &w.agent, w.at, &w.plans);
         }
         Body::Rethink(r) => {
@@ -156,7 +156,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             {
                 d.tries.clone_from(&r.tries);
                 life.unweighed.remove(&r.agent);
-                follow_plans(life, before, entry.key, &r.agent, &r.plans);
+                follow_plans(life, before, (entry.key, r.at), &r.agent, &r.plans);
                 move_shared(life, before, &r.agent, r.at, &r.plans);
             }
         }
@@ -245,37 +245,46 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
 }
 
 /// The day was written down with the plans as they stood then. Where an agreement was taken
-/// back since, its step goes, or returns to the date the plan has without it.
-fn follow_plans(life: &mut Life, before: &Life, key: &str, agent: &str, moves: &[PlanMove]) {
+/// back since, the day holds the steps the plans have without it.
+fn follow_plans(
+    life: &mut Life,
+    before: &Life,
+    (key, at): (&str, Ms),
+    agent: &str,
+    moves: &[PlanMove],
+) {
     let Some(d) = life.days.get_mut(agent) else {
         return;
     };
     let own = |id: &PlanId| {
         let new = id.strip_prefix(key).is_some_and(|n| n.starts_with('#'));
-        new || moves
-            .iter()
-            .any(|m| matches!(m, PlanMove::Next { plan, .. } if plan == id))
+        new || moves.iter().any(|m| match m {
+            PlanMove::New { .. } => false,
+            PlanMove::Next { plan, .. } | PlanMove::Done { plan } | PlanMove::Drop { plan, .. } => {
+                plan == id
+            }
+        })
     };
-    let mut stale = vec![];
-    d.tries.retain(|a| {
-        let Some(id) = a.plan.as_ref().filter(|id| !own(id)) else {
-            return true;
-        };
-        let next = before.plans.get(id).and_then(|p| p.next.as_ref());
-        let holds = next.is_some_and(|n| (n.at, &n.place, &n.what) == (a.at, &a.place, &a.what));
-        if !holds {
-            stale.push(id.clone());
-        }
-        holds
-    });
-    for id in stale {
-        if let Some(plan) = before.plans.get(&id)
-            && plan.state == PlanState::Open
-            && let Some(next) = plan.next.as_ref().filter(|n| n.at >= before.now)
-        {
-            schedule(life, &plan.agents, agent, &id, next);
+    // A step that gave way to another date is not in the day so far, though its plan stands.
+    let mut now = match before.days.get(agent) {
+        Some(day) if day.awake => day.tries.clone(),
+        _ => plan::today(before, agent, at, d.until),
+    };
+    now.retain(|a| a.at >= at && a.plan.as_ref().is_some_and(|id| !own(id)));
+    let same = |a: &Attempt, b: &Attempt| {
+        (&a.plan, a.at, &a.place, &a.what) == (&b.plan, b.at, &b.place, &b.what)
+    };
+    d.tries
+        .retain(|a| a.plan.as_ref().is_none_or(own) || now.iter().any(|b| same(a, b)));
+    for step in now {
+        let apart = |a: &Attempt| a.until <= step.at || step.until <= a.at;
+        // Where two dates collide, the day was written down with one of them.
+        if d.tries.iter().all(|a| a.plan.is_none() || apart(a)) {
+            d.tries.retain(apart);
+            d.tries.push(step);
         }
     }
+    d.tries.sort_by_key(|a| a.at);
 }
 
 fn move_shared(life: &mut Life, before: &Life, mover: &str, at: Ms, moves: &[PlanMove]) {

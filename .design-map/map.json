@@ -880,9 +880,9 @@
         280
       ],
       "proof": {
-        "commit": "1abc64f55790b1ac2a0c3b1ed6a88d4c2670b1f0",
+        "commit": "bb8326ad590de689723eb2af1cf6fcc19c2490ca",
         "checked_at": "2026-12-28",
-        "evidence": "The workspace run passed 2139 tests, including 29 behavior and 5 placement tests, and skipped 50. All 17 doctests passed. Moirai re-offered an omitted range until the journal recorded it."
+        "evidence": "2,165 workspace tests passed, including 32 behavior and 6 placement tests. 50 skipped. All 17 doctests passed. Omitted ranges returned and replayed obligations did not consume the budget twice."
       }
     },
     {

@@ -40,6 +40,9 @@ impl Driver {
         // Every route to the next request has now filled its result slots.
         // Commit the notes with Ready so replay can never see just one.
         entries.extend(self.after_entries().await?);
+        if self.stop.is_cancelled() {
+            return Ok(());
+        }
         self.transition(Input::Ready { attempt }, entries).await
     }
     pub(super) async fn send(&mut self, attempt: u64) -> Result<(), Error> {
@@ -67,6 +70,9 @@ impl Driver {
         reset: Option<psyche_types::Reset>,
         override_items: Option<&[psyche_types::Item]>,
     ) -> Result<(), Error> {
+        if self.stop.is_cancelled() {
+            return Ok(());
+        }
         let items = match override_items {
             Some(items) => items,
             None => self.session.items()?,
@@ -99,6 +105,7 @@ impl Driver {
                 None
             },
             timeout: self.timeout,
+            stop: self.stop.clone(),
         };
         self.session.mark_request();
         if let Some(compact::Summary::Overflow(_, accepted)) = &self.summary {
@@ -140,6 +147,10 @@ impl Driver {
         Ok(())
     }
     pub(super) async fn returned(&mut self, mut report: Report) -> Result<(), Error> {
+        if self.stop.is_cancelled() {
+            self.cut_receipt = report.receipt;
+            return Ok(());
+        }
         self.cancel = Cancel::default();
         if let Some(summary) = self.summary.take() {
             return self.finish_summary(summary, report).await;
@@ -149,10 +160,6 @@ impl Driver {
             .receipt
             .as_ref()
             .map_or((attempt, 1), |r| (r.request, r.attempt));
-        let mut entries = Vec::new();
-        if let Some(r) = report.receipt.take() {
-            entries.push(Entry::Used(Box::new(r)));
-        }
         // Judge the durable representation on both first dispatch and revival.
         // A provider signature or identifier cannot be replaced independently.
         match psyche_record::mask_answer(&report.answer, &self.app.parts.hidden) {
@@ -196,6 +203,16 @@ impl Driver {
             }
             None => None,
         };
+        // Validation can run product code. A stop during that work still
+        // accounts for the attempt, without accepting its answer or calls.
+        if self.stop.is_cancelled() {
+            self.cut_receipt = report.receipt;
+            return Ok(());
+        }
+        let mut entries = Vec::new();
+        if let Some(r) = report.receipt.take() {
+            entries.push(Entry::Used(Box::new(r)));
+        }
         entries.push(Entry::Answer {
             request: number,
             attempt: try_no,

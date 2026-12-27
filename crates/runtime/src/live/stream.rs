@@ -19,6 +19,7 @@ pub(super) struct Attempt {
     pub previous: Option<Receipt>,
     pub breakpoint: Option<Receipt>,
     pub timeout: Duration,
+    pub stop: Cancel,
 }
 
 pub(super) struct Report {
@@ -50,7 +51,7 @@ impl Attempt {
             shown: None,
             error: None,
         };
-        if cancel.is_cancelled() {
+        if cancel.is_cancelled() || self.stop.is_cancelled() {
             report.error = Some(ModelError::Cancelled);
             return report;
         }
@@ -64,7 +65,7 @@ impl Attempt {
                 return report;
             }
         };
-        if cancel.is_cancelled() {
+        if cancel.is_cancelled() || self.stop.is_cancelled() {
             report.error = Some(ModelError::Cancelled);
             return report;
         }
@@ -79,7 +80,7 @@ impl Attempt {
             let mut stream = send.await?;
             loop {
                 tokio::task::consume_budget().await;
-                if cancel.is_cancelled() {
+                if cancel.is_cancelled() || self.stop.is_cancelled() {
                     return Err(ModelError::Cancelled);
                 }
                 let piece = stream
@@ -102,6 +103,10 @@ impl Attempt {
         };
         let result = tokio::select! {
             biased;
+            _ = self.stop.cancelled() => {
+                cancel.cancel();
+                Err(ModelError::Cancelled)
+            }
             _ = cancel.cancelled() => Err(ModelError::Cancelled),
             _ = sleep(self.timeout) => {
                 cancel.cancel();

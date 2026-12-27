@@ -398,6 +398,7 @@ mod tests {
         let live = Live {
             hidden: Default::default(),
             tx: mpsc::channel(1).0,
+            stop: Default::default(),
             feed: Feed::new(),
             opened: 12,
             start: history.len(),

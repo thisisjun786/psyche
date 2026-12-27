@@ -204,8 +204,10 @@ impl Driver {
             children: Default::default(),
             timeout: std::time::Duration::from_millis(limits.ms),
             cancel,
+            stop: Cancel::default(),
             queue: Default::default(),
             flight: None,
+            cut_receipt: None,
             summary: None,
             wake: None,
             answer: items.iter().rev().find_map(|i| match &i.event {

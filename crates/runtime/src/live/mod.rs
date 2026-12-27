@@ -226,6 +226,7 @@ impl Icarus {
             .await
             .map_err(|e| e.masked(&self.parts.hidden))?;
         let opened = driver.opened;
+        let stop = Arc::new(Mutex::new(driver.stop.clone()));
         let start = driver
             .publish_open()
             .map_err(|e| e.masked(&self.parts.hidden))?;
@@ -244,6 +245,7 @@ impl Icarus {
         Ok(Live {
             hidden: self.parts.hidden.clone().into(),
             tx,
+            stop,
             feed,
             opened,
             start,
@@ -402,6 +404,7 @@ enum Command {
     Say(String, Delivery, Reply<MessageId>),
     Answer(QuestionId, Decision, Reply<Status>),
     Stop(Reply<Stopped>),
+    StopLive(psyche_types::Cancel, Reply<Stopped>),
     Close,
     TakeBack(MessageId, Reply<Status>),
     Forget(psyche_types::SourceRef, Reply<()>),
@@ -413,6 +416,7 @@ enum Command {
 pub struct Live {
     hidden: Arc<[String]>,
     tx: mpsc::Sender<Command>,
+    stop: Arc<Mutex<psyche_types::Cancel>>,
     feed: Feed,
     opened: u64,
     start: usize,
@@ -499,7 +503,18 @@ impl Live {
         self.request(|reply| Command::TakeBack(id, reply)).await
     }
     pub async fn stop(&self) -> Result<Stopped, Error> {
-        self.request(Command::Stop).await
+        // Reserve first so dropping a pending sender cannot strand a cancelled
+        // driver. Each queued stop hands the writer the next signal, in order.
+        let permit = self.tx.reserve().await.map_err(|_| Error::Closed)?;
+        let (send, recv) = oneshot::channel();
+        {
+            let mut signal = self.stop.lock().expect("stop signal");
+            std::mem::take(&mut *signal).cancel();
+            permit.send(Command::StopLive(signal.clone(), send));
+        }
+        recv.await
+            .map_err(|_| Error::Closed)?
+            .map_err(|e| e.masked(&self.hidden))
     }
     pub async fn add_note(&self, plug: String, note: Note) -> Result<(), Error> {
         self.request(|reply| Command::Note(plug, note, reply)).await

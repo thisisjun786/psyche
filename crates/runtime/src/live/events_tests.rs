@@ -964,6 +964,7 @@ fn live_over(feed: &Feed, opened: u64, start: usize) -> Live {
     Live {
         hidden: Default::default(),
         tx: tokio::sync::mpsc::channel(1).0,
+        stop: Default::default(),
         feed: feed.clone(),
         opened,
         start,

@@ -154,7 +154,7 @@ impl Driver {
             }
         };
         if let Some(note) = delivered.notification(self.session.key(), &start) {
-            self.outlets()
+            self.notifications()
                 .child_ended(note.child, note.how, note.carry)
                 .await?;
         }

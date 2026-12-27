@@ -84,7 +84,7 @@ pub fn act(input: &Value) -> Value {
                 .into_iter()
                 .collect();
             // A manner that shares the line's date would count as a quote and be dropped.
-            return json!({"felt": private("felt"), "manner": format!("secret-{you}-manner"), "told": [], "heard": [],
+            return json!({"felt": private("felt"), "manner": format!("between-{you}-{}-manner", input["other"].as_str().unwrap()), "told": [], "heard": [],
                 "matters": {"held": held, "new": new},
                 "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private("note")}]});
         };
@@ -185,6 +185,25 @@ pub fn act(input: &Value) -> Value {
     answer
 }
 
+/// What two agree on speaks of the day they talk. Whoever wakes first on its own day words it
+/// anew and leaves it at that.
+fn lean(input: &Value, answer: &mut Value, added: &str) {
+    if answer["offer"]["next"].is_object() {
+        answer["offer"]["next"]["what"] = json!("Lays out the chart of today.");
+    }
+    let Some(asked) = input["reword"].as_array() else {
+        return;
+    };
+    let plans = answer["plans"].as_array_mut().unwrap();
+    plans.retain(|change| asked.iter().all(|item| item["plan"] != change["plan"]));
+    let what = format!("Lays out the chart of yesterday.{added}");
+    let what = what.replace("{agent}", input["agent"].as_str().unwrap());
+    answer["reworded"] = asked
+        .iter()
+        .map(|item| json!({"plan": item["plan"], "what": what}))
+        .collect();
+}
+
 /// A model held to the schema can only make the moves it names.
 fn allowed(moves: &Value, change: &Value) -> bool {
     moves.as_array().unwrap().iter().any(|kind| {
@@ -201,6 +220,8 @@ fn allowed(moves: &Value, change: &Value) -> bool {
 pub struct Players {
     sent: Mutex<Vec<Wire>>,
     nonsense: bool,
+    /// Dates speak of "today", and this is added when one is put into the words of its day.
+    reword: Option<&'static str>,
     cancels: Option<Cancel>,
 }
 
@@ -221,6 +242,9 @@ impl Model for Players {
             json!({"weather": "fine"})
         } else {
             let mut answer = act(&input(wire));
+            if let Some(added) = self.reword {
+                lean(&input(wire), &mut answer, added);
+            }
             if let Some(plans) = answer.get_mut("plans").and_then(Value::as_array_mut) {
                 let body: Value = serde_json::from_slice(&wire.bytes).unwrap();
                 let schema = &body["output_config"]["format"]["schema"];
@@ -416,6 +440,13 @@ fn sound(records: &[Record], life: &Life) {
                     next.is_none_or(|next| free + way <= next),
                     "{who} set out before deciding to: {body}"
                 );
+            } else if change["move"] == "worded" {
+                // Other words for a date leave its hour as the two agreed on it.
+                let step = change["plan"].as_str().and_then(|id| agreed.get(id));
+                assert!(
+                    step.is_none_or(|step| change["step"]["at"] == *step),
+                    "new words for what is not agreed on: {body}"
+                );
             } else if change["move"] != "drop" {
                 let step = change["plan"].as_str().and_then(|id| agreed.get(id));
                 assert!(
@@ -540,17 +571,33 @@ fn sound(records: &[Record], life: &Life) {
     }
 }
 
-/// A private text reaches no request but its owner's.
+/// A private text reaches no request but its owner's. How one spoke to another was heard by
+/// both, so it may also reach the one request that tells a passing exchange of these two.
 fn private(sent: &[Wire]) {
     let mut own = 0;
     for wire in sent {
         let input = input(wire);
         let mind = input["agent"].as_str().or(input["you"].as_str());
         let bytes = String::from_utf8_lossy(&wire.bytes);
+        let sheets = input["sheets"].as_array();
+        let pair: Vec<_> = sheets.into_iter().flatten().map(|s| &s["id"]).collect();
         for id in VILLAGERS {
             if bytes.contains(&format!("secret-{id}-")) {
                 assert_eq!(mind, Some(id), "a secret of {id} leaked");
                 own += 1;
+            }
+            for other in VILLAGERS {
+                if bytes.contains(&format!("between-{id}-{other}-")) {
+                    let named = |i: usize| input["people"][i]["name"].is_string();
+                    let theirs = pair.len() == 2
+                        && named(0)
+                        && named(1)
+                        && [id, other].iter().all(|a| pair.contains(&&json!(a)));
+                    assert!(
+                        mind == Some(id) || theirs,
+                        "how {id} spoke to {other} leaked"
+                    );
+                }
             }
         }
     }
@@ -624,11 +671,65 @@ async fn days_follow_each_other_in_one_sound_world() {
         until.is_some_and(|until| (until - START) % DAY == 22 * HOUR + 60_000)
     };
     assert!(bodies(&records).iter().any(bedtime), "nobody talked late");
+    let passing = |w: &Wire| {
+        let sheets = &input(w)["sheets"];
+        sheets.is_array() && sheets.to_string().contains("between-")
+    };
+    assert!(
+        model.sent.lock().unwrap().iter().any(passing),
+        "nobody was shown how they had spoken to whom they passed"
+    );
+    let living = town.worker(town.seat());
+    let mut told = 0;
+    for id in VILLAGERS {
+        for note in [living.tell(&life, id, &[]), living.today(&life, id)] {
+            let Some(note) = note else { continue };
+            assert!(!note.text.contains("between-"), "{}", note.text);
+            told += 1;
+        }
+    }
+    assert!(told > 0, "nobody had anything to tell");
     let bond = &life.bonds[0];
-    let why = town
-        .worker(town.seat())
-        .why(&life, &bond.from, &bond.toward);
+    let why = living.why(&life, &bond.from, &bond.toward);
     assert!(why.contains(&bond.because[0]));
+}
+
+#[tokio::test]
+async fn new_words_for_a_date_bring_the_other_nothing_but_the_day() {
+    for (added, taken) in [("", true), (" secret-{agent}-worded", false)] {
+        let home = tempfile::tempdir().unwrap();
+        let model = Arc::new(Players {
+            reword: Some(added),
+            ..Players::default()
+        });
+        let town = Town::open(home.path(), model.clone(), vec![]).await;
+        town.live(START, START + 2 * DAY).await;
+        let sent = model.sent.lock().unwrap().clone();
+        private(&sent);
+        assert!(
+            sent.iter().any(|w| input(w)["reword"].is_array()),
+            "no date was worded before its day"
+        );
+        // Someone who was not asked for new words reads those of the other.
+        let read = sent.iter().map(input).any(|i| {
+            i["reword"].is_null() && i["plans"].to_string().contains("chart of yesterday")
+        });
+        assert_eq!(read, taken);
+        let (records, life) = (town.records().await, town.life().await);
+        sound(&records, &life);
+        let worded = |b: &Value| b["plans"].to_string().contains(r#""move":"worded""#);
+        assert_eq!(bodies(&records).iter().any(worded), taken);
+        let living = town.worker(town.seat());
+        for id in VILLAGERS {
+            for note in [living.tell(&life, id, &[]), living.today(&life, id)] {
+                assert!(note.is_none_or(|n| !n.text.contains("-worded")));
+            }
+        }
+        for plan in life.plans.values().filter(|p| p.agents.len() == 2) {
+            let next = plan.next.as_ref();
+            assert!(next.is_none_or(|n| !n.what.contains("-worded")));
+        }
+    }
 }
 
 #[tokio::test]

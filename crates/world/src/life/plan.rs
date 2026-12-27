@@ -1,30 +1,67 @@
 // SPDX-License-Identifier: MIT
 //! What a character is after over several days.
-use super::{Entry, ledger::*, meet};
+use super::{Entry, ask, ledger::*, meet};
+use std::cmp::Reverse;
 
 #[cfg(test)]
 mod tests;
+
+/// Where two dates collide, what was agreed with someone comes first, the latest word before
+/// older ones.
+pub(super) fn precedence(life: &Life, step: &Attempt) -> (bool, Reverse<Ms>) {
+    let plan = step.plan.as_ref().and_then(|id| life.plans.get(id));
+    (step.with.is_empty(), Reverse(plan.map_or(0, |p| p.set)))
+}
 
 impl Plan {
     fn open(
         agents: Vec<AgentId>,
         aim: &str,
         next: Option<Next>,
-        origin: Option<Seq>,
+        origin: Option<(Seq, Ms)>,
         set: Ms,
     ) -> Self {
         Self {
             agents,
             aim: aim.into(),
+            written: origin.map(|o| o.1),
             next,
             state: PlanState::Open,
             kept: vec![],
             unanswered: None,
             ended: None,
-            trail: origin.into_iter().collect(),
+            trail: origin.iter().map(|o| o.0).collect(),
             changed: 0,
+            worded: origin.map(|o| o.1),
             set,
         }
+    }
+
+    /// The aim for reading. It is read for as long as the plan is open, so one that speaks of
+    /// today goes with the day it was written.
+    pub(super) fn told(&self, setting: &Setting) -> String {
+        match self.written {
+            Some(at) => ask::dated(setting, self.aim.clone(), at),
+            None => self.aim.clone(),
+        }
+    }
+
+    /// Whether the next step may speak of the day it was written as if it were its own.
+    pub(super) fn leans(&self) -> bool {
+        let next = self.next.as_ref();
+        self.worded.is_some() && next.is_some_and(|n| ask::points_in_time(&n.what))
+    }
+
+    /// The next step for reading at `now`, on whichever day that is.
+    pub(super) fn coming(&self, setting: &Setting, now: Ms) -> Option<Next> {
+        let mut next = self.next.clone()?;
+        if let Some(at) = self
+            .worded
+            .filter(|at| setting.day(now) != setting.day(*at))
+        {
+            next.what = ask::dated(setting, next.what, at);
+        }
+        Some(next)
     }
 
     pub(super) fn active_for(&self, agent: &str) -> bool {
@@ -75,14 +112,21 @@ fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[Pla
             PlanMove::New { aim, next } => {
                 life.plans.insert(
                     format!("{}#{new}", entry.key),
-                    Plan::open(vec![agent.into()], aim, next.clone(), Some(entry.seq), at),
+                    Plan::open(
+                        vec![agent.into()],
+                        aim,
+                        next.clone(),
+                        Some((entry.seq, at)),
+                        at,
+                    ),
                 );
                 new += 1;
                 continue;
             }
-            PlanMove::Next { plan, .. } | PlanMove::Done { plan } | PlanMove::Drop { plan, .. } => {
-                plan
-            }
+            PlanMove::Next { plan, .. }
+            | PlanMove::Worded { plan, .. }
+            | PlanMove::Done { plan }
+            | PlanMove::Drop { plan, .. } => plan,
         };
         let Some(plan) = life.plans.get_mut(id).filter(|p| p.active_for(agent)) else {
             continue;
@@ -91,8 +135,16 @@ fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[Pla
             PlanMove::Next { next, .. } => {
                 plan.state = PlanState::Open;
                 plan.next = Some(next.clone());
+                plan.worded = Some(at);
                 plan.set = at;
                 plan.unanswered = None;
+            }
+            PlanMove::Worded { step, what, .. } => {
+                let Some(next) = plan.next.as_mut().filter(|n| *n == step) else {
+                    continue;
+                };
+                next.what.clone_from(what);
+                plan.worded = None;
             }
             PlanMove::Done { .. } if !plan.kept.is_empty() => {
                 plan.end(PlanState::Done, "A step was kept and the aim was met.");
@@ -188,10 +240,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 })
                 .unwrap_or_else(|| close.sides.iter().map(|s| s.agent.clone()).collect());
             if agents.len() == 2 {
-                for (n, offer) in close.agreed.iter().enumerate() {
-                    if !meet::stands(setting, before, close, offer) {
-                        continue;
-                    }
+                for (n, offer) in meet::standing(setting, before, close) {
                     if let Some(id) = &offer.plan {
                         let shared = |p: &&mut Plan| agents.iter().all(|a| p.active_for(a));
                         if let Some(plan) = life.plans.get_mut(id).filter(shared) {
@@ -200,6 +249,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             } else if offer.next.is_some() {
                                 plan.state = PlanState::Open;
                                 plan.next.clone_from(&offer.next);
+                                plan.worded = Some(close.at);
                                 plan.set = close.until;
                                 plan.unanswered = None;
                             }
@@ -213,7 +263,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             agents.clone(),
                             &offer.aim,
                             offer.next.clone(),
-                            Some(entry.seq),
+                            Some((entry.seq, close.at)),
                             close.until,
                         ),
                     );

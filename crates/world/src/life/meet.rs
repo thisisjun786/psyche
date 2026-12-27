@@ -166,8 +166,7 @@ pub(super) fn ask(
 }
 
 /// What the two leave with, at the times it can happen.
-fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
-    let until = ends(r.open.at, last(r));
+fn agreed(setting: &Setting, life: &Life, r: &Running, until: Ms) -> Vec<Offer> {
     let mut agreed = answers::agreements(&r.turns);
     for offer in &mut agreed {
         offer.next = offer.next.as_ref().map(|n| soonest(setting, r, until, n));
@@ -200,12 +199,38 @@ fn soonest(setting: &Setting, r: &Running, until: Ms, next: &Next) -> Next {
     }
 }
 
-/// Whether the lines in which they agreed on it are still there.
-pub(super) fn stands(setting: &Setting, before: &Life, close: &Close, offer: &Offer) -> bool {
+/// What they agreed on in lines that are still there, in the order they agreed on it. Without
+/// the last word about a plan the one before it counts.
+pub(super) fn standing(setting: &Setting, before: &Life, close: &Close) -> Vec<(usize, Offer)> {
+    let recorded = close.agreed.iter().cloned().enumerate();
     let running = before.meeting.as_ref();
     let Some(r) = running.filter(|r| r.open.meeting == close.meeting) else {
-        return true;
+        return recorded.collect();
     };
+    let said = answers::agreements(&r.turns);
+    let mut kept: Vec<_> = recorded
+        .filter_map(|(n, offer)| Some((stands(setting, r, close, &said, &offer)?, n, offer)))
+        .collect();
+    for offer in agreed(setting, before, r, close.until) {
+        if offer.plan.is_some()
+            && kept.iter().all(|(_, _, k)| k.plan != offer.plan)
+            && let Some(place) = said.iter().position(|o| o.plan == offer.plan)
+        {
+            kept.push((place, close.agreed.len(), offer));
+        }
+    }
+    kept.sort_by_key(|(place, ..)| *place);
+    kept.into_iter().map(|(_, n, offer)| (n, offer)).collect()
+}
+
+/// Where in what they said this agreement still is, if its lines are there.
+fn stands(
+    setting: &Setting,
+    r: &Running,
+    close: &Close,
+    said: &[Offer],
+    offer: &Offer,
+) -> Option<usize> {
     let same = |a: &Offer, b: &Offer| (&a.plan, &a.aim, a.over) == (&b.plan, &b.aim, b.over);
     let dated = |said: &Offer, kept: &Offer| {
         same(said, kept)
@@ -218,9 +243,7 @@ pub(super) fn stands(setting: &Setting, before: &Life, close: &Close, offer: &Of
     let undated = |said: &Offer| {
         offer.next.is_none() && same(said, offer) && !close.agreed.iter().any(|k| dated(said, k))
     };
-    answers::agreements(&r.turns)
-        .iter()
-        .any(|said| dated(said, offer) || undated(said))
+    said.iter().position(|o| dated(o, offer) || undated(o))
 }
 
 fn close(setting: &Setting, life: &Life, r: &Running) -> Close {
@@ -232,7 +255,7 @@ fn close(setting: &Setting, life: &Life, r: &Running) -> Close {
         until,
         ending: ending(setting, r).unwrap_or(Ending::Limit),
         what: None,
-        agreed: agreed(setting, life, r),
+        agreed: agreed(setting, life, r, until),
         sides: vec![],
     }
 }

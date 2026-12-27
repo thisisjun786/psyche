@@ -161,6 +161,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             }
         }
         Body::Tick(t) => {
+            // Judged once, the instant is over for everyone.
             life.judged = Some(t.at);
             for d in life.days.values_mut() {
                 d.tries.retain(|a| a.at != t.at);
@@ -209,10 +210,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 && m.open.meeting == c.meeting
             {
                 let agents = &m.open.encounter.agents;
-                for (n, offer) in c.agreed.iter().enumerate() {
-                    if !meet::stands(setting, before, c, offer) {
-                        continue;
-                    }
+                for (n, offer) in meet::standing(setting, before, c) {
                     if offer.plan.is_some() && (offer.over || offer.next.is_some()) {
                         for agent in agents {
                             if let Some(d) = life.days.get_mut(agent) {
@@ -260,7 +258,7 @@ fn follow_plans(
     let own = |id: &PlanId| {
         let new = id.strip_prefix(key).is_some_and(|n| n.starts_with('#'));
         new || moves.iter().any(|m| match m {
-            PlanMove::New { .. } => false,
+            PlanMove::New { .. } | PlanMove::Worded { .. } => false,
             PlanMove::Next { plan, .. } | PlanMove::Done { plan } | PlanMove::Drop { plan, .. } => {
                 plan == id
             }
@@ -272,6 +270,8 @@ fn follow_plans(
         _ => plan::today(before, agent, at, d.until),
     };
     now.retain(|a| a.at >= at && a.plan.as_ref().is_some_and(|id| !own(id)));
+    now.sort_by_key(|a| plan::precedence(before, a));
+    now.iter_mut().for_each(|a| reword(a, moves));
     let same = |a: &Attempt, b: &Attempt| {
         (&a.plan, a.at, &a.place, &a.what) == (&b.plan, b.at, &b.place, &b.what)
     };
@@ -288,10 +288,24 @@ fn follow_plans(
     d.tries.sort_by_key(|a| a.at);
 }
 
+pub(super) fn reword(attempt: &mut Attempt, moves: &[PlanMove]) {
+    for change in moves {
+        if let PlanMove::Worded { plan, step, what } = change
+            && attempt.plan.as_ref() == Some(plan)
+            && step.is(attempt)
+        {
+            attempt.what.clone_from(what);
+        }
+    }
+}
+
 fn move_shared(life: &mut Life, before: &Life, mover: &str, at: Ms, moves: &[PlanMove]) {
+    for (_, d) in life.days.iter_mut().filter(|(agent, _)| *agent != mover) {
+        d.tries.iter_mut().for_each(|a| reword(a, moves));
+    }
     for change in moves {
         let (id, step) = match change {
-            PlanMove::New { .. } => continue,
+            PlanMove::New { .. } | PlanMove::Worded { .. } => continue,
             PlanMove::Next { plan, next } if next.at > at => (plan, Some(next)),
             PlanMove::Next { .. } => continue,
             PlanMove::Done { plan } | PlanMove::Drop { plan, .. } => (plan, None),

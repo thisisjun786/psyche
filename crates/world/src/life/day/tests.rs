@@ -735,6 +735,511 @@ fn no_step_is_set_over_another_date_or_into_sleep() {
 }
 
 #[test]
+fn a_step_is_kept_as_it_was_written_without_a_copied_note() {
+    let (s, life) = booked();
+    let leaning = "막을 오늘보다 1.5뼘 올린다. 앞줄에 앉아 본다.";
+    for (days, note) in [
+        (0, ""),
+        (1, ""),
+        (1, " (Written on 2026-03-01 Sunday 09:00.)"),
+    ] {
+        let step =
+            json!({"days":days,"at":"15:00","what":format!("{leaning}{note}"),"place":"pier"});
+        let v = json!({"tries":[],"plans":[{"move":"new","purpose":"Fold.","next":step}],"comments":[]});
+        let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
+            panic!()
+        };
+        let [PlanMove::New { next: Some(n), .. }] = &w.plans[..] else {
+            panic!("{:?}", w.plans)
+        };
+        assert_eq!(n.what, leaning);
+    }
+}
+
+#[test]
+fn a_step_past_midnight_keeps_its_words_and_their_day() {
+    let (mut s, mut life) = booked();
+    s.cast.iter_mut().for_each(|c| c.sleeps = 90);
+    let raw = "오늘 표를 읽는다.";
+    let new = "어제 표를 읽는다.";
+    let said = json!({"tries":[attempt("08:00","08:30")],"plans":[],"comments":[],"reworded":[{"plan":"promise#0","what":new}]});
+    for (shared, time, what) in [
+        (true, at(0, 23, 30), new),
+        (true, at(1, 0, 30), raw),
+        (false, at(1, 0, 30), raw),
+    ] {
+        let plan = life.plans.get_mut("promise#0").unwrap();
+        if !shared {
+            plan.agents = vec!["reed".into()];
+        }
+        plan.worded = Some(MIDNIGHT - 10 * HOUR);
+        let step = plan.next.as_mut().unwrap();
+        (step.at, step.what) = (time, raw.into());
+        let body = answer(&s, &life, &wake(), said.clone()).unwrap();
+        let mut after = life.clone();
+        let row = record(after.seq + 1, "life/reed/0/wake", at(0, 7, 30), &body);
+        after.apply(&s, &row).unwrap();
+        let next = after.plans["promise#0"].coming(&s, time).unwrap();
+        assert!(next.what.starts_with(what), "{shared} {time} {}", next.what);
+        assert_eq!(next.what.contains("(Written on"), what == raw);
+    }
+}
+
+#[test]
+fn other_words_for_a_step_move_nothing() {
+    let (s, mut life) = booked();
+    let raw = "막을 오늘보다 반 뼘 올린다.";
+    let new = "막을 어제보다 반 뼘 올린다.";
+    let kite = Due::Wake {
+        agent: "kite".into(),
+        day: 0,
+        at: at(0, 7, 30),
+    };
+    let put = |life: &mut Life, due: &Due, key: &str, body: &Body| {
+        let row = record(life.seq + 1, key, at(0, 7, 30), body);
+        life.apply(&s, &row).unwrap();
+        assert!(matches!(due, Due::Wake { .. }));
+    };
+    let said = |plan: &str| json!({"tries":[],"plans":[],"comments":[],"reworded":[{"plan":plan,"what":new}]});
+    let promised = life.plans["promise#0"].clone();
+    let mut other = promised.clone();
+    other.set = MIDNIGHT - 10 * HOUR;
+    other.worded = Some(other.set);
+    let step = other.next.as_mut().unwrap();
+    step.at += 30 * MINUTE;
+    step.what = raw.into();
+    life.plans.get_mut("promise#0").unwrap().set = MIDNIGHT - HOUR;
+    life.plans.insert("promise#1".into(), other);
+
+    // The one already up holds the date that came first. New words for the other leave it there.
+    let mut both = life.clone();
+    let quiet = json!({"tries":[],"plans":[],"comments":[],"reworded":[]});
+    let first = answer(&s, &both, &wake(), quiet).unwrap();
+    put(&mut both, &wake(), "life/reed/0/wake", &first);
+    let second = answer(&s, &both, &kite, said("promise#1")).unwrap();
+    put(&mut both, &kite, "life/kite/0/wake", &second);
+    let held: Vec<_> = both.days["reed"]
+        .tries
+        .iter()
+        .map(|a| a.plan.as_deref())
+        .collect();
+    assert_eq!(held, [Some("promise#0")]);
+    assert_eq!(both.plans["promise#1"].next.as_ref().unwrap().what, new);
+
+    // One who wakes at the very time of the step words it for the one already on the way.
+    let mut late = life.clone();
+    late.plans.remove("promise#0");
+    let quiet = json!({"tries":[],"plans":[],"comments":[],"reworded":[]});
+    let first = answer(&s, &late, &wake(), quiet).unwrap();
+    put(&mut late, &wake(), "life/reed/0/wake", &first);
+    let Body::Wake(mut second) = answer(&s, &late, &kite, said("promise#1")).unwrap() else {
+        panic!()
+    };
+    second.at = late.plans["promise#1"].next.as_ref().unwrap().at;
+    put(&mut late, &kite, "life/kite/0/wake", &Body::Wake(second));
+    let whats = ["reed", "kite"].map(|id| late.days[id].tries[0].what.as_str());
+    assert_eq!(whats, [new, new]);
+
+    // They were worded for a time that has been taken back since.
+    let mut moved = life.clone();
+    moved
+        .plans
+        .get_mut("promise#1")
+        .unwrap()
+        .next
+        .as_mut()
+        .unwrap()
+        .at -= 2 * HOUR;
+    moved.plans.remove("promise#0");
+    life.plans.remove("promise#0");
+    let body = answer(&s, &moved, &wake(), said("promise#1")).unwrap();
+    put(&mut life, &wake(), "life/reed/0/wake", &body);
+    let stands = promised.next.unwrap().at + 30 * MINUTE;
+    let next = life.plans["promise#1"].next.as_ref().unwrap();
+    assert_eq!((next.at, next.what.as_str()), (stands, raw));
+    let day: Vec<_> = life.days["reed"]
+        .tries
+        .iter()
+        .map(|a| (a.at, a.what.as_str()))
+        .collect();
+    assert_eq!(day, [(stands, raw)]);
+}
+
+#[test]
+fn of_dates_that_come_back_the_day_holds_the_latest_agreed() {
+    let (s, mut life) = booked();
+    let mut later = life.plans["promise#0"].clone();
+    later.next.as_mut().unwrap().at += 30 * MINUTE;
+    later.set = 2;
+    life.plans.get_mut("promise#0").unwrap().set = 1;
+    let mut without = life.clone();
+    without.plans.clear();
+    life.plans.insert("promise#1".into(), later);
+    // Written down while neither was there.
+    let quiet = json!({"tries":[attempt("08:00","08:30")],"plans":[],"comments":[]});
+    let body = answer(&s, &without, &wake(), quiet.clone()).unwrap();
+    let row = record(life.seq + 1, "life/reed/0/wake", at(0, 7, 30), &body);
+    let asked = answer(&s, &life, &wake(), quiet).unwrap();
+    life.apply(&s, &row).unwrap();
+    let Body::Wake(asked) = asked else { panic!() };
+    let plans =
+        |tries: &[Attempt]| -> Vec<_> { tries.iter().filter_map(|a| a.plan.clone()).collect() };
+    assert_eq!(plans(&life.days["reed"].tries), ["promise#1"]);
+    assert_eq!(plans(&life.days["reed"].tries), plans(&asked.tries));
+}
+
+#[test]
+fn only_the_note_of_a_day_is_taken_out_of_a_step() {
+    let s = setting();
+    let label = "Read today's label (Written on paper) aloud.";
+    assert_eq!(ask::undated(label), label);
+    for inside in [
+        "2026-03-02 Pier 10:00",
+        "0000000000 shelf 08:00",
+        "2026-13-02 Monday 10:00",
+    ] {
+        let label = format!("Read the label (Written on {inside}) aloud.");
+        assert_eq!(ask::undated(&label), label);
+    }
+    let stamp = ask::dated(&s, "Now.".into(), MIDNIGHT);
+    let stamp = stamp.strip_prefix("Now. ").unwrap();
+    assert_eq!(ask::undated(stamp), "");
+    assert_eq!(ask::undated(&format!("{stamp} Read it.")), "Read it.");
+    assert_eq!(ask::undated(&format!("Read {stamp} it.")), "Read it.");
+    let stuck = format!("Visit the green {stamp}house.");
+    assert_eq!(ask::undated(&stuck), "Visit the green house.");
+    assert_eq!(
+        ask::undated(&format!("Read it {stamp}. Go.")),
+        "Read it. Go."
+    );
+    let far = "Read today's chart. (Written on 10000-01-01 Saturday 07:30.)";
+    assert_eq!(ask::undated(far), "Read today's chart.");
+    let quoted = format!("Read {stamp}'Ada'.");
+    assert_eq!(ask::undated(&quoted), "Read 'Ada'.");
+    let told =
+        |rest: &str| ask::as_told(&s, &format!("Keep today's chart {stamp}{rest}"), MIDNIGHT);
+    assert_eq!(told(""), "Keep today's chart.");
+    assert_eq!(told(": Rain."), "Keep today's chart: Rain.");
+    let noted = ask::dated(&s, label.into(), MIDNIGHT);
+    assert_ne!(noted, label);
+    assert_eq!(ask::undated(&noted), label);
+    // Nor does a new aim keep a note copied from another.
+    let (s, life) = booked();
+    let v = json!({"tries":[],"comments":[],"reworded":[],"plans":[{"move":"new","purpose":noted,"next":null}]});
+    let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
+        panic!()
+    };
+    assert!(matches!(&w.plans[..], [PlanMove::New { aim, .. }] if aim == label));
+}
+
+#[test]
+fn a_shared_step_only_moves_its_day_words_to_its_day() {
+    for (days, old, new, kept) in [
+        (1, "막을 오늘보다 올린다.", "막을 어제보다 올린다.", true),
+        (1, "오늘은 표를 읽는다.", "어제는 표를 읽는다.", true),
+        (
+            1,
+            "내일이 지나기 전에 읽는다.",
+            "오늘이 지나기 전에 읽는다.",
+            true,
+        ),
+        (1, "오늘부터 사흘을 잰다.", "어제부터 사흘을 잰다.", true),
+        (
+            2,
+            "Check it today.",
+            "Check it the day before yesterday.",
+            false,
+        ),
+        (1, "Check it today.", "Check it yesterday.", true),
+        (1, "Today we draw.", "Yesterday we draw.", true),
+        // Right as some of these are, none is worth the risk.
+        (
+            1,
+            "오늘은 어제와 오늘 표시를 본다.",
+            "어제는 그제와 어제 표시를 본다.",
+            false,
+        ),
+        (2, "오늘은 내일을 그린다.", "그저께는 어제를 그린다.", false),
+        (
+            1,
+            "Today read tomorrow's chart.",
+            "Yesterday read today's chart.",
+            false,
+        ),
+        (
+            1,
+            "오늘 ‘할 일’ 쪽지를 든다.",
+            "어제 ‘할 일’ 쪽지를 든다.",
+            false,
+        ),
+        (1, "Read tomorrow's chart.", "Read tomorrow's chart.", false),
+        (
+            1,
+            "Read today's chart. It's Ada's.",
+            "Read yesterday's chart. It's Ada's.",
+            false,
+        ),
+        // A particle may be stuck to an English word too.
+        (
+            1,
+            "오늘부터 tomorrow까지 표를 읽는다.",
+            "어제부터 tomorrow까지 표를 읽는다.",
+            false,
+        ),
+        (
+            1,
+            "오늘 표와 tonight의 표를 본다.",
+            "어제 표와 tonight의 표를 본다.",
+            false,
+        ),
+        // The new word would read as another.
+        (1, "어제야 온 소포를 연다.", "그제야 온 소포를 연다.", false),
+        // Another day, or anything but the day.
+        (
+            1,
+            "Read today’s sign ‘Visitors’ entrance now’.",
+            "Read yesterday’s sign ‘Visitors’ entrance now’.",
+            false,
+        ),
+        (
+            1,
+            "Read tomorrow's chart.",
+            "Read yesterday's chart.",
+            false,
+        ),
+        (1, "내일의 표를 읽는다.", "어제의 표를 읽는다.", false),
+        (2, "오늘 표를 읽는다.", "어제 표를 읽는다.", false),
+        (0, "오늘 표를 읽는다.", "어제 표를 읽는다.", false),
+        (
+            1,
+            "Compare today's Monday table with tomorrow's Tuesday table.",
+            "Compare today's Monday table with today's Tuesday table.",
+            false,
+        ),
+        (
+            1,
+            "오늘 월요일 표와 내일 화요일 표를 본다.",
+            "어제 월요일 표와 내일 화요일 표를 본다.",
+            false,
+        ),
+        (
+            1,
+            "오늘 ‘표’를 내일 표와 본다.",
+            "어제 ‘표’를 내일 표와 본다.",
+            false,
+        ),
+        (
+            1,
+            "Copy today's label'Open tomorrow'.",
+            "Copy yesterday's label'Open today'.",
+            false,
+        ),
+        (
+            1,
+            "Compare today's Monday chart with tonight's Monday chart.",
+            "Compare yesterday's Monday chart with tonight's Monday chart.",
+            false,
+        ),
+        (
+            1,
+            "오늘 월요일 기록과 어젯밤 일요일 기록을 본다.",
+            "어제 월요일 기록과 어젯밤 일요일 기록을 본다.",
+            false,
+        ),
+        (
+            1,
+            "Copy today's subject're: tomorrow' exactly.",
+            "Copy yesterday's subject're: today' exactly.",
+            false,
+        ),
+        (
+            1,
+            "Copy today's label's tomorrow' exactly.",
+            "Copy yesterday's label's today' exactly.",
+            false,
+        ),
+        (
+            1,
+            "오늘 정한 사흘 전시를 본다.",
+            "어제 정한 나흘 전시를 본다.",
+            false,
+        ),
+        (1, "오늘 잰 값을 본다.", "어제 유진이 잰 값을 본다.", false),
+        (1, "오늘 잰 값을 본다.", "어제 잰 값을 본다. 몰래.", false),
+        (1, "오늘 잰 값을 본다. 몰래.", "어제 잰 값을 본다.", false),
+        (1, "오늘 적은 시각을 본다.", "적은 시각을 본다.", false),
+        (1, "한 뼘 올린다.", "두 뼘 올린다.", false),
+        (
+            1,
+            "Draw today's greenhouse.",
+            "Draw yesterday's green house.",
+            false,
+        ),
+        (
+            1,
+            "Pass today's mark now.",
+            "Pass yesterday's mark then.",
+            false,
+        ),
+        (1, "오늘날 종이를 본다.", "어제날 종이를 본다.", false),
+        (1, "이따금 고개를 든다.", "어제금 고개를 든다.", false),
+        (
+            1,
+            "오늘 표시 카드를 든다.",
+            "어제 표시이따 카드를 든다.",
+            false,
+        ),
+        (
+            1,
+            "Read today's card marked Today.",
+            "Read yesterday's card marked Yesterday.",
+            false,
+        ),
+        (1, "오늘은「오늘」을 쓴다.", "어제는「어제」을 쓴다.", false),
+        (
+            1,
+            "오늘 받은 표에'today'를 쓴다.",
+            "어제 받은 표에'yesterday'를 쓴다.",
+            false,
+        ),
+        (
+            1,
+            "Read today's sign 'Visitors' entrance today'.",
+            "Read yesterday's sign 'Visitors' entrance yesterday'.",
+            false,
+        ),
+        (
+            1,
+            "Copy today's password [A B].",
+            "Copy yesterday's password [A\tB].",
+            false,
+        ),
+        (
+            1,
+            "Copy today's password [A B].",
+            "Copy yesterday's password [A  B].",
+            false,
+        ),
+        (
+            1,
+            "오늘내일 이틀의 표를 본다.",
+            "어제내일 이틀의 표를 본다.",
+            false,
+        ),
+        (
+            1,
+            "오늘부터내일까지 표를 본다.",
+            "어제부터내일까지 표를 본다.",
+            false,
+        ),
+        (1, "오늘 표를 읽는다.", "오늘 표를 읽는다.", false),
+    ] {
+        assert_eq!(ask::only_the_day_moved(old, new, days), kept, "{old} {new}");
+    }
+}
+
+#[test]
+fn a_step_worded_before_its_day_is_put_into_the_words_of_that_day() {
+    let (s, mut life) = booked();
+    let plan = life.plans.get_mut("promise#0").unwrap();
+    plan.set = MIDNIGHT - 10 * HOUR;
+    plan.worded = Some(plan.set);
+    let old = plan.next.clone().unwrap();
+    for plain in [
+        "아까시나무를 그린다.",
+        "이따금 고개를 든다.",
+        "만조 조금 전에 본다.",
+    ] {
+        life.plans
+            .get_mut("promise#0")
+            .unwrap()
+            .next
+            .as_mut()
+            .unwrap()
+            .what = plain.into();
+        assert!(!request(&s, &life, &wake()).input.contains("reword"));
+    }
+    let raw = "막을 오늘보다 반 뼘 올린다.";
+    life.plans
+        .get_mut("promise#0")
+        .unwrap()
+        .next
+        .as_mut()
+        .unwrap()
+        .what = raw.into();
+    let asked = request(&s, &life, &wake());
+    let input: Value = serde_json::from_str(&asked.input).unwrap();
+    assert_eq!(
+        input["reword"],
+        json!([{"plan":"promise#0","what":raw,"written":"2026-03-01 Sunday 14:00"}])
+    );
+    let schema: Value = parse(&asked.shape.schema.0).unwrap();
+    let required = schema["required"].as_array().unwrap();
+    assert!(required.contains(&json!("reworded")));
+    let shown = &input["plans"]["promise#0"]["next"]["what"];
+    assert_eq!(
+        *shown,
+        format!("{raw} (Written on 2026-03-01 Sunday 14:00.)")
+    );
+
+    let new = "막을 어제보다 반 뼘 올린다.";
+    let morning = |reworded: Value| {
+        let v = json!({"tries":[attempt("08:00","08:30")],"plans":[],"comments":[],"reworded":reworded});
+        let body = answer(&s, &life, &wake(), v).unwrap();
+        let mut life = life.clone();
+        let row = record(life.seq + 1, "life/reed/0/wake", at(0, 7, 30), &body);
+        life.apply(&s, &row).unwrap();
+        let day = life.days["reed"].tries.iter().find(|a| a.plan.is_some());
+        let day = day.unwrap().clone();
+        assert_eq!(
+            (day.at, &day.place, &day.with[..]),
+            (old.at, &old.place, &["kite".to_owned()][..])
+        );
+        (day.what, life)
+    };
+    // Not answered, or for a plan that was not asked about, it stays as it was.
+    for none in [
+        json!([]),
+        json!([{"plan":"promise#1","what":new}]),
+        json!([{"plan":"promise#0","what":" "}]),
+    ] {
+        assert_eq!(morning(none).0, raw);
+    }
+    // Both of them read it, so nothing that only one knows can come in with the new words.
+    for told in [
+        "막을 어제보다 반 뼘 올린다. Hidden.",
+        "막을 어제보다 두 뼘 올린다.",
+    ] {
+        let (what, life) = morning(json!([{"plan":"promise#0","what":told}]));
+        assert_eq!(what, raw);
+        assert_eq!(life.plans["promise#0"].next.as_ref().unwrap().what, raw);
+    }
+    let (what, life) = morning(json!([{"plan":"promise#0","what":new}]));
+    assert_eq!(what, new);
+    let plan = &life.plans["promise#0"];
+    let next = plan.next.as_ref().unwrap();
+    assert_eq!(
+        (next.at, &next.place, next.what.as_str()),
+        (old.at, &old.place, new)
+    );
+    assert_eq!(plan.set, MIDNIGHT - 10 * HOUR);
+    // The other one wakes to the same words, is not asked again, and was told of no change.
+    assert!(
+        !life
+            .known
+            .get("kite")
+            .is_some_and(|k| k.iter().any(|k| matches!(k.how, How::Heard { .. })))
+    );
+    let kite = Due::Wake {
+        agent: "kite".into(),
+        day: 0,
+        at: at(0, 7, 30),
+    };
+    let asked = request(&s, &life, &kite).input;
+    assert!(asked.contains(new) && !asked.contains("reword") && !asked.contains("Written on"));
+}
+
+#[test]
 fn an_agreement_outweighs_an_own_step_when_the_day_begins() {
     let (s, mut life) = booked();
     let own = Next {

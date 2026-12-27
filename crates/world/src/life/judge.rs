@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Where an attempt ends up. Code decides time, place and presence.
 use super::{Entry, ledger::*};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 fn pairs(agents: &[AgentId]) -> impl Iterator<Item = (&AgentId, &AgentId)> {
     agents
@@ -145,19 +148,27 @@ fn closed_at(setting: &Setting, place: &Place, at: Ms, until: Ms) -> Option<Ms> 
         })
 }
 
-/// A visit can end at closing only if the doors were open on arrival.
-pub(super) fn closing_time(setting: &Setting, attempt: &Attempt) -> Option<Ms> {
-    let place = setting.place(&attempt.place)?;
-    closed_at(setting, place, attempt.at, attempt.until).filter(|&end| end > attempt.at)
+/// Closing can cut time added by the clock. A visit originally written across
+/// closed hours, or one that starts at a closed door, still gets its verdict.
+pub(super) fn trim_at_closing(
+    setting: &Setting,
+    attempt: &mut Attempt,
+    requested: Option<Range<Ms>>,
+) {
+    if let Some(place) = setting.place(&attempt.place)
+        && let Some(end) = closed_at(setting, place, attempt.at, attempt.until)
+        && end > attempt.at
+        && requested.is_none_or(|r| closed_at(setting, place, r.start, r.end).is_none())
+    {
+        attempt.until = end;
+    }
 }
 
 /// The hour of a dated step is ours, not the character's: closing time ends it.
 fn clipped(setting: &Setting, attempt: &Attempt) -> Attempt {
     let mut attempt = attempt.clone();
-    if attempt.plan.is_some()
-        && let Some(end) = closing_time(setting, &attempt)
-    {
-        attempt.until = end;
+    if attempt.plan.is_some() {
+        trim_at_closing(setting, &mut attempt, None);
     }
     attempt
 }

@@ -919,7 +919,9 @@ fn a_day_thought_over_holds_the_steps_its_plans_have_now() {
 
 #[test]
 fn only_time_added_by_the_clock_is_cut_at_closing() {
-    let s = setting();
+    let mut s = setting();
+    s.places.iter_mut().find(|p| p.id == "cafe").unwrap().open =
+        vec![(9 * 60, 12 * 60), (13 * 60, 22 * 60)];
     let close = at(0, 22, 0);
     let visit = |start, end| Attempt {
         place: "cafe".into(),
@@ -938,6 +940,13 @@ fn only_time_added_by_the_clock_is_cut_at_closing() {
     assert_eq!(late, [visit(close, at(0, 22, 20))]);
     let long = visit(at(0, 21, 50), at(0, 22, 10));
     assert_eq!(day(at(0, 21, 30), vec![long.clone()]), [long]);
+
+    // The original visit ran into the lunch break, even though it ended before 22:00.
+    let lunch = visit(at(0, 11, 55), at(0, 12, 15));
+    assert_eq!(
+        day(at(0, 21, 30), vec![lunch]),
+        [visit(at(0, 21, 50), at(0, 22, 10))]
+    );
 }
 
 #[test]

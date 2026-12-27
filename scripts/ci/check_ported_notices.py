@@ -19,8 +19,7 @@ from pathlib import Path
 
 TABLE = "docs/licenses.md"
 RELEASE_LIST = "LICENSES/release-notices.txt"
-VOCABULARIES = "agent-runtime/crates/natives/data/"
-ARCHIVES = {"lina-server", "lina-agent-runtime"}
+ARCHIVES = {"lina-server"}
 COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer", "Ships in", "Decision"]
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
@@ -194,11 +193,8 @@ def check(root: Path, *, test_mit: bool = False) -> list[str]:
 
     quoted = lambda cell: re.findall(r"`([^`]+)`", cell)
     errors, covered, named_notices, shipped, slices = [], [], set(), {}, 0
-    vocabularies = set()
     for rows in tables:
         head, body = rows[0], rows[2:]
-        if head[0] == "Data":
-            vocabularies.update(VOCABULARIES + p for row in body for p in quoted(row[0]) if p.endswith(".bin.zst"))
         if head[0] == "Path":
             covered += [p for row in body for p in quoted(row[0])]
         if head != COLUMNS:
@@ -226,9 +222,6 @@ def check(root: Path, *, test_mit: bool = False) -> list[str]:
 
     in_slice = lambda path: any(path == c or (c.endswith("/") and path.startswith(c)) for c in covered)
     errors.extend(check_terms(root, set(tracked)))
-    data = {p for p in tracked if p.startswith(VOCABULARIES) and p.endswith(".bin.zst") and (root / p).is_file()}
-    for path in sorted(data ^ vocabularies):
-        errors.append(f"{path}: keep vocabulary files and the data tables in {TABLE} in sync")
     if "Cargo.toml" in tracked:
         try:
             errors.extend(check_mit_workspace(root, tracked, test_mit))

@@ -23,13 +23,8 @@ jobs:
   rust_shard: {stages: [pull_request, merge_group, schedule], minutes: 10}
   rust: {stages: [pull_request, merge_group, schedule], minutes: 1}
   installed_postgres: {stages: [merge_group], minutes: 12}
-  engine_talk: {stages: [pull_request, merge_group, schedule], minutes: 18}
-  engine_only: {stages: [pull_request, merge_group, schedule], minutes: 12}
-  engine_contract: {stages: [pull_request, merge_group, push, schedule], minutes: 1}
   goal_shard: {stages: [pull_request, merge_group, schedule], minutes: 11}
-  engine_contract_goal: {stages: [pull_request, merge_group, schedule], minutes: 1}
   rust-cache-linux: {stages: [push], minutes: 15}
-  rust-cache-contract: {stages: [push], minutes: 15}
   test-image: {stages: [push, schedule], minutes: 1}
   rust_arm64_shard: {stages: [merge_group, schedule], minutes: 27}
   rust-arm64: {stages: [merge_group, schedule], minutes: 1}
@@ -46,14 +41,3 @@ jobs:
   app-glasses: {stages: [pull_request, merge_group, schedule], minutes: 2}
   binaries-x64: {stages: [schedule], minutes: 4}
   binaries-arm64: {stages: [schedule], minutes: 4}
-  engine-check: {stages: [pull_request, merge_group, schedule], minutes: 1}
-  engine-check-rs: {stages: [pull_request, merge_group, schedule], minutes: 6}
-  engine-native-linux-x64: {stages: [pull_request, merge_group, push, schedule], minutes: 2}
-  engine-native-linux-arm64: {stages: [pull_request, merge_group, push, schedule], minutes: 2}
-  engine-native-darwin-arm64: {stages: [merge_group, schedule], minutes: 10}
-  engine-test-lina: {stages: [pull_request, merge_group, schedule], minutes: 9}
-  engine-test-workspace: {stages: [pull_request, merge_group, schedule], minutes: 1}
-  engine-test-native-packages: {stages: [pull_request, merge_group, schedule], minutes: 1}
-  engine-test-coding-agent-singleton: {stages: [pull_request, merge_group, schedule], minutes: 2}
-  engine-test-coding-agent-runtime: {stages: [pull_request, merge_group, schedule], minutes: 1}
-  engine-test-coding-agent-native: {stages: [pull_request, merge_group, schedule], minutes: 3}

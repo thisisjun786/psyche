@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! One RPC process serves one session. Only the core can accept messages or decisions.
+use crate::{approval::Question, transcript::Transcript};
+use crossterm::event::KeyCode;
+use psyche_core::protocol::{Event, QuestionReason, Request, Role, When};
+use std::{collections::VecDeque, io};
+
+struct Pending {
+    run: String,
+    act: u64,
+    revision: u64,
+    permission: String,
+    question: Question,
+    sent: Option<u64>,
+}
+
+#[derive(Default)]
+pub enum Close {
+    #[default]
+    Idle,
+    Pending {
+        id: u64,
+        next: Option<String>,
+    },
+    Confirmed(Option<String>),
+}
+
+#[derive(Default)]
+pub struct Session {
+    pub log: Transcript,
+    pub name: String,
+    pub usage: String,
+    pub run: Option<String>,
+    pub stopping: Option<u64>,
+    pub close: Close,
+    pub refresh: bool,
+    history: Option<u64>,
+    sending: Option<(u64, String)>,
+    next: u64,
+    queue: VecDeque<Pending>,
+}
+
+impl Session {
+    fn id(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.name.is_empty()
+            || self.history.is_some()
+            || self.sending.is_some()
+            || !matches!(self.close, Close::Idle)
+    }
+
+    pub fn question(&mut self) -> Option<&mut Question> {
+        self.queue
+            .front_mut()
+            .filter(|q| q.sent.is_none() && self.stopping.is_none())
+            .map(|q| &mut q.question)
+    }
+
+    pub fn answer(&mut self, key: KeyCode) -> Option<Request> {
+        let allow = self.question()?.key(key)?;
+        let id = self.id();
+        let q = self.queue.front_mut()?;
+        q.sent = Some(id);
+        Some(Request::Decision {
+            id,
+            run: q.run.clone(),
+            act: q.act,
+            revision: q.revision,
+            permission: q.permission.clone(),
+            allow,
+        })
+    }
+
+    pub fn request_close(&mut self, next: Option<String>) -> Option<Request> {
+        if self.run.is_some() || self.stopping.is_some() || self.waiting() {
+            return None;
+        }
+        let id = self.id();
+        self.close = Close::Pending { id, next };
+        Some(Request::Close { id })
+    }
+
+    pub fn stop_or_close(&mut self) -> Option<Request> {
+        let Some(run) = self.run.clone() else {
+            return self.request_close(None);
+        };
+        if !matches!(self.close, Close::Idle) || self.stopping.is_some() || self.name.is_empty() {
+            return None;
+        }
+        // A failed stop can bring the same question back on screen.
+        if let Some(q) = self.queue.front_mut() {
+            q.question.restart();
+        }
+        let id = self.id();
+        self.stopping = Some(id);
+        Some(Request::Stop { id, run })
+    }
+
+    pub fn submit(&mut self, text: &str, interrupt: bool) -> Option<Request> {
+        if self.waiting()
+            || self.stopping.is_some()
+            || !self.queue.is_empty()
+            || text.trim().is_empty()
+        {
+            return None;
+        }
+        let id = self.id();
+        let request = match &self.run {
+            None => Request::Prompt {
+                id,
+                text: text.into(),
+            },
+            Some(run) => Request::Words {
+                id,
+                run: run.clone(),
+                text: text.into(),
+                when: if interrupt {
+                    When::Interrupt
+                } else {
+                    When::Follow
+                },
+            },
+        };
+        if serde_json::to_vec(&request).ok()?.len() >= 1024 * 1024 {
+            self.log
+                .notice("Message too large. Shorten it and try again.");
+            return None;
+        }
+        self.sending = Some((id, text.into()));
+        self.log.scroll = 0;
+        Some(request)
+    }
+
+    fn finish(&mut self, run: &str, answer: Option<String>) {
+        self.log.finish(run, answer);
+        self.queue.retain(|q| q.run != run);
+        if self.run.as_deref() == Some(run) {
+            self.run = None;
+            self.stopping = None;
+        }
+        self.refresh = true;
+    }
+
+    pub fn receive(&mut self, event: Event) -> io::Result<Option<Request>> {
+        if self.name.is_empty() && !matches!(event, Event::Ready { version: 1, .. }) {
+            return Err(io::Error::other("Expected Psyche Core JSONL v1 ready."));
+        }
+        match event {
+            Event::Ready {
+                session, resumed, ..
+            } => {
+                if !self.name.is_empty() || session.is_empty() {
+                    return Err(io::Error::other("Invalid session greeting."));
+                }
+                self.name = session;
+                if resumed {
+                    let id = self.id();
+                    self.history = Some(id);
+                    return Ok(Some(Request::History { id }));
+                }
+            }
+            Event::History { id, messages } if self.history == Some(id) => {
+                self.history = None;
+                let mut history = Transcript::default();
+                for message in messages {
+                    history.message(message.role, message.text);
+                }
+                self.log.prepend(history);
+            }
+            Event::Status { run: Some(run), .. } => {
+                self.run.get_or_insert(run);
+            }
+            Event::Accepted { id, run, .. } => {
+                if let Some((_, text)) = self.sending.take_if(|(n, _)| *n == id) {
+                    self.log.message(Role::User, text);
+                }
+                if self.run.as_ref() != Some(&run) {
+                    self.queue.clear();
+                    self.stopping = None;
+                    self.run = Some(run);
+                }
+            }
+            Event::Text { run, text } => self.log.chunk(&run, &text),
+            Event::ToolStarted {
+                run, call, tool, ..
+            } => self.log.tool(&run, &call, &tool, None),
+            Event::ToolEnded {
+                run,
+                call,
+                tool,
+                outcome,
+                ..
+            } => self.log.tool(&run, &call, &tool, Some(outcome)),
+            Event::Permission {
+                run,
+                act,
+                revision,
+                permission,
+                tool,
+                arguments,
+                reason,
+                ..
+            } => {
+                if self.run.get_or_insert_with(|| run.clone()) == &run {
+                    let pending = Pending {
+                        run,
+                        act,
+                        revision,
+                        permission,
+                        sent: None,
+                        question: Question::new(
+                            &tool,
+                            &arguments,
+                            reason == QuestionReason::Unknown,
+                        ),
+                    };
+                    if let Some(old) = self.queue.iter_mut().find(|q| q.act == act) {
+                        if revision >= old.revision {
+                            *old = pending;
+                        }
+                    } else {
+                        self.queue.push_back(pending);
+                    }
+                }
+            }
+            Event::PermissionClosed {
+                run,
+                act,
+                revision,
+                permission,
+                ..
+            } => {
+                self.queue.retain(|q| {
+                    !(q.run == run
+                        && q.act == act
+                        && q.revision == revision
+                        && q.permission == permission)
+                });
+            }
+            Event::Decision { id, taken } => {
+                self.queue.retain(|q| q.sent != Some(id));
+                if !taken {
+                    self.log.notice("Decision arrived too late.");
+                }
+            }
+            Event::Retrying {
+                after_ms, reason, ..
+            } => self
+                .log
+                .notice(format!("Retry in {after_ms} ms ({reason})")),
+            Event::Usage {
+                model,
+                used,
+                plain,
+                read,
+                written,
+                output,
+                rejected,
+                ..
+            } if !rejected => {
+                let tokens = [plain, read, written, output]
+                    .into_iter()
+                    .flatten()
+                    .reduce(u64::saturating_add);
+                self.usage = format!(
+                    "{}  {} tokens",
+                    used.unwrap_or(model),
+                    tokens.map_or_else(|| "?".into(), |n| n.to_string())
+                );
+            }
+            Event::StillRunning { run, .. } => {
+                if self.run.as_ref() == Some(&run) {
+                    self.log
+                        .notice("Stop unconfirmed. Tools may still be running.");
+                }
+            }
+            Event::Done { run, answer, .. } => self.finish(&run, Some(answer)),
+            Event::Stopped { run, .. } => {
+                self.finish(&run, None);
+                self.log.notice("Stopped");
+            }
+            Event::Error { run, id, cause, .. } => {
+                if let Some(run) = run {
+                    self.finish(&run, None);
+                }
+                if let Some(id) = id {
+                    if self.history == Some(id) {
+                        self.history = None;
+                    }
+                    if self.stopping == Some(id) {
+                        self.stopping = None;
+                    }
+                    self.sending.take_if(|(n, _)| *n == id);
+                    self.queue.retain(|q| q.sent != Some(id));
+                    if matches!(self.close, Close::Pending { id: pending, .. } if pending == id) {
+                        self.close = Close::Idle;
+                    }
+                }
+                self.log.notice(format!("Error: {cause}"));
+            }
+            Event::Closed { id } => {
+                if let Close::Pending { id: pending, next } = &mut self.close
+                    && *pending == id
+                {
+                    self.close = Close::Confirmed(next.take());
+                }
+            }
+            _ => (),
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyCode::*;
+    use serde_json::{Value, json};
+
+    fn receive(s: &mut Session, data: Value) -> Option<Request> {
+        s.receive(serde_json::from_value(data).unwrap()).unwrap()
+    }
+
+    fn started() -> Session {
+        let mut s = Session::default();
+        assert!(s.submit("hello", false).is_none());
+        receive(
+            &mut s,
+            json!({"type":"ready", "version":1, "session":"s", "resumed":false}),
+        );
+        assert!(matches!(
+            s.submit("hello", false),
+            Some(Request::Prompt { id: 1, .. })
+        ));
+        receive(
+            &mut s,
+            json!({"type":"accepted","id":1,"run":"r","message":"m"}),
+        );
+        s
+    }
+
+    fn ask(s: &mut Session, act: u64, revision: u64) {
+        receive(
+            s,
+            json!({"type":"permission","run":"r","seq":5,"proposed":2,
+            "act":act,"revision":revision,"permission":format!("p{revision}"),
+            "call":"c","tool":"shell","arguments":"echo safe","reason":"permission"}),
+        );
+    }
+
+    #[test]
+    fn a_change_restarts_review_and_a_late_close_cannot_answer_the_new_question() {
+        let mut s = started();
+        ask(&mut s, 1, 1);
+        s.question().unwrap().rows(50, 8);
+        s.answer(Tab);
+        ask(&mut s, 2, 1);
+        ask(&mut s, 1, 2);
+        receive(
+            &mut s,
+            json!({"type":"permission_closed","seq":6,"run":"r","act":1,"revision":1,"permission":"p1"}),
+        );
+        assert!(s.answer(Enter).is_none());
+        s.question().unwrap().rows(50, 8);
+        assert_eq!(
+            serde_json::to_value(s.answer(Enter).unwrap()).unwrap(),
+            json!({"type":"decision","id":2,"run":"r","act":1,"revision":2,"permission":"p2","allow":false})
+        );
+        assert!(s.answer(Enter).is_none());
+        receive(&mut s, json!({"type":"decision","id":2,"taken":false}));
+        assert!(s.answer(Tab).is_none());
+        s.question().unwrap().rows(50, 8);
+        s.answer(Tab);
+        assert!(matches!(
+            s.answer(Enter),
+            Some(Request::Decision {
+                id: 3,
+                act: 2,
+                allow: true,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_stop_is_only_a_request_until_the_matching_terminal_event() {
+        let mut s = started();
+        assert!(matches!(
+            s.stop_or_close(),
+            Some(Request::Stop { id: 2, .. })
+        ));
+        receive(
+            &mut s,
+            json!({"type":"still_running","run":"r","id":2,"calls":["c"]}),
+        );
+        receive(
+            &mut s,
+            json!({"type":"done","run":"other","seq":4,"answer":"late"}),
+        );
+        assert!(s.submit("new", false).is_none());
+        assert_eq!(s.run.as_deref(), Some("r"));
+        receive(&mut s, json!({"type":"stopped","run":"r","seq":5}));
+        assert!(matches!(s.stop_or_close(), Some(Request::Close { id: 3 })));
+    }
+
+    #[test]
+    fn resume_uses_only_visible_history_and_keeps_live_activity() {
+        let mut s = Session::default();
+        let request = receive(
+            &mut s,
+            json!({"type":"ready","version":1,"session":"old","resumed":true}),
+        );
+        assert_eq!(request, Some(Request::History { id: 1 }));
+        receive(&mut s, json!({"type":"status","id":0,"run":"r"}));
+        receive(&mut s, json!({"type":"text","run":"r","text":"new"}));
+        receive(
+            &mut s,
+            json!({"type":"history","id":1,"messages":[{"role":"user","seq":2,"text":"old"}]}),
+        );
+        assert_eq!(s.log.view(40, 5), ["> old", "new"]);
+        assert_eq!(
+            s.submit("next", true),
+            Some(Request::Words {
+                id: 2,
+                run: "r".into(),
+                when: When::Interrupt,
+                text: "next".into()
+            })
+        );
+    }
+
+    #[test]
+    fn escaped_json_size_includes_the_request_envelope() {
+        let mut s = started();
+        assert!(s.submit(&"\"".repeat(524288), false).is_none());
+        assert!(matches!(
+            s.submit("more", false),
+            Some(Request::Words {
+                when: When::Follow,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_rejected_stop_cannot_restore_a_previously_selected_allow() {
+        let mut s = started();
+        ask(&mut s, 1, 1);
+        s.question().unwrap().rows(50, 8);
+        s.answer(Tab);
+        let stop = s.stop_or_close().unwrap();
+        receive(
+            &mut s,
+            json!({"type":"error","id":stop.id(),"run":null,"code":"invalid","cause":"Stop failed."}),
+        );
+        assert!(s.question().unwrap().fresh(50, 8));
+        assert!(s.answer(Enter).is_none());
+        s.question().unwrap().rows(50, 8);
+        assert!(matches!(
+            s.answer(Enter),
+            Some(Request::Decision { allow: false, .. })
+        ));
+    }
+}

@@ -125,12 +125,9 @@ SURFACE_CHECKS: dict[str, tuple[CheckSpec, ...]] = {
             safe=True,
         ),
     ),
-    "engine": (
-        CheckSpec(id="engine-check-ts", lane="engine", command=("bun", "run", "check:ts"), cwd="agent-runtime", safe=True),
-    ),
 }
 
-_SURFACE_ORDER: tuple[str, ...] = ("ci_scripts", "app", "core", "helper", "library", "engine")
+_SURFACE_ORDER: tuple[str, ...] = ("ci_scripts", "app", "core", "helper", "library")
 
 
 def _normalize_paths(paths: list[str]) -> tuple[str, ...]:

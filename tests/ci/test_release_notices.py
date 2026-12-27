@@ -17,7 +17,7 @@ import check_ported_notices as cpn
 HEAD = "| " + " | ".join(cpn.COLUMNS) + " |\n|" + " --- |" * len(cpn.COLUMNS) + "\n"
 ROW = "| Vendor | `vendor/` | example.org | MIT | `vendor/LICENSE` | None | `lina-server` | Keep. |\n"
 OWN = "| Path | What |\n| --- | --- |\n| `LICENSE` | Own. |\n"
-RELEASE = "LICENSE lina-server lina-agent-runtime\nvendor/LICENSE lina-server\ncore/LICENSE lina-server\n"
+RELEASE = "LICENSE lina-server\nvendor/LICENSE lina-server\ncore/LICENSE lina-server\n"
 TERMS = (REPO / "core/LICENSE").read_bytes()
 MIT_TEXT = (REPO / "LICENSE").read_bytes()
 MIT = "// SPDX-License-Identifier: MIT\n"
@@ -88,9 +88,7 @@ def test_a_row_with_no_notice_or_no_archive_fails(tmp_path, row, said):
 
 @pytest.mark.parametrize("path", ["vendor/LICENSE", "core/LICENSE", "LICENSE"])
 def test_a_required_notice_missing_from_the_server_release_fails(tmp_path, path):
-    release = RELEASE.replace(f"{path} lina-server\n", "") if path != "LICENSE" else RELEASE.replace(
-        "LICENSE lina-server lina-agent-runtime", "LICENSE lina-agent-runtime"
-    )
+    release = "".join(line for line in RELEASE.splitlines(keepends=True) if line.split()[0] != path)
     errors = cpn.check(_tree(tmp_path, {cpn.RELEASE_LIST: release}))
     assert errors == [f"{cpn.RELEASE_LIST}: the archive lina-server must carry {path} ({cpn.TABLE})"]
 

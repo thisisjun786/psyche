@@ -1,0 +1,10 @@
+{
+  "ref": "typed-judgment-module-map",
+  "kind": "Architecture review",
+  "date": "2026-12-28",
+  "finding": "Review assigns execution to Icarus, ranking to Moirai and Pieria, and later turn scoring to Cradle. Mnemosyne, Larnax and RIYA keep deterministic controls. OMP 19.4.4 review counted 16 sites including effort, planning and recall. TypeSafe checks top skills and abstention, Exa judges retrieved evidence, RouteLLM estimates model preference. Claude Code and OpenHands illustrate tool risk checks.",
+  "takeaway": "Separate risk from consent. Compare each recommendation with the rule at equal writing-model cost.",
+  "avoid": "Never delegate approval, treat TextJudge 0/1 as confidence or block every turn on unbounded calls.",
+  "limit": "Prior audit and external examples only. No Psyche performance win or automatic promotion is established.",
+  "url": "https://docs.typesafe.ai/cookbooks/skill_suggestion"
+}

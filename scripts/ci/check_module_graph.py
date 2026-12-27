@@ -17,7 +17,6 @@ GRAPH_PATH = "contracts/module-graph.json"
 EXPECTED_MODULES = frozenset({
     "core",
     "behavior-engine",
-    "agent-runtime",
     "cognition-engine",
     "world-engine",
     "storage-engine",
@@ -33,13 +32,11 @@ _CARGO_MANIFESTS = (
     ("core", "core/Cargo.toml"),
     ("storage-engine", "crates/storage/Cargo.toml"),
     ("cognition-engine", "crates/cognition/Cargo.toml"),
-    ("agent-runtime", "agent-runtime/Cargo.toml"),
     ("apps", "apps/native/Cargo.toml"),
     ("services", "services/node/Cargo.toml"),
     ("services", "services/telegram/Cargo.toml"),
 )
 _SCRIPT_SCANS = (
-    ("agent-runtime", "agent-runtime/lina", ("*.ts",)),
     ("apps", "apps/scripts", ("*.mjs", "*.ts")),
 )
 _IMPORT_RE = re.compile(
@@ -161,14 +158,6 @@ def check_repo(repo: Path) -> list[str]:
         errors.append(f"{GRAPH_PATH}: cycle detected: {' -> '.join(cycle)}")
 
     invariants = data.get("invariants", {})
-    if invariants.get("agent_runtime_only_contracts"):
-        runtime_deps = set(allowed.get("agent-runtime", ()))
-        extra_runtime = sorted(runtime_deps - {"contracts"})
-        if extra_runtime:
-            errors.append(
-                f"{GRAPH_PATH}: invariant violated: agent-runtime may depend only on contracts, "
-                f"found {', '.join(extra_runtime)}"
-            )
     isolated = list(invariants.get("isolated_group", ()))
     isolated_set = set(isolated)
     for mod in isolated:
@@ -195,7 +184,7 @@ def check_repo(repo: Path) -> list[str]:
                     f"(via path '{dep_path}')"
                 )
 
-    # Check relative cross-module imports in runtime entrypoints and app scripts.
+    # Check relative cross-module imports in app scripts.
     for owner, dir_rel, patterns in _SCRIPT_SCANS:
         scan_dir = repo / dir_rel
         if not scan_dir.is_dir():
@@ -227,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{error}", file=sys.stderr)
     if errors:
         return 1
-    print("check_module_graph: 10 modules acyclic; invariants and observed cross-module edges pass")
+    print(f"check_module_graph: {len(EXPECTED_MODULES)} modules acyclic; invariants and observed cross-module edges pass")
     return 0
 
 

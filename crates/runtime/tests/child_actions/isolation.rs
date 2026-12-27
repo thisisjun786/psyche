@@ -379,13 +379,13 @@ async fn reopening_an_old_private_call_neither_reissues_it_nor_starts_the_child(
         .find(|l| l.0.contains("private feeling"))
         .unwrap();
     note.0 = note.0.replace("private feeling", "inspect bridge");
-    for stage in ["question", "child_started"] {
+    for (stage, offset) in [("question", -1), ("question", 0), ("child_started", 1)] {
         let index = lines
             .iter()
             .position(|l| l.0.contains(&format!(r#""kind":"{stage}""#)))
             .unwrap();
         // ChildStarted and Allowed were committed in the same batch.
-        let end = index + usize::from(stage == "child_started");
+        let end = index.checked_add_signed(offset).unwrap();
         let copy = tempfile::tempdir().unwrap();
         let root = copy.path().to_owned();
         {
@@ -428,6 +428,14 @@ async fn reopening_an_old_private_call_neither_reissues_it_nor_starts_the_child(
         .await
         .unwrap();
         live.close().await.unwrap();
+        if offset < 0 {
+            assert!(
+                !journal(copy.path(), parent())
+                    .await
+                    .iter()
+                    .any(|i| matches!(i.event, Entry::Question { .. }))
+            );
+        }
         let requests = model.requests.lock().unwrap();
         assert!(!requests.is_empty());
         assert!(

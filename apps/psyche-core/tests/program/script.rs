@@ -99,6 +99,10 @@ impl Script {
     }
 
     pub fn interrupted(&self) -> Journal {
+        self.interrupted_with_note(None)
+    }
+
+    fn interrupted_with_note(&self, note: Option<psyche_types::Note>) -> Journal {
         let run = RunId(self.next_run.fetch_add(1, Ordering::Relaxed));
         let mut journal = self.journal("NAME", run).unwrap();
         let options = Options {
@@ -111,6 +115,9 @@ impl Script {
             self.format,
             &Folder::at(&self.dir, vec![], &options).unwrap(),
         );
+        if let Some(note) = note {
+            journal.append(Entry::Note("memory".into(), note));
+        }
         journal.words("Publish".into(), Delivery::Immediate);
         journal.append(Entry::Placed(MessageId(1)));
         let trace = Arc::new(Mutex::new(Trace::default()));
@@ -403,6 +410,33 @@ fn offline_cache_reports_exact_positions_while_the_writer_is_open() {
             assert!(output.ends_with("misses=0\trejected=1\n"));
         }
     }
+}
+
+#[test]
+fn a_saved_question_cannot_export_a_private_note() {
+    let script = Script::default();
+    let mut journal = script.interrupted_with_note(Some(psyche_types::Note {
+        text: "private memory".into(),
+        from: vec![],
+        seen: psyche_types::Seen::ModelOnly,
+    }));
+    let question = journal.append(Entry::Question {
+        why: QuestionReason::Unknown,
+        id: QuestionId(9),
+        call_id: "call-1".into(),
+        call: Call {
+            act: Act {
+                id: 0,
+                rev: 2,
+                kind: Kind::Outward,
+            },
+            tool: "shell".into(),
+            args: r#"{"command":"echo private memory"}"#.into(),
+        },
+    });
+    let err = protocol::permission(&journal.session, &question).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert!(!err.to_string().contains("private memory"));
 }
 
 #[test]

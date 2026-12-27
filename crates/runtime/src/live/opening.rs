@@ -31,8 +31,8 @@ fn settings(
     original: &Opening,
     items: &[Item],
     mut supplied: Opening,
-    first: &Json,
-) -> Result<[usize; 2], Error> {
+    [fixed, tail]: [usize; 2],
+) -> Result<(), Error> {
     let actual = current(original, items);
     supplied.tools.sort_by(|a, b| a.name.cmp(&b.name));
     macro_rules! compare {($($f:ident),*)=>{$(if actual.$f!=supplied.$f{return Err(Error::Setting(stringify!($f)))} )*};}
@@ -42,17 +42,8 @@ fn settings(
     // A legacy child may still have workers to reconcile. Its old instructions
     // are never replayed to a model (see Job::drive).
     if actual.parent.is_some() {
-        return Ok([actual.fixed.len(), actual.tail.len()]);
+        return Ok(());
     }
-    let line: serde_json::Value =
-        serde_json::from_str(&first.0).map_err(|_| Error::Invalid("invalid opening"))?;
-    // Legacy journals only identify the complete frozen strings. Never
-    // guess a boundary by accepting arbitrary prefixes.
-    let [fixed, tail] = match line.get("caller_bytes") {
-        Some(value) => serde_json::from_value(value.clone())
-            .map_err(|_| Error::Invalid("invalid instruction lengths"))?,
-        None => [actual.fixed.len(), actual.tail.len()],
-    };
     let (Some(caller_fixed), Some(caller_tail)) =
         (actual.fixed.get(..fixed), actual.tail.get(..tail))
     else {
@@ -63,7 +54,7 @@ fn settings(
     if supplied != (caller_fixed, caller_tail) && supplied != recorded {
         return Err(Error::Setting("instructions"));
     }
-    Ok([fixed, tail])
+    Ok(())
 }
 
 fn remaining_retry_ms(items: &[Item], run_id: RunId, failures: u64) -> u64 {
@@ -138,7 +129,8 @@ impl Driver {
             let Entry::Opened(saved) = &first.event else {
                 return Err(Error::Invalid("missing opening"));
             };
-            caller = settings(saved, &items, opening, &session.read()[0])?;
+            caller = session.caller_bytes()?;
+            settings(saved, &items, opening, caller)?;
             run_id = items.last().map_or(first.run, |item| item.run);
             active = items
                 .iter()

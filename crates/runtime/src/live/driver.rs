@@ -144,12 +144,19 @@ impl Driver {
                 let prior = self.run.acts[act.id as usize].0;
                 let (call_id, mut call) = self.call(prior)?;
                 call.act = *act;
-                entries.push(Entry::Question {
-                    id: QuestionId((self.session.read().len() + entries.len()) as u64 + 1),
-                    call_id,
-                    call,
-                    why,
-                });
+                if !psyche_record::copies_private_context(
+                    self.session.items()?,
+                    self.caller,
+                    &call_id,
+                    &call,
+                ) {
+                    entries.push(Entry::Question {
+                        id: QuestionId((self.session.read().len() + entries.len()) as u64 + 1),
+                        call_id,
+                        call,
+                        why,
+                    });
+                }
             }
         }
         if let Err(err) = self.session.record_batch(entries).await {

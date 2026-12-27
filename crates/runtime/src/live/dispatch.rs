@@ -111,29 +111,34 @@ impl Driver {
         }) else {
             return Ok(Status::Late);
         };
-        let Act { id, rev, .. } = call.act;
-        if self.run.acts.get(id as usize) != Some(&(call.act, Mark::Waiting))
+        if self.run.acts.get(call.act.id as usize) != Some(&(call.act, Mark::Waiting))
             || items
                 .iter()
                 .any(|i| matches!(i.event, Entry::QuestionClosed { id, .. } if id == q))
         {
             return Ok(Status::Late);
         }
+        let Act { id, rev, .. } = call.act;
         let (yes, event) = match decision {
             Decision::Yes => (true, Input::Yes { id, rev }),
             Decision::No => (false, Input::No { id, rev }),
         };
         let mut entries = vec![Entry::QuestionClosed { id: q, yes }];
         if !yes {
-            let (how, text) = match why {
-                QuestionWhy::Unknown => (Outcome::Unknown, "The earlier outcome is unknown."),
-                QuestionWhy::Permission => (Outcome::Blocked, "Permission denied."),
-            };
-            entries.extend(self.ordered_slots(vec![], Some((call.act, how, text)))?);
+            entries.extend(self.declined(call.act, *why)?);
         }
         self.transition(event, entries).await?;
         Ok(Status::Taken)
     }
+
+    fn declined(&self, act: Act, why: QuestionWhy) -> Result<Vec<Entry>, Error> {
+        let (how, text) = match why {
+            QuestionWhy::Unknown => (Outcome::Unknown, "The earlier outcome is unknown."),
+            QuestionWhy::Permission => (Outcome::Blocked, "Permission denied."),
+        };
+        self.ordered_slots(vec![], Some((act, how, text)))
+    }
+
     pub(in crate::live) async fn action(&mut self, effect: Do) -> Result<(), Error> {
         match effect {
             Do::Judge(a) => {
@@ -277,29 +282,44 @@ impl Driver {
                 let private =
                     psyche_record::copies_private_context(items, self.caller, &call_id, &call);
                 if !open {
+                    let why = if items
+                        .iter()
+                        .rev()
+                        .filter(|i| i.run == self.session.run())
+                        .find_map(|i| match i.event {
+                            Entry::Loop(Input::Checked { id, found }) if id == a.id => {
+                                Some(found == Found::CannotTell)
+                            }
+                            Entry::Loop(Input::Ask { id, .. }) if id == a.id => Some(false),
+                            _ => None,
+                        })
+                        .unwrap_or(false)
+                    {
+                        QuestionWhy::Unknown
+                    } else {
+                        QuestionWhy::Permission
+                    };
+                    if private {
+                        // No question exists to close. Deny a recovered ask
+                        // without creating a new copy of the private call.
+                        let entries = self.declined(a, why)?;
+                        self.transition(
+                            Input::No {
+                                id: a.id,
+                                rev: a.rev,
+                            },
+                            entries,
+                        )
+                        .await?;
+                        return self.settled().await;
+                    }
                     let id = QuestionId(self.session.read().len() as u64 + 1);
                     self.session
                         .record(Entry::Question {
                             id,
                             call_id,
                             call,
-                            why: if items
-                                .iter()
-                                .rev()
-                                .filter(|i| i.run == self.session.run())
-                                .find_map(|i| match i.event {
-                                    Entry::Loop(Input::Checked { id, found }) if id == a.id => {
-                                        Some(found == Found::CannotTell)
-                                    }
-                                    Entry::Loop(Input::Ask { id, .. }) if id == a.id => Some(false),
-                                    _ => None,
-                                })
-                                .unwrap_or(false)
-                            {
-                                QuestionWhy::Unknown
-                            } else {
-                                QuestionWhy::Permission
-                            },
+                            why,
                         })
                         .await?;
                 }

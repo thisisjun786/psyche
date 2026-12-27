@@ -152,6 +152,23 @@ fn private_text(text: &str, out: &mut Vec<String>) {
     }
 }
 
+impl<S: Store> Session<S> {
+    /// Byte lengths before instruction plugs contributed to the opening.
+    /// Legacy journals identify only the complete frozen strings.
+    pub fn caller_bytes(&self) -> Result<[usize; 2], StoreError> {
+        let invalid = StoreError::Damaged { seq: 1 };
+        let Some(Entry::Opened(opening)) = self.items()?.first().map(|i| &i.event) else {
+            return Err(invalid);
+        };
+        let first = self.read().first().ok_or_else(|| invalid.clone())?;
+        let line: Value = serde_json::from_str(&first.0).map_err(|_| invalid.clone())?;
+        match line.get("caller_bytes") {
+            Some(value) => serde_json::from_value(value.clone()).map_err(|_| invalid),
+            None => Ok([opening.fixed.len(), opening.tail.len()]),
+        }
+    }
+}
+
 /// Check direct copies before a call leaves its conversation. Only the
 /// shared host instructions are public. Caller boundaries come from the
 /// opening envelope. Inspect decoded strings without changing signed bytes.

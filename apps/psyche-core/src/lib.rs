@@ -17,6 +17,7 @@ mod forget;
 pub mod guides;
 mod hands;
 mod index;
+pub mod initiative;
 pub mod input;
 pub mod lines;
 pub mod listing;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{
-    Engine, HashMap, Owner, Ref, Said, SourceRef, Talk, WorkerError, moment, running, unsure,
+    Engine, HashMap, HashSet, Owner, PAGE, Ref, Said, SourceRef, Talk, WorkerError, moment,
+    running, unsure,
 };
 use psyche_outlets::{
     Cancel,
@@ -12,6 +13,40 @@ pub(super) struct Position {
     session: String,
     start: u64,
     end: u64,
+}
+
+/// Past has no cursor. Discard indexed revisions a page at a time while
+/// replaying stretches, keeping only new text and one clear-detection key.
+#[derive(Default)]
+pub(super) struct Fresh {
+    page: Vec<Said>,
+    pub witness: Option<Ref>,
+    pub lines: Vec<(Said, Vec<f32>)>,
+}
+
+impl Fresh {
+    async fn flush(&mut self, engine: &Engine, owner: &Owner) -> Result<(), WorkerError> {
+        if self.page.is_empty() {
+            return Ok(());
+        }
+        let refs: Vec<_> = self.page.iter().map(|l| l.source.clone()).collect();
+        let known: HashSet<_> = engine
+            .view
+            .lines(owner, &refs, 0)
+            .await
+            .map_err(unsure)?
+            .into_iter()
+            .map(|l| l.source)
+            .collect();
+        self.witness.get_or_insert_with(|| refs[0].clone());
+        self.lines.extend(
+            self.page
+                .drain(..)
+                .filter(|l| !known.contains(&l.source))
+                .map(|l| (l, vec![])),
+        );
+        Ok(())
+    }
 }
 
 fn convert(owner: &Owner, stretch: Stretch, place: &mut u64) -> Result<Vec<Said>, WorkerError> {
@@ -57,6 +92,7 @@ impl Engine {
         ended: &[(SourceRef, psyche_outlets::At)],
         known: &HashMap<SourceRef, Position>,
         cancel: &Cancel,
+        mut fresh: Option<&mut Fresh>,
     ) -> Result<(Vec<Talk>, HashMap<SourceRef, Position>), WorkerError> {
         let mut positions = HashMap::with_capacity(ended.len());
         let mut places = HashMap::<String, u64>::new();
@@ -90,7 +126,20 @@ impl Engine {
                     end: *place,
                 },
             );
-            talks.push(Talk { source, at, lines });
+            if let Some(new) = fresh.as_deref_mut() {
+                for line in lines {
+                    new.page.push(line);
+                    if new.page.len() == PAGE {
+                        running(cancel)?;
+                        new.flush(self, owner).await?;
+                    }
+                }
+            } else {
+                talks.push(Talk { source, at, lines });
+            }
+        }
+        if let Some(new) = fresh {
+            new.flush(self, owner).await?;
         }
         Ok((talks, positions))
     }

@@ -1,84 +1,13 @@
 // SPDX-License-Identifier: MIT
-//! `View::apply` ignores equal marks, and an indexed item's vector is immutable.
-//! Keep unnumbered lines until the next seat write, and recovered vectors for
-//! the life of this index. Never advance either durable cursor for a local change.
-use super::{Batch, Engine, Mark, Owner, Ref, Said, Unsure, WorkerError, record, unsure};
+//! Overlay pending comparisons on the durable view.
+use super::{Batch, Engine, Mark, Owner, Ref, Said, Unsure, WorkerError, unsure};
 use crate::mind::engine::link::Pairs;
 use crate::mind::{
     claim::{Moment, Span, Verdict},
     ports::{Difference, Hit, Impact, Inspection, Item, Kept, Scope, View, Walk},
-    recall::MemoryView,
 };
 use psyche_outlets::BoxFuture;
-use std::{collections::HashSet, sync::Arc};
-
-#[derive(Default)]
-pub(super) struct Supplement {
-    pub lines: Vec<(Said, Vec<f32>)>,
-    vectors: Batch,
-    index: Option<Arc<MemoryView>>,
-}
-
-impl Supplement {
-    pub async fn update(
-        &self,
-        owner: &Owner,
-        batch: &Batch,
-        new_lines: &HashSet<Ref>,
-        mark: Mark,
-    ) -> Result<Self, WorkerError> {
-        let mut vectors = self.vectors.clone();
-        let mut lines = if mark == batch.upto {
-            self.lines.clone()
-        } else {
-            vec![]
-        };
-        let fallen: HashSet<_> = batch.fallen.iter().map(|r| r.id.as_str()).collect();
-        lines.retain(|(line, _)| !fallen.contains(line.source.id.as_str()));
-        vectors
-            .claims
-            .retain(|(seq, _, _)| !fallen.contains(record(*seq).id.as_str()));
-        vectors
-            .said
-            .retain(|(l, _)| !fallen.contains(l.source.id.as_str()));
-        for row in &batch.said {
-            if let Some(old) = lines.iter_mut().find(|(l, _)| l.source == row.0.source) {
-                old.1.clone_from(&row.1);
-            } else if mark == batch.upto && new_lines.contains(&row.0.source) {
-                lines.push(row.clone());
-            } else if !new_lines.contains(&row.0.source)
-                && !row.1.is_empty()
-                && !self.lines.iter().any(|(l, _)| l.source == row.0.source)
-            {
-                vectors.said.push(row.clone());
-            }
-        }
-        vectors.claims.extend(
-            batch
-                .claims
-                .iter()
-                .filter(|(seq, _, v)| *seq <= mark.record && !v.is_empty())
-                .cloned(),
-        );
-        let mut next = Self {
-            lines,
-            vectors,
-            index: None,
-        };
-        if !next.lines.is_empty()
-            || !next.vectors.said.is_empty()
-            || !next.vectors.claims.is_empty()
-        {
-            let view = MemoryView::default();
-            let mut local = next.vectors.clone();
-            local.said.extend(next.lines.iter().cloned());
-            local.upto.record = 1;
-            view.apply(owner, &local).await.map_err(unsure)?;
-            next.index = Some(Arc::new(view));
-        }
-        Ok(next)
-    }
-}
+use std::sync::Arc;
 
 impl Engine {
     pub(in crate::mind::engine) fn read_view(
@@ -120,20 +49,12 @@ impl Engine {
 
     pub(in crate::mind::engine) fn combined(
         &self,
-        owner: &Owner,
+        _owner: &Owner,
         pairs: Pairs,
     ) -> Result<Arc<dyn View>, WorkerError> {
-        let extra = self
-            .sync
-            .0
-            .lock()
-            .map_err(|_| WorkerError("follow state".into()))?
-            .get(owner)
-            .and_then(|p| p.pending.index.clone());
-        Ok(if extra.is_some() || !pairs.0.is_empty() {
+        Ok(if !pairs.0.is_empty() {
             Arc::new(Combined {
                 base: self.view.clone(),
-                extra: extra.unwrap_or_default(),
                 pairs,
             })
         } else {
@@ -144,32 +65,20 @@ impl Engine {
 
 struct Combined {
     base: Arc<dyn View>,
-    extra: Arc<MemoryView>,
     pairs: Pairs,
 }
 
 type Reply<'a, T> = BoxFuture<'a, Result<T, Unsure>>;
-fn combine<'a>(
-    first: Reply<'a, Vec<Hit>>,
-    second: Reply<'a, Vec<Hit>>,
-    limit: usize,
-) -> Reply<'a, Vec<Hit>> {
-    Box::pin(async move {
-        let mut hits = first.await?;
-        hits.extend(second.await?);
-        hits.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.item.cmp(&b.item))
-        });
-        let mut seen = HashSet::new();
-        hits.retain(|h| seen.insert(h.item.clone()));
-        hits.truncate(limit);
-        Ok(hits)
-    })
-}
 
 impl View for Combined {
+    fn missing<'a>(
+        &'a self,
+        o: &'a Owner,
+        after: Option<&'a Item>,
+        limit: usize,
+    ) -> Reply<'a, Vec<Item>> {
+        self.base.missing(o, after, limit)
+    }
     // Inspections read claims, and every numbered claim is already in the base.
     fn walk<'a>(
         &'a self,
@@ -218,11 +127,7 @@ impl View for Combined {
         Box::pin(async { Err(Unsure("read only".into())) })
     }
     fn by_words<'a>(&'a self, o: &'a Owner, q: &'a str, s: Scope, l: usize) -> Reply<'a, Vec<Hit>> {
-        combine(
-            self.base.by_words(o, q, s, l),
-            self.extra.by_words(o, q, s, l),
-            l,
-        )
+        self.base.by_words(o, q, s, l)
     }
     fn by_meaning<'a>(
         &'a self,
@@ -231,18 +136,10 @@ impl View for Combined {
         s: Scope,
         l: usize,
     ) -> Reply<'a, Vec<Hit>> {
-        combine(
-            self.base.by_meaning(o, q, s, l),
-            self.extra.by_meaning(o, q, s, l),
-            l,
-        )
+        self.base.by_meaning(o, q, s, l)
     }
     fn by_time<'a>(&'a self, o: &'a Owner, q: Span, s: Scope, l: usize) -> Reply<'a, Vec<Hit>> {
-        combine(
-            self.base.by_time(o, q, s, l),
-            self.extra.by_time(o, q, s, l),
-            l,
-        )
+        self.base.by_time(o, q, s, l)
     }
     fn by_links<'a>(
         &'a self,
@@ -252,23 +149,10 @@ impl View for Combined {
         s: Scope,
         l: usize,
     ) -> Reply<'a, Vec<Hit>> {
-        combine(
-            self.base.by_links(o, q, n, s, l),
-            self.extra.by_links(o, q, n, s, l),
-            l,
-        )
+        self.base.by_links(o, q, n, s, l)
     }
     fn lines<'a>(&'a self, o: &'a Owner, q: &'a [Ref], n: usize) -> Reply<'a, Vec<Said>> {
-        Box::pin(async move {
-            let mut lines = self.base.lines(o, q, n).await?;
-            lines.extend(self.extra.lines(o, q, n).await?);
-            lines.sort_by(|a, b| {
-                (&a.session, a.place, &a.source).cmp(&(&b.session, b.place, &b.source))
-            });
-            let mut seen = HashSet::new();
-            lines.retain(|l| seen.insert(l.source.clone()));
-            Ok(lines)
-        })
+        self.base.lines(o, q, n)
     }
     fn claims_at<'a>(
         &'a self,
@@ -301,6 +185,7 @@ impl View for Combined {
 mod tests {
     use super::*;
     use crate::mind::claim::{Claim, Kind, Quote, Relation};
+    use crate::mind::recall::MemoryView;
     use psyche_outlets::seat_test::block;
 
     fn claim(kind: Kind, holder: &str, object: &str) -> Claim {
@@ -357,7 +242,6 @@ mod tests {
         block(base.apply(&owner, &batch)).unwrap();
         let view = Combined {
             base,
-            extra: Arc::default(),
             pairs: Pairs([(1, 2)].into()),
         };
         (owner, view)
@@ -405,7 +289,6 @@ mod tests {
         block(base.apply(&owner, &batch)).unwrap();
         let view = Combined {
             base,
-            extra: Arc::default(),
             pairs: Pairs::default(),
         };
         let read = Inspection {

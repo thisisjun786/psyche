@@ -193,6 +193,21 @@ fn lists_and_partial_names_cannot_establish_identity() {
 }
 
 #[test]
+fn names_written_without_spaces_can_still_be_linked() {
+    for (text, labels) in [
+        ("张三就是阿三", ["张三", "阿三"]),
+        ("본명은 로버트이고 별명은 밥", ["로버트", "밥"]),
+    ] {
+        let m = material(vec![fact(1, text, &labels)]);
+        assert!(super::identity::assertion(&m.fresh[0].claim), "{text}");
+        let t = Concept::default();
+        let q = t.ask(&m, NOW).remove(0);
+        let reply = answer(json!([decision(0, "same_as", text)]));
+        assert_eq!(t.read(&m, &q, &reply, NOW).unwrap().claims.len(), 1);
+    }
+}
+
+#[test]
 fn a_hyphen_inside_a_word_does_not_link_two_names() {
     for (text, labels) in [
         ("Mary-Jane", ["Mary", "Jane"]),

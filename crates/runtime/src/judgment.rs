@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: MIT
+//! Bounded, read-only estimates for engines. The host binds one dedicated
+//! model path and owns source visibility, accounting and the stop signal.
+pub use crate::drive::receipts::JudgmentReceipt;
+use crate::host::dispatch::{Clock, SystemClock};
+use psyche_outlets::{At, BoxFuture, Cancel, judgment::*};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Once},
+};
+
+/// Implement on a run-local host. Checks must be local and nonblocking.
+pub trait JudgmentHost: Send + Sync {
+    /// Authorize the full snapshot, including owner, visibility and revision.
+    /// Return false on withdrawal or uncertainty.
+    fn is_current(&self, scope: &JudgmentScope) -> bool;
+    /// Append to private usage accounting, never to the conversation.
+    fn record(&self, scope: &JudgmentScope, receipt: &JudgmentReceipt);
+    /// Notify the operator and stop the run and its external workers.
+    fn alert_and_stop(&self, scope: &JudgmentScope);
+}
+
+pub struct JudgmentRunner {
+    provider: Option<Arc<dyn JudgmentProvider>>,
+    host: Arc<dyn JudgmentHost>,
+    clock: SystemClock,
+    outage: Cancel,
+    alert: Once,
+}
+
+impl JudgmentRunner {
+    pub fn new(provider: Option<Arc<dyn JudgmentProvider>>, host: Arc<dyn JudgmentHost>) -> Self {
+        Self {
+            provider,
+            host,
+            clock: SystemClock::default(),
+            outage: Cancel::default(),
+            alert: Once::new(),
+        }
+    }
+
+    fn check(&self, scope: &JudgmentScope, cancel: &Cancel) -> Result<(), JudgmentError> {
+        if self.outage.is_cancelled() {
+            cancel.cancel();
+            return Err(JudgmentError::GatewayOutage);
+        }
+        if cancel.is_cancelled() {
+            return Err(JudgmentError::Cancelled);
+        }
+        if !self.host.is_current(scope) {
+            return Err(JudgmentError::StaleRevision);
+        }
+        Ok(())
+    }
+
+    async fn run(
+        &self,
+        request: JudgmentBatchRequest,
+        cancel: &Cancel,
+    ) -> Result<Vec<JudgmentOutcome>, JudgmentError> {
+        request.validate()?;
+        let scope = request.questions[0].scope.clone();
+        self.check(&scope, cancel)?;
+        let count = request.questions.len();
+        let timed_out = || vec![Err(FallbackReason::TimedOut); count];
+        if self.clock.now() >= scope.deadline {
+            return Ok(timed_out());
+        }
+        let Some(provider) = self
+            .provider
+            .as_deref()
+            .filter(|p| p.model_path() == scope.model_path)
+        else {
+            return Ok(vec![Err(FallbackReason::Unconfigured); count]);
+        };
+        let mut outcomes = vec![Err(FallbackReason::UnsupportedPrimitive); count];
+        let mut positions = Vec::new();
+        let mut questions = Vec::new();
+        for (index, q) in request.questions.into_iter().enumerate() {
+            if !matches!(q.primitive, Primitive::Box { .. }) || provider.supports_box() {
+                positions.push(index);
+                questions.push(q);
+            }
+        }
+        let cap = provider.batch_cap().get();
+        for (chunk, indices) in questions.chunks(cap).zip(positions.chunks(cap)) {
+            self.check(&scope, cancel)?;
+            let now = self.clock.now();
+            if now >= scope.deadline {
+                return Ok(timed_out());
+            }
+            let mut attempt = Attempt::new(self.host.as_ref(), &scope, chunk);
+            let result = self.send(provider, chunk, cancel, &mut attempt, now).await;
+            attempt.receipt.outcomes = match &result {
+                Ok(answers) => Ok(answers
+                    .iter()
+                    .map(|a| a.as_ref().map(|_| ()).map_err(|&e| e))
+                    .collect()),
+                Err(error) => Err(*error),
+            };
+            for (&index, answer) in indices.iter().zip(result?) {
+                outcomes[index] = answer;
+            }
+        }
+        self.check(&scope, cancel)?;
+        if self.clock.now() >= scope.deadline {
+            return Ok(timed_out());
+        }
+        Ok(outcomes)
+    }
+
+    async fn send(
+        &self,
+        provider: &dyn JudgmentProvider,
+        chunk: &[JudgmentQuestion],
+        cancel: &Cancel,
+        attempt: &mut Attempt<'_>,
+        now: At,
+    ) -> Result<Vec<JudgmentOutcome>, JudgmentError> {
+        let scope = attempt.scope;
+        let limit = At(now.0.saturating_add(500)).min(scope.deadline);
+        let response = tokio::select! {
+            biased;
+            // Collect already available billing and gateway health first.
+            // Cancellation and time are checked again before releasing advice.
+            response = provider.send(chunk, cancel) => response,
+            _ = self.outage.cancelled() => {
+                cancel.cancel();
+                return Err(JudgmentError::GatewayOutage);
+            },
+            _ = cancel.cancelled() => return Err(JudgmentError::Cancelled),
+            _ = self.clock.until(limit) => return Ok(vec![Err(FallbackReason::TimedOut);chunk.len()]),
+        };
+        attempt.receipt.usage = response.usage;
+        let answers = match response.answers {
+            Err(ProviderError::GatewayOutage) => {
+                self.outage.cancel();
+                cancel.cancel();
+                self.alert.call_once(|| self.host.alert_and_stop(scope));
+                return Err(JudgmentError::GatewayOutage);
+            }
+            Err(ProviderError::Transient) => vec![Err(FallbackReason::Transient); chunk.len()],
+            Ok(answers) => reconcile(chunk, answers),
+        };
+        self.check(scope, cancel)?;
+        if self.clock.now() >= limit {
+            return Ok(vec![Err(FallbackReason::TimedOut); chunk.len()]);
+        }
+        Ok(answers)
+    }
+}
+
+impl JudgmentOutlet for JudgmentRunner {
+    fn batch_cap(&self) -> Option<std::num::NonZeroUsize> {
+        self.provider.as_ref().map(|provider| provider.batch_cap())
+    }
+
+    fn judge<'a>(
+        &'a self,
+        request: JudgmentBatchRequest,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
+        Box::pin(self.run(request, cancel))
+    }
+}
+
+fn reconcile(chunk: &[JudgmentQuestion], answers: Vec<(u64, Judgment)>) -> Vec<JudgmentOutcome> {
+    let invalid = || vec![Err(FallbackReason::InvalidResponse); chunk.len()];
+    if answers.len() != chunk.len() {
+        return invalid();
+    }
+    let mut by_id: HashMap<_, _> = answers.into_iter().collect();
+    if by_id.len() != chunk.len() || !chunk.iter().all(|q| by_id.contains_key(&q.id)) {
+        return invalid();
+    }
+    chunk
+        .iter()
+        .map(|q| {
+            let answer = by_id.remove(&q.id).ok_or(FallbackReason::InvalidResponse)?;
+            let confidence = answer
+                .confidence(&q.primitive)
+                .ok_or(FallbackReason::InvalidResponse)?;
+            if confidence < q.min_confidence {
+                return Err(FallbackReason::LowConfidence);
+            }
+            Ok(answer)
+        })
+        .collect()
+}
+
+// A caller can drop the future at its own deadline. Preserve a measurement
+// even when the provider has not reported any counts.
+struct Attempt<'a> {
+    host: &'a dyn JudgmentHost,
+    scope: &'a JudgmentScope,
+    receipt: JudgmentReceipt,
+}
+
+impl<'a> Attempt<'a> {
+    fn new(
+        host: &'a dyn JudgmentHost,
+        scope: &'a JudgmentScope,
+        questions: &[JudgmentQuestion],
+    ) -> Self {
+        Self {
+            host,
+            scope,
+            receipt: JudgmentReceipt {
+                question_ids: questions.iter().map(|q| q.id).collect(),
+                outcomes: Err(JudgmentError::Cancelled),
+                usage: None,
+            },
+        }
+    }
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        self.host.record(self.scope, &self.receipt);
+    }
+}

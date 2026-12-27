@@ -282,7 +282,7 @@
         240
       ],
       "proof": {
-        "commit": "f49548a65f8cf8f7fd79c6e13b58ca5df8d30482",
+        "commit": "418a4676249ecb3ea7896fa89d918bfc70beff41",
         "checked_at": "2026-12-28",
         "evidence": "cargo nextest run --locked --workspace 2632 passed, 63 skipped. 20 doctests. Child write parity and two live variants. PG 18.7 RLS, withdrawal, dump restore and upgrade passed."
       }

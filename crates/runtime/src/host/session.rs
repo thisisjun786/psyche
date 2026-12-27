@@ -10,8 +10,8 @@ use psyche_types::{
 };
 use std::collections::HashSet;
 
-// Names are unique across the assembly. Each success contributes one
-// contiguous group, separated from the next turn by at least Placed.
+// For unranked answers each plug contributes one contiguous group.
+// Ranked offers can interleave, so also compare individual retained notes.
 fn previous<'a>(items: &'a [Item], name: &str, gone: &Gone) -> Vec<&'a Note> {
     let Some(last) = items
         .iter()
@@ -66,6 +66,41 @@ pub enum Placement {
     NeedsCompaction,
     /// A retained note or summary no longer suits this audience. Rebuild first.
     UnavailableHistory,
+}
+
+// Rebuild delivery only from named notes still in the projected request.
+// A summary has its own lineage. Its anonymous notes cannot credit a plug.
+fn retained_notes(
+    items: &[Item],
+    gone: &Gone,
+    allowed: impl Fn(&[SourceRef]) -> bool,
+) -> Option<Notes> {
+    let mut retained = Notes::new();
+    let summary = items.iter().rev().find_map(|i| match &i.event {
+        Entry::Shortened(s) => Some(s),
+        _ => None,
+    });
+    if let Some(s) = summary
+        && (!survives(&s.from, gone)
+            || !allowed(&s.from)
+            || s.notes
+                .iter()
+                .any(|n| survives(&n.from, gone) && !allowed(&n.from)))
+    {
+        return None;
+    }
+    let cut = summary.map_or(0, |s| s.cut);
+    for item in items.iter().filter(|i| i.seq > cut) {
+        if let Entry::Note(name, note) = &item.event
+            && survives(&note.from, gone)
+        {
+            if !allowed(&note.from) {
+                return None;
+            }
+            retained.push((name.clone(), note.clone()));
+        }
+    }
+    Some(retained)
 }
 
 type Restore<'a> = dyn Fn(&SessionKey, &[(String, Note)]) + Sync + 'a;
@@ -223,12 +258,16 @@ impl<S: Store> SessionOutlets<'_, S> {
             words: words.ok_or(Error::Sequence)?,
         };
         // Do not invoke heard while a provider result slot is still open.
-        let last = items.last().ok_or(Error::Sequence)?;
-        items.push(Item {
-            seq: last.seq.checked_add(1).ok_or(Error::Sequence)?,
-            event: Entry::Placed(id),
-            ..*last
-        });
+        if policy.is_some() {
+            // Replay the prospective placement so the meter includes the
+            // new words with the same message boundaries as the real send.
+            let last = items.last().ok_or(Error::Sequence)?;
+            items.push(Item {
+                seq: last.seq.checked_add(1).ok_or(Error::Sequence)?,
+                event: Entry::Placed(id),
+                ..*last
+            });
+        }
         let (_, request, _) = psyche_model::replay::replay(self.session.key(), &items)
             .map_err(|_| Error::Sequence)?;
         let gone = known(&items);
@@ -236,30 +275,10 @@ impl<S: Store> SessionOutlets<'_, S> {
         let key = self.session.key();
         let guard = if let Some(policy) = policy {
             let allowed = |refs: &[SourceRef]| refs.iter().all(|s| policy.allows(&input, s));
-            let summary = items.iter().rev().find_map(|i| match &i.event {
-                Entry::Shortened(s) => Some(s),
-                _ => None,
-            });
-            if let Some(s) = summary
-                && (!survives(&s.from, &gone)
-                    || !allowed(&s.from)
-                    || s.notes
-                        .iter()
-                        .any(|n| survives(&n.from, &gone) && !allowed(&n.from)))
-            {
+            let Some(notes) = retained_notes(&items, &gone, allowed) else {
                 return Ok(Placement::UnavailableHistory);
-            }
-            let cut = summary.map_or(0, |s| s.cut);
-            for item in items.iter().filter(|i| i.seq > cut) {
-                if let Entry::Note(name, note) = &item.event
-                    && survives(&note.from, &gone)
-                {
-                    if !allowed(&note.from) {
-                        return Ok(Placement::UnavailableHistory);
-                    }
-                    retained.push((name.clone(), note.clone()));
-                }
-            }
+            };
+            retained = notes;
             restore(key, &retained);
             Some(Collection {
                 key,
@@ -278,6 +297,7 @@ impl<S: Store> SessionOutlets<'_, S> {
         }
         batch.push(Entry::Placed(id));
         let mut offers = Notes::new();
+        let mut preview = Notes::new();
         for (name, notes) in report.value {
             if notes.is_empty() {
                 continue;
@@ -294,18 +314,33 @@ impl<S: Store> SessionOutlets<'_, S> {
                 continue;
             }
             for note in notes {
-                if policy.is_none() || survives(&note.from, &gone) {
-                    offers.push((name.clone(), note));
+                let Some(policy) = policy else {
+                    batch.push(Entry::Note(name.clone(), note));
+                    continue;
+                };
+                if !survives(&note.from, &gone)
+                    || !note.from.iter().all(|s| policy.allows(&input, s))
+                {
+                    continue;
                 }
+                // Compare and meter the masked representation. Only the
+                // writer applies that transformation to the original note.
+                let stored = Note {
+                    text: self.session.stored_text(&note.text),
+                    ..note.clone()
+                };
+                if !stored.from.is_empty()
+                    && retained
+                        .iter()
+                        .any(|(plug, old)| plug == &stored_name && old == &stored)
+                {
+                    continue;
+                }
+                preview.push((name.clone(), stored));
+                offers.push((name.clone(), note));
             }
         }
         if let Some(policy) = policy {
-            // Meter the masked representation. Keep the original for the writer,
-            // which masks exactly once and preserves the original attribution.
-            let mut preview = offers.clone();
-            for (_, note) in &mut preview {
-                note.text = self.session.stored_text(&note.text);
-            }
             let Ok(indices) = policy.select(&input, request, &preview) else {
                 return Ok(Placement::NeedsCompaction);
             };
@@ -317,8 +352,6 @@ impl<S: Store> SessionOutlets<'_, S> {
                 }
                 batch.push(Entry::Note(name.clone(), note.clone()));
             }
-        } else {
-            add_notes(&mut batch, offers);
         }
         if self.cancel.is_cancelled() {
             return Err(Error::Cancelled);
@@ -575,14 +608,15 @@ mod selection_tests {
         }
         fn at<'a>(
             &'a self,
-            _: &'a HeardIn,
+            input: &'a HeardIn,
             _: &'a Cx,
         ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
             Box::pin(async move {
                 let mut visible = self.0.lock().unwrap();
                 let mut notes = vec![];
                 for span in ["0..5", "6..9"] {
-                    if !visible.iter().any(|s| s == span) {
+                    // A stateless source can offer the whole group again.
+                    if input.words == "ask 2" || !visible.iter().any(|s| s == span) {
                         visible.push(span.into());
                         notes.push(Note {
                             text: span.into(),
@@ -599,10 +633,10 @@ mod selection_tests {
         }
     }
 
-    struct Pick<'a>(&'a (dyn Fn() + Sync));
+    struct Pick<'a>(&'a (dyn Fn() -> Result<(), NeedsCompaction> + Sync));
     impl SelectNotes for Pick<'_> {
-        fn allows(&self, _: &HeardIn, _: &SourceRef) -> bool {
-            true
+        fn allows(&self, input: &HeardIn, _: &SourceRef) -> bool {
+            input.words != "new audience"
         }
         fn select(
             &self,
@@ -614,7 +648,7 @@ mod selection_tests {
                 request.messages.last().unwrap().blocks.last(),
                 Some(&Block::Text(input.words.clone()))
             );
-            (self.0)();
+            (self.0)()?;
             Ok((0..candidates.len().min(1)).collect())
         }
     }
@@ -645,6 +679,7 @@ mod selection_tests {
                 if id <= 2 {
                     assert_eq!(*memory.0.lock().unwrap(), old)
                 }
+                Ok(())
             };
             assert_eq!(
                 host.place_with(MessageId(id), &Pick(&check), &restore)
@@ -727,6 +762,7 @@ mod selection_tests {
                 } else {
                     std::fs::rename(&path, &moved).unwrap()
                 }
+                Ok(())
             };
             let result = SessionOutlets {
                 session: &mut session,
@@ -749,11 +785,58 @@ mod selection_tests {
                 plugs: &dispatcher,
                 cancel: &Cancel::default(),
             }
-            .place_with(MessageId(1), &Pick(&|| {}), &restore)
+            .place_with(MessageId(1), &Pick(&|| Ok(())), &restore)
             .await
             .unwrap();
             assert_eq!(outcome, Placement::Recorded);
             assert_eq!(*memory.0.lock().unwrap(), ["0..5"]);
         }
+    }
+
+    #[tokio::test]
+    async fn shortening_requests_and_changed_audiences_leave_words_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = open(&dir.path().join("journal")).await;
+        let memory = Memory::default();
+        let dispatcher = Dispatcher::new(Plugs {
+            heard: vec![Box::new(memory.clone())],
+            ..Default::default()
+        })
+        .unwrap();
+        let restore = |key: &SessionKey, notes: &[(String, Note)]| memory.restore(key, notes);
+        let mut host = SessionOutlets {
+            session: &mut session,
+            plugs: &dispatcher,
+            cancel: &Cancel::default(),
+        };
+        host.session.record(words(1)).await.unwrap();
+        let compact = Pick(&|| Err(NeedsCompaction));
+        assert_eq!(
+            host.place_with(MessageId(1), &compact, &restore)
+                .await
+                .unwrap(),
+            Placement::NeedsCompaction
+        );
+        assert!(memory.0.lock().unwrap().is_empty());
+        let accept = Pick(&|| Ok(()));
+        assert_eq!(
+            host.place_with(MessageId(1), &accept, &restore)
+                .await
+                .unwrap(),
+            Placement::Recorded
+        );
+        let pending = Entry::Words(Message {
+            id: MessageId(2),
+            delivery: Delivery::Immediate,
+            text: "new audience".into(),
+        });
+        host.session.record(pending.clone()).await.unwrap();
+        assert_eq!(
+            host.place_with(MessageId(2), &accept, &restore)
+                .await
+                .unwrap(),
+            Placement::UnavailableHistory
+        );
+        assert_eq!(host.session.items().unwrap().last().unwrap().event, pending);
     }
 }

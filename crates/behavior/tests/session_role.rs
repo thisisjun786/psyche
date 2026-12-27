@@ -1,8 +1,8 @@
-use psyche_behavior::{Behavior, Definition, Invalid};
+use psyche_behavior::{Behavior, Context, Definition, Invalid};
 use psyche_outlets::{
     At, Cancel, Json, Owner,
     model::Tool,
-    outlets::{Cx, Instructing, OpeningIn, Outlet, Plug},
+    outlets::{Cx, HeardIn, Instructing, Note, OpeningIn, Outlet, Plug, Seen, SourceRef},
     seat_test::block,
 };
 
@@ -115,6 +115,30 @@ fn both_instruction_parts_are_frozen_for_one_owner_and_session() {
     let first = block(agent.at(&input, &clock(0))).unwrap();
     assert_eq!(first.fixed, ROLE.compile(&["measure"]).unwrap());
     assert_eq!(first.session, text);
+    let notes = Context::new(owner(), |_, cx| {
+        let (text, page) = if cx.now == At(0) {
+            ("Morning, quiet. Last survey found two oaks.", "east")
+        } else {
+            ("Evening, cheerful. Last survey found three elms.", "west")
+        };
+        Ok(vec![Note {
+            text: text.into(),
+            from: vec![SourceRef {
+                id: page.into(),
+                revision: 1,
+            }],
+            seen: Seen::ModelOnly,
+        }])
+    });
+    let turn = HeardIn {
+        owner: owner(),
+        session: input.session.clone(),
+        words: "Report".into(),
+    };
+    let before = block(notes.at(&turn, &clock(0))).unwrap();
+    let after = block(notes.at(&turn, &clock(86_400_000))).unwrap();
+    assert_ne!(before[0].text, after[0].text);
+    assert_ne!(before[0].from, after[0].from);
     assert_eq!(block(agent.at(&input, &clock(86_400_000))).unwrap(), first);
 
     input.session = "another".into();

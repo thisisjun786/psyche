@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MIT
+//! One private directory per installation. A set's timestamp is part of the seal.
+use super::{Error, Ledger, Plan, Result, Review, Scratch};
+use crate::large_files::LargeFiles;
+use std::{
+    fs::{self, File},
+    num::{NonZeroU64, NonZeroUsize},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio_postgres::Client;
+use uuid::Uuid;
+
+pub struct Backups {
+    root: PathBuf,
+    directory: File,
+    plan: Plan,
+    log: Ledger,
+    interval: NonZeroU64,
+    keep: NonZeroUsize,
+}
+
+fn stamp(id: &str) -> Option<u64> {
+    let digits = id.strip_prefix("set-")?;
+    if digits.len() != 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+fn now() -> Result<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| d.as_nanos().try_into().ok())
+        .ok_or_else(|| Error::Mismatch("system clock".into()))
+}
+
+impl Backups {
+    /// Serialize listing, rotation, restore and update across processes.
+    pub fn open(
+        root: &Path,
+        plan: Plan,
+        log: Ledger,
+        interval_seconds: NonZeroU64,
+        keep: NonZeroUsize,
+    ) -> Result<Self> {
+        let directory = File::open(root)?;
+        directory.try_lock().map_err(|_| Error::Busy)?;
+        Ok(Self {
+            root: root.into(),
+            directory,
+            plan,
+            log,
+            interval: interval_seconds,
+            keep,
+        })
+    }
+
+    pub fn list(&self) -> Result<Vec<String>> {
+        let mut sets = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if let Some(id) = name.to_str().filter(|v| stamp(v).is_some()) {
+                if !entry.file_type()?.is_dir() {
+                    return Err(Error::Mismatch(id.into()));
+                }
+                sets.push(id.to_owned());
+            }
+        }
+        sets.sort_unstable();
+        Ok(sets)
+    }
+
+    fn named(&self, id: &str) -> Plan {
+        let mut plan = self.plan.clone();
+        plan.set_id = Some(id.to_owned());
+        plan
+    }
+
+    fn existing(&self, id: &str) -> Result<PathBuf> {
+        if stamp(id).is_none()
+            || !self
+                .root
+                .join(id)
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir())
+        {
+            return Err(Error::Mismatch("backup identifier".into()));
+        }
+        Ok(self.root.join(id))
+    }
+
+    pub async fn verify(&self, id: &str) -> Result<()> {
+        self.named(id).verify(&self.existing(id)?, &self.log).await
+    }
+
+    pub async fn restore(&self, target: &mut Client, id: &str, dest: &Path) -> Result<Review> {
+        self.named(id)
+            .restore(target, &self.existing(id)?, dest, &self.log)
+            .await
+    }
+
+    fn publish(&self, stage: &Path, id: &str) -> Result<()> {
+        fs::rename(stage, self.root.join(id))?;
+        self.directory.sync_all()?;
+        Ok(())
+    }
+
+    /// Missing an entire scheduled interval merits a notice on the next run.
+    pub fn overdue(&self) -> Result<bool> {
+        let time = now()?;
+        Ok(self.list()?.last().is_some_and(|id| {
+            time.saturating_sub(stamp(id).unwrap()) / 1_000_000_000
+                >= self.interval.get().saturating_mul(2)
+        }))
+    }
+
+    fn next(&self, force: bool) -> Result<Option<String>> {
+        let time = now()?;
+        if let Some(last) = self.list()?.last() {
+            let elapsed = time
+                .checked_sub(stamp(last).unwrap())
+                .ok_or_else(|| Error::Mismatch("backup time ahead of clock".into()))?;
+            if !force && elapsed / 1_000_000_000 < self.interval.get() {
+                return Ok(None);
+            }
+            if elapsed == 0 {
+                return Err(Error::Busy);
+            }
+        }
+        Ok(Some(format!("set-{time:020}")))
+    }
+
+    /// One scheduler tick. Manual runs bypass the interval, never the checks.
+    pub async fn run(
+        &mut self,
+        source: &mut Client,
+        files: &LargeFiles,
+        force: bool,
+    ) -> Result<Option<String>> {
+        let next = self.next(force)?;
+        if let Some(id) = &next {
+            let scratch = Scratch::new(&self.root)?;
+            let stage = scratch.0.join("set");
+            let plan = self.named(id);
+            plan.capture(source, files, &stage, &self.log).await?;
+            plan.verify(&stage, &self.log).await?;
+            self.publish(&stage, id)?;
+        }
+        let sets = self.list()?;
+        let excess = sets.len().saturating_sub(self.keep.get());
+        // Check the entire rotation before removing even one fallback. Retry a
+        // failed prune on the next tick even when no new capture is due.
+        if excess > 0 {
+            for id in &sets {
+                self.verify(id).await?;
+            }
+            for id in &sets[..excess] {
+                let retired = self.root.join(format!(".retired-{}", Uuid::new_v4()));
+                fs::rename(self.existing(id)?, &retired)?;
+                self.directory.sync_all()?;
+                fs::remove_dir_all(retired)?;
+            }
+        } else if next.is_none()
+            && let Some(last) = sets.last()
+        {
+            self.verify(last).await?;
+        }
+        Ok(next)
+    }
+
+    /// Publish the rehearsed set before replacing the executable, even when
+    /// its health check subsequently fails. Rotation waits for a normal tick.
+    pub async fn upgrade(
+        &mut self,
+        source: &mut Client,
+        trial: &mut Client,
+        files: &LargeFiles,
+        install: impl FnOnce() -> Result<()>,
+    ) -> Result<String> {
+        let id = self.next(true)?.ok_or(Error::Busy)?;
+        let scratch = Scratch::new(&self.root)?;
+        let stage = scratch.0.join("set");
+        self.named(&id)
+            .upgrade(source, trial, files, &stage, &self.log, async |_| {
+                self.publish(&stage, &id)?;
+                install()
+            })
+            .await?;
+        Ok(id)
+    }
+}

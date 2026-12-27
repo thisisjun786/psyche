@@ -872,6 +872,11 @@ fn only_the_note_of_a_day_is_taken_out_of_a_step() {
         let label = format!("Read the label (Written on {inside}) aloud.");
         assert_eq!(ask::undated(&label), label);
     }
+    let stamp = ask::dated(&s, "Now.".into(), MIDNIGHT);
+    let stamp = stamp.strip_prefix("Now. ").unwrap();
+    assert_eq!(ask::undated(stamp), "");
+    assert_eq!(ask::undated(&format!("{stamp} Read it.")), "Read it.");
+    assert_eq!(ask::undated(&format!("Read {stamp} it.")), "Read it.");
     let noted = ask::dated(&s, label.into(), MIDNIGHT);
     assert_ne!(noted, label);
     assert_eq!(ask::undated(&noted), label);
@@ -888,6 +893,32 @@ fn only_the_note_of_a_day_is_taken_out_of_a_step() {
 fn only_the_day_differs_when_nothing_else_was_said() {
     for (old, new, same) in [
         ("오늘날 종이를 본다.", "어제날 종이를 본다.", false),
+        ("오늘은「오늘」을 쓴다.", "어제는「모레」을 쓴다.", false),
+        (
+            "오늘은 [오늘] 칸을 본다.",
+            "어제는 [어제] 칸을 본다.",
+            false,
+        ),
+        (
+            "Read today's sign 'Visitors' entrance now'.",
+            "Read yesterday's sign 'Visitors' entrance then'.",
+            false,
+        ),
+        (
+            "Read today's sign ‘Visitors’ entrance now’.",
+            "Read yesterday's sign ‘Visitors’ entrance then’.",
+            false,
+        ),
+        (
+            "Read today's sign'now'.",
+            "Read yesterday's sign'then'.",
+            false,
+        ),
+        (
+            "Read today’s sign ‘Visitors’ entrance now’.",
+            "Read yesterday’s sign ‘Visitors’ entrance now’.",
+            true,
+        ),
         ("이따금 고개를 든다.", "어제금 고개를 든다.", false),
         ("막을 오늘보다 올린다.", "막을 어제보다 올린다.", true),
         (

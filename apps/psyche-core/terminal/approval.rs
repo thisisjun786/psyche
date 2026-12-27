@@ -15,8 +15,20 @@ pub struct Question {
 
 impl Question {
     pub fn new(tool: &str, arguments: &str, unknown: bool) -> Self {
+        // Invisible joiners and unusual spaces can distinguish two file names.
+        let mut text = String::new();
+        for c in printable(&format!("{tool}\n{arguments}")).chars() {
+            if c != '\n'
+                && c != ' '
+                && (c.is_whitespace() || unicode_width::UnicodeWidthChar::width(c) == Some(0))
+            {
+                text.extend(c.escape_unicode());
+            } else {
+                text.push(c);
+            }
+        }
         Self {
-            text: printable(&format!("{tool}\n{arguments}")),
+            text,
             unknown,
             size: (0, 0),
             lines: Vec::new(),
@@ -24,6 +36,12 @@ impl Question {
             painted: false,
             allow: false,
         }
+    }
+
+    pub fn restart(&mut self) {
+        self.size = (0, 0);
+        self.allow = false;
+        self.painted = false;
     }
 
     pub fn fresh(&self, cols: usize, height: usize) -> bool {
@@ -138,6 +156,18 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_letters_can_take_two_cells_even_with_a_narrow_width_table() {
+        for symbol in ["\u{03b1}", "\u{e9}"] {
+            let text = format!("{}; echo TAIL", symbol.repeat(20));
+            let mut q = Question::new("shell", &text, false);
+            assert!(q.rows(50, 5).last().unwrap().contains("locked"));
+            q.key(PageDown);
+            let rows = q.rows(50, 5);
+            assert_eq!(rows[1..3].concat(), text);
+        }
+    }
+
+    #[test]
     fn every_page_must_be_visible_and_approval_is_never_automatic() {
         let mut q = Question::new("write", &"a".repeat(420), true);
         let rows = q.rows(50, 6);
@@ -157,5 +187,12 @@ mod tests {
         assert_eq!(q.key(Enter), Some(true));
         q.rows(51, 6);
         assert_eq!(q.key(Enter), Some(false));
+    }
+
+    #[test]
+    fn invisible_characters_in_paths_are_visible_before_approval() {
+        let mut question = Question::new("write", "no\u{3164}te.txt", false);
+        let text = question.rows(60, 8).join("");
+        assert!(text.contains(r"no\u{3164}te.txt"));
     }
 }

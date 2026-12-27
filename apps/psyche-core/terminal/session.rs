@@ -68,6 +68,10 @@ impl Session {
         }
         let id = self.id();
         if let Some(run) = &self.run {
+            // A failed stop can bring the same question back on screen.
+            if let Some(q) = self.queue.front_mut() {
+                q.question.restart();
+            }
             self.stopping = Some(id);
             Some(Request::Stop {
                 id,
@@ -418,6 +422,26 @@ mod tests {
                 when: When::Follow,
                 ..
             })
+        ));
+    }
+
+    #[test]
+    fn a_rejected_stop_cannot_restore_a_previously_selected_allow() {
+        let mut s = started();
+        ask(&mut s, 1, 1);
+        s.question().unwrap().rows(50, 8);
+        s.answer(Tab);
+        let stop = s.stop_or_close().unwrap();
+        receive(
+            &mut s,
+            json!({"type":"error","id":stop.id(),"run":null,"code":"invalid","cause":"Stop failed."}),
+        );
+        assert!(s.question().unwrap().fresh(50, 8));
+        assert!(s.answer(Enter).is_none());
+        s.question().unwrap().rows(50, 8);
+        assert!(matches!(
+            s.answer(Enter),
+            Some(Request::Decision { allow: false, .. })
         ));
     }
 }

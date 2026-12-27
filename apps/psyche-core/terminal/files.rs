@@ -70,6 +70,16 @@ impl Files {
             .min(self.code.len().saturating_sub(1));
     }
 
+    fn list_size(&self, height: usize) -> usize {
+        let header = usize::from(height >= 4);
+        ((height - header) / 2).max(1).min(self.changes.len())
+    }
+
+    pub fn page_size(&self, height: usize) -> isize {
+        // A full page reserves a header, selected file name and scroll hint.
+        height.saturating_sub(self.list_size(height) + 3).max(1) as isize
+    }
+
     pub fn rows(&self, columns: usize, height: usize) -> Vec<String> {
         if columns == 0 || height == 0 {
             return vec![];
@@ -86,7 +96,7 @@ impl Files {
         if height >= 4 {
             rows.push(clip("Changed files  Up/Down", columns));
         }
-        let count = ((height - rows.len()) / 2).max(1).min(self.changes.len());
+        let count = self.list_size(height);
         let start = (self.selected + 1).saturating_sub(count);
         for (i, change) in self.changes[start..start + count].iter().enumerate() {
             let mark = if start + i == self.selected { '>' } else { ' ' };

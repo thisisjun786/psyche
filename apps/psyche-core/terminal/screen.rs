@@ -283,8 +283,8 @@ impl Screen {
                     self.in_files = true;
                 }
                 Enter => self.files.open(),
-                PageUp => self.files.scroll(-(page as isize / 2)),
-                PageDown => self.files.scroll(page as isize / 2),
+                PageUp => self.files.scroll(-self.files.page_size(height)),
+                PageDown => self.files.scroll(self.files.page_size(height)),
                 _ => (),
             }
             return None;
@@ -437,5 +437,50 @@ mod tests {
             screen.key(KeyCode::Enter.into(), 160, 8),
             Some(Request::Decision { allow: false, .. })
         ));
+    }
+
+    #[test]
+    fn paging_a_short_preview_never_skips_a_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(
+            std::process::Command::new("git")
+                .env_clear()
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let text = (1..=20)
+            .map(|n| format!("line-{n:02}\n"))
+            .collect::<String>();
+        for n in 0..6 {
+            std::fs::write(root.join(n.to_string()), &text).unwrap();
+        }
+        let mut screen = Screen {
+            files: Files::scan(root),
+            in_files: true,
+            ..Screen::default()
+        };
+        screen.session.log.notice("Hello");
+        screen.key(KeyCode::Enter.into(), 160, 13);
+        let mut viewed = Vec::new();
+        for _ in 0..6 {
+            viewed.extend(
+                screen
+                    .frame(160, 13)
+                    .lines
+                    .into_iter()
+                    .map(|line| line.right),
+            );
+            screen.key(KeyCode::PageDown.into(), 160, 13);
+        }
+        for line in text.lines() {
+            assert!(
+                viewed.iter().any(|row| row.ends_with(line)),
+                "missing {line}"
+            );
+        }
     }
 }

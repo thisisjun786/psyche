@@ -21,7 +21,9 @@ pub(crate) fn printable(s: &str) -> String {
     for c in s.chars() {
         let formatting = matches!(
             c,
-            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{206f}'
+            '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}'
+                | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
         );
         if (c.is_control() && c != '\n') || formatting {
             out.extend(c.escape_default());
@@ -48,9 +50,13 @@ pub(crate) fn wrap(s: &str, columns: usize) -> Vec<String> {
     wrap_at(s, columns, 0, width).0
 }
 
-/// Leave room for either terminal width convention before enabling Allow.
+/// Some terminals give even Greek and accented letters two cells. Reserve
+/// two per non-ASCII scalar when clipping could hide part of an action.
 pub(crate) fn review_lines(s: &str, columns: usize) -> Vec<String> {
-    wrap_at(s, columns, 0, UnicodeWidthStr::width_cjk).0
+    wrap_at(s, columns, 0, |g| {
+        g.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
+    })
+    .0
 }
 
 /// Track the last row start at or before the cursor, including soft wraps

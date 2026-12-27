@@ -4,9 +4,16 @@
 
 See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to decide what to add, combine, or test.
 
-The `crates/method/` directory holds certified built-in playbooks, work kits, skills and official scenarios. Base rules live in [`../behavior/base/`](../behavior/base/). Nothing in `crates/method/` is created or modified at runtime.
+## Standalone library
 
-`crates/method/` holds method selection, assembly and pinning. The excluded core still supplies the build script and test harness. The parent `goals` module list is missing, so the three skill and private kit modules have no entry point. The reviewed library and the selection code now share this folder.
+[`psyche-method`](src/lib.rs) selects methods without a model or an application dependency. Start with one `Library` per agent and authorized scope. Its reviewed release includes [aim](skills/aim/SKILL.md) and [tdd](skills/tdd/SKILL.md). The host supplies any additional user or team packages. It controls file access, runs tests and tools, records the selected name, layer and hash with the run, and decides completion.
+
+- [`Package::index`](src/package.rs) reads only the header of `SKILL.md` (or `skill.md` if absent). Give `Asset::deferred` a digest from the host manifest and a reader for that exact version. The catalog exposes only names and descriptions. The host can call `locate` for the layer, folder and filename. Selection reads the procedure. A resource opens on request and fails if its contents changed.
+- User, team, official and agent methods share that format. This is also their default priority. A host can move the team layer. User overrides always win and learning cannot shadow a release. A second normalized name in one published layer is an error.
+- `Package::draft` freezes a candidate for testing. The host submits case results for its hash and domain through `Library::review`. Keep the results and replay them when restoring the library. Failures become required regression cases. `withdraw` rolls back that domain only. A permanent handoff exports just the requested agent files for independent review by the next owner.
+- A [kit](src/kit.rs) assembles a pinned skill with a scenario in the same domain, advice, tools and required checks. Only failed or missing requirements create blockers. Evidence must match the scenario and kit.
+
+Run `cargo nextest run --locked -p psyche-method` for the library tests. The inherited workflows, product integrations and application-specific test harness described below are separate from the standalone release.
 
 ## Certified workflows
 
@@ -68,7 +75,7 @@ After the person chooses the train, open the verified official booking page only
 
 Before requesting approval to book, verify that the integration permits reservations and confirm the train, passengers, seats, fare, and payment deadline. If the fare or train changes, present the new terms for a fresh decision. If a response is lost, check the original transaction before any retry. Keep an unknown result unresolved. Require distinct service evidence for reservation, payment, issuance, cancellation, and refund.
 
-## How assets load today
+## Inherited application asset loading
 
 - **Base rules.** The shared prompts live in [`../behavior/base/`](../behavior/base/).
 - **Playbooks.** Routing combines a method and an optional target from `crates/method/workflows/`. The `goal:` field identifies the planning and verification criteria.

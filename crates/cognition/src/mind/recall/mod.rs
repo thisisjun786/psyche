@@ -67,6 +67,8 @@ pub struct Query<'a> {
     pub owner: &'a Owner,
     pub question: &'a str,
     pub now: Moment,
+    /// The asker's current minutes east of UTC, independent of recalled speakers.
+    pub utc_offset_min: Option<i32>,
     pub scope: Scope,
     pub vector: &'a [f32],
     pub seeds: &'a [Item],
@@ -88,6 +90,7 @@ impl<'a> Query<'a> {
             owner,
             question,
             now,
+            utc_offset_min: None,
             // An old value may be the only wording in the question. It
             // travels with the successor, never as a standalone current fact.
             scope: Scope {

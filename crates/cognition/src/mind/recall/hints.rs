@@ -106,6 +106,10 @@ fn candidate(word: &str, lower: &str) -> bool {
 /// Without an explicit year, calendar dates refer to the year of `now`.
 #[must_use]
 pub fn hints(question: &str, now: Moment) -> Hints {
+    local_hints(question, now, None)
+}
+
+pub(super) fn local_hints(question: &str, now: Moment, offset: Option<i32>) -> Hints {
     let question = question.trim();
     let words: Vec<_> = question
         .split(separator)
@@ -114,7 +118,8 @@ pub fn hints(question: &str, now: Moment) -> Hints {
         .collect();
     let lower: Vec<_> = words.iter().map(|w| w.to_lowercase()).collect();
     let tokens: Vec<_> = lower.iter().map(String::as_str).collect();
-    let time = time::parse(&tokens, &calendar::Date::at(now));
+    let time = time::parse(&tokens, &calendar::Date::at(now.local(offset)))
+        .and_then(|span| span.into_utc(offset));
     let mut names = Vec::new();
     let mut seen = HashSet::new();
     for (i, (&word, &token)) in words.iter().zip(&tokens).enumerate() {

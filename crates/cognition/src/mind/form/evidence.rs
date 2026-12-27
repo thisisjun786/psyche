@@ -174,7 +174,7 @@ impl Chunk<'_> {
         };
         let origin =
             name(&raw["origin"]).filter(|n| quote.contains(n) && kind == Some(Kind::Hearsay));
-        let span = held(raw);
+        let span = held(raw).and_then(|span| span.into_utc(line.utc_offset_min));
         let oversized = text.chars().count() > 512 || text.contains('\0');
         // Never truncate a sentence into a stronger assertion. Retain the
         // original quoted words when the proposed paraphrase cannot fit.

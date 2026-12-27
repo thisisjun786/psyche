@@ -1493,7 +1493,7 @@ async fn compaction_preserves_original_outcomes_and_sourced_notes_without_plugs(
             };
             assert_eq!(summary.views, [(seq, 0..6)]);
             assert!(summary.valid_views(&items[..items.len() - 1], &[]));
-            let (_, request, reset) = replay(session.key(), &items).unwrap();
+            let (_, request, reset) = replay(session.key(), items).unwrap();
             assert_eq!(reset, Some(Reset::Shortened));
             assert_eq!(request.messages[0].blocks, [Block::Text("summary".into())]);
             assert!(request.messages.iter().flat_map(|m| &m.blocks).any(|block| {

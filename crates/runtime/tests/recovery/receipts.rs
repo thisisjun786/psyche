@@ -427,7 +427,7 @@ async fn engine_work_does_not_change_the_session_or_its_request() {
         .await
         .unwrap();
         let items = session.items().unwrap();
-        let (format, request, _) = psyche_model::replay::replay(&key, &items).unwrap();
+        let (format, request, _) = psyche_model::replay::replay(&key, items).unwrap();
         (
             fs::read(&journal).unwrap(),
             wire(&request, format, "test").unwrap().bytes,

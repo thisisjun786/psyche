@@ -69,7 +69,8 @@ remove it too.
 - Notes spend at most a third of their time limit on embeddings. A late
   question vector removes only semantic matches from that note. Stored
   text left without a vector stays searchable by words until a later
-  follow embeds it.
+  follow embeds it. That vector is kept in memory only: reopening the
+  engine loses it, and the text is not embedded again.
 - A missed deadline or unverified source can prevent delivery. Extraction
   and comparisons depend on model answers. A receipt does not certify
   that an answer is true.

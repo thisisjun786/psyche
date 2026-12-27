@@ -44,7 +44,7 @@ async fn only_trusted_cuts_mask_a_partial_value_and_only_normal_results_reopen()
     drop(s);
     let raw = std::fs::read_to_string(&path).unwrap();
     assert!(!raw.to_lowercase().contains("truncated"));
-    let all = reopen(&path, 1).await.items().unwrap();
+    let all = reopen(&path, 1).await.items().unwrap().to_vec();
     assert_eq!(&all[2..], saved);
     for (item, (expected, status)) in saved.iter().zip([
         ("[limit]\n日 «redacted-secret»", How::Done),

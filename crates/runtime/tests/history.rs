@@ -275,7 +275,7 @@ async fn offset_metadata_never_changes_either_wire() {
             );
             assert!(outer["item"].get("utc_offset_min").is_none());
         }
-        let (_, request, _) = psyche_model::replay::replay(&key(), &s.items().unwrap()).unwrap();
+        let (_, request, _) = psyche_model::replay::replay(&key(), s.items().unwrap()).unwrap();
         assert_eq!(request.messages[0].blocks.len(), 4);
         let pair = [Format::Messages, Format::Responses]
             .map(|format| wire(&request, format, "test").unwrap().bytes);
@@ -303,7 +303,7 @@ async fn replay_uses_record_order_after_unplug_and_out_of_order_results() {
     };
     host.open(settings()).await.unwrap();
     assert_eq!(lines(&path), 1);
-    assert!(matches!(&host.session.items().unwrap()[..],[
+    assert!(matches!(host.session.items().unwrap(),[
         Item{event:Entry::Opened(_),..},
         Item{event:Entry::PlugFailed{plug,outlet,why},..},
         Item{event:Entry::Note(name,_),..}
@@ -334,7 +334,7 @@ async fn replay_uses_record_order_after_unplug_and_out_of_order_results() {
         first.messages[0].blocks,
         [text("opening"), text("hello"), text("heard")]
     );
-    assert_eq!(visible(&s.items().unwrap(), None).await.unwrap().len(), 3);
+    assert_eq!(visible(s.items().unwrap(), None).await.unwrap().len(), 3);
     s.record(answer(vec![call("2"), call("1")], Stop::Calls))
         .await
         .unwrap();
@@ -513,7 +513,7 @@ async fn withdrawal_keeps_other_revisions_visible_after_restart() {
     drop(s);
 
     let mut s = session(&path, &gate).await;
-    let shown = visible(&s.items().unwrap(), Some(&seat)).await.unwrap();
+    let shown = visible(s.items().unwrap(), Some(&seat)).await.unwrap();
     assert!(matches!(&shown[..], [Item { event: Entry::Note(_, n), .. }] if n == &new));
     let (_, request, _) = prepare(&mut s, Some(&seat), unexpected).await.unwrap();
     assert_eq!(request.messages[0].blocks, [text("new")]);
@@ -530,8 +530,8 @@ async fn withdrawal_rebuilds_once_from_survivors_even_after_resume() {
     seed(&mut s).await;
     let original = prepare(&mut s, Some(&seat), unexpected).await.unwrap().1;
     assert_eq!(original.messages[0].blocks.last(), Some(&text("hidden")));
-    assert!(visible(&s.items().unwrap(), None).await.is_err());
-    let shown = visible(&s.items().unwrap(), Some(&seat)).await.unwrap();
+    assert!(visible(s.items().unwrap(), None).await.is_err());
+    let shown = visible(s.items().unwrap(), Some(&seat)).await.unwrap();
     assert!(
         matches!(&shown[..],[Item{event:Entry::Note(_,n),..},Item{event:Entry::Words(w),..}] if n.text=="opening"&&w.text=="hello")
     );
@@ -558,7 +558,7 @@ async fn withdrawal_rebuilds_once_from_survivors_even_after_resume() {
     assert_eq!(new.messages[0].blocks, [text("clean"), text("beside")]);
     assert_eq!(lines(&path), count + 1);
     assert!(
-        matches!(&s.items().unwrap()[..],[.., Item{event:Entry::Withdrawn{source:old},..},Item{event:Entry::Shortened(_),..}] if *old==source())
+        matches!(s.items().unwrap(),[.., Item{event:Entry::Withdrawn{source:old},..},Item{event:Entry::Shortened(_),..}] if *old==source())
     );
     drop(s);
     let mut s = session(&path, &gate).await;
@@ -649,7 +649,7 @@ async fn withdrawal_preserves_each_result_view_when_runs_reuse_a_call_id() {
     let mut s = reopen().await.unwrap();
     let items = s.items().unwrap();
     assert!(matches!(&items.last().unwrap().event, Entry::Shortened(x) if x.views == views));
-    let originals: Vec<_> = visible(&items, Some(&seat))
+    let originals: Vec<_> = visible(items, Some(&seat))
         .await
         .unwrap()
         .into_iter()

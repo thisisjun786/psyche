@@ -752,6 +752,32 @@ fn agreement() -> (Sim, String) {
         aim: "Draw a map.".into(),
         next: Some(date(t)),
     });
+    let words = |offer, answer| {
+        Some(Words {
+            say: "Well.".into(),
+            does: None,
+            offer,
+            answer,
+            mentions: vec![],
+            leaves: false,
+        })
+    };
+    let turn = |n, agent: &str, words| Turn {
+        meeting: open.meeting.clone(),
+        n,
+        agent: agent.into(),
+        words,
+    };
+    for (offer, n) in offers.iter().zip([1, 3, 5]) {
+        let yes = Answer {
+            offer: n,
+            yes: true,
+        };
+        sim.life.meeting.as_mut().unwrap().turns.extend([
+            turn(n, "fern", words(Some(offer.clone()), None)),
+            turn(n + 1, "kite", words(None, Some(yes))),
+        ]);
+    }
     let key = close(&mut sim, &open, open.at, offers.into());
     (sim, format!("{key}#1"))
 }
@@ -775,6 +801,243 @@ fn agreement_replaces_collisions_for_both() {
     }
     assert_eq!(sim.step(t), Some(Due::Tick { at: t }));
     assert!(sim.life.days.values().all(|d| d.tries.is_empty()));
+}
+
+#[test]
+fn an_early_date_wakes_them_the_first_time_and_after_a_gap_too() {
+    let mut s = setting();
+    let reed = s.person("reed").unwrap().clone();
+    let way = s.travel(&reed.home, "pier");
+    let early = |day| Next {
+        at: at(day, 7, 30),
+        place: "pier".into(),
+        what: "Reads the gauge.".into(),
+    };
+    let promise = |next| Promise {
+        agents: vec!["reed".into()],
+        aim: "Read the gauge.".into(),
+        next,
+        since: MIDNIGHT,
+    };
+    s.promises = vec![promise(early(0)), promise(early(3))];
+    let life = Life::start(&s);
+    assert_eq!(super::first_rise(&s, &life, &reed), at(0, 7, 30) - way);
+    let gap = Body::Gap(Gap {
+        from: at(0, 1, 0),
+        to: at(3, 2, 0),
+    });
+    let life = fold(&s, &[("gap".into(), at(3, 2, 0), gap)]);
+    assert_eq!(life.days["reed"].until, at(3, 7, 30) - way);
+}
+
+#[test]
+fn a_day_thought_over_holds_the_steps_its_plans_have_now() {
+    let mut s = setting();
+    s.promises = [15, 20, 21, 18, 22, 17]
+        .map(|hour| Promise {
+            agents: vec!["reed".into(), "kite".into()],
+            aim: "Read the gauge.".into(),
+            next: date(at(0, hour, 0)),
+            since: MIDNIGHT,
+        })
+        .into();
+    let step = |hour, plan: Option<&str>| Attempt {
+        at: at(0, hour, 0),
+        until: at(0, hour, 30),
+        place: "cafe".into(),
+        what: "Compare charts.".into(),
+        with: vec![],
+        plan: plan.map(Into::into),
+    };
+    let wake = Body::Wake(Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+        until: at(0, 23, 30),
+        tries: vec![],
+        plans: vec![],
+        read: vec![],
+        comments: vec![],
+        gave_up: false,
+    });
+    let key = "life/reed/0/again/2";
+    let own = format!("{key}#0");
+    let rethink = Body::Rethink(Rethink {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 9, 0),
+        about: vec![],
+        tries: vec![
+            step(10, None),
+            // Agreed on in a line that has been taken back since.
+            step(12, Some("meet/1/kite+reed/close#0")),
+            step(15, Some("promise#0")),
+            // Moved there by such a line.
+            step(16, Some("promise#1")),
+            // The same hour, but moved to another place by such a line.
+            Attempt {
+                place: "pier".into(),
+                ..step(21, Some("promise#2"))
+            },
+            step(17, Some(&own)),
+        ],
+        plans: vec![
+            PlanMove::New {
+                aim: "Learn to row.".into(),
+                next: Some(date(at(0, 17, 0))),
+            },
+            PlanMove::Drop {
+                plan: "promise#4".into(),
+                why: "Rain.".into(),
+            },
+        ],
+        gave_up: false,
+    });
+    let life = fold(
+        &s,
+        &[
+            ("life/reed/0/wake".into(), at(0, 7, 30), wake),
+            (key.into(), at(0, 9, 0), rethink),
+        ],
+    );
+    let hours: Vec<_> = life.days["reed"].tries.iter().map(|a| a.at).collect();
+    // The one at 18 was not in the day, because it had been called off in such a line. The
+    // one at 22 they let go themselves, and the one at 17 gave way to their own.
+    assert_eq!(hours, [10, 15, 17, 18, 20, 21].map(|h| at(0, h, 0)));
+    assert_eq!(life.days["reed"].tries[2].plan.as_ref(), Some(&own));
+    let mut places = life.days["reed"].tries.iter().map(|a| a.place.as_str());
+    assert!(places.all(|place| place == "cafe"));
+}
+
+#[test]
+fn a_date_that_gave_way_to_another_stays_out_of_the_day() {
+    let mut s = setting();
+    s.promises = [(0, "Read the gauge."), (0, "Mend the net.")]
+        .map(|(minute, aim)| Promise {
+            agents: vec!["reed".into(), "kite".into()],
+            aim: aim.into(),
+            next: date(at(0, 9, minute)),
+            since: MIDNIGHT,
+        })
+        .into();
+    let chosen = Attempt {
+        at: at(0, 9, 0),
+        until: at(0, 10, 0),
+        place: "cafe".into(),
+        what: "Compare charts.".into(),
+        with: vec!["kite".into()],
+        plan: Some("promise#1".into()),
+    };
+    let wake = Body::Wake(Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+        until: at(0, 23, 30),
+        tries: vec![chosen.clone()],
+        plans: vec![],
+        read: vec![],
+        comments: vec![],
+        gave_up: false,
+    });
+    let tick = Body::Tick(Tick {
+        at: at(0, 9, 0),
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![],
+    });
+    let rethink = Body::Rethink(Rethink {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 9, 0),
+        about: vec![],
+        tries: vec![],
+        plans: vec![],
+        gave_up: false,
+    });
+    let mut steps = vec![("life/reed/0/wake".into(), at(0, 7, 30), wake)];
+    assert_eq!(fold(&s, &steps).days["reed"].tries, [chosen]);
+    steps.push(("tick/1".into(), at(0, 9, 0), tick));
+    steps.push(("life/reed/0/again/2".into(), at(0, 9, 0), rethink));
+    assert!(fold(&s, &steps).days["reed"].tries.is_empty());
+}
+
+#[test]
+fn nobody_wakes_into_an_instant_already_judged() {
+    let s = setting();
+    let t = at(0, 9, 0);
+    let row = |seq, key: &str, body: &Body| record(seq, key, t, body);
+    let tick = Body::Tick(Tick {
+        at: t,
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![],
+    });
+    // The waking stands a second time, after the line that held it was taken back.
+    let woke = Body::Wake(Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: t,
+        until: at(0, 23, 0),
+        tries: vec![attempt(t), attempt(t + HOUR)],
+        plans: vec![],
+        read: vec![],
+        comments: vec![],
+        gave_up: false,
+    });
+    for (judged, left) in [(false, vec![t, t + HOUR]), (true, vec![t + HOUR])] {
+        let mut life = Life::start(&s);
+        if judged {
+            life.apply(&s, &row(1, "tick/1", &tick)).unwrap();
+        }
+        life.apply(&s, &row(2, "life/reed/0/wake/after/1", &woke))
+            .unwrap();
+        let tries: Vec<_> = life.days["reed"].tries.iter().map(|a| a.at).collect();
+        assert_eq!(tries, left, "{judged}");
+    }
+}
+
+#[test]
+fn a_step_that_comes_back_after_its_hour_moves_nobody() {
+    let mut s = setting();
+    s.cast.retain(|p| p.id == "reed");
+    s.ties.clear();
+    s.seeds.clear();
+    // Called off in a line that was taken back later, the first is not in what was written.
+    s.promises = [15, 21]
+        .map(|hour| Promise {
+            agents: vec!["reed".into()],
+            aim: "Read the gauge.".into(),
+            next: date(at(0, hour, 0)),
+            since: MIDNIGHT,
+        })
+        .into();
+    let wake = Body::Wake(Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+        until: at(0, 23, 30),
+        tries: vec![],
+        plans: vec![],
+        read: vec![],
+        comments: vec![],
+        gave_up: false,
+    });
+    let tick = Body::Tick(Tick {
+        at: at(0, 19, 0),
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![],
+    });
+    let life = fold(
+        &s,
+        &[
+            ("life/reed/0/wake".into(), at(0, 7, 30), wake),
+            ("tick/1".into(), at(0, 19, 0), tick),
+        ],
+    );
+    let ahead = Due::Tick { at: at(0, 21, 0) };
+    assert_eq!(next(&s, &life, None, &[], at(0, 19, 5)), None);
+    assert_eq!(next(&s, &life, None, &[], at(0, 21, 0)), Some(ahead));
 }
 
 #[test]

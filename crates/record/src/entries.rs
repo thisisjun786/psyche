@@ -249,8 +249,8 @@ impl<S: Store> Session<S> {
                 if *t==target && from.iter().all(|s| !self.checked.fallen.contains(s)))
         })
     }
-    pub fn items(&self) -> Result<Vec<Item>, StoreError> {
-        Ok(self.items.clone())
+    pub fn items(&self) -> Result<&[Item], StoreError> {
+        Ok(&self.items)
     }
 
     /// Number of typed items visited by the journal validator since open.

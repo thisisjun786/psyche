@@ -129,13 +129,13 @@ impl Driver {
         let id = self
             .session
             .items()?
-            .into_iter()
+            .iter()
             .rev()
-            .find_map(|item| match item.event {
+            .find_map(|item| match &item.event {
                 Entry::Question { id, call, .. }
                     if item.run == self.session.run() && call.act == act =>
                 {
-                    Some(id)
+                    Some(*id)
                 }
                 _ => None,
             })
@@ -171,7 +171,7 @@ impl Driver {
             child: task.key(self.session.key())?,
             grant,
         };
-        let mut book = self.children_book(&self.session.items()?)?;
+        let mut book = self.children_book(self.session.items()?)?;
         match self.session.begin(vec![allowed]).await {
             Ok(_) => {}
             // A crash after begin but before the batch below leaves the
@@ -198,9 +198,10 @@ impl Driver {
         let items = self.session.items()?;
         book.start(start, |entry| {
             items
-                .into_iter()
+                .iter()
                 .rev()
                 .find(|i| i.event == entry)
+                .cloned()
                 .ok_or_else(|| std::io::Error::other("missing child start"))
         })
         .map_err(|_| Error::Invalid("invalid child start"))

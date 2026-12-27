@@ -127,7 +127,7 @@ fn chronology<'a>(rows: &[&'a Kept]) -> Vec<&'a Kept> {
 impl Draft<'_> {
     pub(super) fn timeline(&self, now: Moment) -> Vec<Sentence> {
         let rows = chronology(&self.rows);
-        let index: BTreeMap<_, _> = rows.iter().map(|k| (record(k.seq), k.seq)).collect();
+        let index: BTreeMap<_, _> = rows.iter().map(|k| (record(k.seq), *k)).collect();
         let mut prior = BTreeMap::<u64, BTreeMap<u64, String>>::new();
         let mut endings = BTreeSet::new();
         let mut disputed: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
@@ -151,7 +151,8 @@ impl Draft<'_> {
             }
         }
         for (_, v) in &self.verdicts {
-            let (a, b) = (index[&v.earlier], index[&v.later]);
+            let later = index[&v.later];
+            let (a, b) = (index[&v.earlier].seq, later.seq);
             match v.standing {
                 Standing::Undecided => dispute(a, b),
                 Standing::Replaces(why) => {
@@ -161,7 +162,10 @@ impl Draft<'_> {
                                 endings.insert(b);
                             }
                             match v.boundary {
-                                Some(at) => format!("Until {}", account::date(at)),
+                                Some(at) => {
+                                    let local = at.local(later.claim.utc_offset_min);
+                                    format!("Until {}", account::date(local))
+                                }
                                 None => "Earlier".into(),
                             }
                         }

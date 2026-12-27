@@ -98,11 +98,12 @@ impl Date {
 
 // The exclusive upper bound limits when an event could have happened.
 // It says nothing about how long the consequences lasted.
-pub(in crate::mind::recall) fn occurrence(span: Span) -> Option<String> {
+pub(in crate::mind::recall) fn occurrence(span: Span, offset: Option<i32>) -> Option<String> {
+    let span = span.local(offset);
     let (start, end) = match (span.from, span.to) {
         (Some(start), Some(end)) if start < end => (start, end),
-        (Some(start), None) => return Some(format!("on or after {}", render(start))),
-        (None, Some(end)) => return Some(format!("before {}", render(end))),
+        (Some(start), None) => return Some(format!("on or after {}", render(start, offset))),
+        (None, Some(end)) => return Some(format!("before {}", render(end, offset))),
         _ => return None,
     };
     let first = Date::at(start);
@@ -119,20 +120,26 @@ pub(in crate::mind::recall) fn occurrence(span: Span) -> Option<String> {
     })
 }
 
-pub(super) fn render(moment: Moment) -> String {
+pub(super) fn render(moment: Moment, offset: Option<i32>) -> String {
     let Date {
         year, month, day, ..
     } = Date::at(moment);
     let ms = moment.0.rem_euclid(DAY);
     let seconds = ms / 1000;
     let date = format!("{year:04}-{month:02}-{day:02}");
-    if ms == 0 {
+    let minutes = offset.unwrap_or_default();
+    if ms == 0 && minutes == 0 {
         return date;
     }
+    let zone = if minutes == 0 {
+        "Z".into()
+    } else {
+        crate::mind::claim::offset_suffix(minutes)
+    };
     let time = format!("{date}T{:02}:{:02}", seconds / 3600, seconds / 60 % 60);
     match (seconds % 60, ms % 1000) {
-        (0, 0) => format!("{time}Z"),
-        (s, 0) => format!("{time}:{s:02}Z"),
-        (s, fraction) => format!("{time}:{s:02}.{fraction:03}Z"),
+        (0, 0) => format!("{time}{zone}"),
+        (s, 0) => format!("{time}:{s:02}{zone}"),
+        (s, fraction) => format!("{time}:{s:02}.{fraction:03}{zone}"),
     }
 }

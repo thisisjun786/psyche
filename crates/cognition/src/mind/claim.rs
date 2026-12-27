@@ -15,6 +15,12 @@ impl Moment {
     }
 }
 
+pub(super) fn offset_suffix(minutes: i32) -> String {
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let n = minutes.unsigned_abs();
+    format!("{sign}{:02}:{:02}", n / 60, n % 60)
+}
+
 /// When something held. `from` is included and `to` is not. `None` is unknown or still open.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
@@ -23,6 +29,13 @@ pub struct Span {
 }
 
 impl Span {
+    pub(super) fn local(self, offset: Option<i32>) -> Self {
+        Self {
+            from: self.from.map(|t| t.local(offset)),
+            to: self.to.map(|t| t.local(offset)),
+        }
+    }
+
     /// Convert local calendar boundaries back to UTC without closing open ends.
     pub(super) fn into_utc(self, offset: Option<i32>) -> Option<Self> {
         let delta = i64::from(offset.unwrap_or_default()) * 60_000;

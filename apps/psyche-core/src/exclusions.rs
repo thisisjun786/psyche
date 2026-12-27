@@ -2,15 +2,13 @@
 //! The durable rule belongs to an owner. Values never reach the journal,
 //! including the very first write, nor the engines that read it later.
 mod model;
+mod policy;
 mod words;
 
 use model::Pending;
 use psyche_types::Owner;
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File},
-    io::{self, Write},
-    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -50,68 +48,43 @@ impl Exclusions {
         Ok(this)
     }
 
-    fn load(&self, initialize: bool) -> io::Result<(File, Kinds)> {
-        // Lock a stable directory, not the file replaced by publication.
-        let root = File::open(self.folder.parent().unwrap())?;
-        root.try_lock()?;
-        let path = self.folder.join("kinds.json");
-        // A missing policy directory is not evidence of first use. Keep
-        // the initialization marker alongside it, outside the replaced data.
-        let marker = self.folder.with_extension("initialized");
-        let kinds = match self.folder.symlink_metadata() {
-            Ok(meta)
-                if meta.is_dir()
-                    && marker.symlink_metadata()?.is_file()
-                    && path.symlink_metadata()?.is_file() =>
-            {
-                serde_json::from_slice(&fs::read(path)?)?
-            }
-            Err(e) if initialize && e.kind() == io::ErrorKind::NotFound => {
-                File::create_new(marker)?.sync_all()?;
-                root.sync_all()?;
-                fs::DirBuilder::new().mode(0o700).create(&self.folder)?;
-                self.publish(&Kinds::new())?;
-                root.sync_all()?;
-                Kinds::new()
-            }
-            _ => return Err(io::ErrorKind::InvalidData.into()),
-        };
-        Ok((root, kinds))
-    }
-
     // User-provided summaries are another durable input. Their contents
     // cannot release a rule or authorize a transient model send.
     pub(crate) fn summary(&self, text: String) -> Result<String, &'static str> {
-        let (_lock, mut kinds) = self.load(false).map_err(|_| UNAVAILABLE)?;
-        Ok(words::prepare(text, &mut kinds)?.stored)
-    }
-
-    fn publish(&self, kinds: &Kinds) -> io::Result<()> {
-        let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
-        file.write_all(&serde_json::to_vec(kinds)?)?;
-        file.as_file().sync_all()?;
-        file.persist(self.folder.join("kinds.json"))?;
-        File::open(&self.folder)?.sync_all()
+        let (_lock, kinds) = self.load(false).map_err(|_| UNAVAILABLE)?;
+        Ok(words::filter(text, &kinds)?.stored)
     }
 
     pub(crate) fn input(
         &self,
         text: String,
         instructions: Option<String>,
+        active: bool,
     ) -> Result<(String, Option<&'static str>), &'static str> {
+        // The bridge serializes arrivals, but the model consumes its private
+        // input asynchronously. An ended run can no longer claim that input.
+        if active {
+            if self.pending.lock().map_err(|_| UNAVAILABLE)?.is_some() {
+                return Err(
+                    "Private answer pending. Wait for it or stop the run before sending more.",
+                );
+            }
+        } else {
+            self.clear();
+        }
         if let Some(instructions) = instructions {
             // Only typed words may establish a rule beside a document.
             // Releasing a rule always requires a standalone instruction.
-            self.clear();
             let (_lock, mut kinds) = self.load(false).map_err(|_| UNAVAILABLE)?;
             let mut additions = Kinds::new();
             words::prepare(instructions, &mut additions)?;
             let instructed = !additions.is_empty();
-            if !additions.is_subset(&kinds) {
-                kinds.extend(additions);
+            let changed = !additions.is_subset(&kinds);
+            kinds.extend(additions);
+            let turn = words::filter(text, &kinds)?;
+            if changed {
                 self.publish(&kinds).map_err(|_| UNAVAILABLE)?;
             }
-            let turn = words::prepare(text, &mut kinds)?;
             let notice = if turn.values.is_empty() {
                 instructed.then_some(RULE)
             } else {
@@ -121,24 +94,29 @@ impl Exclusions {
             };
             Ok((turn.stored, notice))
         } else {
-            self.prepare(text)
+            self.prepare(text, active)
         }
     }
 
-    fn prepare(&self, text: String) -> Result<(String, Option<&'static str>), &'static str> {
+    fn prepare(
+        &self,
+        text: String,
+        active: bool,
+    ) -> Result<(String, Option<&'static str>), &'static str> {
         let (_lock, mut kinds) = self.load(false).map_err(|_| UNAVAILABLE)?;
         let before = kinds.clone();
         let configured = self.hidden.iter().any(|secret| text.contains(secret));
         let mut turn = words::prepare(text, &mut kinds)?;
+        if active && !turn.values.is_empty() {
+            return Err("Wait for the current run to end before sending a private number.");
+        }
         if configured && !turn.values.is_empty() {
             return Err("Cannot use a hidden setting in a private answer. Nothing sent.");
         }
         if kinds != before {
             self.publish(&kinds).map_err(|_| UNAVAILABLE)?;
         }
-        let mut pending = self.pending.lock().map_err(|_| UNAVAILABLE)?;
         if turn.values.is_empty() {
-            *pending = None;
             let notice = if kinds.len() < before.len() {
                 Some(RELEASE)
             } else {
@@ -152,7 +130,7 @@ impl Exclusions {
             let mut expected = mask.push(&turn.stored);
             expected.push_str(&mask.finish());
             let stored = std::mem::replace(&mut turn.stored, expected);
-            *pending = Some(Pending { turn, send: None });
+            *self.pending.lock().map_err(|_| UNAVAILABLE)? = Some(Pending { turn, send: None });
             Ok((stored, Some(PRIVATE)))
         }
     }

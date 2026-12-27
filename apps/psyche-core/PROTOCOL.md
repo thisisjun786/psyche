@@ -91,6 +91,9 @@ rebuild affected summaries. The first receipt for the changed input reports
 `withdrawn`. An unavailable message cannot be selected.
 A `privacy_notice` before `accepted` describes the local scope of an exclusion
 or release. Discard the submitted text instead of echoing its private value.
+A number for one private answer requires an idle session. While that number
+awaits its first send, additional words return an error without replacing it.
+Wait for the answer or stop the run before resubmitting those words.
 A direct forget instruction in `prompt` or `words` follows the same path.
 A `forget_question` lists matching sequences and the proposed whole message.
 An immediate affirmative reply refers only to that proposal. An empty list

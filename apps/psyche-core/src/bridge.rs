@@ -455,7 +455,11 @@ impl Bridge {
     async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Vec<Event>, Error> {
         let (text, notice) = self
             .exclusions
-            .input(text, self.forget.files.attachment_instructions())
+            .input(
+                text,
+                self.forget.files.attachment_instructions(),
+                self.journal.active(&self.live, u64::MAX)?.is_some(),
+            )
             .map_err(Error::Invalid)?;
         let message = self
             .live

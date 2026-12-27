@@ -460,3 +460,86 @@ fn only_the_persons_instruction_beside_a_file_can_change_the_rule() {
     assert!(!journal(root, "visit").contains("5528"));
     assert_eq!(server.requests().len(), 2);
 }
+
+#[test]
+fn followup_during_compaction_cannot_replace_the_private_answer() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::{process::Stdio, sync::mpsc, time::Duration};
+
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (held, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let timeout = Duration::from_secs(10);
+    let mut answers = ["Noted", "Handoff", "Even."].into_iter();
+    let server = Gateway::routed(3, move |_| {
+        let answer = answers.next().unwrap();
+        if answer == "Handoff" {
+            held.send(()).unwrap();
+            wait.recv_timeout(timeout).unwrap();
+        }
+        Some(reply(answer))
+    });
+    success(run(root, &server, "long", &"old inventory ".repeat(800)));
+    let mut child = support::binary()
+        .current_dir(root.join("work"))
+        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_FORMAT", "openai-responses")
+        .env("PSYCHE_ENGINES", "none")
+        .env("PSYCHE_CONTEXT_WINDOW", "18384")
+        .env("ICARUS_BASE_URL", server.base_url())
+        .env("ICARUS_API_KEY", "local")
+        .args(["rpc", "--model", "fixture", "--session", "long"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input_pipe = child.stdin.take().unwrap();
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in output.lines() {
+            let event: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            if tx.send(event).is_err() {
+                break;
+            }
+        }
+    });
+    let mut events = std::iter::from_fn(|| rx.recv_timeout(timeout).ok());
+    let private = |value| format!("My room number is {value}. Don't keep it. Is it even?");
+    writeln!(
+        input_pipe,
+        "{}",
+        json!({"type":"prompt","id":1,"text":private(890216)})
+    )
+    .unwrap();
+    let accepted = events.find(|e| e["type"] == "accepted").unwrap();
+    started.recv_timeout(timeout).unwrap();
+    for (id, text) in [(2, private(998877)), (3, "Another question".to_string())] {
+        writeln!(
+            input_pipe,
+            "{}",
+            json!({"type":"words","id":id,"run":accepted["run"],"when":"follow","text":text})
+        )
+        .unwrap();
+        let event = events.find(|e| e["id"] == id).unwrap();
+        assert_eq!(event["type"], "error", "{event}");
+        assert!(
+            event["cause"]
+                .as_str()
+                .unwrap()
+                .contains("Private answer pending")
+        );
+    }
+    release.send(()).unwrap();
+    drop(input_pipe);
+    assert!(events.any(|e| e["type"] == "done"));
+    assert!(child.wait().unwrap().success());
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(!input(&requests[1]).contains("890216"));
+    assert!(input(&requests[2]).contains("890216"));
+    assert!(!input(&requests[2]).contains("998877"));
+    let saved = journal(root, "long");
+    assert!(!saved.contains("890216") && !saved.contains("998877"));
+}

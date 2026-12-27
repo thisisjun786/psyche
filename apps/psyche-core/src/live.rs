@@ -695,7 +695,7 @@ impl Backend for App {
         };
         let (first, notice) = if let Start::Run(text) = start {
             let (text, notice) = exclusions
-                .input(text, folder.files.attachment_instructions())
+                .input(text, folder.files.attachment_instructions(), active)
                 .map_err(|cause| Failure::new(Exit::Session, cause))?;
             (Some((text, Delivery::Immediate)), notice)
         } else {

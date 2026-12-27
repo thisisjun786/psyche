@@ -10,14 +10,19 @@ use std::sync::Arc;
 
 pub(super) use chat::Chat;
 
-pub(super) const KEY_FILE: &str = "riya-file:";
+/// Both spellings are file references, never external gateway credentials.
+pub(super) fn key_path(reference: &str) -> Option<&str> {
+    reference
+        .strip_prefix("RIYA_FILE:")
+        .or_else(|| reference.strip_prefix("riya-file:"))
+}
 
 /// Only the reference passes through core configuration and runtime masking.
 /// Resolve it once, before any attempt, so a retry cannot change accounts.
-pub(super) fn load_key(reference: &str) -> Result<String, ModelError> {
+pub(super) fn load_key(path: &str) -> Result<String, ModelError> {
     use std::{fs, io::Read, path::Path};
     let invalid = || ModelError::Fatal("Invalid RIYA key file".into());
-    let path = Path::new(reference.strip_prefix(KEY_FILE).ok_or_else(invalid)?);
+    let path = Path::new(path);
     if !path.is_absolute() || !path.is_file() {
         return Err(invalid());
     }

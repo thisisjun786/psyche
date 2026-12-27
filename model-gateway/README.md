@@ -1,14 +1,15 @@
 <!-- SPDX-License-Identifier: MIT -->
 # RIYA
 
-[RIYA](../crates/model/src/live/riya/mod.rs) is Psyche’s built-in model gateway.
+RIYA is Psyche’s built-in model gateway.
 The core selects a model, endpoint and account. RIYA sends one request
-to that endpoint with the selected account's key. It never follows redirects, selects an alternative
-or retries on its own. Only the core decides whether to try again or stop.
+to that endpoint with the selected account's key. It never follows redirects,
+selects an alternative or retries on its own. Only the core decides whether
+to try again or stop.
 
 ## Choose a route
 
-Set `PSYCHE_GATEWAY=riya` for an OpenAI-compatible Chat Completions provider.
+Set `PSYCHE_GATEWAY=RIYA` for an OpenAI-compatible Chat Completions provider.
 Keep the provider key alone on one line in a private file outside the agent's
 working folder and session store. Give the core a reference to that file.
 RIYA reads it once when opening the gateway. Use a nonsecret account label
@@ -22,17 +23,18 @@ shell output.
 This example assumes the key is already in your private settings directory.
 
 ```sh
-export PSYCHE_GATEWAY=riya
+export PSYCHE_GATEWAY=RIYA
 export PSYCHE_FORMAT=openai-responses
 export ICARUS_BASE_URL=https://api.experientiallabs.ai/v1
-export ICARUS_API_KEY="riya-file:$HOME/.config/psyche/experiential.key"
+export ICARUS_API_KEY="RIYA_FILE:$HOME/.config/psyche/experiential.key"
 export RIYA_ACCOUNT=research
 psyche run --model deepseek-flash-latest --effort high "Say hello."
 ```
 
 Use HTTPS except for a loopback test server. The journal keeps the Responses
-format. For each attempt RIYA [converts the recorded request](../crates/model/src/live/riya/request.rs)
-to Chat Completions, including tools and structured answers. RIYA keeps
+format. For each attempt the [transport](../crates/model/src/live/transport.rs)
+converts that request to Chat Completions, including tools and structured
+answers. RIYA keeps
 provider reasoning in opaque blocks for replay with the same endpoint,
 account and model. It never displays those blocks as answer text. Unsupported
 history, such as encrypted Responses reasoning, fails before dispatch.

@@ -170,11 +170,11 @@ impl Gateway {
         let base = read("ICARUS_BASE_URL")?;
         let credential = read("ICARUS_API_KEY")?;
         let selection = lookup("PSYCHE_GATEWAY").unwrap_or_else(|| "external".into());
-        let (key, riya) = match selection.to_str() {
-            Some("external") if !credential.starts_with(riya::KEY_FILE) => (credential, None),
-            Some("riya") if format == Format::Responses => {
+        let (key, riya) = match (selection.to_str(), riya::key_path(&credential)) {
+            (Some("external"), None) => (credential, None),
+            (Some("RIYA" | "riya"), Some(path)) if format == Format::Responses => {
                 let account = read("RIYA_ACCOUNT")?;
-                let key = riya::load_key(&credential)?;
+                let key = riya::load_key(path)?;
                 if account.contains(&key) || base.contains(&key) {
                     return Err(ModelError::Fatal("Invalid RIYA route".into()));
                 }

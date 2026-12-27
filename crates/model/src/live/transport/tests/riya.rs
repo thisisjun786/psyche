@@ -53,9 +53,9 @@ fn with_key(root: &str, account: Option<&str>, key: &str) -> Result<Gateway, Mod
     drop(file);
     let result = selected(
         root,
-        Some("riya"),
+        Some("RIYA"),
         account,
-        &format!("riya-file:{}", path.display()),
+        &format!("RIYA_FILE:{}", path.display()),
     );
     std::fs::remove_file(path).unwrap();
     result
@@ -175,6 +175,8 @@ fn selection_fails_closed_and_preserves_the_external_default() {
     for invalid in [
         selected(root, Some("riya"), Some(ACCOUNT), SECRET),
         selected(root, None, Some(ACCOUNT), "riya-file:/private"),
+        selected(root, Some("RIYA"), Some(ACCOUNT), SECRET),
+        selected(root, None, Some(ACCOUNT), "RIYA_FILE:/private"),
         selected(root, Some("typo"), Some(ACCOUNT), SECRET),
         configured(root, None),
         configured(root, Some(SECRET)),

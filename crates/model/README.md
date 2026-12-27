@@ -4,7 +4,7 @@
 This crate rebuilds model requests from a session journal, encodes them for
 Anthropic Messages or OpenAI Responses, collects streamed replies and accounts
 for usage. `Gateway` implements the [model Outlet](../outlets/src/model.rs).
-Set `PSYCHE_GATEWAY=riya` to send Responses requests through
+Set `PSYCHE_GATEWAY=RIYA` to send Responses requests through
 [RIYA](../../model-gateway/README.md) to a Chat Completions provider.
 The default `external` mode sends Messages or Responses to a separate gateway.
 
@@ -12,7 +12,7 @@ The default `external` mode sends Messages or Responses to a separate gateway.
 
 Use HTTPS for a gateway on another computer. External mode allows HTTP and sends
 both the API key and the entire request unencrypted. RIYA accepts HTTP only on
-loopback and takes an absolute `riya-file:` reference in `ICARUS_API_KEY`.
+loopback and takes an absolute `RIYA_FILE:` reference in `ICARUS_API_KEY`.
 Only RIYA reads the provider key. Loopback addresses and
 `localhost` bypass proxies. Other hosts follow system proxy settings, including
 `NO_PROXY`. The client never follows redirects.

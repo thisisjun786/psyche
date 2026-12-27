@@ -43,8 +43,8 @@ def exercise(binaries: Path, root: Path) -> None:
             url = mock.stdout.readline().strip().split()[-1]
             assert url.startswith("http://127.0.0.1:")
             env.update(
-                PSYCHE_GATEWAY="riya", PSYCHE_FORMAT="openai-responses", RIYA_ACCOUNT="research",
-                ICARUS_BASE_URL=url, ICARUS_API_KEY=f"riya-file:{key_file}", PSYCHE_ENGINES="none",
+                PSYCHE_GATEWAY="RIYA", PSYCHE_FORMAT="openai-responses", RIYA_ACCOUNT="research",
+                ICARUS_BASE_URL=url, ICARUS_API_KEY=f"RIYA_FILE:{key_file}", PSYCHE_ENGINES="none",
             )
 
             def core(*args: str) -> subprocess.CompletedProcess:

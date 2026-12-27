@@ -20,6 +20,8 @@ use std::{
 };
 use tokio_postgres::{Client, IsolationLevel, Transaction};
 
+const MEMORIES: &str = "psyche_seat.memories";
+
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
@@ -176,7 +178,7 @@ impl Plan {
         let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
         self.lock_tables(&tx, mode).await?;
         postgres::configure(&tx).await?;
-        let plan = self.registered(&tx, mode).await?;
+        let plan = self.registered(&tx, mode, None).await?;
         if self.set_id.is_some() {
             plan.check_inventory(&tx).await?;
             plan.check_sources(&tx, false).await?;
@@ -221,7 +223,7 @@ impl Plan {
         let mut guard = log.lock()?;
         let manifest = self.inspect(set, &guard.seals, true).await?;
         let tx = target.transaction().await?;
-        self.restore_target(&tx)
+        self.restore_target(&tx, &manifest)
             .await?
             .load(&tx, set, &manifest, &guard, None)
             .await?;
@@ -267,7 +269,7 @@ impl Plan {
         guard.seal(plan.write(&live, files, set, log.id()).await?)?;
         let manifest = self.inspect(set, &guard.seals, true).await?;
         let trial = empty.transaction().await?;
-        self.restore_target(&trial)
+        self.restore_target(&trial, &manifest)
             .await?
             .load(&trial, set, &manifest, &guard, Some(&live))
             .await?;

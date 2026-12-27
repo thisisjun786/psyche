@@ -58,7 +58,8 @@ async fn databases<F: Future<Output = ()> + Send + 'static>(
             include_str!("../../seat-pg/migrations/004.sql"),
             include_str!("../../seat-pg/migrations/005.sql"),
             include_str!("../../seat-pg/migrations/006.sql"),
-            "INSERT INTO psyche_seat.migrations VALUES (1),(2),(3),(4),(5),(6);
+            include_str!("../../seat-pg/migrations/007_memory.sql"),
+            "INSERT INTO psyche_seat.migrations VALUES (1),(2),(3),(4),(5),(6),(7);
              CREATE EXTENSION vector; CREATE SCHEMA app;
              CREATE TABLE app.chat(seat bigint,source text,body text);
              CREATE TABLE app.permissions(id text, allowed boolean);
@@ -134,6 +135,11 @@ async fn old_snapshot_replays_withdrawals_before_publication_and_holds_both_kind
 
 async fn check_replay(mut source: Client, mut target: Client, dir: Temp) {
     let (log, files, hashes) = seed(&mut source, &dir).await;
+    source.batch_execute(
+        "INSERT INTO psyche_seat.memories(seat,owner,project,source,revision,private,working,payload)
+         SELECT 1,'owner','harbor',id,1,true,id='message',jsonb_build_object('text',id)
+         FROM psyche_seat.sources WHERE seat=1 AND id IN ('message','record:1','record:3')"
+    ).await.unwrap();
     let archive = dir.0.join("set");
     let dest = dir.0.join("restored");
     plan()
@@ -160,6 +166,16 @@ async fn check_replay(mut source: Client, mut target: Client, dir: Temp) {
         .restore(&mut target, &archive, &dest, &log)
         .await
         .unwrap();
+    let memories = target
+        .query_one(
+            "SELECT count(*), array_agg(payload->>'text') FILTER (WHERE payload IS NOT NULL)
+         FROM psyche_seat.memories",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(memories.get::<_, i64>(0), 3);
+    assert_eq!(memories.get::<_, Vec<String>>(1), ["record:3"]);
     let sql = "SELECT (SELECT array_agg(body) FROM app.chat),
                     (SELECT array_agg(words ORDER BY embedding <-> '[0,1]') FROM app.memories),
                     (SELECT count(*) FROM psyche_seat.records WHERE body LIKE 'withdrawn%'),
@@ -1297,11 +1313,11 @@ async fn unsupported_seat_history_stops_restore_before_import() {
         for (sql, history) in [
             (
                 "DELETE FROM psyche_seat.migrations WHERE version=3",
-                "[1, 2, 4, 5, 6]",
+                "[1, 2, 4, 5, 6, 7]",
             ),
             (
-                "INSERT INTO psyche_seat.migrations VALUES (3),(7)",
-                "[1, 2, 3, 4, 5, 6, 7]",
+                "INSERT INTO psyche_seat.migrations VALUES (3),(8)",
+                "[1, 2, 3, 4, 5, 6, 7, 8]",
             ),
             (
                 "DELETE FROM psyche_seat.migrations WHERE version>5; DROP TABLE psyche_product.history",
@@ -1322,7 +1338,7 @@ async fn unsupported_seat_history_stops_restore_before_import() {
             assert!(
                 message.contains("unsupported seat schema")
                     && message.contains(history)
-                    && message.contains("expected [1, 2, 3, 4, 5, 6]"),
+                    && message.contains("expected [1, 2, 3, 4, 5, 6, 7]"),
                 "{message}"
             );
             assert!(

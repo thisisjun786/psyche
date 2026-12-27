@@ -113,10 +113,23 @@ impl Background {
         owner: Owner,
         worker: impl Worker + 'static,
     ) {
-        self.start_with(rt.handle(), host, seat, owner, worker, Wall);
+        self.launch::<true>(rt.handle(), host, seat, owner, worker, Wall);
     }
 
+    #[cfg(test)]
     fn start_with(
+        &mut self,
+        rt: &tokio::runtime::Handle,
+        host: Arc<PrivateHost>,
+        seat: Arc<dyn DriverSeat>,
+        owner: Owner,
+        worker: impl Worker + 'static,
+        clock: impl Clock + 'static,
+    ) {
+        self.launch::<false>(rt, host, seat, owner, worker, clock);
+    }
+
+    fn launch<const PROCESS_START: bool>(
         &mut self,
         rt: &tokio::runtime::Handle,
         host: Arc<PrivateHost>,
@@ -132,6 +145,18 @@ impl Background {
             if seat.start(worker.name()).await.is_err() {
                 eprintln!("psyche: cannot start {} in engine storage", worker.name());
                 return;
+            }
+            if PROCESS_START {
+                let name = worker.name();
+                match seat.halted(name, &owner).await {
+                    Ok(Some(_)) => {
+                        if seat.resume(name, &owner).await.is_err() {
+                            eprintln!("psyche: could not resume {name} at startup");
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => eprintln!("psyche: could not check whether {name} stopped at startup"),
+                }
             }
             let driver = Driver {
                 seat,
@@ -240,7 +265,10 @@ impl Background {
                         }
                         Outcome::Cancelled => return,
                         Outcome::Halted(_) => {
-                            eprintln!("psyche: {} halted after repeated give-ups", worker.name());
+                            eprintln!(
+                                "psyche: {} stopped after three consecutive give-ups. Open psyche again to retry with new work.",
+                                worker.name()
+                            );
                             return;
                         }
                         // The seat counts unreadable answers through to give-up.

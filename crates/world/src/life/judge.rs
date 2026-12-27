@@ -25,8 +25,6 @@ fn home(life: &mut Life, person: &Character, from: Ms) {
 }
 
 fn together(life: &mut Life, encounter: &Encounter, at: Ms, until: Ms) {
-    let [a, b] = &encounter.agents;
-    life.met.insert((a.clone(), b.clone()));
     for agent in &encounter.agents {
         let stay = life.stays.entry(agent.clone()).or_insert_with(|| Stay {
             place: encounter.place.clone(),
@@ -84,6 +82,8 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         Body::Chat(chat) => {
             let [a, b] = &chat.encounter.agents;
             life.chatted.insert(format!("{a}+{b}"), chat.at);
+            life.met
+                .extend([(a.clone(), b.clone()), (b.clone(), a.clone())]);
             together(life, &chat.encounter, chat.at, chat.until);
         }
         Body::Open(open) => {
@@ -98,6 +98,14 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 let open = &running.open;
                 if open.held && open.meeting == close.meeting {
                     together(life, &open.encounter, open.at, close.until);
+                    // Whoever hears the other speak knows them from then on.
+                    let [a, b] = &open.encounter.agents;
+                    for t in &running.turns {
+                        if t.words.as_ref().is_some_and(|w| !w.say.trim().is_empty()) {
+                            let other = if t.agent == *a { b } else { a };
+                            life.met.insert((other.clone(), t.agent.clone()));
+                        }
+                    }
                 }
             }
         }
@@ -310,7 +318,7 @@ fn encounters(
                     .get(id)
                     .is_some_and(|stay| stay.place == sight.place)
             });
-            let (priority, why) = if !known && !life.met.contains(&(a.clone(), b.clone())) {
+            let (priority, why) = if !known && last.is_none() {
                 (0, Meaning::First)
             } else if !talked
                 && life.matters.values().any(|m| {

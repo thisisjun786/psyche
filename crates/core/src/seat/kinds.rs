@@ -186,6 +186,7 @@ async fn moirai_can_select_publish_and_replace_a_memory() {
     let owner = owner();
     let said = |id, text: &str| Line {
         source: source(id),
+        of: None,
         at: At(1),
         what: What::Said {
             by: By::Person,
@@ -201,6 +202,7 @@ async fn moirai_can_select_publish_and_replace_a_memory() {
     let body: Value = serde_json::from_str(&prior[0].proposal.body.0).unwrap();
     let note = Line {
         source: source("note"),
+        of: None,
         at: At(1),
         what: What::Noted {
             plug: "moirai.heard".into(),

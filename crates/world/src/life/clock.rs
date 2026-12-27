@@ -15,18 +15,57 @@ pub(super) fn first_wake(setting: &Setting, person: &Character) -> Ms {
     }
 }
 
+fn usually_up(setting: &Setting, person: &Character, at: Ms) -> bool {
+    let minute = setting.minute(at);
+    if person.wakes < person.sleeps {
+        (person.wakes..person.sleeps).contains(&minute)
+    } else {
+        minute >= person.wakes || minute < person.sleeps
+    }
+}
+
+/// When someone who falls asleep at `at` gets up again.
+pub(super) fn wakes_after(setting: &Setting, person: &Character, at: Ms) -> Ms {
+    let earliest = at.saturating_add(setting.rules.min_sleep_ms.max(1));
+    setting.upcoming(earliest - 1, person.wakes)
+}
+
+/// Whether they will be up then, as they sleep night after night from now on. `talk` is
+/// the end of a talk they are in. A step set for their sleep would never be judged.
+pub(super) fn up_at(setting: &Setting, life: &Life, agent: &str, talk: Ms, at: Ms) -> bool {
+    let Some(person) = setting.person(agent) else {
+        return false;
+    };
+    let wakes = match life.days.get(agent) {
+        Some(d) if d.awake => {
+            let talked = life.stays.get(agent).map_or(0, |s| s.talk_until);
+            let bed = d.until.max(talked).max(talk);
+            if at < bed {
+                return true;
+            }
+            wakes_after(setting, person, bed)
+        }
+        Some(d) => d.until,
+        None => first_wake(setting, person),
+    };
+    let bed = setting.upcoming(wakes, person.sleeps);
+    if at < bed {
+        return at >= wakes;
+    }
+    // From a waking at the usual minute on, every round of day and night is alike.
+    let wakes = wakes_after(setting, person, bed);
+    let bed = setting.upcoming(wakes, person.sleeps);
+    let round = wakes_after(setting, person, bed) - wakes;
+    at >= wakes && (at - wakes) % round < bed - wakes
+}
+
 fn resume(setting: &Setting, person: &Character, old: Option<&DayState>, to: Ms) -> DayState {
     let (day, earliest) = match old {
         Some(d) if d.awake => (d.day.saturating_add(1), to),
         Some(d) => (d.day, d.until),
         None => (0, first_wake(setting, person)),
     };
-    let minute = setting.minute(to);
-    let waking_hours = if person.wakes < person.sleeps {
-        (person.wakes..person.sleeps).contains(&minute)
-    } else {
-        minute >= person.wakes || minute < person.sleeps
-    };
+    let waking_hours = usually_up(setting, person, to);
     let until = if earliest > to {
         earliest
     } else if waking_hours {
@@ -232,11 +271,23 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
             first = Some((at, order, due));
         }
     };
-    let stale = |end| now.saturating_sub(end) > setting.rules.grace_ms;
+    // A gap sends everyone home, so none opens while two are still talking.
+    let talking = life
+        .days
+        .iter()
+        .any(|(id, d)| d.awake && life.stays.get(id).is_some_and(|s| s.talk_until > now));
+    let stale = |end| !talking && now.saturating_sub(end) > setting.rules.grace_ms;
     for person in &setting.cast {
         let agent = &person.id;
         let state = life.days.get(agent);
-        let until = state.map_or_else(|| first_wake(setting, person), |d| d.until);
+        // Nobody falls asleep in the middle of a talk.
+        let until = state.map_or_else(
+            || first_wake(setting, person),
+            |d| match life.stays.get(agent) {
+                Some(s) if d.awake => d.until.max(s.talk_until),
+                _ => d.until,
+            },
+        );
         if stale(until) || state.is_some_and(|d| d.tries.iter().any(|a| stale(a.until))) {
             return Some(Due::Gap {
                 from: life.now,
@@ -246,11 +297,6 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
         if let Some(d) = state
             && d.awake
         {
-            // Nobody falls asleep in the middle of a talk.
-            let until = life
-                .stays
-                .get(agent)
-                .map_or(until, |s| until.max(s.talk_until));
             consider(
                 until,
                 Order::Sleep,

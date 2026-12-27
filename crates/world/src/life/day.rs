@@ -9,14 +9,14 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-use super::{ask, bond, known, ledger::*, plan, post};
+use super::{ask, bond, clock, known, ledger::*, plan, post};
 use crate::draw::draft::parse;
 use contracts::run::{Asked, Runs, WorkerError};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const MORNING: &str = "Choose a handful of things you actually want to try before bed. If there is news, reconsider only the remaining day in its light: leave out what is already done or settled and keep what still makes sense. What you are doing now ends unless you list it again from free_from on. Return the full remaining list of ordinary tries, including any you still want. Look at recent days. Let one small, concrete, unfinished detail pull you somewhere different today. Leave room for habit, hesitation and empty time. You owe nobody a list of achievements.
-Use local HH:MM after now, ending by bedtime. Midnight does not end your waking day. Check opening hours and travel. Use only supplied place and people ids. With means whom you seek, never a promise they will come. Whatever needs someone else, like asking, showing or handing over, names them in with. seen is where you last saw them, not where they are now: go where what you know of them makes it likely. Onlookers see every attempt's what and every next step's what. Write only what you set out to do as someone could see it from outside: never a motive, secret or feeling, never the words you mean to say to someone, and never how it turns out. Put motives in the plan's aim.
+Use local HH:MM after now, ending by bedtime. Midnight does not end your waking day. Check opening hours and travel. Use only supplied place and people ids. A person whose name is null is one you cannot name. With means whom you seek, never a promise they will come. Whatever needs someone else, like asking, showing or handing over, names them in with. seen is where you last saw them, not where they are now: go where what you know of them makes it likely. Onlookers see every attempt's what and every next step's what. Write only what you set out to do as someone could see it from outside: never a motive, secret or feeling, never the words you mean to say to someone, and never how it turns out. Put motives in the purpose of a new plan.
 Dated steps are kept automatically. Do not repeat them as tries. A plan whose next is null has no step yet. Give it one with next if you still want it. Answer unanswered plans. Use next to move a step, drop to cancel with a reason, done only after a kept step, and new only for a personal plan. A dated step of a plan with more than one agent stands as agreed: only the two of you can move it, when you talk. Alone you either keep it or drop it, and the other is told why. Anything you mean to do by yourself is a try or a new plan, never the next of a shared one. For a next step, days counts local calendar midnights from now, zero for today. The what of a shared step goes into everyone's day, so say plainly what you do together, naming no one and in nobody's voice. A shared plan with not_before has someone still asleep, so its step cannot come earlier than that. A shared agreement requires an accepted offer. Only comment on shown posts if you feel like it. Never quote private memories. Keep each text on one line.";
 
 const NIGHT: &str = "Look back in your own voice. Give one sentence in went for each of your successful ticks, using its tick number. Never give a result for a failed attempt. You may invent a small concrete detail inside something you did alone. Never invent a conversation, an agreement or anyone's presence. A missed person was absent. Keep recorded chats and meetings as they were. Respect your own feelings and never contradict anything in told.
@@ -66,15 +66,11 @@ impl<'a> Day<'a> {
     }
 
     fn sleep(&self) -> Sleep {
-        let earliest = self
-            .at
-            .saturating_add(self.setting.rules.min_sleep_ms)
-            .max(self.at.saturating_add(1));
         Sleep {
             agent: self.who.id.clone(),
             day: self.day,
             at: self.at,
-            next_wake: self.setting.upcoming(earliest - 1, self.who.wakes),
+            next_wake: clock::wakes_after(self.setting, self.who, self.at),
             went: vec![],
             summary: None,
             post: None,
@@ -101,7 +97,7 @@ pub(super) fn ask(
         _ => (
             MORNING.to_owned(),
             day.morning(day.agenda()),
-            schema::morning(matches!(due, Due::Wake { .. })),
+            schema::morning(matches!(due, Due::Wake { .. }), day.choices()),
         ),
     };
     input["step"] = json!(due.key());

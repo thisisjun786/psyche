@@ -290,9 +290,10 @@ fn open_matter_beats_a_visit_and_everyday_in_either_direction() {
     plan(&mut life, "fern", visit("pier", t, &["kite"]));
     plan(&mut life, "kite", visit("pier", t, &[]));
     plan(&mut life, "reed", visit("pier", t, &[]));
-    life.met.extend([
-        ("fern".into(), "kite".into()),
-        ("fern".into(), "reed".into()),
+    let yesterday = t - 24 * HOUR;
+    life.chatted.extend([
+        ("fern+kite".into(), yesterday),
+        ("fern+reed".into(), yesterday),
     ]);
     for (of, toward) in [("reed", "kite"), ("kite", "reed")] {
         life.matters.insert(
@@ -310,10 +311,84 @@ fn open_matter_beats_a_visit_and_everyday_in_either_direction() {
         assert_eq!(result.encounters[0].why, Meaning::Unsettled);
     }
     let mut strangers = life.clone();
-    strangers.met.remove(&("fern".into(), "reed".into()));
+    strangers.chatted.remove("fern+reed");
     assert_eq!(tick(&s, &strangers, t).encounters[0].why, Meaning::First);
     life.matters.get_mut("book").unwrap().settled = Some(3);
     assert_eq!(tick(&s, &life, t).encounters[0].why, Meaning::Sought);
+}
+
+#[test]
+fn only_words_make_strangers_known_to_each_other() {
+    let s = setting();
+    let t = at(0, 10, 0);
+    let encounter = Encounter {
+        sought_by: None,
+        agents: ["fern".into(), "moss".into()],
+        place: "pier".into(),
+        why: Meaning::First,
+    };
+    let meeting = meeting_id(t, &encounter);
+    let words = Words {
+        say: "Morning.".into(),
+        does: None,
+        offer: None,
+        answer: None,
+        mentions: vec![],
+        leaves: false,
+    };
+    let nod = Words {
+        say: " ".into(),
+        does: Some("Nods.".into()),
+        ..words.clone()
+    };
+    for (words, met) in [(None, false), (Some(nod), false), (Some(words), true)] {
+        let mut life = awake(&s, t - HOUR);
+        life.meeting = Some(Running {
+            open: Open {
+                meeting: meeting.clone(),
+                at: t,
+                encounter: encounter.clone(),
+                held: true,
+            },
+            turns: vec![Turn {
+                meeting: meeting.clone(),
+                n: 1,
+                agent: "fern".into(),
+                words,
+            }],
+        });
+        life.chatted.insert("fern+moss".into(), t);
+        let close = Body::Close(Close {
+            meeting: meeting.clone(),
+            at: t,
+            until: t + MINUTE,
+            ending: Ending::Silent,
+            what: None,
+            agreed: vec![],
+            sides: vec![],
+        });
+        life.apply(&s, &record(life.seq + 1, "close", t, &close))
+            .unwrap();
+        // Moss heard Fern. Fern still does not know who Moss is.
+        let heard: Vec<_> = met
+            .then(|| ("moss".into(), "fern".into()))
+            .into_iter()
+            .collect();
+        assert_eq!(life.met.iter().cloned().collect::<Vec<_>>(), heard);
+        let mut tomorrow = life.clone();
+        for d in tomorrow.days.values_mut() {
+            d.until = at(1, 18, 0);
+        }
+        plan(&mut tomorrow, "fern", visit("pier", at(1, 10, 0), &[]));
+        plan(&mut tomorrow, "moss", visit("pier", at(1, 10, 0), &[]));
+        let again = tick(&s, &tomorrow, at(1, 10, 0)).encounters;
+        assert_eq!(again[0].why, Meaning::Everyday, "never met is said once");
+        // They do not stand there wordless again and again on one day.
+        for id in ["fern", "moss"] {
+            plan(&mut life, id, visit("pier", t + HOUR, &[]));
+        }
+        assert!(tick(&s, &life, t + HOUR).encounters.is_empty());
+    }
 }
 
 #[test]

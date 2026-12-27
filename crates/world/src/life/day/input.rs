@@ -48,6 +48,27 @@ impl Day<'_> {
             && plan.agents.contains(&self.who.id)
     }
 
+    /// What two agreed on stands until both change it. Alone, one can only call it off.
+    pub(super) fn agreed(&self, plan: &Plan) -> bool {
+        plan.agents.len() > 1 && plan.next.as_ref().is_some_and(|n| n.at >= self.at)
+    }
+
+    /// The plans that `next`, `done` and `drop` may name now.
+    pub(super) fn choices(&self) -> [Vec<&PlanId>; 3] {
+        let pick = |fits: &dyn Fn(&Plan) -> bool| {
+            let plans = self.life.plans.iter();
+            plans
+                .filter(|(_, p)| self.open(p) && fits(p))
+                .map(|(id, _)| id)
+                .collect()
+        };
+        [
+            pick(&|p| !self.agreed(p)),
+            pick(&|p| !self.agreed(p) && !p.kept.is_empty()),
+            pick(&|_| true),
+        ]
+    }
+
     /// Where this character is, and from when they can leave.
     pub(super) fn here(&self) -> (&PlaceId, Ms) {
         match self.life.stays.get(&self.who.id) {
@@ -88,9 +109,6 @@ impl Day<'_> {
             if a == id {
                 ids.insert(b.as_str());
             }
-            if b == id {
-                ids.insert(a.as_str());
-            }
         }
         for plan in self.life.plans.values().filter(|p| p.agents.contains(id)) {
             ids.extend(plan.agents.iter().map(String::as_str));
@@ -129,7 +147,8 @@ impl Day<'_> {
                 let toward = bond::toward(self.setting, self.life, id, &p.id);
                 let seen = known::seen(self.life, id, &p.id)
                     .map(|(at, place)| json!({"at":at,"place":place}));
-                json!({"id":p.id,"name":p.name,"toward":toward,"seen":seen})
+                let name = known::knows_name(self.setting, self.life, id, &p.id).then_some(&p.name);
+                json!({"id":p.id,"name":name,"toward":toward,"seen":seen})
             })
             .collect();
         let plans: BTreeMap<_, _> = self

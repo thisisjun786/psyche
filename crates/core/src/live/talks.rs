@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use super::{JournalTalks, Locked};
+use crate::{cradle::Talks, hands, index};
+use psyche_outlets::past::Past;
+use psyche_record::{Session, Sessions};
+use psyche_types::*;
+use std::sync::Arc;
+
+fn opening(key: &SessionKey) -> Entry {
+    Entry::Opened(Box::new(Opening {
+        affinity: key.clone(),
+        format: Format::Messages,
+        model: "test".into(),
+        effort: String::new(),
+        thinking: None,
+        max_output: 100,
+        lane: Lane("chat".into()),
+        fixed: String::new(),
+        tail: String::new(),
+        tools: vec![],
+        shape: None,
+        parent: None,
+        grant: ChildGrant {
+            tools: vec![],
+            folder: ".".into(),
+            limits: Limits {
+                turns: 2,
+                retries: 1,
+                deaths: 1,
+                all_deaths: 1,
+                ms: 1000,
+            },
+        },
+    }))
+}
+
+fn words(id: u64) -> Entry {
+    Entry::Words(Message {
+        id: MessageId(id),
+        delivery: Delivery::Immediate,
+        text: "Where are the roses?".into(),
+    })
+}
+
+fn end(why: &str) -> Entry {
+    Entry::Ended {
+        why: why.into(),
+        answer: (why == "Answer").then(|| "In the garden.".into()),
+    }
+}
+
+fn note(id: &str) -> Note {
+    Note {
+        text: "Watered the roses.".into(),
+        from: vec![SourceRef {
+            id: id.into(),
+            revision: 2,
+        }],
+        seen: Seen::ModelOnly,
+    }
+}
+
+async fn open(db: &Sessions, key: SessionKey, run: u64) -> (Session<Locked>, JournalTalks) {
+    let store = if run == 1 {
+        db.create(&key).unwrap()
+    } else {
+        db.resume(&key).unwrap()
+    };
+    let store = Locked(Arc::new(store));
+    let talks = JournalTalks {
+        db: db.clone(),
+        key: key.clone(),
+        writer: Arc::downgrade(&store.0),
+    };
+    let mut session = Session::open(key.clone(), RunId(run), &hands::gate(), store)
+        .await
+        .unwrap();
+    if run == 1 {
+        session.record(opening(&key)).await.unwrap();
+    }
+    (session, talks)
+}
+
+#[tokio::test]
+async fn notes_from_a_legacy_child_journal_were_not_told_to_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let parent = index::key("garden");
+    let (_, talks) = open(&db, parent.clone(), 1).await;
+    let key = index::key("task");
+    let Entry::Opened(mut settings) = opening(&key) else {
+        unreachable!()
+    };
+    settings.parent = Some(ChildFirst {
+        parent,
+        call_id: "review".into(),
+        grant: settings.grant.clone(),
+    });
+    let file = db.create(&key).unwrap();
+    let mut child = Session::open(key, RunId(1), &hands::gate(), file)
+        .await
+        .unwrap();
+    child
+        .record_batch(vec![
+            Entry::Opened(settings),
+            words(1),
+            Entry::Note("cradle.heard".into(), note("record:1")),
+            end("done"),
+        ])
+        .await
+        .unwrap();
+    assert!(talks.told().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn original_exchanges_and_notes_survive_forks_and_damaged_neighbors() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let key = index::key("garden");
+    let (mut s, talks) = open(&db, key.clone(), 1).await;
+    let entries = s
+        .record_batch_at(
+            At(40),
+            vec![
+                Entry::Note("cradle.today".into(), note("record:1")),
+                words(1),
+                Entry::Note("moirai.heard".into(), note("memory")),
+                end("Answer"),
+            ],
+        )
+        .await
+        .unwrap();
+    drop(s);
+    let fork = db
+        .fork(&key, entries.last().unwrap().seq, "later")
+        .await
+        .unwrap();
+    let (mut s, _) = open(&db, fork.clone(), 2).await;
+    let last = s
+        .record_batch_at(
+            At(80),
+            vec![
+                words(2),
+                Entry::Note("cradle.heard".into(), note("record:2")),
+                end("Answer"),
+            ],
+        )
+        .await
+        .unwrap();
+    drop(s);
+    db.fork(&fork, last.last().unwrap().seq, "nested")
+        .await
+        .unwrap();
+    let other = SessionKey {
+        owner: Owner::new("psyche", "other", "core").unwrap(),
+        name: key.name.clone(),
+    };
+    let (mut s, _) = open(&db, other, 1).await;
+    s.record_batch(vec![
+        words(1),
+        Entry::Note("cradle.today".into(), note("other")),
+        end("Answer"),
+    ])
+    .await
+    .unwrap();
+    drop(s);
+    for owner in std::fs::read_dir(dir.path()).unwrap() {
+        std::fs::write(owner.unwrap().path().join("s78.jsonl"), "broken\n").unwrap();
+    }
+    assert!(db.list(&key.owner).unwrap().iter().any(|s| s.damaged));
+    assert_eq!(talks.told().unwrap(), [note("record:1"), note("record:2")]);
+    let ended = talks.ended().unwrap();
+    assert_eq!(ended.len(), 2);
+    assert_eq!((ended[0].1, ended[1].1), (At(40), At(80)));
+    assert_ne!(ended[0].0.id, ended[1].0.id);
+}
+
+async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String> {
+    use crate::cradle::{Engine, worker};
+    use psyche_outlets::{
+        commit::{Claimed, Commit, Committed},
+        run::{Todo, Worker},
+    };
+    use psyche_runtime::drive::seat::FileSeat;
+    let seat = Arc::new(FileSeat::open(home.join("seat")).unwrap());
+    seat.start("world").await.unwrap();
+    let Some((owner, Engine::Living(world))) = worker(
+        true,
+        home,
+        &index::owner(),
+        seat.clone(),
+        "model",
+        Some(Arc::new(talks)),
+    )
+    .unwrap() else {
+        panic!("expected a village");
+    };
+    // The exchange is quiet and the first wake is still hours away.
+    let now = At(31 * 60_000);
+    if let Some(todo) = world.next(&owner, now).await.unwrap() {
+        let Todo::Ready(step, proposals) = todo else {
+            panic!("talks require no model");
+        };
+        let Claimed::Yours(claim) = seat.claim(step, now, 100, 3).await.unwrap() else {
+            panic!("a talk should be selected only once");
+        };
+        assert!(matches!(
+            seat.commit(claim, proposals).await.unwrap(),
+            Committed::Written(_)
+        ));
+    }
+    assert!(world.next(&owner, now).await.unwrap().is_none());
+    seat.read("world", &owner, 0, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.proposal.kind)
+        .collect()
+}
+
+#[tokio::test]
+async fn first_end_is_stable_after_late_result_withdrawal_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let village = serde_json::json!({
+        "begin":0,"utc_offset_min":0,
+        "cast":[{"id":"core","name":"Ari","character":"Gardener","voice":"plain",
+                 "home":"here","wakes":420,"sleeps":1380}],
+        "places":[{"id":"here","name":"Garden"}]
+    });
+    std::fs::write(dir.path().join("cradle.json"), village.to_string()).unwrap();
+    let db = Sessions::at(dir.path());
+    let key = index::key("orchard");
+    let (mut s, talks) = open(&db, key.clone(), 1).await;
+    let said = s.record(words(1)).await.unwrap();
+    let source = s.line_source(&said, 0);
+    s.record_batch(vec![
+        Entry::Answer {
+            request: 1,
+            attempt: 1,
+            answer: Answer {
+                blocks: vec![Block::Call {
+                    id: "read".into(),
+                    tool: "read".into(),
+                    args: Json("{}".into()),
+                    item_id: None,
+                }],
+                end: Some(Stop::Calls),
+                native_stop: None,
+            },
+        },
+        Entry::Question {
+            why: QuestionWhy::Permission,
+            id: QuestionId(1),
+            call_id: "read".into(),
+            call: Call {
+                act: Act {
+                    id: 0,
+                    rev: 0,
+                    kind: Kind::Read,
+                },
+                tool: "read".into(),
+                args: "{}".into(),
+            },
+        },
+        Entry::QuestionClosed {
+            id: QuestionId(1),
+            yes: true,
+        },
+        Entry::Pending { id: "read".into() },
+    ])
+    .await
+    .unwrap();
+    s.record_at(At(20), end("Answer")).await.unwrap();
+    let before = talks.ended().unwrap();
+    let past = db.ended(&key.owner).await.unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].0.id, past[0].0.id.replacen("run/", "talk/", 1));
+    assert_eq!((before[0].0.revision, before[0].1), (1, At(20)));
+    assert_eq!(record_talks(dir.path(), talks).await, ["life_talked"]);
+    s.record_at(At(10), end("Stopped")).await.unwrap();
+    drop(s);
+    let (mut s, reopened) = open(&Sessions::at(dir.path()), key.clone(), 2).await;
+    s.record(Entry::LateTool {
+        id: "read".into(),
+        text: "late".into(),
+        view: 0..4,
+        how: How::Done,
+    })
+    .await
+    .unwrap();
+    assert_eq!(reopened.ended().unwrap(), before);
+    s.record(Entry::Withdrawn { source }).await.unwrap();
+    assert!(db.ended(&key.owner).await.unwrap()[0].0.revision > 1);
+    assert_eq!(reopened.ended().unwrap(), before);
+    drop(s);
+    assert_eq!(record_talks(dir.path(), reopened).await, ["life_talked"]);
+}
+
+#[tokio::test]
+async fn talking_requires_a_live_writer_and_unfinished_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    for why in ["Answer", "Stopped", "Interrupted", "Failed", "close"] {
+        let (mut s, talks) = open(&db, index::key(why), 1).await;
+        assert!(!talks.talking());
+        s.record(words(1)).await.unwrap();
+        assert!(talks.talking(), "{why}");
+        if why != "close" {
+            s.record(end(why)).await.unwrap();
+            assert!(!talks.talking(), "{why}");
+        }
+        drop(s);
+        assert!(!talks.talking(), "{why}");
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[tokio::test]
+async fn measure_thousand_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    for i in 0..1000 {
+        let (mut s, _) = open(&db, index::key(&i.to_string()), 1).await;
+        s.record_batch(vec![
+            words(1),
+            Entry::Placed(MessageId(1)),
+            Entry::Note("cradle.heard".into(), note(&format!("record:{i}"))),
+            end("Answer"),
+        ])
+        .await
+        .unwrap();
+    }
+    let talks = JournalTalks {
+        db,
+        key: index::key("0"),
+        writer: Default::default(),
+    };
+    for _ in 0..5 {
+        let start = std::time::Instant::now();
+        let ended = talks.ended().unwrap();
+        let elapsed = start.elapsed();
+        let start = std::time::Instant::now();
+        let told = talks.told().unwrap();
+        let delivery = start.elapsed();
+        assert_eq!((ended.len(), told.len()), (1000, 1000));
+        println!("1000 sessions: ended {elapsed:?}, told {delivery:?}");
+    }
+}

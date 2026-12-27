@@ -92,6 +92,7 @@ pub(super) fn citations(revision: u64) -> [SourceRef; 2] {
 fn person(source: SourceRef, text: String) -> Line {
     Line {
         source,
+        of: None,
         at: SPOKEN,
         what: What::Said {
             by: By::Person,

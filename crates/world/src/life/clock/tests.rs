@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{instant, next, wake_at};
+use super::{first_wake, instant, next, wake_at, wakes_after};
 use crate::life::{ledger::*, support::*};
 use contracts::outlets::SourceRef;
 use std::collections::{BTreeMap, BTreeSet};
@@ -331,6 +331,115 @@ fn nobody_falls_asleep_in_the_middle_of_a_talk() {
         panic!("expected sleep");
     };
     assert_eq!(at, over);
+    // Nor does a short grace send them home before it is over.
+    sim.setting.rules.grace_ms = 10_000;
+    assert_eq!(sim.due(bed + MINUTE), None);
+    assert!(matches!(sim.due(over + 10_001), Some(Due::Gap { .. })));
+}
+
+#[test]
+fn no_gap_sends_two_home_from_a_talk_because_of_a_third() {
+    let mut sim = Sim::new(3);
+    sim.run(at(0, 8, 0), true);
+    sim.setting.rules.grace_ms = 10_000;
+    let bed = at(0, 21, 0);
+    for d in sim.life.days.values_mut() {
+        d.tries.clear();
+        d.until = at(0, 23, 0);
+    }
+    sim.life.days.get_mut("moss").unwrap().until = bed;
+    let over = bed + 2 * MINUTE;
+    for id in ["fern", "kite"] {
+        sim.life.stays.get_mut(id).unwrap().talk_until = over;
+    }
+    assert!(matches!(sim.due(over - 1), Some(Due::Sleep { agent, .. }) if agent == "moss"));
+    assert!(matches!(sim.due(over), Some(Due::Gap { .. })));
+}
+
+#[test]
+fn whoever_sleeps_late_is_not_up_at_the_usual_hour() {
+    let s = setting();
+    let mut life = Life::start(&s);
+    // Reed is usually up from 7:30 to 23:30 and needs five hours.
+    assert!(!super::up_at(&s, &life, "reed", 0, at(0, 7, 29)));
+    assert!(super::up_at(&s, &life, "reed", 0, at(0, 7, 30)));
+    // A world that begins in the middle of a day is slept through until the next waking.
+    let mut late = s.clone();
+    late.begin = at(0, 10, 0);
+    assert!(!super::up_at(&late, &life, "reed", 0, at(0, 12, 0)));
+    assert!(super::up_at(&late, &life, "reed", 0, at(1, 7, 30)));
+    let mut day = DayState {
+        day: 0,
+        awake: true,
+        until: at(1, 3, 0),
+        tries: vec![],
+    };
+    let up = |life: &Life, t| super::up_at(&s, life, "reed", 0, t);
+    life.days.insert("reed".into(), day.clone());
+    assert!(up(&life, at(1, 2, 59)));
+    assert!(!up(&life, at(1, 8, 0)), "asleep until the next usual hour");
+    assert!(up(&life, at(2, 8, 0)));
+    day.until = at(0, 23, 30);
+    life.days.insert("reed".into(), day.clone());
+    assert!(up(&life, at(1, 8, 0)));
+    // Already asleep, for longer than usual.
+    day.awake = false;
+    day.until = at(1, 9, 0);
+    life.days.insert("reed".into(), day);
+    assert!(!up(&life, at(1, 8, 59)));
+    assert!(up(&life, at(1, 9, 0)));
+}
+
+#[test]
+fn being_up_follows_every_night_to_come() {
+    let mut s = setting();
+    let reed = s.cast.iter().position(|c| c.id == "reed").unwrap();
+    // Short nights skip a waking again and again. One crosses midnight, one is exactly enough.
+    for (wakes, sleeps, hours) in [
+        (240, 1410, 5),
+        (270, 1410, 5),
+        (450, 1410, 5),
+        (480, 30, 9),
+        (300, 1260, 24),
+        (450, 1410, 0),
+    ] {
+        (s.cast[reed].wakes, s.cast[reed].sleeps) = (wakes, sleeps);
+        s.rules.min_sleep_ms = hours * HOUR;
+        let person = &s.cast[reed];
+        let life = Life::start(&s);
+        let (mut up, mut bed) = (first_wake(&s, person), 0);
+        for step in 0..12 * 48 {
+            let t = MIDNIGHT + step * HOUR / 2;
+            while bed <= t {
+                if bed > 0 {
+                    up = wakes_after(&s, person, bed);
+                }
+                bed = s.upcoming(up, sleeps);
+            }
+            assert_eq!(
+                super::up_at(&s, &life, "reed", 0, t),
+                t >= up,
+                "{wakes} {}",
+                s.stamp(t)
+            );
+        }
+    }
+    // The end of the talk they are in puts off that night, and with it the next waking.
+    (s.cast[reed].wakes, s.cast[reed].sleeps) = (270, 1410);
+    s.rules.min_sleep_ms = 5 * HOUR;
+    let mut life = Life::start(&s);
+    let day = DayState {
+        day: 0,
+        awake: true,
+        until: at(0, 23, 30),
+        tries: vec![],
+    };
+    life.days.insert("reed".into(), day);
+    let morning = at(1, 10, 0);
+    assert!(super::up_at(&s, &life, "reed", at(0, 23, 30), morning));
+    assert!(!super::up_at(&s, &life, "reed", at(0, 23, 31), morning));
+    // The farthest date anyone can name is answered at once.
+    super::up_at(&s, &life, "reed", 0, Ms::MAX);
 }
 
 #[test]

@@ -583,7 +583,7 @@ pub struct Life {
     pub unweighed: BTreeMap<AgentId, Vec<Seq>>,
     /// `judge`
     pub stays: BTreeMap<AgentId, Stay>,
-    /// `judge`: pairs who have shared a sight or a meeting.
+    /// Who knows whom from having heard them speak: the first knows the second.
     pub met: BTreeSet<(AgentId, AgentId)>,
     /// `judge`: when a pair, as `<a>+<b>`, last had an everyday encounter or a talk.
     pub chatted: BTreeMap<String, Ms>,

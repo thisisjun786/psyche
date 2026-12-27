@@ -1090,9 +1090,9 @@
         258
       ],
       "proof": {
-        "commit": "849b92b104b81df4c8d0b146ded2a2624fcf34e9",
+        "commit": "a1d6c6e20990f778f48516ba0630b4dab61ff6f8",
         "checked_at": "2026-12-28",
-        "evidence": "cargo nextest --workspace 2031 passed, doctests 16, PostgreSQL 20. Opening privacy, edition-only sources, lineage, correction, unknown order and late facts, 4 CI checks passed."
+        "evidence": "cargo nextest --workspace 2050 passed, doctests 16, PostgreSQL 20. Privacy in recall, opening and thought batches, edition sources, correction, unknown order and late facts, 4 CI checks passed."
       }
     },
     {

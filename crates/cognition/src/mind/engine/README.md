@@ -30,6 +30,25 @@ the surviving records.
 The [Icarus test](../../../../../tests/moirai-kit/tests/support/mod.rs)
 shows the host connections with a file seat and an in-memory index.
 
+## Recover from an embedding model change
+
+`Heard` and `Opening` still index new text when the configured model name
+or dimension differs, or the view contains vectors of unknown origin.
+Neither plug embeds a question or stored text in that case. Word, time
+and link recall remain available. `Engine::path_counts().embedding_mismatch`
+counts affected note attempts across engine clones. Storage errors still
+propagate. Background `follow` returns an error after indexing the text
+so the host can arrange recovery. Neither path clears the view.
+
+Restore the original model to reuse its vectors. To switch models, or if
+the existing vectors have no recorded model, build a fresh view from the
+same seat and `Past`. For a dimension change use a new PostgreSQL database
+configured for that dimension. Run `follow` for each owner with the chosen
+model until `missing_vectors` is zero, then move readers and writers together.
+If reusing a compatible database, first stop all users of the projection,
+call `View::clear` for the affected owner and reopen the engine before
+replaying. Keep the seat and original conversations intact.
+
 ## Correct a claim
 
 Follow the seat and call `Edits::list` starting at zero. Continue from
@@ -69,8 +88,9 @@ remove it too.
 - Notes spend at most a third of their time limit on embeddings. A late
   question vector removes only semantic matches from that note. Stored
   text left without a vector stays searchable by words until a later
-  follow embeds it. That vector is kept in memory only: reopening the
-  engine loses it, and the text is not embedded again.
+  follow fills missing line and claim vectors in the durable view. Reopening
+  resumes from missing rows. Notes never drain that backlog. The view binds
+  each owner's vectors to a model name and dimension.
 - A missed deadline or unverified source can prevent delivery. Extraction
   and comparisons depend on model answers. A receipt does not certify
   that an answer is true.

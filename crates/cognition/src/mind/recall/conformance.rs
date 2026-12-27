@@ -226,6 +226,11 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     view.clear(owner).await.unwrap();
     search::empty(view, owner, &first.source).await;
     assert_eq!(view.mark(other).await.unwrap(), initial.upto);
+    use crate::mind::ports::EmbeddingSpace::{Compatible, RebuildRequired};
+    assert_eq!(
+        view.bind_embedding(other, "unidentified", 2).await.unwrap(),
+        RebuildRequired
+    );
     assert_eq!(
         view.lines(other, std::slice::from_ref(&first.source), 0)
             .await
@@ -279,6 +284,26 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
         (Item::Claim(2), vec![1., 0.]),
     ];
     let lines = std::slice::from_ref(&late);
+    assert_eq!(
+        view.bind_embedding(owner, "first", 2).await.unwrap(),
+        Compatible
+    );
+    assert_eq!(
+        view.bind_embedding(owner, "second", 2).await.unwrap(),
+        RebuildRequired
+    );
+    assert_eq!(
+        view.bind_embedding(owner, "first", 3).await.unwrap(),
+        RebuildRequired
+    );
+    assert_eq!(
+        view.bind_embedding(other, "second", 2).await.unwrap(),
+        Compatible
+    );
+    assert_eq!(
+        view.missing(other, None, 2).await.unwrap(),
+        [Item::Claim(1)]
+    );
     let query = |account| view.by_meaning(account, &[1., 0.], Scope::default(), 10);
     assert!(
         !view
@@ -294,6 +319,7 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
             .unwrap()
     );
     let hits = query(owner).await.unwrap();
+    assert!(view.missing(owner, None, 2).await.unwrap().is_empty());
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].item, Item::Claim(1));
     assert_eq!(hits[1].item, Item::Said(late.source.clone()));
@@ -309,6 +335,24 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     assert_eq!(view.mark(owner).await.unwrap(), missing.upto);
     assert!(query(other).await.unwrap().is_empty());
     assert!(view.lines(other, &refs, 0).await.unwrap().is_empty());
+    assert!(
+        view.supplement(other, missing.upto, lines, &[])
+            .await
+            .unwrap()
+    );
+    let mut page = view.missing(other, None, 1).await.unwrap();
+    assert_eq!(page.len(), 1);
+    let tail = view.missing(other, page.last(), 1).await.unwrap();
+    assert_eq!(tail.len(), 1);
+    assert!(
+        view.missing(other, tail.last(), 1)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    page.extend(tail);
+    page.sort();
+    assert_eq!(page, [Item::Claim(1), Item::Said(late.source.clone())]);
     let withdrawn = Batch {
         fallen: vec![late.source.clone(), first.source.clone()],
         upto: Mark {
@@ -318,6 +362,8 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
         ..Batch::default()
     };
     view.apply(owner, &withdrawn).await.unwrap();
+    view.apply(other, &withdrawn).await.unwrap();
+    assert!(view.missing(other, None, 2).await.unwrap().is_empty());
     assert!(
         !view
             .supplement(owner, missing.upto, &[third], &retry)

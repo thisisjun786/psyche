@@ -12,6 +12,8 @@ use tokio_postgres::NoTls;
 mod erasure;
 #[path = "view/historical.rs"]
 mod historical;
+#[path = "view/recovery.rs"]
+pub mod recovery;
 
 fn pool() -> Pool {
     let cfg = std::env::var("DATABASE_URL").unwrap().parse().unwrap();

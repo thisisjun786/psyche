@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Which step comes next, and what a gap closes.
-use super::{Entry, ledger::*, meet, plan};
+use super::{Entry, judge, ledger::*, meet, plan};
 use std::collections::BTreeSet;
 
 #[cfg(test)]
@@ -294,13 +294,14 @@ fn follow_plans(
         .retain(|a| a.plan.as_ref().is_none_or(own) || now.iter().any(|b| same(a, b)));
     d.tries.sort_by_key(|a| a.at);
     let tries = |life: &Life| life.days.get(agent).map_or(vec![], |d| d.tries.clone());
+    let way = judge::departed(setting, before, agent, at);
     for step in now {
         // Where two dates collide, the day was written down with one of them.
         if tries(life)
             .iter()
             .all(|a| a.plan.is_none() || apart(a, &step))
         {
-            date(life, setting, at, agent, step);
+            date(life, setting, at, agent, step, way.as_ref());
         }
     }
 }
@@ -477,12 +478,30 @@ fn apart(a: &Attempt, b: &Attempt) -> bool {
     a.at.abs_diff(b.at) >= HOUR
 }
 
+/// From when a day is laid out for someone on the way. They go on if the first thing is where
+/// they are going, and turn round otherwise.
+pub(super) fn sets_out(way: &judge::Way, dates: &[Attempt], ordinary: &[Attempt]) -> Ms {
+    let first = dates.iter().chain(ordinary).min_by_key(|a| a.at);
+    if first.is_some_and(|a| a.place == way.to) {
+        way.left
+    } else {
+        way.back
+    }
+}
+
 /// Puts a date into the day of someone awake. Another date in its way is gone, anything else
 /// makes room.
-fn date(life: &mut Life, setting: &Setting, at: Ms, agent: &str, step: Attempt) {
+fn date(
+    life: &mut Life,
+    setting: &Setting,
+    at: Ms,
+    agent: &str,
+    step: Attempt,
+    way: Option<&judge::Way>,
+) {
     let home = setting.person(agent).map_or("", |p| &p.home);
     let stay = life.stays.get(agent);
-    let here = stay.map_or((home, at), |s| (&s.place, s.busy_until.max(at)));
+    let (place, free) = stay.map_or((home, at), |s| (&s.place, s.busy_until.max(at)));
     let Some(d) = life.days.get_mut(agent) else {
         return;
     };
@@ -492,7 +511,8 @@ fn date(life: &mut Life, setting: &Setting, at: Ms, agent: &str, step: Attempt) 
     dates.retain(|a| apart(a, &step));
     let new = Some(step.at);
     dates.push(step);
-    d.tries = lay(setting, here, d.until, dates, ordinary, new);
+    let free = way.map_or(free, |w| sets_out(w, &dates, &ordinary));
+    d.tries = lay(setting, (place, free), d.until, dates, ordinary, new);
 }
 
 fn schedule(
@@ -518,7 +538,8 @@ fn schedule(
         with: agents.iter().filter(|a| *a != agent).cloned().collect(),
         plan: Some(id.into()),
     };
-    date(life, setting, at, agent, step);
+    let way = judge::departed(setting, life, agent, at);
+    date(life, setting, at, agent, step, way.as_ref());
 }
 
 fn outside_at(item: &Outside) -> Ms {

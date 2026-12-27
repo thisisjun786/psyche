@@ -82,6 +82,9 @@ impl Day<'_> {
 
     /// Whether they can still get there from where they are now.
     fn reaches(&self, next: &Next) -> bool {
+        if let Some(way) = self.way().filter(|w| w.to == next.place) {
+            return next.at >= way.there;
+        }
         let (here, free) = self.here();
         next.at >= free.saturating_add(self.setting.travel(here, &next.place))
     }
@@ -229,11 +232,13 @@ impl Day<'_> {
             plans.extend_from_slice(change);
         }
         let people = self.people();
-        let ordinary = items(answer, "tries")
+        let ordinary: Vec<_> = items(answer, "tries")
             .iter()
             .filter_map(|v| self.ordinary(v, &people))
             .collect();
         let (place, free) = self.here();
+        let way = self.way();
+        let free = way.map_or(free, |w| clock::sets_out(&w, &tries, &ordinary));
         let tries = clock::lay(
             self.setting,
             (place, free),

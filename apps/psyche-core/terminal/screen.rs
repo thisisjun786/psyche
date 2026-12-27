@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use crate::{
+    editor::{Editor, printable, width},
+    files::Files,
+    session::Session,
+};
+use crossterm::{
+    cursor::{Hide, MoveTo, Show},
+    event::{KeyCode, KeyEvent, KeyModifiers},
+    queue,
+    style::{Color, Print, ResetColor, SetBackgroundColor, SetForegroundColor},
+    terminal::{Clear, ClearType},
+};
+use psyche_core::protocol::Request;
+use std::{
+    env,
+    io::{self, Write},
+};
+use unicode_segmentation::UnicodeSegmentation;
+
+const WIDE: usize = 160;
+const LARGE: &[&str] = &[
+    r"       .-~~~~-.             .-~~~~-.       ",
+    r"     .'  .--.  '.   \ /   .'  .--.  '.     ",
+    r"    /   (    )   '.  V  .'   (    )   \    ",
+    r"    \    '--'  .   \ | /   .  '--'    /    ",
+    r"     '._    .    '-.\|/.-'    .    _.'     ",
+    r"        >-----------(*)-----------<        ",
+    r"      .'    .--.  .'/|\'.  .--.    '.      ",
+    r"     (     (    )/ / | \ \(    )     )     ",
+    r"      '._   '--'  /  '  \  '--'   _.'      ",
+    r"         '------'         '------'         ",
+];
+const SMALL: &[&str] = &[
+    r" .--.  \ /  .--. ",
+    r"(  o '. V .' o  )",
+    r" '----->|<-----' ",
+    r" ( .-' /|\ '-. ) ",
+    r"  '--'  '  '--'  ",
+];
+
+#[derive(Default)]
+pub struct Screen {
+    pub session: Session,
+    pub editor: Editor,
+    pub files: Files,
+    pub folder: String,
+    pub recent: Vec<(String, String)>,
+    pub open: Option<String>,
+    pub in_files: bool,
+}
+
+#[derive(Default, Debug, PartialEq)]
+struct Line {
+    left: String,
+    right: String,
+    x: usize,
+    input: bool,
+}
+
+#[derive(Default)]
+pub struct Frame {
+    lines: Vec<Line>,
+    split: usize,
+    cursor: Option<(usize, usize)>,
+}
+
+// A terminal control is never part of a printable row, even after Markdown decoding.
+fn clip(text: &str, cols: usize) -> String {
+    let text = printable(text).replace('\n', "\\n");
+    let mut used = 0;
+    text.graphemes(true)
+        .take_while(|g| {
+            used += width(g);
+            used <= cols
+        })
+        .collect()
+}
+
+fn tint() -> Option<(Color, Color)> {
+    if env::var_os("NO_COLOR").is_some() {
+        return None;
+    }
+    let colors = env::var("COLORFGBG").ok()?;
+    let bg = colors.rsplit(';').next()?.parse::<u8>().ok()?;
+    match bg {
+        0 | 8 => Some((Color::AnsiValue(17), Color::AnsiValue(231))),
+        7 | 15 => Some((Color::AnsiValue(189), Color::AnsiValue(16))),
+        _ => None,
+    }
+}
+
+impl Frame {
+    pub fn draw(&self, previous: &Frame, out: &mut impl Write) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        queue!(bytes, Hide)?;
+        let redraw = self.split != previous.split || self.lines.len() != previous.lines.len();
+        if redraw {
+            queue!(bytes, Clear(ClearType::All))?;
+        }
+        let colors = tint();
+        for (y, line) in self.lines.iter().enumerate() {
+            if !redraw && previous.lines.get(y) == Some(line) {
+                continue;
+            }
+            queue!(
+                bytes,
+                MoveTo(0, y as u16),
+                Clear(ClearType::CurrentLine),
+                MoveTo(line.x as u16, y as u16)
+            )?;
+            if let Some((bg, fg)) = colors.filter(|_| line.input) {
+                queue!(
+                    bytes,
+                    SetBackgroundColor(bg),
+                    SetForegroundColor(fg),
+                    Print(&line.left),
+                    ResetColor
+                )?;
+            } else {
+                queue!(bytes, Print(&line.left))?;
+            }
+            if !line.right.is_empty() {
+                queue!(
+                    bytes,
+                    MoveTo(self.split as u16, y as u16),
+                    Print(&line.right)
+                )?;
+            }
+        }
+        if let Some((x, y)) = self.cursor {
+            queue!(bytes, MoveTo(x as u16, y as u16), Show)?;
+        }
+        out.write_all(&bytes)?;
+        out.flush()
+    }
+}
+
+impl Screen {
+    fn opening(&self) -> bool {
+        self.session.log.empty() && self.session.run.is_none()
+    }
+
+    fn status(&self, cols: usize) -> String {
+        let s = &self.session;
+        let state = if s.stopping.is_some() {
+            "Stopping..."
+        } else if s.waiting() {
+            "Waiting..."
+        } else if s.run.is_some() {
+            "Working  Ctrl+C stop"
+        } else {
+            &s.name
+        };
+        let usage = if s.usage.is_empty() {
+            "model pending  -- tokens"
+        } else {
+            &s.usage
+        };
+        let info = format!(
+            "{}   {}   {}",
+            clip(&self.files.summary(), cols / 3),
+            usage,
+            state
+        );
+        let path = clip(&self.folder, cols.saturating_sub(width(&info) + 3));
+        clip(&format!("{path}   {info}"), cols)
+    }
+
+    pub fn frame(&mut self, cols: usize, height: usize) -> Frame {
+        let mut frame = Frame {
+            split: cols,
+            ..Frame::default()
+        };
+        frame.lines.resize_with(height, Line::default);
+        if let Some(question) = self.session.question() {
+            for (line, row) in frame.lines.iter_mut().zip(question.rows(cols, height)) {
+                line.left = clip(&row, cols);
+            }
+            return frame;
+        }
+        if height < 3 || cols < 10 {
+            if let Some(row) = frame.lines.first_mut() {
+                row.left = clip("Enlarge window", cols);
+            }
+            return frame;
+        }
+        let opening = self.opening();
+        let panel = !opening && cols >= WIDE;
+        if !panel {
+            self.in_files = false;
+        }
+        frame.split = if panel { 108 } else { cols };
+        let area = if opening { cols.min(100) } else { frame.split };
+        let x = (frame.split - area) / 2;
+        let (rows, cursor, column) = self.editor.layout(area - 4);
+        let count = rows.len().min(height - 2);
+        let first = (cursor + 1).saturating_sub(count);
+        let mut bottom = height - 1;
+        if opening {
+            let logo = if cols >= 100 && height >= 22 {
+                LARGE
+            } else {
+                SMALL
+            };
+            let jobs = self.recent.len().min(3);
+            let total = logo.len() + 4 + jobs + count;
+            if height >= total && cols >= 18 {
+                let top = (height - total) / 2;
+                for (row, text) in logo.iter().enumerate() {
+                    frame.lines[top + row].left = text.to_string();
+                    frame.lines[top + row].x = (cols - text.len()) / 2;
+                }
+                bottom = top + logo.len() + 1 + count;
+                for (n, (id, title)) in self.recent.iter().take(jobs).enumerate() {
+                    let row = &mut frame.lines[bottom + 2 + n];
+                    row.x = x;
+                    row.left = clip(&format!("F{}   {id}   {title}", n + 1), area);
+                }
+            }
+        } else {
+            let view = self.session.log.view(area - 2, bottom - count);
+            for (line, text) in frame.lines.iter_mut().zip(view) {
+                line.x = 1;
+                line.left = clip(&text, area - 2);
+            }
+        }
+        for (n, text) in rows.iter().skip(first).take(count).enumerate() {
+            let line = &mut frame.lines[bottom - count + n];
+            line.input = true;
+            line.x = x;
+            line.left = format!(
+                "[ {text}{} ]",
+                " ".repeat((area - 4).saturating_sub(width(text)))
+            );
+        }
+        frame.lines[bottom].left = self.status(area);
+        frame.lines[bottom].x = x;
+        if !self.in_files {
+            frame.cursor = Some((x + 2 + column, bottom - count + cursor - first));
+        }
+        if panel {
+            let room = cols - frame.split - 3;
+            let side = self.files.rows(room, height);
+            for (n, line) in frame.lines.iter_mut().enumerate() {
+                let text = side.get(n).map(String::as_str).unwrap_or_default();
+                let mark = if self.in_files && n == 0 { ">" } else { "|" };
+                line.right = format!("{mark}  {}", clip(text, room));
+            }
+        }
+        frame
+    }
+
+    fn resume(&mut self, id: String) -> Option<Request> {
+        if self.session.run.is_some() || self.session.waiting() {
+            return None;
+        }
+        self.open = Some(id);
+        self.session.stop_or_close()
+    }
+
+    pub fn key(&mut self, key: KeyEvent, cols: usize, height: usize) -> Option<Request> {
+        use KeyCode::*;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && key.code == Char('c') {
+            return self.session.stop_or_close();
+        }
+        if self.session.question().is_some() {
+            if !key.modifiers.is_empty() {
+                return None;
+            }
+            return self.session.answer(key.code);
+        }
+        if ctrl && key.code == Char('d') && self.session.run.is_none() {
+            return self.session.stop_or_close();
+        }
+        let page = height.saturating_sub(3).max(1);
+        if cols >= WIDE && !self.opening() && (self.in_files || matches!(key.code, Up | Down | Tab))
+        {
+            match key.code {
+                Tab | Esc if self.in_files => self.in_files = false,
+                Up | Down | Tab => {
+                    if self.in_files && key.code != Tab {
+                        self.files.select(if key.code == Up { -1 } else { 1 });
+                    }
+                    self.in_files = true;
+                }
+                Enter => self.files.open(),
+                PageUp => self.files.scroll(-(page as isize / 2)),
+                PageDown => self.files.scroll(page as isize / 2),
+                _ => (),
+            }
+            return None;
+        }
+        match key.code {
+            Char('o') if ctrl => self.session.log.toggle(),
+            Char('j') if ctrl => self.editor.insert("\n"),
+            Enter if key.modifiers.contains(KeyModifiers::SHIFT) => self.editor.insert("\n"),
+            Char(c) if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => {
+                self.editor.insert(&c.to_string())
+            }
+            Left => self.editor.left(),
+            Right => self.editor.right(),
+            Home => self.editor.home(),
+            End => self.editor.end(),
+            Delete => self.editor.delete(),
+            Backspace => self.editor.backspace(),
+            PageUp => self.session.log.scroll = self.session.log.scroll.saturating_add(page),
+            PageDown => self.session.log.scroll = self.session.log.scroll.saturating_sub(page),
+            F(n @ 1..=3) if self.opening() && self.editor.text().is_empty() => {
+                return self.resume(self.recent.get(usize::from(n - 1))?.0.clone());
+            }
+            Enter => {
+                let text = self.editor.text();
+                let request = if let Some(id) = text.strip_prefix("/open ") {
+                    self.resume(id.trim().to_owned())
+                } else if text == "/stop" && self.session.run.is_some()
+                    || text == "/close" && self.session.run.is_none()
+                {
+                    self.session.stop_or_close()
+                } else if let Some(words) = text.strip_prefix("/interrupt ") {
+                    self.session.submit(words, true)
+                } else {
+                    self.session.submit(text, false)
+                };
+                if request.is_some() {
+                    self.editor.clear();
+                }
+                return request;
+            }
+            _ => (),
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_core::protocol::{Event, QuestionReason};
+
+    #[test]
+    fn the_opening_is_centered_with_three_shortcuts_and_no_permanent_header() {
+        let mut screen = Screen {
+            recent: (1..=5)
+                .map(|n| (format!("job{n}"), String::new()))
+                .collect(),
+            ..Screen::default()
+        };
+        let frame = screen.frame(180, 36);
+        let field = frame.lines.iter().find(|line| line.input).unwrap();
+        assert_eq!(field.x, 40);
+        assert_eq!(width(&field.left), 100);
+        assert!(frame.lines.iter().any(|line| line.left.contains("(*)")));
+        assert_eq!(
+            frame
+                .lines
+                .iter()
+                .filter(|line| line.left.contains("job"))
+                .count(),
+            3
+        );
+        screen.session.log.notice("First");
+        for cols in 120..=165 {
+            let frame = screen.frame(cols, 14);
+            assert_eq!(frame.lines[0].left, "First");
+            assert_eq!(frame.split, if cols >= 160 { 108 } else { cols });
+            assert_eq!(frame.lines[0].right.is_empty(), cols < 160);
+            assert!(frame.lines[12].input);
+            assert_eq!(frame.cursor, Some((2, 12)));
+        }
+    }
+
+    #[test]
+    fn composer_grows_upward_and_shrinks_on_submit_in_a_short_window() {
+        let mut screen = Screen::default();
+        screen.session.name = "test".into();
+        screen.session.log.notice("Hello");
+        screen.editor.insert("0123456789\nabcdef");
+        let frame = screen.frame(12, 5);
+        assert_eq!(frame.lines[1].left, "[ 01234567 ]");
+        assert_eq!(frame.lines[3].left, "[ abcdef   ]");
+        let request = screen.key(KeyCode::Enter.into(), 12, 5);
+        assert!(matches!(request, Some(Request::Prompt { .. })));
+        assert_eq!(screen.frame(12, 5).cursor, Some((2, 3)));
+        for h in 0..24 {
+            for cols in [0, 1, 9, 10, 17, 18, 60, 121, 159, 160] {
+                screen.editor.insert("a\n");
+                let frame = screen.frame(cols, h);
+                if let Some((x, y)) = frame.cursor {
+                    assert!(x < cols && y < h);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_folding_key_cannot_move_a_permission_choice() {
+        let mut screen = Screen::default();
+        screen.session.name = "test".into();
+        screen
+            .session
+            .receive(Event::Permission {
+                run: "run".into(),
+                seq: 9,
+                proposed: 8,
+                act: 1,
+                revision: 2,
+                permission: "p".into(),
+                tool: "write".into(),
+                arguments: "a\x1b]52;xx\x07b".into(),
+                reason: QuestionReason::Unknown,
+                call: "c".into(),
+            })
+            .unwrap();
+        let frame = screen.frame(160, 8);
+        assert!(
+            frame
+                .lines
+                .iter()
+                .all(|l| !l.left.contains(char::is_control))
+        );
+        assert!(frame.lines[0].left.contains("repeat"));
+        assert!(
+            screen
+                .key(
+                    KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+                    160,
+                    8
+                )
+                .is_none()
+        );
+        assert!(matches!(
+            screen.key(KeyCode::Enter.into(), 160, 8),
+            Some(Request::Decision { allow: false, .. })
+        ));
+    }
+}

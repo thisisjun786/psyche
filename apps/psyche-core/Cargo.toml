@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 [package]
 name = "psyche-core"
+default-run = "psyche"
 version.workspace = true
 edition = "2024"
 license-file = "LICENSE"
@@ -10,7 +11,18 @@ publish = false
 name = "psyche"
 path = "src/main.rs"
 
+[[bin]]
+name = "psyche-terminal"
+path = "terminal/main.rs"
+
 [dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events"] }
+flowdown = { git = "https://github.com/localixai/flowdown", rev = "52e2b792c16e50915c24a5edb9fca35cb4b3d7fb" }
+flowdown-widgets = { git = "https://github.com/localixai/flowdown", rev = "52e2b792c16e50915c24a5edb9fca35cb4b3d7fb" }
+rustix = { version = "1", features = ["fs"] }
+signal-hook = "0.3"
+unicode-segmentation = "1"
+unicode-width = "0.2"
 base16ct = { version = "1", features = ["alloc"] }
 psyche-types = { path = "../../crates/types" }
 psyche-outlets = { path = "../../crates/outlets" }

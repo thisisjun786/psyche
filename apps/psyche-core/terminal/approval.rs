@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! A page must reach the screen before the next page or choice is available.
+use crate::editor::{printable, wrap};
+use crossterm::event::KeyCode;
+
+pub struct Question {
+    text: String,
+    unknown: bool,
+    size: (usize, usize),
+    lines: Vec<String>,
+    offset: usize,
+    painted: bool,
+    allow: bool,
+}
+
+impl Question {
+    pub fn new(tool: &str, arguments: &str, unknown: bool) -> Self {
+        Self {
+            text: printable(&format!("{tool}\n{arguments}")),
+            unknown,
+            size: (0, 0),
+            lines: Vec::new(),
+            offset: 0,
+            painted: false,
+            allow: false,
+        }
+    }
+
+    pub fn fresh(&self, cols: usize, height: usize) -> bool {
+        self.size != (cols, height)
+    }
+
+    fn page(&self) -> usize {
+        self.size.1.saturating_sub(3)
+    }
+
+    fn last(&self) -> usize {
+        self.lines.len().saturating_sub(self.page())
+    }
+
+    pub fn rows(&mut self, cols: usize, height: usize) -> Vec<String> {
+        if self.size != (cols, height) {
+            self.size = (cols, height);
+            self.offset = 0;
+            self.allow = false;
+            self.lines = wrap(&self.text, cols.max(1));
+        }
+        if height < 4 || cols < 38 {
+            self.painted = false;
+            return vec!["Enlarge to review. Esc to refuse.".into()];
+        }
+        let heading = if self.unknown {
+            "Unknown outcome! Allow may repeat it."
+        } else {
+            "Permission for one action"
+        };
+        let mut rows = vec![heading.to_owned()];
+        rows.extend(
+            self.lines
+                .iter()
+                .skip(self.offset)
+                .take(self.page())
+                .cloned(),
+        );
+        rows.resize(height - 2, String::new());
+        rows.push(if self.offset < self.last() {
+            format!(
+                "Review {} / {}   PgDn for more",
+                self.offset + self.page(),
+                self.lines.len()
+            )
+        } else {
+            "Tab to choose. Enter to confirm.".into()
+        });
+        rows.push(
+            if self.offset < self.last() {
+                "[ Refuse ]   Allow locked"
+            } else if self.allow {
+                "  Refuse   [ Allow once ]"
+            } else {
+                "[ Refuse ]   Allow once"
+            }
+            .into(),
+        );
+        self.painted = true;
+        rows
+    }
+
+    pub fn key(&mut self, key: KeyCode) -> Option<bool> {
+        use KeyCode::*;
+        if key == Esc {
+            return Some(false);
+        }
+        if !self.painted {
+            return None;
+        }
+        let before = self.offset;
+        match key {
+            Tab if before == self.last() => self.allow = !self.allow,
+            Tab => (),
+            Up => self.offset = before.saturating_sub(1),
+            PageUp => self.offset = before.saturating_sub(self.page()),
+            Down => self.offset = (before + 1).min(self.last()),
+            PageDown => self.offset = (before + self.page()).min(self.last()),
+            Home => self.offset = 0,
+            Enter => return Some(self.allow),
+            _ => return Some(false),
+        }
+        if self.offset != before {
+            self.allow = false;
+            self.painted = false;
+        }
+        None
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyCode::*;
+
+    #[test]
+    fn a_question_must_be_painted_before_any_key_can_answer_it() {
+        let mut q = Question::new("shell", "echo hello", false);
+        assert_eq!(q.key(Tab), None);
+        assert_eq!(q.key(Enter), None);
+        q.rows(60, 8);
+        assert_eq!(q.key(Enter), Some(false));
+    }
+
+    #[test]
+    fn every_page_must_be_visible_and_approval_is_never_automatic() {
+        let mut q = Question::new("write", &"a".repeat(420), true);
+        let rows = q.rows(50, 6);
+        assert!(rows.join(" ").contains("repeat"));
+        q.key(Tab);
+        for _ in 0..20 {
+            q.key(PageDown);
+        }
+        assert_eq!(q.key(Enter), None);
+        for _ in 0..10 {
+            q.rows(50, 6);
+            q.key(PageDown);
+        }
+        q.rows(50, 6);
+        assert_eq!(q.key(Enter), Some(false));
+        q.key(Tab);
+        assert_eq!(q.key(Enter), Some(true));
+        q.rows(51, 6);
+        assert_eq!(q.key(Enter), Some(false));
+    }
+}

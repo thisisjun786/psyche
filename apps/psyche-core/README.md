@@ -500,7 +500,7 @@ and Git. The commands never copy the environment or the settings file.
 ### Update the installed executable
 
 Stop other clients and configure the source and a separate empty target as
-above. Get the candidate and its SHA-256 from a trusted release channel.
+above. Get the candidate and its SHA-256 from a trusted publisher.
 Run `psyche update CANDIDATE SHA256` from the installation to replace.
 It creates, verifies and rehearses a fresh set on the empty target before
 switching executables. The next backup tick rotates these sets too.

@@ -373,7 +373,7 @@ pub(super) fn lay(
     dates.sort_by_key(|a| a.at);
     ordinary.sort_by_key(|a| a.at);
     let mut listed = BTreeSet::new();
-    ordinary.retain(|a| listed.insert((a.at, a.place.clone())));
+    ordinary.retain(|a| listed.insert((a.at, a.place.clone(), a.what.clone())));
     let mut place = place.to_owned();
     let mut dates = dates.into_iter().peekable();
     let mut day: Vec<Attempt> = vec![];

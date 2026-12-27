@@ -967,6 +967,17 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
             vec![own("cafe", 930, 960), own("cafe", 930, 960)],
             vec![(true, 840, 900), (false, 930, 960)],
         ),
+        // Two things for one hour are both done.
+        (
+            vec![
+                own("cafe", 930, 960),
+                Attempt {
+                    what: "Eat.".into(),
+                    ..own("cafe", 930, 950)
+                },
+            ],
+            vec![(true, 840, 900), (false, 930, 960), (false, 960, 980)],
+        ),
         // And time to get away from it.
         (
             vec![own("cafe", 855, 930)],

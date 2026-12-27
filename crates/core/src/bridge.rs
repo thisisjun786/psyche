@@ -577,6 +577,7 @@ mod tests {
             ..words.clone()
         };
         let mut entries = Entries {
+            utc_offsets: vec![],
             items: vec![words.clone(), private.clone()],
             origins: vec![(17, key("parent"))],
             withdrawn: Default::default(),

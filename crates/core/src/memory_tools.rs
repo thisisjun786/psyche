@@ -54,6 +54,7 @@ impl MemoryTools {
             .map_err(|_| "memory evidence not available")?;
         let (call, line) = evidence::resolve(
             &snapshot.items,
+            &snapshot.utc_offsets,
             &snapshot.origins,
             &snapshot.withdrawn,
             &self.key,

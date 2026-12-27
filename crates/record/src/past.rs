@@ -126,7 +126,7 @@ fn stretches(
                     source,
                     of: None,
                     at: item.at,
-                    utc_offset_min: None,
+                    utc_offset_min: journal.offsets[item.seq as usize - 1],
                     what,
                 });
             }

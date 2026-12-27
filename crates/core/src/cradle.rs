@@ -2,12 +2,17 @@
 //! Optional local world in cradle.json. An array plans activities at fixed Unix
 //! millisecond times. Append to it so that a restart reconstructs the same step
 //! keys. An object describes characters who choose their own days.
-use psyche_outlets::{At, Owner, commit::Commit};
+use psyche_outlets::{
+    At, BoxFuture, Owner,
+    commit::Commit,
+    outlets::{Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, PlugError, SourceRef},
+    run::WorkerError,
+};
 use psyche_world::{
     Activity, Day, Meeting, Participant, Schedule, World,
     life::{
-        Living,
-        ledger::{Character as Villager, Place, Promise, Rules, Seed, Setting, Tie},
+        Living, News,
+        ledger::{Character as Villager, Outside, Place, Promise, Rules, Seed, Setting, Tie},
     },
 };
 use serde::Deserialize;
@@ -111,6 +116,43 @@ enum File {
     Living(Village),
 }
 
+impl File {
+    fn read(home: &Path) -> Result<Option<Self>, &'static str> {
+        let bytes = match fs::read(home.join("cradle.json")) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("cannot read cradle.json"),
+        };
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| "invalid cradle.json")
+    }
+}
+
+impl Village {
+    fn start(
+        self,
+        owner: Owner,
+        seat: Arc<dyn Commit>,
+        model: &str,
+    ) -> Result<Living, &'static str> {
+        let setting = Setting {
+            owner,
+            model: model.to_owned(),
+            begin: self.begin,
+            utc_offset_min: self.utc_offset_min,
+            cast: self.cast,
+            places: self.places,
+            travel_min: self.travel_min,
+            ties: self.ties,
+            seeds: self.seeds,
+            promises: self.promises,
+            rules: Rules::default(),
+        };
+        Living::new(setting, seat).map_err(|_| "invalid Cradle village")
+    }
+}
+
 pub(crate) enum Engine {
     Planned(Box<World>),
     Living(Box<Living>),
@@ -118,6 +160,125 @@ pub(crate) enum Engine {
 
 pub(crate) fn owner(person: &Owner) -> Owner {
     Owner::new(person.product(), person.person(), "world").expect("valid owner with fixed agent")
+}
+
+/// What the application's conversations tell World. The answers must be the
+/// same after a restart.
+pub(crate) trait Talks: Send + Sync {
+    /// Notes this module left in any conversation with this character.
+    fn told(&self) -> Result<Vec<Note>, String>;
+    /// Every conversation that has ended, without its content.
+    fn ended(&self) -> Result<Vec<(SourceRef, At)>, String>;
+    fn talking(&self) -> bool;
+}
+
+/// One conversation is many exchanges. Those less than half an hour apart count
+/// as one, named by the first. It is over once the quiet has lasted that long,
+/// so a later exchange can never change one already told.
+fn conversations(mut ended: Vec<(SourceRef, At)>, now: At) -> Vec<(SourceRef, At)> {
+    const QUIET: u64 = 30 * 60_000;
+    ended.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
+    let mut talks: Vec<(SourceRef, At)> = vec![];
+    for (source, until) in ended {
+        match talks.last_mut() {
+            Some((_, last)) if until.0 - last.0 < QUIET => *last = until,
+            _ => talks.push((source, until)),
+        }
+    }
+    talks.retain(|(_, until)| until.0.saturating_add(QUIET) <= now.0);
+    talks
+}
+
+struct Outlook {
+    agent: String,
+    talks: Arc<dyn Talks>,
+}
+
+impl News for Outlook {
+    fn items<'a>(&'a self, now: At) -> BoxFuture<'a, Result<Vec<Outside>, WorkerError>> {
+        Box::pin(async move {
+            let ended = self.talks.ended().map_err(WorkerError)?;
+            Ok(conversations(ended, now)
+                .into_iter()
+                .map(|(source, until)| Outside::Talked {
+                    agent: self.agent.clone(),
+                    source,
+                    until: until.0,
+                })
+                .collect())
+        })
+    }
+    fn talking(&self) -> Vec<String> {
+        self.talks
+            .talking()
+            .then(|| self.agent.clone())
+            .into_iter()
+            .collect()
+    }
+}
+
+/// One character's side of a conversation. It only reads the seat.
+#[derive(Clone)]
+pub(crate) struct Talk {
+    living: Arc<Living>,
+    agent: String,
+    talks: Arc<dyn Talks>,
+}
+
+impl Talk {
+    /// `None` when the person is talking to nobody who lives in the village.
+    pub(crate) fn new(
+        home: &Path,
+        owner: &Owner,
+        seat: Arc<dyn Commit>,
+        model: &str,
+        talks: Arc<dyn Talks>,
+    ) -> Result<Option<Self>, &'static str> {
+        let agent = owner.agent().to_owned();
+        let Some(File::Living(village)) = File::read(home)? else {
+            return Ok(None);
+        };
+        if village.cast.iter().all(|person| person.id != agent) {
+            return Ok(None);
+        }
+        let living = village.start(self::owner(owner), seat, model)?;
+        Ok(Some(Self {
+            living: Arc::new(living),
+            agent,
+            talks,
+        }))
+    }
+}
+
+impl Plug<Opening> for Talk {
+    fn name(&self) -> &str {
+        "cradle.today"
+    }
+    fn at<'a>(
+        &'a self,
+        _: &'a OpeningIn,
+        _: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async {
+            let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
+            Ok(self.living.today(&life, &self.agent).into_iter().collect())
+        })
+    }
+}
+
+impl Plug<Heard> for Talk {
+    fn name(&self) -> &str {
+        "cradle.heard"
+    }
+    fn at<'a>(&'a self, _: &'a HeardIn, _: &'a Cx) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async {
+            let told = self.talks.told().map_err(PlugError)?;
+            let told: Vec<_> = told.into_iter().flat_map(|note| note.from).collect();
+            let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
+            let note = self.living.tell(&life, &self.agent, &told);
+            Ok(note.into_iter().collect())
+        })
+    }
 }
 
 /// `None` means idle. The caller drives the returned worker under the returned
@@ -128,20 +289,16 @@ pub(crate) fn worker(
     owner: &Owner,
     seat: Arc<dyn Commit>,
     model: &str,
+    talks: Option<Arc<dyn Talks>>,
 ) -> Result<Option<(Owner, Engine)>, &'static str> {
     if !enabled {
         return Ok(None);
     }
-    let bytes = match fs::read(home.join("cradle.json")) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err("cannot read cradle.json"),
-    };
-    let file: File = serde_json::from_slice(&bytes).map_err(|_| "invalid cradle.json")?;
     let world = self::owner(owner);
-    let engine = match file {
-        File::Planned(plan) if plan.is_empty() => return Ok(None),
-        File::Planned(plan) => {
+    let engine = match File::read(home)? {
+        None => return Ok(None),
+        Some(File::Planned(plan)) if plan.is_empty() => return Ok(None),
+        Some(File::Planned(plan)) => {
             let activities = plan
                 .into_iter()
                 .map(Plan::activity)
@@ -150,21 +307,13 @@ pub(crate) fn worker(
                 Schedule::new(world.clone(), activities).map_err(|_| "invalid Cradle schedule")?;
             Engine::Planned(Box::new(World::new(schedule, seat, model.to_owned())))
         }
-        File::Living(village) => {
-            let setting = Setting {
-                owner: world.clone(),
-                model: model.to_owned(),
-                begin: village.begin,
-                utc_offset_min: village.utc_offset_min,
-                cast: village.cast,
-                places: village.places,
-                travel_min: village.travel_min,
-                ties: village.ties,
-                seeds: village.seeds,
-                promises: village.promises,
-                rules: Rules::default(),
-            };
-            let living = Living::new(setting, seat).map_err(|_| "invalid Cradle village")?;
+        Some(File::Living(village)) => {
+            let talks = talks.filter(|_| village.cast.iter().any(|p| p.id == owner.agent()));
+            let mut living = village.start(world.clone(), seat, model)?;
+            if let Some(talks) = talks {
+                let agent = owner.agent().to_owned();
+                living = living.with_news(Arc::new(Outlook { agent, talks }));
+            }
             Engine::Living(Box::new(living))
         }
     };
@@ -175,8 +324,9 @@ pub(crate) fn worker(
 mod tests {
     use super::*;
     use psyche_outlets::{
+        Cancel, Json,
         commit::Claimed,
-        run::{Todo, Urgency, Worker},
+        run::{Asked, Todo, Urgency, Worker},
     };
     use psyche_runtime::drive::seat::FileSeat;
     use serde_json::json;
@@ -208,7 +358,14 @@ mod tests {
         let seat = Arc::new(FileSeat::open(home.join("seat")).unwrap());
         let load = |file: &serde_json::Value| {
             fs::write(home.join("cradle.json"), file.to_string()).unwrap();
-            worker(true, home, &crate::index::owner(), seat.clone(), "model")
+            worker(
+                true,
+                home,
+                &crate::index::owner(),
+                seat.clone(),
+                "model",
+                None,
+            )
         };
         let Some((owner, Engine::Living(living))) = load(&village()).unwrap() else {
             panic!("expected a living village");
@@ -240,12 +397,158 @@ mod tests {
         assert_eq!(load(&misspelt).err(), Some("invalid cradle.json"));
     }
 
+    #[derive(Default)]
+    struct Ledger(std::sync::Mutex<Vec<Note>>);
+    impl Talks for Ledger {
+        fn told(&self) -> Result<Vec<Note>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn ended(&self) -> Result<Vec<(SourceRef, At)>, String> {
+            let id = "talk/first".into();
+            Ok(vec![(SourceRef { id, revision: 1 }, At(430 * 60_000))])
+        }
+        fn talking(&self) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_talk_hears_of_the_day_and_of_each_change_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut file = village();
+        file["seeds"] = json!([{"agent":"a","day":0,"aim":"Map the garden."}]);
+        fs::write(home.join("cradle.json"), file.to_string()).unwrap();
+        let seat = Arc::new(FileSeat::open(home.join("seat")).unwrap());
+        seat.start("world").await.unwrap();
+        let person = |agent| Owner::new("psyche", "local", agent).unwrap();
+        let talks = Arc::new(Ledger::default());
+        let talk =
+            |agent| Talk::new(home, &person(agent), seat.clone(), "model", talks.clone()).unwrap();
+        assert!(talk("core").is_none(), "nobody of that name lives here");
+
+        let load = worker(
+            true,
+            home,
+            &person("a"),
+            seat.clone(),
+            "model",
+            Some(talks.clone()),
+        );
+        let Some((owner, Engine::Living(living))) = load.unwrap() else {
+            panic!("expected a living village");
+        };
+        let mut kinds = vec![];
+        for minute in [420, 430, 480] {
+            let now = At(minute * 60_000);
+            while let Some(todo) = living.next(&owner, now).await.unwrap() {
+                let (step, proposals) = match todo {
+                    Todo::Ready(step, proposals) => (step, proposals),
+                    Todo::Ask(step, runs) => {
+                        let plans = match step.key.0.as_str() {
+                            "life/a/0/wake" => {
+                                json!([{"move":"drop","plan":"seed#0","why":"It rained."}])
+                            }
+                            _ => json!([]),
+                        };
+                        let answer = Json(
+                            json!({"tries":[{"at":"08:00","until":"09:00","place":"here",
+                                "what":"Waters the roses.","with":[]}],
+                                "plans":plans,"comments":[]})
+                            .to_string(),
+                        );
+                        let asked = [Asked {
+                            run: &runs.first,
+                            answer: &answer,
+                        }];
+                        let read = living.read(&step, &asked).unwrap();
+                        (step, read)
+                    }
+                };
+                kinds.push(proposals[0].kind.clone());
+                let Claimed::Yours(claim) = seat.claim(step, now, 100, 3).await.unwrap() else {
+                    panic!("expected a claim");
+                };
+                seat.commit(claim, proposals).await.unwrap();
+            }
+        }
+        // The two stand side by side, but one of them is talking with the person.
+        assert_eq!(
+            kinds,
+            [
+                "life_wake",
+                "life_wake",
+                "life_talked",
+                "life_tick",
+                "life_open"
+            ]
+        );
+
+        let cx = Cx {
+            now: At(0),
+            deadline: At(1000),
+            cancel: Cancel::default(),
+        };
+        let opening = OpeningIn {
+            owner: person("a"),
+            session: "second".into(),
+        };
+        let heard = HeardIn {
+            owner: person("a"),
+            session: "second".into(),
+            words: "Good morning.".into(),
+        };
+        let a = talk("a").unwrap();
+        let today = Plug::<Opening>::at(&a, &opening, &cx).await.unwrap();
+        assert!(today[0].text.contains("Waters the roses."));
+        let news = Plug::<Heard>::at(&a, &heard, &cx).await.unwrap();
+        assert!(news[0].text.contains("Dropped: Map the garden. It rained."));
+        talks.0.lock().unwrap().extend(news);
+        let again = Plug::<Heard>::at(&talk("a").unwrap(), &heard, &cx).await;
+        assert_eq!(again.unwrap(), [], "told twice");
+        // Nobody else knows of a private aim.
+        let b = Plug::<Heard>::at(&talk("b").unwrap(), &heard, &cx).await;
+        assert_eq!(b.unwrap(), []);
+    }
+
+    #[test]
+    fn exchanges_make_one_conversation_once_it_has_been_quiet() {
+        let minute = |n: u64| At(n * 60_000);
+        let run = |n: u64| {
+            let id = format!("talk/{n}");
+            (SourceRef { id, revision: 1 }, minute(n))
+        };
+        let told = |ended: &[u64], now| {
+            conversations(ended.iter().map(|n| run(*n)).collect(), minute(now))
+                .into_iter()
+                .map(|(source, until)| (source.id, until.0 / 60_000))
+                .collect::<Vec<_>>()
+        };
+        let runs = [40, 0, 20, 100];
+        assert_eq!(told(&runs[..3], 69), []);
+        let first = ("talk/0".to_owned(), 40);
+        assert_eq!(told(&runs[..3], 70), std::slice::from_ref(&first));
+        assert_eq!(told(&runs, 129), std::slice::from_ref(&first));
+        assert_eq!(told(&runs, 130), [first, ("talk/100".to_owned(), 100)]);
+        // Half an hour apart is already the next one.
+        assert_eq!(told(&[0, 30], 60).len(), 2);
+    }
+
     #[test]
     fn disabled_ignores_bad_input_and_missing_or_empty_is_idle() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let seat = Arc::new(FileSeat::open(home.join("seat")).unwrap());
-        let load = |enabled| worker(enabled, home, &crate::index::owner(), seat.clone(), "model");
+        let load = |enabled| {
+            worker(
+                enabled,
+                home,
+                &crate::index::owner(),
+                seat.clone(),
+                "model",
+                None,
+            )
+        };
         assert!(load(true).unwrap().is_none());
         fs::write(home.join("cradle.json"), "[]").unwrap();
         assert!(load(true).unwrap().is_none());
@@ -267,7 +570,7 @@ mod tests {
         let caller = crate::index::owner();
         let load = || {
             planned(
-                worker(true, home, &caller, seat.clone(), "model")
+                worker(true, home, &caller, seat.clone(), "model", None)
                     .unwrap()
                     .unwrap(),
             )
@@ -309,7 +612,14 @@ mod tests {
                 "kind":"day","name":"first watch","agent":cast("a"),"slots":[1],"close":close
             }]);
             fs::write(home.join("cradle.json"), plan.to_string()).unwrap();
-            worker(true, home, &crate::index::owner(), seat.clone(), "model")
+            worker(
+                true,
+                home,
+                &crate::index::owner(),
+                seat.clone(),
+                "model",
+                None,
+            )
         };
         seat.start("world").await.unwrap();
         for _ in 0..2 {

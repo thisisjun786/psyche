@@ -1432,7 +1432,9 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/cognition/src/mind/",
-        "crates/cognition/src/moirai/"
+        "crates/cognition/src/moirai/",
+        "crates/outlets/src/commit.rs",
+        "crates/recall-pg/"
       ],
       "ignore_paths": [
         "crates/cognition/src/memory/",
@@ -1444,7 +1446,9 @@
         "사용자 정정과 겹친 과거 작업은 새 값을 덮지 않고 다음 답은 정정된 사실을 사용한다 (test)",
         "짐작은 사실 조회에 섞이지 않고 반증되거나 사용 기한이 지나면 더 이상 제안에 쓰이지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        279
+      ]
     },
     {
       "id": "cradle/people-autonomous-life",

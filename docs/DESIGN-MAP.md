@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 31 items — 대담 필요 0 · 겉핥기 1 · 구현 중 10 · 구현 전 12 · 검증됨 8
+- **Totals:** 31 items — 대담 필요 0 · 겉핥기 1 · 구현 중 9 · 구현 전 12 · 검증됨 9
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 1 | 6 | 0 | 3 | 10 |
+| P0 | 1 | 5 | 0 | 4 | 10 |
 | P1 | 0 | 4 | 11 | 5 | 20 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
@@ -17,7 +17,7 @@
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 8 / 24 | 16 | Psyche runs by itself |
+| 0.0.1 · First release | 9 / 24 | 15 | Psyche runs by itself |
 | 0.1.0 · Next | 0 / 6 | 6 | The release after 0.0.1 |
 | Later | 0 / 1 | 1 | Wanted, without a version yet |
 | Rolling | 0 / 0 | 0 | Upkeep that never ends |
@@ -137,7 +137,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `pillar/safety-isolation` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수, 철회 데이터 부활이 구조적으로 불가능해야 한다. |
-| `pillar/failure-mode-policy` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
+| `pillar/failure-mode-policy` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
 | `pillar/eval-and-trace` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트 | 프시케의 모든 실모델 테스트·벤치·평가는 experiential의 deepseek-flash-latest(추론 강도 high)를 기준으로 한다. 엔진을 고칠 때마다 싼 모델 페어 비교와 장기 기억 회귀 벤치로 겉핥기와 품질 후퇴를 자동 감지한다. |
 | `pillar/version-compat` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
 | `pillar/cost-model-tier` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |

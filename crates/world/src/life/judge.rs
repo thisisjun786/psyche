@@ -20,6 +20,7 @@ fn home(life: &mut Life, person: &Character, from: Ms) {
             busy_until: from,
             talk_until: from,
             back_at: 0,
+            heading: None,
             plan: None,
         },
     );
@@ -34,6 +35,7 @@ fn together(life: &mut Life, encounter: &Encounter, at: Ms, until: Ms) {
             busy_until: until,
             talk_until: until,
             back_at: 0,
+            heading: None,
             plan: None,
         });
         if stay.place != encounter.place {
@@ -76,6 +78,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             busy_until: v.attempt.until,
                             talk_until: tick.at,
                             back_at: 0,
+                            heading: None,
                             plan: v.attempt.plan.clone(),
                         },
                     );
@@ -174,6 +177,10 @@ fn outcome(setting: &Setting, (origin, free): (&str, Ms), attempt: &Attempt) -> 
 /// When they can leave where they are for this. A promise ends an own activity early, but not
 /// before it was made.
 fn leaves(life: &Life, agent: &str, attempt: &Attempt, available: Ms) -> Ms {
+    let heading = life.stays.get(agent).and_then(|s| s.heading.as_ref());
+    if let Some((_, left)) = heading.filter(|(to, _)| *to == attempt.place) {
+        return *left;
+    }
     attempt.plan.as_ref().map_or(available, |id| {
         let talk = life.stays.get(agent).map_or(available, |s| s.talk_until);
         let set = life.plans.get(id).map_or(0, |p| p.set);
@@ -200,16 +207,17 @@ pub(super) fn departed(setting: &Setting, life: &Life, agent: &str, at: Ms) -> O
         return None;
     }
     let next = upcoming(day, at)?;
-    let from = (&*stay.place, leaves(life, agent, next, stay.busy_until));
+    let free = leaves(life, agent, next, stay.busy_until);
+    let from = (&*stay.place, free);
     let makes_it = outcome(setting, from, &clipped(setting, next)) == Outcome::Went;
-    let left = next
-        .at
-        .saturating_sub(setting.travel(&stay.place, &next.place));
+    let travel = setting.travel(&stay.place, &next.place);
+    let heading = stay.heading.as_ref().filter(|(to, _)| *to == next.place);
+    let left = heading.map_or(next.at.saturating_sub(travel), |(_, left)| *left);
     (next.place != stay.place && makes_it && left <= at).then(|| Way {
         to: next.place.clone(),
         left,
         there: next.at,
-        back: at.saturating_add(at - left),
+        back: at.saturating_add((at - left).min(travel)),
     })
 }
 
@@ -218,33 +226,26 @@ fn upcoming(day: &DayState, at: Ms) -> Option<&Attempt> {
 }
 
 /// Whoever was on the way and is not going there any more turns round, and needs as long to come
-/// back. Whoever goes there a little later takes their time.
+/// back. Whoever goes there a little later takes their time, unless they could be back before.
 pub(super) fn turn_back(life: &mut Life, before: &Life, setting: &Setting, at: Ms) {
-    let turned: Vec<_> = before
-        .days
-        .keys()
-        .filter_map(|a| {
-            let way = departed(setting, before, a, at)?;
-            let stay = life.stays.get(a)?;
-            let old = before.stays.get(a)?;
-            let still = departed(setting, life, a, at).is_some_and(|w| w.to == way.to);
-            if still || (stay.from, &stay.place) != (old.from, &old.place) {
-                return None;
-            }
-            let later = life.days.get(a).and_then(|d| upcoming(d, at));
-            let later = later.filter(|t| t.place == way.to).and_then(|t| {
-                let leave = t.at.saturating_sub(setting.travel(&stay.place, &t.place));
-                let step = clipped(setting, t);
-                let went = outcome(setting, (&stay.place, leave), &step) == Outcome::Went;
-                (went && leave >= at).then_some(leave)
-            });
-            Some((a.clone(), later.map_or(way.back, |l| l.min(way.back))))
-        })
-        .collect();
-    for (agent, back) in turned {
-        if let Some(stay) = life.stays.get_mut(&agent) {
-            (stay.what, stay.plan) = (None, None);
-            (stay.busy_until, stay.talk_until, stay.back_at) = (back, back, back);
+    for (agent, old) in &before.stays {
+        let way = departed(setting, before, agent, at);
+        let Some(stay) = life.stays.get_mut(agent) else {
+            continue;
+        };
+        if (stay.from, &stay.place) != (old.from, &old.place) {
+            continue;
+        }
+        stay.heading = way.as_ref().map(|w| (w.to.clone(), w.left));
+        let Some(way) = way else {
+            continue;
+        };
+        let travel = setting.travel(&old.place, &way.to);
+        let goes_on = departed(setting, life, agent, at)
+            .is_some_and(|w| w.to == way.to && w.there.saturating_sub(travel) < way.back);
+        if !goes_on && let Some(stay) = life.stays.get_mut(agent) {
+            (stay.what, stay.plan, stay.heading) = (None, None, None);
+            (stay.busy_until, stay.talk_until, stay.back_at) = (way.back, way.back, way.back);
         }
     }
 }

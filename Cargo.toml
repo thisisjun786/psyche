@@ -4,6 +4,7 @@ members = [
     "crates/seat-pg",
     "crates/cognition",
     "crates/embed",
+    "crates/mind-cli",
     "crates/recall-pg",
     "crates/masking",
     "crates/mock-gateway",

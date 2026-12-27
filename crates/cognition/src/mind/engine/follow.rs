@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Follow the two independent seat cursors. Past has no cursor, so remember
 //! which revisions were applied, never the words themselves.
-use super::{Engine, NAME, moment, record};
+use super::{Engine, NAME, record};
 use crate::mind::{
-    claim::Ref,
+    claim::{Moment, Ref},
     ports::{Batch, EmbeddingSpace, Item, Mark, Said},
 };
 use psyche_outlets::{
@@ -39,7 +39,7 @@ pub struct Followed {
 
 pub(super) struct Talk {
     pub source: SourceRef,
-    pub at: At,
+    pub at: Moment,
     pub lines: Vec<Said>,
 }
 
@@ -52,6 +52,7 @@ struct Progress {
     joint: bool,
     pairs: super::link::Pairs,
     stretches: HashMap<SourceRef, journal::Position>,
+    next_place: HashMap<String, u64>,
     witness: Option<Ref>,
 }
 
@@ -268,6 +269,8 @@ impl Engine {
             previous.clone()
         };
         let mut fresh = journal::Fresh::default();
+        // Unchanged stretches are skipped and won't be read from the view.
+        fresh.next_place.clone_from(&saved.next_place);
         let (_, stretches) = self
             .journal(owner, ended, &saved.stretches, cancel, Some(&mut fresh))
             .await?;
@@ -346,6 +349,7 @@ impl Engine {
             joint,
             pairs,
             stretches,
+            next_place: fresh.next_place,
             witness: fresh.witness.or_else(|| saved.witness.clone()),
         };
         // Never overwrite a concurrent follower's newer journal positions.

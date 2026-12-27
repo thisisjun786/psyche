@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{
-    Engine, HashMap, HashSet, Owner, PAGE, Ref, Said, SourceRef, Talk, WorkerError, moment,
+    Engine, HashMap, HashSet, Moment, Owner, PAGE, Ref, Said, SourceRef, Talk, WorkerError,
     running, unsure,
 };
 use psyche_outlets::{
@@ -20,6 +20,7 @@ pub(super) struct Position {
 #[derive(Default)]
 pub(super) struct Fresh {
     page: Vec<Said>,
+    pub next_place: HashMap<String, u64>,
     pub witness: Option<Ref>,
     pub lines: Vec<(Said, Vec<f32>)>,
 }
@@ -30,14 +31,12 @@ impl Fresh {
             return Ok(());
         }
         let refs: Vec<_> = self.page.iter().map(|l| l.source.clone()).collect();
-        let known: HashSet<_> = engine
-            .view
-            .lines(owner, &refs, 0)
-            .await
-            .map_err(unsure)?
-            .into_iter()
-            .map(|l| l.source)
-            .collect();
+        let mut known = HashSet::new();
+        for line in engine.view.lines(owner, &refs, 0).await.map_err(unsure)? {
+            let next = self.next_place.entry(line.session).or_default();
+            *next = (*next).max(line.place.saturating_add(1));
+            known.insert(line.source);
+        }
         self.witness.get_or_insert_with(|| refs[0].clone());
         self.lines.extend(
             self.page
@@ -49,14 +48,24 @@ impl Fresh {
     }
 }
 
-fn convert(owner: &Owner, stretch: Stretch, place: &mut u64) -> Result<Vec<Said>, WorkerError> {
+fn past_time(epoch: Moment, at: psyche_outlets::At) -> Moment {
+    Moment(epoch.0.saturating_add_unsigned(at.0))
+}
+
+fn convert(
+    owner: &Owner,
+    person_label: &str,
+    epoch: Moment,
+    stretch: Stretch,
+    place: &mut u64,
+) -> Result<Vec<Said>, WorkerError> {
     let mut lines = Vec::with_capacity(stretch.lines.len());
     for line in stretch.lines {
         let person = matches!(line.what, What::Said { by: By::Person, .. });
         let (speaker, text) = match line.what {
             What::Said { by, text } => {
                 let speaker = match by {
-                    By::Person => owner.person().to_owned(),
+                    By::Person => person_label.to_owned(),
                     By::Agent => owner.agent().to_owned(),
                     By::Other(label) => label,
                 };
@@ -74,7 +83,7 @@ fn convert(owner: &Owner, stretch: Stretch, place: &mut u64) -> Result<Vec<Said>
             place: *place,
             speaker,
             person,
-            at: moment(line.at),
+            at: past_time(epoch, line.at),
             utc_offset_min: line.utc_offset_min,
             text,
         });
@@ -97,6 +106,7 @@ impl Engine {
         let mut positions = HashMap::with_capacity(ended.len());
         let mut places = HashMap::<String, u64>::new();
         let mut talks = Vec::new();
+        let person_label = self.person_label(owner);
         // Past gives end order. A late insertion can move the positions of
         // later stretches of that session, but never of another session.
         for (source, at) in ended.iter().cloned() {
@@ -117,7 +127,7 @@ impl Engine {
             let session = stretch.session.clone();
             let place = places.entry(session.clone()).or_default();
             let start = *place;
-            let lines = convert(owner, stretch, place)?;
+            let lines = convert(owner, person_label, self.past_epoch, stretch, place)?;
             positions.insert(
                 source.clone(),
                 Position {
@@ -135,11 +145,27 @@ impl Engine {
                     }
                 }
             } else {
-                talks.push(Talk { source, at, lines });
+                talks.push(Talk {
+                    source,
+                    at: past_time(self.past_epoch, at),
+                    lines,
+                });
             }
         }
         if let Some(new) = fresh {
             new.flush(self, owner).await?;
+            // Replay counts only surviving lines. Indexed positions still have
+            // gaps after a withdrawal, so append beyond every surviving page.
+            new.next_place
+                .retain(|session, _| places.contains_key(session));
+            for (line, _) in &mut new.lines {
+                let next = new.next_place.entry(line.session.clone()).or_default();
+                line.place = line.place.max(*next);
+                *next = line
+                    .place
+                    .checked_add(1)
+                    .ok_or_else(|| WorkerError("session too long".into()))?;
+            }
         }
         Ok((talks, positions))
     }
@@ -200,7 +226,7 @@ mod tests {
         stretch.lines[0].of = Some(origin.clone());
         stretch.lines[0].utc_offset_min = Some(345);
         let mut place = 5;
-        let lines = convert(&owner, stretch, &mut place).unwrap();
+        let lines = convert(&owner, owner.person(), Moment(0), stretch, &mut place).unwrap();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].of, Some(origin));
         assert_eq!(lines[1].of, None);
@@ -253,7 +279,7 @@ mod tests {
                     what: what.clone(),
                 }],
             };
-            let rows = convert(&owner, stretch, &mut 0).unwrap();
+            let rows = convert(&owner, owner.person(), Moment(0), stretch, &mut 0).unwrap();
             let model = Model {
                 owner: &owner,
                 model: "local",
@@ -270,7 +296,7 @@ mod tests {
                 run: &run,
                 answer: &answer,
             };
-            let draft = chunk.read(&model, &asked, moment(At(50))).unwrap();
+            let draft = chunk.read(&model, &asked, Moment(50)).unwrap();
             let verdict = Json(r#"{"verdicts":[{"number":1,"verdict":"supported"}]}"#.into());
             let checks: Vec<_> = draft
                 .checks()

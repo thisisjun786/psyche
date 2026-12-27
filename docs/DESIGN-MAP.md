@@ -63,7 +63,7 @@
 
 대화와 사건에서 기억·관계·취향을 추론하고 시점과 권한에 맞춰 떠올린다
 
-- **Live paths:** `crates/cognition/src/mind/`, `crates/cognition/src/moirai/`, `crates/recall-pg/`, `crates/embed/`
+- **Live paths:** `crates/cognition/src/mind/`, `crates/cognition/src/moirai/`, `crates/mind-cli/`, `crates/recall-pg/`, `crates/embed/`
 
 | ID | Tier | Dialogue | Code Status | Title | Focus |
 | --- | --- | --- | --- | --- | --- |

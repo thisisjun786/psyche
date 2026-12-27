@@ -25,6 +25,8 @@ skip = [
     "cpufeatures",
     "crypto-common",
     "digest",
+    # rusqlite 0.44 requires 0.3. The PostgreSQL clients still require 0.2.
+    "fallible-iterator@0.3.0",
     # 2026-12-27: tokenizers 0.23 needs 0.17, jsonschema 0.66 needs 0.21.
     "fancy-regex",
     "getrandom",

@@ -25,6 +25,9 @@ mod redraw;
 struct Doubt {
     line: Ref,
     item: Value,
+    // The unsigned proposal clock cannot carry a pre-1970 stretch end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    learned_at: Option<Moment>,
 }
 
 fn decode(answer: &Json) -> Result<Value, WorkerError> {
@@ -105,6 +108,7 @@ fn form_reply(
             let doubt = Doubt {
                 line: line.source.clone(),
                 item: item.clone(),
+                learned_at: (at.0 < 0).then_some(at),
             };
             out.push(Proposal {
                 kind: super::kind::DOUBT.into(),
@@ -313,7 +317,7 @@ impl Engine {
             joint: vec![],
             undrawn: vec![],
         });
-        let at = moment(talk.at);
+        let at = talk.at;
         let draw = coverage.clone();
         let mut item = Work::ask(
             step,
@@ -378,6 +382,9 @@ impl Engine {
                 .map_err(|_| error("uncertain check context"))?;
             lines.retain(|l| !fallen.iter().any(|f| f.id == l.source.id));
             lines.sort_by_key(|l| refs.iter().position(|r| *r == l.source));
+            let learned_at = doubts[0]
+                .learned_at
+                .unwrap_or_else(|| moment(row.proposal.at));
             let mut items = vec![];
             let mut sources = vec![];
             for mut doubt in doubts {
@@ -405,7 +412,7 @@ impl Engine {
                         run: &run,
                         answer: &answer,
                     },
-                    moment(row.proposal.at),
+                    learned_at,
                 )
                 .map_err(|_| error("invalid doubts"))?;
             let [check] = draft.checks() else {

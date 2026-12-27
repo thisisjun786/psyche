@@ -28,7 +28,7 @@ fn verdicts_keep_their_own_number_and_omissions_advance_only_the_record_mark() {
         later: Ref::from(&record(3)),
         standing: Standing::Undecided,
         boundary: None,
-        learned_at: moment(At(12)),
+        learned_at: Moment(12),
     };
     let decision = row(
         7,

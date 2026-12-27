@@ -81,6 +81,20 @@ async fn offline_review_and_revert_are_isolated_from_another_branch() {
 async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
     databases(|mut db, mut target, dir| async move {
         let (forge, files, hashes) = setup(&mut db, &target, &dir).await;
+        // A reserved word is legal as a schema-qualified table name.
+        let schemas = [(
+            "product_docs".into(),
+            vec!["CREATE TABLE order (title text)".into()],
+        )]
+        .into();
+        for client in [&mut db, &mut target] {
+            psyche_storage::products::migrate(client, "docs", &schemas)
+                .await
+                .unwrap();
+        }
+        db.batch_execute("INSERT INTO product_docs.order VALUES (1, 'record:3', 'before')")
+            .await
+            .unwrap();
         let mut a = forge
             .checkout(&db, "design", "topic", Some("main"))
             .await
@@ -115,7 +129,10 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
             a.push(&other).await.unwrap();
             forge.review(&other, id, &first, &next).await.unwrap();
             forge.close_issue(&other, id).await.unwrap();
-            other.batch_execute("DELETE FROM app.files").await.unwrap();
+            other
+                .batch_execute("DELETE FROM app.files; UPDATE product_docs.order SET title='after'")
+                .await
+                .unwrap();
         };
         let (capture, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
             tokio::join!(plan.capture(&mut db, &files, &set, log), change)
@@ -137,6 +154,7 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
         for part in [
             old.clone(),
             set.join("psyche_forge.issues.copy"),
+            set.join("product_docs.order.copy"),
             set.join("files").join(hashes[0].to_string()),
         ] {
             let bytes = fs::read(&part).unwrap();
@@ -159,6 +177,11 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
             .unwrap();
         assert_eq!(work.head().unwrap(), first);
         assert_eq!(work.read("map").unwrap(), b"before");
+        let note = target
+            .query_one("SELECT title FROM product_docs.order", &[])
+            .await
+            .unwrap();
+        assert_eq!(note.get::<_, &str>(0), "before");
         assert_eq!(
             fs::read(dest.join("files").join(hashes[0].to_string())).unwrap(),
             b"withdrawn file"

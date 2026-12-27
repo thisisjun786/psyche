@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -32,7 +34,7 @@ from scripts.ci import psyche_lanes
         (["crates/storage/README.md"], True, False, True, True, False, False),
         (["docs/decisions/0038-licence-boundary.md"], False, False, False, False, False, True),
         (["scripts/ci/check_doc_paths.py", "tests/ci/test_psyche_lanes.py"], False, False, False, False, False, False),
-        ([".github/psyche-crossings.txt"], False, False, False, False, False, False),
+        ([".github/ci-stages.yml", ".github/psyche-crossings.txt"], False, False, False, False, False, False),
         ([".github/workflows/verify-card.yml"], False, False, False, False, False, True),
         (["crates/method/skills/browser-record/SKILL.md"], True, False, False, False, True, False),
         (["crates/method/skills/follow-playbook/scripts/watch-pr.ts"], False, False, False, False, True, False),
@@ -41,7 +43,7 @@ from scripts.ci import psyche_lanes
         (["crates/behavior/src/lib.rs"], True, False, False, False, False, False),
         (["crates/loop/src/lib.rs"], True, False, False, False, False, False),
         (["crates/world/src/life/mod.rs"], True, False, False, False, False, False),
-        (["apps/psyche-core/Cargo.toml"], True, False, False, False, False, False),
+        (["apps/psyche-core/Cargo.toml"], True, False, False, True, False, False),
         ([".config/nextest.toml"], True, False, False, False, False, False),
         (["deny.toml"], True, False, False, False, False, True),
         (["crates/permission/src/lib.rs"], True, False, False, False, False, True),
@@ -181,3 +183,46 @@ def test_cli_fails_open_when_git_diff_fails(tmp_path, monkeypatch) -> None:
         "toolbox": "true",
         "irreversible": "false",
     }
+
+
+def test_every_live_workspace_member_selects_its_direct_lanes():
+    root = Path(__file__).resolve().parents[2]
+    members = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["members"]
+    storage = {"crates/storage", "crates/seat-pg", "crates/recall-pg"}
+    direct_db = storage | {"crates/cognition", "crates/mind-cli", "apps/psyche-core"}
+    for member in members:
+        decision = psyche_lanes.classify([f"{member}/Cargo.toml"])
+        assert decision.rust_workspace, member
+        assert decision.rust_kits_storage == (member in storage), member
+        assert not decision.rust_kits_icarus, member
+        assert decision.postgres == (member in direct_db), member
+        assert decision.toolbox == (member == "crates/method"), member
+
+
+@pytest.mark.parametrize("path", [
+    "apps/psyche-core/src/live.rs",
+    "apps/psyche-core/src/seat/selection.rs",
+    "apps/psyche-core/src/seat/selection/tests.rs",
+    "apps/psyche-core/tests/gateway_keys.rs",
+    "apps/psyche-core/tests/safety.rs",
+    "apps/psyche-core/tests/safety/postgres.rs",
+    "apps/psyche-core/tests/safety/conversation.rs",
+])
+def test_live_core_database_tests_select_postgres(path):
+    assert psyche_lanes.classify([path]).postgres
+
+
+@pytest.mark.parametrize("path", ["crates/seat-pg/migrations/001.sql", "crates/recall-pg/migrations/001.sql"])
+def test_database_migrations_are_reported_and_tested(path):
+    decision = psyche_lanes.classify([path])
+    assert decision.irreversible_paths == (path,)
+    assert decision.postgres and decision.rust_kits_storage and decision.rust_workspace
+
+
+def test_verify_card_and_run_summary_flag_the_same_irreversible_paths():
+    from ruamel.yaml import YAML
+
+    root = Path(__file__).resolve().parents[2]
+    card = YAML(typ="safe").load(root / ".github/workflows/verify-card.yml")
+    paths = card["jobs"]["verify-card"]["with"]["irreversible_prefixes"]
+    assert set(paths.splitlines()) == set(psyche_lanes.IRREVERSIBLE_PREFIXES)

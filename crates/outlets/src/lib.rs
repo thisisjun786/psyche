@@ -19,5 +19,6 @@ pub mod plug_test;
 pub mod run;
 pub mod seat_test;
 pub mod store;
+pub mod worker;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

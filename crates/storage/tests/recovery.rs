@@ -57,7 +57,8 @@ async fn databases<F: Future<Output = ()> + Send + 'static>(
             include_str!("../../seat-pg/migrations/003.sql"),
             include_str!("../../seat-pg/migrations/004.sql"),
             include_str!("../../seat-pg/migrations/005.sql"),
-            "INSERT INTO psyche_seat.migrations VALUES (1),(2),(3),(4),(5);
+            include_str!("../../seat-pg/migrations/006.sql"),
+            "INSERT INTO psyche_seat.migrations VALUES (1),(2),(3),(4),(5),(6);
              CREATE EXTENSION vector; CREATE SCHEMA app;
              CREATE TABLE app.chat(seat bigint,source text,body text);
              CREATE TABLE app.permissions(id text, allowed boolean);
@@ -875,6 +876,373 @@ async fn check_sequences(mut source: Client, mut target: Client, dir: Temp) {
 mod forge;
 
 #[tokio::test]
+async fn product_schemas_follow_seat_visibility_and_withdrawal_across_restore() {
+    databases(check_products).await;
+}
+
+async fn check_products(mut db: Client, mut target: Client, dir: Temp) {
+    use psyche_storage::products::{bind, migrate, scope};
+    use std::collections::BTreeMap;
+    let (log, files, _) = seed(&mut db, &dir).await;
+    let create = "CREATE TABLE items (body text)";
+    let schema = |name: &str, sql: &str| BTreeMap::from([(name.to_owned(), vec![sql.to_owned()])]);
+    let docs = schema("product_docs", create);
+    let mut inbox = schema("product_inbox", create);
+    for bad in ["psyche_seat", "pg_catalog", "public", "product_foo.bar"] {
+        assert!(
+            migrate(&mut db, "inbox", &schema(bad, create))
+                .await
+                .is_err()
+        );
+    }
+    for sql in [
+        "CREATE TABLE psyche_seat.items (body text)",
+        "CREATE TABLE items (body text); DROP TABLE psyche_seat.sources",
+        "ALTER TABLE product_docs.items ADD COLUMN title text",
+    ] {
+        assert!(
+            migrate(&mut db, "inbox", &schema("product_inbox", sql))
+                .await
+                .is_err()
+        );
+    }
+    migrate(&mut db, "docs", &docs).await.unwrap();
+    migrate(&mut db, "inbox", &inbox).await.unwrap();
+    assert!(migrate(&mut db, "other", &docs).await.is_err());
+    assert!(
+        migrate(
+            &mut db,
+            "docs",
+            &schema("product_docs", "CREATE TABLE items (other text)")
+        )
+        .await
+        .is_err()
+    );
+    db.batch_execute(
+        "INSERT INTO product_docs.items VALUES (1,'unrelated','document');
+        INSERT INTO product_inbox.items VALUES (2,'message','private')",
+    )
+    .await
+    .unwrap();
+    let partial = inbox.clone();
+    inbox.extend(schema("product_archive", create));
+    migrate(&mut db, "inbox", &inbox).await.unwrap();
+    for omitted in [partial, BTreeMap::new()] {
+        assert!(matches!(
+            migrate(&mut db, "inbox", &omitted).await,
+            Err(Error::Registration)
+        ));
+    }
+    inbox
+        .get_mut("product_inbox")
+        .unwrap()
+        .push("ALTER TABLE items ADD COLUMN title text".into());
+    migrate(&mut db, "inbox", &inbox).await.unwrap();
+    migrate(&mut db, "inbox", &inbox).await.unwrap();
+    assert!(
+        db.query("SELECT title FROM product_docs.items", &[])
+            .await
+            .is_err()
+    );
+    let role = format!("reader_{}", Uuid::new_v4().simple());
+    db.batch_execute(&format!("CREATE ROLE {role}"))
+        .await
+        .unwrap();
+    db.batch_execute(&format!("GRANT pg_read_all_data TO {role}"))
+        .await
+        .unwrap();
+    assert!(bind(&mut db, "inbox", "one", &role).await.is_err());
+    db.batch_execute(&format!("REVOKE pg_read_all_data FROM {role}"))
+        .await
+        .unwrap();
+    migrate(&mut target, "docs", &docs).await.unwrap();
+    migrate(&mut target, "inbox", &inbox).await.unwrap();
+    for client in [&mut db, &mut target] {
+        bind(client, "inbox", "one", &role).await.unwrap();
+    }
+    assert!(bind(&mut db, "inbox", "two", &role).await.is_err());
+    let login = format!("SET LOCAL ROLE {role}");
+    let tx = db.transaction().await.unwrap();
+    tx.batch_execute(&login).await.unwrap();
+    scope(&tx, 1).await.unwrap();
+    tx.batch_execute(
+        "INSERT INTO product_inbox.items VALUES (1,'message','original',NULL),
+        (1,'record:2','summary',NULL),(1,'record:3','kept','subject')",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    for sql in [
+        "SELECT * FROM psyche_seat.records",
+        "SELECT * FROM product_docs.items",
+        "INSERT INTO product_inbox.items VALUES (2,'message','wrong',NULL)",
+        "INSERT INTO product_inbox.items VALUES (1,'missing','orphan',NULL)",
+        "UPDATE product_inbox.items SET source='unrelated'",
+    ] {
+        let tx = db.transaction().await.unwrap();
+        tx.batch_execute(&login).await.unwrap();
+        scope(&tx, 1).await.unwrap();
+        assert!(tx.batch_execute(sql).await.is_err(), "{sql}");
+    }
+    let tx = db.transaction().await.unwrap();
+    tx.batch_execute(&login).await.unwrap();
+    assert!(
+        tx.query("SELECT * FROM product_inbox.items", &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    scope(&tx, 1).await.unwrap();
+    assert_eq!(
+        tx.query("SELECT * FROM product_inbox.items", &[])
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+    tx.rollback().await.unwrap();
+    let set = dir.0.join("products");
+    plan().capture(&mut db, &files, &set, &log).await.unwrap();
+    plan().verify(&set, &log).await.unwrap();
+    let part = set.join("product_inbox.items.copy");
+    let saved = fs::read(&part).unwrap();
+    fs::write(&part, b"tampered").unwrap();
+    assert!(plan().verify(&set, &log).await.is_err());
+    fs::write(&part, saved).unwrap();
+    log.withdraw(&log.id().to_string(), "one", "message")
+        .unwrap();
+    db.execute(
+        include_str!("../../seat-pg/src/withdraw.sql"),
+        &[&1i64, &"message"],
+    )
+    .await
+    .unwrap();
+    db.batch_execute("UPDATE product_inbox.items SET title='later'")
+        .await
+        .unwrap();
+    target
+        .batch_execute("ALTER TABLE product_inbox.items DISABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    let dest = dir.0.join("restored");
+    assert!(
+        plan()
+            .restore(&mut target, &set, &dest, &log)
+            .await
+            .is_err()
+    );
+    target
+        .batch_execute("ALTER TABLE product_inbox.items ENABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    target
+        .batch_execute(
+            "CREATE OR REPLACE TRIGGER product_source AFTER UPDATE ON product_inbox.items
+        FOR EACH ROW EXECUTE FUNCTION psyche_product.check_source()",
+        )
+        .await
+        .unwrap();
+    assert!(matches!(plan().restore(&mut target,&set,&dest,&log).await,
+        Err(Error::Mismatch(name)) if name=="product_inbox.items"));
+    target
+        .batch_execute(
+            "CREATE OR REPLACE TRIGGER product_source AFTER INSERT OR UPDATE ON product_inbox.items
+        FOR EACH ROW EXECUTE FUNCTION psyche_product.check_source()",
+        )
+        .await
+        .unwrap();
+    plan()
+        .restore(&mut target, &set, &dest, &log)
+        .await
+        .unwrap();
+    for (client, title) in [(&mut target, "subject"), (&mut db, "later")] {
+        let tx = client.transaction().await.unwrap();
+        tx.batch_execute(&login).await.unwrap();
+        scope(&tx, 1).await.unwrap();
+        let row = tx
+            .query_one("SELECT body,title,source FROM product_inbox.items", &[])
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                row.get::<_, &str>(0),
+                row.get::<_, &str>(1),
+                row.get::<_, &str>(2)
+            ),
+            ("kept", title, "record:3")
+        );
+        scope(&tx, 2).await.unwrap();
+        assert!(
+            tx.query("SELECT * FROM product_inbox.items", &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        tx.rollback().await.unwrap();
+        let row = client.query_one("SELECT (SELECT count(*) FROM product_inbox.items),
+            (SELECT body FROM product_docs.items),(SELECT count(*) FROM psyche_seat.records WHERE body LIKE 'withdrawn%')",&[]).await.unwrap();
+        assert_eq!(
+            (
+                row.get::<_, i64>(0),
+                row.get::<_, &str>(1),
+                row.get::<_, i64>(2)
+            ),
+            (2, "document", 0)
+        );
+        client
+            .batch_execute(&format!("DROP OWNED BY {role}"))
+            .await
+            .unwrap();
+    }
+    db.batch_execute(&format!("DROP ROLE {role}"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn manually_registered_product_prefix_still_restores() {
+    databases(|mut db, mut target, dir| async move {
+        let (log, files, _) = seed(&mut db, &dir).await;
+        for client in [&db, &target] {
+            client
+                .batch_execute(
+                    "CREATE SCHEMA product_legacy;
+                ALTER TABLE app.permissions SET SCHEMA product_legacy",
+                )
+                .await
+                .unwrap();
+        }
+        let legacy = Plan::new(&[
+            ("app.chat", Role::Conversation),
+            ("product_legacy.permissions", Role::Permission),
+            ("app.work", Role::Unfinished),
+            ("app.dates", Role::Schedule),
+        ])
+        .unwrap();
+        let set = dir.0.join("backup");
+        legacy.capture(&mut db, &files, &set, &log).await.unwrap();
+        legacy
+            .restore(&mut target, &set, &dir.0.join("new"), &log)
+            .await
+            .unwrap();
+        assert!(
+            target
+                .query_one("SELECT allowed FROM product_legacy.permissions", &[])
+                .await
+                .unwrap()
+                .get::<_, bool>(0)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn product_inserts_wait_for_revisions_but_updates_do_not_wait_on_withdrawal() {
+    databases(|mut db, _, dir| async move {
+        use psyche_storage::products::migrate;
+        seed(&mut db, &dir).await;
+        let schemas = [(
+            "product_mail".into(),
+            vec!["CREATE TABLE notes (body text)".into()],
+        )]
+        .into();
+        migrate(&mut db, "mail", &schemas).await.unwrap();
+        db.batch_execute("INSERT INTO product_mail.notes VALUES (1,'message','old')")
+            .await
+            .unwrap();
+        let mut config: Config = env::var("PSYCHE_RECOVERY_TEST_URL")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let name: String = db
+            .query_one("SELECT current_database()", &[])
+            .await
+            .unwrap()
+            .get(0);
+        let mut writer = connect(config.dbname(&name)).await;
+        let revision = db.transaction().await.unwrap();
+        revision
+            .batch_execute(
+                "UPDATE psyche_seat.sources SET revision=2 WHERE seat=1 AND id='message'",
+            )
+            .await
+            .unwrap();
+        let pid: i32 = writer
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap()
+            .get(0);
+        let insert = writer
+            .batch_execute("INSERT INTO product_mail.notes VALUES (1,'message','concurrent')");
+        let release = async {
+            loop {
+                let blocked: bool = revision
+                    .query_one(
+                        "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))",
+                        &[&pid],
+                    )
+                    .await
+                    .unwrap()
+                    .get(0);
+                if blocked {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            revision.commit().await
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::try_join!(insert, release)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            writer
+                .query("SELECT FROM product_mail.notes", &[])
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        let withdrawal = db.transaction().await.unwrap();
+        withdrawal
+            .batch_execute(
+                "SELECT FROM psyche_seat.sources WHERE seat=1 AND id='message' FOR UPDATE",
+            )
+            .await
+            .unwrap();
+        let edit = writer.transaction().await.unwrap();
+        edit.batch_execute("SET LOCAL lock_timeout='1s'; UPDATE product_mail.notes SET body='new'")
+            .await
+            .unwrap();
+        edit.commit().await.unwrap();
+        withdrawal
+            .execute(
+                include_str!("../../seat-pg/src/withdraw.sql"),
+                &[&1i64, &"message"],
+            )
+            .await
+            .unwrap();
+        withdrawal.commit().await.unwrap();
+        assert!(
+            writer
+                .query("SELECT FROM product_mail.notes", &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            writer
+                .batch_execute("INSERT INTO product_mail.notes VALUES (1,'message','late')")
+                .await
+                .is_err()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn previous_v2_snapshot_round_trips_without_rewriting_the_archive() {
     databases(|_, mut target, dir| async move {
         // Captured on PostgreSQL 18 on the pre-upgrade writer, with the ledger retained separately.
@@ -929,11 +1297,15 @@ async fn unsupported_seat_history_stops_restore_before_import() {
         for (sql, history) in [
             (
                 "DELETE FROM psyche_seat.migrations WHERE version=3",
-                "[1, 2, 4, 5]",
+                "[1, 2, 4, 5, 6]",
             ),
             (
-                "INSERT INTO psyche_seat.migrations VALUES (3),(6)",
-                "[1, 2, 3, 4, 5, 6]",
+                "INSERT INTO psyche_seat.migrations VALUES (3),(7)",
+                "[1, 2, 3, 4, 5, 6, 7]",
+            ),
+            (
+                "DELETE FROM psyche_seat.migrations WHERE version>5; DROP TABLE psyche_product.history",
+                "[1, 2, 3, 4, 5]",
             ),
             (
                 "DELETE FROM psyche_seat.migrations WHERE version>4; DROP TABLE psyche_seat.recovery",
@@ -950,7 +1322,7 @@ async fn unsupported_seat_history_stops_restore_before_import() {
             assert!(
                 message.contains("unsupported seat schema")
                     && message.contains(history)
-                    && message.contains("expected [1, 2, 3, 4, 5]"),
+                    && message.contains("expected [1, 2, 3, 4, 5, 6]"),
                 "{message}"
             );
             assert!(

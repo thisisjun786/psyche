@@ -40,6 +40,91 @@ def test_legacy_engine_selection_separates_whole_targets_from_mixed_cases() -> N
     assert engine_targets(core) == ["worker_engine"]
 
 
+_ROOT = Path(__file__).resolve().parents[2]
+_JOBS = YAML(typ="safe").load((_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))["jobs"]
+
+
+def _cargo_commands(job: str) -> list[list[str]]:
+    """Expand the storage kit loop without executing workflow shell code."""
+    commands = []
+    for step in _JOBS[job]["steps"]:
+        kits = []
+        for line in step.get("run", "").splitlines():
+            if not line.strip().startswith(("cargo ", "for kit ", "done")):
+                continue
+            args = shlex.split(line)
+            if args[:3] == ["for", "kit", "in"]:
+                assert args[-1] == "do" and args[-2].endswith(";")
+                kits = [kit.removesuffix(";") for kit in args[3:-1]]
+            elif args == ["done"]:
+                kits = []
+            elif args[:1] == ["cargo"]:
+                assert "if" not in step and not step.get("continue-on-error")
+                if kits:
+                    assert 'manifest="tests/$kit/Cargo.toml"' in step["run"]
+                    for kit in kits:
+                        commands.append([arg.replace("$manifest", f"tests/{kit}/Cargo.toml") for arg in args])
+                else:
+                    commands.append(args)
+    return commands
+
+
+@pytest.mark.parametrize(
+    ("job", "kits"),
+    [
+        ("rust-kits-icarus", ["icarus-replay", "icarus-kit"]),
+        ("rust-kits-storage", ["seat-kit", "moirai-kit", "ledger-kit"]),
+    ],
+)
+def test_kit_jobs_lint_all_targets_and_test_each_manifest(job, kits):
+    commands = _cargo_commands(job)
+    for kit in kits:
+        manifest = f"tests/{kit}/Cargo.toml"
+        assert (_ROOT / manifest).is_file()
+        selection = ["--manifest-path", manifest, "--locked"]
+        if kit != "icarus-replay":
+            selection.append("--workspace")
+        assert ["cargo", "clippy", *selection, "--all-targets", "--", "-D", "warnings"] in commands
+        assert ["cargo", "nextest", "run", *selection] in commands
+
+
+def test_postgres_features_and_live_targets_are_exercised():
+    ledger = "tests/ledger-kit/Cargo.toml"
+    assert "postgres" in tomllib.loads((_ROOT / ledger).read_text())["features"]
+    selection = ["--manifest-path", ledger, "--locked", "--features", "postgres"]
+    storage = _cargo_commands("rust-kits-storage")
+    assert ["cargo", "clippy", *selection, "--all-targets", "--", "-D", "warnings"] in storage
+    assert ["cargo", "nextest", "run", *selection] in storage
+
+    seat = "tests/seat-kit/Cargo.toml"
+    targets = tomllib.loads((_ROOT / seat).read_text())["test"]
+    gated = {target["name"] for target in targets if "postgres" in target.get("required-features", [])}
+    assert "postgres" in gated
+    live = _cargo_commands("postgres-seat-run")
+    recovery = ["cargo", "test", "--locked", "-p", "psyche-storage", "--features", "postgres-tests",
+                "--test", "recovery", "--", "--test-threads=1"]
+    assert live.count(recovery) == 1
+    assert ["cargo", "test", "--locked", "-p", "psyche-core", "--test", "safety", "--", "--include-ignored"] in live
+    steps = _JOBS["postgres-seat-run"]["steps"]
+    [upgrade] = [step for step in steps if step.get("run") == "bash crates/storage/tests/upgrade.sh"]
+    assert "if" not in upgrade and not upgrade.get("continue-on-error")
+    [restore] = [step for step in steps if step.get("run") == " ".join(recovery)]
+    assert restore["env"]["PSYCHE_RECOVERY_TEST_URL"]
+    assert steps.index(upgrade) < steps.index(restore)
+    for target in gated:
+        assert ["cargo", "test", "--manifest-path", seat, "--locked", "--features", "postgres",
+                "--test", target, "--", "--nocapture", "--test-threads=1"] in live
+    for package in ("seat-pg", "recall-pg"):
+        # The server suite requires postmaster control and runs via live.sh.
+        expected = {path.stem for path in (_ROOT / "crates" / package / "tests").glob("*.rs")} - {"server"}
+        tested = set()
+        for args in live:
+            if args[:5] == ["cargo", "test", "--locked", "-p", f"psyche-{package}"]:
+                assert "--ignored" in args[args.index("--") + 1:]
+                tested.update(args[i + 1] for i, arg in enumerate(args) if arg == "--test")
+        assert tested == expected
+
+
 def _artifact(name: str, *, test: bool, executable: str | None, package: str = "lina-core", manifest_dir: str | None = None) -> str:
     folder = manifest_dir or ("core" if package == "lina-core" else package)
     return json.dumps({"reason": "compiler-artifact", "manifest_path": f"/repo/{folder}/Cargo.toml",
@@ -202,14 +287,23 @@ def test_an_archive_is_never_written_for_one_partition(monkeypatch) -> None:
 
 
 def test_archive_preserves_the_ci_workspace_and_feature_selection(monkeypatch) -> None:
-    workflow = YAML(typ="safe").load((Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))
-    steps = workflow["jobs"]["rust-workspace"]["steps"]
+    steps = _JOBS["rust-workspace"]["steps"]
     [command] = [shlex.split(step["run"]) for step in steps if step.get("name") == "Test workspace"]
     selection = ["--workspace", "--features", "psyche-mind-cli/test-embed"]
     assert command == ["cargo", "nextest", "run", "--locked", *selection]
     docs, archive = _calls(monkeypatch, "--write-archive", "ci.tar.zst", *command[4:], partition=None)
     assert docs == ["cargo", "test", "--locked", *selection, "--doc"]
     assert archive == ["cargo", "nextest", "archive", "--locked", *selection, "--archive-file", "ci.tar.zst"]
+
+
+def test_workspace_checks_all_targets_with_test_embed_and_runs_doctests_once():
+    commands = _cargo_commands("rust-workspace")
+    assert "test-embed" in tomllib.loads((_ROOT / "crates/mind-cli/Cargo.toml").read_text())["features"]
+    selection = ["--locked", "--workspace"]
+    feature = ["--features", "psyche-mind-cli/test-embed"]
+    assert ["cargo", "clippy", *selection, "--all-targets", *feature, "--", "-D", "warnings"] in commands
+    assert ["cargo", "nextest", "run", *selection, *feature] in commands
+    assert [args for args in commands if "--doc" in args] == [["cargo", "test", *selection, "--doc"]]
 
 
 @pytest.mark.parametrize(("partition", "extra"), [(None, []), ("hash:1/2", ["--workspace"])])

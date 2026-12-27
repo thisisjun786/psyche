@@ -123,6 +123,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/003.sql"),
     include_str!("../migrations/004.sql"),
     include_str!("../migrations/005.sql"),
+    include_str!("../migrations/006.sql"),
 ];
 
 async fn migrate(tx: &Transaction<'_>) -> Result<()> {
@@ -229,6 +230,12 @@ impl PostgresSeat {
     /// Create a new application journal, or require an exact existing binding.
     pub async fn open_journal(config: Config, binding: Option<Journal>) -> Result<Self> {
         Self::bootstrap(config, binding.map_or(Open::Create, Open::Resume)).await
+    }
+
+    /// Installation-local bridge for product rows and their transaction scope.
+    /// This number alone grants no access. Obtain it again after reopening a seat.
+    pub fn product_seat_id(&self) -> i64 {
+        self.id
     }
 
     pub fn journal(&self) -> Option<&Journal> {

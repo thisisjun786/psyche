@@ -118,18 +118,29 @@ impl Driver {
         stopping: bool,
     ) -> Result<(), Error> {
         let Completion { act, start, items } = done;
-        let delivered = match items {
-            // A child whose worker is still outstanding has no terminal
-            // receipt. Its original launch must be checked on the next stop.
-            Ok(Some(items)) if !items.iter().any(|i| matches!(i.event, Entry::Ended { .. })) => {
-                self.children.unconfirmed.push(act);
-                if !stopping {
-                    self.input(Input::Stop).await?;
-                }
-                return Ok(());
+        // A required failure leaves the launch open for recovery and must
+        // reach the parent even when the child uses an external worker.
+        if let Err(error @ (Error::Unavailable(_) | Error::Store(_))) = items {
+            return Err(error);
+        }
+        // Keep the original launch pending across reopen and repeated stops.
+        // A missing external journal or termination proof cannot be settled
+        // as an ordinary unknown answer: that would lose the next recheck.
+        let pending = match &items {
+            Ok(Some(items)) => !items.iter().any(|i| matches!(i.event, Entry::Ended { .. })),
+            Ok(None) | Err(_) => {
+                self.app.parts.external_tool.is_some() && !start.grant.tools.is_empty()
             }
+        };
+        if pending {
+            self.children.unconfirmed.push(act);
+            if !stopping {
+                self.input(Input::Stop).await?;
+            }
+            return Ok(());
+        }
+        let delivered = match items {
             Ok(Some(items)) => self.deliver_child(act, &start, items, stopping).await?,
-            Err(error @ (Error::Unavailable(_) | Error::Store(_))) => return Err(error),
             Err(_) if stopping && !start.grant.tools.is_empty() => {
                 self.children.unconfirmed.push(act);
                 return Ok(());

@@ -229,7 +229,8 @@ impl Driver {
                     && !approved
                     && matches!(objection, Narrow::NoObjection)
                     && renewable(items, run, &call, self.opened);
-                let risk = a.kind == Kind::Outward && risk::uncertain(items, run, &call);
+                let risk = matches!(a.kind, Kind::Outward | Kind::Child)
+                    && risk::uncertain(items, run, &call);
                 let decision = if !available || matches!(objection, Narrow::Deny(_)) {
                     Judgment::Denied
                 } else if let Some(first) = &opening.parent {

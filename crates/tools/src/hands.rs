@@ -135,7 +135,8 @@ impl Running for Handle {
                         text.truncate(raw_len);
                         return Stopped { gone: true, text };
                     }
-                    Ok((ActResult::Unknown | ActResult::Interrupted, _)) | Err(_) => {}
+                    Ok((ActResult::Unknown | ActResult::Interrupted | ActResult::Blocked, _))
+                    | Err(_) => {}
                 }
             }
             stop_recorded(self.identity).await

@@ -191,6 +191,19 @@ impl PgView {
                 .await
                 .map_err(unsure)?;
         }
+        if !tx
+            .query_one(
+                "SELECT to_regclass('psyche_recall.missing_vectors') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get::<_, bool>(0)
+        {
+            tx.batch_execute(include_str!("../migrations/009.sql"))
+                .await
+                .map_err(unsure)?;
+        }
         tx.commit().await.map_err(unsure)?;
         Ok(Self {
             pool,
@@ -201,6 +214,30 @@ impl PgView {
 }
 
 impl View for PgView {
+    fn bind_embedding<'a>(&'a self, owner: &'a Owner, name: &'a str, dims: usize) -> Reply<'a, ()> {
+        Box::pin(self.bind(key(owner), name, dims))
+    }
+    fn missing<'a>(
+        &'a self,
+        owner: &'a Owner,
+        after: Option<&'a Item>,
+        limit: usize,
+    ) -> Reply<'a, Vec<Item>> {
+        Box::pin(async move {
+            let cursor = match after {
+                None => json!(null),
+                Some(Item::Claim(seq)) => write::record(*seq),
+                Some(Item::Said(r)) => json!(r),
+            };
+            self.rows("SELECT seq,ref FROM psyche_recall.docs
+                WHERE owner=$1 AND ref>$2 AND NOT fallen AND embedding IS NULL ORDER BY ref LIMIT $3",
+                &[&key(owner), &cursor, &i64::try_from(limit).unwrap_or(i64::MAX)]).await?
+                .into_iter().map(|row| match row.get::<_,Option<i64>>(0) {
+                    Some(seq) => Ok(Item::Claim(seq.try_into().map_err(unsure)?)),
+                    None => serde_json::from_value(row.get(1)).map(Item::Said).map_err(unsure),
+                }).collect()
+        })
+    }
     fn walk<'a>(
         &'a self,
         o: &'a Owner,

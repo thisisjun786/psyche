@@ -30,6 +30,7 @@ async fn earlier_documents_are_traversable_without_replay() {
         include_str!("../migrations/005.sql"),
         include_str!("../migrations/006.sql"),
         include_str!("../migrations/007.sql"),
+        include_str!("../migrations/008.sql"),
     ];
     for version in 1..=migrations.len() {
         upgrade(&pool, &migrations[..version]).await;
@@ -92,6 +93,9 @@ async fn upgrade(pool: &Pool, migrations: &[&str]) {
             .unwrap();
         assert_eq!(old.len(), 1);
         assert_eq!(old[0].of, None);
+        assert_eq!(v.missing(&o, None, 10).await.unwrap().len(), 4);
+        v.bind_embedding(&o, "original", 2).await.unwrap();
+        assert!(v.bind_embedding(&o, "different", 2).await.is_err());
         let invented = Inspection {
             fiction: true,
             ..read

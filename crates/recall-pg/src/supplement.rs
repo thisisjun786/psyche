@@ -4,6 +4,46 @@ use serde_json::json;
 use std::collections::HashSet;
 
 impl PgView {
+    pub(super) async fn bind(&self, owner: String, name: &str, dims: usize) -> Result<(), Unsure> {
+        if name.is_empty() || usize::try_from(self.dims) != Ok(dims) {
+            return Err(unsure("invalid embedding name or dimension"));
+        }
+        // A bound owner needs no write lock, even while a follower is filling a page.
+        if let Some(row) = self
+            .rows(
+                "SELECT embedding_model FROM psyche_recall.marks
+            WHERE owner=$1 AND embedding_model IS NOT NULL",
+                &[&owner],
+            )
+            .await?
+            .first()
+        {
+            return if row.get::<_, &str>(0) == name {
+                Ok(())
+            } else {
+                Err(unsure("embedding model differs from existing view"))
+            };
+        }
+        let mut client = self.pool.get().await.map_err(unsure)?;
+        let tx = client.transaction().await.map_err(unsure)?;
+        tx.query_one(write::LOCK, &[&owner]).await.map_err(unsure)?;
+        if tx
+            .execute(
+                "UPDATE psyche_recall.marks SET embedding_model=$2 WHERE owner=$1 AND
+            (embedding_model=$2 OR (embedding_model IS NULL AND NOT EXISTS (
+                SELECT FROM psyche_recall.docs WHERE owner=$1 AND embedding IS NOT NULL)))",
+                &[&owner, &name],
+            )
+            .await
+            .map_err(unsure)?
+            != 1
+        {
+            return Err(unsure(
+                "unknown or different embedding space; rebuild the view",
+            ));
+        }
+        tx.commit().await.map_err(unsure)
+    }
     pub(super) async fn fill(
         &self,
         owner: String,

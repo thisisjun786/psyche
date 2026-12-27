@@ -57,9 +57,13 @@ fn field_start(text: &str) -> usize {
                         continue;
                     };
                     let after = &text[value.end() + 1..];
+                    // In a two-word field the first quote after the separator
+                    // can still decide whether the previous value was prose.
                     if (pattern.plain || value.as_str().contains('\n'))
                         && Field::of(&caps["name"]).is_some()
-                        && !after.contains(['\n', '\r', ',', ';', '}', ']', ':', '='])
+                        && !after.contains(['\n', '\r', ',', ';', '}', ']'])
+                        && (!after.contains([':', '='])
+                            || after.trim_end_matches([' ', '\t']).ends_with([':', '=']))
                     {
                         start = start.min(value.start());
                     }

@@ -674,16 +674,16 @@ fn code_phrases(text: &str) -> Cow<'_, str> {
 // A leading Hangul syllable is allowed before the password words (`임시비밀번호`) but not before the bare `키`, which ends `스키`.
 // 토큰 is a hint: in Korean AI talk it also counts model tokens (`토큰 3000개`).
 const KOREAN_PASSWORD: &str = r"비밀\s?번호|비번|암호|패스워드";
-const KOREAN_SECRET: &str = r"패스코드|(?:핀|pin)\s?(?:번호|코드)|api\s?키";
-const KOREAN_HINT: &str = r"토큰|인증\s?키|비밀\s?키|시크릿(?:\s?키)?|(?:^|[^\p{Hangul}])키";
+const KOREAN_SECRET: &str =
+    r"패스코드|(?:핀|pin)\s?(?:번호|코드)|api\s?키|(?:^|[^\p{Hangul}])(?:개인|액세스|인증)\s?키";
+const KOREAN_HINT: &str = r"토큰|비밀\s?키|시크릿(?:\s?키)?|(?:^|[^\p{Hangul}])(?:키|자격\s?증명)";
 // A sign-in code; a booking's 확인번호 and a card payment's 승인번호 are work text. ASCII bound as in CODE_PHRASE.
-const KOREAN_CODE: &str =
-    r"인증\s?(?:번호|코드)|보안\s?코드|일회용\s?(?:번호|코드)|(?-u:\b)otp(?:\s?(?:번호|코드))?";
+const KOREAN_CODE: &str = r"인증\s?(?:번호|코드)|보안\s?코드|(?:^|[^\p{Hangul}])로그인\s?코드|일회용\s?(?:번호|코드)|(?-u:\b)otp(?:\s?(?:번호|코드))?";
 
 static KOREAN_LABEL: LazyLock<Regex> = LazyLock::new(|| {
     // The value is an ASCII run so a particle after it (`hunter2야`) stays outside.
     Regex::new(&format!(
-        r#"(?i)(?:(?P<secret>{KOREAN_PASSWORD}|{KOREAN_SECRET})|(?P<code>{KOREAN_CODE})|(?P<hint>{KOREAN_HINT}))(?:은|는|이|가)?(?:\s*[:=：]\s*|\s+)["'“‘]?(?P<value>[^\s\p{{Hangul}},;&|"'”’]+)"#
+        r#"(?i)(?P<name>{KOREAN_PASSWORD}|{KOREAN_SECRET}|{KOREAN_CODE}|{KOREAN_HINT})(?:은|는|이|가)?(?:\s*(?P<sep>[:=：])\s*|\s+)(?P<quote>["'“‘])?(?P<value>[^\s\p{{Hangul}},;&|"'”’]+)"#
     ))
     .unwrap()
 });
@@ -694,14 +694,12 @@ fn korean_labels(text: &str) -> Cow<'_, str> {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
         let val = value.as_str().trim_end_matches(['.', '!', '?']);
-        let label = if caps.name("secret").is_some() {
-            Label::Secret
-        } else if caps.name("code").is_some() {
-            Label::Code
-        } else {
-            Label::Hint
-        };
-        if !masks(Some(label), val, false) || clock(val) || yaml_tag(text, value) {
+        let name = &caps["name"];
+        let path_in_prose = caps.name("sep").is_none() && val.starts_with(['/', '~']);
+        let identifier = caps.name("quote").is_some()
+            && caps.name("sep").is_some_and(|sep| sep.as_str() == ":")
+            && readable_key(in_english(name).unwrap_or(name), val);
+        if path_in_prose || identifier || yaml_tag(text, value) || !conceal(name, val, true) {
             return whole.as_str().to_owned();
         }
         let (start, end) = (
@@ -993,12 +991,10 @@ fn closes_pair(text: &str, at: usize) -> bool {
 /// close a text of code, a value also holds no space and is no text between two quoted ones. Only a password can hold
 /// words or letters beyond ASCII: `appToken: "App token"` is a label.
 fn plain_value(text: &str, name: Match, start: usize, end: usize) -> bool {
-    // A word of a field's name, and one that holds Korean, as in `새 이름` or `회원 ID`.
-    const WORD: &str = r"[A-Za-z0-9_.\-\p{Hangul}]+";
     const KOREAN: &str = r"[A-Za-z0-9_.\-]*\p{Hangul}[A-Za-z0-9_.\-\p{Hangul}]*";
     static AFTER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r#"(?i)\A(?:[ \t]*(?:\r?\n|\r?\z|[,;&)\]}}"'`\\]|#|//)|[ \t]+(?:{FIELD_NAME}|(?:{WORD} )?{KOREAN}(?: {WORD})?|(?:one[ -]time|verification|security|login|access|auth)[ -]code)[ \t]*[:=])"#
+            r#"(?i)\A(?:[ \t]*(?:\r?\n|\r?\z|[,;&)\]}}"'`\\]|#|//)|[ \t]+(?:{FIELD_NAME}|{KOREAN}|one[ -]time[ -]code)[ \t]*[:=])"#
         ))
         .unwrap()
     });
@@ -1022,7 +1018,7 @@ fn plain_value(text: &str, name: Match, start: usize, end: usize) -> bool {
     if (spaced || !first.is_ascii()) && !named(called, "PASSWORD PASSWD PASS PW PASSCODE") {
         return false;
     }
-    if readable_key(name.as_str(), value) {
+    if readable_key(called, value) {
         return false;
     }
     let after = text[end..].trim_start_matches(['"', '\'']);
@@ -1032,7 +1028,27 @@ fn plain_value(text: &str, name: Match, start: usize, end: usize) -> bool {
     let password = named(called, "PASSWORD PASSWD PASS PW PASSCODE PIN");
     let ends = after.starts_with(['.', '!', '?', '<', '*'])
         || value.contains(|c: char| c.is_ascii_digit());
-    AFTER.is_match(after) || (!spaced && (looks_secret(value) || (password && ends)))
+    AFTER.is_match(after)
+        || two_word_field(after)
+        || (!spaced && (looks_secret(value) || (password && ends)))
+}
+
+// Two ordinary words before a colon can be prose ("error code: 401").
+// In either language, look for a quoted value, an ID or a known label.
+fn two_word_field(after: &str) -> bool {
+    static TWO_WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        let word = r"[A-Za-z0-9_.\-\p{Hangul}]+";
+        Regex::new(&format!(
+            r"\A[ \t]+(({word})[ \t]+({word}))[ \t]*[:=][ \t]*"
+        ))
+        .unwrap()
+    });
+    TWO_WORDS.captures(after).is_some_and(|c| {
+        after[c[0].len()..].starts_with(['"', '\''])
+            || c[3].eq_ignore_ascii_case("id")
+            || in_english(&c[1]).is_some()
+            || Field::of(&format!("{}_{}", &c[2], &c[3])).is_some()
+    })
 }
 
 /// Whether the quote at `quote` opens the value of the name at `name` on the line before, as in YAML: the name stands alone
@@ -1204,6 +1220,8 @@ fn in_english(name: &str) -> Option<&'static str> {
         Some(_) => "PIN",
         None if caps.name("password").is_some() => "PASSWORD",
         None if caps.name("code").is_some() => "OTP",
+        None if name.trim() == "키" => "KEY",
+        None if name.ends_with("증명") => "CREDENTIALS",
         None => "SECRET",
     })
 }

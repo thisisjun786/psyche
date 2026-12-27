@@ -60,6 +60,29 @@ fn verification_values_never_appear_before_the_writer_masks_them() {
 }
 
 #[test]
+fn yaml_and_korean_fields_stay_decidable_across_every_split() {
+    for input in [
+        "password: !!str summer\n",
+        "token: &login abc123\r\n",
+        "password: !!str &pw summer\n",
+        "password: !secret name\n",
+        "비밀번호: /summer\n",
+        "개인 키: summer\n",
+        "로그인 코드: 483921\n",
+        "token: \"access\" 회원 이름: \"kim\"",
+        "token: \"access\" member name: \"kim\"",
+        "token: \"access\" 오류 code: 401",
+    ] {
+        let mut chars = vec![];
+        for (at, ch) in input.char_indices() {
+            compare(input, &[], &[&input[..at], &input[at..]]);
+            chars.push(&input[at..at + ch.len_utf8()]);
+        }
+        compare(input, &[], &chars);
+    }
+}
+
+#[test]
 fn a_masked_newline_cannot_separate_touching_hidden_values() {
     let hidden = ["first\n", "second"].map(String::from);
     compare("first\nsecond!", &hidden, &["first\n", "second!"]);

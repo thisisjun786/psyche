@@ -1995,6 +1995,47 @@ mod tests {
     }
 
     #[test]
+    fn yaml_plain_scalars_keep_their_tag_and_anchor() {
+        for (input, expected) in [
+            ("password: !!str summer", "password: !!str {S}"),
+            ("'password': !!str summer, user: kim", "'password': !!str {S}, user: kim"),
+            ("  - token: &login abc123   \r\n", "  - token: &login {S}   \r\n"),
+            ("\"password\": &pw summer", "\"password\": &pw {S}"),
+            ("pin: !!int 4821", "pin: !!int {S}"),
+            ("password: &pw !!str summer", "password: &pw !!str {S}"),
+            ("password: !!str &pw summer", "password: !!str &pw {S}"),
+            ("비밀번호: !!str summer", "비밀번호: !!str {S}"),
+        ] {
+            assert_eq!(file_content(input, false), expected.replace("{S}", SECRET), "{input}");
+        }
+    }
+
+    #[test]
+    fn yaml_references_and_code_are_not_plain_scalars() {
+        for input in [
+            "password: !secret name",
+            "Password: !Ref Name",
+            "password: !vault value",
+            "password: !!custom value",
+            "password: !!map value",
+            "password: &pw !secret name",
+            "password: !Ref &pw Name",
+            "password: &pw value, user: kim",
+            "password: &pw some prose here",
+            "password: &pw",
+            "password: !!str",
+            "token: &str",
+            "fn use_it(token: &str) -> Result<()>",
+            "fn use_it(token: &mut String, key: &dyn Name) {}",
+            "const PIN: &str = \"SELECT 1\";",
+            "title: !!str summer",
+            "비밀번호: !secret name",
+        ] {
+            assert_eq!(file_content(input, false), input, "{input}");
+        }
+    }
+
+    #[test]
     fn an_anchor_or_a_tag_stands_after_a_quoted_name_too() {
         for (text, masked) in [
             ("\"password\": &pw \"hunter2\"", "\"password\": &pw \"{S}\""),
@@ -2159,6 +2200,83 @@ mod tests {
             "비밀번호 규칙: \"two words\"",
         ] {
             assert_eq!(file_content(text, false), text);
+        }
+    }
+
+    #[test]
+    fn korean_password_paths_need_an_assignment() {
+        for name in ["password", "비밀번호", "비밀 번호", "비번", "암호", "패스워드"] {
+            for separator in [": ", "="] {
+                let field = format!("{name}{separator}");
+                assert_eq!(stored(&format!("{field}/summer")), format!("{field}{SECRET}"));
+            }
+            let prose = format!("{name} /etc/example 경로를 확인하세요");
+            assert_eq!(stored(&prose), prose);
+        }
+    }
+
+    #[test]
+    fn korean_sign_in_and_credential_names_match_english() {
+        for (english, korean, value) in [
+            ("login code", "로그인 코드", "483921"),
+            ("login_code", "로그인코드", "483921"),
+            ("credentials", "자격 증명", "a1BC23delta"),
+            ("credentials", "자격증명", "a1BC23delta"),
+        ] {
+            for name in [english, korean] {
+                assert_eq!(file_content(&format!("{name}: {value}"), false), format!("{name}: {SECRET}"));
+                let ordinary = format!("{name}: enabled");
+                assert_eq!(file_content(&ordinary, false), ordinary);
+            }
+        }
+    }
+
+    #[test]
+    fn korean_owned_keys_match_english_with_or_without_a_space() {
+        for (english, korean) in [
+            ("private_key", "개인 키"),
+            ("access_key", "액세스 키"),
+            ("auth_key", "인증 키"),
+        ] {
+            for name in [english, korean, &korean.replace(' ', "")] {
+                for val in ["summer", "\"summer\""] {
+                    let input = format!("{name}: {val}");
+                    assert_eq!(file_content(&input, false), input.replace("summer", SECRET), "{input}");
+                }
+                assert_eq!(stored_json(&serde_json::json!({name: "summer"})), serde_json::json!({name: SECRET}));
+            }
+        }
+        for input in [
+            "스키: abc123xyz", "쿠키: abc123xyz", "일개인키: summer", "개인 키워드: hello",
+            "확인 코드: 483921", "확인번호: 483921", "토큰: 3000개", "개인 키: 필수",
+        ] {
+            assert_eq!(file_content(input, false), input);
+        }
+    }
+
+    #[test]
+    fn korean_plain_keys_keep_the_same_readable_identifiers_as_english() {
+        for name in ["key", "키"] {
+            let readable = format!("{name}: \"request-12\"");
+            assert_eq!(file_content(&readable, false), readable);
+            let random = format!("{name}: \"a1BC23delta\"");
+            assert_eq!(file_content(&random, false), format!("{name}: \"{SECRET}\""));
+        }
+    }
+
+    #[test]
+    fn korean_and_english_two_word_fields_need_the_same_evidence() {
+        for phrase in ["error code: 401", "오류 code: 401", "오류 코드: 401", "country code: KR", "국가 코드: KR"] {
+            let text = format!("token: \"access\" {phrase}");
+            assert_eq!(file_content(&text, false), text);
+        }
+        for field in ["회원 ID: \"kim\"", "member ID: \"kim\"", "회원 ID: kim", "member ID: kim"] {
+            let text = format!("token: \"access\" {field}");
+            assert_eq!(file_content(&text, false), text.replace("access", SECRET));
+        }
+        for name in ["로그인 코드", "login code"] {
+            let text = format!("token: \"access\" {name}: 483921");
+            assert_eq!(file_content(&text, false), format!("token: \"{SECRET}\" {name}: {SECRET}"));
         }
     }
 

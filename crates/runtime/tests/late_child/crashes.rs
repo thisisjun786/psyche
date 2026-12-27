@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use std::{
+    collections::VecDeque,
     io::Write,
     process::Command,
     sync::mpsc,
     time::{Duration, SystemTime},
 };
+use tokio::sync::watch;
 
 const POINT: &str = "ICARUS_LATE_CHILD_APPEND";
 const LIMIT: Duration = Duration::from_secs(8);
@@ -14,14 +16,30 @@ pub(super) const AT_GATE: i32 = 87;
 
 pub(super) struct Disk {
     dir: PathBuf,
-    kill: Option<usize>,
+    turns: Option<watch::Sender<VecDeque<bool>>>,
 }
 
 impl Disk {
     pub fn new(dir: &Path, kill: Option<usize>) -> Self {
+        // Control and recovery run freely. During fault injection reproduce
+        // only which journal writes next, including across a gate restart.
+        let turns = kill.map(|point| {
+            let done = fs::read_to_string(dir.join("trace"))
+                .unwrap_or_default()
+                .lines()
+                .count();
+            let order = fs::read_to_string(dir.join("order")).unwrap();
+            let turns = order
+                .lines()
+                .take(point)
+                .skip(done)
+                .map(|batch| batch.starts_with("parent:"))
+                .collect();
+            watch::channel(turns).0
+        });
         Self {
             dir: dir.into(),
-            kill,
+            turns,
         }
     }
 
@@ -32,7 +50,7 @@ impl Disk {
             file,
             dir: self.dir.clone(),
             root: key == &parent(),
-            kill: self.kill,
+            turns: self.turns.clone(),
         })
     }
 }
@@ -41,7 +59,7 @@ pub(super) struct Journal {
     file: FileStore,
     dir: PathBuf,
     root: bool,
-    kill: Option<usize>,
+    turns: Option<watch::Sender<VecDeque<bool>>>,
 }
 
 impl Store for Journal {
@@ -56,6 +74,13 @@ impl Store for Journal {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
+            if let Some(turns) = &self.turns {
+                turns
+                    .subscribe()
+                    .wait_for(|queue| queue.front() == Some(&self.root))
+                    .await
+                    .unwrap();
+            }
             let who = if self.root { "parent" } else { "child" };
             let mut labels = vec![];
             for line in lines {
@@ -101,17 +126,20 @@ impl Store for Journal {
                     }
                 }
             }
-            // The single-threaded host does not yield between a successful
-            // append and exit. Count physical batches across both journals
-            // and across the deliberate host exit at the permission gate.
+            // Record the actual batch before releasing the other writer.
             let mut trace = fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(self.dir.join("trace"))
                 .unwrap();
             writeln!(trace, "{batch}").unwrap();
-            if self.kill.is_some_and(|n| n == boundaries(&self.dir).len()) {
-                std::process::exit(AFTER_APPEND);
+            if let Some(turns) = &self.turns {
+                turns.send_modify(|queue| {
+                    assert_eq!(queue.pop_front(), Some(self.root));
+                    if queue.is_empty() {
+                        std::process::exit(AFTER_APPEND);
+                    }
+                });
             }
             Ok(seq)
         })
@@ -127,8 +155,7 @@ fn boundaries(dir: &Path) -> Vec<String> {
 }
 
 fn stall(dir: &Path) -> (String, bool) {
-    // A blocked first append has no completed trace yet. Both files span
-    // the same gate exits, and this host performs one file append at a time.
+    // A blocked first append has no completed trace yet.
     let trace = fs::read_to_string(dir.join("trace")).unwrap_or_default();
     let completed: Vec<_> = trace.lines().collect();
     let starts = fs::read_to_string(dir.join("append-starts")).unwrap_or_default();
@@ -169,8 +196,7 @@ pub(super) async fn sweep(name: &str, drive: impl AsyncFn(&Path, Option<usize>))
     if let Ok(point) = std::env::var(POINT) {
         let n = point.parse::<usize>().unwrap();
         let dir = std::env::current_dir().unwrap();
-        // FileStore syncs on the executor thread. If that thread blocks,
-        // the Tokio timer cannot report the stall. Only this host exits.
+        // Keep a watchdog independent of the executor in this host.
         let (done, wait) = mpsc::channel::<()>();
         let scene = name.to_owned();
         let path = dir.clone();
@@ -196,6 +222,7 @@ pub(super) async fn sweep(name: &str, drive: impl AsyncFn(&Path, Option<usize>))
     for (index, label) in path.iter().enumerate() {
         let point = index + 1;
         let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("order"), path.join("\n")).unwrap();
         eprintln!("{name} append {point} {label}");
         assert_eq!(play(name, dir.path(), point), AFTER_APPEND);
         assert_eq!(boundaries(dir.path()), path[..point]);

@@ -128,6 +128,8 @@ def test_nextest_summary_repeats_one_failure_in_its_own_lane(actions):
     retry = NEXTEST.replace("0.042", "0.200").replace("21/155", "17/ 99")
     original = named_signature(actions, "rust-workspace", "Test workspace", NEXTEST + "\n" + summary)
     assert named_signature(actions, "rust-workspace", "Test workspace", retry) == original
+    passed = "        PASS [   0.013s] ( 12/155) suite::unit tests::other"
+    assert named_signature(actions, "rust-workspace", "Test workspace", passed + "\n" + retry) == original
     assert named_signature(actions, "rust-kits-storage", "Test seat kit", retry) != original
 
 
@@ -200,6 +202,10 @@ def test_named_step_rejects_unproved_failure(actions, lane, step, log):
 @pytest.mark.parametrize("extra", [
     "       XFAIL [   0.001s] ( 22/155) suite::unit tests::other",
     " TRY 2 XFAIL [   0.001s] ( 22/155) suite::unit tests::other",
+    " FAIL + LEAK [   0.001s] ( 22/155) suite::unit tests::other",
+    "   LEAK-FAIL [   0.001s] ( 22/155) suite::unit tests::other",
+    " TRY 2 FL+LK [   0.001s] ( 22/155) suite::unit tests::other",
+    " FLKY-FL 2/2 [   0.001s] ( 22/155) suite::unit tests::other",
     "     Summary [ 1.000s] 2 tests run: 0 passed, 1 failed, 1 exec failed, 0 skipped",
     "     Summary [ 1.000s] 2 tests run: 0 passed, 1 failed, 1 timed out, 0 skipped",
 ])

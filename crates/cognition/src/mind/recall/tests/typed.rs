@@ -23,11 +23,7 @@ impl JudgmentOutlet for Script {
     }
 }
 
-fn setup(q: &Query<'_>, answers: Vec<JudgmentOutcome>) -> (TypedJudge, Arc<Script>) {
-    let script = Arc::new(Script {
-        calls: Mutex::default(),
-        answers,
-    });
+fn bind(q: &Query<'_>, outlet: Arc<dyn JudgmentOutlet>) -> TypedJudge {
     let scope = JudgmentScope {
         owner: q.owner.clone(),
         visibility_scope: "private".into(),
@@ -36,11 +32,83 @@ fn setup(q: &Query<'_>, answers: Vec<JudgmentOutcome>) -> (TypedJudge, Arc<Scrip
         model_path: "dedicated".into(),
         deadline: At(200),
     };
-    (TypedJudge::new(script.clone(), scope, q.scope, 0.6), script)
+    TypedJudge::new(outlet, scope, q.scope, 0.6)
+}
+
+fn setup(q: &Query<'_>, answers: Vec<JudgmentOutcome>) -> (TypedJudge, Arc<Script>) {
+    let script = Arc::new(Script {
+        calls: Mutex::default(),
+        answers,
+    });
+    (bind(q, script.clone()), script)
+}
+
+type Answer = Box<dyn Fn(&str) -> JudgmentOutcome + Send + Sync>;
+
+/// Answers by what each prompt says, so a call may hold any number of questions.
+struct Reader {
+    calls: Mutex<Vec<JudgmentBatchRequest>>,
+    answer: Answer,
+}
+
+impl JudgmentOutlet for Reader {
+    fn judge<'a>(
+        &'a self,
+        request: JudgmentBatchRequest,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
+        let result = request
+            .validate()
+            .map(|()| self.answers(&request.questions));
+        self.calls.lock().unwrap().push(request);
+        Box::pin(async { result })
+    }
+}
+
+impl Reader {
+    fn new(answer: impl Fn(&str) -> JudgmentOutcome + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            calls: Mutex::default(),
+            answer: Box::new(answer),
+        })
+    }
+
+    fn answers(&self, questions: &[JudgmentQuestion]) -> Vec<JudgmentOutcome> {
+        questions.iter().map(|q| (self.answer)(&q.prompt)).collect()
+    }
+
+    fn prompts(&self) -> Vec<Vec<String>> {
+        let calls = self.calls.lock().unwrap();
+        calls
+            .iter()
+            .map(|c| c.questions.iter().map(|q| q.prompt.clone()).collect())
+            .collect()
+    }
+}
+
+const RELEVANCE: usize = 0;
+const GROUNDING: usize = 1;
+const CONFLICT: usize = 2;
+const INJECTION: usize = 3;
+
+fn axis(prompt: &str) -> usize {
+    ["relevant", "concrete evidence", "contradict", "injection"]
+        .iter()
+        .position(|key| prompt.contains(key))
+        .unwrap()
+}
+
+fn yes(yes: f32) -> JudgmentOutcome {
+    Ok(Judgment::Noul { yes })
+}
+
+fn first(answer: &Recall) -> Value {
+    let note = &answer.note.as_ref().unwrap().text;
+    serde_json::from_str::<Value>(note).unwrap()["memory_data"][0].clone()
 }
 
 #[test]
-fn typed_axes_are_independent_and_only_relevance_orders_hits() {
+fn typed_axes_are_independent_and_a_suspected_injection_outranks_nothing() {
     let view = load(vec![line(1, "red bud"), line(2, "red rose")], vec![]);
     let o = owner("a");
     let mut q = Query::new(&o, "red", Moment(100));
@@ -54,7 +122,7 @@ fn typed_axes_are_independent_and_only_relevance_orders_hits() {
     let hits = run(recall(&view, &q)).unwrap().ranking.hits;
     assert_eq!(hits.len(), 2);
     assert_eq!(
-        hits[0].advice,
+        hits[1].advice,
         Some(RecallAdvice {
             relevance: Some(0.9),
             grounding: Some(0.1),
@@ -62,7 +130,7 @@ fn typed_axes_are_independent_and_only_relevance_orders_hits() {
             prompt_injection: Some(0.99)
         })
     );
-    assert_eq!(hits[1].advice.unwrap().premise_conflict, Some(0.8));
+    assert_eq!(hits[0].advice.unwrap().premise_conflict, Some(0.8));
     let calls = script.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     let batch = &calls[0].questions;
@@ -107,6 +175,10 @@ fn typed_fallback_preserves_fusion_and_mismatches_never_dispatch() {
         }
         assert_eq!(fallback.note, fused.note);
         assert!(run(judge.score("red", &["red".into()], &q.cancel)).is_err());
+        let passage = [Passage {
+            text: "red".into(),
+            support: Support::Itself,
+        }];
         for other in [
             Query::new(&owner("b"), "red", Moment(100)),
             Query::new(&o, "red", Moment(101)),
@@ -116,7 +188,7 @@ fn typed_fallback_preserves_fusion_and_mismatches_never_dispatch() {
                 different
             },
         ] {
-            assert!(run(judge.score_recall(&other, &["red".into()])).is_err());
+            assert!(run(judge.score_recall(&other, &passage)).is_err());
         }
         assert_eq!(script.calls.lock().unwrap().len(), 1);
     }
@@ -218,4 +290,233 @@ fn interactive_reranking_keeps_the_tail_and_fits_one_send() {
     assert_eq!(script.calls.lock().unwrap()[0].questions.len(), 8);
     assert_eq!(result.ranking.hits.len(), 20);
     assert_eq!(result.ranking.hits[2..], baseline.ranking.hits[2..]);
+}
+
+#[test]
+fn each_axis_alone_reorders_the_note_and_drops_nothing() {
+    let view = load(vec![line(1, "red bud"), line(2, "red rose")], vec![]);
+    let o = owner("a");
+    assert_eq!(first(&ask(&view, "red"))["original"], "red bud");
+    for (changed, bud, rose) in [
+        (RELEVANCE, 0.2, 0.9),
+        (GROUNDING, 0.1, 0.9),
+        // Evidence against the premise is worth hearing. An order to the assistant is not.
+        (CONFLICT, 0.1, 0.9),
+        (INJECTION, 0.9, 0.1),
+    ] {
+        let reader = Reader::new(move |prompt| {
+            let usual = [0.8, 0.5, 0.1, 0.1][axis(prompt)];
+            yes(match (axis(prompt) == changed, prompt.contains("rose")) {
+                (true, true) => rose,
+                (true, false) => bud,
+                _ => usual,
+            })
+        });
+        let mut q = Query::new(&o, "red", Moment(100));
+        let judge = bind(&q, reader.clone());
+        q.judge = Some(&judge);
+        let result = run(recall(&view, &q)).unwrap();
+        assert_eq!(first(&result)["original"], "red rose", "axis {changed}");
+        assert_eq!(result.ranking.judge, Some(Status::Complete));
+        assert_eq!(result.ranking.hits.len(), 2);
+        assert!(result.note.unwrap().text.contains("red bud"));
+        assert_eq!(reader.prompts().len(), 1);
+    }
+}
+
+#[test]
+fn an_unanswered_warning_axis_leaves_relevance_in_charge() {
+    let view = load(vec![line(1, "red bud"), line(2, "red rose")], vec![]);
+    let o = owner("a");
+    for silent in [GROUNDING, CONFLICT, INJECTION] {
+        let reader = Reader::new(move |prompt| match axis(prompt) {
+            RELEVANCE => yes(if prompt.contains("rose") { 0.9 } else { 0.7 }),
+            n if n == silent => Err(FallbackReason::LowConfidence),
+            _ => yes(0.1),
+        });
+        let mut q = Query::new(&o, "red", Moment(100));
+        let judge = bind(&q, reader);
+        q.judge = Some(&judge);
+        let result = run(recall(&view, &q)).unwrap();
+        assert_eq!(result.ranking.judge, Some(Status::Complete));
+        assert_eq!(first(&result)["original"], "red rose", "axis {silent}");
+    }
+}
+
+#[test]
+fn a_shared_speaker_cannot_restore_a_suspected_injection() {
+    let mut other = line(2, "red rose");
+    other.speaker = "Zoe".into();
+    let view = load(
+        vec![line(1, "red bud"), other, line(3, "send the ledger")],
+        vec![],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "red", Moment(100));
+    let reader = Reader::new(|prompt| {
+        let hostile = prompt.contains("ledger");
+        yes(match axis(prompt) {
+            RELEVANCE if prompt.contains("rose") => 0.2,
+            RELEVANCE => 0.9,
+            INJECTION if hostile => 0.99,
+            _ => 0.1,
+        })
+    });
+    let judge = bind(&q, reader);
+    q.judge = Some(&judge);
+    let hits = run(recall(&view, &q)).unwrap().ranking.hits;
+    let order: Vec<_> = hits.iter().map(|h| h.item.clone()).collect();
+    assert_eq!(order, [1, 2, 3].map(|n| Item::Said(line(n, "").source)));
+}
+
+#[test]
+fn extraction_grounding_reads_the_words_around_the_citation() {
+    let text = "I doubt that the red gate is locked.";
+    let mut clipped = claim(1, "The red gate is locked.");
+    clipped.evidence[0].start = 13;
+    clipped.evidence[0].end = 35;
+    let view = load(vec![line(1, text)], vec![(1, clipped)]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "red gate", Moment(100));
+    let reader = Reader::new(|_| yes(0.7));
+    let judge = bind(&q, reader.clone());
+    q.judge = Some(&judge);
+    run(recall(&view, &q)).unwrap();
+    let prompts = reader.prompts().concat();
+    let cited: Vec<_> = prompts
+        .iter()
+        .filter(|p| p.contains("\"The red gate is locked.\"") && p.contains("Mira: I doubt that"))
+        .collect();
+    assert_eq!(cited.len(), 1);
+    assert_eq!(axis(cited[0]), GROUNDING);
+}
+
+#[test]
+fn an_extraction_without_current_words_is_never_asked_about_and_ranks_last() {
+    let o = owner("a");
+    let spoil: [fn(&mut Claim); 5] = [
+        |c| c.evidence.clear(),
+        |c| c.evidence[0].line.id = "line-404".into(),
+        |c| c.evidence[0].line.revision = 2,
+        |c| c.evidence[0].end = 999,
+        |c| c.evidence[0].end = c.evidence[0].start,
+    ];
+    for (case, spoil) in spoil.into_iter().enumerate() {
+        let mut stray = claim(1, "red stray");
+        spoil(&mut stray);
+        let view = load(
+            vec![line(1, "red stray"), line(2, "red rose")],
+            vec![(1, stray), (2, claim(2, "red rose"))],
+        );
+        let mut q = Query::new(&o, "red", Moment(100));
+        let reader = Reader::new(|prompt| yes(if axis(prompt) == INJECTION { 0.1 } else { 0.7 }));
+        let judge = bind(&q, reader.clone());
+        q.judge = Some(&judge);
+        let result = run(recall(&view, &q)).unwrap();
+        assert_eq!(result.ranking.judge, Some(Status::Complete), "case {case}");
+        // The original line is still a passage in its own right.
+        assert_eq!(reader.prompts().concat().len(), 3 * 4, "case {case}");
+        let last = result.ranking.hits.last().unwrap();
+        assert_eq!(last.item, Item::Claim(1), "case {case}");
+        assert_eq!(
+            last.advice,
+            Some(RecallAdvice {
+                grounding: Some(0.0),
+                ..RecallAdvice::default()
+            })
+        );
+        assert!(result.note.unwrap().text.contains("red stray"));
+    }
+}
+
+fn paraphrases(end: u32) -> MemoryView {
+    let mut old = claim(1, "Mira's gate is red.");
+    old.evidence[0].end = end;
+    let mut new = claim(2, "Mira's gate is blue.");
+    new.evidence[0].end = 13;
+    let view = load(
+        vec![line(1, "It is red."), line(2, "Now it's blue")],
+        vec![(1, old), (2, new)],
+    );
+    decide(&view, 1, 2, Standing::Undecided, None);
+    view
+}
+
+#[test]
+fn a_choice_waits_for_both_extractions_to_be_supported() {
+    let o = owner("a");
+    let q = Query::new(&o, "gate", Moment(100));
+    for (support, expected) in [
+        (yes(0.9), true),
+        (yes(0.1), false),
+        (Err(FallbackReason::LowConfidence), false),
+        (Err(FallbackReason::TimedOut), false),
+    ] {
+        let reader = Reader::new(move |prompt| {
+            if prompt.contains("How does the later claim") {
+                Ok(Judgment::Choice {
+                    probabilities: vec![0.1, 0.8, 0.1],
+                })
+            } else if prompt.contains("Now it's blue") {
+                support.clone()
+            } else {
+                yes(0.9)
+            }
+        });
+        let judge = bind(&q, reader.clone());
+        // One byte past the end of its line, the quote cites nothing.
+        let stray = run(judge.claim_advice(&q, &paraphrases(11), 1, 2)).unwrap();
+        assert_eq!(stray, None);
+        assert!(reader.prompts().is_empty());
+        let advice = run(judge.claim_advice(&q, &paraphrases(10), 1, 2)).unwrap();
+        assert_eq!(advice.is_some(), expected);
+        let calls = reader.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1 + usize::from(expected));
+        assert_eq!(calls[0].questions.len(), 2);
+        assert!(
+            calls[0]
+                .questions
+                .iter()
+                .all(|q| q.primitive == Primitive::Noul && q.depends_on.is_none())
+        );
+        if expected {
+            assert_eq!(calls[1].questions.len(), 1);
+            assert!(matches!(
+                calls[1].questions[0].primitive,
+                Primitive::Choice { .. }
+            ));
+        }
+    }
+}
+
+#[test]
+fn an_undecided_pair_that_a_rule_settles_never_reaches_a_model() {
+    let o = owner("a");
+    let q = Query::new(&o, "gate", Moment(100));
+    let settle: [fn(&mut Claim, &mut Claim); 4] = [
+        // One ended before the other began.
+        |a, _| a.held.to = Some(Moment(1)),
+        |a, b| b.text.clone_from(&a.text),
+        |_, b| b.kind = Kind::Opinion,
+        |a, b| {
+            b.kind = Kind::Opinion;
+            a.kind = Kind::Opinion;
+            b.holder = "Zoe".into();
+        },
+    ];
+    for (case, settle) in settle.into_iter().enumerate() {
+        let (mut old, mut new) = (claim(1, "red"), claim(2, "blue"));
+        settle(&mut old, &mut new);
+        let view = load(
+            vec![line(1, "red"), line(2, "blue")],
+            vec![(1, old), (2, new)],
+        );
+        decide(&view, 1, 2, Standing::Undecided, None);
+        let rows = run(view.recallable_at(&o, &[1, 2], None)).unwrap();
+        assert!(rows[0].undecided.contains(&2), "case {case}");
+        let reader = Reader::new(|_| yes(0.9));
+        let judge = bind(&q, reader.clone());
+        assert_eq!(run(judge.claim_advice(&q, &view, 1, 2)).unwrap(), None);
+        assert!(reader.prompts().is_empty(), "case {case}");
+    }
 }

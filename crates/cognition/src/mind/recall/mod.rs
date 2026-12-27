@@ -3,6 +3,7 @@
 //! authentication and supplies a question vector from the view's index space.
 //! No prompt, generation, or write occurs here.
 mod changes;
+mod cited;
 mod conformance;
 mod evidence;
 mod hints;
@@ -17,6 +18,7 @@ mod tests;
 mod typed;
 mod window;
 
+pub use cited::{Passage, Support};
 pub use typed::{ClaimAdvice, RecallAdvice, RecallScore, TypedJudge};
 
 pub use conformance::assert_view;
@@ -172,25 +174,19 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
             && !ranking.hits.is_empty()
         {
             query.check(&evidence.sources()).await?;
-            let texts = ranking
+            let passages = ranking
                 .hits
                 .iter()
                 .take(judge.candidate_limit())
-                .map(|r| match &r.item {
-                    Item::Said(id) => {
-                        let line = &evidence.lines[id];
-                        format!("{}: {}", line.speaker, line.text)
-                    }
-                    Item::Claim(id) => evidence.claims[id].claim.text.clone(),
-                })
+                .map(|r| evidence.passage(&r.item))
                 .collect::<Vec<_>>();
-            let scores = until(deadline - budget / 10, judge.score_recall(query, &texts)).await;
+            let scores = until(deadline - budget / 10, judge.score_recall(query, &passages)).await;
             ranking.judge = Some(match scores {
                 None => Status::Late,
                 Some(Err(error)) => Status::Failed(error.0),
                 Some(Ok(scores))
                     if !scores.is_empty()
-                        && scores.len() == texts.len()
+                        && scores.len() == passages.len()
                         && scores.iter().all(|s| s.score.is_none_or(f32::is_finite)) =>
                 {
                     let complete = scores.iter().all(|s| s.score.is_some());
@@ -201,13 +197,13 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
                         hit.advice = score.advice;
                     }
                     if complete {
-                        ranking.hits.truncate(direct.max(texts.len()));
-                        ranking.hits[..texts.len()].sort_by(|a, b| {
+                        ranking.hits.truncate(direct.max(passages.len()));
+                        ranking.hits[..passages.len()].sort_by(|a, b| {
                             b.judged
                                 .partial_cmp(&a.judged)
                                 .unwrap_or(std::cmp::Ordering::Equal)
                         });
-                        evidence.rank_support(&mut ranking.hits[..texts.len()]);
+                        evidence.rank_support(&mut ranking.hits[..passages.len()]);
                         Status::Complete
                     } else {
                         Status::Failed("incomplete relevance scores".into())

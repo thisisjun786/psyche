@@ -202,17 +202,20 @@ pub(super) fn claim_record(claim: &Claim) -> Proposal {
     }
 }
 
+/// What a turn read, each once. The records a claim or verdict rests on are not
+/// repeated here: when one is withdrawn, the seat withdraws that claim or
+/// verdict too, and this turn with it. Quoted lines stay, because a claim can
+/// outlive one of several lines.
 pub(super) fn basis(material: &Material) -> Vec<SourceRef> {
-    let mut refs = Vec::new();
+    let mut refs: Vec<SourceRef> = Vec::new();
     for row in material.fresh.iter().chain(&material.near) {
         refs.push(record(row.seq));
-        refs.extend(row.claim.rests_on());
+        refs.extend(row.claim.evidence.iter().map(|q| (&q.line).into()));
     }
     refs.extend(material.said.iter().map(|s| (&s.source).into()));
-    for (seq, verdict) in &material.verdicts {
-        refs.push(record(*seq));
-        refs.extend(verdict.rests_on());
-    }
+    refs.extend(material.verdicts.iter().map(|(seq, _)| record(*seq)));
+    refs.sort();
+    refs.dedup();
     refs
 }
 
@@ -344,4 +347,74 @@ pub(super) fn proposals(
         });
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_turn_names_what_it_read_once_and_not_what_that_rests_on() {
+        use crate::mind::{
+            claim::{Claim, Kind, Moment, Quote, Ref, Standing, Verdict},
+            ports::Kept,
+            thought::Material,
+        };
+        let refer = |id: &str| Ref {
+            id: id.into(),
+            revision: 1,
+        };
+        let row = |seq: u64, evidence: &[&str], parents: &[&str]| Kept {
+            seq,
+            claim: Claim {
+                kind: Kind::Fact,
+                holder: "Nia".into(),
+                origin: None,
+                text: "text".into(),
+                relation: None,
+                about: vec![],
+                held: Default::default(),
+                said_at: None,
+                utc_offset_min: None,
+                held_utc_offset_min: None,
+                learned_at: Moment(1),
+                fiction: false,
+                always: false,
+                evidence: evidence
+                    .iter()
+                    .map(|id| Quote {
+                        line: refer(id),
+                        start: 0,
+                        end: 1,
+                    })
+                    .collect(),
+                derived_from: parents.iter().map(|id| refer(id)).collect(),
+                replaces: None,
+            },
+            replaced_by: None,
+            undecided: vec![],
+            repeats: vec![],
+        };
+        let material = Material {
+            fresh: vec![row(5, &["b"], &[])],
+            near: vec![
+                row(2, &["a", "b"], &[]),
+                row(9, &[], &["record:1", "record:2"]),
+            ],
+            verdicts: vec![(
+                7,
+                Verdict {
+                    earlier: refer("record:2"),
+                    later: refer("record:4"),
+                    standing: Standing::Repeats,
+                    boundary: None,
+                    learned_at: Moment(1),
+                },
+            )],
+            ..Material::default()
+        };
+        let named: Vec<_> = super::basis(&material).into_iter().map(|r| r.id).collect();
+        assert_eq!(
+            named,
+            ["a", "b", "record:2", "record:5", "record:7", "record:9"]
+        );
+    }
 }

@@ -139,10 +139,7 @@ async fn an_interrupted_run_still_requires_cradle_in_a_fork() {
     }
 }
 
-#[tokio::test]
-async fn a_stale_dependency_cannot_block_a_second_restart_with_world_off() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+async fn before_arrival(root: &Path) -> psyche_record::Session<psyche_record::FileStore> {
     let db = Sessions::at(root.join("sessions"));
     let source = key("source");
     let first = Gateway::new(vec![answer()]);
@@ -167,7 +164,47 @@ async fn a_stale_dependency_cannot_block_a_second_restart_with_world_off() {
     .await
     .unwrap();
     session.note("requires Cradle").await.unwrap();
+    session
+}
+
+#[tokio::test]
+async fn a_legacy_fork_keeps_the_dependency_without_creating_a_visit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut session = before_arrival(root).await;
+    // Before arrival metadata, the dependency was a separate note.
+    session
+        .record(Entry::Words(psyche_types::Message {
+            id: psyche_types::MessageId(session.read().len() as u64 + 1),
+            delivery: psyche_types::Delivery::Immediate,
+            text: "Review the orchard".into(),
+        }))
+        .await
+        .unwrap();
     drop(session);
+    let gateway = Gateway::new(vec![answer()]);
+    let command = |args: &[&str]| village_command(root, &gateway, "off", args);
+    let db = Sessions::at(root.join("sessions"));
+    assert!(command(&["fork", "source", "branch"]).status.success());
+    for name in ["source", "branch"] {
+        assert!(!db.unfinished_world_exchange(&key(name)).unwrap());
+        let output = command(&["resume", name]);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Cradle"),
+            "{output:?}"
+        );
+    }
+    assert!(gateway.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_stale_dependency_cannot_block_a_second_restart_with_world_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Sessions::at(root.join("sessions"));
+    let source = key("source");
+    drop(before_arrival(root).await);
     assert!(!db.unfinished_exchange(&source).unwrap());
     pending(root, "none");
     assert!(db.unfinished_exchange(&source).unwrap());

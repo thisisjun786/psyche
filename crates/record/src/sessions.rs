@@ -374,9 +374,16 @@ impl Sessions {
         if new_name.len() > MAX_NAME {
             return Err(unsure("session name exceeds 111 bytes"));
         }
-        if !all.iter().any(|i| i.seq == seq) {
-            return Err(bad);
-        }
+        let cut = all
+            .iter()
+            .find(|i| i.seq == seq)
+            .ok_or_else(|| bad.clone())?;
+        let unfinished = !all
+            .iter()
+            .take_while(|item| item.seq <= seq)
+            .any(|item| item.run == cut.run && matches!(item.event, Entry::Ended { .. }));
+        let active_run = unfinished.then_some(cut.run);
+        let mut legacy_world = false;
         let key = SessionKey {
             owner: from.owner.clone(),
             name: new_name.into(),
@@ -390,6 +397,13 @@ impl Sessions {
         for mut item in all {
             if item.seq <= seq {
                 while position + 1 < item.seq {
+                    let raw = &lines[position as usize].0;
+                    if Some(item.run) == active_run && raw.contains("requires Cradle") {
+                        let note: serde_json::Value =
+                            serde_json::from_str(raw).map_err(|_| bad.clone())?;
+                        legacy_world |=
+                            note["run"] == item.run.0 && note["note"] == "requires Cradle";
+                    }
                     prefix.push(Json(r#"{"note":""}"#.into()));
                     position += 1;
                 }
@@ -403,6 +417,17 @@ impl Sessions {
                 } else {
                     last_copied = item.seq;
                     let mut line = lines[prefix.len()].clone();
+                    // Keep the legacy dependency on the first inherited arrival.
+                    // This neither opts it into visits nor overrides an explicit off state.
+                    if legacy_world && matches!(item.event, Entry::Words(_)) {
+                        legacy_world = false;
+                        let mut data: serde_json::Value =
+                            serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
+                        if data.get("world_required").is_none() {
+                            data["world_required"] = true.into();
+                            line = Json(data.to_string());
+                        }
+                    }
                     // Forks drop raw recovery notes. Do not turn a pending or
                     // discarded response into an ordinary historical answer.
                     if let Some(decision) = decisions.get(&item.run)

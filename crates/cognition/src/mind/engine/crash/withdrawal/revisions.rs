@@ -213,6 +213,41 @@ fn revised_tail_invalidates_only_its_fact_and_joint_reading_before_redraw_and_on
 }
 
 #[test]
+fn deleting_one_finished_summary_does_not_repeat_the_other() {
+    let (_dir, seat, mut worker) = setup();
+    for _ in 0..4 {
+        advance(&seat, &worker);
+    }
+    let Some(Todo::Ready(step, rows)) = block(worker.next(&owner(), NOW)).unwrap() else {
+        panic!("expected summary completion");
+    };
+    write(&seat, step, rows);
+    assert!(block(worker.next(&owner(), NOW)).unwrap().is_none());
+    let mut talk = original(&worker);
+    talk.source.revision += 1;
+    talk.lines.retain(|line| line.source.id != "pets");
+    worker.past = Arc::new(fixture::Talk(talk));
+    let reopened = Engine::new(
+        seat.clone(),
+        worker.past.clone(),
+        Arc::new(MemoryView::default()),
+        "fixture".into(),
+    )
+    .with_thought(worker.thoughts[0].clone());
+    for engine in [&worker, &reopened] {
+        let next = block(engine.next(&owner(), NOW)).unwrap();
+        if let Some(Todo::Ask(_, runs)) = next {
+            panic!("repeated {} on {}", runs.first.label, runs.first.input);
+        }
+        assert!(next.is_none());
+        let ids: Vec<_> = snapshot(&seat).rows.iter().map(|row| row.seq).collect();
+        let visible = block(engine.view.claims(&owner(), &ids)).unwrap();
+        assert_eq!(visible.len(), 2);
+        assert!(visible.iter().all(|r| r.claim.text.contains("Oslo")));
+    }
+}
+
+#[test]
 fn a_revised_source_expires_an_inflight_reflection_without_withdrawing_the_new_words() {
     let (_dir, seat, mut worker) = setup();
     advance(&seat, &worker);

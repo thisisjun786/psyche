@@ -148,8 +148,7 @@ fn turn(ledger: &Ledger, name: &str) -> (usize, u64, Epoch) {
         retired: ledger
             .retired_thoughts
             .get(name)
-            .copied()
-            .unwrap_or_default(),
+            .map_or(0, |lost| lost.count),
     };
     let tag = current.tag();
     let mut turns = ledger.done.iter().rev().filter_map(|key| {
@@ -167,6 +166,17 @@ fn turn(ledger: &Ledger, name: &str) -> (usize, u64, Epoch) {
     (n, if same { after } else { 0 }, current)
 }
 
+// A receipt covers a parent until another result using that parent is lost.
+// Old receipts have plain sequence numbers and predate journal retirements.
+fn losses(ledger: &Ledger, name: &str, seq: u64) -> u64 {
+    ledger
+        .retired_thoughts
+        .get(name)
+        .and_then(|lost| lost.parents.get(&seq))
+        .copied()
+        .unwrap_or_default()
+}
+
 fn fresh(
     ledger: &Ledger,
     name: &str,
@@ -176,7 +186,6 @@ fn fresh(
 ) -> Vec<u64> {
     let mut seen = HashSet::new();
     let mut through = 0;
-    let tag = epoch.tag();
     for key in &ledger.done {
         let Some(("turn", subject)) = parts(key) else {
             continue;
@@ -190,19 +199,23 @@ fn fresh(
         let mut fields = cursor.split('+');
         let head = fields.next().unwrap_or_default();
         let (last, when) = head.split_once('@').unwrap_or((head, "0"));
-        if when != tag {
+        if when.split('.').next().and_then(|s| s.parse().ok()) != Some(epoch.withdrawal) {
             continue;
         }
         if let Some(batch) = fields.next() {
-            seen.extend(batch.split(',').filter_map(|s| s.parse::<u64>().ok()));
+            seen.extend(batch.split(',').filter_map(|s| {
+                let (seq, count) = s.split_once('.').unwrap_or((s, "0"));
+                Some((seq.parse::<u64>().ok()?, count.parse::<u64>().ok()?))
+            }));
         } else if let Ok(n) = last.parse::<u64>() {
             through = through.max(n);
         }
     }
     let mut ids = Vec::new();
     for row in &ledger.rows {
-        if row.seq <= through
-            || seen.contains(&row.seq)
+        let lost = losses(ledger, name, row.seq);
+        if (row.seq <= through && lost == 0)
+            || seen.contains(&(row.seq, lost))
             || deferred.contains(&row.seq)
             || ledger.hidden.contains(&row.seq)
             || row.proposal.kind != super::kind::CLAIM
@@ -333,7 +346,10 @@ impl Engine {
             let batch = material
                 .fresh
                 .iter()
-                .map(|k| k.seq.to_string())
+                .map(|k| match losses(ledger, name, k.seq) {
+                    0 => k.seq.to_string(),
+                    n => format!("{}.{n}", k.seq),
+                })
                 .collect::<Vec<_>>()
                 .join(",");
             let mut support = basis(&material);

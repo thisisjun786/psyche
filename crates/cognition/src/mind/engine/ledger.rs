@@ -15,6 +15,12 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
+pub(super) struct RetiredThought {
+    pub count: u64,
+    pub parents: HashMap<u64, u64>,
+}
+
+#[derive(Default)]
 pub(super) struct Ledger {
     pub pages: super::pages::Index,
     // Exclude inaccessible inputs before windowing work. A missing row
@@ -23,7 +29,7 @@ pub(super) struct Ledger {
     pub rows: Vec<Record>,
     pub done: Vec<StepKey>,
     pub lost: Vec<(u64, String)>,
-    pub retired_thoughts: HashMap<String, u64>,
+    pub retired_thoughts: HashMap<String, RetiredThought>,
     through: Vec<u64>,
     pub withdrawal: u64,
     finished: HashMap<String, HashSet<String>>,
@@ -141,7 +147,21 @@ impl Ledger {
                     if let Some(("think", subject)) = parts(&row.key)
                         && let Some((name, _)) = subject.split_once('/')
                     {
-                        *self.retired_thoughts.entry(name.to_owned()).or_default() += 1;
+                        let lost = self.retired_thoughts.entry(name.to_owned()).or_default();
+                        lost.count += 1;
+                        // A frozen input spans the entire batch. Only the
+                        // actual outputs identify which parents need replay.
+                        if matches!(
+                            row.proposal.kind.as_str(),
+                            super::kind::CLAIM | super::kind::VERDICT
+                        ) {
+                            for parent in &row.proposal.made_from {
+                                if let Some(seq) = crate::mind::recall::sequence(&Ref::from(parent))
+                                {
+                                    *lost.parents.entry(seq).or_default() += 1;
+                                }
+                            }
+                        }
                     }
                     continue;
                 }

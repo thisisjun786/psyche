@@ -113,6 +113,18 @@ fn repeats_keep_every_source_and_withdrawal_restores_independent_statements() {
 }
 
 #[test]
+fn local_original_keeps_the_speakers_fractional_offset() {
+    let mut source = line(1, "cedar");
+    source.utc_offset_min = Some(-210);
+    let text = ask(&load(vec![source], vec![]), "cedar").note.unwrap().text;
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        json["memory_data"][0]["said"],
+        "1969-12-31T20:30:00.001-03:30"
+    );
+}
+
+#[test]
 fn local_end_uses_the_offset_of_the_earliest_change() {
     let mut old = claim(1, "cedar");
     old.utc_offset_min = Some(-210);

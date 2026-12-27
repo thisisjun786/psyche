@@ -125,6 +125,9 @@ impl<'a> Context<'a> {
                 if let Some(said) = c.said_at {
                     row["said"] = json!(said);
                 }
+                if let Some(offset) = c.utc_offset_min {
+                    row["utc_offset_min"] = json!(offset);
+                }
                 if c.said_at != Some(c.learned_at) {
                     row["learned"] = json!(c.learned_at);
                 }

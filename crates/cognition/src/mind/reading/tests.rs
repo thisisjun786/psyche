@@ -78,6 +78,15 @@ fn classification() -> Kept {
 }
 
 #[test]
+fn local_observation_offsets_are_visible_to_the_reader() {
+    let mut m = scene();
+    m.near[0].claim.utc_offset_min = Some(330);
+    let input: Value = serde_json::from_str(&ask(&m).input).unwrap();
+    assert_eq!(input["claims"][0]["utc_offset_min"], 330);
+    assert!(input["claims"][1].get("utc_offset_min").is_none());
+}
+
+#[test]
 fn a_guess_that_states_a_relation_stays_in_its_history() {
     let mut m = scene();
     m.near[1].claim.relation = Some(crate::mind::claim::Relation {

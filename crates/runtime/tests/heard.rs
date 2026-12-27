@@ -223,7 +223,8 @@ async fn equality_includes_visibility_sources_and_all_notes() {
     assert_eq!(
         run(&["A", "private", "sourced", "withdraw", "sourced"]).await,
         [
-            "today", "mood", "calm", "mood", "calm", "mood", "calm", "mood", "calm"
+            // The group is recorded again, but the withdrawn member has no body.
+            "today", "mood", "calm", "mood", "calm", "mood", "calm", "mood", ""
         ]
     );
 }
@@ -286,7 +287,7 @@ async fn masked_groups_return_after_shortening_or_source_withdrawal() {
             &["calm"]
         )
         .await,
-        ["today", "mood", MASK, "mood", MASK]
+        ["today", "mood", MASK, "mood", ""]
     );
     assert_eq!(
         run_with_hidden(&["A", "private", "sourced", "sourced"], &["calm"]).await,

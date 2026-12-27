@@ -30,7 +30,10 @@ pub(super) fn uncertain(items: &[Item], run: RunId, call: &Call) -> bool {
             } => {
                 if let Some((tool, previous)) = proposals.get(&(item.run, id))
                     && **tool == call.tool
-                    && (previous.0 == call.args
+                    // Once erased, the previous arguments cannot prove a
+                    // different operation. Ask before risking a repeat.
+                    && (previous.0 == psyche_record::MASKED_ARGUMENTS
+                        || previous.0 == call.args
                         || args.as_ref().is_some_and(|value| {
                             serde_json::from_str::<serde_json::Value>(&previous.0)
                                 .is_ok_and(|old| old == *value)

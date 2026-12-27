@@ -17,7 +17,9 @@ use tokio::task::JoinHandle;
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
+    forget: crate::forget::Requests,
     pending_folder: Option<String>,
+    exclusions: crate::exclusions::Exclusions,
     background: crate::background::Background,
     interrupted: Option<crate::signals::Interrupted>,
     live: Live,
@@ -188,6 +190,11 @@ fn snapshot(live: &Live) -> impl Iterator<Item = psyche_runtime::Event> {
 }
 
 impl Bridge {
+    pub(crate) fn with_files(mut self, files: crate::forget::Files) -> Self {
+        self.forget.files = files;
+        self
+    }
+
     /// Announce the committed opening before starting the independent reader.
     ///
     /// # Errors
@@ -198,11 +205,13 @@ impl Bridge {
         db: Sessions,
         key: SessionKey,
         events: SyncSender<Input>,
-        (resumed, first, background, pending_folder): (
+        (resumed, first, background, pending_folder, exclusions, notice): (
             bool,
             bool,
             crate::background::Background,
             Option<String>,
+            crate::exclusions::Exclusions,
+            Option<&'static str>,
         ),
         interrupted: Option<crate::signals::Interrupted>,
     ) -> Result<Self, Failure> {
@@ -223,6 +232,12 @@ impl Bridge {
                     .latest()
                     .map_err(io::Error::other)?
                     .ok_or(io::ErrorKind::InvalidData)?;
+                if let Some(scope) = notice {
+                    announce(Event::PrivacyNotice {
+                        id: 1,
+                        scope: scope.into(),
+                    })?;
+                }
                 announce(Event::Accepted {
                     id: 1,
                     run: run.0.to_string(),
@@ -331,7 +346,9 @@ impl Bridge {
             }
         });
         Ok(Self {
+            forget: Default::default(),
             pending_folder,
+            exclusions,
             background,
             interrupted,
             rt,
@@ -344,8 +361,8 @@ impl Bridge {
     async fn request(&self, request: Request) -> Result<Vec<Event>, Error> {
         let id = request.id();
         Ok(vec![match request {
-            Request::Prompt { text, .. } => self.say(id, text, Delivery::Immediate).await?,
-            Request::Words { text, when, .. } => self.say(id, text, when.into()).await?,
+            Request::Prompt { text, .. } => return self.say(id, text, Delivery::Immediate).await,
+            Request::Words { text, when, .. } => return self.say(id, text, when.into()).await,
             Request::TakeBack { message, .. } => {
                 let number = message
                     .parse()
@@ -353,6 +370,7 @@ impl Bridge {
                 if self.live.take_back(MessageId(number)).await? == Status::Late {
                     return Err(Error::Invalid("message already sent"));
                 }
+                self.exclusions.clear();
                 Event::TakenBack { id }
             }
             // Controller::check has matched the run, act and revision. The driver
@@ -368,7 +386,10 @@ impl Bridge {
                 Event::Decision { id, taken }
             }
             Request::Stop { run, .. } => match self.live.stop().await? {
-                Stopped::Stopped => return Ok(Vec::new()),
+                Stopped::Stopped => {
+                    self.exclusions.clear();
+                    return Ok(Vec::new());
+                }
                 Stopped::StillRunning(acts) => {
                     let calls = snapshot(&self.live)
                         .filter_map(|event| match event.kind {
@@ -403,10 +424,10 @@ impl Bridge {
             Request::Forget { seq, .. } => {
                 let key = &self.journal.key;
                 let source = user_source(key, &self.journal.db.entries(key)?, seq)?;
-                self.live.forget(source).await?;
-                Event::Forgotten { id, seq }
+                crate::forget::receipt(id, seq, self.live.forget(source).await)
             }
             Request::Shorten { words, .. } => {
+                let words = self.exclusions.summary(words).map_err(Error::Invalid)?;
                 self.live.shorten(words).await?;
                 return Ok(Vec::new());
             }
@@ -439,22 +460,46 @@ impl Bridge {
         }])
     }
 
-    async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Event, Error> {
-        let message = self.live.say(text, delivery).await?;
+    async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Vec<Event>, Error> {
+        let (text, notice) = self
+            .exclusions
+            .input(
+                text,
+                self.forget.files.attachment_instructions(),
+                self.journal.active(&self.live, u64::MAX)?.is_some(),
+            )
+            .map_err(Error::Invalid)?;
+        let message = self
+            .live
+            .say(text, delivery)
+            .await
+            .inspect_err(|_| self.exclusions.clear())?;
         let (run, _) = self
             .journal
             .latest()?
             .filter(|(_, m)| *m == message)
             .ok_or(Error::Invalid("missing arrival"))?;
-        Ok(Event::Accepted {
+        let mut events = Vec::new();
+        if let Some(scope) = notice {
+            events.push(Event::PrivacyNotice {
+                id,
+                scope: scope.into(),
+            });
+        }
+        events.push(Event::Accepted {
             id,
             run: run.0.to_string(),
             message: message.0.to_string(),
-        })
+        });
+        Ok(events)
     }
 }
 
-fn user_source(key: &SessionKey, entries: &Entries, seq: u64) -> Result<SourceRef, Error> {
+pub(crate) fn user_source(
+    key: &SessionKey,
+    entries: &Entries,
+    seq: u64,
+) -> Result<SourceRef, Error> {
     let item = entries
         .items
         .iter()
@@ -487,13 +532,12 @@ fn visible(item: Item) -> Option<VisibleMessage> {
     Some(VisibleMessage { seq, role, text })
 }
 
-fn request_cause(error: Error, forgetting: bool) -> &'static str {
+fn request_cause(error: Error) -> &'static str {
     const REJECTED: &str = "Runtime rejected the request.";
     match error {
         Error::Busy => "A run is in progress.",
         Error::Invalid(reason) => reason,
         Error::Store(e) => psyche_record::FileStore::path_message(&e).unwrap_or(REJECTED),
-        Error::Failure(_) if forgetting => "Could not confirm the withdrawal in engine storage.",
         _ => REJECTED,
     }
 }
@@ -504,6 +548,41 @@ impl Connection for Bridge {
     }
 
     fn send(&mut self, request: Request) -> io::Result<Vec<Event>> {
+        use crate::forget::Resolution;
+        let id = request.id();
+        let key = &self.journal.key;
+        let resolution = match &request {
+            Request::Prompt { text, .. } | Request::Words { text, .. }
+                if !self.forget.files.pending() =>
+            {
+                self.forget
+                    .resolve(text, key, || Ok(self.journal.db.entries(key)?))
+            }
+            _ => {
+                self.forget.clear();
+                Ok(Resolution::Ordinary)
+            }
+        };
+        let request = match resolution {
+            Ok(Resolution::Ordinary) => request,
+            Ok(Resolution::Ask { matches, proposed }) => {
+                return Ok(vec![Event::ForgetQuestion {
+                    id,
+                    matches,
+                    proposed,
+                }]);
+            }
+            Ok(Resolution::Cancel) => return Ok(vec![Event::ForgetCancelled { id }]),
+            Ok(Resolution::Withdraw(seq)) => Request::Forget { id, seq },
+            Err(error) => {
+                return Ok(vec![Event::Error {
+                    id: Some(id),
+                    run: None,
+                    code: "invalid".into(),
+                    cause: request_cause(error).into(),
+                }]);
+            }
+        };
         if matches!(request, Request::Prompt { .. })
             && let Some(note) = self.pending_folder.take()
         {
@@ -514,8 +593,7 @@ impl Connection for Bridge {
                 )
                 .map_err(io::Error::other)?;
         }
-        let id = request.id();
-        let forgetting = matches!(request, Request::Forget { .. });
+
         match self.rt.block_on(self.request(request)) {
             Ok(events) => Ok(events),
             Err(error @ (Error::Unavailable(_) | Error::Store(_))) => {
@@ -535,7 +613,7 @@ impl Connection for Bridge {
                 id: Some(id),
                 run: None,
                 code: "invalid".into(),
-                cause: request_cause(error, forgetting).into(),
+                cause: request_cause(error).into(),
             }]),
         }
     }
@@ -583,10 +661,9 @@ mod tests {
     #[test]
     fn journal_path_errors_reach_the_caller_without_arbitrary_details() {
         let cause = |s: &str| {
-            request_cause(
-                Error::Store(psyche_outlets::store::StoreError::Unsure(s.into())),
-                false,
-            )
+            request_cause(Error::Store(psyche_outlets::store::StoreError::Unsure(
+                s.into(),
+            )))
         };
         for message in [
             "Session file was deleted or moved. Saving stopped.",

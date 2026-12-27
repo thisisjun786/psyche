@@ -19,6 +19,7 @@ use std::sync::{
 };
 
 mod pool;
+mod purge;
 
 #[derive(Deserialize)]
 struct Version {
@@ -40,6 +41,7 @@ pub struct FileStore(Arc<Mutex<Journal>>);
 
 struct Journal {
     file: File,
+    directory: Option<crate::Sessions>,
     path: PathBuf,
     #[cfg(unix)]
     file_id: (u64, u64),
@@ -149,6 +151,7 @@ impl FileStore {
         sync_parent(&path)?;
         Ok(Self(Arc::new(Mutex::new(Journal {
             file,
+            directory: None,
             path,
             #[cfg(unix)]
             file_id,
@@ -196,11 +199,11 @@ impl Journal {
 
     // Discover saved tails under the writer lock. A short write during
     // recovery cannot supersede an earlier, possibly confirmed batch.
-    fn tails(&self) -> io::Result<Vec<(u64, PathBuf)>> {
-        let mut prefix = self.path.file_name().unwrap().to_owned();
+    fn tails(path: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
+        let mut prefix = path.file_name().unwrap().to_owned();
         prefix.push(".torn.");
         let mut tails = Vec::new();
-        for child in std::fs::read_dir(self.path.parent().unwrap())? {
+        for child in std::fs::read_dir(path.parent().unwrap())? {
             let child = child?;
             let name = child.file_name();
             if let Some(bytes) = name
@@ -218,7 +221,7 @@ impl Journal {
     }
 
     fn doubtful_tail(&self) -> io::Result<Option<u64>> {
-        for (id, path) in self.tails()?.into_iter().rev() {
+        for (id, path) in Self::tails(&self.path)?.into_iter().rev() {
             let tail = std::fs::read(path)?;
             if tail.ends_with(b"\n")
                 || verified(&tail)
@@ -238,7 +241,7 @@ impl Journal {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let first = match self.tails()?.last() {
+        let first = match Self::tails(&self.path)?.last() {
             Some((n, _)) => n
                 .checked_add(1)
                 .ok_or_else(|| io::Error::other("tail numbers exhausted"))?,
@@ -275,7 +278,7 @@ impl Journal {
         }
         self.fence = None;
         self.file.rewind().map_err(unsure)?;
-        let (lines, torn) = scan(&self.file, &key, Some(self))?;
+        let (lines, torn) = scan(&self.file, &key, Some(self), None)?;
         // Reestablish durability even after a previous sync returned Unsure.
         self.file.sync_all().map_err(unsure)?;
         let doubtful_tail = self.doubtful_tail().map_err(unsure)?;
@@ -298,13 +301,14 @@ impl Journal {
 pub(super) fn snapshot(path: &Path, key: &SessionKey) -> Result<Vec<Json>, StoreError> {
     let file = File::open(path).map_err(unsure)?;
     let len = file.metadata().map_err(unsure)?.len();
-    Ok(scan(file.take(len), key, None)?.0)
+    Ok(scan(file.take(len), key, None, None)?.0)
 }
 
 fn scan(
     input: impl Read,
     key: &SessionKey,
     repair: Option<&Journal>,
+    mut batches: Option<&mut Vec<usize>>,
 ) -> Result<(Vec<Json>, bool), StoreError> {
     let expected = identity(key);
     let mut reader = BufReader::new(input);
@@ -371,6 +375,9 @@ fn scan(
                 .map_err(unsure)?;
             break true;
         }
+        if let Some(sizes) = &mut batches {
+            sizes.push(batch.lines.len());
+        }
         lines.extend(batch.lines.into_iter().map(Json));
         offset += len as u64;
     };
@@ -400,20 +407,7 @@ impl Journal {
         for line in lines {
             serde_json::from_str::<&RawValue>(&line.0).map_err(unsure)?;
         }
-        // One physical line commits the whole batch. Escaped strings preserve
-        // every input byte, even line breaks between JSON tokens.
-        let batch = json!({
-            "v": 1,
-            "seq": after + 1,
-            "session": identity(key),
-            "lines": lines.iter().map(|line| line.0.as_str()).collect::<Vec<_>>(),
-        });
-        let mut bytes = serde_json::to_vec(&batch).map_err(unsure)?;
-        bytes.pop();
-        let digest = checksum(&bytes);
-        bytes.extend_from_slice(CHECKSUM);
-        bytes.extend_from_slice(&digest);
-        bytes.extend_from_slice(b"\"}\n");
+        let bytes = encode_batch(key, after, lines)?;
         self.file.write_all(&bytes).map_err(unsure)?;
         self.file.sync_all().map_err(unsure)?;
         self.check_path()?;
@@ -423,9 +417,32 @@ impl Journal {
     }
 }
 
+fn encode_batch(key: &SessionKey, after: u64, lines: &[Json]) -> Result<Vec<u8>, StoreError> {
+    // One physical line commits the whole batch. Escaped strings preserve
+    // every input byte, even line breaks between JSON tokens.
+    let batch = json!({
+        "v": 1,
+        "seq": after + 1,
+        "session": identity(key),
+        "lines": lines.iter().map(|line| line.0.as_str()).collect::<Vec<_>>(),
+    });
+    let mut bytes = serde_json::to_vec(&batch).map_err(unsure)?;
+    bytes.pop();
+    let digest = checksum(&bytes);
+    bytes.extend_from_slice(CHECKSUM);
+    bytes.extend_from_slice(&digest);
+    bytes.extend_from_slice(b"\"}\n");
+    Ok(bytes)
+}
+
 impl Store for FileStore {
     fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
-        Box::pin(pool::run(self.0.clone(), move |journal| journal.open(key)))
+        let purge = Arc::new(purge::Eraser(Arc::downgrade(&self.0)));
+        Box::pin(pool::run(self.0.clone(), move |journal| {
+            let mut opened = journal.open(key)?;
+            opened.writer = opened.writer.with_purge(purge);
+            Ok(opened)
+        }))
     }
 
     fn append<'a>(

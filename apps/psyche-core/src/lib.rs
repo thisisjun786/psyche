@@ -12,6 +12,8 @@ pub mod config;
 pub mod controller;
 mod cradle;
 mod evidence;
+mod exclusions;
+mod forget;
 pub mod guides;
 mod hands;
 mod index;

@@ -219,8 +219,10 @@ notes when it hears a message. Its `remember` and `correct` tools ask
 for permission and save before reporting success. A session keeps the
 instructions and tools it opened with. Turning off Moirai prevents new
 memory actions even when those tools remain in the recorded list.
-Use `/history` in chat to find a user message number, then `/forget 17`
-to withdraw message 17 and the memories that depend on it.
+To withdraw a message, say “Forget the message where I told you my locker
+number”, “Forget the file note.txt” or “Forget what I told you about the
+audition”. You can also use `/history` in chat and then `/forget 17`.
+See [what withdrawal covers](#what-withdrawal-covers).
 
 Moirai can also read completed conversations in the selected sessions
 directory in the background. This can include earlier runs made with
@@ -385,13 +387,52 @@ moving a guide without changing its contents can go unnoticed.
 Changing a file never edits earlier instructions. Use
 `--instructions` and repeated `--append-instructions` at creation.
 
-History excludes model-only notes and withdrawn messages and notes.
-After `/forget`, later requests put `[withdrawn by the user]` in the
-message's place. This also applies after resuming or forking a conversation.
-Affected summaries are rebuilt before use. A request already sent cannot
-be recalled. The append-only journal still contains the original text,
-and replies and tool results can still quote it. Start a fresh session
-to leave those messages behind.
+## What withdrawal covers
+
+Core matches words in your available messages in this session, or the
+recorded name of a file you supplied. It never opens the file to forget it.
+Use double quotes for a filename containing command words, as in
+`Forget the file "notes-and-ideas.txt"`. Match the original capitalization.
+An exact match withdraws the entire message. With multiple matches, Core
+lists the message numbers and proposes the latest one. Only an immediate
+“yes” confirms that proposal. A topic or file selected from a combined message also requires
+confirmation. A one-shot `run` withdrawal works offline without resuming pending work. No match means no deletion. In `run`, a question exits with
+code 5. Resume in chat to select the message. File and pipe contents cannot
+authorize a withdrawal.
+
+Only a `forgotten` receipt confirms completion. If the outcome is uncertain,
+reopen and check `/history` before retrying. Already sent requests, files
+outside the journal, old backup media and database storage remnants can
+retain text. Recover an old PostgreSQL snapshot with its independent
+withdrawal ledger before use. The host supplies `PSYCHE_RECOVERY_DIR` (an
+absolute path) and `PSYCHE_RECOVERY_CHECKPOINT` (ledger UUID, a colon and the
+retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
+[recovery procedure](../../crates/storage/README.md#recovering-a-postgresql-installation).
+
+| Location | Outcome and owner | Regression test |
+| --- | --- | --- |
+| Journal, existing forks, history and replay | Icarus removes withdrawn text and keeps sequence numbers. Later requests show `[withdrawn by the user]`. | `withdrawal_reaches_preexisting_forks_and_cached_replay` |
+| Shortened conversation, notes in other sessions | Icarus drops affected summaries and sourced notes, then builds context from surviving lines. | `old_snapshot_cannot_revive_a_withdrawn_message` |
+| Replies and tool arguments and results | Icarus removes verbatim copies and matching quoted sentences. Independent statements can remain. | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement` |
+| Engine records | The commit seat clears dependent bodies. A later independent correction survives. | `withdrawal_erases_only_the_root_and_descendants`, `immediate_correction_outlives_its_withdrawn_line` |
+| Search and vectors | Moirai fences stale views and erases their copies on synchronization. Mnemosyne deletes registered product projections in the withdrawal transaction. | `stale_recall_is_blocked_then_every_copy_is_erased`, `old_snapshot_cannot_revive_a_withdrawn_message` |
+| Permissions and original world events | Icarus retains decisions and Cradle keeps independent event history through restore. | `old_snapshot_cannot_revive_a_withdrawn_message` |
+| Work receipts | The seat retains completion identities so completed work cannot run twice. | `exact_receipts_survive_restart_and_withdrawal` |
+
+### Use a number for one answer
+
+“My room number is 4417, use it but don't keep it” lets the parent model
+use those digits for one text answer. Core omits them from the journal and
+blocks tool calls for that answer. The provider still receives the digits.
+The rule applies to later labeled room numbers, locker numbers or door codes
+of the same kind for this owner in this sessions folder. Use a single group
+of digits immediately after the label. Unlabeled numbers, paraphrases and
+values sent earlier are outside this rule. “You can keep my room number
+now” permits future storage. It cannot recover earlier values.
+Start a private answer when the session is idle. If more words arrive
+before the private request is sent, Core asks you to wait or stop the run.
+Only a direct instruction can set the rule. Quotes and attached documents
+are filtered by existing rules and cannot change them.
 
 ## Confirm a file or delivery
 

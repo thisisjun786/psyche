@@ -132,6 +132,7 @@ impl Driver {
         self.check_health()?;
         let feed = self.feed.clone();
         let defer_preview = self.defer_preview();
+        let withdrawals = self.session.withdrawal_filter();
         let hidden = self
             .summary
             .is_none()
@@ -151,6 +152,12 @@ impl Driver {
                         return;
                     }
                     let Some(masker) = &mut masker else { return };
+                    // A withdrawal can arrive mid-stream. Wait for the
+                    // complete, checked reply before showing another delta.
+                    if withdrawals.requires_buffering() {
+                        shown.get_or_insert_with(String::new);
+                        return;
+                    }
                     let text = masker.push(&piece);
                     shown.get_or_insert_with(String::new).push_str(&text);
                     if !text.is_empty() {
@@ -231,6 +238,7 @@ impl Driver {
         let end = report.answer.end.clone();
         // A finished block can replace or supply the deltas. Flush only the
         // suffix the checked answer confirms, never a failed attempt's tail.
+        self.session.redact_copies(&mut report.text);
         let tail = match report.shown {
             _ if self.defer_preview() || report.error.is_some() || report.text.is_empty() => None,
             Some(shown) => self

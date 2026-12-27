@@ -2,6 +2,7 @@
 //! Installation recovery for the PostgreSQL seat and registered product tables.
 //! Only the trusted registration supplies SQL identifiers. Archive contents are data.
 mod archive;
+mod copies;
 pub mod forge;
 mod ledger;
 mod postgres;

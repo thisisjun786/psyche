@@ -16,6 +16,7 @@ pub(super) struct Job {
     pub opening: Opening,
     pub task: Option<String>,
     pub sources: Vec<psyche_types::SourceRef>,
+    pub parent_filter: psyche_record::WithdrawalFilter,
     pub expires: u64,
     pub book: Children,
 }
@@ -139,6 +140,7 @@ impl Job {
             self.stop.clone(),
         )
         .await?;
+        driver.session.guard_child(self.parent_filter.clone());
         let items = driver.session.items()?.to_vec();
         // Opening has already checked the original launch. Do not run
         // the child again if that check left a worker outstanding.

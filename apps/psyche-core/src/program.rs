@@ -43,6 +43,14 @@ impl From<io::Error> for Failure {
     }
 }
 
+/// Only direct, standalone words can authorize offline withdrawal.
+pub fn local_forget(parts: &[cli::Input]) -> Option<&str> {
+    match parts {
+        [cli::Input::Text(text)] if crate::forget::parse(text).is_some() => Some(text),
+        _ => None,
+    }
+}
+
 pub enum Start {
     Either,
     Resume,
@@ -59,6 +67,7 @@ pub struct Folder {
     pub instructions: psyche_types::Instructions,
     /// Only this invocation's unattended permissions. Never written to an opening.
     pub child_allow: Vec<String>,
+    pub(crate) files: crate::forget::Files,
 }
 
 impl Folder {
@@ -74,6 +83,7 @@ impl Folder {
             guides,
             instructions,
             child_allow: Vec::new(),
+            files: Default::default(),
         })
     }
 }
@@ -98,6 +108,13 @@ pub trait Backend {
         Ok(Default::default())
     }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure>;
+    /// One-shot withdrawal must not restart pending work to resolve its target.
+    fn forget(&self, _dir: &Path, _name: Option<&str>, _text: &str) -> Result<Event, Failure> {
+        Err(Failure::new(
+            Exit::Session,
+            "Local withdrawal is unavailable.",
+        ))
+    }
     /// Queue Ready, then Accepted (ID 1) for Run after settling survivors.
     fn open(
         &self,
@@ -248,6 +265,17 @@ pub fn execute(
             return Err(Failure::new(Exit::Usage, "cannot read first message"));
         }
     };
+    if matches!(mode, Mode::Run { .. })
+        && let Some(text) = local_forget(&parts)
+    {
+        let event = backend.forget(&dir, options.session.as_deref(), text)?;
+        mode.emit(&event, out, err)?;
+        return Ok(match event {
+            Event::Forgotten { .. } => Exit::Success,
+            Event::ForgetQuestion { .. } => Exit::NeedsAnswer,
+            _ => Exit::Failed,
+        });
+    }
     let mut guides = match scan_guides(cwd, err) {
         Ok(snapshot) => snapshot,
         Err(error) => {
@@ -271,6 +299,7 @@ pub fn execute(
         Start::Either
     };
     let mut folder = Folder::at(cwd, guides.clone(), &options)?;
+    folder.files = crate::forget::Files::new(&parts);
     if let Mode::Run { allow, .. } = &mode {
         folder.child_allow.clone_from(allow);
     }

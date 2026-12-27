@@ -225,3 +225,15 @@ def test_cli_requires_every_layer(workspace: Path) -> None:
     )
     assert result.returncode == 1
     assert "Add psyche-loop" in result.stderr
+
+
+def test_core_can_bind_a_recovery_ledger_without_an_engine_importing_the_app(workspace: Path) -> None:
+    manifest = workspace / "Cargo.toml"
+    manifest.write_text(manifest.read_text().replace('["crates/*"]', '["crates/*", "apps/*"]'))
+    crate(workspace / "crates/storage", "psyche-storage")
+    crate(workspace / "apps/psyche-core", "psyche-core",
+          'psyche-storage = { path = "../../crates/storage" }')
+    assert check_icarus_layers.check_repo(workspace) == []
+    add(workspace, "storage", '[dev-dependencies]\npsyche-core = { path = "../../apps/psyche-core" }')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any("psyche-storage -> psyche-core" in error for error in errors)

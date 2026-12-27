@@ -213,7 +213,8 @@ async fn exercise(trigger: Trigger, forget_first: bool, format: Format) {
         return;
     }
 
-    assert!(original.summary.contains(OLD));
+    assert!(original.summary.is_empty());
+    assert!(session.read().iter().all(|line| !line.0.contains(OLD)));
     assert!(body(&sent[index + 1]).contains(OLD));
     let mut called = false;
     let (_, request, _) = history::prepare(&mut session, Some(seat.as_ref()), |messages| {

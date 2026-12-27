@@ -291,14 +291,34 @@ async fn withdrawn_words_stay_out_of_reopened_and_forked_requests() {
                 }
             }
         }
+        let original = journal(root, None);
+        let early = db.fork(&key, cut, "early").await.unwrap();
+        let early_path = journal(root, Some(&original));
+        for path in [&original, &early_path] {
+            assert!(fs::read_to_string(path).unwrap().contains(OLD));
+        }
         live.forget(source.unwrap()).await.unwrap();
+        for path in [&original, &early_path] {
+            let stored = fs::read_to_string(path).unwrap();
+            assert!(
+                !stored.contains(OLD),
+                "retained withdrawn words in {path:?}"
+            );
+            assert!(stored.contains(KEEP));
+        }
+        assert!(!format!("{:?}", db.history(&early).unwrap()).contains(OLD));
         live.close().await.unwrap();
 
         // The cut predates the marker. The fork must still honor the original line ID.
-        let original = journal(root, None);
         let fork = db.fork(&key, cut, "branch").await.unwrap();
-        let branch = journal(root, Some(&original));
-        for (session, path) in [(&key, original), (&fork, branch)] {
+        let branch = fs::read_dir(original.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|p| {
+                p.extension().is_some_and(|e| e == "jsonl") && *p != original && *p != early_path
+            })
+            .unwrap();
+        for (session, path) in [(&key, original), (&fork, branch), (&early, early_path)] {
             script.sent.lock().unwrap().clear();
             for (words, reset) in [("after", Some(Reset::Withdrawn)), ("later", None)] {
                 let live = open(root, session, How::Resume, &script).await;

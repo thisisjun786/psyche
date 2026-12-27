@@ -15,10 +15,10 @@ use tokio::sync::{mpsc, oneshot};
 const WORDS: &str = "blue-orchid-237";
 const FORMATS: [Format; 2] = [Format::Messages, Format::Responses];
 
-struct AllowChild;
+struct AllowChild(bool);
 impl Rules for AllowChild {
-    fn may(&self, _: &SessionKey, call: &Call, _: bool) -> Option<bool> {
-        Some(call.act.kind == Kind::Child)
+    fn may(&self, _: &SessionKey, call: &Call, yes: bool) -> Option<bool> {
+        (self.0 || yes).then_some(call.act.kind == Kind::Child)
     }
 }
 
@@ -97,6 +97,14 @@ async fn open(
     dir: &tempfile::TempDir,
     format: Format,
 ) -> (Live, mpsc::UnboundedReceiver<SendPoint>) {
+    open_with_policy(dir, format, true).await
+}
+
+async fn open_with_policy(
+    dir: &tempfile::TempDir,
+    format: Format,
+    standing: bool,
+) -> (Live, mpsc::UnboundedReceiver<SendPoint>) {
     let root = dir.path().canonicalize().unwrap();
     let opening = Opening {
         affinity: key(),
@@ -126,7 +134,7 @@ async fn open(
     let (send, sends) = mpsc::unbounded_channel();
     let mut parts = Parts::new(
         Arc::new(Script(format, send)),
-        Gate::new(Box::new(AllowChild)),
+        Gate::new(Box::new(AllowChild(standing))),
         move |key| {
             FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
         },
@@ -221,18 +229,22 @@ async fn in_flight(format: Format, copy: bool) {
         ])
         .unwrap();
 
+    if copy {
+        // Erasure changed the task. Even a standing grant cannot launch it.
+        let next = sends.recv().await.unwrap();
+        assert!(!next.body.to_string().contains(WORDS));
+        assert!(
+            next.messages().len() > 1,
+            "a rewritten task reached a child"
+        );
+        finish(live, next).await;
+        return;
+    }
     // The child's first arrival has the same sequence in its own session.
     let child = sends.recv().await.unwrap();
     assert_eq!(child.messages().len(), 1);
     assert_eq!(child.messages()[0]["role"], "user");
-    assert_eq!(
-        child.messages()[0]["content"][0]["text"],
-        if copy {
-            "[withdrawn by the user]"
-        } else {
-            "inspect"
-        }
-    );
+    assert_eq!(child.messages()[0]["content"][0]["text"], "inspect");
     assert!(!child.body.to_string().contains(WORDS));
     assert_eq!(child.body["tools"], json!([]));
     match format {
@@ -244,7 +256,7 @@ async fn in_flight(format: Format, copy: bool) {
     let next = sends.recv().await.unwrap();
     let messages = next.messages();
     let assistant = messages.iter().find(|m| m["role"] == "assistant").unwrap();
-    assert_eq!(assistant["content"][0]["text"], WORDS);
+    assert_eq!(assistant["content"][0]["text"], psyche_record::WITHDRAWN);
     let result = messages.last().unwrap();
     match format {
         Format::Messages => {
@@ -252,24 +264,27 @@ async fn in_flight(format: Format, copy: bool) {
             let block = &result["content"][0];
             assert_eq!(block["type"], "tool_result");
             assert_eq!(block["tool_use_id"], "survey");
-            assert_eq!(block["content"], WORDS);
+            assert_eq!(block["content"], psyche_record::WITHDRAWN);
         }
         Format::Responses => {
             assert_eq!(result["type"], "function_call_output");
             assert_eq!(result["call_id"], "survey");
-            assert_eq!(result["output"], WORDS);
+            assert_eq!(result["output"], psyche_record::WITHDRAWN);
         }
     }
-    // The assistant's original call arguments remain part of its answer.
-    assert_eq!(
-        next.body.to_string().matches(WORDS).count(),
-        if copy { 3 } else { 2 }
-    );
+    assert!(!next.body.to_string().contains(WORDS));
     finish(live, next).await;
+    for file in std::fs::read_dir(dir.path()).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_file() {
+            let stored = std::fs::read_to_string(&path).unwrap();
+            assert!(!stored.contains(WORDS), "retained copy in {path:?}");
+        }
+    }
 }
 
 #[tokio::test]
-async fn forgetting_in_flight_cleans_the_child_task_and_preserves_independent_echoes() {
+async fn forgetting_in_flight_cleans_the_child_task_and_late_echoes() {
     for format in FORMATS {
         for copy in [false, true] {
             tokio::time::timeout(Duration::from_secs(10), in_flight(format, copy))
@@ -367,4 +382,87 @@ async fn a_running_child_rechecks_the_source_of_its_task() {
         retry.answer("done");
         finish(live, sends.recv().await.unwrap()).await;
     }
+}
+
+#[tokio::test]
+async fn late_deltas_are_checked_as_one_reply_before_publication() {
+    for format in FORMATS {
+        let dir = tempfile::tempdir().unwrap();
+        let (live, mut sends) = open(&dir, format).await;
+        let mut events = live.events();
+        let id = live.say(WORDS, Delivery::Immediate).await.unwrap();
+        let first = sends.recv().await.unwrap();
+        live.forget(source(id)).await.unwrap();
+        first
+            .reply
+            .send(vec![
+                Piece::Text("I heard blue-".into()),
+                Piece::Text("orchid-237.\n".into()),
+                Piece::End(Stop::Done),
+            ])
+            .unwrap();
+        let mut preview = String::new();
+        loop {
+            match events.recv().await.unwrap().kind {
+                EventKind::Text(text) => preview.push_str(&text),
+                EventKind::Failure(e) => panic!("{e}"),
+                EventKind::Ended { answer, .. } => {
+                    assert_eq!(answer.unwrap(), "I heard [withdrawn by the user].\n");
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(!preview.contains(WORDS));
+        live.close().await.unwrap();
+        assert!(
+            !std::fs::read_to_string(dir.path().join(key().name))
+                .unwrap()
+                .contains(WORDS)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_pending_yes_cannot_launch_a_rewritten_child_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, mut sends) = open_with_policy(&dir, Format::Responses, false).await;
+    let mut events = live.events();
+    let id = live.say(WORDS, Delivery::Immediate).await.unwrap();
+    sends
+        .recv()
+        .await
+        .unwrap()
+        .reply
+        .send(vec![
+            Piece::Block(Block::Call {
+                id: "review".into(),
+                item_id: None,
+                tool: "delegate".into(),
+                args: Json(json!({"name":"critic", "task":format!("inspect {WORDS}")}).to_string()),
+            }),
+            Piece::End(Stop::Calls),
+        ])
+        .unwrap();
+    let question = loop {
+        match events.recv().await.unwrap().kind {
+            EventKind::Question { id, call, .. } => {
+                assert!(call.args.contains(WORDS));
+                break id;
+            }
+            EventKind::Failure(e) => panic!("{e}"),
+            _ => {}
+        }
+    };
+    live.forget(source(id)).await.unwrap();
+    live.answer(question, psyche_runtime::Decision::Yes)
+        .await
+        .unwrap();
+    let next = sends.recv().await.unwrap();
+    assert!(
+        next.messages().len() > 1,
+        "a rewritten task reached a child"
+    );
+    assert!(!next.body.to_string().contains(WORDS));
+    finish(live, next).await;
 }

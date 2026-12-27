@@ -5,6 +5,8 @@
 mod cuts;
 #[path = "stop_work/rpc.rs"]
 mod rpc;
+#[path = "stop_work/standalone.rs"]
+mod standalone;
 mod support;
 
 use psyche_record::{Entries, Sessions};

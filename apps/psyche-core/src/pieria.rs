@@ -150,7 +150,7 @@ impl Product {
     }
 
     /// Repeating additions is allowed only after the exact product prefix
-    /// or one of the two historical fixed prefixes. Never reapply either.
+    /// or a historical fixed prefix. Never reapply an old prefix.
     pub fn matches_additions(&self, saved: &str, tools: &[Tool], additions: &str) -> bool {
         let Some(prefix) = saved
             .strip_suffix(additions)
@@ -172,6 +172,9 @@ impl Product {
                 base16ct::lower::encode_string(&Sha256::digest(prefix)).as_str(),
                 "19ee202d90764b0c1a500898165f1e38f2784dd36b37736ff6b707cdbe41c906"
                     | "978b9b136ad95a7dbf755ff04729ba283a97ef4af0e1d83ca16d862032e11acd"
+                    // Five-door Courtyard with feelings on or off.
+                    | "c37018ff645b821d795b94cca84e5df24233f5dc5b53d5009360238b9be62af3"
+                    | "530490c9d31137b8c1c688a120475de55c69a006458be2ea5902be445a9f62c9"
             )
     }
 }

@@ -49,14 +49,22 @@ pub(crate) struct Rpc {
 
 impl Rpc {
     pub(crate) fn open(root: &Path, gateway: &Gateway, format: Format) -> Self {
-        let mut child = support::binary()
+        let mut command = support::binary();
+        command
             .current_dir(root.join("work"))
             .env("PSYCHE_HOME", root)
             .env("PSYCHE_ENGINES", "none")
             .env("PSYCHE_FORMAT", format.name())
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", "fixture-only")
-            .args(["rpc", "--session", "parent", "--model", "fixture"])
+            .args(["rpc", "--session", "parent", "--model", "fixture"]);
+        let rpc = Self::spawn(&mut command);
+        rpc.until("ready");
+        rpc
+    }
+
+    pub(crate) fn spawn(command: &mut std::process::Command) -> Self {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -71,9 +79,7 @@ impl Rpc {
                 }
             }
         });
-        let rpc = Self { child, events };
-        rpc.until("ready");
-        rpc
+        Self { child, events }
     }
 
     pub(crate) fn send(&mut self, request: Value) {

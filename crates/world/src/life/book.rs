@@ -34,8 +34,9 @@ impl Book {
         };
     }
 
+    /// Whether something was withdrawn since the last look, so that reading starts over.
     /// Records can be withdrawn themselves, and `done` still lists their steps.
-    async fn forget(&mut self, seat: &dyn Commit) -> Result<(), WorkerError> {
+    async fn forget(&mut self, seat: &dyn Commit) -> Result<bool, WorkerError> {
         let mut through = self.fallen;
         while let Some((last, _)) = seat
             .fallen_since(through, PAGE)
@@ -45,20 +46,23 @@ impl Book {
         {
             through = *last;
         }
-        if through > self.fallen {
+        let new = through > self.fallen;
+        if new {
             self.fallen = through;
             self.start_over();
         }
-        Ok(())
+        Ok(new)
     }
 
     pub(super) async fn read(&mut self, seat: &dyn Commit) -> Result<(Life, Seq), WorkerError> {
         self.forget(seat).await?;
-        // The second pass starts clean. A source that has still fallen then was
-        // left in a standing record, and reading again would never end.
-        for _ in 0..2 {
+        let mut again = false;
+        loop {
             self.advance(seat).await?;
-            // Check after paging so a withdrawal during the read also counts.
+            // Look after paging too, so a withdrawal during the read also counts.
+            if self.forget(seat).await? {
+                continue;
+            }
             if self.sources.is_empty()
                 || seat
                     .fallen(&self.sources)
@@ -68,11 +72,16 @@ impl Book {
             {
                 return Ok((self.life.clone(), self.seen));
             }
+            // The second pass starts clean. A source that has still fallen then was
+            // left in a standing record, and reading again would never end.
+            if again {
+                return Err(WorkerError(
+                    "a standing record rests on a withdrawn source".into(),
+                ));
+            }
+            again = true;
             self.start_over();
         }
-        Err(WorkerError(
-            "a standing record rests on a withdrawn source".into(),
-        ))
     }
 
     async fn advance(&mut self, seat: &dyn Commit) -> Result<(), WorkerError> {

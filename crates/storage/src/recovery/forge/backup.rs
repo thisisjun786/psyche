@@ -15,6 +15,7 @@ impl Plan {
                 .extend(["repositories", "issues", "reviews"].map(|table| Table {
                     name: format!("psyche_forge.{table}"),
                     role: None,
+                    registered: false,
                 }));
         }
         self.forge = Some(forge.clone());

@@ -1,8 +1,8 @@
 # What does not run yet
 
-Psyche came out of LINA's repository, and some checks and tests still need files that stayed there. `.github/workflows/ci.yml` runs only what runs today. This page names the rest. The Checks job runs the entire Python CI suite. Tests of legacy tools use isolated inputs where the original files are unavailable.
+[CI](../../.github/workflows/ci.yml) runs every test in `tests/ci/`. Checks validates agent instructions, the workspace module graph and Python code with a pinned Ruff version. The Rust workspace checks formatting for all members and for loose test files in `apps/psyche-core/tests/`.
 
-When something here runs again, take it off this page and out of the list in `ci.yml` in the same pull request.
+When a missing check starts running, update this page and its workflow in the same pull request.
 
 ## Jobs that are missing
 
@@ -10,7 +10,7 @@ When something here runs again, take it off this page and out of the list in `ci
 | --- | --- | --- |
 | `core/` | It includes texts and data of LINA, so it is named under `exclude` in `Cargo.toml` | When these places are cut |
 | Live rollback rehearsal | The source-pinned status trial passed. Running the whole repair, including the token merge and second dispatch, still needs a protected trial branch and Actions PR creation enabled | Verify on the trial branch before rollout |
-| Dependabot (dependency rules now run via `cargo deny check` in `Rust workspace`) | Dependabot opens pull requests by itself and still names LINA's folders | With the revert |
+| Dependabot | No update configuration is installed. Rust workspace already checks dependency licenses with `cargo deny check` | Configure updates for Psyche's own manifests |
 
 ## Cradle
 
@@ -21,28 +21,30 @@ and model credentials.
 
 ## Mnemosyne
 
-`crates/storage/` holds the backup, restore, integrity and withdrawal code and its tests. The excluded core still owns the CLI and test harness. Its binary entry point is missing. The storage crate builds separately and does not include these files.
+The PostgreSQL job rehearses the store upgrade with `crates/storage/tests/upgrade.sh` and then runs the recovery suite in `crates/storage/tests/recovery.rs`, including local Git restoration. The separate links suite needs a disposable Neo4j Query API endpoint in addition to PostgreSQL. The older CLI and memory suite still depend on the excluded core.
+
+The four server restart tests in `crates/seat-pg/tests/server.rs` need the private container and volume managed by `crates/seat-pg/tests/live.sh`. The CI job uses a shared PostgreSQL service and cannot kill it during other suites.
 
 ## Larnax
 
-`crates/method/` holds method selection, assembly and pinning. The excluded core still supplies the build script and test harness. The parent `goals` module list is missing, so the three skill and private kit modules have no entry point. The reviewed library and the selection code now share this folder.
+The workspace runs the method library and `crates/method/tests/layers.rs`. The legacy kit harness in `crates/method/tests/kits.rs` still imports the excluded core's kit and spending APIs.
 
 ## Moirai
 
-Database-backed interpretation and recall in `crates/cognition/src/memory/` and `crates/cognition/src/application/` still depend on the excluded core. The CI crate keeps its original module list. Until the core builds, `autotests = false` and `autobenches = false` keep `crates/cognition/tests/` and `crates/cognition/benches/` out of the cognition crate. The core manifest and harness own them. The history and person grounding tests still need the missing `confirmation.sql` fixture.
+Database-backed interpretation and recall in `crates/cognition/src/memory/` and `crates/cognition/src/application/` still depend on the excluded core. Until the core builds, `autotests = false` and `autobenches = false` keep `crates/cognition/tests/` and `crates/cognition/benches/` out of the cognition crate. The core manifest and harness own them. The history and person grounding tests still need the missing `confirmation.sql` fixture.
+
+The offline model test in `crates/embed/tests/offline.rs` requires both default models in `PSYCHE_EMBED_CACHE`. CI does not download them.
 
 ## Checks that are missing
 
 | Check | Why |
 | --- | --- |
-| `check_agent_text.sh` | Some `AGENTS.md` files still name files that stayed in LINA |
-| `check_module_graph.py` | LINA's module names are written into it |
-| `check_rust_fmt.py` | It formats `core/tests/talk/`, where `reads.rs` names a module that stayed in LINA. `Rust` runs `cargo fmt` for the crates that build |
-| `check_release_migrations.py` | Psyche has no release |
-| `check_changelog.py` | There is no changelog, so it would pass on nothing |
-| `ruff` | Needs a pinned download. It passes when run by hand |
+| `check_release_migrations.py` against a published release | No prior release tag exists. The script tests use a temporary tag with the current migration files and verify that changing a file fails. A release audit needs the actual previous tag in the checkout. |
+| `check_changelog.py` | There is no changelog or fragment directory yet. Only the fixture tests have changes to validate. |
 
-## Skill tests that are left out
+## Toolbox tests that are left out
+
+Only these two tests need files from the original product. The rest of both files run.
 
 | Test | It reads |
 | --- | --- |

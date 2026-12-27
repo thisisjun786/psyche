@@ -228,6 +228,9 @@ def test_checkout_migrations_survive_a_release(repo: Path):
     proc = _run(repo)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert f"all {len(migrations)} migration(s) from v0.1.0 are unchanged" in proc.stdout
+    _commit(repo, {f"{DIR}/{migrations[-1].name}": "-- replaced\n"})
+    changed = _run(repo)
+    assert changed.returncode == 1 and migrations[-1].name in changed.stdout
 
 
 @pytest.mark.parametrize("legacy_dir", ["services/store/migrations", "storage/postgres/migrations", "storage-engine/postgres/migrations"])

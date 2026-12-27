@@ -844,7 +844,7 @@
         "0034",
         "0038"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop.",
       "must_keep": [
@@ -859,7 +859,6 @@
         "외부 프로세스에 부모의 모든 권한과 대화 기록을 넘기거나 어댑터가 권한을 넓힐 수 있는 구현",
         "중단 요청의 접수만으로 종료를 선언하거나 종료 코드만 보고 산출물 확인 없이 완료하는 구현"
       ],
-      "current_gap": "외부 CLI·ACP 워커를 공통 규격으로 실행하고 내부 자식 세션과 같은 권한·기억 격리·중단·결과 검사를 적용하는 경로가 필요하다.",
       "evidence": [],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
@@ -878,7 +877,14 @@
         "다른 작업의 영수증이나 실제 산출물과 맞지 않는 결과로는 완료를 확정하지 않는다 (test)",
         "외부 행동 직후 연결이 끊겨 영수증이 없으면 실제 결과를 확인하기 전까지 같은 행동을 반복하지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        308
+      ],
+      "proof": {
+        "commit": "0fbb84bc5e03953a084e2ccf9f41c4c8371edb6d",
+        "checked_at": "2026-12-28",
+        "evidence": "2430 workspace tests and 19 doctests passed, 55 skipped. Linux CLI and threaded JSON-RPC tests cover isolated release, artifact checks, tree reaping, retry warnings and receipts after truncation."
+      }
     },
     {
       "id": "icarus/typed-judgment-core",
@@ -1794,7 +1800,7 @@
         "0034",
         "0035"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "LINA adds a channel table in its own repository. Restoring an older backup keeps withdrawn messages hidden.",
       "must_keep": [
@@ -1806,7 +1812,7 @@
         "내부 엔진 테이블의 구조를 가정해 직접 조인하거나 제품별로 코어 마이그레이션을 수정하는 방식",
         "백업 목록에만 추가하고 접근 격리와 복원 후 철회 재적용을 제품에 맡기는 방식"
       ],
-      "current_gap": "복구 계획은 제품 테이블과 역할을 받는다. 제품별 스키마 변경·계약 연결·격리·철회를 등록 한 번으로 묶는 절차가 필요하다.",
+      "current_gap": "Additive migrations support table creation and column addition. The host assigns dedicated logins and supplies truthful source IDs.",
       "evidence": [
         "product-schema-lifecycle"
       ],
@@ -1832,7 +1838,14 @@
         "별도 백업 설정 없이 제품과 코어를 동일 시점으로 복원하고 복원 전후에 동일한 RLS 범위를 적용한다 (test)",
         "망각·철회 뒤 그보다 오래된 백업을 복원해도 첫 조회부터 원본과 파생 자료 노출은 0건이다 (test)"
       ],
-      "issues": []
+      "issues": [
+        301
+      ],
+      "proof": {
+        "commit": "88424135aa385ee1ed33bf211dd14ae128deda24",
+        "checked_at": "2026-12-28",
+        "evidence": "PostgreSQL 18 on dev-2 passed 23 recovery and 19 seat tests, covering product isolation, concurrent revisions, coordinated Git and product snapshots, ledger locking and withdrawal replay."
+      }
     },
     {
       "id": "mnemosyne/local-git-forge",
@@ -2599,6 +2612,8 @@
         "scripts/ci/check_design_map.sh",
         "tests/ci/",
         "scripts/ci/psyche_lanes.py",
+        ".github/psyche-crossings.txt",
+        "docs/development/not-running-yet.md",
         "scripts/ci/revert_status.py",
         "deny.toml"
       ],

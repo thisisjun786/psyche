@@ -119,8 +119,8 @@ RULES: tuple[Rule, ...] = (
     ),
 )
 
-_TS_EXTS = (".ts", ".tsx")
-_TS_TEST_EXTS = (".test.ts", ".test.tsx")
+_TS_EXTS = (".ts", ".tsx", ".mjs")
+_TS_TEST_EXTS = (".test.ts", ".test.tsx", ".test.mjs")
 _SKIP_DIRS = frozenset({"node_modules", "target", "dist"})
 
 
@@ -151,7 +151,13 @@ def collect_files(root: Path) -> dict[Scope, list[Path]]:
         "rust_prod": [],
     }
 
-    for app_src in (root / "apps" / "web" / "src", root / "apps" / "client" / "src", root / "apps" / "glasses" / "src"):
+    sources = (
+        root / "apps" / "web" / "src",
+        root / "apps" / "client" / "src",
+        root / "apps" / "glasses" / "src",
+        *(root / "crates/method/skills").glob("*/scripts"),
+    )
+    for app_src in sources:
         if not app_src.is_dir():
             continue
         for path in app_src.rglob("*"):

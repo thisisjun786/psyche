@@ -11,12 +11,15 @@ use std::{
 
 /// No model or gateway is configured for any of these.
 fn psyche(home: &Path, args: &[&str]) -> Output {
+    on(None, home, args)
+}
+
+/// With a setting, engine storage is on that PostgreSQL server.
+fn on(server: Option<&str>, home: &Path, args: &[&str]) -> Output {
     let mut command = support::binary();
-    command
-        .env("PSYCHE_HOME", home)
-        .args(args)
-        .output()
-        .unwrap()
+    command.env("PSYCHE_HOME", home).args(args);
+    command.envs(server.map(|setting| ("PSYCHE_SEAT_POSTGRES", setting)));
+    command.output().unwrap()
 }
 
 fn ok(output: Output) -> String {
@@ -26,36 +29,67 @@ fn ok(output: Output) -> String {
 }
 
 fn rows(home: &Path) -> Vec<Vec<String>> {
-    ok(psyche(home, &["timeline"]))
+    listed(psyche(home, &["timeline"]))
+}
+
+fn listed(output: Output) -> Vec<Vec<String>> {
+    ok(output)
         .lines()
         .skip(1)
         .map(|line| line.split('\t').map(String::from).collect())
         .collect()
 }
 
-#[test]
-fn posting_listing_and_taking_back_need_no_model() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path();
-    assert!(rows(home).is_empty());
-    let number = ok(psyche(home, &["post", "등대에 불이\n들어왔다"]));
-    let [row] = &rows(home)[..] else {
+fn post_list_and_take_back(home: &Path, server: Option<&str>) {
+    let psyche = |args: &[&str]| on(server, home, args);
+    let rows = || listed(psyche(&["timeline"]));
+    assert!(rows().is_empty());
+    let number = ok(psyche(&["post", "등대에 불이\n들어왔다"]));
+    let [row] = &rows()[..] else {
         panic!("one post")
     };
     assert_eq!(row[0], number.trim());
     assert_eq!(row[2..], ["you", "등대에 불이\\n들어왔다"]);
     for _ in 0..2 {
-        let done = ok(psyche(home, &["post", "--withdraw", number.trim()]));
+        let done = ok(psyche(&["post", "--withdraw", number.trim()]));
         assert_eq!(done, "taken off the timeline\n");
-        assert!(rows(home).is_empty());
+        assert!(rows().is_empty());
     }
     for missing in ["1", "99"] {
-        let output = psyche(home, &["post", "--withdraw", missing]);
+        let output = psyche(&["post", "--withdraw", missing]);
         assert_eq!(output.status.code(), Some(2));
         let reason = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(reason.contains("none of your posts"), "{reason}");
     }
-    assert_eq!(ok(psyche(home, &["sessions"])).lines().count(), 1);
+    assert_eq!(ok(psyche(&["sessions"])).lines().count(), 1);
+}
+
+#[test]
+fn posting_listing_and_taking_back_need_no_model() {
+    let home = tempfile::tempdir().unwrap();
+    post_list_and_take_back(home.path(), None);
+}
+
+#[test]
+#[ignore = "requires an isolated local PostgreSQL test database"]
+fn posts_use_the_engine_storage_of_the_folder() {
+    let setting = ["host", "user", "dbname", "port"]
+        .into_iter()
+        .zip(["PGHOST", "PGUSER", "PGDATABASE", "PGPORT"])
+        .map(|(key, var)| format!("{key}={}", std::env::var(var).expect(var)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    post_list_and_take_back(home, Some(&setting));
+    for args in [&["post", "Snow."][..], &["timeline"]] {
+        let refused = psyche(home, args);
+        assert_eq!(refused.status.code(), Some(3));
+        let reason = String::from_utf8_lossy(&refused.stderr).into_owned();
+        assert!(reason.contains("set PSYCHE_SEAT_POSTGRES"), "{reason}");
+    }
+    assert!(home.join("sessions/engines.postgres").is_file());
+    assert!(!home.join("sessions/engines.json").exists());
 }
 
 #[test]

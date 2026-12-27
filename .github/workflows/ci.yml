@@ -185,6 +185,7 @@ jobs:
         run: |
           cargo test --locked -p psyche-core --lib seat::selection::tests::local_journal_identity_and_kind_policy -- --exact --ignored
           cargo test --locked -p psyche-core --test gateway_keys engine_setting_is_hidden_on_creation_and_reopen -- --exact --ignored
+          cargo test --locked -p psyche-core --test timeline posts_use_the_engine_storage_of_the_folder -- --exact --ignored
       - name: Check sparse pages, withdrawal plans and competing writers
         run: cargo test --locked -p psyche-seat-pg --test measure -- --ignored --nocapture --test-threads=1
       # Only the server suite requires control of the postmaster and its

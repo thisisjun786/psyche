@@ -35,8 +35,53 @@ fn note(text: String, records: BTreeSet<Seq>) -> Note {
 struct News {
     at: Ms,
     weight: u8,
+    /// The record that made it news.
+    seq: Seq,
     records: BTreeSet<Seq>,
     text: String,
+}
+
+/// What to call someone, for a note in the mind of `agent`.
+fn called<'a>(setting: &'a Setting, life: &Life, agent: &str, other: &str) -> &'a str {
+    setting
+        .person(other)
+        .filter(|_| known::knows_name(setting, life, agent, other))
+        .map_or("someone whose name you do not know", |p| &p.name)
+}
+
+/// An aim as a sentence of its own.
+fn sentence(aim: &str) -> String {
+    let stop = if aim.ends_with(char::is_alphanumeric) {
+        "."
+    } else {
+        ""
+    };
+    format!("{aim}{stop}")
+}
+
+/// How weighty it is that a plan came to this, and how to say it. An open one that goes well is no news.
+fn status(plan: &Plan) -> Option<(u8, &'static str)> {
+    match plan.state {
+        PlanState::Open if plan.unanswered.is_some() => Some((1, "Missed step")),
+        PlanState::Open => None,
+        PlanState::Held => Some((1, "On hold during a gap")),
+        PlanState::Done => Some((2, "Completed")),
+        PlanState::Failed => Some((2, "Lapsed")),
+        PlanState::Dropped => Some((2, "Dropped")),
+    }
+}
+
+fn ended(plan: &Plan) -> String {
+    match (plan.state, &plan.ended) {
+        (PlanState::Dropped, Some(why)) => format!("{} {why}", sentence(&plan.aim)),
+        _ => sentence(&plan.aim),
+    }
+}
+
+/// The records a plan's aim and its present state come from.
+fn sources(plan: &Plan) -> impl Iterator<Item = Seq> {
+    let ends = [plan.trail.first(), plan.trail.last(), plan.kept.last()];
+    ends.into_iter().flatten().copied()
 }
 
 fn event(item: &Known) -> &str {
@@ -81,9 +126,6 @@ pub(crate) fn tell(
             settled.insert(&bond.toward);
             continue;
         }
-        let Some(other) = setting.person(&bond.toward) else {
-            continue;
-        };
         let Some(cause) = bond
             .because
             .iter()
@@ -98,7 +140,7 @@ pub(crate) fn tell(
             "{} felt {} {}: {}",
             person.name,
             change(bond.way),
-            other.name,
+            called(setting, life, agent, &bond.toward),
             bond.note
         );
         let turned = life.bonds[..i].iter().rev().find(|b| {
@@ -123,6 +165,7 @@ pub(crate) fn tell(
         news.push(News {
             at: bond.at,
             weight: 3,
+            seq: bond.seq,
             records,
             text,
         });
@@ -135,30 +178,15 @@ pub(crate) fn tell(
         let Some(&seq) = plan.trail.last().filter(|s| !told.contains(s)) else {
             continue;
         };
-        let (weight, status) = match plan.state {
-            PlanState::Open if plan.unanswered.is_some() => (1, "Missed step"),
-            PlanState::Open => continue,
-            PlanState::Held => (1, "On hold during a gap"),
-            PlanState::Done => (2, "Completed"),
-            PlanState::Failed => (2, "Lapsed"),
-            PlanState::Dropped => (2, "Dropped"),
-        };
-        let mut records = BTreeSet::from([seq]);
-        if let Some(k) = known.get(&seq).filter(|k| k.event == seq) {
-            if told.contains(&k.seq) {
-                continue;
-            }
-            records.insert(k.seq);
-        }
-        let why = match (plan.state, &plan.ended) {
-            (PlanState::Dropped, Some(why)) => format!(" {why}"),
-            _ => String::new(),
+        let Some((weight, status)) = status(plan) else {
+            continue;
         };
         news.push(News {
             at: plan.changed,
             weight,
-            records,
-            text: format!("{status}: {}{why}", plan.aim),
+            seq,
+            records: sources(plan).collect(),
+            text: format!("{status}: {}", ended(plan)),
         });
     }
     if news.is_empty() {
@@ -167,7 +195,13 @@ pub(crate) fn tell(
     news.sort_by_key(|n| std::cmp::Reverse((setting.day(n.at), n.weight, n.at)));
     let mut text = frame(&person.name);
     let mut records = BTreeSet::new();
-    for item in news.into_iter().take(MAX_ITEMS) {
+    let mut rest: Vec<_> = news.into_iter().enumerate().collect();
+    // A record given here counts as told, so everything new it brought is given with it.
+    while let Some(i) = rest
+        .iter()
+        .position(|(n, item)| *n < MAX_ITEMS || records.contains(&item.seq))
+    {
+        let (_, item) = rest.remove(i);
         let day = date(setting.day(item.at));
         text.push_str(&format!("\n{day} — {}", item.text));
         records.extend(item.records);
@@ -186,17 +220,18 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     };
     let mut lived: Vec<_> = life.known.get(agent)?.iter().filter(own).collect();
     lived.sort_by_key(|k| (k.occurred, k.seq));
-    let day = setting.day(lived.last()?.occurred);
+    // From the last waking after which something happened, however late the night got.
+    let last = lived.last()?.occurred;
+    let wakings = life.woke.get(agent).map_or(&[][..], Vec::as_slice);
+    let woke = wakings.iter().rev().find(|t| **t <= last).copied();
+    let since = lived.partition_point(|k| k.occurred < woke.unwrap_or(0));
+    let day = setting.day(lived[since].occurred);
     let mut records = BTreeSet::new();
     let mut events = BTreeSet::new();
     let mut left = DAY;
     let mut done = vec![];
     // What they wrote of something later replaces what they had set out to do.
-    for k in lived
-        .iter()
-        .rev()
-        .filter(|k| setting.day(k.occurred) == day)
-    {
+    for k in lived[since..].iter().rev() {
         let long = k.what.chars().count();
         if events.insert(k.event) && (long <= left || done.is_empty()) {
             left = left.saturating_sub(long);
@@ -217,37 +252,43 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     }
     done.reverse();
 
-    let mut ahead: Vec<_> = life
-        .plans
-        .values()
-        .filter(|p| p.agents.iter().any(|a| a == agent))
-        .filter(|p| matches!(p.state, PlanState::Open | PlanState::Held))
-        .collect();
-    ahead.sort_by_key(|p| p.next.as_ref().map_or(Ms::MAX, |n| n.at));
-    let mut open = String::new();
-    for plan in ahead.into_iter().take(MAX_ITEMS) {
-        records.extend(plan.trail.last());
-        open.push_str(&format!("\n- {}", plan.aim));
-        if plan.aim.ends_with(char::is_alphanumeric) {
-            open.push('.');
+    let mine = |p: &&Plan| p.agents.iter().any(|a| a == agent);
+    let mut plans: Vec<_> = life.plans.values().filter(mine).collect();
+    plans.sort_by_key(|p| p.next.as_ref().map_or(Ms::MAX, |n| n.at));
+    let live = |p: &Plan| matches!(p.state, PlanState::Open | PlanState::Held);
+    let (mut ahead, mut over): (Vec<_>, Vec<_>) = (vec![], vec![]);
+    // A record given here counts as told, so whatever it did to other plans is given with it.
+    while let Some(i) = plans.iter().position(|p| {
+        let new = status(p).is_some() && p.trail.last().is_some_and(|s| records.contains(s));
+        new || (live(p) && ahead.len() < MAX_ITEMS)
+    }) {
+        let plan = plans.remove(i);
+        records.extend(sources(plan));
+        if live(plan) {
+            ahead.push(plan);
+        } else {
+            over.push(plan);
         }
+    }
+    let mut open = String::new();
+    for plan in ahead {
+        open.push_str(&format!("\n- {}", sentence(&plan.aim)));
         for other in plan.agents.iter().filter(|a| *a != agent) {
-            let name = setting
-                .person(other)
-                .filter(|_| known::knows_name(setting, life, agent, other))
-                .map_or("someone whose name you do not know", |p| &p.name);
+            let name = called(setting, life, agent, other);
             open.push_str(&format!(" Together with {name}."));
         }
         let kept = plan.kept.last().and_then(|seq| {
             let step = lived.iter().find(|k| k.seq == *seq)?;
-            Some((*seq, setting.stamp(step.occurred)))
+            Some(setting.stamp(step.occurred))
         });
-        if let Some((seq, when)) = kept {
-            records.insert(seq);
+        if let Some(when) = kept {
             open.push_str(&format!(" A step of it was done on {when}."));
         }
         if plan.unanswered.is_some() {
             open.push_str(" Its last step did not happen.");
+        }
+        if plan.state == PlanState::Held {
+            open.push_str(" On hold since a gap.");
         }
         match &plan.next {
             Some(next) => open.push_str(&format!(
@@ -259,19 +300,18 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
             None => open.push_str(" No time is set."),
         }
     }
-    // A record given here counts as told, so what it changed between people goes with it.
     let felt: String = life
         .bonds
         .iter()
         .filter(|b| b.from == agent && records.contains(&b.seq))
-        .filter_map(|b| {
-            let other = setting.person(&b.toward)?;
-            Some(format!(
-                "\n- You felt {} {}: {}",
+        .map(|b| {
+            format!(
+                "\n- {}: You felt {} {}: {}",
+                setting.stamp(b.at),
                 change(b.way),
-                other.name,
+                called(setting, life, agent, &b.toward),
                 b.note
-            ))
+            )
         })
         .collect();
     let mut text = format!(
@@ -285,6 +325,13 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     if !open.is_empty() {
         text.push_str("\nStill open:");
         text.push_str(&open);
+    }
+    if !over.is_empty() {
+        text.push_str("\nNo longer open:");
+    }
+    for plan in over {
+        let how = status(plan).map_or("", |(_, how)| how);
+        text.push_str(&format!("\n- {how}: {}", ended(plan)));
     }
     Some(note(text, records))
 }

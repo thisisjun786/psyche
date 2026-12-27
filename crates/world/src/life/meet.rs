@@ -31,6 +31,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 life.meeting = Some(Running {
                     open: o.clone(),
                     turns: vec![],
+                    records: vec![],
                 });
             }
         }
@@ -49,6 +50,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 && let Some(r) = &mut life.meeting
             {
                 r.turns.push(t.clone());
+                r.records.push(entry.seq);
             }
         }
         Body::Close(c) => {

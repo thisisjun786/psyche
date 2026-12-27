@@ -282,10 +282,11 @@ fn only_known_mentions_become_the_listeners_hearsay() {
 #[test]
 fn how_one_spoke_is_kept_only_when_it_quotes_nobody() {
     let mut s = setting();
-    s.rules.turns = 2;
+    s.rules.turns = 3;
     let mut l = start(&s);
     speak(&s, &mut l, say("The boat left the pier before six."));
     speak(&s, &mut l, say("Really?"));
+    speak(&s, &mut l, say("네"));
     let kept = |note: &str| {
         let mut one = side("Fine.");
         one["manner"] = json!(note);
@@ -297,6 +298,9 @@ fn how_one_spoke_is_kept_only_when_it_quotes_nobody() {
     assert!(!kept("The boat left the pier before six."));
     assert!(!kept("Said the boat left the pier before six, politely."));
     assert!(!kept("Really?"));
+    assert!(!kept("I whispered “Really?” to Reed."));
+    assert!(!kept("“네” 하고 짧게 답했다."));
+    assert!(kept("네가 먼저 놓아서 편하게 말했다."));
 }
 
 #[test]

@@ -305,15 +305,20 @@ fn three_recent_items_put_a_bond_before_a_same_day_miss() {
 #[test]
 fn today_pairs_current_place_with_that_day_only() {
     let s = setting();
+    let (key, _, Body::Wake(mut woke)) = wake(vec![]) else {
+        panic!("expected a waking");
+    };
+    woke.at = at(1, 0, 0);
     let life = fold(
         &s,
         &[
             trip(0, "Mended nets.", Outcome::Went),
+            (key, woke.at, Body::Wake(woke)),
             trip(1, "Drew maps.", Outcome::Went),
         ],
     );
     let note = today(&s, &life, "reed").unwrap();
-    assert_eq!(numbers(&note), [2].into());
+    assert_eq!(numbers(&note), [3].into());
     assert_eq!(note.seen, Seen::ModelOnly);
     assert!(note.text.contains("pier") && note.text.contains("Drew maps."));
     assert!(!note.text.contains("nets"));
@@ -390,6 +395,112 @@ fn a_plan_whose_step_was_kept_is_open_but_not_undone() {
     let (_, open) = text.split_once("Still open").unwrap();
     assert!(open.contains("Chart the bay. A step of it was done on 2026-03-02 Monday 00:05."));
     assert!(!text.contains("not done yet"));
+}
+
+fn new_plan(aim: &str) -> PlanMove {
+    PlanMove::New {
+        aim: aim.into(),
+        next: None,
+    }
+}
+
+#[test]
+fn what_a_cited_record_ended_or_held_is_shown_with_it() {
+    let mut s = setting();
+    s.promises = vec![promise("Chart")];
+    s.promises[0].next.at = at(2, 0, 5);
+    let swap = wake(vec![
+        PlanMove::Drop {
+            plan: "promise#0".into(),
+            why: "No ink.".into(),
+        },
+        new_plan("Coffee"),
+    ]);
+    let nets = trip(0, "Mended nets.", Outcome::Went);
+    let life = fold(&s, &[nets.clone(), swap.clone()]);
+    let note = today(&s, &life, "reed").unwrap();
+    // The aim came from the waking, which also gave the other plan up.
+    assert_eq!(numbers(&note), [1, 2].into());
+    assert!(note.text.contains("Coffee.") && note.text.contains("Dropped: Chart. No ink."));
+    assert!(tell(&s, &life, "reed", &numbers(&note)).is_none());
+
+    let gap = Body::Gap(Gap {
+        from: at(1, 8, 0),
+        to: at(3, 0, 0),
+    });
+    let life = fold(
+        &s,
+        &[nets.clone(), ("gap".into(), at(3, 0, 0), gap.clone())],
+    );
+    let text = today(&s, &life, "reed").unwrap().text;
+    assert!(text.contains("Chart. On hold since a gap."), "{text}");
+
+    // One gap holds more plans than a note has items.
+    s.promises = ["Ale", "Bread", "Corn", "Dill"].map(promise).to_vec();
+    for p in &mut s.promises {
+        p.next.at = at(2, 0, 5);
+    }
+    let life = fold(&s, &[nets, ("gap".into(), at(3, 0, 0), gap)]);
+    for note in [
+        today(&s, &life, "reed").unwrap(),
+        tell(&s, &life, "reed", &BTreeSet::new()).unwrap(),
+    ] {
+        for aim in ["Ale", "Bread", "Corn", "Dill"] {
+            assert!(note.text.contains(aim), "{aim} is lost: {}", note.text);
+        }
+    }
+}
+
+#[test]
+fn a_change_of_heart_names_nobody_whose_name_is_unknown() {
+    let mut s = setting();
+    s.ties.clear();
+    s.cast.iter_mut().find(|p| p.id == "kite").unwrap().name = "Maribel".into();
+    let mut life = fold(&s, &[trip(0, "Nodded back.", Outcome::Went)]);
+    life.bonds.push(shift(1, 1));
+    let notes = |life: &Life| {
+        let told = tell(&s, life, "reed", &BTreeSet::new()).unwrap();
+        [today(&s, life, "reed").unwrap(), told]
+    };
+    for note in notes(&life) {
+        assert!(
+            note.text
+                .contains("closer to someone whose name you do not know")
+        );
+        assert!(!note.text.contains("Maribel"));
+    }
+    life.met.insert(("reed".into(), "kite".into()));
+    for note in notes(&life) {
+        assert!(note.text.contains("closer to Maribel"));
+    }
+}
+
+#[test]
+fn a_day_lasts_from_waking_to_sleep_even_past_midnight() {
+    let s = setting();
+    let out = |day, hour, what: &str| {
+        let (_, _, body) = trip(day, what, Outcome::Went);
+        let Body::Tick(mut tick) = body else {
+            panic!("expected a tick");
+        };
+        tick.at = at(day, hour, 0);
+        (tick.verdicts[0].attempt.at, tick.verdicts[0].attempt.until) = (tick.at, tick.at + HOUR);
+        (format!("tick/{}", tick.at), tick.at, Body::Tick(tick))
+    };
+    let steps = [
+        out(0, 9, "Slept in."),
+        wake(vec![]),
+        out(1, 23, "Watched the lamp."),
+        out(2, 0, "Walked home."),
+    ];
+    let text = today(&s, &fold(&s, &steps), "reed").unwrap().text;
+    assert!(text.contains("Your day, 2026-03-03:"));
+    assert!(text.contains("Tuesday 23:00, pier: Watched the lamp."));
+    assert!(text.contains("Wednesday 00:00, pier: Walked home."));
+    assert!(!text.contains("Slept in."));
+    // Nothing has happened yet since they woke, so the day before still stands.
+    let text = today(&s, &fold(&s, &steps[..2]), "reed").unwrap().text;
+    assert!(text.contains("Your day, 2026-03-02:") && text.contains("Slept in."));
 }
 
 #[test]

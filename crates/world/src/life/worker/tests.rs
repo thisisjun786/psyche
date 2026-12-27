@@ -219,13 +219,22 @@ fn life_goes_on_whichever_record_is_withdrawn() {
     let kinds: std::collections::BTreeSet<_> =
         seat.rows.iter().map(|r| r.proposal.kind.clone()).collect();
     assert!(kinds.len() >= 7, "{kinds:?}");
+    let of = |kind: &'static str| seat.rows.iter().filter(move |r| r.proposal.kind == kind);
+    let lines: Vec<_> = of("life_turn")
+        .map(|r| format!("record:{}", r.seq))
+        .collect();
+    let end = &of("life_close").next().unwrap().proposal.made_from;
+    assert!(!lines.is_empty() && end.iter().map(|s| &s.id).eq(&lines));
     for seq in 1..=seat.done.len() as Seq {
         let mut left = seat.clone();
-        left.rows.retain(|r| r.seq != seq);
-        left.withdrawn = Some(SourceRef {
+        let gone = SourceRef {
             id: format!("record:{seq}"),
             revision: 1,
-        });
+        };
+        // The seat takes along what was made from it.
+        left.rows
+            .retain(|r| r.seq != seq && !r.proposal.made_from.contains(&gone));
+        left.withdrawn = Some(gone.clone());
         let mail = seat.keys[&seq].0.starts_with("in/");
         go_on(&mut left, &setting, &mut now.clone(), 20);
         let stuck = left.keys.values().find(|key| key.0.ends_with("/after/2"));

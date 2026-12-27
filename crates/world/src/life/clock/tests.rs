@@ -527,6 +527,7 @@ fn meeting() -> (Sim, Open) {
     sim.life.meeting = Some(Running {
         open: open.clone(),
         turns: vec![],
+        records: vec![],
     });
     (sim, open)
 }

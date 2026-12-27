@@ -1080,9 +1080,9 @@
         258
       ],
       "proof": {
-        "commit": "eb4e6a026980e25897421e6b255cce65f708cb87",
+        "commit": "849b92b104b81df4c8d0b146ded2a2624fcf34e9",
         "checked_at": "2026-12-28",
-        "evidence": "cargo nextest --workspace 1981 passed (1990 with test-embed), doctests 15, PostgreSQL 20. recall::conformance::lineage, rendering, period::tests::time, page::tests::history and 4 CI checks passed."
+        "evidence": "cargo nextest --workspace 2031 passed, doctests 16, PostgreSQL 20. Opening privacy, edition-only sources, lineage, correction, unknown order and late facts, 4 CI checks passed."
       }
     },
     {

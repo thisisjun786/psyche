@@ -317,7 +317,7 @@ fn today_pairs_current_place_with_that_day_only() {
     assert_eq!(note.seen, Seen::ModelOnly);
     assert!(note.text.contains("pier") && note.text.contains("Drew maps."));
     assert!(!note.text.contains("nets"));
-    assert!(note.text.contains("you are reed") && note.text.contains("Fiction"));
+    assert!(note.text.contains("you live as reed") && note.text.contains("Fiction"));
     assert_eq!(today(&s, &life, "kite"), None);
 }
 

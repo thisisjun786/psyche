@@ -45,21 +45,41 @@ def test_only_main_can_publish_and_only_the_summary_can_be_committed():
     assert "--auto" in merge["run"] and "--match-head-commit" in merge["run"]
 
 
+@pytest.mark.parametrize("option", [None, "--root", "--repo"])
 @pytest.mark.parametrize("publish", [False, True])
-def test_the_renderer_and_verifier_use_the_same_output(tmp_path, publish):
-    # Record the CLI boundary without fetching the external toolkit during unit tests.
+def test_the_renderer_and_verifier_use_the_same_checkout(tmp_path, option, publish):
+    # Record each CLI argument without fetching the toolkit during unit tests.
     script = ROOT / "scripts/ci/check_design_map.sh"
+    root = str(tmp_path / "other checkout") if option else "."
+    args = [option, root] if option else []
+    if publish:
+        args.insert(0, "--write-doc")
     result = subprocess.run(
-        ["bash", "-c", """
+        ["bash", "-c", r"""
             git() { return 0; }
-            node() { shift; echo "$@"; }
+            node() { shift; printf '%s\t' "$@"; echo; }
             source "$0"
-        """, str(script), *(["--write-doc"] if publish else [])],
+        """, str(script), *args],
         env={**os.environ, "RUNNER_TEMP": str(tmp_path)},
         text=True, capture_output=True, check=True,
     )
-    check, build, verify = result.stdout.splitlines()
-    doc = "docs/DESIGN-MAP.md" if publish else str(tmp_path / "DESIGN-MAP.md")
-    assert check == "check --dir ."
-    assert build.startswith("build ") and f"--write-doc --doc {doc}" in build
-    assert verify == f"check --dir . --check-doc --doc {doc}"
+    check, build, verify = [line.rstrip().split("\t") for line in result.stdout.splitlines()]
+    assert check == ["check", "--dir", root]
+    assert build[:3] == ["build", "--dir", root]
+    assert "--write-doc" in build
+    doc = build[build.index("--doc") + 1]
+    if publish:
+        assert doc == "docs/DESIGN-MAP.md"
+    else:
+        assert Path(doc).is_relative_to(tmp_path)
+    assert verify == ["check", "--dir", root, "--check-doc", "--doc", doc]
+
+
+@pytest.mark.parametrize("args", [["--root"], ["--repo", "--write-doc"], ["--unknown"]])
+def test_bad_arguments_never_fall_back_to_the_current_checkout(args):
+    result = subprocess.run(
+        ["bash", "-c", 'git() { exit 99; }; source "$0"', str(ROOT / "scripts/ci/check_design_map.sh"), *args],
+        text=True, capture_output=True,
+    )
+    assert result.returncode == 2
+    assert "Usage:" in result.stderr

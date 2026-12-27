@@ -158,11 +158,14 @@ pub fn continues_line(text: &str) -> bool {
     {
         return true;
     }
-    // A tag or anchor can stand on its own line, follow a colon directly,
-    // or follow a displayed line number. Leave its spelling to the writer.
-    tail.split_whitespace()
-        .next_back()
-        .is_some_and(|word| word.split([':', '|']).any(|s| s.starts_with(['!', '&'])))
+    // Look back to the colon, even across newlines. The writer accepts
+    // marks on either side of a displayed line number. A trailing "!"
+    // in ordinary prose has no such field context.
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| {
+        let marks = format!(r"(?:\s*{}){{0,2}}", super::YAML_MARK);
+        Regex::new(&format!(r"(?i):{marks}(?:\s*\n\d+\|{marks})?\z")).unwrap()
+    });
+    MARKS.is_match(tail)
 }
 
 /// Bytes a stream can forget after emitting unchanged, decided prose.

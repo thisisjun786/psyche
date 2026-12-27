@@ -72,6 +72,8 @@ fn yaml_and_korean_fields_stay_decidable_across_every_split() {
         "\"password\":\n  !!str\n  \"summer\"\n",
         "\"password\": &K\n  \"summer\"\n",
         "1|\"password\":\n2|&pw\n  \"summer\"\n",
+        "\"password\": !\n  \"summer\"\n",
+        "\"password\": &pw\n2|!!str\n  \"summer\"\n",
         "key: !!str a1BC23delta\n",
         "token: &pw one more word\n",
         "fn f(token: &mut String, key: &dyn Name) {}\n",
@@ -175,6 +177,17 @@ fn gated_reader_gets_each_decided_delta() {
         "https://example.org/path/"
     );
     assert_eq!(stream.finish(), "");
+}
+
+#[test]
+fn standalone_punctuation_does_not_join_the_next_line() {
+    for heading in ["", "Résumé : "] {
+        let line = format!("{heading}{}Bravo\u{202f}!\n", "Bonjour. ".repeat(60));
+        let mut stream = StreamingMasker::new(vec![]);
+        assert_eq!(stream.push(&line), line);
+        assert_eq!(stream.push("OK.\n"), "OK.\n");
+        assert_eq!(stream.finish(), "");
+    }
 }
 
 #[test]

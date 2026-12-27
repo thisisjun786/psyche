@@ -1,6 +1,6 @@
 # Core sources
 
-Psyche Core is planned. `core/` holds parts of the original server that it can build on. The [workspace](../Cargo.toml) excludes this package because it [does not build yet](../docs/development/not-running-yet.md). Read the [core docs](../docs/core/README.md) and the guide in the folder you edit.
+`core/` holds legacy parts of LINA's server kept until remaining pieces finish migrating. The [workspace](../Cargo.toml) excludes this package because it [does not build yet](../docs/development/not-running-yet.md). The live built-in core is [`apps/psyche-core/`](../apps/psyche-core/README.md).
 
 ## Structure
 
@@ -14,7 +14,7 @@ Psyche Core is planned. `core/` holds parts of the original server that it can b
 | [`src/platform/`](src/platform/AGENTS.md) | Models, assets, settings and crypto |
 | `src/cli.rs` | Storage commands in `crates/storage/src/cli/` |
 | [`tests/`](tests/AGENTS.md) | Integration tests and their harness |
-| `crates/cognition/benches/` | Opt-in timings ([bench.md](../docs/core/bench.md)). No test run builds them. |
+| `crates/cognition/benches/` | Opt-in timings. No test run builds them. |
 
 ## Where to look
 

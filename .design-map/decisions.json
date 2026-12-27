@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "three-layer-slot-core-engine-boundary",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "엔진·코어 슬롯·제품 코어의 세 층과 작업 조율의 소유권",
+      "now": "엔진(하위 실행 하네스·런타임)과 코어 슬롯(빈자리·연결 규격)은 MIT다. 슬롯에 꽂는 프시케 코어(SUL 1.0, apps/psyche-core/)나 LINA Core가 OMH/OMO식 에이전트 조율을 맡는다.",
+      "item_ids": [
+        "core-slot/product-contract-host-api",
+        "core-slot/propose-commit-safety",
+        "psyche-core/reference-assembly",
+        "psyche-core/work-orchestration",
+        "pillar/licence-boundary"
+      ]
+    },
+    {
+      "id": "pieria-builtin-dialogue",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "대담 기능은 피에리아에 내장하지 않고 라르낙스가 맡는다",
+      "now": "대담은 라르낙스의 공식 스킬·워크플로로 제공한다. 에이전트의 주된 행동은 피에리아에 두되 대담 기능은 넣지 않는다.",
+      "item_ids": [
+        "pieria/role-prompt-assembly",
+        "pieria/behavior-adaptation",
+        "larnax/design-map-integration"
+      ]
+    },
+    {
+      "id": "design-map-absorbed-into-larnax",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "design-map 레포와 공통 CI 키트를 라르낙스·프시케로 완전 흡수",
+      "now": "대담표·설계 지도·결정 피드·겉핥기 방지 게이트와 공통 CI 키트를 모두 프시케 안으로 옮긴다. 그 전에는 고정 판본을 재사용해 CI를 유지하고 통합 단계에서 일괄 이관한다.",
+      "item_ids": [
+        "larnax/design-map-integration",
+        "larnax/agent-skills-layers",
+        "pillar/ci-cd-delivery-gate"
+      ]
+    },
+    {
+      "id": "psyche-default-preset",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "프시케 코어 기본 프리셋 확정: '나비' 모이라이 에이전트와 작은 기본 세계",
+      "now": "'나비'의 과거·현재·미래 세 축을 한 인격에 모은 차분한 자비스형 범용 에이전트가, LINA와 무관한 작은 세계에서 엔진의 역할을 소개한다. 세계와 감정은 끌 수 있다.",
+      "item_ids": [
+        "psyche-core/reference-assembly"
+      ]
+    },
+    {
+      "id": "pieria-no-practical-agents",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "피에리아 엔진에는 실무 에이전트를 두지 않는다",
+      "now": "피에리아(MIT)는 특정 직무나 실무 에이전트를 품지 않는다. 프시케 코어에 임시로 박힌 코딩 실무자 Core는 제품 계약 폴더에서 읽는 방식으로 교체한다.",
+      "item_ids": [
+        "pieria/role-prompt-assembly",
+        "psyche-core/reference-assembly"
+      ]
+    },
+    {
+      "id": "riya-official-name",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "7번째 엔진의 공식 이름은 RIYA(리야)",
+      "now": "모델 게이트웨이 엔진의 공식 이름을 RIYA(리야)로 확정하고 임시·미정 표기를 없앤다. 상표 충돌 점검과 용어 통일은 공개 전에 마친다.",
+      "item_ids": [
+        "riya/core-routed-gateway",
+        "pillar/naming-positioning"
+      ]
+    },
+    {
+      "id": "ci-omo-one-ci-no-merge-queue",
+      "kind": "decided",
+      "date": "2026-12-27",
+      "title": "Merge Queue 없는 빠른 PR · 2회 재현 자동 롤백 · Scope Canary 표준",
+      "now": "PR은 2~3분대 빠른 레인으로 즉시 머지하고, main에서 2회 재현된 실패는 자동 롤백하며 스킵 누락은 Scope Canary로 환류한다. 공통 워크플로는 프시케로 흡수하기 전까지 design-map에서 재사용한다.",
+      "item_ids": [
+        "pillar/ci-cd-delivery-gate"
+      ]
+    },
+    {
+      "id": "ci-fast-lanes-and-irreversible-notice",
+      "kind": "decided",
+      "date": "2026-12-27",
+      "title": "CI 경로별 빠른 레인 · 병렬 Rust · 비가역 변경 요약 알림 정책",
+      "now": "PR은 psyche_lanes.py로 영향 레인만 병렬 실행(nextest·rust-cache)하고 비가역 경계 변경은 Step Summary 경고로 알린다. main 푸시·dispatch·빈 diff는 전체 실행한다.",
+      "item_ids": [
+        "pillar/ci-cd-delivery-gate",
+        "pillar/version-compat"
+      ]
+    },
+    {
+      "id": "honcho-peer-card-dreamer-depth",
+      "kind": "decided",
+      "date": "2026-12-27",
+      "title": "모이라이 Honcho 피어카드·2단계 Dreamer 추론 깊이 필수화",
+      "now": "관찰자×대상 피어카드와 2단계 LLM Dreamer(연역→귀납) 없이 키워드·벡터 회상만 붙이는 구현은 shallow로 판정하고 완료를 금지한다.",
+      "item_ids": [
+        "moirai/honcho-peer-reasoning",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "constitutional-adr-and-design-map",
+      "kind": "decided",
+      "date": "2026-12-27",
+      "title": "헌법 ADR 전용 및 .design-map 단일 진실원 정책 채택",
+      "now": "docs/decisions/에는 되돌리기 어려운 헌법 경계 ADR 8건만 유지하고, 기능 스펙·겉핥기 방지 기준은 .design-map/map.json으로 일원화한다.",
+      "item_ids": [
+        "pillar/version-compat",
+        "pillar/licence-boundary",
+        "pillar/naming-positioning"
+      ]
+    },
+    {
+      "id": "moirai-owns-taste-and-emotion",
+      "kind": "changed",
+      "date": "2026-12-26",
+      "title": "취향·감정·친밀감 소유권을 크래들에서 모이라이로 이전",
+      "was": "취향 형성, 다툼 뒤 감정 변화, 사용자와의 친밀감 변화를 크래들(월드)의 책임 범위에 두었다.",
+      "now": "크래들은 일어난 사건 원본만 남기고, 그로 인한 취향·감정·우정·친밀감 변화는 모이라이가 맡는다. 월드를 꺼도 관계는 유지된다.",
+      "item_ids": [
+        "moirai/honcho-peer-reasoning",
+        "cradle/people-autonomous-life"
+      ]
+    },
+    {
+      "id": "forget-keeps-world-events",
+      "kind": "changed",
+      "date": "2026-12-26",
+      "title": "철회 시 월드 사건 원본은 유지하고 원문·직접 파생만 삭제",
+      "was": "잊기로 한 원문을 드러내거나 민감한 사실을 담은 월드 사건까지 함께 철회하기로 했었다.",
+      "now": "월드에서 벌어진 사건 자체는 되감지 않고, 철회 요청된 원문과 그 원문에서 직접 파생된 복사본·요약·인용만 삭제한다.",
+      "item_ids": [
+        "moirai/hindsight-recall",
+        "mnemosyne/pg-single-backup",
+        "cradle/people-autonomous-life"
+      ]
+    },
+    {
+      "id": "psyche-core-slot-separation",
+      "kind": "changed",
+      "date": "2026-12-26",
+      "title": "제품 코어를 프시케 규격 슬롯으로 분리",
+      "was": "단일 코어를 프시케 시스템 밖에 고정 배치하고, 역할 분담과 다중 기기 관리까지 한곳에 묶어 두었다.",
+      "now": "프시케가 코어 슬롯 규격과 7개 엔진을 제공하고, 각 제품은 규격에 맞는 자체 코어를 붙여 쓴다. 다중 기기·제품 역할은 호스트 제품이 맡는다.",
+      "item_ids": [
+        "core-slot/product-contract-host-api",
+        "core-slot/propose-commit-safety",
+        "pieria/role-prompt-assembly"
+      ]
+    },
+    {
+      "id": "psyche-standalone-first",
+      "kind": "changed",
+      "date": "2026-12-26",
+      "title": "프시케 단독 완결 및 워크스페이스 일괄 분리",
+      "was": "기존 저장소에서 엔진을 하나씩 옮긴 뒤 관문 직전에 분리할 계획이었다.",
+      "now": "프시케 코드를 독립 저장소로 먼저 옮기고, 외부 제품 없이 혼자 동작하는 Rust 워크스페이스와 코어 규격을 1단계에서 완성한다.",
+      "item_ids": [
+        "icarus/rust-session-loop",
+        "core-slot/product-contract-host-api",
+        "pillar/naming-positioning"
+      ]
+    },
+    {
+      "id": "riya-core-routed-gateway",
+      "kind": "decided",
+      "date": "2026-12-26",
+      "title": "모델 게이트웨이는 코어 지정 경로 전달과 영수증에 집중",
+      "now": "모델·계정 선택은 코어가 결정하고 게이트웨이 모듈은 전달·사용량 영수증 반환만 맡는다. 임의 모델 폴백은 금지한다.",
+      "item_ids": [
+        "riya/core-routed-gateway",
+        "pillar/cost-model-tier"
+      ]
+    },
+    {
+      "id": "cheap-model-paired-eval-gate",
+      "kind": "decided",
+      "date": "2026-12-26",
+      "title": "싼 모델 페어 비교 기반 품질 채택 기준",
+      "now": "새 추론·회상 방식은 저렴한 모델 페어 비교에서 개선이 확인될 때만 채택하며, 동일 조건의 회귀 지표와 후퇴 사례를 함께 기록한다.",
+      "item_ids": [
+        "pillar/eval-and-trace",
+        "pillar/cost-model-tier"
+      ]
+    }
+  ]
+}

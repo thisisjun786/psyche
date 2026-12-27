@@ -212,6 +212,10 @@ def test_only_trusted_code_receives_write_permissions():
     ci = loader.load(WORKFLOWS / "ci.yml")
     for job in ci["jobs"].values():
         assert "write" not in job.get("permissions", ci["permissions"]).values()
-        checkout = job["steps"][0]["with"]
-        assert checkout["persist-credentials"] is False
-        assert checkout["ref"] == "${{ inputs.target || github.sha }}"
+        checkouts = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
+        if checkouts:
+            for step in checkouts:
+                assert step["with"]["persist-credentials"] is False
+                assert step["with"]["ref"] == "${{ inputs.target || github.sha }}"
+        else:
+            assert all("uses" not in s for s in job["steps"])

@@ -1,6 +1,6 @@
 # 0015. An unknown outcome is checked before it is repeated
 
-**Accepted** · [Decision index](README.md) · [Outward acts](../core/goals.md#outward-acts-goalsacts)
+**Accepted** · [Decision index](README.md)
 
 ## The choice
 
@@ -22,7 +22,7 @@ The core needs a third state beside done and failed. It records an act before th
 
 The core cannot read any receiving service yet, so it cannot make the check itself. For acts that need approval, it asks the person whether the act was done or should be done again. Choosing to do it again is not an approval. The new attempt gets [its own card](0013-approve-the-exact-act.md), which warns about a duplicate.
 
-When work moves to another machine, only the new run's result counts. A late result from the first machine should still be compared with it. Today the core [rejects the late result](../core/nodes.md#long-runs-and-stops) without comparing them.
+When work moves to another machine, only the new run's result counts. A late result from the first machine should still be compared with it. Today the core rejects the late result without comparing them.
 
 Nobody has yet cut the connection to a real service just before and just after it accepts a request, or restarted the core between the two. Such a test must count what the service received, because LINA's own completion mark can be wrong.
 

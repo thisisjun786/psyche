@@ -65,7 +65,7 @@ def test_seat_pg_can_use_types_outlets_and_runtime(workspace: Path) -> None:
 
 def test_core_can_select_the_postgres_seat(workspace: Path) -> None:
     crate(workspace / "crates/seat-pg", "psyche-seat-pg")
-    crate(workspace / "crates/core", "psyche-core", 'psyche-seat-pg = { path = "../seat-pg" }')
+    crate(workspace / "apps/psyche-core", "psyche-core", 'psyche-seat-pg = { path = "../../crates/seat-pg" }')
     assert check_icarus_layers.check_repo(workspace) == []
 
 
@@ -95,7 +95,7 @@ def test_mind_backends_can_use_outlets_and_cognition_only(workspace: Path, name:
                for error in check_icarus_layers.check_repo(workspace))
 
 
-@pytest.mark.parametrize("folder", ["core", "crates/core", "crates/core/controller"])
+@pytest.mark.parametrize("folder", ["core", "apps/psyche-core", "apps/psyche-core/controller"])
 @pytest.mark.parametrize("section, kind", [
     ("", "normal"),
     ("[dev-dependencies]", "dev"),
@@ -103,8 +103,8 @@ def test_mind_backends_can_use_outlets_and_cognition_only(workspace: Path, name:
     ("[target.'cfg(windows)'.dependencies]", "normal"),
 ])
 def test_every_engine_must_build_without_the_core(workspace: Path, folder: str, section: str, kind: str) -> None:
-    if folder == "crates/core/controller":
-        crate(workspace / "crates/core", "showroom")
+    if folder == "apps/psyche-core/controller":
+        crate(workspace / "apps/psyche-core", "showroom")
     crate(workspace / folder, "example-agent")
     crate(workspace / "crates/storage", "storage",
           f'{section}\napp = {{ package = "example-agent", path = "../../{folder}" }}')
@@ -121,8 +121,8 @@ def test_an_independent_workspace_cannot_import_the_core(workspace: Path) -> Non
 
 def test_the_showroom_can_assemble_engines_and_core_parts(workspace: Path) -> None:
     crate(workspace / "core", "original-core")
-    crate(workspace / "crates/core", "example-agent",
-          'original-core = { path = "../../core" }\npsyche-loop = { path = "../loop" }')
+    crate(workspace / "apps/psyche-core", "example-agent",
+          'original-core = { path = "../../core" }\npsyche-loop = { path = "../../crates/loop" }')
     assert check_icarus_layers.check_repo(workspace) == []
 
 
@@ -131,11 +131,11 @@ def test_the_showroom_can_assemble_engines_and_core_parts(workspace: Path) -> No
 def test_no_workspace_member_can_import_the_application(
     workspace: Path, owner: str, section: str,
 ) -> None:
-    crate(workspace / "crates/core", "psyche-core", 'psyche-types.workspace = true')
+    crate(workspace / "apps/psyche-core", "psyche-core", 'psyche-types.workspace = true')
     crate(workspace / "crates/other", "psyche-other")
     assert check_icarus_layers.check_repo(workspace) == []
     header = "" if section == "dependencies" else f"[{section}]\n"
-    add(workspace, owner, header + 'app = { package = "psyche-core", path = "../core" }')
+    add(workspace, owner, header + 'app = { package = "psyche-core", path = "../../apps/psyche-core" }')
     errors = check_icarus_layers.check_repo(workspace)
     assert any(f"psyche-{owner} -> psyche-core as app" in error for error in errors)
 

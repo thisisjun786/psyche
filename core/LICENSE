@@ -3,7 +3,7 @@ Copyright (c) 2026 LINA
 ## Which license applies
 
 The Sustainable Use License below covers Psyche Core, the built-in
-example core and terminal app planned for crates/core/, and LINA's work
+example core and terminal app in apps/psyche-core/, and LINA's work
 in today's core/ except its ten MIT-marked engine files. The root LICENSE
 covers those files and the slot where a product plugs in its core.
 Third-party material retains its own terms and notices.

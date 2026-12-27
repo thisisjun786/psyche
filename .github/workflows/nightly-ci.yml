@@ -1,6 +1,7 @@
 name: Report scheduled CI
 on:
-  workflow_run:
+  # Guards event == 'schedule' and checks out only the default branch.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [CI]
     types: [completed]
 

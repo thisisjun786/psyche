@@ -6,4 +6,4 @@ The runtime requests each model call. The gateway will send it to the model and 
 
 If the chosen model or account is unavailable, the gateway reports the failure. Only the core can decide to switch models or accounts, retry or stop.
 
-[How Psyche connects to models](../docs/decisions/0036-riya-connects-models.md)
+[How the engines and core share responsibility](../docs/decisions/0034-psyche-proposes-core-commits.md)

@@ -1,0 +1,11 @@
+{
+  "ref": "agent-skills",
+  "kind": "코드 대조",
+  "date": "2026-12-21",
+  "finding": "참조 검증기는 이름 64자, 설명 1024자, 호환성 문구 500자의 상한을 검사한다. 호환성 필드는 문자열이어야 한다.",
+  "takeaway": "이름·설명·호환성 필드에 명시적 길이 상한과 타입 검사를 둔다.",
+  "avoid": "길이 검사를 통과한 설명이 실행 조건을 다 적었다고 믿지 않는다.",
+  "question": "형식상 유효하지만 실행 조건을 빠뜨린 설명을 어떻게 걸러낼까?",
+  "limit": "호환성 문구가 길이 검사를 통과해도 필요한 실행 환경을 빠짐없이 적었다는 뜻은 아니다.",
+  "url": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L25-L177"
+}

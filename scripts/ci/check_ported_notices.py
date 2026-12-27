@@ -22,7 +22,7 @@ COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer"
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
 SPDX = re.compile(r"SPDX-Licen[cs]e-Identifier:\s*([^\n]*?)\s*(?:-->|\*/)?\s*$", re.IGNORECASE)
-CORE = ("core/", "crates/core/")
+CORE = ("core/", "apps/psyche-core/")
 SUL = "LicenseRef-Sustainable-Use-1.0"
 RETIRED = "LicenseRef-LINA-Module-1.1"
 MIT_SHA256 = "83fb719678bf5598f0d141fb5a9afca1d30825e25498760af1cf3cd0dd5aa726"
@@ -54,7 +54,7 @@ def check_terms(root: Path, tracked: set[str]) -> list[str]:
     elif hashlib.sha256(licence.read_bytes()).hexdigest() != MIT_SHA256:
         errors.append("LICENSE: expected plain MIT text. Restore it and keep scope notes in README.md and docs/licenses.md.")
     for folder in CORE:
-        if folder == "crates/core/" and not any(p.startswith(folder) for p in tracked):
+        if folder == "apps/psyche-core/" and not any(p.startswith(folder) for p in tracked):
             continue
         path = folder + "LICENSE"
         file = root / path
@@ -65,7 +65,7 @@ def check_terms(root: Path, tracked: set[str]) -> list[str]:
         _, heading, body = data.partition(TERMS)
         if hashlib.sha256(heading + body).hexdigest() != TERMS_SHA256:
             errors.append(f"{path}: differs from the text the owner approved. Restore the original terms.")
-        elif folder == "crates/core/" and (root / "core/LICENSE").is_file() and data != (root / "core/LICENSE").read_bytes():
+        elif folder == "apps/psyche-core/" and (root / "core/LICENSE").is_file() and data != (root / "core/LICENSE").read_bytes():
             errors.append(f"{path}: copy core/LICENSE including the scope note")
     for path in sorted(MIT_EXCEPTIONS - tracked):
         errors.append(f"{path}: missing MIT exception. Check its new location and update docs/licenses.md.")
@@ -202,7 +202,7 @@ def check(root: Path) -> list[str]:
             if path != RELEASE_LIST and path not in named_notices and path not in all_carried:
                 errors.append(f"{path}: no row of {TABLE} names it as a notice file")
             continue
-        if path in {"core/LICENSE", "crates/core/LICENSE"}:
+        if path in {"core/LICENSE", "apps/psyche-core/LICENSE"}:
             continue
         if not in_row and NOTICE_NAME.match(Path(path).name):
             errors.append(f"{path}: a licence, notice or source-record file outside every row of {TABLE}")

@@ -1,6 +1,6 @@
 # 0034. Psyche proposes, the core commits, and foundation engines keep what lasts
 
-**Accepted, partly built** · [Decision index](README.md) · Extends [0033](0033-psyche-system.md) · Extended by [0035](0035-lina-is-built-on-psyche.md) and [0036](0036-riya-connects-models.md)
+**Accepted, partly built** · [Decision index](README.md) · Extended by [0035](0035-lina-is-built-on-psyche.md)
 
 ## The choice
 
@@ -10,7 +10,7 @@ A person asks what changed in a new contract. The agent compares the two version
 
 1. The core wakes an engine and hands it only the material and permissions it may use.
 2. The engine thinks or acts within them and returns its result to the core.
-3. Only what the core has checked becomes a record. When an engine stops, identity, permissions, records and unfinished work are still there, even where [the product stops until the engine is back](0016-required-module-failure-stops-product.md).
+3. Only what the core has checked becomes a record. When an engine stops, identity, permissions, records and unfinished work are still there, even where the product stops until the engine is back.
 
 The Psyche System has seven engines. The runtime (`agent-runtime/`) is called Icarus. The other six form two groups.
 
@@ -24,7 +24,7 @@ The Psyche System has seven engines. The runtime (`agent-runtime/`) is called Ic
 
 **The method engine (Larnax)** lives in `crates/method/`. It finds the method that fits a request, puts the parts together, fixes their versions for the run, and tests a method before it is used again. The workflows, kits and skills are its material. Larnax never grants a permission, runs a tool or decides that work is done.
 
-**RIYA is the model gateway.** It carries each call to the model and account the core chose. It has [a decision of its own](0036-riya-connects-models.md) and no code yet.
+**RIYA is the model gateway.** It carries each call to the model and account the core chose. Its plan lives in [model-gateway/README.md](../../model-gateway/README.md) and it has no code yet.
 
 **What happened belongs to Cradle, and what it means to an agent belongs to Moirai.** Each engine decides its part. The core checks and commits both, and keeps no second copy of a World event among its work records. Two agents meet in a cafe: that is Cradle's. They grew closer: that is Moirai's. Affection for the person, friendship between agents, moods and tastes are therefore all Moirai's.
 
@@ -42,11 +42,11 @@ A World event is an original record. It is a fact inside World, nobody rewrites 
 
 ## Consequences
 
-After the [move from LINA](https://github.com/lina-system/lina/issues/3052), `storage/` became `crates/storage/` and `toolbox/` became `crates/method/`. These replace the original names in 0033. The folder changes leave package names and stored data alone.
+After the [move from LINA](https://github.com/lina-system/lina/issues/3052), the old `storage` folder became `crates/storage/` and `toolbox` became `crates/method/`. The folder changes leave package names and stored data alone.
 
 Much of Mnemosyne and Larnax is still inside the core's code. Backup, restore and removal are there, and so are the code that selects and reads methods and the code that keeps agents' own skills. Psyche [takes these parts out of today's core](0035-lina-is-built-on-psyche.md), and from there they can move to their engine step by step. Checks of permission and completion stay in the core.
 
-Larnax does not yet test everything it hands out: a skill that an agent writes is [active at once](https://github.com/lina-system/lina/issues/2606). Official methods still change only [through a reviewed release](0020-library-layers-and-skill-ownership.md), whatever an agent learns.
+Larnax does not yet test everything it hands out: a skill that an agent writes is [active at once](https://github.com/lina-system/lina/issues/2606). Official methods still change only through a reviewed release, whatever an agent learns.
 
 Affection, friendship and tastes moved from the world code to `core/src/memory/` ([issue 3069](https://github.com/lina-system/lina/issues/3069)).
 

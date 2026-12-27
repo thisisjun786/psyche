@@ -34,7 +34,7 @@ class Finish(Api):
                                         display_title=f"Full CI {MERGED}", conclusion=self.post)
         jobs = [dict(job, run_id=43, head_sha=MERGED, head_branch="main") for job in self.jobs]
         jobs[1]["conclusion"] = self.post
-        self.responses[followup + "/attempts/1/jobs?per_page=100"] = {"total_count": 3, "jobs": jobs}
+        self.responses[followup + "/attempts/1/jobs?per_page=100"] = {"total_count": len(jobs), "jobs": jobs}
         return {"workflow_run_id": 43}
 
 

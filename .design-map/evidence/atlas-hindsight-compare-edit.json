@@ -1,0 +1,11 @@
+{
+  "ref": "hindsight",
+  "kind": "비교 제안",
+  "date": "2026-12-21",
+  "finding": "가상으로 주소 A를 B로 고치고 회의 시각 C는 그대로 두었다. Hindsight에서 같은 문서의 주소 조각을 교체하면 A와 C를 함께 인용한 관찰도 지워지고 C만 인용한 관찰은 남는다. Honcho에 B를 새 메시지로 추가하면 원문 A와 B는 모두 기록 대상이다.",
+  "takeaway": "같은 문서 조각을 교체할 때 그 조각을 인용한 파생 관찰까지 연쇄로 지운다.",
+  "avoid": "교체와 추가의 의미 차이를 무시하고 옛 값과 새 값이 같은 방식으로 남는다고 보지 않는다.",
+  "question": "옛 주소가 원문에 남은 경우와 현재 주소라는 해석에 남은 경우를 어떻게 가를까?",
+  "limit": "교체와 추가의 의미가 다르다. Hindsight도 추가로 바꾸면 이 모의 입력에서 A가 남는다. 검색 적중과 최종 답은 실행하지 않았다.",
+  "url": "https://github.com/hindsightai/hindsight/blob/8fab6bae82c5f10056434c5b014df2dbd7fc7b5c/hindsight-api-slim/hindsight_api/engine/retain/chunk_storage.py#L44-L102"
+}

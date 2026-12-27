@@ -21,16 +21,6 @@ core/tests/talk/reads.rs contracts/openapi/channels.yaml
 core/tests/talk/reads.rs contracts/openapi/goals.yaml
 core/tests/talk/reads.rs contracts/openapi/platform.yaml
 core/tests/talk/reads.rs contracts/openapi/talk.yaml
-docs/decisions/0010-conversation-goal-task.md core/src/talk/background.rs
-docs/decisions/0011-acceptance-moves-responsibility.md core/src/talk/consult.rs
-docs/decisions/0011-acceptance-moves-responsibility.md core/tests/transfer_general.rs
-docs/decisions/0012-lead-agent-and-team-size.md core/tests/goals_suite/lead.rs
-docs/decisions/0012-lead-agent-and-team-size.md deploy/server/install.sh
-docs/decisions/0024-promised-reports-outlive-notifications.md core/tests/goal_suite/tick.rs
-docs/decisions/0026-return-to-the-same-place.md apps/web/src/chrome.test.tsx
-docs/decisions/0026-return-to-the-same-place.md apps/web/src/desk-edit-recovery.test.tsx
-docs/decisions/0026-return-to-the-same-place.md apps/web/src/kept-drafts.test.tsx
-docs/decisions/0029-team-authority.md core/src/adapters/serve/gate.rs
 docs/store.md core/src/data_report.rs
 ruff.toml services/helper/macos/unlock/tools/installer.py
 scripts/ci/check_domain_boundaries.py services/node/src

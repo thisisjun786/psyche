@@ -25,12 +25,14 @@ skip = [
     "cpufeatures",
     "crypto-common",
     "digest",
+    # 2026-12-27: tokenizers 0.23 needs 0.17, jsonschema 0.66 needs 0.21.
+    "fancy-regex",
     "getrandom",
-    "phf",
-    "phf_shared",
     "r-efi",
     "rand",
     "rand_core",
+    # 2026-12-27: psyche-embed uses 0.10 while psyche-core, psyche-storage and postgres-protocol use 0.11.
+    "sha2",
     "syn",
     "wasi",
     # 2026-12-24: tokio 1.55 needs 0.101, parking_lot_core and windows-sys 0.61 still need 0.2. Windows only.

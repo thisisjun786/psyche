@@ -2,6 +2,7 @@
 //! File and delivery evidence for host-authorized recipes and concurrent work.
 //! The host owns the output directory and receipt lookup. Neither a model
 //! response nor the contents of an output file can supply a receipt.
+pub mod advice;
 mod ledger;
 mod orchestration;
 

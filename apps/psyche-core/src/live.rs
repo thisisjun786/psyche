@@ -143,23 +143,6 @@ impl PeerPolicy {
     }
 }
 
-// A launcher can narrow a product's declaration but cannot add a feature.
-fn peer_feelings() -> Result<bool, Failure> {
-    use psyche_contract::{Contract, Feature};
-    if !switch("PSYCHE_PEER_FEELINGS")?
-        || std::env::var_os("PSYCHE_FEELINGS").as_deref() == Some(std::ffi::OsStr::new("off"))
-    {
-        return Ok(false);
-    }
-    let Some(path) = std::env::var_os("PSYCHE_PRODUCT") else {
-        // The bundled preset declares feelings.
-        return Ok(true);
-    };
-    let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
-    Ok(Contract::for_startup(Path::new(&path), &version)
-        .is_ok_and(|contract| contract.features.contains(&Feature::Feelings)))
-}
-
 fn switch(name: &str) -> Result<bool, Failure> {
     match std::env::var_os(name)
         .as_deref()
@@ -1284,7 +1267,8 @@ impl Backend for App {
                         })?;
                     let prompts = policy.answers.remove(&key.name);
                     let reactions = std::mem::take(&mut policy.reactions);
-                    let feelings = peer_feelings()?;
+                    // A launcher can narrow the product's declaration, never widen it.
+                    let feelings = switch("PSYCHE_PEER_FEELINGS")? && product.feelings;
                     let mut policy = rt.block_on(policy.bind(&db, &key, seat.as_ref()))?;
                     policy.feelings = feelings;
                     engine = engine.with_dreamer(policy);

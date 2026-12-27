@@ -565,10 +565,14 @@ async fn changed_hint_only_extends_the_request_tail() {
         sent.windows(2)
             .all(|pair| pair[0].is_continued_by(&pair[1]))
     );
+    let shown: Vec<_> = hints
+        .iter()
+        .map(|text| psyche_model::replay::note_text(text))
+        .collect();
     for (wire, texts) in sent.iter().zip([
-        vec!["calm", hints[0]],
+        vec!["calm", &shown[0]],
         vec!["calm"],
-        vec!["windy", hints[1]],
+        vec!["windy", &shown[1]],
     ]) {
         let body: Value = serde_json::from_slice(&wire.bytes).unwrap();
         let tail = body["messages"].as_array().unwrap().last().unwrap();

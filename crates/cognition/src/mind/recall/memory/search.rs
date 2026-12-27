@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: MIT
+use super::{Document, Hit, Index, Item, Scope, Span, time::Interval};
+
+pub(super) fn tokens(text: &str) -> Vec<String> {
+    let mut words: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    words.sort_unstable();
+    words.dedup();
+    words
+}
+
+pub(super) fn norm(vector: &[f32]) -> f64 {
+    vector
+        .iter()
+        .map(|&v| f64::from(v).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
+// Partition before sorting. Only winning items need owned copies of line IDs.
+pub(super) fn best<'a>(scores: impl Iterator<Item = (&'a Item, f64)>, limit: usize) -> Vec<Hit> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut candidates: Vec<_> = scores.collect();
+    let order = |a: &(&Item, f64), b: &(&Item, f64)| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0));
+    if candidates.len() > limit {
+        candidates.select_nth_unstable_by(limit, order);
+        candidates.truncate(limit);
+    }
+    candidates.sort_unstable_by(order);
+    candidates
+        .into_iter()
+        .map(|(item, score)| Hit {
+            item: item.clone(),
+            score: score as f32,
+        })
+        .collect()
+}
+
+impl Index {
+    pub(super) fn scoped(&self, scope: Scope) -> impl Iterator<Item = (&Document, Interval)> {
+        self.docs
+            .iter()
+            .flatten()
+            .filter_map(move |doc| Some((doc, self.visible(doc, scope)?)))
+    }
+
+    pub(super) fn meaning(&self, vector: &[f32], scope: Scope, limit: usize) -> Vec<Hit> {
+        let length = norm(vector);
+        if length <= 0.0 || !length.is_finite() {
+            return Vec::new();
+        }
+        best(
+            self.scoped(scope).filter_map(|(doc, _)| {
+                if doc.vector.len() != vector.len() || doc.norm <= 0.0 || !doc.norm.is_finite() {
+                    return None;
+                }
+                let dot: f64 = doc
+                    .vector
+                    .iter()
+                    .zip(vector)
+                    .map(|(&x, &y)| f64::from(x) * f64::from(y))
+                    .sum();
+                Some((&doc.item, (dot / (doc.norm * length)).clamp(-1.0, 1.0)))
+            }),
+            limit,
+        )
+    }
+
+    pub(super) fn words(&self, query: &str, scope: Scope, limit: usize) -> Vec<Hit> {
+        let terms = tokens(query);
+        if limit == 0 || !terms.iter().any(|t| self.words.contains_key(t)) {
+            return Vec::new();
+        }
+        // The corpus for IDF is the snapshot too. A future or withdrawn
+        // occurrence must not change the weight of a word in an older query.
+        let mut scores = vec![0.0; self.docs.len()];
+        let mut count = 0.0_f64;
+        for (doc, score) in self.docs.iter().zip(&mut scores) {
+            if doc
+                .as_ref()
+                .is_some_and(|d| self.visible(d, scope).is_some())
+            {
+                count += 1.0;
+            } else {
+                *score = -1.0;
+            }
+        }
+        for term in terms {
+            let Some(postings) = self.words.get(&term) else {
+                continue;
+            };
+            let df = postings.iter().filter(|&&id| scores[id] >= 0.0).count();
+            let weight = 1.0 + ((count + 1.0) / (df as f64 + 1.0)).ln();
+            for &id in postings {
+                if scores[id] >= 0.0 {
+                    scores[id] += weight;
+                }
+            }
+        }
+        best(
+            self.docs
+                .iter()
+                .zip(scores)
+                .filter_map(|(doc, score)| (score > 0.0).then_some((&doc.as_ref()?.item, score))),
+            limit,
+        )
+    }
+
+    pub(super) fn time(&self, span: Span, scope: Scope, limit: usize) -> Vec<Hit> {
+        let Some(target) = Interval::span(span) else {
+            return Vec::new();
+        };
+        best(
+            self.scoped(scope)
+                .map(|(doc, when)| (&doc.item, 1.0 / (1.0 + when.distance(target) as f64))),
+            limit,
+        )
+    }
+}

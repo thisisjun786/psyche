@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+
+fn range(id: u64, start: u32, end: u32) -> Quote {
+    Quote {
+        line: line(id, "").source,
+        start,
+        end,
+    }
+}
+
+#[test]
+fn visible_ranges_are_per_request_and_preserve_equal_text_at_another_address() {
+    let view = load(
+        vec![line(1, "same"), line(2, "same"), line(3, "same")],
+        vec![],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "same", Moment(0));
+    q.per_path = 1;
+    let first = [range(1, 0, 4), range(2, 0, 4)];
+    q.given = &first;
+    let answer = run(recall(&view, &q)).unwrap();
+    assert_eq!(answer.delivered, [range(3, 0, 4)]);
+    assert_eq!(answer.note.unwrap().text.matches("same").count(), 1);
+    let after_compaction = [range(2, 0, 4), range(3, 0, 4)];
+    q.given = &after_compaction;
+    assert_eq!(run(recall(&view, &q)).unwrap().delivered, [range(1, 0, 4)]);
+}
+
+#[test]
+fn partial_overlap_removes_exact_utf8_bytes_from_claim_and_neighbours() {
+    let text = "orchid 水字 end";
+    let view = load(
+        vec![line(1, text), line(2, "secret edge")],
+        vec![(1, claim(1, text))],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "orchid", Moment(0));
+    let given = [
+        range(1, 10, 13),
+        range(1, 7, 10),
+        range(1, 7, 13),
+        range(2, 0, 7),
+    ];
+    q.given = &given;
+    let result = run(recall(&view, &q)).unwrap();
+    let note = result.note.unwrap();
+    assert!(!note.text.contains("水字") && !note.text.contains("secret"));
+    assert_eq!(note.text.matches("orchid").count(), 1);
+    assert!(note.text.contains("end") && note.text.contains("edge"));
+    assert_eq!(
+        result.delivered,
+        [range(1, 0, 7), range(1, 13, 17), range(2, 7, 11)]
+    );
+    let split = [range(1, 8, 10)];
+    q.given = &split;
+    assert!(run(recall(&view, &q)).is_err());
+}
+
+#[test]
+fn covered_quote_drops_paraphrase_at_that_revision_only() {
+    let mut c = claim(1, "flower");
+    c.evidence[0].end = 6;
+    let view = load(vec![line(1, "orchid")], vec![(1, c)]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "flower", Moment(0));
+    let given = [range(1, 0, 6)];
+    q.given = &given;
+    assert!(run(recall(&view, &q)).unwrap().note.is_none());
+    let mut other = [range(1, 0, 6)];
+    other[0].line.revision = 2;
+    q.given = &other;
+    assert!(
+        run(recall(&view, &q))
+            .unwrap()
+            .note
+            .unwrap()
+            .text
+            .contains("flower")
+    );
+}

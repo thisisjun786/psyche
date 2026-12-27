@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: MIT
+//! Rebuildable, owner-scoped PostgreSQL projection of the mind journal.
+#![forbid(unsafe_code)]
+
+use deadpool_postgres::Pool;
+use psyche_cognition::mind::{
+    claim::{Moment, Ref, Span, Verdict},
+    ports::{
+        Batch, Difference, Hit, Impact, Inspection, Item, Kept, Mark, Said, Scope, View, Walk,
+    },
+};
+use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
+use serde_json::json;
+use tokio_postgres::{Row, types::ToSql};
+
+mod history;
+mod inspection;
+mod search;
+mod supplement;
+mod write;
+
+type Reply<'a, T> = BoxFuture<'a, Result<T, Unsure>>;
+type Param<'a> = &'a (dyn ToSql + Sync);
+
+fn number(value: u64) -> Result<i64, Unsure> {
+    i64::try_from(value).map_err(unsure)
+}
+
+pub struct PgView {
+    pool: Pool,
+    dims: i32,
+    vector_schema: String,
+}
+
+fn key(owner: &Owner) -> String {
+    json!([owner.product(), owner.person(), owner.agent()]).to_string()
+}
+
+fn unsure(err: impl std::fmt::Display) -> Unsure {
+    Unsure(err.to_string())
+}
+
+impl PgView {
+    async fn rows(&self, sql: &str, args: &[Param<'_>]) -> Result<Vec<Row>, Unsure> {
+        let client = self.pool.get().await.map_err(unsure)?;
+        let qualified;
+        let sql = if sql.contains("@vector@") {
+            qualified = sql.replace("@vector@", &self.vector_schema);
+            &qualified
+        } else {
+            sql
+        };
+        let stmt = client.prepare_cached(sql).await.map_err(unsure)?;
+        client.query(&stmt, args).await.map_err(unsure)
+    }
+
+    /// Initialize once per database. All owners use the same embedding dimension.
+    pub async fn new(pool: Pool, dims: i32) -> Result<Self, Unsure> {
+        let mut client = pool.get().await.map_err(unsure)?;
+        let tx = client.transaction().await.map_err(unsure)?;
+        tx.batch_execute(
+            "SELECT pg_catalog.pg_advisory_xact_lock(733621904);
+                          SET LOCAL search_path = pg_catalog;
+                          CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;",
+        )
+        .await
+        .map_err(unsure)?;
+        // Identifiers cannot be bound. PostgreSQL quotes the installed namespace.
+        let vector_schema: String = tx
+            .query_one(
+                "SELECT pg_catalog.quote_ident(n.nspname)
+             FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace
+             WHERE e.extname='vector'",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get(0);
+        if !tx
+            .query_one(
+                "SELECT to_regclass('psyche_recall.config') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get::<_, bool>(0)
+        {
+            tx.batch_execute(
+                &include_str!("../migrations/001.sql").replace("@vector@", &vector_schema),
+            )
+            .await
+            .map_err(unsure)?;
+            tx.execute(
+                "INSERT INTO psyche_recall.config(dims) VALUES ($1)",
+                &[&dims],
+            )
+            .await
+            .map_err(unsure)?;
+        }
+        let stored: i32 = tx
+            .query_one("SELECT dims FROM psyche_recall.config", &[])
+            .await
+            .map_err(unsure)?
+            .get(0);
+        if dims != stored {
+            return Err(unsure("embedding dimension differs from existing view"));
+        }
+        if !tx
+            .query_one(
+                "SELECT to_regclass('psyche_recall.verdicts') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get::<_, bool>(0)
+        {
+            tx.batch_execute(include_str!("../migrations/002.sql"))
+                .await
+                .map_err(unsure)?;
+        }
+        if !tx
+            .query_one(
+                "SELECT to_regclass('psyche_recall.live_vectors') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get::<_, bool>(0)
+        {
+            tx.batch_execute(
+                &include_str!("../migrations/003.sql").replace("@vector@", &vector_schema),
+            )
+            .await
+            .map_err(unsure)?;
+        }
+        if !tx.query_one(
+            "SELECT EXISTS(SELECT FROM pg_catalog.pg_attribute
+             WHERE attrelid='psyche_recall.live_vectors'::regclass AND attname='known' AND NOT attisdropped)",
+            &[],
+        ).await.map_err(unsure)?.get::<_, bool>(0) {
+            tx.batch_execute(include_str!("../migrations/004.sql"))
+                .await
+                .map_err(unsure)?;
+        }
+        if !tx
+            .query_one(
+                "SELECT to_regprocedure('psyche_recall.erase_doc()') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get::<_, bool>(0)
+        {
+            tx.batch_execute(include_str!("../migrations/005.sql"))
+                .await
+                .map_err(unsure)?;
+        }
+        if !tx
+            .query_one(
+                "SELECT to_regclass('psyche_recall.relations') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get::<_, bool>(0)
+        {
+            tx.batch_execute(include_str!("../migrations/006.sql"))
+                .await
+                .map_err(unsure)?;
+        }
+        if !tx
+            .query_one(
+                "SELECT EXISTS(SELECT FROM pg_catalog.pg_constraint
+             WHERE conrelid='psyche_recall.docs'::regclass AND conname='line_origin')",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get::<_, bool>(0)
+        {
+            tx.batch_execute(include_str!("../migrations/007.sql"))
+                .await
+                .map_err(unsure)?;
+        }
+        tx.commit().await.map_err(unsure)?;
+        Ok(Self {
+            pool,
+            dims,
+            vector_schema,
+        })
+    }
+}
+
+impl View for PgView {
+    fn walk<'a>(
+        &'a self,
+        o: &'a Owner,
+        w: Walk<'a>,
+        at: Moment,
+        steps: u8,
+        r: Inspection,
+    ) -> Reply<'a, Vec<(String, u8)>> {
+        Box::pin(self.distances(o, w, at, steps, r))
+    }
+    fn differences<'a>(
+        &'a self,
+        o: &'a Owner,
+        s: &'a str,
+        r: Inspection,
+    ) -> Reply<'a, Vec<Difference>> {
+        Box::pin(async move {
+            let rows = self
+                .inspect(o, r, include_str!("differences.sql"), &[&s])
+                .await?;
+            Ok(rows
+                .iter()
+                .map(|row| (row.get(3), row.get(4), row.get(5)))
+                .collect())
+        })
+    }
+    fn overlaps<'a>(
+        &'a self,
+        o: &'a Owner,
+        p: &'a [&'a str],
+        r: Inspection,
+    ) -> Reply<'a, Vec<(u64, u64)>> {
+        Box::pin(async move {
+            self.inspect(o, r, include_str!("overlaps.sql"), &[&p])
+                .await?
+                .iter()
+                .map(|row| Ok((inspection::id(row, 3)?, inspection::id(row, 4)?)))
+                .collect()
+        })
+    }
+    fn shared<'a>(
+        &'a self,
+        o: &'a Owner,
+        seeds: &'a [u64],
+        r: Inspection,
+    ) -> Reply<'a, Vec<(u64, usize)>> {
+        Box::pin(async move {
+            let ids = seeds
+                .iter()
+                .copied()
+                .map(number)
+                .collect::<Result<Vec<_>, _>>()?;
+            self.inspect(o, r, include_str!("shared.sql"), &[&ids])
+                .await?
+                .iter()
+                .map(|row| {
+                    Ok((
+                        inspection::id(row, 3)?,
+                        usize::try_from(inspection::id(row, 4)?).map_err(unsure)?,
+                    ))
+                })
+                .collect()
+        })
+    }
+    fn preview<'a>(&'a self, o: &'a Owner, s: &'a Ref, r: Inspection) -> Reply<'a, Impact> {
+        Box::pin(self.impact(o, s, r))
+    }
+    fn mark<'a>(&'a self, owner: &'a Owner) -> Reply<'a, Mark> {
+        Box::pin(async move {
+            let rows = self
+                .rows(
+                    "SELECT record,withdrawal FROM psyche_recall.marks WHERE owner=$1",
+                    &[&key(owner)],
+                )
+                .await?;
+            rows.first()
+                .map(write::mark)
+                .transpose()
+                .map(Option::unwrap_or_default)
+        })
+    }
+    fn clear<'a>(&'a self, owner: &'a Owner) -> Reply<'a, ()> {
+        Box::pin(async move {
+            self.rows(
+                "DELETE FROM psyche_recall.marks WHERE owner=$1",
+                &[&key(owner)],
+            )
+            .await?;
+            Ok(())
+        })
+    }
+    fn apply<'a>(&'a self, owner: &'a Owner, batch: &'a Batch) -> Reply<'a, ()> {
+        Box::pin(self.store(key(owner), batch))
+    }
+    fn supplement<'a>(
+        &'a self,
+        owner: &'a Owner,
+        expected: Mark,
+        lines: &'a [Said],
+        vectors: &'a [(Item, Vec<f32>)],
+    ) -> Reply<'a, bool> {
+        Box::pin(self.fill(key(owner), expected, lines, vectors))
+    }
+    fn claims_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        seqs: &'a [u64],
+        known_by: Option<Moment>,
+    ) -> Reply<'a, Vec<Kept>> {
+        Box::pin(self.kept(owner, seqs, false, known_by))
+    }
+    fn versions<'a>(&'a self, owner: &'a Owner, seq: u64) -> Reply<'a, Vec<Kept>> {
+        Box::pin(async move { self.kept(owner, &[seq], true, None).await })
+    }
+    fn verdicts<'a>(&'a self, owner: &'a Owner, seqs: &'a [u64]) -> Reply<'a, Vec<(u64, Verdict)>> {
+        Box::pin(self.decisions(owner, seqs))
+    }
+    fn lines<'a>(&'a self, owner: &'a Owner, of: &'a [Ref], around: usize) -> Reply<'a, Vec<Said>> {
+        Box::pin(self.context(owner, of, around))
+    }
+    fn by_meaning<'a>(
+        &'a self,
+        owner: &'a Owner,
+        vector: &'a [f32],
+        scope: Scope,
+        limit: usize,
+    ) -> Reply<'a, Vec<Hit>> {
+        Box::pin(async move {
+            if vector.is_empty() || vector.iter().all(|x| *x == 0.) {
+                return Ok(vec![]);
+            }
+            self.check(vector)?;
+            self.search(owner, scope, limit, search::Path::Meaning, &[&vector])
+                .await
+        })
+    }
+    fn by_words<'a>(
+        &'a self,
+        owner: &'a Owner,
+        query: &'a str,
+        scope: Scope,
+        limit: usize,
+    ) -> Reply<'a, Vec<Hit>> {
+        Box::pin(async move {
+            self.search(owner, scope, limit, search::Path::Words, &[&query])
+                .await
+        })
+    }
+    fn by_links<'a>(
+        &'a self,
+        owner: &'a Owner,
+        seeds: &'a [Item],
+        names: &'a [String],
+        scope: Scope,
+        limit: usize,
+    ) -> Reply<'a, Vec<Hit>> {
+        Box::pin(async move {
+            let refs: Vec<_> = seeds
+                .iter()
+                .map(|s| match s {
+                    Item::Claim(n) => write::record(*n),
+                    Item::Said(r) => json!(r),
+                })
+                .collect();
+            self.search(owner, scope, limit, search::Path::Links, &[&refs, &names])
+                .await
+        })
+    }
+    fn by_time<'a>(
+        &'a self,
+        owner: &'a Owner,
+        span: Span,
+        scope: Scope,
+        limit: usize,
+    ) -> Reply<'a, Vec<Hit>> {
+        Box::pin(async move {
+            let Some((start, last)) = search::bounds(span) else {
+                return Ok(vec![]);
+            };
+            self.search(owner, scope, limit, search::Path::Time, &[&start, &last])
+                .await
+        })
+    }
+}

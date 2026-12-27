@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::mind::{
+    claim::{Claim, Kind, Quote, Relation, Replaces, Span, Standing, Verdict, Why},
+    ports::{Batch, Mark, PortError, Said},
+};
+use psyche_outlets::outlets::Seen;
+use serde_json::Value;
+use std::{
+    sync::Arc,
+    task::{Context, Poll, Wake, Waker},
+    thread,
+};
+
+mod pages;
+mod properties;
+mod rendering;
+mod repeats;
+mod window;
+
+struct Signal(thread::Thread);
+impl Wake for Signal {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+pub(super) fn run<F: Future>(future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let waker = Waker::from(Arc::new(Signal(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let start = Instant::now();
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut cx) {
+            return value;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "missing wake");
+        thread::park_timeout(Duration::from_secs(30));
+    }
+}
+
+fn owner(agent: &str) -> Owner {
+    Owner::new("desk", "reader", agent).unwrap()
+}
+
+fn line(n: u64, text: &str) -> Said {
+    Said {
+        of: None,
+        source: Ref {
+            id: format!("line-{n}"),
+            revision: 1,
+        },
+        session: "s".into(),
+        place: n,
+        speaker: "Mira".into(),
+        at: Moment(i64::try_from(n).unwrap()),
+        text: text.into(),
+    }
+}
+
+fn claim(n: u64, text: &str) -> Claim {
+    let source = line(n, text);
+    Claim {
+        kind: Kind::Fact,
+        holder: source.speaker,
+        origin: None,
+        text: text.into(),
+        relation: None,
+        about: vec!["Mira".into()],
+        held: Span {
+            from: Some(Moment(source.at.0 - 1)),
+            to: None,
+        },
+        said_at: Some(source.at),
+        learned_at: source.at,
+        fiction: false,
+        always: false,
+        evidence: vec![Quote {
+            line: source.source,
+            start: 0,
+            end: text.len().try_into().unwrap(),
+        }],
+        derived_from: vec![],
+        replaces: None,
+    }
+}
+
+fn load(lines: Vec<Said>, claims: Vec<(u64, Claim)>) -> MemoryView {
+    let view = MemoryView::default();
+    let batch = Batch {
+        said: lines.into_iter().map(|l| (l, vec![0., 1.])).collect(),
+        claims: claims
+            .into_iter()
+            .map(|(n, c)| (n, c, vec![1., 0.]))
+            .collect(),
+        upto: Mark {
+            record: 100,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    run(view.apply(&owner("a"), &batch)).unwrap();
+    view
+}
+
+fn ask(view: &MemoryView, question: &str) -> Recall {
+    run(recall(view, &Query::new(&owner("a"), question, Moment(0)))).unwrap()
+}
+
+fn decide(
+    view: &MemoryView,
+    earlier: u64,
+    later: u64,
+    standing: Standing,
+    boundary: Option<Moment>,
+) {
+    let seq = run(view.mark(&owner("a"))).unwrap().record + 3;
+    run(view.apply(
+        &owner("a"),
+        &Batch {
+            verdicts: vec![(
+                seq,
+                Verdict {
+                    earlier: record(earlier),
+                    later: record(later),
+                    standing,
+                    boundary,
+                    learned_at: Moment(50),
+                },
+            )],
+            upto: Mark {
+                record: seq,
+                withdrawal: 0,
+            },
+            ..Batch::default()
+        },
+    ))
+    .unwrap();
+}
+
+#[test]
+fn reference_satisfies_view_contract() {
+    run(assert_view(
+        &MemoryView::default(),
+        &owner("a"),
+        &owner("b"),
+    ));
+}
+
+#[test]
+fn temporal_hint_does_not_filter_words_or_links() {
+    let view = load(
+        vec![line(1, "orchid"), line(2, "iris")],
+        vec![(4, claim(1, "orchid"))],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "Mira orchid in 1960", Moment(0));
+    q.vector = &[1., 0.];
+    let answer = run(recall(&view, &q)).unwrap();
+    assert_eq!(answer.ranking.hits[0].item, Item::Claim(4));
+    assert_eq!(answer.ranking.hits[0].ranks.len(), 4);
+    assert_eq!(answer, run(recall(&view, &q)).unwrap());
+    assert!(answer.note.unwrap().text.contains("orchid"));
+}
+
+struct Score(Vec<f32>);
+impl Judge for Score {
+    fn score<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a [String],
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+        Box::pin(async { Ok(self.0.clone()) })
+    }
+}
+
+#[test]
+fn judge_reorders_text_and_invalid_scores_leave_fusion_intact() {
+    let view = load(vec![line(1, "red bud"), line(2, "red rose")], vec![]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "red", Moment(0));
+    let judge = Score(vec![0., 1.]);
+    q.judge = Some(&judge);
+    let note = run(recall(&view, &q)).unwrap().note.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&note.text).unwrap()["memory_data"][0]["original"],
+        "red rose"
+    );
+    let bad = Score(vec![f32::NAN]);
+    q.judge = Some(&bad);
+    let fallback = run(recall(&view, &q)).unwrap();
+    assert!(matches!(fallback.ranking.judge, Some(Status::Failed(_))));
+    assert_eq!(fallback.note, ask(&view, "red").note);
+}
+
+#[test]
+fn trace_follows_indirect_roots_and_only_earlier_versions_across_gaps() {
+    let mut page = claim(2, "digest");
+    page.evidence.clear();
+    page.derived_from = vec![record(3)];
+    let later = claim(6, "later");
+    let view = load(
+        (1..=6).map(|i| line(i, "line")).collect(),
+        vec![
+            (1, claim(1, "old")),
+            (3, claim(4, "root")),
+            (8, page),
+            (12, later),
+        ],
+    );
+    decide(
+        &view,
+        1,
+        8,
+        Standing::Replaces(Why::Changed),
+        Some(Moment(1)),
+    );
+    decide(
+        &view,
+        8,
+        12,
+        Standing::Replaces(Why::Changed),
+        Some(Moment(5)),
+    );
+    let t = run(trace(&view, &owner("a"), 8)).unwrap();
+    assert_eq!(t.versions.iter().map(|k| k.seq).collect::<Vec<_>>(), [1, 8]);
+    assert_eq!(t.bases[0].seq, 3);
+    assert_eq!(
+        t.lines.iter().map(|l| l.place).collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5]
+    );
+}
+
+#[test]
+fn trace_keeps_the_support_of_a_predecessor_with_several_successors() {
+    let view = load(
+        [1, 5, 9, 13].map(|i| line(i, "line")).into(),
+        [(1, 1), (2, 5), (3, 9), (4, 13)]
+            .map(|(id, place)| (id, claim(place, "line")))
+            .into(),
+    );
+    for (old, new) in [(1, 2), (1, 3), (3, 4)] {
+        decide(&view, old, new, Standing::Replaces(Why::Changed), None);
+    }
+    let t = run(trace(&view, &owner("a"), 4)).unwrap();
+    assert_eq!(
+        t.versions.iter().map(|k| k.seq).collect::<Vec<_>>(),
+        [1, 3, 4]
+    );
+    let supported = |place| t.lines.iter().any(|l| l.source == line(place, "").source);
+    assert!([1, 9, 13].into_iter().all(supported));
+}
+
+struct Withdrawn(Ref);
+impl Withdrawals for Withdrawn {
+    fn fallen<'a>(
+        &'a self,
+        refs: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        Box::pin(async {
+            Ok(refs
+                .iter()
+                .filter(|s| Ref::from(*s) == self.0)
+                .cloned()
+                .collect())
+        })
+    }
+}
+
+#[test]
+fn stale_view_or_cancellation_cannot_deliver_a_note() {
+    let view = load(
+        vec![line(1, "red"), line(2, "next")],
+        vec![(7, claim(1, "red"))],
+    );
+    let o = owner("a");
+    for id in [record(7), line(1, "").source, line(2, "").source] {
+        let mut q = Query::new(&o, "red", Moment(0));
+        let seat = Withdrawn(id);
+        q.seat = Some(&seat);
+        assert!(run(recall(&view, &q)).is_err());
+    }
+    let q = Query::new(&o, "red", Moment(0));
+    q.cancel.cancel();
+    assert!(run(recall(&view, &q)).is_err());
+}

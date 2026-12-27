@@ -1,0 +1,436 @@
+// SPDX-License-Identifier: MIT
+use deadpool_postgres::{Manager, Pool};
+use psyche_cognition::mind::{
+    claim::{Claim, Kind, Moment, Quote, Ref, Relation, Span, Standing, Verdict, Why},
+    ports::{Batch, Item, Mark, Said, Scope, View},
+};
+use psyche_outlets::Owner;
+use psyche_recall_pg::PgView;
+use tokio_postgres::NoTls;
+
+#[path = "view/erasure.rs"]
+mod erasure;
+#[path = "view/historical.rs"]
+mod historical;
+
+fn pool() -> Pool {
+    let cfg = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+    Pool::builder(Manager::new(cfg, NoTls))
+        .max_size(4)
+        .build()
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn shared_view_contract() {
+    let view = PgView::new(pool(), 2).await.unwrap();
+    psyche_cognition::mind::recall::assert_view(
+        &view,
+        &Owner::new("p", "contract", "a").unwrap(),
+        &Owner::new("p", "contract", "b").unwrap(),
+    )
+    .await;
+}
+
+fn reference(id: &str) -> Ref {
+    Ref {
+        id: id.into(),
+        revision: 1,
+    }
+}
+
+fn line(id: &str, place: u64) -> Said {
+    Said {
+        of: None,
+        source: reference(id),
+        session: "session".into(),
+        place,
+        speaker: "A".into(),
+        at: Moment(-2),
+        text: format!("dispatch {id}"),
+    }
+}
+
+fn fact(name: &str, source: &str) -> Claim {
+    Claim {
+        kind: Kind::Fact,
+        holder: "A".into(),
+        origin: None,
+        text: format!("common {name}"),
+        relation: Some(Relation {
+            subject: "Ada".into(),
+            predicate: "city".into(),
+            object: name.into(),
+        }),
+        about: vec![],
+        held: Span {
+            from: Some(Moment(1)),
+            to: None,
+        },
+        said_at: None,
+        learned_at: Moment(1),
+        fiction: false,
+        always: false,
+        evidence: vec![Quote {
+            line: reference(source),
+            start: 0,
+            end: 1,
+        }],
+        derived_from: vec![],
+        replaces: None,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn replay_restores_history_and_withdrawals_without_crossing_owners() {
+    let pool = pool();
+    let view = PgView::new(pool.clone(), 2).await.unwrap();
+    assert!(PgView::new(pool, 3).await.is_err());
+    let a = &Owner::new("a/b", "c", "agent").unwrap();
+    let other = &Owner::new("a", "b/c", "agent").unwrap();
+    let mut end = fact("ended", "x");
+    let verdict = |later: &str, standing| Verdict {
+        earlier: reference("record:2"),
+        later: reference(later),
+        standing,
+        boundary: Some(Moment(10)),
+        learned_at: Moment(40),
+    };
+    end.relation = None;
+    end.held.from = Some(Moment(15));
+    end.learned_at = Moment(30);
+    let mut both = fact("Paris", "x");
+    both.evidence.extend(fact("Paris", "y").evidence);
+    let mut derived = fact("reading", "y");
+    derived.relation = None;
+    derived.derived_from.push(reference("record:6"));
+    let mut page = derived.clone();
+    page.derived_from = vec![reference("record:7")];
+    let batch = Batch {
+        said: vec![(line("x", 1), vec![0., 1.]), (line("y", 9), vec![0., 1.])],
+        claims: vec![
+            (2, fact("Rome", "y"), vec![1., 0.]),
+            (5, both, vec![1., 1.]),
+            (6, end, vec![]),
+            (7, derived, vec![]),
+            (8, page, vec![]),
+        ],
+        verdicts: vec![
+            (9, verdict("record:6", Standing::Replaces(Why::Ended))),
+            (10, verdict("record:5", Standing::Undecided)),
+            (11, verdict("record:7", Standing::Repeats)),
+        ],
+        upto: Mark {
+            record: 11,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    view.clear(other).await.unwrap();
+    view.apply(other, &batch).await.unwrap();
+    let mut previous = None;
+    for _ in 0..2 {
+        view.clear(a).await.unwrap();
+        assert_eq!(view.mark(a).await.unwrap(), Mark::default());
+        let (one, two) = tokio::join!(view.apply(a, &batch), view.apply(a, &batch));
+        one.unwrap();
+        two.unwrap();
+        let history = view.versions(a, 6).await.unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].repeats, [7]);
+        assert_eq!(view.verdicts(a, &[2, 6, 7]).await.unwrap(), batch.verdicts);
+        assert_eq!(history[0].claim.held.to, None);
+        let gap = Scope {
+            within: Some(Span {
+                from: Some(Moment(10)),
+                to: Some(Moment(15)),
+            }),
+            replaced: true,
+            ..Scope::default()
+        };
+        assert!(view.by_words(a, "Rome", gap, 1).await.unwrap().is_empty());
+        let past = Scope {
+            known_by: Some(Moment(39)),
+            ..Scope::default()
+        };
+        assert_eq!(
+            view.by_words(a, "rome", past, 1).await.unwrap()[0].item,
+            Item::Claim(2)
+        );
+        let now = Scope::default();
+        assert!(view.by_words(a, "rome", now, 1).await.unwrap().is_empty());
+        let withdrawal = Batch {
+            fallen: vec![reference("x")],
+            upto: Mark {
+                record: 11,
+                withdrawal: 1,
+            },
+            ..Batch::default()
+        };
+        view.apply(a, &withdrawal).await.unwrap();
+        view.apply(a, &batch).await.unwrap();
+        let kept = view.claims(a, &[2, 5, 6, 7, 8]).await.unwrap();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].undecided, [5]);
+        assert!(kept[0].repeats.is_empty());
+        assert_eq!(view.verdicts(a, &[2]).await.unwrap(), batch.verdicts[1..2]);
+        assert_eq!(kept[1].undecided, [2]);
+        assert_eq!(kept[0].claim.held.to, None);
+        assert_eq!(kept[1].claim.evidence, fact("Paris", "y").evidence);
+        let hits = view.by_meaning(a, &[1., 0.], now, 10).await.unwrap();
+        assert_eq!(
+            hits.iter().map(|h| h.item.clone()).collect::<Vec<_>>(),
+            [Item::Claim(2), Item::Claim(5), Item::Said(reference("y"))]
+        );
+        let words = view.by_words(a, "rome common", now, 10).await.unwrap();
+        assert!(words[0].score > words[1].score);
+        let links = view
+            .by_links(a, &[Item::Claim(2)], &[], now, 10)
+            .await
+            .unwrap();
+        assert_eq!(links[0].item, Item::Claim(5));
+        let time = view
+            .by_time(
+                a,
+                Span {
+                    from: None,
+                    to: Some(Moment(0)),
+                },
+                now,
+                10,
+            )
+            .await
+            .unwrap();
+        assert_eq!(time[0].item, Item::Said(reference("y")));
+        let all_known = Scope {
+            known_by: Some(Moment(100)),
+            ..Scope::default()
+        };
+        assert_eq!(
+            hits,
+            view.by_meaning(a, &[1., 0.], all_known, 10).await.unwrap()
+        );
+        assert_eq!(
+            links,
+            view.by_links(a, &[Item::Claim(2)], &[], all_known, 10)
+                .await
+                .unwrap()
+        );
+        for probe in [now, all_known] {
+            let nearest = view
+                .by_time(
+                    a,
+                    Span {
+                        from: None,
+                        to: Some(Moment(0)),
+                    },
+                    probe,
+                    10,
+                )
+                .await
+                .unwrap();
+            assert_eq!(time, nearest);
+        }
+        let snapshot = (
+            kept,
+            hits,
+            words,
+            links,
+            time,
+            view.lines(a, &[reference("y")], 1).await.unwrap(),
+        );
+        if let Some(first) = previous {
+            assert_eq!(first, snapshot);
+        }
+        previous = Some(snapshot);
+    }
+    assert_eq!(view.claims(other, &[6, 7, 8]).await.unwrap().len(), 3);
+    view.clear(a).await.unwrap();
+    view.clear(other).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn separate_deltas_restore_predecessors_and_respect_old_falls() {
+    let view = PgView::new(pool(), 2).await.unwrap();
+    let a = &Owner::new("p", "deltas", "a").unwrap();
+    view.clear(a).await.unwrap();
+    let mut batch = Batch {
+        claims: vec![
+            (1, fact("Rome", "x"), vec![1., 0.]),
+            (2, fact("Paris", "y"), vec![0., 1.]),
+        ],
+        upto: Mark {
+            record: 2,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    view.apply(a, &batch).await.unwrap();
+    batch.claims.clear();
+    batch.verdicts.push((
+        3,
+        Verdict {
+            earlier: reference("record:1"),
+            later: reference("record:2"),
+            standing: Standing::Replaces(Why::Changed),
+            boundary: Some(Moment(5)),
+            learned_at: Moment(10),
+        },
+    ));
+    batch.upto.record = 3;
+    view.apply(a, &batch).await.unwrap();
+    let now = Scope::default();
+    let visible = view.by_meaning(a, &[1., 0.], now, 10).await.unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].item, Item::Claim(2));
+    batch.verdicts.clear();
+    batch.fallen = vec![reference("record:3"), reference("gone")];
+    batch.upto.withdrawal = 2;
+    view.apply(a, &batch).await.unwrap();
+    let mut child = fact("late", "x");
+    child.derived_from.push(reference("record:4"));
+    batch.fallen.clear();
+    batch.claims = vec![
+        (4, fact("late", "gone"), vec![1., 0.]),
+        (5, child, vec![1., 0.]),
+    ];
+    batch.upto.record = 5;
+    view.apply(a, &batch).await.unwrap();
+    let visible = view.by_meaning(a, &[1., 0.], now, 10).await.unwrap();
+    assert_eq!(
+        visible.into_iter().map(|h| h.item).collect::<Vec<_>>(),
+        [Item::Claim(1), Item::Claim(2)]
+    );
+    assert_eq!(
+        view.by_time(a, Span::default(), now, 10)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        view.by_links(a, &[], &["Rome".into()], now, 1)
+            .await
+            .unwrap()[0]
+            .item,
+        Item::Claim(1)
+    );
+    view.clear(a).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn late_parent_carries_fiction_and_invalid_batch_rolls_back() {
+    let view = PgView::new(pool(), 2).await.unwrap();
+    let a = &Owner::new("p", "fiction", "a").unwrap();
+    view.clear(a).await.unwrap();
+    let mut parent = fact("Venice", "a");
+    parent.fiction = true;
+    let mut child = fact("Berlin", "b");
+    child.derived_from.push(reference("record:2"));
+    let mut batch = Batch {
+        claims: vec![
+            (3, child, vec![]),
+            (2, parent, vec![1.]),
+            (1, fact("London", "c"), vec![]),
+        ],
+        upto: Mark {
+            record: 3,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    assert!(view.apply(a, &batch).await.is_err());
+    assert_eq!(view.mark(a).await.unwrap(), Mark::default());
+    batch.claims[1].2.push(0.);
+    view.apply(a, &batch).await.unwrap();
+    let result = view.claims(a, &[3, 1]).await.unwrap();
+    assert!(result[0].claim.fiction);
+    assert!(result[0].undecided.is_empty());
+    assert!(result[1].undecided.is_empty());
+    view.clear(a).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn clustered_cosine_matches_independent_angular_neighbors() {
+    let view = PgView::new(pool(), 2).await.unwrap();
+    let owner = &Owner::new("p", "clusters", "a").unwrap();
+    let other = &Owner::new("p", "clusters", "b").unwrap();
+    let mut batch = Batch::default();
+    let mut angles = Vec::new();
+    let vector = |angle: f32| vec![angle.cos(), angle.sin()];
+    for group in 0..4_u16 {
+        for i in 0..32_u16 {
+            let angle = f32::from(group) + 0.008 * f32::from(i);
+            let seq = u64::from(group * 32 + i) + 1;
+            batch.claims.push((seq, fact("city", "a"), vector(angle)));
+            batch.upto.record = seq;
+            angles.push((angle, Item::Claim(seq)));
+        }
+    }
+    for a in [owner, other] {
+        view.clear(a).await.unwrap();
+        view.apply(a, &batch).await.unwrap();
+    }
+    let mut total = 0;
+    for q in 0..64_u16 {
+        let angle = f32::from(q / 16) + 0.016 * f32::from(q % 16) + 0.002;
+        angles.sort_by(|a, b| (a.0 - angle).abs().total_cmp(&(b.0 - angle).abs()));
+        let hits = view
+            .by_meaning(owner, &vector(angle), Scope::default(), 10)
+            .await
+            .unwrap();
+        let common = angles[..10]
+            .iter()
+            .filter(|(_, id)| hits.iter().any(|h| &h.item == id))
+            .count();
+        assert!(common >= 8, "query {q}, {common} true neighbors");
+        total += common;
+    }
+    assert!(total * 100 >= 98 * 640, "{total} of 640 neighbors");
+    assert_eq!(total, 640);
+    for a in [owner, other] {
+        view.clear(a).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn rare_terms_and_single_hop_outrank_common_names() {
+    let view = PgView::new(pool(), 2).await.unwrap();
+    let a = &Owner::new("p", "links", "a").unwrap();
+    view.clear(a).await.unwrap();
+    let mut b = Batch::default();
+    for (id, left, right, text) in [
+        (1, "Ada", "Hub", "review running"),
+        (2, "Hub", "Rome", "review"),
+        (3, "Rome", "South", "review"),
+        (4, "Ada", "Rare", "72891"),
+        (5, "Hub", "West", "review"),
+        (6, "Hub", "East", "review"),
+    ] {
+        let mut c = fact(right, &id.to_string());
+        c.relation.as_mut().unwrap().subject = left.into();
+        c.text = text.into();
+        b.claims.push((id, c, vec![]));
+        b.upto.record = id;
+    }
+    view.apply(a, &b).await.unwrap();
+    let s = Scope::default();
+    let words = view.by_words(a, "review 72891", s, 6).await.unwrap();
+    assert_eq!(words[0].item, Item::Claim(4));
+    assert!(view.by_words(a, "run", s, 6).await.unwrap().is_empty());
+    let links = view.by_links(a, &[], &["ada".into()], s, 6).await.unwrap();
+    assert!(links.iter().any(|h| h.item == Item::Claim(2)));
+    assert!(!links.iter().any(|h| h.item == Item::Claim(3)));
+    let weighted = view
+        .by_links(a, &[], &["Hub".into(), "Rare".into()], s, 6)
+        .await
+        .unwrap();
+    assert_eq!(weighted[0].item, Item::Claim(4));
+    view.clear(a).await.unwrap();
+}

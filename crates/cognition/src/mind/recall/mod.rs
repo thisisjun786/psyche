@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: MIT
+//! Read-only recall for a conversation or a journal search. The caller owns
+//! authentication and supplies a question vector from the view's index space.
+//! No prompt, generation, or write occurs here.
+mod conformance;
+mod evidence;
+mod hints;
+mod memory;
+mod origins;
+mod pages;
+mod parallel;
+mod rank;
+mod render;
+#[cfg(test)]
+mod tests;
+mod window;
+
+pub use conformance::assert_view;
+pub use evidence::{Trace, trace};
+pub use hints::{Hints, hints};
+pub use memory::MemoryView;
+pub use origins::{Roots, roots};
+pub use rank::{Path, Ranked, Ranking, Status};
+
+use super::{
+    claim::{Moment, Quote, Ref},
+    ports::{Item, Judge, Scope, View},
+};
+use evidence::Evidence;
+use parallel::until;
+use psyche_outlets::{
+    BoxFuture, Cancel, Owner,
+    commit::{Commit, Unsure},
+    outlets::{Heard, Note, Outlet, SourceRef},
+};
+use std::time::{Duration, Instant};
+
+fn record(seq: u64) -> Ref {
+    Ref {
+        id: format!("record:{seq}"),
+        revision: 1,
+    }
+}
+
+fn sequence(r: &Ref) -> Option<u64> {
+    let seq = r.id.strip_prefix("record:")?.parse().ok()?;
+    (record(seq) == *r).then_some(seq)
+}
+
+/// A read-only capability for the commit seat's final withdrawal check.
+pub trait Withdrawals: Sync {
+    fn fallen<'a>(&'a self, refs: &'a [SourceRef])
+    -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>>;
+}
+
+impl<T: Commit + ?Sized> Withdrawals for T {
+    fn fallen<'a>(
+        &'a self,
+        refs: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        Commit::fallen(self, refs)
+    }
+}
+
+pub struct Query<'a> {
+    pub owner: &'a Owner,
+    pub question: &'a str,
+    pub now: Moment,
+    pub scope: Scope,
+    pub vector: &'a [f32],
+    pub seeds: &'a [Item],
+    /// UTF-8 ranges still visible in this request, after compaction.
+    pub given: &'a [Quote],
+    pub judge: Option<&'a dyn Judge>,
+    /// Supply the commit seat whenever the view can lag withdrawals.
+    /// None is for self-contained snapshots such as MemoryView.
+    pub seat: Option<&'a dyn Withdrawals>,
+    pub per_path: usize,
+    pub chars: usize,
+    pub timeout: Duration,
+    pub cancel: Cancel,
+}
+
+impl<'a> Query<'a> {
+    pub fn new(owner: &'a Owner, question: &'a str, now: Moment) -> Self {
+        Self {
+            owner,
+            question,
+            now,
+            // An old value may be the only wording in the question. It
+            // travels with the successor, never as a standalone current fact.
+            scope: Scope {
+                replaced: true,
+                ..Scope::default()
+            },
+            vector: &[],
+            seeds: &[],
+            given: &[],
+            judge: None,
+            seat: None,
+            per_path: 100,
+            chars: Heard::MAX_CHARS,
+            timeout: Duration::from_millis(Heard::LIMIT_MS),
+            cancel: Cancel::default(),
+        }
+    }
+
+    async fn check(&self, refs: &[SourceRef]) -> Result<(), Unsure> {
+        if self.cancel.is_cancelled() {
+            return Err(Unsure("recall cancelled".into()));
+        }
+        if let Some(seat) = self.seat
+            && !seat.fallen(refs).await?.is_empty()
+        {
+            return Err(Unsure("withdrawn during recall".into()));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Recall {
+    pub ranking: Ranking,
+    pub note: Option<Note>,
+    /// Verbatim source ranges delivered by this note, excluding paraphrases.
+    pub delivered: Vec<Quote>,
+}
+
+/// A late search or Judge loses only its own votes. Failure to verify
+/// evidence aborts delivery. Hosts must also check Note.from on later reuse.
+pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure> {
+    let start = Instant::now();
+    let budget = query.timeout;
+    let deadline = start
+        .checked_add(budget)
+        .ok_or_else(|| Unsure("deadline out of range".into()))?;
+    if query.cancel.is_cancelled() {
+        return Err(Unsure("recall cancelled".into()));
+    }
+    // Reserve time for hydration, optional reranking and the final seat check.
+    let mut ranking = rank::search(view, query, deadline - budget / 3).await;
+    if ranking.hits.is_empty() {
+        return Ok(Recall {
+            ranking,
+            note: None,
+            delivered: vec![],
+        });
+    }
+    until(deadline, async {
+        let direct = ranking.hits.len();
+        if query.judge.is_some() {
+            rank::expand(view, query, &mut ranking, deadline - budget / 3).await;
+        }
+        let mut evidence = Evidence::load(view, query, &ranking).await?;
+        evidence.exclude(query.given)?;
+        let direct = ranking.hits[..direct]
+            .iter()
+            .filter(|r| evidence.text(&r.item).is_some())
+            .count();
+        ranking.hits.retain(|r| evidence.text(&r.item).is_some());
+        if let Some(judge) = query.judge
+            && !ranking.hits.is_empty()
+        {
+            query.check(&evidence.sources()).await?;
+            let texts = ranking
+                .hits
+                .iter()
+                .map(|r| match &r.item {
+                    Item::Said(id) => {
+                        let line = &evidence.lines[id];
+                        format!("{}: {}", line.speaker, line.text)
+                    }
+                    Item::Claim(id) => evidence.claims[id].claim.text.clone(),
+                })
+                .collect::<Vec<_>>();
+            let scores = until(
+                deadline - budget / 10,
+                judge.score(query.question, &texts, &query.cancel),
+            )
+            .await;
+            ranking.judge = Some(match scores {
+                None => Status::Late,
+                Some(Err(error)) => Status::Failed(error.0),
+                Some(Ok(scores))
+                    if scores.len() == texts.len() && scores.iter().all(|s| s.is_finite()) =>
+                {
+                    for (hit, score) in ranking.hits.iter_mut().zip(scores) {
+                        hit.judged = Some(score);
+                    }
+                    ranking.hits.sort_by(|a, b| {
+                        b.judged
+                            .partial_cmp(&a.judged)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    evidence.rank_support(&mut ranking.hits);
+                    Status::Complete
+                }
+                Some(Ok(_)) => Status::Failed("invalid judge scores".into()),
+            });
+            if ranking.judge != Some(Status::Complete) {
+                ranking.hits.truncate(direct);
+            }
+        }
+        let page = until(
+            deadline - budget / 20,
+            pages::select(view, query, &ranking, &mut evidence),
+        )
+        .await
+        .flatten();
+        let (note, delivered) = render::select(&ranking, &mut evidence, query.chars, page)
+            .map_or_else(|| (None, vec![]), |(note, ranges)| (Some(note), ranges));
+        if let Some(note) = &note {
+            query.check(&note.from).await?;
+        }
+        if query.cancel.is_cancelled() {
+            return Err(Unsure("recall cancelled".into()));
+        }
+        Ok(Recall {
+            ranking,
+            note,
+            delivered,
+        })
+    })
+    .await
+    .ok_or_else(|| Unsure("recall deadline".into()))?
+}

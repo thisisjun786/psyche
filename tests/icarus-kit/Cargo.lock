@@ -907,6 +907,7 @@ version = "0.1.0-alpha.2"
 dependencies = [
  "psyche-outlets",
  "psyche-types",
+ "serde",
  "serde_json",
  "uuid",
 ]

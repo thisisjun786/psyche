@@ -327,7 +327,8 @@ impl Reader<'_> {
                 self.fault(file, format!("{field} has no value{hint}"));
             }
             Value::String(text) => match field {
-                "name" | "setting" | "places" => self.filled(file, field, text),
+                "name" | "setting" | "places" | "specialty" | "voice" | "model" | "effort"
+                | "timezone" => self.filled(file, field, text),
                 "domains.area" => self.filled(file, "area", text),
                 "domains.label" => self.filled(file, "label", text),
                 _ => {}

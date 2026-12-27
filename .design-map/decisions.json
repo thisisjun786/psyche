@@ -2,6 +2,16 @@
   "version": 1,
   "entries": [
     {
+      "id": "ci-omo-one-ci-no-merge-queue",
+      "kind": "decided",
+      "date": "2026-12-27",
+      "title": "Merge Queue 없는 빠른 PR · 2회 재현 자동 롤백 · Scope Canary 표준",
+      "now": "Merge Queue 대신 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main 전체 검증에서 2회 재현 실패 시 자동 롤백하며 스킵 누락은 Scope Canary로 분류 규칙에 자동 환류한다. 공통 워크플로는 design-map 레포에서 재사용한다.",
+      "item_ids": [
+        "pillar/ci-cd-delivery-gate"
+      ]
+    },
+    {
       "id": "ci-fast-lanes-and-irreversible-notice",
       "kind": "decided",
       "date": "2026-12-27",

@@ -115,10 +115,11 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `pillar/cost-model-tier` | P1 | `planned` | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
 | `pillar/licence-boundary` | P1 | `in_progress` | 횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계 | 엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다. |
 | `pillar/naming-positioning` | P1 | `planned` | 횡단 원칙 · 네이밍 · 상표 충돌 · 용어 통일 | 공개 전 이름·상표 충돌과 미확정 엔진명(7번째 게이트웨이)을 정리하고, 코드·문서·CLI 어디서나 Core Slot·Outlet·Plug 용어를 하나로 쓴다. |
-| `pillar/ci-cd-delivery-gate` | P0 | `in_progress` | 횡단 원칙 · CI/CD 빠른 레인과 전달 게이트 | 문서 PR은 몇 초 만에 통과시키고 코드 PR은 병렬 Rust·캐시·의존성 검사와 비가역 변경 알림을 거쳐 main은 매번 전체 검증한다. |
+| `pillar/ci-cd-delivery-gate` | P0 | `in_progress` | 횡단 원칙 · CI/CD 빠른 레인과 전달 게이트 | Merge Queue 없이 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main은 전체 검증·2회 재현 자동 롤백·Scope Canary로 자가 개선하며 공통 CI는 design-map에서 재사용한다. |
 
 ## Decisions & Open Gates
 
+- **[정한 것] 2026-12-27 — Merge Queue 없는 빠른 PR · 2회 재현 자동 롤백 · Scope Canary 표준:** Merge Queue 대신 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main 전체 검증에서 2회 재현 실패 시 자동 롤백하며 스킵 누락은 Scope Canary로 분류 규칙에 자동 환류한다. 공통 워크플로는 design-map 레포에서 재사용한다.
 - **[정한 것] 2026-12-27 — CI 경로별 빠른 레인 · 병렬 Rust · 비가역 변경 요약 알림 정책:** PR은 psyche_lanes.py로 영향 레인만 병렬 실행(nextest·rust-cache)하고 비가역 경계 변경은 Step Summary 경고로 알린다. main 푸시·dispatch·빈 diff는 전체 실행한다.
 - **[정한 것] 2026-12-27 — 모이라이 Honcho 피어카드·2단계 Dreamer 추론 깊이 필수화:** 관찰자×대상 피어카드와 2단계 LLM Dreamer(연역→귀납) 없이 키워드·벡터 회상만 붙이는 구현은 shallow로 판정하고 완료를 금지한다.
 - **[정한 것] 2026-12-27 — 헌법 ADR 전용 및 .design-map 단일 진실원 정책 채택:** docs/decisions/에는 되돌리기 어려운 헌법 경계 ADR 8건만 유지하고, 기능 스펙·겉핥기 방지 기준은 .design-map/map.json으로 일원화한다.

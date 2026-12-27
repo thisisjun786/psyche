@@ -1255,18 +1255,20 @@
         "0037"
       ],
       "status": "in_progress",
-      "scene": "문서 PR은 몇 초 만에 통과시키고 코드 PR은 병렬 Rust·캐시·의존성 검사와 비가역 변경 알림을 거쳐 main은 매번 전체 검증한다.",
+      "scene": "Merge Queue 없이 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main은 전체 검증·2회 재현 자동 롤백·Scope Canary로 자가 개선하며 공통 CI는 design-map에서 재사용한다.",
       "must_keep": [
-        "문서·디자인맵·CI 스크립트 PR은 Rust·Postgres·Toolbox 레인을 건너뛰고 필수 체크 4종을 초 단위로 통과시킨다",
-        "main 푸시와 workflow_dispatch는 경로 필터를 끄고 전체 레인을 실행하며 PR diff 누락 시 fail-open으로 전부 돌린다",
-        "Rust 워크스페이스와 테스트 키트를 cargo-nextest로 병렬 실행하고 cargo deny·design-map 검사를 CI에 고정한다",
-        "마이그레이션·계약·권한·아웃렛·헌법 ADR 변경 시 비차단 Step Summary 경고로 리뷰어 주의를 끈다"
+        "문서·디자인맵·CI 스크립트 PR은 무거운 레인을 건너뛰어 초 단위로 통과시키고, push·workflow_dispatch·빈 diff는 fail-open으로 전체 실행한다",
+        "Merge Queue 없이 PR은 2~3분대 빠른 레인(Checks·Rust workspace·직접 영향 DB/스킬)만 통과시켜 즉시 머지한다",
+        "main 푸시에서 전체 레인을 검증하고, 실패 시 1회 재시도 후 동일 실패 재현 때만 auto-revert PR로 복구한다",
+        "스킵된 레인이 main에서 깨지면 Scope Canary로 psyche_lanes.py 누락을 자동 보고하고 공통 워크플로는 design-map에서 재사용한다"
       ],
       "not_enough": [
         "문서 한 줄 고칠 때마다 10분 이상 전체 Rust·PostgreSQL 스위트를 돌리거나 필수 체크 이름을 바꿔 브랜치 보호를 깨는 구성",
-        "경로 분류 실패 시 검사를 조용히 건너뛰거나 main 푸시에서도 일부 레인을 생략하는 구성"
+        "경로 분류 실패 시 검사를 조용히 건너뛰거나 main 푸시에서도 일부 레인을 생략하는 구성",
+        "Merge Queue로 모든 PR 머지를 직렬 대기시키거나, 1회 플레이키 실패만으로 main 커밋을 성급히 되돌리는 구성",
+        "레포마다 CI 스크립트를 복붙해 버전이 갈라지거나, main에서 스킵 누락이 나도 분류 규칙이 개선되지 않는 구성"
       ],
-      "current_gap": "PR 빠른 레인·병렬 Rust·nextest·cargo deny·design-map 게이트를 도입 중이며 main 자동 롤백 리허설과 Dependabot 연동은 남아 있다.",
+      "current_gap": "1단계 경로 필터·병렬 Rust·cargo deny·design-map 게이트는 머지 완료. PR에서 키트·간접 DB 분리, revert_status.py 수정·2회 재현 자동 롤백, Scope Canary, design-map 공통 워크플로 전환이 남았다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -1276,19 +1278,28 @@
         {
           "name": "비가역 경계 가시화",
           "line": "마이그레이션·계약·권한·아웃렛·헌법 ADR 변경은 차단이 아닌 요약 경고로 리뷰어에게 먼저 알린다."
+        },
+        {
+          "name": "Merge Queue 없음 · 2회 재현 자동 롤백",
+          "line": "PR 대기열을 없애고 main 전체 검증에서 동일 실패가 2회 재현될 때만 자동 롤백하며, 스킵 누락은 Scope Canary로 분류기에 환류한다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         ".github/workflows/ci.yml",
+        ".github/workflows/auto-revert.yml",
         "scripts/ci/psyche_lanes.py",
+        "scripts/ci/revert_status.py",
         "deny.toml"
       ],
       "ignore_paths": [],
       "done_when": [
         "문서·.design-map 전용 PR에서 필수 체크 4종(Checks·Rust·PostgreSQL seat·Toolbox)이 빠르게 통과한다 (test)",
         "push·workflow_dispatch와 빈 diff PR에서 모든 실행 레인이 true로 평가된다 (test)",
-        "Checks가 pinned design-map 검증을, Rust workspace가 cargo deny check를 통과시킨다 (check)"
+        "Checks가 pinned design-map 검증을, Rust workspace가 cargo deny check를 통과시킨다 (check)",
+        "코드 PR이 Merge Queue 없이 빠른 레인으로 3분 안팎에 통과하고 무거운 키트·간접 DB는 main에서 검증된다 (check)",
+        "auto-revert가 현재 잡 구조에서 동일 실패 2회 재현 시만 롤백하고 Scope Canary가 분류 누락을 보고한다 (test)",
+        "actionlint·design-map·고정 검증 카드 등 공통 CI가 thisisjun786/design-map 재사용 워크플로로 통일된다 (check)"
       ],
       "issues": [
         38

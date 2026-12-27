@@ -3,14 +3,14 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 28 items — 대담 필요 0 · 겉핥기 1 · 구현 중 12 · 구현 전 11 · 검증됨 4
+- **Totals:** 28 items — 대담 필요 0 · 겉핥기 1 · 구현 중 12 · 구현 전 9 · 검증됨 6
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 1 | 7 | 0 | 2 | 10 |
-| P1 | 0 | 5 | 10 | 2 | 17 |
+| P1 | 0 | 5 | 8 | 4 | 17 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Modules & Pillars

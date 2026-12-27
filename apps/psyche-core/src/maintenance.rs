@@ -95,7 +95,7 @@ impl Settings {
                 Ledger::create_tracked(&self.ledger, &checkpoint)?
             };
             plan.with_forge(&Forge::new(self.data.join("git"), log.clone()))
-                .check_registration(&source)
+                .check_registration(&mut source)
                 .await?;
             log.enroll(&mut source).await?;
             return Ok("enrolled; use backup due to run the schedule".into());

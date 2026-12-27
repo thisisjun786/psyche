@@ -48,8 +48,14 @@ impl Plan {
         .await?;
         let mut delete = String::new();
         let mut check = String::new();
-        // Plan::new accepts only validated, schema-qualified identifiers.
-        for t in self.tables.iter().rev().filter(|t| t.follows_source()) {
+        // Registered products already have their own source and erasure
+        // triggers. Their restricted writers cannot read the seat directly.
+        for t in self
+            .tables
+            .iter()
+            .rev()
+            .filter(|t| t.follows_source() && !t.registered)
+        {
             let name = &t.name;
             tx.batch_execute(&format!(
                 "CREATE OR REPLACE TRIGGER require_live_source AFTER INSERT OR UPDATE ON {name}

@@ -88,18 +88,27 @@ async fn operator_round_trip() {
         let address = format!("{}/{name}", url.rsplit_once('/').unwrap().0);
         let config: Config = address.parse().unwrap();
         PostgresSeat::prepare(config.clone()).await.unwrap();
-        connect(&config)
-            .await
-            .batch_execute(
-                "CREATE SCHEMA lab;
+        let mut db = connect(&config).await;
+        psyche_storage::products::migrate(
+            &mut db,
+            "lab",
+            &std::collections::BTreeMap::from([(
+                "product_lab".into(),
+                vec!["CREATE TABLE notes (body text)".into()],
+            )]),
+        )
+        .await
+        .unwrap();
+        db.batch_execute(
+            "CREATE SCHEMA lab;
              CREATE TABLE lab.chat(seat bigint, source text, message text);
              CREATE TABLE lab.permissions(allowed boolean);
              CREATE TABLE lab.work(step int);
              CREATE TABLE lab.dates(due date);
              CREATE TABLE lab.files(seat bigint,source text,bucket text,sha256 text,size bigint);",
-            )
-            .await
-            .unwrap();
+        )
+        .await
+        .unwrap();
         urls.push(address);
     }
     let result = tokio::spawn(exercise(urls)).await;
@@ -162,6 +171,8 @@ async fn exercise(urls: Vec<String>) {
         "INSERT INTO psyche_seat.seats(name) VALUES ('lab');
         INSERT INTO psyche_seat.sources VALUES (1,'gone',1,NULL),(1,'keep',1,NULL);
         INSERT INTO lab.chat VALUES (1,'gone','forgotten'),(1,'keep','intact');
+        INSERT INTO psyche_product.access VALUES (0,'lab','lab');
+        INSERT INTO product_lab.notes VALUES (1,'gone','forget this'),(1,'keep','a note');
         INSERT INTO lab.permissions VALUES (true); INSERT INTO lab.work VALUES (4);
         INSERT INTO lab.dates VALUES ('2030-01-01');",
     )
@@ -293,6 +304,18 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
         .await
         .unwrap();
     assert_eq!(row.get::<_, String>(0), "intact");
+    let note = db
+        .query_one("SELECT body FROM product_lab.notes", &[])
+        .await
+        .unwrap();
+    assert_eq!(note.get::<_, String>(0), "a note");
+    // Role bindings belong to the destination host.
+    assert!(
+        db.query("TABLE psyche_product.access", &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     // A late producer cannot repopulate a withdrawn row after publication.
     let late = db
         .batch_execute("INSERT INTO lab.chat VALUES (1,'gone','late copy')")

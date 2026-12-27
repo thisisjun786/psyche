@@ -178,7 +178,7 @@ impl Plan {
         postgres::configure(&tx).await?;
         let plan = self.registered(&tx, mode).await?;
         if self.set_id.is_some() {
-            plan.check_registration(&tx).await?;
+            plan.check_inventory(&tx).await?;
             plan.check_sources(&tx, false).await?;
         }
         Ok((tx, plan))

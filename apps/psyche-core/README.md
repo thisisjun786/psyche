@@ -471,6 +471,8 @@ and Git. The commands never copy the environment or the settings file.
 
 1. Apply the seat and product migrations. Register tables in foreign key
    order using the [storage roles](../../crates/storage/README.md).
+   Product schemas created by `products::migrate` are discovered automatically.
+   Rerun their matching declarations on the target and bind local logins there.
    Include canonical engine settings as product rows. Use `data/git` for
    the Forge and `data` for large files. Stop writers and run
    `psyche backup init` once. Before resuming, attach the tracked ledger

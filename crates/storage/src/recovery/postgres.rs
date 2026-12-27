@@ -149,10 +149,23 @@ struct Survivors {
 impl Plan {
     /// A managed backup must cover the dedicated product database. A folder
     /// journal cannot be reconstructed from its PostgreSQL binding alone.
-    pub async fn check_registration(&self, db: &impl tokio_postgres::GenericClient) -> Result<()> {
+    pub async fn check_registration(&self, db: &mut tokio_postgres::Client) -> Result<()> {
+        let (tx, plan) = self.snapshot(db, false).await?;
+        plan.check_inventory(&tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
         let mut expected: std::collections::BTreeSet<_> =
             self.tables.iter().map(|t| t.name.as_str()).collect();
-        expected.insert("psyche_seat.migrations");
+        // The host reapplies migrations and binds local logins on the target.
+        // Registered product data itself must be present in the sealed plan.
+        expected.extend([
+            "psyche_seat.migrations",
+            "psyche_product.history",
+            "psyche_product.access",
+        ]);
         for row in db
             .query(
                 "SELECT n.nspname||'.'||c.relname,
@@ -307,7 +320,7 @@ impl Plan {
             return Err(Error::Registration);
         }
         if self.set_id.is_some() {
-            self.check_registration(tx).await?;
+            self.check_inventory(tx).await?;
         }
         for (t, part) in self.tables.iter().zip(&manifest.tables) {
             if t.schema(tx).await? != part.schema {

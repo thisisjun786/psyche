@@ -649,7 +649,11 @@ pub struct Running {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Plan {
     pub agents: Vec<AgentId>,
+    /// As it was written. What anyone reads later is `told`.
     pub aim: String,
+    /// When, unless it stood from the start.
+    #[serde(skip)]
+    pub written: Option<Ms>,
     pub next: Option<Next>,
     pub state: PlanState,
     /// Ticks in which a step of it happened as meant.

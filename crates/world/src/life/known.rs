@@ -267,7 +267,7 @@ fn changes(
                             about: seq,
                         },
                         with: vec![agent.clone()],
-                        ..Known::direct(seq, at, &format!("{}: {what}", plan.aim))
+                        ..Known::direct(seq, at, &format!("{}: {what}", plan.told(setting)))
                     },
                 );
             }

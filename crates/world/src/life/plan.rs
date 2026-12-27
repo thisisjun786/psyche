@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! What a character is after over several days.
-use super::{Entry, ledger::*, meet};
+use super::{Entry, ask, ledger::*, meet};
 
 #[cfg(test)]
 mod tests;
@@ -10,20 +10,30 @@ impl Plan {
         agents: Vec<AgentId>,
         aim: &str,
         next: Option<Next>,
-        origin: Option<Seq>,
+        origin: Option<(Seq, Ms)>,
         set: Ms,
     ) -> Self {
         Self {
             agents,
             aim: aim.into(),
+            written: origin.map(|o| o.1),
             next,
             state: PlanState::Open,
             kept: vec![],
             unanswered: None,
             ended: None,
-            trail: origin.into_iter().collect(),
+            trail: origin.iter().map(|o| o.0).collect(),
             changed: 0,
             set,
+        }
+    }
+
+    /// The aim for reading. It is read for as long as the plan is open, so one that speaks of
+    /// today goes with the day it was written.
+    pub(super) fn told(&self, setting: &Setting) -> String {
+        match self.written {
+            Some(at) => ask::dated(setting, self.aim.clone(), at),
+            None => self.aim.clone(),
         }
     }
 
@@ -75,7 +85,13 @@ fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[Pla
             PlanMove::New { aim, next } => {
                 life.plans.insert(
                     format!("{}#{new}", entry.key),
-                    Plan::open(vec![agent.into()], aim, next.clone(), Some(entry.seq), at),
+                    Plan::open(
+                        vec![agent.into()],
+                        aim,
+                        next.clone(),
+                        Some((entry.seq, at)),
+                        at,
+                    ),
                 );
                 new += 1;
                 continue;
@@ -213,7 +229,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             agents.clone(),
                             &offer.aim,
                             offer.next.clone(),
-                            Some(entry.seq),
+                            Some((entry.seq, close.at)),
                             close.until,
                         ),
                     );

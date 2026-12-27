@@ -47,7 +47,11 @@ impl Day<'_> {
         Some(Next {
             at,
             place: self.setting.place(v["place"].as_str()?)?.id.clone(),
-            what: if same { what } else { ask::on_its_day(what)? },
+            what: if same {
+                what
+            } else {
+                ask::dated(self.setting, what, self.at)
+            },
         })
     }
 

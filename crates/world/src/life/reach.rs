@@ -71,10 +71,11 @@ fn status(plan: &Plan) -> Option<(u8, &'static str)> {
     }
 }
 
-fn ended(plan: &Plan) -> String {
+fn ended(setting: &Setting, plan: &Plan) -> String {
+    let aim = sentence(&plan.told(setting));
     match (plan.state, &plan.ended) {
-        (PlanState::Dropped, Some(why)) => format!("{} {why}", sentence(&plan.aim)),
-        _ => sentence(&plan.aim),
+        (PlanState::Dropped, Some(why)) => format!("{aim} {why}"),
+        _ => aim,
     }
 }
 
@@ -186,7 +187,7 @@ pub(crate) fn tell(
             weight,
             seq,
             records: sources(plan).collect(),
-            text: format!("{status}: {}", ended(plan)),
+            text: format!("{status}: {}", ended(setting, plan)),
         });
     }
     if news.is_empty() {
@@ -277,7 +278,7 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     }
     let mut open = String::new();
     for plan in ahead {
-        open.push_str(&format!("\n- {}", sentence(&plan.aim)));
+        open.push_str(&format!("\n- {}", sentence(&plan.told(setting))));
         for other in plan.agents.iter().filter(|a| *a != agent) {
             let name = called(setting, life, agent, other);
             open.push_str(&format!(" Together with {name}."));
@@ -347,7 +348,7 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     }
     for plan in over {
         let how = status(plan).map_or("", |(_, how)| how);
-        text.push_str(&format!("\n- {how}: {}", ended(plan)));
+        text.push_str(&format!("\n- {how}: {}", ended(setting, plan)));
     }
     Some(note(text, records))
 }

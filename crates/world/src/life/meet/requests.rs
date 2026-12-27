@@ -151,7 +151,7 @@ pub(super) fn runs(
         let plans: Vec<_> = life.plans.iter()
             .filter(|(_,p)| p.agents.contains(id) && matches!(p.state,PlanState::Open|PlanState::Held))
             .map(|(key,p)| {
-                json!({"id":key,"aim":p.aim,"next":p.next,"agents":p.agents,"state":p.state})
+                json!({"id":key,"aim":p.told(setting),"next":p.next,"agents":p.agents,"state":p.state})
             }).collect();
         let notes: Vec<_> = remembered
             .iter()

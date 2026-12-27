@@ -65,35 +65,21 @@ fn points_in_time(text: &str) -> bool {
     ];
     const ENGLISH: [&str; 5] = ["today", "tonight", "yesterday", "tomorrow", "now"];
     // Words that only begin like one of them.
-    const OTHERS: [&str; 5] = ["그제야", "그제서야", "이따금", "아까운", "아까워"];
+    const OTHERS: [&str; 6] = ["그제야", "그제서야", "이따금", "아까시", "아까운", "아까워"];
     let text = OTHERS.iter().fold(text.to_owned(), |t, w| t.replace(w, ""));
     let mut words = text.split(|c: char| !c.is_alphanumeric());
     KOREAN.iter().any(|w| text.contains(w))
         || words.any(|w| ENGLISH.iter().any(|e| w.eq_ignore_ascii_case(e)))
 }
 
-/// A step written down on one day and lived on another. "Today" would mean the wrong day by
-/// then, and which one was meant cannot be told, so such a sentence goes. With none left
-/// there is no step.
-pub(super) fn on_its_day(what: String) -> Option<String> {
-    if !points_in_time(&what) {
-        return Some(what);
+/// A text written on one day and read on another. "Today" would mean the wrong day by then,
+/// so the day it was written goes with it. The words themselves stay as they are.
+pub(super) fn dated(setting: &Setting, text: String, written: Ms) -> String {
+    if points_in_time(&text) && !text.contains(" (Written on ") {
+        format!("{text} (Written on {}.)", setting.stamp(written))
+    } else {
+        text
     }
-    let kept: Vec<_> = what
-        .split_inclusive(['.', '!', '?', '。', '…'])
-        .fold(Vec::<String>::new(), |mut all, part| {
-            // A full stop inside a number or a run of dots ends nothing.
-            match all.last_mut() {
-                Some(last) if !part.starts_with(char::is_whitespace) => last.push_str(part),
-                _ => all.push(part.into()),
-            }
-            all
-        })
-        .into_iter()
-        .filter(|s| !points_in_time(s))
-        .collect();
-    let kept = kept.concat().trim().to_owned();
-    (!kept.is_empty()).then_some(kept)
 }
 
 /// Models misread epoch numbers, so every instant goes out in local words.

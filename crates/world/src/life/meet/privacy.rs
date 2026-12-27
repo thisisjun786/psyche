@@ -28,6 +28,7 @@ fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
             Plan {
                 agents: vec![id.into()],
                 aim: format!("{id}-aim"),
+                written: None,
                 next: None,
                 state: PlanState::Open,
                 kept: vec![],

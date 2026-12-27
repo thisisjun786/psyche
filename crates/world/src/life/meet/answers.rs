@@ -33,7 +33,7 @@ fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer
         let pair = &r.open.encounter.agents;
         let theirs = plan.agents.len() == 2 && pair.iter().all(|a| plan.agents.contains(a));
         let open = matches!(plan.state, PlanState::Open | PlanState::Held);
-        (theirs && open).then(|| (id.to_owned(), plan.aim.clone()))
+        (theirs && open).then(|| (id.to_owned(), plan))
     });
     let over = v["over"] == true;
     if over && shared.is_none() {
@@ -41,7 +41,7 @@ fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer
     }
     let next = &v["next"];
     let (plan, aim) = match shared {
-        Some((id, aim)) => (Some(id), aim),
+        Some((id, plan)) => (Some(id), plan.told(setting)),
         None => (None, text(&v["aim"])?),
     };
     let step = || {
@@ -56,8 +56,7 @@ fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer
             what: if same {
                 what
             } else {
-                // Both know the aim, so it can stand in.
-                ask::on_its_day(what).or_else(|| ask::on_its_day(aim.clone()))?
+                ask::dated(setting, what, at)
             },
         })
     };

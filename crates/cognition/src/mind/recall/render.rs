@@ -226,6 +226,9 @@ impl Group {
                     let other = &data.claims[seq];
                     let c = &other.claim;
                     let mut peer = json!({"who":c.holder,"kind":c.kind});
+                    if let Some(origin) = &c.origin {
+                        peer["origin"] = json!(origin);
+                    }
                     if let Some(at) = c.said_at {
                         peer["said"] = json!(timestamp(at));
                     }

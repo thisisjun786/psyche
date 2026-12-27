@@ -364,6 +364,22 @@ fn punctuation_in_the_original_is_evidence() {
 }
 
 #[test]
+fn a_repeated_report_keeps_the_name_of_its_source() {
+    let mut told = claim(2, "The gallery is closing.");
+    told.kind = Kind::Hearsay;
+    told.holder = "Vera".into();
+    told.origin = Some("Paul".into());
+    let view = load(
+        vec![line(1, "It closes."), line(2, "Paul told me.")],
+        vec![(1, claim(1, "The gallery is closing.")), (2, told)],
+    );
+    decide(&view, 1, 2, Standing::Repeats, None);
+    let note = ask(&view, "gallery closing").note.unwrap().text;
+    assert!(note.contains("also_said"), "{note}");
+    assert!(note.contains(r#""origin":"Paul""#), "{note}");
+}
+
+#[test]
 fn a_ranked_source_cannot_bypass_an_oversize_correction() {
     let view = load(
         vec![line(1, "cobalt ticket"), line(2, "jade")],

@@ -7,6 +7,7 @@ use crate::mind::{
 };
 use psyche_outlets::Owner;
 
+mod cutoff;
 mod inspection;
 mod origins;
 mod search;
@@ -85,6 +86,7 @@ fn depot(line: &Said, city: &str, from: i64) -> Claim {
 /// Panics on a shared owner, a backend error or a contract violation.
 pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     assert_ne!(owner, other);
+    cutoff::check(view, owner).await;
     origins::check(view, owner, other).await;
     inspection::check(view, owner, other).await;
     inspection::redrawn(view, owner).await;

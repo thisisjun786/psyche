@@ -45,7 +45,7 @@ pub enum Kind {
     Fact,
     /// Something that happened at a time.
     Event,
-    /// Told by the holder about someone else's words or affairs. `origin` names who it comes from.
+    /// Relayed by the holder from another source. `origin` names that source when it is known.
     Hearsay,
     /// What the holder thinks, likes or wants.
     Opinion,

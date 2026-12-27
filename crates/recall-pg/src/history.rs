@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{Kept, Owner, PgView, Ref, Said, Unsure, key, number, unsure};
-use psyche_cognition::mind::claim::Verdict;
+use psyche_cognition::mind::claim::{Moment, Verdict};
 use psyche_outlets::past::Of;
 use serde_json::{Value, json};
 
@@ -43,6 +43,7 @@ impl PgView {
         owner: &Owner,
         seqs: &[u64],
         versions: bool,
+        cutoff: Option<Moment>,
     ) -> Result<Vec<Kept>, Unsure> {
         let ids = seqs
             .iter()
@@ -50,7 +51,10 @@ impl PgView {
             .map(number)
             .collect::<Result<Vec<_>, _>>()?;
         let rows = self
-            .rows(include_str!("history.sql"), &[&key(owner), &ids, &versions])
+            .rows(
+                include_str!("history.sql"),
+                &[&key(owner), &ids, &versions, &cutoff.map(|at| at.0)],
+            )
             .await?;
         let mut edges = Vec::new();
         let mut kept = rows

@@ -26,7 +26,6 @@ pub async fn trace(view: &dyn View, owner: &Owner, seq: u64) -> Result<Trace, Un
         .collect();
     let mut result = Trace::default();
     let mut next = Some(seq);
-    let mut seen = BTreeSet::new();
     while let Some(row) = next.and_then(|id| history.remove(&id)) {
         next = previous(&row).or_else(|| {
             history
@@ -34,13 +33,44 @@ pub async fn trace(view: &dyn View, owner: &Owner, seq: u64) -> Result<Trace, Un
                 .find(|k| k.replaced_by == Some(row.seq))
                 .map(|k| k.seq)
         });
-        seen.insert(row.seq);
         result.versions.push(row);
     }
     result.versions.reverse();
+    support(view, owner, result, None).await
+}
+
+pub(super) async fn page_support(
+    view: &dyn View,
+    owner: &Owner,
+    row: &Kept,
+    cutoff: Option<Moment>,
+) -> Result<Trace, Unsure> {
+    if cutoff.is_none() {
+        return trace(view, owner, row.seq).await;
+    }
+    // Only the selected version's own citations can support its excerpt.
+    support(
+        view,
+        owner,
+        Trace {
+            versions: vec![row.clone()],
+            ..Trace::default()
+        },
+        cutoff,
+    )
+    .await
+}
+
+async fn support(
+    view: &dyn View,
+    owner: &Owner,
+    mut result: Trace,
+    cutoff: Option<Moment>,
+) -> Result<Trace, Unsure> {
+    let mut seen = result.versions.iter().map(|row| row.seq).collect();
     let mut frontier = parents(&result.versions, &mut seen);
     while !frontier.is_empty() {
-        let rows = view.claims(owner, &frontier).await?;
+        let rows = view.claims_at(owner, &frontier, cutoff).await?;
         frontier = parents(&rows, &mut seen);
         result.bases.extend(rows);
     }
@@ -52,6 +82,9 @@ pub async fn trace(view: &dyn View, owner: &Owner, seq: u64) -> Result<Trace, Un
         .collect();
     if !refs.is_empty() {
         result.lines = view.lines(owner, &refs, 1).await?;
+        if let Some(at) = cutoff {
+            result.lines.retain(|l| l.at <= at);
+        }
     }
     Ok(result)
 }
@@ -174,16 +207,12 @@ impl Evidence {
         let mut seen = ids.clone();
         while !ids.is_empty() {
             let batch: Vec<_> = std::mem::take(&mut ids).into_iter().collect();
-            let mut rows = view.claims(q.owner, &batch).await?;
-            rows.retain(|row| known(row.claim.learned_at));
+            let rows = view.claims_at(q.owner, &batch, q.scope.known_by).await?;
             if rows.is_empty() {
                 continue;
             }
             let active: Vec<_> = rows.iter().map(|row| row.seq).collect();
             let verdicts = view.verdicts(q.owner, &active).await?;
-            if let Some(cutoff) = q.scope.known_by {
-                super::snapshot::as_of(&mut rows, &verdicts, cutoff);
-            }
             for (seq, v) in verdicts {
                 if !known(v.learned_at) || v.standing == Standing::Together {
                     continue;
@@ -237,8 +266,7 @@ impl Evidence {
             .collect();
         let mut bases = BTreeMap::new();
         while !frontier.is_empty() {
-            let mut rows = view.claims(q.owner, &frontier).await?;
-            rows.retain(|row| known(row.claim.learned_at));
+            let rows = view.claims_at(q.owner, &frontier, q.scope.known_by).await?;
             frontier = parents(&rows, &mut seen);
             bases.extend(rows.into_iter().map(|row| (row.seq, row)));
         }

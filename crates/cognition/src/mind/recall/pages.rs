@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! A timeline competes for space only when several direct hits support it.
-use super::{Evidence, Item, Query, Quote, Ranking, Status, View, record, sequence, trace};
+use super::{
+    Evidence, Item, Query, Quote, Ranking, Status, View, evidence::page_support, record, sequence,
+};
 use crate::mind::{claim::Kind, page, ports::Kept, thought::Material};
 use psyche_outlets::outlets::SourceRef;
 use serde_json::{Value, json};
@@ -102,7 +104,9 @@ pub(super) async fn select(
             })
             .collect();
         if !ids.is_empty()
-            && let Ok(rows) = view.claims(query.owner, &ids).await
+            && let Ok(rows) = view
+                .claims_at(query.owner, &ids, query.scope.known_by)
+                .await
         {
             pages.extend(rows.into_iter().filter(|k| k.claim.kind == Kind::Page));
         }
@@ -116,7 +120,9 @@ pub(super) async fn select(
                 *cost,
             )
         })?;
-    let history = trace(view, query.owner, row.seq).await.ok()?;
+    let history = page_support(view, query.owner, row, query.scope.known_by)
+        .await
+        .ok()?;
     let material = Material {
         holder: row.claim.holder.clone(),
         near: history.bases,

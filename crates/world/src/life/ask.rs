@@ -45,7 +45,7 @@ pub(super) fn when(setting: &Setting, now: Ms, step: &Value) -> Option<Ms> {
 }
 
 /// Whether a text speaks of a day or an hour from where the writer stands.
-fn points_in_time(text: &str) -> bool {
+pub(super) fn points_in_time(text: &str) -> bool {
     const KOREAN: [&str; 15] = [
         "오늘",
         "어제",

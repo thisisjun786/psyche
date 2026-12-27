@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! What a character is after over several days.
-use super::{Entry, ledger::*, meet};
+use super::{Entry, ask, ledger::*, meet};
 
 #[cfg(test)]
 mod tests;
@@ -68,14 +68,37 @@ fn sprout(life: &mut Life, setting: &Setting) {
     }
 }
 
-fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[PlanMove]) {
+/// An aim is read for as long as its plan is open. One that speaks of today or yesterday
+/// carries the day it was written, so it never means another.
+fn dated(setting: &Setting, aim: &str, at: Ms) -> String {
+    if ask::points_in_time(aim) {
+        format!("{aim} (Written on {}.)", setting.stamp(at))
+    } else {
+        aim.into()
+    }
+}
+
+fn moves(
+    life: &mut Life,
+    setting: &Setting,
+    entry: &Entry<'_>,
+    agent: &str,
+    at: Ms,
+    changes: &[PlanMove],
+) {
     let mut new = 0;
     for change in changes {
         let id = match change {
             PlanMove::New { aim, next } => {
                 life.plans.insert(
                     format!("{}#{new}", entry.key),
-                    Plan::open(vec![agent.into()], aim, next.clone(), Some(entry.seq), at),
+                    Plan::open(
+                        vec![agent.into()],
+                        &dated(setting, aim, at),
+                        next.clone(),
+                        Some(entry.seq),
+                        at,
+                    ),
                 );
                 new += 1;
                 continue;
@@ -158,7 +181,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Wake(wake) => {
             overdue(life, &wake.agent, wake.at, entry.seq);
-            moves(life, entry, &wake.agent, wake.at, &wake.plans);
+            moves(life, setting, entry, &wake.agent, wake.at, &wake.plans);
             for plan in life.plans.values_mut() {
                 if plan.agents.first() != Some(&wake.agent) || plan.trail.last() == Some(&entry.seq)
                 {
@@ -175,7 +198,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 }
             }
         }
-        Body::Rethink(r) => moves(life, entry, &r.agent, r.at, &r.plans),
+        Body::Rethink(r) => moves(life, setting, entry, &r.agent, r.at, &r.plans),
         Body::Close(close) => {
             let agents = before
                 .meeting
@@ -211,7 +234,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         format!("{}#{n}", entry.key),
                         Plan::open(
                             agents.clone(),
-                            &offer.aim,
+                            &dated(setting, &offer.aim, close.until),
                             offer.next.clone(),
                             Some(entry.seq),
                             close.until,

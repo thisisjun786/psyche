@@ -187,6 +187,31 @@ fn agreement() -> Step {
 }
 
 #[test]
+fn an_aim_that_leans_on_its_day_says_which_day_that_was() {
+    let s = setting();
+    let own = |aim: &str| PlanMove::New {
+        aim: aim.into(),
+        next: None,
+    };
+    let plans = vec![own("오늘 고친 조끼를 입어 본다."), own("Mend the vest.")];
+    let mut talk = agreement();
+    if let Body::Close(c) = &mut talk.2 {
+        c.agreed[0].aim = "Pass today's mark".into();
+    }
+    let life = fold(&s, &[wake("reed", 0, plans), talk]);
+    assert_eq!(
+        life.plans["life/reed/0/wake#0"].aim,
+        "오늘 고친 조끼를 입어 본다. (Written on 2026-03-02 Monday 08:00.)"
+    );
+    assert_eq!(life.plans["life/reed/0/wake#1"].aim, "Mend the vest.");
+    let shared = &life.plans[SHARED].aim;
+    assert!(
+        shared.starts_with("Pass today's mark (Written on 2026-03-0"),
+        "{shared}"
+    );
+}
+
+#[test]
 fn four_days_from_miss_to_kept_and_done() {
     let id = "life/reed/0/wake#0";
     let steps = [

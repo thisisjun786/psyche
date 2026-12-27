@@ -3,6 +3,9 @@
 Psyche supplies the engines and core slot a product needs to run an agent on one computer.
 Read the nearest `README.md` or `AGENTS.md` before changing a crate.
 
+In `thisisjun786/psyche`, all GitHub issues and comments, pull request titles and descriptions, commit messages, code, and public repository documentation MUST be written in English.
+Korean is allowed only in human-facing maps and decision records under `.design-map/` and in chat replies to the user.
+
 ## Design map (single source of truth)
 
 - Architectural intent, anti-shallow acceptance criteria, and evidence live in [`.design-map/map.json`](.design-map/map.json) (rules in [`.design-map/POLICY.md`](.design-map/POLICY.md), generated summary in [docs/DESIGN-MAP.md](docs/DESIGN-MAP.md)).

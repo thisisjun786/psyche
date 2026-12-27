@@ -115,22 +115,25 @@ pub(super) fn only_the_day_moved(old: &str, new: &str, days: i128) -> bool {
                 .unwrap_or(text.len()),
         )
     }
+    let mark = |c: char| matches!(c, '\'' | '’');
+    // Where one of them opens or closes a quote, any of them might.
+    let quoted = old.match_indices(mark).any(|(i, c)| {
+        let end = split(&old[i + c.len()..]).0;
+        !old[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
+            || !["s", "t", "d", "m", "re", "ve", "ll"].contains(&end)
+    });
     let (mut a, mut b) = (old, new);
     let (mut last, mut sentence) = (None::<char>, true);
-    // With some words moved and others not, nobody can tell which day the others mean.
-    let (mut moved, mut stays) = (false, false);
+    let mut moved = false;
+    // What did not move.
+    let mut still = String::new();
     while let Some(c) = a.chars().next() {
-        let ascii = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
-        let end = &a[c.len_utf8()..];
-        let end = &end[..end
-            .find(|c: char| !c.is_alphanumeric())
-            .unwrap_or(end.len())];
-        let apostrophe = matches!(c, '\'' | '’')
-            && ascii(last)
-            && ["s", "t", "d", "m", "re", "ve", "ll"].contains(&end);
         // From the first quote or bracket on it may be a label, and where that ends is anyone's
         // guess. A capital within a sentence belongs to one too.
-        if !(apostrophe || c.is_alphanumeric() || c.is_whitespace() || ",.!?;:-~…·".contains(c))
+        if !((mark(c) && !quoted)
+            || c.is_alphanumeric()
+            || c.is_whitespace()
+            || ",.!?;:-~…·".contains(c))
         {
             break;
         }
@@ -153,21 +156,19 @@ pub(super) fn only_the_day_moved(old: &str, new: &str, days: i128) -> bool {
             (a, b) = (after, rest);
             (last, sentence) = (is.chars().last(), false);
             moved = true;
+            still.push(' ');
             continue;
         }
-        stays |= day(a).is_some() && !last.is_some_and(char::is_alphanumeric);
         if !b.starts_with(c) {
             return false;
         }
         (a, b) = (&a[c.len_utf8()..], &b[c.len_utf8()..]);
         sentence = matches!(c, '.' | '!' | '?') || (sentence && c.is_whitespace());
         last = Some(c);
+        still.push(c);
     }
-    for (i, _) in a.char_indices() {
-        let before = a[..i].chars().last().or(last);
-        stays |= day(&a[i..]).is_some() && !before.is_some_and(char::is_alphanumeric);
-    }
-    a == b && !(moved && stays)
+    // With some words moved and others not, nobody can tell which day the others mean.
+    a == b && !(moved && points_in_time(&(still + a)))
 }
 
 /// Without the note `dated` adds, for words a model copied from what it was shown.

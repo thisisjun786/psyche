@@ -1,5 +1,5 @@
-//! The large-file store (docs/core/storage.md): holds blobs over the [`Threshold`] by sha256, while the forge stores
-//! a [`Pointer`]. It is the folder `LINA_HOME/large-files` unless `serve` names an S3-compatible store. Nodes and the
+//! Mnemosyne stores blobs over the [`Threshold`] by SHA-256 and gives the forge
+//! a [`Pointer`]. The host supplies a local folder or an S3-compatible store. Nodes and the
 //! app move the bytes only through signed addresses the core issues: presigned URLs of the external store, or the
 //! core's own signed paths, which stream the built-in store.
 
@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 pub const LARGEST: u64 = 5 * 1024 * 1024 * 1024;
 pub const ADDRESS_LIFE: Duration = Duration::from_secs(3600);
-/// What the built-in store signs its addresses for. lina-core lists it with LINA's other domain strings.
+/// Signing domain shared with existing hosts. Changing it invalidates outstanding addresses.
 pub const ADDRESS_DOMAIN: &str = "lina.large-file-address.v1";
 pub const FOLDER: &str = "large-files";
 pub const STREAMED: &str = "/api/lina/large-files/";

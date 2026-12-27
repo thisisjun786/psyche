@@ -2342,7 +2342,7 @@
         "0035",
         "0037"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다.",
       "must_keep": [
@@ -2356,7 +2356,7 @@
         "이름만 확보하려고 빈 패키지를 먼저 올리거나 C 라이브러리 연동으로 오해할 수 있는 -sys 접미사를 쓰는 상태",
         "문서마다 구 이름(agent-engine, toolbox)과 새 이름(behavior, method)이 섞여 에이전트를 헷갈리게 하는 상태"
       ],
-      "current_gap": "공개 이름과 RIYA를 확정했다. 현재 작업 공간은 crates/ 아래 21개와 apps/psyche-core/ 한 개다. 실제 이름 변경과 대상국 상표 최종 점검은 공개 직전에, 시각 디자인은 두 번째 앱 이후에 진행한다.",
+      "current_gap": "CI checks public names and workspace packages. Trademark and registry checks, renaming, installation and functional tests remain for the first public release.",
       "evidence": [
         "review-crates-io-policies",
         "review-cargo-sys-packages"

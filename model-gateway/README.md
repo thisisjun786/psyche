@@ -1,6 +1,6 @@
-# Model gateway (RIYA)
+# RIYA
 
-This folder has no code yet. Psyche currently relies on an external gateway, Magpie.
+RIYA is Psyche’s model gateway. Its implementation is planned. Today Icarus calls an external gateway such as Magpie. The [mock server](../crates/mock-gateway/README.md) provides scripted replies for tests.
 
 The runtime requests each model call. The gateway will send it to the model and account the core chose, then return the answer and report usage. Provider keys stay outside the runtime.
 

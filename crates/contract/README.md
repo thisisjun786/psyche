@@ -2,7 +2,7 @@
 
 # A product's contract
 
-`psyche-contract` reads a folder of product defaults. Copy the
+`psyche-contract` reads product defaults for the core that fills the **Core Slot**. Copy the
 [Harbor example](example/) or start with just `product.yaml`.
 
 A contract grants no tool and no permission. `features` lists what the

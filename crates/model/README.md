@@ -3,7 +3,7 @@
 
 This crate rebuilds model requests from a session journal, encodes them for
 Anthropic Messages or OpenAI Responses, collects streamed replies and accounts
-for usage. `Gateway` implements the [model outlet](../outlets/src/model.rs).
+for usage. `Gateway` implements the [model Outlet](../outlets/src/model.rs).
 
 ## Gateway security
 
@@ -17,7 +17,7 @@ both the API key and the entire request unencrypted. Loopback addresses and
 1. Pass the session key and ordered journal items to
    [`replay::replay`](src/replay.rs). It returns the format, request and most
    recent reset since the last receipt. Replay uses recorded instructions and
-   notes without invoking plugs. It removes notes from withdrawn sources and
+   notes without invoking Plugs. It removes notes from withdrawn sources and
    discards a summary if a source it summarizes was withdrawn.
 2. Supply the installation's stable salt to [`wire::affinity`](src/wire.rs)
    to derive account affinity. Pass the resulting value to `Gateway::from_env`

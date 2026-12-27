@@ -1,6 +1,6 @@
 # Pieria
 
-`psyche-behavior` compiles a product's agent definition and supplies two independent plugs. The host owns the session, tools, record and model.
+`psyche-behavior` compiles a product's agent definition and selects evidence for a turn. The host owns the session, tools, record and model.
 
 ```rust
 use psyche_behavior::Definition;
@@ -31,10 +31,21 @@ The [common rules](shared.md) precede product rules and the agent definition. A 
 | Plug | Input | Result | Missing or late |
 | --- | --- | --- | --- |
 | `Behavior::new(owner, definition, tools)` on `session.instructions` | Owner and session at creation | All stable text in `fixed`, empty `session` | Host refuses to start after 5 seconds |
+| `Behavior::for_session` on `session.instructions` | One owner and session | Product and role in `fixed`, session constants in `session` | Host refuses to start after 5 seconds |
 | `Context::new(owner, notes)` on `words.heard` | Owner, session, new words and call context | Snapshot notes with visibility and source revisions after those words | Host proceeds without notes after 1.5 seconds |
 
 The host binds the display identifiers to an owner. Both plugs reject other owners and cancelled or expired calls. The host enforces deadlines, discards late or cancelled answers and records failures. Keep the snapshot callback short. Its combined text limit is 16,000 characters. Supply dates, news and mood only there. A failure discards the entire answer.
 
-Record the answers before sending. Replay recorded instructions and notes on resume and retry. Changed definitions apply at the next creation. Removing a plug stops future contributions and leaves earlier bytes intact.
+Give `Behavior::for_session` the actual opening inventory. It removes explicitly denied tools before checking requirements and sorts the remainder by name. Only the core can authorize a call or commit a handoff. Replay recorded instructions and notes on resume and retry. Changed definitions apply at the next creation.
+
+## Select evidence before recording
+
+At the [session outlet](../runtime/src/host/session.rs), opt in with `place_with(id, &assembler, &restore)`. Plain `place` keeps the original whole-answer behavior.
+
+* Set `Assembler::window` to the model limit. Supply a monotone input meter that counts the complete request, including tool schemas and provider framing. Pieria reserves `max_output` separately. The replay already includes the latest words.
+* Use `allows` to check each source revision for **all** recipients. Use `classify` to map trusted product, recall, event and reviewed method metadata to `Evidence`. Return `None` for stale corrections, closed duties or untrusted offers. Keep exact quote ranges relative to the original `Note.from` order. The selector keeps notes intact, reserves current corrections and accepted obligations, then takes the highest ranked optional prefix that fits.
+* Give each session writer exclusive use of its collector. The host's `restore` callback receives the session key and surviving recorded notes. For Moirai, filter to its opening and heard plug names and call `Engine::restore` with those notes. This replaces the collector's working view before and after collection and again after a successful append. Only the journal establishes delivery.
+
+Send only after `Placement::Recorded` and the usual source checks in `history::prepare`. For `NeedsCompaction`, shorten history and retry the pending ID. For `UnavailableHistory`, rebuild for the audience before retrying. Reopen an uncertain write and consult the journal before repeating placement.
 
 Run `cargo test --locked -p psyche-behavior` from the workspace root.

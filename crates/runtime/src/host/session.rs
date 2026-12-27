@@ -68,39 +68,59 @@ pub enum Placement {
     UnavailableHistory,
 }
 
-// Rebuild delivery only from named notes still in the projected request.
-// A summary has its own lineage. Its anonymous notes cannot credit a plug.
-fn retained_notes(
-    items: &[Item],
-    gone: &Gone,
-    allowed: impl Fn(&[SourceRef]) -> bool,
-) -> Option<Notes> {
-    let mut retained = Notes::new();
-    let summary = items.iter().rev().find_map(|i| match &i.event {
-        Entry::Shortened(s) => Some(s),
-        _ => None,
-    });
-    if let Some(s) = summary
-        && (!survives(&s.from, gone)
-            || !allowed(&s.from)
-            || s.notes
-                .iter()
-                .any(|n| survives(&n.from, gone) && !allowed(&n.from)))
-    {
-        return None;
-    }
-    let cut = summary.map_or(0, |s| s.cut);
-    for item in items.iter().filter(|i| i.seq > cut) {
-        if let Entry::Note(name, note) = &item.event
-            && survives(&note.from, gone)
-        {
-            if !allowed(&note.from) {
+// Summaries carry lineage but their anonymous notes cannot credit a plug.
+#[derive(Default)]
+struct Retained<'a> {
+    notes: Notes,
+    sources: HashSet<&'a SourceRef>,
+}
+
+impl<'a> Retained<'a> {
+    fn read<S: Store>(session: &Session<S>, items: &'a [Item], gone: &Gone) -> Option<Self> {
+        let mut view = Self::default();
+        let summary = items
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, item)| match &item.event {
+                Entry::Shortened(s) => Some((i, s)),
+                _ => None,
+            });
+        let mut cut = 0;
+        if let Some((index, summary)) = summary {
+            // Older summaries may cite only notes. A word withdrawn after
+            // summarization also forces history::prepare to replace the text.
+            let prior = &items[..index];
+            if !survives(&summary.from, gone)
+                || (!gone.is_empty()
+                    && super::history::word_sources(session, prior, &known(prior))
+                        .iter()
+                        .any(|s| gone.contains(s)))
+            {
                 return None;
             }
-            retained.push((name.clone(), note.clone()));
+            cut = summary.cut;
+            view.sources.extend(&summary.from);
+            for note in &summary.notes {
+                if survives(&note.from, gone) {
+                    view.sources.extend(&note.from);
+                }
+            }
         }
+        for item in items.iter().filter(|i| i.seq > cut) {
+            if let Entry::Note(name, note) = &item.event
+                && survives(&note.from, gone)
+            {
+                view.sources.extend(&note.from);
+                view.notes.push((name.clone(), note.clone()));
+            }
+        }
+        Some(view)
     }
-    Some(retained)
+
+    fn allowed(&self, policy: &dyn SelectNotes, input: &HeardIn) -> bool {
+        self.sources.iter().all(|s| policy.allows(input, s))
+    }
 }
 
 type Restore<'a> = dyn Fn(&SessionKey, &[(String, Note)]) + Sync + 'a;
@@ -271,18 +291,19 @@ impl<S: Store> SessionOutlets<'_, S> {
         let (_, request, _) = psyche_model::replay::replay(self.session.key(), &items)
             .map_err(|_| Error::Sequence)?;
         let gone = known(&items);
-        let mut retained = Notes::new();
+        let mut retained = Retained::default();
         let key = self.session.key();
         let guard = if let Some(policy) = policy {
-            let allowed = |refs: &[SourceRef]| refs.iter().all(|s| policy.allows(&input, s));
-            let Some(notes) = retained_notes(&items, &gone, allowed) else {
+            let Some(view) =
+                Retained::read(self.session, &items, &gone).filter(|v| v.allowed(policy, &input))
+            else {
                 return Ok(Placement::UnavailableHistory);
             };
-            retained = notes;
-            restore(key, &retained);
+            retained = view;
+            restore(key, &retained.notes);
             Some(Collection {
                 key,
-                retained: &retained,
+                retained: &retained.notes,
                 restore,
             })
         } else {
@@ -331,6 +352,7 @@ impl<S: Store> SessionOutlets<'_, S> {
                 };
                 if !stored.from.is_empty()
                     && retained
+                        .notes
                         .iter()
                         .any(|(plug, old)| plug == &stored_name && old == &stored)
                 {
@@ -341,9 +363,17 @@ impl<S: Store> SessionOutlets<'_, S> {
             }
         }
         if let Some(policy) = policy {
-            let Ok(indices) = policy.select(&input, request, &preview) else {
+            // Collection can outlive permission. Do not expose a revoked
+            // summary or quotation to the meter or commit the new placement.
+            if !retained.allowed(policy, &input) {
+                return Ok(Placement::UnavailableHistory);
+            }
+            let Ok(indices) = policy.select(&input, request, &retained.notes, &preview) else {
                 return Ok(Placement::NeedsCompaction);
             };
+            if !retained.allowed(policy, &input) {
+                return Ok(Placement::UnavailableHistory);
+            }
             let mut seen = HashSet::new();
             for index in indices {
                 let (name, note) = offers.get(index).ok_or(Error::Sequence)?;
@@ -358,11 +388,13 @@ impl<S: Store> SessionOutlets<'_, S> {
         }
         let recorded = self.session.record_batch(batch).await?;
         if policy.is_some() {
-            retained.extend(recorded.into_iter().filter_map(|item| match item.event {
-                Entry::Note(name, note) => Some((name, note)),
-                _ => None,
-            }));
-            restore(self.session.key(), &retained);
+            retained
+                .notes
+                .extend(recorded.into_iter().filter_map(|item| match item.event {
+                    Entry::Note(name, note) => Some((name, note)),
+                    _ => None,
+                }));
+            restore(self.session.key(), &retained.notes);
         }
         Ok(Placement::Recorded)
     }
@@ -593,6 +625,13 @@ mod selection_tests {
     #[derive(Clone, Default)]
     struct Memory(Arc<Mutex<Vec<String>>>);
     impl Memory {
+        fn dispatcher(&self) -> Dispatcher {
+            Dispatcher::new(Plugs {
+                heard: vec![Box::new(self.clone())],
+                ..Default::default()
+            })
+            .unwrap()
+        }
         fn restore(&self, key: &SessionKey, notes: &[(String, Note)]) {
             assert_eq!(key.owner.person(), "reader");
             *self.0.lock().unwrap() = notes
@@ -633,15 +672,19 @@ mod selection_tests {
         }
     }
 
-    struct Pick<'a>(&'a (dyn Fn() -> Result<(), NeedsCompaction> + Sync));
+    struct Pick<'a>(
+        &'a (dyn Fn() -> Result<(), NeedsCompaction> + Sync),
+        &'a (dyn Fn() -> bool + Sync),
+    );
     impl SelectNotes for Pick<'_> {
-        fn allows(&self, input: &HeardIn, _: &SourceRef) -> bool {
-            input.words != "new audience"
+        fn allows(&self, _: &HeardIn, _: &SourceRef) -> bool {
+            (self.1)()
         }
         fn select(
             &self,
             input: &HeardIn,
             request: Request,
+            _retained: &[(String, Note)],
             candidates: &[(String, Note)],
         ) -> Result<Vec<usize>, NeedsCompaction> {
             assert_eq!(
@@ -659,11 +702,7 @@ mod selection_tests {
         let path = dir.path().join("journal");
         let mut session = open(&path).await;
         let memory = Memory::default();
-        let dispatcher = Dispatcher::new(Plugs {
-            heard: vec![Box::new(memory.clone())],
-            ..Default::default()
-        })
-        .unwrap();
+        let dispatcher = memory.dispatcher();
         let cancel = Cancel::default();
         let mut host = SessionOutlets {
             session: &mut session,
@@ -682,7 +721,7 @@ mod selection_tests {
                 Ok(())
             };
             assert_eq!(
-                host.place_with(MessageId(id), &Pick(&check), &restore)
+                host.place_with(MessageId(id), &Pick(&check, &|| true), &restore)
                     .await
                     .unwrap(),
                 Placement::Recorded
@@ -747,11 +786,7 @@ mod selection_tests {
             let path = dir.path().join("journal");
             let moved = dir.path().join("moved");
             let memory = Memory::default();
-            let dispatcher = Dispatcher::new(Plugs {
-                heard: vec![Box::new(memory.clone())],
-                ..Default::default()
-            })
-            .unwrap();
+            let dispatcher = memory.dispatcher();
             let restore = |key: &SessionKey, notes: &[(String, Note)]| memory.restore(key, notes);
             let mut session = open(&path).await;
             session.record(words(1)).await.unwrap();
@@ -769,7 +804,7 @@ mod selection_tests {
                 plugs: &dispatcher,
                 cancel: &cancel,
             }
-            .place_with(MessageId(1), &Pick(&interrupt), &restore)
+            .place_with(MessageId(1), &Pick(&interrupt, &|| true), &restore)
             .await;
             drop(session);
             if stop {
@@ -785,7 +820,7 @@ mod selection_tests {
                 plugs: &dispatcher,
                 cancel: &Cancel::default(),
             }
-            .place_with(MessageId(1), &Pick(&|| Ok(())), &restore)
+            .place_with(MessageId(1), &Pick(&|| Ok(()), &|| true), &restore)
             .await
             .unwrap();
             assert_eq!(outcome, Placement::Recorded);
@@ -798,11 +833,7 @@ mod selection_tests {
         let dir = tempfile::tempdir().unwrap();
         let mut session = open(&dir.path().join("journal")).await;
         let memory = Memory::default();
-        let dispatcher = Dispatcher::new(Plugs {
-            heard: vec![Box::new(memory.clone())],
-            ..Default::default()
-        })
-        .unwrap();
+        let dispatcher = memory.dispatcher();
         let restore = |key: &SessionKey, notes: &[(String, Note)]| memory.restore(key, notes);
         let mut host = SessionOutlets {
             session: &mut session,
@@ -810,7 +841,7 @@ mod selection_tests {
             cancel: &Cancel::default(),
         };
         host.session.record(words(1)).await.unwrap();
-        let compact = Pick(&|| Err(NeedsCompaction));
+        let compact = Pick(&|| Err(NeedsCompaction), &|| true);
         assert_eq!(
             host.place_with(MessageId(1), &compact, &restore)
                 .await
@@ -818,25 +849,78 @@ mod selection_tests {
             Placement::NeedsCompaction
         );
         assert!(memory.0.lock().unwrap().is_empty());
-        let accept = Pick(&|| Ok(()));
+        let accept = Pick(&|| Ok(()), &|| true);
         assert_eq!(
             host.place_with(MessageId(1), &accept, &restore)
                 .await
                 .unwrap(),
             Placement::Recorded
         );
-        let pending = Entry::Words(Message {
-            id: MessageId(2),
-            delivery: Delivery::Immediate,
-            text: "new audience".into(),
-        });
+        let pending = words(2);
         host.session.record(pending.clone()).await.unwrap();
+        let allowed = std::sync::atomic::AtomicBool::new(true);
+        use std::sync::atomic::Ordering::SeqCst;
+        let may_read = || allowed.load(SeqCst);
+        let revoke = || {
+            allowed.store(false, SeqCst);
+            Ok(())
+        };
+        for _ in 0..2 {
+            // First lose access during selection, then retry without it.
+            assert_eq!(
+                host.place_with(MessageId(2), &Pick(&revoke, &may_read), &restore)
+                    .await
+                    .unwrap(),
+                Placement::UnavailableHistory
+            );
+        }
+        assert_eq!(host.session.items().unwrap().last().unwrap().event, pending);
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_message_requires_rebuilding_its_summary_before_metering() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = open(&dir.path().join("journal")).await;
+        let dispatcher = Dispatcher::new(Plugs::default()).unwrap();
+        let mut host = SessionOutlets {
+            session: &mut session,
+            plugs: &dispatcher,
+            cancel: &Cancel::default(),
+        };
+        let arrival = host.session.record(words(1)).await.unwrap();
+        let source = host.session.line_source(&arrival, 0);
+        host.place(MessageId(1)).await.unwrap();
+        host.shorten(Shortened {
+            cut: host.session.items().unwrap().last().unwrap().seq,
+            summary: "ask 1".into(),
+            views: vec![],
+            from: vec![],
+            notes: vec![],
+            anchors: Default::default(),
+            reason: "limit".into(),
+        })
+        .await
+        .unwrap();
+        host.session
+            .record(Entry::Withdrawn { source })
+            .await
+            .unwrap();
+        host.session.record(words(2)).await.unwrap();
+        let outcome = host
+            .place_with(MessageId(2), &Pick(&|| Ok(()), &|| true), &|_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(outcome, Placement::UnavailableHistory);
+        crate::host::history::prepare(host.session, None, |_| async {
+            Ok("Rebuilt summary".into())
+        })
+        .await
+        .unwrap();
         assert_eq!(
-            host.place_with(MessageId(2), &accept, &restore)
+            host.place_with(MessageId(2), &Pick(&|| Ok(()), &|| true), &|_, _| {})
                 .await
                 .unwrap(),
-            Placement::UnavailableHistory
+            Placement::Recorded
         );
-        assert_eq!(host.session.items().unwrap().last().unwrap().event, pending);
     }
 }

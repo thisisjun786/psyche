@@ -129,7 +129,9 @@ fn current_corrections_and_accepted_obligations_are_reserved_at_the_question() {
         offer("memory", "finished", &["closed"]),
     ];
     for _ in 0..notes.len() {
-        let chosen = assembler(12).select(&input(), request(), &notes).unwrap();
+        let chosen = assembler(12)
+            .select(&input(), request(), &[], &notes)
+            .unwrap();
         assert_eq!(
             chosen
                 .iter()
@@ -138,7 +140,7 @@ fn current_corrections_and_accepted_obligations_are_reserved_at_the_question() {
             ["25", "report"]
         );
         assert_eq!(
-            assembler(11).select(&input(), request(), &notes),
+            assembler(11).select(&input(), request(), &[], &notes),
             Err(NeedsCompaction)
         );
         notes.rotate_left(1);
@@ -149,7 +151,7 @@ fn current_corrections_and_accepted_obligations_are_reserved_at_the_question() {
 fn meter_includes_history_tools_new_input_reply_reserve_and_block_framing() {
     let notes = [offer("world", "day", &[])];
     let budget = assembler(5);
-    assert_eq!(budget.select(&input(), request(), &notes), Ok(vec![0]));
+    assert_eq!(budget.select(&input(), request(), &[], &notes), Ok(vec![0]));
     for part in 0..6 {
         let mut r = request();
         match part {
@@ -159,20 +161,23 @@ fn meter_includes_history_tools_new_input_reply_reserve_and_block_framing() {
             3 | 4 => r.messages[part - 3].blocks.push(Block::Text("!".into())),
             _ => r.max_output += 1,
         }
-        assert_eq!(budget.select(&input(), r, &notes), Ok(vec![]));
+        assert_eq!(budget.select(&input(), r, &[], &notes), Ok(vec![]));
     }
     let huge = Assembler {
         window: u64::MAX,
         input_tokens: &|_| u64::MAX,
         ..budget
     };
-    assert_eq!(huge.select(&input(), request(), &[]), Err(NeedsCompaction));
+    assert_eq!(
+        huge.select(&input(), request(), &[], &[]),
+        Err(NeedsCompaction)
+    );
     assert_eq!(
         Assembler {
             window: 1,
             ..budget
         }
-        .select(&input(), request(), &notes),
+        .select(&input(), request(), &[], &notes),
         Err(NeedsCompaction)
     );
 }
@@ -186,9 +191,12 @@ fn provenance_is_canonical_and_a_short_low_ranked_item_cannot_jump_the_queue() {
         offer("method", "y", &["c"]),
         offer("method", "finished", &["d"]),
     ];
-    assert_eq!(assembler(6).select(&input(), request(), &notes), Ok(vec![]));
     assert_eq!(
-        assembler(100).select(&input(), request(), &notes),
+        assembler(6).select(&input(), request(), &[], &notes),
+        Ok(vec![])
+    );
+    assert_eq!(
+        assembler(100).select(&input(), request(), &[], &notes),
         Ok(vec![2, 3, 0])
     );
 }
@@ -208,7 +216,10 @@ fn distinct_ranges_survive_but_duplicate_or_unbound_citations_do_not() {
         },
         ..assembler(100)
     };
-    assert_eq!(policy.select(&input(), request(), &notes), Ok(vec![0, 1]));
+    assert_eq!(
+        policy.select(&input(), request(), &[], &notes),
+        Ok(vec![0, 1])
+    );
 }
 
 #[test]
@@ -223,10 +234,19 @@ fn reselect_checks_the_entire_lineage_for_the_current_recipient() {
         ..assembler(100)
     };
     assert_eq!(
-        policy.select(&input(), request(), &notes),
+        policy.select(&input(), request(), &[], &notes),
         Ok(vec![0, 1, 2])
     );
     let mut visitor = input();
     visitor.owner = Owner::new("garden", "guest", "guide").unwrap();
-    assert_eq!(policy.select(&visitor, request(), &notes), Ok(vec![2]));
+    assert_eq!(policy.select(&visitor, request(), &[], &notes), Ok(vec![2]));
+}
+
+#[test]
+fn a_newer_retained_correction_blocks_an_older_offer_but_not_a_later_update() {
+    let old = [offer("memory", "20", &["old"])];
+    let new = [offer("memory", "25", &["new"])];
+    let policy = assembler(100);
+    assert_eq!(policy.select(&input(), request(), &new, &old), Ok(vec![]));
+    assert_eq!(policy.select(&input(), request(), &old, &new), Ok(vec![0]));
 }

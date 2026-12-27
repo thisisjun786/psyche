@@ -120,7 +120,8 @@ pub struct HeardIn {
 pub struct NeedsCompaction;
 
 /// Trusted host policy between collection and recording. The request is replayed
-/// through the new words. Only indices into the original offers may be returned,
+/// through the new words. Retained notes are already in that request.
+/// Only indices into candidates may be returned,
 /// in the order they should follow those words. No write or tool authority.
 pub trait SelectNotes: Sync {
     /// Check the exact revision against the entire current audience.
@@ -130,6 +131,7 @@ pub trait SelectNotes: Sync {
         &self,
         input: &HeardIn,
         request: crate::model::Request,
+        retained: &[(String, Note)],
         candidates: &[(String, Note)],
     ) -> Result<Vec<usize>, NeedsCompaction>;
 }

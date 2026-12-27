@@ -4,7 +4,10 @@ use psyche_outlets::{
     model::{Block, Request},
     outlets::{HeardIn, NeedsCompaction, Note, SelectNotes, SourceRef},
 };
-use std::{cmp::Reverse, collections::BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 /// Supplied by the host from current, trusted records, never parsed from a prompt.
 pub enum Priority {
@@ -61,6 +64,7 @@ impl SelectNotes for Assembler<'_> {
         &self,
         input: &HeardIn,
         mut request: Request,
+        retained: &[(String, Note)],
         candidates: &[(String, Note)],
     ) -> Result<Vec<usize>, NeedsCompaction> {
         let limit = self
@@ -89,7 +93,27 @@ impl SelectNotes for Assembler<'_> {
             (evidence.priority.order(), plug, &note.from, &note.text)
         });
 
-        let mut corrected = BTreeSet::new();
+        // A collector may suppress an already delivered correction and still
+        // offer its predecessor. Keep the version floor from the replay.
+        let mut corrected = BTreeMap::<String, u64>::new();
+        if ranked
+            .first()
+            .is_some_and(|(_, e)| matches!(e.priority, Priority::Correction { .. }))
+        {
+            for (plug, note) in retained {
+                if note.from.iter().all(|s| self.allows(input, s))
+                    && let Some(Evidence {
+                        priority: Priority::Correction { subject, version },
+                        ..
+                    }) = (self.classify)(input, plug, note)
+                {
+                    corrected
+                        .entry(subject)
+                        .and_modify(|v| *v = (*v).max(version))
+                        .or_insert(version);
+                }
+            }
+        }
         let mut provenance = BTreeSet::new();
         let mut texts = BTreeSet::new();
         let mut chosen = vec![];
@@ -97,10 +121,14 @@ impl SelectNotes for Assembler<'_> {
         for (i, Evidence { priority, ranges }) in ranked {
             let note = &candidates[i].1;
             let optional = matches!(priority, Priority::Optional { .. });
-            if let Priority::Correction { subject, .. } = priority
-                && !corrected.insert(subject)
-            {
-                continue;
+            if let Priority::Correction { subject, version } = priority {
+                if corrected
+                    .get(&subject)
+                    .is_some_and(|&current| current >= version)
+                {
+                    continue;
+                }
+                corrected.insert(subject, version);
             }
             let mut sources: Vec<_> = if ranges.is_empty() {
                 note.from.iter().map(|s| (s, None)).collect()

@@ -304,6 +304,79 @@ fn a_name_is_hidden_only_from_who_has_not_heard_it() {
 }
 
 #[test]
+fn what_both_keep_names_only_who_the_other_can_name() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let ties = std::mem::take(&mut s.ties);
+    let names = |s: &Setting, l: &Life, step: &Due| {
+        let run = ask(s, l, step, &[]).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        [0, 1].map(|i| input["people"][i]["name"].clone())
+    };
+    let mut l = start(&s);
+    speak(&s, &mut l, say("Hello."));
+    let mut nod = say("");
+    nod["does"] = json!("nods");
+    speak(&s, &mut l, nod);
+    assert_eq!(
+        names(&s, &l, &due(&s, &l).unwrap()),
+        [json!("kite"), Value::Null]
+    );
+
+    let chat = Due::Chat {
+        at: AT,
+        encounter: encounter(Meaning::Everyday),
+    };
+    let mut l = fold(
+        &s,
+        &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
+    );
+    assert_eq!(names(&s, &l, &chat), [Value::Null, Value::Null]);
+    // A passing exchange tells no names, whatever is written of it.
+    let b = script(&s, &l, &[json!({"what":"They waved."})]).unwrap();
+    push(&s, &mut l, &b);
+    assert!(l.met.is_empty() && !l.chatted.is_empty());
+    s.ties = ties;
+    let l = fold(
+        &s,
+        &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
+    );
+    assert_eq!(names(&s, &l, &chat), [json!("kite"), json!("reed")]);
+}
+
+#[test]
+fn each_goes_on_speaking_to_the_other_as_they_last_did() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let mut l = start(&s);
+    let manner = |l: &Life, from: &str, to: &str| {
+        crate::life::bond::toward(&s, l, from, to)["manner"].clone()
+    };
+    speak(&s, &mut l, say("One."));
+    speak(&s, &mut l, say("Two."));
+    let mut c = finish(&s, &l);
+    c.sides = ["kite", "reed"]
+        .map(|id| Side {
+            agent: id.into(),
+            felt: "Fine.".into(),
+            manner: (id == "kite").then(|| "Polite.".into()),
+            told: vec![],
+            heard: vec![],
+            shifts: vec![],
+            matters: vec![],
+        })
+        .into();
+    assert_eq!(manner(&l, "kite", "reed"), Value::Null);
+    push(&s, &mut l, &Body::Close(c));
+    assert_eq!(manner(&l, "kite", "reed"), "Polite.");
+    assert_eq!(manner(&l, "reed", "kite"), Value::Null);
+    assert_eq!(manner(&l, "kite", "fern"), Value::Null);
+    // Records from before this field still read.
+    let old = json!({"agent":"kite","felt":"Fine.","told":[],"heard":[],"shifts":[],"matters":[]});
+    assert_eq!(serde_json::from_value::<Side>(old).unwrap().manner, None);
+}
+
+#[test]
 fn a_time_at_which_one_of_them_sleeps_is_no_time() {
     let mut s = setting();
     s.rules.turns = 2;

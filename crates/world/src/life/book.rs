@@ -4,13 +4,16 @@ use super::{body, ledger::*};
 use contracts::{commit::Commit, outlets::SourceRef, run::WorkerError};
 use std::sync::Arc;
 
-const PAGE: usize = 128;
+// A file seat reads its whole file for every page.
+const PAGE: usize = 4096;
 
 pub(super) struct Book {
     setting: Arc<Setting>,
     life: Life,
     seen: Seq,
     sources: Vec<SourceRef>,
+    /// The last withdrawal taken into account.
+    fallen: u64,
 }
 
 impl Book {
@@ -20,10 +23,37 @@ impl Book {
             setting,
             seen: 0,
             sources: Vec::new(),
+            fallen: 0,
         }
     }
 
+    fn start_over(&mut self) {
+        *self = Self {
+            fallen: self.fallen,
+            ..Self::new(self.setting.clone())
+        };
+    }
+
+    /// Records can be withdrawn themselves, and `done` still lists their steps.
+    async fn forget(&mut self, seat: &dyn Commit) -> Result<(), WorkerError> {
+        let mut through = self.fallen;
+        while let Some((last, _)) = seat
+            .fallen_since(through, PAGE)
+            .await
+            .map_err(|e| WorkerError(e.0))?
+            .last()
+        {
+            through = *last;
+        }
+        if through > self.fallen {
+            self.fallen = through;
+            self.start_over();
+        }
+        Ok(())
+    }
+
     pub(super) async fn read(&mut self, seat: &dyn Commit) -> Result<(Life, Seq), WorkerError> {
+        self.forget(seat).await?;
         // The second pass starts clean. A source that has still fallen then was
         // left in a standing record, and reading again would never end.
         for _ in 0..2 {
@@ -38,7 +68,7 @@ impl Book {
             {
                 return Ok((self.life.clone(), self.seen));
             }
-            *self = Self::new(self.setting.clone());
+            self.start_over();
         }
         Err(WorkerError(
             "a standing record rests on a withdrawn source".into(),

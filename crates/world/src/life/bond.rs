@@ -68,7 +68,7 @@ fn can_settle(matter: &Matter, agent: &str) -> bool {
     matter.of == agent && matter.settled.is_none()
 }
 
-pub(super) fn apply(life: &mut Life, _before: &Life, setting: &Setting, entry: &Entry<'_>) {
+pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
     let mut record = |agent: &str, at: Ms, shifts: &[Shift], matters: &[MatterMove]| {
         let real = |to: &str| to != agent && setting.person(to).is_some();
         for shift in shifts {
@@ -127,6 +127,23 @@ pub(super) fn apply(life: &mut Life, _before: &Life, setting: &Setting, entry: &
             for side in &close.sides {
                 record(&side.agent, close.at, &side.shifts, &side.matters);
             }
+            let Some(running) = before
+                .meeting
+                .as_ref()
+                .filter(|r| r.open.meeting == close.meeting)
+            else {
+                return;
+            };
+            let [a, b] = &running.open.encounter.agents;
+            for side in &close.sides {
+                if let Some(manner) = &side.manner {
+                    let other = if side.agent == *a { b } else { a };
+                    life.manners
+                        .entry(side.agent.clone())
+                        .or_default()
+                        .insert(other.clone(), manner.clone());
+                }
+            }
         }
         Body::Wake(_)
         | Body::Rethink(_)
@@ -140,7 +157,7 @@ pub(super) fn apply(life: &mut Life, _before: &Life, setting: &Setting, entry: &
     }
 }
 
-fn text_ok(text: &str) -> bool {
+pub(super) fn text_ok(text: &str) -> bool {
     text.len() <= 2048
         && !text.trim().is_empty()
         && !text.contains(['\r', '\n', '\u{85}', '\u{2028}', '\u{2029}'])
@@ -229,7 +246,8 @@ pub(super) fn toward(setting: &Setting, life: &Life, from: &str, to: &str) -> Va
         .take(LIMIT)
         .map(|(id, m)| json!({"id": id, "text": m.text, "opened": m.opened}))
         .collect();
-    json!({"stance": stance, "shifts": shifts, "matters": open})
+    let manner = life.manners.get(from).and_then(|m| m.get(to));
+    json!({"stance": stance, "manner": manner, "shifts": shifts, "matters": open})
 }
 
 pub(super) fn trace(life: &Life, from: &str, to: &str) -> Vec<Seq> {

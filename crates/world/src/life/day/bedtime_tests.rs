@@ -15,6 +15,7 @@ fn side(id: &str, felt: &str, told: &[&str]) -> Side {
     Side {
         agent: id.into(),
         felt: felt.into(),
+        manner: None,
         told: told.iter().map(|s| s.to_string()).collect(),
         heard: vec![],
         shifts: vec![],

@@ -491,9 +491,19 @@ fn looks_secret(value: &str) -> bool {
 const FIELD_NAME: &str = r"[A-Za-z_][A-Za-z0-9_.\-]*";
 /// A field name in quotes that holds Korean.
 const KOREAN_NAME: &str = r"[A-Za-z0-9_. \-\p{Hangul}]*\p{Hangul}[A-Za-z0-9_.\-]*";
-/// The anchor and the tag YAML allows before a value: `&name`, `!!str`. A value without quotes is not looked for behind
-/// them: `!secret name` and `&str` are no secrets.
+/// Any tag or anchor may introduce a quoted scalar.
 const YAML_MARK: &str = r"(?:[&!][A-Za-z0-9_./!-]*|!<[^\s<>]*>)";
+
+// Without quotes, only a built-in scalar tag identifies a value. An anchor
+// also needs a line ending, since a Rust borrow can look like an anchor.
+const SCALAR_TAG: &str = r"!!(?:str|bool|int|float|null|binary|timestamp)";
+static YAML_SCALAR: LazyLock<Regex> = LazyLock::new(|| {
+    let anchor = r"&[A-Za-z0-9_.-]+";
+    let marks = format!(r"{SCALAR_TAG}(?:[ \t]+{anchor})?|{anchor}(?:[ \t]+{SCALAR_TAG})?");
+    Regex::new(&format!(
+        r#"(?m)^(?:\d+\|)?[ \t]*(?:-[ \t]+)?["']?(?P<name>(?i:{FIELD_NAME}|{KOREAN_PASSWORD}|{KOREAN_SECRET}|{KOREAN_CODE}|{KOREAN_HINT}))["']?[ \t]*:[ \t]+(?P<marks>{marks})[ \t]+(?P<value>[^=!&*#\s,;|"'{{}}\[\]][^\s,;|"'{{}}\[\]]*)[ \t]*\r?(?:$|[,;])"#
+    )).unwrap()
+});
 
 /// A field with its value in quotes: the pattern of a closed value, and of one no quote closes before the text ends.
 struct Quoted {
@@ -616,6 +626,11 @@ fn secret_fields(text: &str) -> Cow<'_, str> {
     if let Cow::Owned(next) = form_fields(&out) {
         out = Cow::Owned(next);
     }
+    if out.contains(['!', '&'])
+        && let Cow::Owned(next) = mask_fields(&out, &YAML_SCALAR, true)
+    {
+        out = Cow::Owned(next);
+    }
     if let Cow::Owned(next) = mask_fields(&out, colon, true) {
         out = Cow::Owned(next);
     }
@@ -686,7 +701,7 @@ fn korean_labels(text: &str) -> Cow<'_, str> {
         } else {
             Label::Hint
         };
-        if !masks(Some(label), val, false) || clock(val) {
+        if !masks(Some(label), val, false) || clock(val) || yaml_tag(text, value) {
             return whole.as_str().to_owned();
         }
         let (start, end) = (
@@ -1104,11 +1119,32 @@ fn opens_value(text: &str, at: usize) -> bool {
         && after.is_some_and(|c| !c.is_whitespace())
 }
 
+// A tag is not itself the value, even when the next character is an
+// anchor (normally a field separator) or the stream ends at the tag.
+fn yaml_tag(text: &str, value: Match) -> bool {
+    static BUILTIN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"\A{SCALAR_TAG}\z")).unwrap());
+    let after = &text[value.end()..];
+    value.as_str().starts_with('!')
+        && text[..value.start()].trim_end().ends_with(':')
+        && (BUILTIN.is_match(value.as_str())
+            || (after.starts_with([' ', '\t'])
+                && after
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with(|c: char| !c.is_whitespace())))
+}
+
 fn mask_fields<'a>(text: &'a str, pattern: &Regex, reject_clock: bool) -> Cow<'a, str> {
     pattern.replace_all(text, |caps: &Captures| {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
         let (mut val, mut end) = (value.as_str(), value.end());
+        if yaml_tag(text, value)
+            || (caps.name("marks").is_some_and(|m| m.as_str().contains('&'))
+                && whole.as_str().ends_with([',', ';']))
+        {
+            return whole.as_str().to_owned();
+        }
         // Sentence punctuation at the end stays outside the value.
         if reject_clock && matches!(val.as_bytes().last(), Some(b'.' | b'!' | b'?')) {
             val = &val[..val.len() - 1];
@@ -2025,6 +2061,7 @@ mod tests {
             "password: &pw",
             "password: !!str",
             "token: &str",
+            "const SELECT_RUN_PIN: &str =",
             "fn use_it(token: &str) -> Result<()>",
             "fn use_it(token: &mut String, key: &dyn Name) {}",
             "const PIN: &str = \"SELECT 1\";",

@@ -7,6 +7,16 @@ use std::sync::LazyLock;
 // now can become a credential after the next digit or closing quote.
 fn field_start(text: &str) -> usize {
     let mut start = text.len();
+    // An anchor needs the line ending, and a short tagged value can still
+    // grow into a key. Keep the same scalar boundary as the final pass.
+    let line = text.rsplit('\n').next().unwrap_or_default();
+    if line.contains(['!', '&'])
+        && let Some(caps) = super::YAML_SCALAR.captures_iter(line).last()
+        && caps.get(0).unwrap().end() == line.len()
+        && Field::of(&caps["name"]).is_some()
+    {
+        start = text.len() - line.len() + caps.name("value").unwrap().start();
+    }
     // A complete-match iterator can consume the next label as the previous
     // value. Look back from the suffix instead. A trailing '-' can still
     // become part of the code even though it is not a word boundary.
@@ -14,7 +24,7 @@ fn field_start(text: &str) -> usize {
         Regex::new(r#"(?i)code(?:\s*[:=：]\s*|\s+is\s+)["'“‘]?([a-z0-9-]+)\z"#).unwrap()
     });
     if let Some(value) = CODE.captures(text).and_then(|c| c.get(1)) {
-        start = value.start();
+        start = start.min(value.start());
     }
     if let Some(value) = KOREAN_LABEL
         .captures_iter(text)

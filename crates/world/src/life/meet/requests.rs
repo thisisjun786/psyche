@@ -94,6 +94,18 @@ pub(super) fn runs(
             sheets.push(json!({"id":id,"character":p.character,"voice":p.voice}));
         }
         unnamed(setting, life, encounter, &[], &mut input);
+        // Their sheets may hold the name that is hidden here.
+        for (i, id) in encounter.agents.iter().enumerate() {
+            if input["people"][i]["name"].is_null() {
+                let name = &person(id)?.name;
+                for sheet in &mut sheets {
+                    for part in ["character", "voice"] {
+                        let text = sheet[part].as_str().unwrap_or_default().replace(name, id);
+                        sheet[part] = json!(text);
+                    }
+                }
+            }
+        }
         input["sheets"] = Value::Array(sheets);
         input["together"] = json!(together(life, *at, encounter));
         input["sought_by"] = json!(encounter.sought_by);

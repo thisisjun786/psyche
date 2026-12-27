@@ -2,7 +2,10 @@
 use super::*;
 use crate::life::support::*;
 use contracts::{At, BoxFuture, Owner, commit::*, seat_test::block};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Clone, Default)]
 pub(in crate::life) struct Pages {
@@ -12,6 +15,8 @@ pub(in crate::life) struct Pages {
     pub fail_after: Option<Seq>,
     /// A record withdrawn as soon as the first page has been read.
     pub falling: Option<(Seq, Arc<AtomicBool>)>,
+    /// Keys of the finished steps, where they matter.
+    pub keys: BTreeMap<Seq, StepKey>,
 }
 
 impl Pages {
@@ -37,7 +42,10 @@ impl Commit for Pages {
                 .copied()
                 .filter(|n| *n > after)
                 .take(limit.min(2))
-                .map(|n| (n, StepKey(n.to_string())))
+                .map(|n| {
+                    let key = self.keys.get(&n).cloned();
+                    (n, key.unwrap_or_else(|| StepKey(n.to_string())))
+                })
                 .collect())
         })
     }

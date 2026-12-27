@@ -139,6 +139,101 @@ fn life_is_read_on_from_where_it_was_until_something_is_withdrawn() {
     assert!(format!("{expected:?}").contains("The ferry is late."));
 }
 
+/// Takes up to `steps` further steps in which no model answers.
+fn go_on(seat: &mut Pages, setting: &Setting, now: &mut At, steps: usize) {
+    let mail = Outside::Words {
+        source: SourceRef {
+            id: "mail".into(),
+            revision: 1,
+        },
+        author: "visitor".into(),
+        to: vec!["reed".into()],
+        text: "The ferry is late.".into(),
+        at: at(0, 11, 0),
+    };
+    for _ in 0..steps {
+        let living = Living::new(setting.clone(), Arc::new(seat.clone()))
+            .unwrap()
+            .with_news(Arc::new(Post(mail.clone())));
+        let (step, proposals) = loop {
+            match block(living.next(&setting.owner, *now)).unwrap() {
+                Some(Todo::Ready(step, proposals)) => break (step, proposals),
+                Some(Todo::Ask(step, _)) => {
+                    let nothing = living.give_up(&step);
+                    break (step, nothing);
+                }
+                None => {
+                    *now = block(living.wake_at(&setting.owner, *now))
+                        .unwrap()
+                        .unwrap()
+                }
+            }
+        };
+        assert!(
+            seat.keys.values().all(|key| *key != step.key),
+            "{} was finished before",
+            step.key.0
+        );
+        let seq = seat.done.len() as Seq + 1;
+        let [proposal] = <[_; 1]>::try_from(proposals).unwrap();
+        seat.keys.insert(seq, step.key.clone());
+        seat.done.push(seq);
+        seat.rows.push(Record {
+            seq,
+            engine: step.engine,
+            owner: step.owner,
+            key: step.key,
+            proposal,
+        });
+    }
+}
+
+#[test]
+fn life_goes_on_whichever_record_is_withdrawn() {
+    let setting = setting();
+    let noon = at(0, 12, 0);
+    let mut seat = Pages::default();
+    let mut now = At(setting.begin);
+    go_on(&mut seat, &setting, &mut now, 6);
+    // Two of them meet, which nobody plans when no model answers.
+    let seq = seat.done.len() as Seq + 1;
+    let tick = Body::Tick(Tick {
+        at: noon.max(now.0),
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![Encounter {
+            place: "cafe".into(),
+            agents: ["kite".into(), "reed".into()],
+            why: Meaning::Unsettled,
+            sought_by: None,
+        }],
+    });
+    now = At(noon.max(now.0));
+    seat.rows.push(record(seq, "tick/met", now.0, &tick));
+    seat.done.push(seq);
+    seat.keys
+        .insert(seq, contracts::commit::StepKey("tick/met".into()));
+    go_on(&mut seat, &setting, &mut now, 8);
+    let kinds: std::collections::BTreeSet<_> =
+        seat.rows.iter().map(|r| r.proposal.kind.clone()).collect();
+    assert!(kinds.len() >= 6, "{kinds:?}");
+    for seq in 1..=seat.done.len() as Seq {
+        let mut left = seat.clone();
+        left.rows.retain(|r| r.seq != seq);
+        left.withdrawn = Some(SourceRef {
+            id: format!("record:{seq}"),
+            revision: 1,
+        });
+        let mail = seat.keys[&seq].0.starts_with("in/");
+        go_on(&mut left, &setting, &mut now.clone(), 20);
+        let text = left
+            .rows
+            .iter()
+            .any(|r| r.proposal.body.0.contains("The ferry is late."));
+        assert_eq!(text, !mail, "withdrawn words stay out");
+    }
+}
+
 struct Talking;
 
 impl News for Talking {

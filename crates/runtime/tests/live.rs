@@ -514,6 +514,59 @@ async fn live_masking_releases_decided_text_before_end_and_flushes_once() {
 }
 
 #[tokio::test]
+async fn a_rejected_reply_drops_its_pending_prefix_before_a_block_only_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|turn| {
+        if turn == 1 {
+            vec![
+                Ok(Piece::Text("first vio".into())),
+                Ok(Piece::Block(Block::Call {
+                    id: "violet meadow".into(),
+                    item_id: None,
+                    tool: "lookup".into(),
+                    args: Json("{}".into()),
+                })),
+                Ok(Piece::End(Stop::Calls)),
+            ]
+        } else {
+            vec![
+                Ok(Piece::Block(Block::Text("retry violet meadow".into()))),
+                Ok(Piece::End(Stop::Done)),
+            ]
+        }
+    });
+    let mut parts = parts(&dir, model);
+    parts.hidden.push("violet meadow".into());
+    let live = Icarus::new(parts)
+        .open(key(), opening(), How::Create, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    let mut previews = vec![];
+    let mut rejected = false;
+    timeout(Duration::from_secs(5), async {
+        loop {
+            match events.recv().await.unwrap().kind {
+                EventKind::Text(text) => previews.push(text),
+                EventKind::Failure(reason) => rejected |= reason.contains("protected"),
+                EventKind::Used(_) | EventKind::Retrying { .. } => {}
+                EventKind::Ended { answer, .. } => {
+                    assert_eq!(answer.as_deref(), Some("retry «redacted-secret»"));
+                    break;
+                }
+                other => panic!("unexpected event {other:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(rejected);
+    assert_eq!(previews, ["first ", "retry «redacted-secret»"]);
+    live.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn live_previews_protect_values_split_between_deltas() {
     for format in [Format::Messages, Format::Responses] {
         let dir = tempfile::tempdir().unwrap();

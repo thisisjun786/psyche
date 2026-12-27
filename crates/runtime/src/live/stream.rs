@@ -25,6 +25,8 @@ pub(super) struct Report {
     pub receipt: Option<Receipt>,
     pub answer: Answer,
     pub text: String,
+    /// Masked text already delivered to live subscribers for this attempt.
+    pub shown: String,
     pub error: Option<ModelError>,
 }
 
@@ -52,6 +54,7 @@ impl Attempt {
                 native_stop: None,
             },
             text: String::new(),
+            shown: String::new(),
             error: None,
         };
         if cancel.is_cancelled() {

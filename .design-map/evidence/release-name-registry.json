@@ -1,0 +1,9 @@
+{
+  "ref": "release-name-registry",
+  "date": "2026-12-28",
+  "kind": "Registry lookup",
+  "finding": "KST. GET https://crates.io/api/v1/crates/{name} returned 404 for psyche-system, psys, riya, psyche-network, snoutdata-psyche, psys-riya and psys- plus each suffix from 49f130cc1: behavior, children, cognition, compact, contract, embed, loop, masking, method, mind-cli, mock-magpie, model, outlets, permission, recall-pg, record, runtime, seat-pg, storage, tools, types, world.",
+  "limit": "The extra psys-riya probe does not imply a separate package. A 404 neither reserves a name nor proves it is publishable.",
+  "url": "https://crates.io/api/v1/crates/psyche-system",
+  "takeaway": "Both psyche and psyche-core returned 200 (0.2.19). Check the final names again before publication."
+}

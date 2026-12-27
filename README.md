@@ -77,8 +77,8 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | **Cradle** | [`crates/world/`](crates/world/README.md) moves meetings and days of characters forward, as a worker for Icarus. The older simulation beside it still uses core |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
 | **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
-| **RIYA** | [`model-gateway/`](model-gateway/README.md) describes the planned gateway. For now Psyche connects to Magpie with an address and a key |
-| **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) is the `psyche` command. It is a first version: the engines do not pass work to each other yet. `core/` holds older parts: memory, World, permission, records, policy, model connections and backup. They are excluded from the workspace. |
+| **RIYA** | The [built-in gateway](model-gateway/README.md) sends calls to a Chat Completions provider. By default, Psyche uses an external gateway such as Magpie. |
+| **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. `core/` holds older parts: memory, World, permission, records, policy, model connections and backup. They are excluded from the workspace. |
 | **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 
 ## Why it is built this way

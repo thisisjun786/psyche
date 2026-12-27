@@ -54,7 +54,7 @@
       "kind": "decided",
       "date": "2026-12-28",
       "title": "첫 공개 패키지는 psyche-system과 psys·psys-*",
-      "now": "첫 공개(알파 단계)에 대표 패키지 psyche-system, CLI psys, 엔진 psys-*를 실제 기능과 함께 배포한다. 빈 선점과 -sys 접미사는 피한다. 공개 직전에 21개 크레이트 이름을 바꾸고 대상국 상표를 최종 확인한다.",
+      "now": "Ship working psyche-system, psys and psys-* together. Avoid placeholders and -sys. Recheck package names and target-country marks before release.",
       "item_ids": [
         "pillar/naming-positioning"
       ]

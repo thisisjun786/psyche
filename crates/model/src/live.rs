@@ -69,7 +69,7 @@ struct Recorder {
 
 struct SendGuard<'a> {
     permit: Option<crate::budget::Permit>,
-    completed: bool,
+    completion: crate::budget::Completion,
     prompt: Option<u64>,
     rejected: bool,
     recorder: &'a Recorder,
@@ -86,7 +86,7 @@ impl Recorder {
     fn start(&self, model: String, format: Format) -> SendGuard<'_> {
         SendGuard {
             permit: None,
-            completed: false,
+            completion: crate::budget::Completion::Interrupted,
             prompt: None,
             rejected: false,
             recorder: self,
@@ -122,12 +122,17 @@ impl Drop for SendGuard<'_> {
         };
         if let Some(permit) = self.permit.take() {
             let billing = self.billing.as_ref();
-            let charge = crate::budget::Charge::measured(
+            let mut charge = crate::budget::Charge::measured(
                 &measurement.usage,
                 billing.and_then(|b| b.prompt).or(self.prompt),
                 billing.and_then(|b| b.cost.as_deref()),
             );
-            permit.finish(charge, !self.completed);
+            if measurement.rejected {
+                // Pre-output refusal counts are diagnostic. Keep any explicit bill.
+                charge.tokens = 0;
+                charge.incomplete = false;
+            }
+            permit.finish(charge, self.completion);
         }
         if let Some(billing) = self.billing.take() {
             billing.finish(&measurement);

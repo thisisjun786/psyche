@@ -131,7 +131,11 @@ account for memory, world activity, periodic checks and summaries. The
 default is `deepseek-flash-latest`. An unavailable route never switches to
 the chat model. With RIYA, both profiles must support Chat Completions.
 
-Each session shares these background limits across restarts. Set them to
+Each session shares these background limits across restarts. By default
+they apply for the lifetime of the session. Set
+`PSYCHE_BACKGROUND_WINDOW_SECONDS` to a positive integer for fixed windows
+aligned to Unix time. A send belongs to the window in which it starts.
+Lifetime receipts survive renewal. Set the following limits to
 nonnegative integers. A zero token or call limit pauses background sends.
 
 | Setting | Default | Applies to |
@@ -145,9 +149,10 @@ A send can cross a limit. The core checks before each new send and admits
 only one background send at a time. It counts partial usage on failure or
 cancellation. Missing counts stay marked incomplete. The call limit still
 applies. With a cost limit, an unknown charge pauses further sends. Each
-decimal charge rounds up to the next whole microdollar.
+decimal charge rounds up to a whole microdollar. Cancelled sends consume
+usage and call allowance without adding a provider failure.
 
-The private `budget-*.jsonl` files in the sessions directory record admissions
+The private `budget-*.ledger` files in the sessions directory record admissions
 and receipts without prompts or answers. Keep them with the journals. An
 unsettled admission after a crash suspends background sends for that session.
 Chat, cancellation and safety alerts remain available. The host can inspect

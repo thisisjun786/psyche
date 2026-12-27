@@ -42,6 +42,16 @@ impl Tiers {
             })
             .ok_or_else(|| Failure::new(Exit::Config, "invalid PSYCHE_BACKGROUND_MODEL"))?;
         let limits = Limits {
+            window_seconds: amount("PSYCHE_BACKGROUND_WINDOW_SECONDS")?
+                .map(|n| {
+                    std::num::NonZeroU64::new(n).ok_or_else(|| {
+                        Failure::new(
+                            Exit::Config,
+                            "PSYCHE_BACKGROUND_WINDOW_SECONDS must be positive",
+                        )
+                    })
+                })
+                .transpose()?,
             tokens: amount("PSYCHE_BACKGROUND_TOKENS")?.unwrap_or(100_000),
             cost_micros: amount("PSYCHE_BACKGROUND_COST_MICROS")?,
             calls: amount("PSYCHE_BACKGROUND_CALLS")?.unwrap_or(64),
@@ -58,7 +68,7 @@ impl Tiers {
             digest.update(part.as_bytes());
         }
         let name = base16ct::lower::encode_string(&digest.finalize());
-        let file = dir.join(format!("budget-{name}.jsonl"));
+        let file = dir.join(format!("budget-{name}.ledger"));
         let budget = Budget::open(&file, limits)
             .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
         Ok(Self {

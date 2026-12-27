@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::budget::{Budget, Charge, Deferred, Limits, Task};
+use psyche_model::budget::{Budget, Charge, Completion, Deferred, Limits, Task};
 use std::{path::PathBuf, sync::Arc};
 
 fn path(tag: &str) -> PathBuf {
@@ -14,6 +14,7 @@ fn path(tag: &str) -> PathBuf {
 }
 
 const LIMITS: Limits = Limits {
+    window_seconds: None,
     tokens: 10,
     calls: 3,
     retries: 1,
@@ -36,18 +37,18 @@ fn partial_attempts_accumulate_across_workers_but_chat_stays_separate_after_rest
     budget
         .begin(Task::Foreground)
         .unwrap()
-        .finish(charge(500), false);
+        .finish(charge(500), Completion::Completed);
     budget.begin(Task::Memory).unwrap().finish(
         Charge {
             incomplete: true,
             ..charge(6)
         },
-        true,
+        Completion::Failed,
     );
     budget
         .begin(Task::Judgment)
         .unwrap()
-        .finish(charge(4), true);
+        .finish(charge(4), Completion::Failed);
     drop(budget);
     let budget = open();
     assert_eq!(budget.totals(Task::Foreground).tokens, 500);
@@ -57,7 +58,7 @@ fn partial_attempts_accumulate_across_workers_but_chat_stays_separate_after_rest
     budget
         .begin(Task::Foreground)
         .unwrap()
-        .finish(charge(2), false);
+        .finish(charge(2), Completion::Completed);
     assert_eq!(budget.totals(Task::Foreground).tokens, 502);
     std::fs::remove_file(file).unwrap();
 }
@@ -67,13 +68,16 @@ fn retry_and_batch_exhaustion_defer_even_zero_token_attempts() {
     let file = path("tries");
     let budget = Arc::new(Budget::open(&file, LIMITS).unwrap());
     for _ in 0..2 {
-        budget.begin(Task::World).unwrap().finish(charge(0), true);
+        budget
+            .begin(Task::World)
+            .unwrap()
+            .finish(charge(0), Completion::Failed);
     }
     assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Retries));
     budget
         .begin(Task::Periodic)
         .unwrap()
-        .finish(charge(0), false);
+        .finish(charge(0), Completion::Completed);
     assert_eq!(budget.begin(Task::Memory).err(), Some(Deferred::Calls));
     std::fs::remove_file(file).unwrap();
 }
@@ -88,7 +92,7 @@ fn an_unsettled_send_cannot_be_overbooked_or_forgotten() {
     budget
         .begin(Task::Foreground)
         .unwrap()
-        .finish(charge(3), false);
+        .finish(charge(3), Completion::Completed);
     drop(outstanding);
     drop(budget);
     let resumed = Arc::new(Budget::open(&file, LIMITS).unwrap());
@@ -100,7 +104,7 @@ fn an_unsettled_send_cannot_be_overbooked_or_forgotten() {
     resumed
         .begin(Task::Foreground)
         .unwrap()
-        .finish(charge(1), true);
+        .finish(charge(1), Completion::Failed);
     std::fs::remove_file(file).unwrap();
 }
 
@@ -114,7 +118,7 @@ fn unknown_or_exhausted_cost_and_damaged_ledger_never_grant_more_credit() {
                 cost_micros: cost,
                 ..charge(1)
             },
-            true,
+            Completion::Failed,
         );
         assert_eq!(budget.begin(Task::Judgment).err(), Some(Deferred::Cost));
         drop(budget);
@@ -122,7 +126,22 @@ fn unknown_or_exhausted_cost_and_damaged_ledger_never_grant_more_credit() {
         assert_eq!(resumed.begin(Task::Summary).err(), Some(Deferred::Cost));
         drop(resumed);
         std::fs::write(&file, "{").unwrap();
-        assert!(Budget::open(&file, LIMITS).is_err());
+        let damaged = Arc::new(Budget::open(&file, LIMITS).unwrap());
+        assert_eq!(
+            damaged.begin(Task::Summary).err(),
+            Some(Deferred::Unconfirmed)
+        );
+        damaged
+            .begin(Task::Foreground)
+            .unwrap()
+            .finish(charge(3), Completion::Completed);
+        drop(damaged);
+        let resumed = Arc::new(Budget::open(&file, LIMITS).unwrap());
+        assert_eq!(resumed.totals(Task::Foreground).tokens, 3);
+        assert_eq!(
+            resumed.begin(Task::Summary).err(),
+            Some(Deferred::Unconfirmed)
+        );
         std::fs::remove_file(file).unwrap();
     }
 }

@@ -148,6 +148,14 @@ impl Projection {
                 after_ms,
                 reason,
             },
+            EventKind::SummaryUnavailable => {
+                eprintln!("psyche: Background summary unavailable. Continuing without shortening.");
+                return Ok(None);
+            }
+            EventKind::SummaryDeferred(reason) => {
+                eprintln!("psyche: Summary deferred by background budget ({reason:?}).");
+                return Ok(None);
+            }
             EventKind::Shortened { reason } => Event::Shortened { seq, reason },
             EventKind::Used(receipt) => {
                 return Ok(protocol::usage(&Item {

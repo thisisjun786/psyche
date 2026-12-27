@@ -163,6 +163,7 @@ impl Judgment {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FallbackReason {
+    BudgetDeferred(crate::BudgetStop),
     Unconfigured,
     TimedOut,
     LowConfidence,
@@ -173,8 +174,6 @@ pub enum FallbackReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JudgmentError {
-    /// The host deferred the next chunk before sending it.
-    BudgetDeferred,
     InvalidRequest,
     Cancelled,
     StaleRevision,

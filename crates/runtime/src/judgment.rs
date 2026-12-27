@@ -3,7 +3,7 @@
 //! model path and owns source visibility, accounting and the stop signal.
 pub use crate::drive::receipts::JudgmentReceipt;
 use crate::host::dispatch::{Clock, SystemClock};
-use psyche_model::budget::{Budget, Charge, Permit, Task};
+use psyche_model::budget::{Budget, Charge, Completion, Permit, Task};
 use psyche_outlets::{At, BoxFuture, Cancel, judgment::*};
 use std::{
     collections::HashMap,
@@ -92,18 +92,28 @@ impl JudgmentRunner {
             }
         }
         let cap = provider.batch_cap().get();
-        for (chunk, indices) in questions.chunks(cap).zip(positions.chunks(cap)) {
+        for (offset, (chunk, indices)) in
+            questions.chunks(cap).zip(positions.chunks(cap)).enumerate()
+        {
             self.check(&scope, cancel)?;
             let now = self.clock.now();
             if now >= scope.deadline {
                 return Ok(timed_out());
             }
-            let permit = self
+            let permit = match self
                 .budget
                 .as_ref()
-                .map(|budget| budget.begin(Task::Judgment))
+                .map(|b| b.begin(Task::Judgment))
                 .transpose()
-                .map_err(|_| JudgmentError::BudgetDeferred)?;
+            {
+                Ok(permit) => permit,
+                Err(reason) => {
+                    for &index in &positions[offset * cap..] {
+                        outcomes[index] = Err(FallbackReason::BudgetDeferred(reason));
+                    }
+                    break;
+                }
+            };
             let mut attempt = Attempt::new(self.host.as_ref(), &scope, chunk, permit);
             let result = self.send(provider, chunk, cancel, &mut attempt, now).await;
             attempt.receipt.outcomes = match &result {
@@ -235,18 +245,26 @@ impl<'a> Attempt<'a> {
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
         if let Some(permit) = self.permit.take() {
-            let failed = match &self.receipt.outcomes {
-                Err(_) => true,
-                Ok(outcomes) => outcomes.iter().any(|outcome| {
-                    matches!(
-                        outcome,
-                        Err(FallbackReason::Transient
-                            | FallbackReason::TimedOut
-                            | FallbackReason::InvalidResponse)
-                    )
-                }),
+            let completion = match &self.receipt.outcomes {
+                Err(JudgmentError::Cancelled | JudgmentError::StaleRevision) => {
+                    Completion::Interrupted
+                }
+                Err(_) => Completion::Failed,
+                Ok(outcomes)
+                    if outcomes.iter().any(|outcome| {
+                        matches!(
+                            outcome,
+                            Err(FallbackReason::Transient
+                                | FallbackReason::TimedOut
+                                | FallbackReason::InvalidResponse)
+                        )
+                    }) =>
+                {
+                    Completion::Failed
+                }
+                Ok(_) => Completion::Completed,
             };
-            permit.finish(Charge::judgment(self.receipt.usage.as_ref()), failed);
+            permit.finish(Charge::judgment(self.receipt.usage.as_ref()), completion);
         }
         self.host.record(self.scope, &self.receipt);
     }

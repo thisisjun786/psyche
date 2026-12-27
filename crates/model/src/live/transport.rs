@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{Clock, Measurement, Recorder, SendGuard};
 use crate::{
-    budget::{Budget, Task},
+    budget::{Budget, Completion, Task},
     wire,
 };
 use psyche_types::{Format, Receipt, Request};
@@ -276,7 +276,9 @@ impl Gateway {
         if wire.ends.last().is_some_and(|&end| end > wire.plain.len()) {
             return Err(malformed());
         }
-        if let Some((_, _, expected)) = &self.budget
+        // Foreground requests replay the core's latest durable model choice.
+        if let Some((_, task, expected)) = &self.budget
+            && *task != Task::Foreground
             && expected != &model
         {
             return Err(ModelError::Fatal(
@@ -338,6 +340,11 @@ impl Gateway {
             attempt.bind_riya(route);
         }
         let result = attempt.dispatch(cancel, request).await;
+        if let Err(error) = &result
+            && !matches!(error, ModelError::Cancelled)
+        {
+            attempt.completion = Completion::Failed;
+        }
         // The core also journals through the streaming outlet. Deliver the
         // route and any observed usage before surfacing a transport failure.
         let mut pieces = VecDeque::new();
@@ -594,12 +601,16 @@ impl Answering for Answer<'_> {
             if let Some(attempt) = &mut self.attempt {
                 match result {
                     Ok(Piece::End(psyche_types::Stop::Done | psyche_types::Stop::Calls)) => {
-                        attempt.completed = true
+                        attempt.completion = Completion::Completed
                     }
                     Ok(Piece::End(psyche_types::Stop::Refused)) => {
-                        attempt.rejected = attempt.first_piece.is_none()
+                        attempt.rejected = attempt.first_piece.is_none();
+                        attempt.completion = Completion::Failed;
                     }
                     Err(ModelError::Cancelled) => attempt.rejected = false,
+                    Err(_) | Ok(Piece::End(psyche_types::Stop::CutOff)) => {
+                        attempt.completion = Completion::Failed
+                    }
                     _ => {}
                 }
             }

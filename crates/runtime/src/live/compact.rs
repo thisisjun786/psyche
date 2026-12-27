@@ -228,8 +228,8 @@ impl Driver {
             return self.no_room(attempt).await;
         };
         // The rejected suffix is never sent to the summarizer. The accepted
-        // front may still fit with the short prompt. Only an actual refusal
-        // of this send authorizes a local extract, never a token estimate.
+        // front may still fit with the short prompt. If admission is denied,
+        // the original length refusal permits local recovery.
         let prior = Accepted {
             through,
             request: &accepted,
@@ -308,12 +308,26 @@ impl Driver {
             self.cut_receipt = report.receipt;
             return Ok(());
         }
+        if let Some(ModelError::BudgetDeferred(reason)) = report.error {
+            self.feed.transient(
+                self.session.run(),
+                super::EventKind::SummaryDeferred(reason),
+            );
+            if !overflow {
+                return self.send_unshortened(report).await;
+            }
+            // No summary was sent. Use the original foreground length refusal
+            // and the accepted prefix for local recovery, without a fake receipt.
+            report.error = Some(ModelError::TooLong);
+        }
         // A change in history invalidates summary text, never a provider wait.
         if let Some(error) = report.error.take_if(|e| !matches!(e, ModelError::TooLong)) {
-            if !overflow && let ModelError::BudgetDeferred(reason) = error {
-                self.failure(format!(
-                    "Summary deferred by background budget ({reason:?})."
-                ));
+            if !overflow
+                && self.app.parts.summary_model.is_some()
+                && matches!(error, ModelError::Refused(_) | ModelError::Fatal(_))
+            {
+                self.feed
+                    .transient(self.session.run(), super::EventKind::SummaryUnavailable);
                 return self.send_unshortened(report).await;
             }
             if !overflow && matches!(error, ModelError::Later { .. }) && !self.run.can_retry() {
@@ -440,14 +454,17 @@ pub(super) enum Summary {
     Overflow(Box<Recovery>, Receipt),
 }
 
-// The reason can be masked. Recognize the writer's Used, PlugFailed*,
-// Shortened batch instead. A rebuild after a withdrawal has no such receipt.
+// A local budget cut has no model receipt. For a masked reason recognize
+// the writer's Used, PlugFailed*, Shortened batch as before.
 fn synced_recovery(items: &[Item], run: psyche_types::RunId) -> bool {
     let mut tail = items
         .iter()
         .rev()
         .take_while(|i| i.run == run && !matches!(i.event, Entry::Loop(Input::Failed { .. })));
     while let Some(i) = tail.next() {
+        if matches!(&i.event, Entry::Shortened(s) if s.reason == "request too long") {
+            return true;
+        }
         if matches!(i.event, Entry::Shortened(_))
             && tail
                 .clone()

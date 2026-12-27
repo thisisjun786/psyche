@@ -66,3 +66,85 @@ fn configured_window_shortens_before_the_next_turn_without_showing_the_summary()
         assert!(!retry.contains("old inventory"));
     }
 }
+
+#[test]
+fn exhausted_summary_budget_sends_only_the_original_foreground_request() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let server = Gateway::new(
+        ["noted", "final answer"]
+            .map(|s| reply(Format::Responses, s))
+            .into(),
+    );
+    for prompt in [&"old inventory ".repeat(800), "current question"] {
+        let output = support::binary()
+            .current_dir(&work)
+            .env("PSYCHE_HOME", root.path().join("home"))
+            .env("PSYCHE_ENGINES", "none")
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("PSYCHE_CONTEXT_WINDOW", "18384")
+            .env("PSYCHE_BACKGROUND_CALLS", "0")
+            .env("ICARUS_BASE_URL", server.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .args(["run", "--session", "long", "--model", "fixture", prompt])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        if prompt == "current question" {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("final answer"));
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("Summary deferred"),
+                "{output:?}"
+            );
+        }
+    }
+    let sent = server.requests();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["model"], "fixture");
+    assert!(sent[1].to_string().contains("old inventory"));
+    assert!(!sent[1].to_string().contains("concise handoff"));
+}
+
+#[test]
+fn a_real_length_refusal_can_recover_locally_when_no_summary_is_admitted() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let server = Gateway::new(vec![
+        reply(Format::Responses, "noted"),
+        "data: {\"type\":\"error\",\"error\":{\"code\":\"context_length_exceeded\"}}\n\n".into(),
+        reply(Format::Responses, "recovered"),
+    ]);
+    for prompt in ["prior exchange", "current question"] {
+        let output = support::binary()
+            .current_dir(&work)
+            .env("PSYCHE_HOME", root.path().join("home"))
+            .env("PSYCHE_ENGINES", "none")
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("PSYCHE_BACKGROUND_CALLS", "0")
+            .env("ICARUS_BASE_URL", server.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .args(["run", "--session", "long", "--model", "fixture", prompt])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        if prompt == "current question" {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("recovered"));
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("Summary deferred"),
+                "{output:?}"
+            );
+        }
+    }
+    let sent = server.requests();
+    assert_eq!(sent.len(), 3);
+    assert!(sent.iter().all(|r| r["model"] == "fixture"));
+    assert!(sent[2].to_string().contains("Context limit reached"));
+    assert!(sent[2].to_string().contains("current question"));
+    assert!(
+        !sent[2]
+            .to_string()
+            .contains("Summarize the accepted history")
+    );
+}

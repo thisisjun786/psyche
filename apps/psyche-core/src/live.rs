@@ -727,6 +727,7 @@ impl Backend for App {
         };
         let app = Icarus::new(parts);
         let mut background = crate::background::Background::new(options.wait_engines);
+        background.window_seconds = tiers.budget.window_seconds();
         let mut first = first;
         let delayed = if !active && update.is_some() {
             first.take()

@@ -167,6 +167,7 @@ fn one_call_budget(dir: &tempfile::TempDir) -> Arc<Budget> {
         Budget::open(
             &dir.path().join("budget"),
             Limits {
+                window_seconds: None,
                 tokens: 100,
                 cost_micros: None,
                 calls: 1,
@@ -183,9 +184,13 @@ async fn budget_defers_before_the_second_chunk_and_preserves_the_first_charge() 
     let budget = one_call_budget(&dir);
     let (runner, host) = runner("vision");
     let runner = runner.with_budget(budget.clone());
+    let outcomes = runner.judge(batch(3), &Cancel::default()).await.unwrap();
+    assert!(outcomes[0].is_ok() && outcomes[1].is_ok());
     assert_eq!(
-        runner.judge(batch(3), &Cancel::default()).await,
-        Err(JudgmentError::BudgetDeferred)
+        outcomes[2],
+        Err(FallbackReason::BudgetDeferred(
+            psyche_types::BudgetStop::Calls
+        ))
     );
     let cancelled = Cancel::default();
     cancelled.cancel();

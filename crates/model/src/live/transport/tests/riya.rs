@@ -171,6 +171,7 @@ fn metered(f: &mut Fixture, tokens: u64, cost: u64) -> Arc<Budget> {
         Budget::open(
             &path,
             Limits {
+                window_seconds: None,
                 tokens,
                 cost_micros: Some(cost),
                 calls: 8,
@@ -540,6 +541,7 @@ async fn a_connection_loss_before_headers_still_identifies_the_attempt() {
 #[tokio::test]
 async fn refusal_withholds_calls_and_preserves_deepseek_counts() {
     let mut f = Fixture::new().await;
+    let budget = metered(&mut f, 100, 10);
     let choice = json!({"index":0,"delta":{"tool_calls":[{"index":0,"id":"r","function":{"name":"read","arguments":"{}"}}]}});
     let first = json!({"choices":[choice],"usage":{"prompt_cache_miss_tokens":15,"prompt_cache_hit_tokens":2}});
     let refusal = json!({"choices":[{"index":0,"delta":{"refusal":"declined"},"finish_reason":"tool_calls"}],"usage":{"completion_tokens":1}});
@@ -552,6 +554,8 @@ async fn refusal_withholds_calls_and_preserves_deepseek_counts() {
         (Some(15), Some(2), Some(1))
     );
     assert!(a.journal.rejected);
+    let totals = budget.totals(Task::World);
+    assert_eq!((totals.calls, totals.tokens), (1, 0));
     assert!(
         !a.observed
             .iter()

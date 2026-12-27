@@ -102,6 +102,7 @@ pub(crate) fn parse(input: &str) -> Option<Target> {
                 | "never"
                 | "instead"
                 | "but"
+                | "and"
                 | "or"
         )
     }) {
@@ -258,7 +259,7 @@ impl Requests {
         if let Some(seq) = proposed {
             let source = crate::bridge::user_source(key, &entries, seq)?;
             if matches.len() == 1
-                && !(matches!(target, Target::File(_)) && self.files.combined(seq))
+                && (matches!(target, Target::Sequence(_)) || !self.files.combined(seq))
             {
                 return Ok(Resolution::Withdraw(seq));
             }

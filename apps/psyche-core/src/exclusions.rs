@@ -51,11 +51,20 @@ impl Exclusions {
         let root = File::open(self.folder.parent().unwrap())?;
         root.try_lock()?;
         let path = self.folder.join("kinds.json");
+        // A missing policy directory is not evidence of first use. Keep
+        // the initialization marker alongside it, outside the replaced data.
+        let marker = self.folder.with_extension("initialized");
         let kinds = match self.folder.symlink_metadata() {
-            Ok(meta) if meta.is_dir() && path.symlink_metadata()?.is_file() => {
+            Ok(meta)
+                if meta.is_dir()
+                    && marker.symlink_metadata()?.is_file()
+                    && path.symlink_metadata()?.is_file() =>
+            {
                 serde_json::from_slice(&fs::read(path)?)?
             }
             Err(e) if initialize && e.kind() == io::ErrorKind::NotFound => {
+                File::create_new(marker)?.sync_all()?;
+                root.sync_all()?;
                 fs::DirBuilder::new().mode(0o700).create(&self.folder)?;
                 self.publish(&Kinds::new())?;
                 root.sync_all()?;
@@ -81,11 +90,23 @@ impl Exclusions {
         File::open(&self.folder)?.sync_all()
     }
 
-    pub(crate) fn input(&self, text: String, attached: bool) -> Result<String, &'static str> {
-        if attached {
-            // Files and pipes are data. They cannot change the owner's rules.
+    pub(crate) fn input(
+        &self,
+        text: String,
+        instructions: Option<String>,
+    ) -> Result<String, &'static str> {
+        if let Some(instructions) = instructions {
+            // Only typed words may establish a rule beside a document.
+            // Releasing a rule always requires a standalone instruction.
             self.clear();
-            self.summary(text)
+            let (_lock, mut kinds) = self.load(false).map_err(|_| UNAVAILABLE)?;
+            let mut additions = Kinds::new();
+            words::prepare(instructions, &mut additions)?;
+            if !additions.is_subset(&kinds) {
+                kinds.extend(additions);
+                self.publish(&kinds).map_err(|_| UNAVAILABLE)?;
+            }
+            Ok(words::prepare(text, &mut kinds)?.stored)
         } else {
             self.prepare(text)
         }

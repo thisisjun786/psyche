@@ -171,8 +171,16 @@ pub(super) fn prepare(text: String, rules: &mut Kinds) -> Result<Turn, &'static 
     for (at, kind, label) in mentions {
         if rules.contains(&kind) {
             named = true;
-            if let Some(value) = number(&lower[at + label.len()..])? {
+            let after = &lower[at + label.len()..];
+            if let Some(value) = number(after)? {
                 found.insert(value, label);
+            } else if after
+                .split(['.', '!', '?', '\n'])
+                .next()
+                .unwrap_or_default()
+                .contains(|c: char| c.is_ascii_digit())
+            {
+                return Err(ASK);
             }
         }
     }

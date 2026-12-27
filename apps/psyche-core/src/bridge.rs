@@ -458,7 +458,7 @@ impl Bridge {
     async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Event, Error> {
         let text = self
             .exclusions
-            .input(text, self.forget.files.pending())
+            .input(text, self.forget.files.attachment_instructions())
             .map_err(Error::Invalid)?;
         let message = self
             .live

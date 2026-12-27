@@ -18,6 +18,7 @@ pub(crate) struct Files(Arc<Mutex<Index>>);
 #[derive(Default)]
 struct Index {
     next: Option<Names>,
+    instructions: String,
     by_seq: HashMap<u64, Names>,
 }
 
@@ -52,9 +53,27 @@ impl Files {
                 combined: parts.len() > 1,
             });
         Self(Arc::new(Mutex::new(Index {
+            instructions: if next.is_some() {
+                parts
+                    .iter()
+                    .filter_map(|part| match part {
+                        Input::Text(text) => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                String::new()
+            },
             next,
             ..Index::default()
         })))
+    }
+
+    pub fn attachment_instructions(&self) -> Option<String> {
+        let mut files = self.0.lock().unwrap();
+        files.next.as_ref()?;
+        Some(std::mem::take(&mut files.instructions))
     }
 
     pub fn pending(&self) -> bool {

@@ -249,6 +249,8 @@ fn a_combined_attachment_requires_consent_to_the_whole_arrival() {
     let out = cmd.args(["--file", "a.txt", LATER]).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let before = chat.arrivals();
+    let by_topic = chat.rpc(&["Forget my locker number.", "no"]);
+    assert_eq!(by_topic[1]["type"], "forget_question");
     let events = chat.rpc(&["Forget the file a.txt.", "no"]);
     assert_eq!(events[1]["type"], "forget_question");
     assert_eq!(events[1]["proposed"], before[0].0);
@@ -350,4 +352,38 @@ fn withdrawal_reaches_preexisting_forks_and_cached_replay() {
     let after = journals();
     assert_eq!(after.len(), 2);
     assert!(after.iter().all(|data| !data.contains("4829")));
+}
+
+#[test]
+fn a_local_withdrawal_needs_no_gateway_and_never_restarts_work() {
+    let mut chat = Chat::new();
+    chat.gateway = Gateway::routed(1, |_| {
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        None
+    });
+    let mut run = chat
+        .command("run")
+        .arg(SECRET)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while chat.gateway.requests().is_empty() {
+        assert!(start.elapsed().as_secs() < 6);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    run.kill().unwrap();
+    run.wait().unwrap();
+    assert_eq!(chat.arrivals()[0].1, SECRET);
+    let output = chat
+        .command("run")
+        .env_remove("ICARUS_BASE_URL")
+        .env_remove("ICARUS_API_KEY")
+        .arg(FORGET)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Forgot message"));
+    assert!(chat.arrivals().is_empty());
+    assert_eq!(chat.gateway.requests().len(), 1);
 }

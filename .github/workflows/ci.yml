@@ -345,6 +345,10 @@ jobs:
         run: |
           cargo test --locked -p psyche-core --lib seat::selection::tests::local_journal_identity_and_kind_policy -- --exact --ignored
           cargo test --locked -p psyche-core --test gateway_keys engine_setting_is_hidden_on_creation_and_reopen -- --exact --ignored
+      - name: Verify live withdrawal and recovery of a pre-withdrawal snapshot
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: cargo test --locked -p psyche-core --test safety -- --include-ignored
       - name: Check sparse pages, withdrawal plans and competing writers
         run: cargo test --locked -p psyche-seat-pg --test measure -- --ignored --nocapture --test-threads=1
       # Each suite drops and rebuilds the recall schema, so each has its own database.

@@ -1,7 +1,7 @@
 # Licences and notices of inherited sources
 
 The [MIT licence](../LICENSE) covers all of LINA's work, including the slot where a product plugs
-in its core, except for `core/` and `crates/core/` (Psyche Core).
+in its core, except for `core/` and `apps/psyche-core/` (Psyche Core).
 The [Sustainable Use License 1.0](../core/LICENSE) covers both directories except for ten
 MIT-marked engine files in `core/`. Third-party material keeps its own terms and notices.
 
@@ -21,8 +21,8 @@ The migration files retain their original bytes and checksums. The LCM-X attribu
 Keep the copyright and permission notice with copies or substantial portions of MIT material.
 
 The [Sustainable Use License 1.0](../core/LICENSE) covers Psyche Core, the
-`crates/core/` showroom. The showroom includes the command line, controller, terminal app and
-assembly that connects the engines into one example agent (`crates/core/LICENSE`).
+`apps/psyche-core/` showroom. The showroom includes the command line, controller, terminal app and
+assembly that connects the engines into one example agent (`apps/psyche-core/LICENSE`).
 Companies may use Psyche Core internally.
 Nobody may sell it or offer it as a paid service. Distribution must be free and non-commercial.
 
@@ -36,7 +36,7 @@ The documentation in `terminal/` describes the showroom and contains no app code
 Today's `core/` also contains memory, permission, world, record and other engine code.
 These parts follow the Sustainable Use License while they are there. When one moves into
 an engine crate under `crates/`, it becomes MIT licensed in that same change. Only the code
-that joins the parts into the example agent and its terminal app belongs in `crates/core/`.
+that joins the parts into the example agent and its terminal app belongs in `apps/psyche-core/`.
 The inherited directory will go away when its parts have moved. The ten engine files below
 already carry MIT headers even though they still live there.
 
@@ -107,7 +107,7 @@ Origin or licence not fully confirmed:
 | --- | --- |
 | `LICENSE` | The MIT licence text. |
 | `core/LICENSE` | The Sustainable Use License 1.0 and the core exceptions. |
-| `crates/core/LICENSE` | Sustainable Use License 1.0 for Psyche Core. |
+| `apps/psyche-core/LICENSE` | Sustainable Use License 1.0 for Psyche Core. |
 | `LICENSES/` | The licence texts the slices above name, and the release list. |
 | `README.md` | Names the inherited sources for a reader of the repository. |
 | `docs/licenses.md` | This page. |

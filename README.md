@@ -21,10 +21,10 @@ The built-in example, **Psyche Core**, connects the parts into one working agent
 You need Rust, the address and key of a model gateway, and a checkout of this repository. From its root:
 
 ```sh
-cargo install --locked --path crates/tools && cargo install --locked --path crates/core
+cargo install --locked --path crates/tools && cargo install --locked --path apps/psyche-core
 ```
 
-This installs `psyche` and its helper `psyche-worker`. The [guide to Psyche Core](crates/core/README.md) covers the settings and the first conversation.
+This installs `psyche` and its helper `psyche-worker`. The [guide to Psyche Core](apps/psyche-core/README.md) covers the settings and the first conversation.
 
 ## How it fits together
 
@@ -78,7 +78,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
 | **Larnax** | [`crates/method/`](crates/method/README.md) holds the reviewed workflows, kits and skills. Its `crates/method/src/` folder holds the code that selects them |
 | **RIYA** | [`model-gateway/`](model-gateway/README.md) describes the planned gateway. For now Psyche connects to Magpie with an address and a key |
-| **Psyche Core** | [`crates/core/`](crates/core/README.md) is the `psyche` command. It is a first version: the engines do not pass work to each other yet. `core/` holds older parts: memory, World, permission, records, policy, model connections and backup. These parts came from LINA's core. They do not build yet, and some files still mix in what is LINA's |
+| **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) is the `psyche` command. It is a first version: the engines do not pass work to each other yet. `core/` holds older parts: memory, World, permission, records, policy, model connections and backup. These parts came from LINA's core. They do not build yet, and some files still mix in what is LINA's |
 | **Terminal** | [`terminal/`](terminal/README.md) describes the planned screen for Psyche Core. The agent can have a life and feelings of its own. You will be able to turn either off |
 
 ## Why it is built this way
@@ -92,7 +92,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 ## Licence
 
-The [MIT licence](LICENSE) covers all of LINA's work except `core/` and `crates/core/`, the directory of **Psyche Core**. Both directories fall under the [Sustainable Use License 1.0](core/LICENSE), except for ten MIT-marked engine files in `core/`. Third-party material keeps its own terms.
+The [MIT licence](LICENSE) covers all of LINA's work except `core/` and `apps/psyche-core/`, the directory of **Psyche Core**. Both directories fall under the [Sustainable Use License 1.0](core/LICENSE), except for ten MIT-marked engine files in `core/`. Third-party material keeps its own terms.
 
 Icarus, Moirai, Cradle, the published SQL migrations and the slot where you plug in your own core are MIT licensed. Companies may use Psyche Core, the built-in example and terminal app, internally. Nobody may sell it or offer it as a paid service.
 

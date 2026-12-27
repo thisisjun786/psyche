@@ -6,7 +6,7 @@
       "kind": "decided",
       "date": "2026-12-28",
       "title": "엔진·코어 슬롯·제품 코어의 세 층과 작업 조율의 소유권",
-      "now": "엔진(하위 실행 하네스·런타임)과 코어 슬롯(빈자리·연결 규격)은 MIT다. 슬롯에 꽂는 프시케 코어(SUL 1.0)나 LINA Core가 OMH/OMO식 에이전트 조율을 맡는다. 내장 코어는 crates/core/에서 apps/psyche-core/로 옮길 예정이다.",
+      "now": "엔진(하위 실행 하네스·런타임)과 코어 슬롯(빈자리·연결 규격)은 MIT다. 슬롯에 꽂는 프시케 코어(SUL 1.0, apps/psyche-core/)나 LINA Core가 OMH/OMO식 에이전트 조율을 맡는다.",
       "item_ids": [
         "core-slot/product-contract-host-api",
         "core-slot/propose-commit-safety",

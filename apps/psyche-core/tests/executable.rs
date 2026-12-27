@@ -74,7 +74,7 @@ fn refused_storage(setting: &str, existing: bool, code: i32, reason: &str) {
     let sessions = home.path().join("sessions");
     std::fs::create_dir(&sessions).unwrap();
     let file = sessions.join("engines.json");
-    let legacy = include_bytes!("../../runtime/tests/legacy-seat.json");
+    let legacy = include_bytes!("../../../crates/runtime/tests/legacy-seat.json");
     if existing {
         std::fs::write(&file, legacy).unwrap();
     }

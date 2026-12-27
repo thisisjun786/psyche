@@ -20,7 +20,7 @@ members = [
     "crates/compact",
     "crates/world",
     "crates/tools",
-    "crates/core",
+    "apps/psyche-core",
 ]
 # Here with its history, but it does not build alone yet (docs/development/not-running-yet.md).
 exclude = ["core"]

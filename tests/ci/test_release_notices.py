@@ -146,16 +146,16 @@ def test_an_unreadable_engine_source_fails(tmp_path):
     ("core/src/lib.rs", MIT),
     ("core/src/lib.rs", SUL + MIT),
     ("core/src/lib.rs", RETIRED),
-    ("crates/core/src/lib.rs", MIT),
-    ("crates/core/Cargo.toml", '[package]\nlicense = "MIT"\n'),
-    ("crates/core/Cargo.toml", '[package]\nlicense-file = "../../LICENSE"\n'),
-    ("crates/core/Cargo.toml", '[package]\nlicense.workspace = true\n'),
+    ("apps/psyche-core/src/lib.rs", MIT),
+    ("apps/psyche-core/Cargo.toml", '[package]\nlicense = "MIT"\n'),
+    ("apps/psyche-core/Cargo.toml", '[package]\nlicense-file = "../../LICENSE"\n'),
+    ("apps/psyche-core/Cargo.toml", '[package]\nlicense.workspace = true\n'),
     ("engine/Cargo.toml", '[package]\nlicense-file = "../core/LICENSE"\n'),
     ("vendor/Cargo.toml", f'[workspace.package]\nlicense = "MIT AND {cpn.SUL}"'),
     ("package.json", f'{{"license": "{cpn.RETIRED}"}}'),
 ])
 def test_declaration_on_wrong_side_fails_even_inside_a_slice(tmp_path, path, declaration):
-    errors = cpn.check(_tree(tmp_path, {"crates/core/LICENSE": TERMS, path: declaration}))
+    errors = cpn.check(_tree(tmp_path, {"apps/psyche-core/LICENSE": TERMS, path: declaration}))
     assert len(errors) == 1 and errors[0].startswith(path + ":"), errors
 
 
@@ -198,22 +198,22 @@ def test_a_core_without_its_terms_fails(tmp_path):
 
 
 def test_first_showroom_file_requires_its_own_copy(tmp_path):
-    errors = cpn.check(_tree(tmp_path, {"crates/core/README.md": "Showroom\n"}))
-    assert len(errors) == 1 and errors[0].startswith("crates/core/LICENSE is missing")
+    errors = cpn.check(_tree(tmp_path, {"apps/psyche-core/README.md": "Showroom\n"}))
+    assert len(errors) == 1 and errors[0].startswith("apps/psyche-core/LICENSE is missing")
 
 
 def test_showroom_and_inherited_mixed_source_pass(tmp_path):
-    files = {"crates/core/LICENSE": TERMS, "crates/core/src/lib.rs": SUL,
+    files = {"apps/psyche-core/LICENSE": TERMS, "apps/psyche-core/src/lib.rs": SUL,
              "vendor/mixed.rs": MIT.rstrip() + " AND Apache-2.0\n"}
     assert cpn.check(_tree(tmp_path, files)) == []
 
 
 def test_showroom_keeps_the_scope_note(tmp_path):
-    errors = cpn.check(_tree(tmp_path, {"crates/core/LICENSE": b"Different scope\n" + TERMS}))
-    assert errors == ["crates/core/LICENSE: copy core/LICENSE including the scope note"]
+    errors = cpn.check(_tree(tmp_path, {"apps/psyche-core/LICENSE": b"Different scope\n" + TERMS}))
+    assert errors == ["apps/psyche-core/LICENSE: copy core/LICENSE including the scope note"]
 
 
-@pytest.mark.parametrize("path", ["core/LICENSE", "crates/core/LICENSE"])
+@pytest.mark.parametrize("path", ["core/LICENSE", "apps/psyche-core/LICENSE"])
 @pytest.mark.parametrize("text", [TERMS.replace(b"written", b"spoken", 1), TERMS + b"\n", TERMS.replace(b"\n", b"\r\n"), b""],
                          ids=["a changed word", "an added line", "other line ends", "no text"])
 def test_terms_that_are_not_the_approved_text_fail(tmp_path, path, text):

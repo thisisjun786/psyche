@@ -10,7 +10,7 @@ The **core slot** is the contract for plugging parts together into one agent. Th
 
 Each product has one core. It decides who the agent is, which engines to plug in, what is allowed, what to keep as fact and what appears on screen. The parts that carry out those decisions, including permission checks and the record, are MIT licensed.
 
-**Psyche Core** is the built-in example that occupies the slot. Its assembly, command line, controller and terminal app belong in `crates/core/` under the [Sustainable Use License 1.0](../../core/LICENSE). A product can replace the example with its own core and keep the other parts unchanged. Companies may use Psyche Core internally. Nobody may sell it or offer it as a paid service.
+**Psyche Core** is the built-in example that occupies the slot. Its assembly, command line, controller and terminal app belong in `apps/psyche-core/` under the [Sustainable Use License 1.0](../../core/LICENSE). A product can replace the example with its own core and keep the other parts unchanged. Companies may use Psyche Core internally. Nobody may sell it or offer it as a paid service.
 
 ## Alternatives
 

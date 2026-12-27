@@ -8,7 +8,7 @@ From the repository root, use the pinned Rust toolchain to install and
 start the command interface. Put Cargo's install directory on your `PATH`.
 
 ```sh
-cargo install --locked --path crates/tools && cargo install --locked --path crates/core && psyche --help
+cargo install --locked --path crates/tools && cargo install --locked --path apps/psyche-core && psyche --help
 ```
 
 `psyche --version` works without settings. Live commands require

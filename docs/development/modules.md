@@ -20,7 +20,7 @@ Psyche has seven engines and a core slot. All live Rust packages live under `cra
 
 | Crate | Purpose |
 | --- | --- |
-| [`crates/core/`](../../crates/core/README.md) | Built-in **Psyche Core** (`psyche` CLI, SUL 1.0) that assembles the engines through the public core slot. |
+| [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Built-in **Psyche Core** (`psyche` CLI, SUL 1.0) that assembles the engines through the public core slot. |
 | [`crates/contract/`](../../crates/contract/README.md) | Product declaration contract (`made_for`, features, agents, world, texts, methods) that any product supplies to a core. |
 | [`terminal/`](../../terminal/README.md) | Planned terminal screen for Psyche Core (README only). |
 | [`contracts/`](../../contracts/README.md) | Shared cross-module schemas and module graph. |

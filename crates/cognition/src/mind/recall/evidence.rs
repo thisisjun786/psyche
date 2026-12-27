@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
-use super::{Query, Ranking, record, sequence};
+use super::{
+    Query, Ranking,
+    changes::{Changes, previous},
+    record, sequence,
+};
 use crate::mind::{
-    claim::{Kind, Moment, Quote, Ref, Standing, Verdict, Why},
+    claim::{Kind, Moment, Quote, Ref, Standing, Verdict},
     ports::{Item, Kept, Said, View},
 };
 use psyche_outlets::{Owner, commit::Unsure, outlets::SourceRef};
@@ -19,27 +23,18 @@ pub struct Trace {
 /// consecutive sequence numbers. For inspection of the current view only.
 pub async fn trace(view: &dyn View, owner: &Owner, seq: u64) -> Result<Trace, Unsure> {
     let mut versions = view.versions(owner, seq).await?;
-    // `replaced_by` names one successor, but a claim can have several.
-    // Walk the edges themselves to find every predecessor.
     let ids: Vec<_> = versions.iter().map(|k| k.seq).collect();
-    let mut earlier = BTreeMap::<u64, Vec<u64>>::new();
-    for row in &versions {
-        earlier.entry(row.seq).or_default().extend(previous(row));
-    }
-    if ids.len() > 1 {
-        for (_, v) in view.verdicts(owner, &ids).await? {
-            if matches!(v.standing, Standing::Replaces(_))
-                && let (Some(old), Some(new)) = (sequence(&v.earlier), sequence(&v.later))
-            {
-                earlier.entry(new).or_default().push(old);
-            }
-        }
-    }
+    let verdicts = if ids.len() > 1 {
+        view.verdicts(owner, &ids).await?
+    } else {
+        vec![]
+    };
+    let changes = Changes::new(versions.iter(), verdicts.iter().map(|(_, v)| v));
     let mut found = BTreeSet::new();
     let mut pending = vec![seq];
     while let Some(id) = pending.pop() {
         if found.insert(id) {
-            pending.extend(earlier.remove(&id).unwrap_or_default());
+            pending.extend(changes.incoming(id).iter().map(|e| e.old));
         }
     }
     versions.retain(|row| found.contains(&row.seq));
@@ -108,15 +103,9 @@ fn parents(rows: &[Kept], seen: &mut BTreeSet<u64>) -> Vec<u64> {
         .collect()
 }
 
-pub(super) fn previous(row: &Kept) -> Option<u64> {
-    if !matches!(row.claim.kind, Kind::Page | Kind::Reading) {
-        return None;
-    }
-    sequence(&row.claim.replaces.as_ref()?.claim)
-}
-
 #[derive(Default)]
 pub(super) struct Evidence {
+    pub changes: Changes,
     pub pages: Vec<Kept>,
     pub claims: BTreeMap<u64, Kept>,
     pub lines: BTreeMap<Ref, Said>,
@@ -153,54 +142,6 @@ impl Evidence {
         hits[1..].sort_by(|a, b| score(b).total_cmp(&score(a)));
     }
 
-    pub fn outgoing(&self, row: &Kept) -> Option<(Why, Option<Moment>)> {
-        let next = self.claims.get(&row.replaced_by?)?;
-        if let Some(edge) = &next.claim.replaces
-            && previous(next) == Some(row.seq)
-        {
-            return Some((edge.why, next.claim.held.from));
-        }
-        self.verdicts.values().find_map(|v| match v.standing {
-            Standing::Replaces(why)
-                if sequence(&v.earlier) == Some(row.seq)
-                    && sequence(&v.later) == Some(next.seq) =>
-            {
-                Some((why, v.boundary))
-            }
-            _ => None,
-        })
-    }
-
-    /// The earliest known end. A replacement can bring it forward, never extend it.
-    pub fn end(&self, row: &Kept) -> Option<Moment> {
-        let inline = match self.outgoing(row) {
-            Some((Why::Changed | Why::Ended, boundary)) => boundary,
-            _ => None,
-        };
-        self.verdicts
-            .values()
-            .filter(|v| {
-                matches!(v.standing, Standing::Replaces(Why::Changed | Why::Ended))
-                    && sequence(&v.earlier) == Some(row.seq)
-            })
-            .filter_map(|v| v.boundary)
-            .chain(inline)
-            .chain(row.claim.held.to)
-            .min()
-    }
-
-    pub fn incoming(&self, row: &Kept) -> Option<Why> {
-        previous(row)
-            .and_then(|id| self.claims.get(&id))
-            .filter(|old| old.replaced_by == Some(row.seq))
-            .and_then(|_| row.claim.replaces.as_ref().map(|r| r.why))
-            .or_else(|| {
-                self.verdicts.values().find_map(|v| match v.standing {
-                    Standing::Replaces(why) if sequence(&v.later) == Some(row.seq) => Some(why),
-                    _ => None,
-                })
-            })
-    }
     pub fn text(&self, item: &Item) -> Option<&str> {
         match item {
             Item::Claim(id) if self.covered.contains(id) => None,
@@ -234,6 +175,8 @@ impl Evidence {
         }
         let known = |time: Moment| q.scope.known_by.is_none_or(|cut| time <= cut);
         let mut seen = ids.clone();
+        let mut families = BTreeSet::new();
+        let mut inline = BTreeMap::<u64, Vec<u64>>::new();
         while !ids.is_empty() {
             let batch: Vec<_> = std::mem::take(&mut ids).into_iter().collect();
             let rows = view.claims_at(q.owner, &batch, q.scope.known_by).await?;
@@ -260,9 +203,24 @@ impl Evidence {
                     data.pages.push(row);
                     continue;
                 }
+                // Inline replacements have no verdict. Discover each family
+                // once, then hydrate only direct neighbors at the query cutoff.
+                if matches!(row.claim.kind, Kind::Reading | Kind::Page)
+                    && row.replaced_by.is_some()
+                    && !families.contains(&row.seq)
+                {
+                    for version in view.versions(q.owner, row.seq).await? {
+                        families.insert(version.seq);
+                        if known(version.claim.learned_at)
+                            && let Some(old) = previous(&version)
+                        {
+                            inline.entry(old).or_default().push(version.seq);
+                        }
+                    }
+                }
                 for id in previous(&row)
                     .into_iter()
-                    .chain(row.replaced_by)
+                    .chain(inline.remove(&row.seq).into_iter().flatten())
                     .chain(row.repeats.iter().copied())
                     .chain(row.undecided.iter().copied())
                 {
@@ -284,6 +242,7 @@ impl Evidence {
                 .into_iter()
                 .all(|r| sequence(r).is_some_and(|n| data.claims.contains_key(&n)))
         });
+        data.changes = Changes::new(data.claims.values(), data.verdicts.values());
         // Follow bases for their original lines without promoting unrelated
         // derived claims into the ranked set.
         let mut frontier: Vec<_> = data

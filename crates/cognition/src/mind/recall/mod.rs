@@ -2,6 +2,7 @@
 //! Read-only recall for a conversation or a journal search. The caller owns
 //! authentication and supplies a question vector from the view's index space.
 //! No prompt, generation, or write occurs here.
+mod changes;
 mod conformance;
 mod evidence;
 mod hints;

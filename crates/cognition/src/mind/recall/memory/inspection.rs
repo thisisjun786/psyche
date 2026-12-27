@@ -89,7 +89,8 @@ impl Index {
             let (Item::Claim(id), Body::Claim(c)) = (&doc.item, &doc.body) else {
                 return None;
             };
-            if r.known_by.is_some_and(|t| c.learned_at > t)
+            if c.fiction != r.fiction
+                || r.known_by.is_some_and(|t| c.learned_at > t)
                 || (c.relation.is_some()
                     && c.replaces.as_ref().is_some_and(|x| x.why == Why::Ended))
                 || (!historical && self.state(*id, c, r.known_by).successor.is_some())

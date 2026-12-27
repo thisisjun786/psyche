@@ -28,6 +28,8 @@ fn fact(seq: u64, text: &str, labels: &[&str]) -> Kept {
             about: labels.iter().map(|s| s.to_string()).collect(),
             held: Span::default(),
             said_at: Some(Moment(4)),
+            utc_offset_min: None,
+            held_utc_offset_min: None,
             learned_at: Moment(7),
             fiction: false,
             always: false,
@@ -164,6 +166,59 @@ fn stated_alias_and_distinct_versions_need_no_model_and_fall_independently() {
         names(&rows, "月", "agent", NOW),
         BTreeSet::from(["月".into()])
     );
+}
+
+#[test]
+fn alias_quotes_require_two_whole_names_and_a_link() {
+    let t = Concept::default();
+    for (text, labels) in [
+        ("Bob = Robert", ["Bob", "Robert"]),
+        ("Robert — Bob", ["Bob", "Robert"]),
+        ("Ann = Anne", ["Ann", "Anne"]),
+        ("Anne - Ann", ["Ann", "Anne"]),
+    ] {
+        let m = material(vec![fact(1, text, &labels)]);
+        let q = t.ask(&m, NOW).remove(0);
+        let reply = answer(json!([decision(0, "same_as", text)]));
+        let offer = t.read(&m, &q, &reply, NOW).unwrap();
+        assert_eq!(offer.claims[0].derived_from, [record(1)]);
+    }
+}
+
+#[test]
+fn lists_and_partial_names_cannot_establish_identity() {
+    for text in ["Ann, Anne", "Ann Anne", "JoAnn = Anne", "Annette = Anne"] {
+        let m = material(vec![fact(1, text, &["Ann", "Anne"])]);
+        assert!(Concept::default().ask(&m, NOW).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn names_written_without_spaces_can_still_be_linked() {
+    for (text, labels) in [
+        ("张三就是阿三", ["张三", "阿三"]),
+        ("본명은 로버트이고 별명은 밥", ["로버트", "밥"]),
+    ] {
+        let m = material(vec![fact(1, text, &labels)]);
+        assert!(super::identity::assertion(&m.fresh[0].claim), "{text}");
+        let t = Concept::default();
+        let q = t.ask(&m, NOW).remove(0);
+        let reply = answer(json!([decision(0, "same_as", text)]));
+        assert_eq!(t.read(&m, &q, &reply, NOW).unwrap().claims.len(), 1);
+    }
+}
+
+#[test]
+fn a_hyphen_inside_a_word_does_not_link_two_names() {
+    for (text, labels) in [
+        ("Mary-Jane", ["Mary", "Jane"]),
+        ("I met Mary-Jane.", ["Mary", "Jane"]),
+        ("We flew Paris–London.", ["Paris", "London"]),
+        ("Mina joined a well-known choir.", ["Mina", "choir"]),
+    ] {
+        let m = material(vec![fact(1, text, &labels)]);
+        assert!(!super::identity::assertion(&m.fresh[0].claim), "{text}");
+    }
 }
 
 #[test]

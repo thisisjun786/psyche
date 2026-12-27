@@ -77,6 +77,49 @@ pub(super) fn lower(claim: &mut Claim) {
     claim.relation = None;
 }
 
+// A line break ends a sentence only before a list mark, a blank line or the end.
+// Wrapped prose continues, so a qualifier on the previous line still counts.
+fn ends_sentence(line: &str, at: usize, c: char) -> bool {
+    matches!(c, '.' | '!' | '?' | '。' | '！' | '？')
+        || c == '\n'
+            && !line[at + 1..]
+                .trim_start_matches([' ', '\t'])
+                .starts_with(char::is_alphabetic)
+}
+
+// Anchor the copied words inside the cited passage, then look beyond both
+// edges of the quote. A different occurrence elsewhere may stand alone.
+// For a paraphrase that could mislead, look beyond the quote itself.
+fn clipped(line: &str, start: u32, end: u32, text: &str, assertive: bool) -> bool {
+    let base = start as usize;
+    let trim = |s: &str| s.trim_end_matches(|c: char| !c.is_alphanumeric()).len();
+    let words = &text[..trim(text)];
+    if words.is_empty() {
+        return false;
+    }
+    let quote = &line[base..end as usize];
+    let (first, last) = match locate(quote, words) {
+        Some((first, last)) => (base + first as usize, base + last as usize),
+        None if assertive => (base, base + trim(quote)),
+        None => return false,
+    };
+    let inside = |&(i, c): &(usize, char)| !ends_sentence(line, i, c);
+    let has_words = |(_, c): (usize, char)| c.is_alphanumeric();
+    let after = &line[last..];
+    line[..first]
+        .char_indices()
+        .rev()
+        .take_while(inside)
+        .any(has_words)
+        || after
+            .char_indices()
+            .map(|(i, c)| (last + i, c))
+            .take_while(inside)
+            .any(has_words)
+        || (after.trim_start().starts_with(['?', '？'])
+            && !text[words.len()..].contains(['?', '？']))
+}
+
 // A rendered calendar bound can add digits even in a faithful paraphrase.
 // Other new numbers and low overlap merit review, never automatic rejection.
 fn doubtful(claim: &Claim, quote: &str, raw: &Value) -> bool {
@@ -152,7 +195,7 @@ impl Chunk<'_> {
         };
         let origin =
             name(&raw["origin"]).filter(|n| quote.contains(n) && kind == Some(Kind::Hearsay));
-        let span = held(raw);
+        let span = held(raw).and_then(|span| span.into_utc(line.utc_offset_min));
         let oversized = text.chars().count() > 512 || text.contains('\0');
         // Never truncate a sentence into a stronger assertion. Retain the
         // original quoted words when the proposed paraphrase cannot fit.
@@ -177,12 +220,13 @@ impl Chunk<'_> {
                 .collect(),
             held: span.unwrap_or_default(),
             said_at: Some(line.at),
+            utc_offset_min: line.utc_offset_min,
+            held_utc_offset_min: None,
             learned_at,
             fiction: self.fiction,
             always: raw["always"] == true
                 && !self.fiction
-                && !line.speaker.is_empty()
-                && line.speaker != owner.agent()
+                && line.person
                 && matches!(kind, Some(Kind::Opinion | Kind::Fact)),
             evidence: vec![Quote {
                 line: line.source.clone(),
@@ -196,10 +240,17 @@ impl Chunk<'_> {
         if wrong_holder || kind.is_none() || span.is_none() || oversized {
             lower(&mut claim);
         }
+        // Suggestions by the assistant and relayed accounts assert nothing by themselves.
+        let assertive = match claim.kind {
+            Kind::Fact | Kind::Event => true,
+            Kind::Opinion => line.speaker != owner.agent(),
+            _ => false,
+        };
         let review = wrong_holder
             || claim.always
             || (line.speaker.is_empty() && text != quote)
-            || doubtful(&claim, quote, raw);
+            || doubtful(&claim, quote, raw)
+            || clipped(&line.text, start, end, text, assertive);
         Ok((claim, review))
     }
 }

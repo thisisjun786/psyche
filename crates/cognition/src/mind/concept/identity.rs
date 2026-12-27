@@ -70,7 +70,14 @@ pub(super) fn assertion(claim: &Claim) -> bool {
     if claim.kind != Kind::Fact || claim.relation.is_some() || !names(a, b) {
         return false;
     }
-    let text = claim.text.trim().trim_end_matches(['.', '。', '!']);
+    identifies(&claim.text, a, b)
+}
+
+pub(super) fn identifies(text: &str, a: &str, b: &str) -> bool {
+    // Scripts without case may attach a particle or verb directly to a name,
+    // so only a cased letter or a digit shows that the name continues.
+    let joined = |ch: char| ch.is_lowercase() || ch.is_uppercase() || ch.is_numeric();
+    let text = text.trim().trim_end_matches(['.', '。', '!']);
     let (first, last) = if text.ends_with(a) { (b, a) } else { (a, b) };
     let Some(before_last) = text.strip_suffix(last) else {
         return false;
@@ -78,7 +85,13 @@ pub(super) fn assertion(claim: &Claim) -> bool {
     let Some((prefix, between)) = before_last.split_once(first) else {
         return false;
     };
-    if prefix.contains(['.', ';', ':', '?', '!']) || prefix.contains(last) {
+    if prefix.contains(['.', ';', ':', '?', '!'])
+        || matches!(between, "-" | "–")
+        || prefix.contains(last)
+        || prefix.ends_with(joined)
+        || between.starts_with(joined)
+        || between.ends_with(joined)
+    {
         return false;
     }
     let gap = between.trim();
@@ -88,7 +101,9 @@ pub(super) fn assertion(claim: &Claim) -> bool {
         return false;
     }
     let proper = name_shape(first) && name_shape(last);
-    let marked = gap.contains(['=', '—']);
+    // A dash inside a word is spelling; one standing alone can equate names.
+    let marked =
+        gap.contains(['=', '—']) || gap.split_whitespace().any(|word| matches!(word, "-" | "–"));
     if !proper {
         // A role can introduce a name. Do not infer the reverse from a
         // trailing description without an explicit equivalence marker.

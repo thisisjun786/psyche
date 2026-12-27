@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: MIT
+//! Host-driven memory. Only the seat owns progress. Pending requests retain
+//! the exact evidence needed by the synchronous `Worker::read` callback.
+#[cfg(test)]
+mod crash;
+mod extract;
+mod follow;
+mod ledger;
+pub(super) mod link;
+mod material;
+mod notes;
+mod order;
+mod pages;
+mod think;
+pub mod usage;
+
+pub use follow::Followed;
+pub use notes::PathCounts;
+
+use super::{
+    claim::Moment,
+    ports::{Embed, Judge, View},
+    thought::Thought,
+};
+use psyche_outlets::{
+    At, BoxFuture, Cancel, Owner,
+    commit::{Commit, Proposal, Step, StepKey},
+    outlets::SourceRef,
+    past::Past,
+    run::{Asked, Private, Runs, Todo, Worker, WorkerError},
+};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError},
+};
+
+pub const NAME: &str = "moirai";
+pub mod kind {
+    pub const CLAIM: &str = "mind_claim";
+    pub const DOUBT: &str = "mind_doubt";
+    pub const LEFT_OUT: &str = "mind_left_out";
+    pub const VERDICT: &str = "mind_verdict";
+    /// Word-free routing after withdrawal. Verdicts without a link keep
+    /// their original behaviour: no forced comparison on redraw.
+    pub const LINK: &str = "mind_link";
+    pub const TURN_INPUT: &str = "mind_turn_input";
+}
+const VERSION: &str = "1";
+const EFFORT: &str = "low";
+
+fn record(seq: u64) -> SourceRef {
+    SourceRef {
+        id: format!("record:{seq}"),
+        revision: 1,
+    }
+}
+
+fn moment(at: At) -> Moment {
+    Moment(i64::try_from(at.0).unwrap_or(i64::MAX))
+}
+
+fn error(message: &str) -> WorkerError {
+    WorkerError(message.into())
+}
+
+type Decoder = dyn Fn(&[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> + Send + Sync;
+
+struct Pending {
+    step: Step,
+    runs: Runs,
+    decode: Box<Decoder>,
+    turn_input: Option<Proposal>,
+    draw: Option<Arc<extract::Coverage>>,
+}
+
+enum Work {
+    Ask(Pending),
+    Ready(Step, Vec<Proposal>),
+}
+
+#[derive(Default)]
+struct Requests {
+    withdrawal: u64,
+    asks: HashMap<StepKey, Arc<Pending>>,
+}
+
+impl Work {
+    fn ask(step: Step, run: Private, decode: Box<Decoder>) -> Self {
+        Self::Ask(Pending {
+            step,
+            runs: Runs::one(run),
+            decode,
+            turn_input: None,
+            draw: None,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct Engine {
+    seat: Arc<dyn Commit>,
+    past: Arc<dyn Past>,
+    view: Arc<dyn View>,
+    embed: Option<Arc<dyn Embed>>,
+    judge: Option<Arc<dyn Judge>>,
+    sync: Arc<follow::SyncState>,
+    sessions: Arc<notes::Sessions>,
+    thoughts: Vec<Arc<dyn Thought>>,
+    model: String,
+    pending: Arc<Mutex<HashMap<Owner, Requests>>>,
+    ledgers: Arc<Mutex<HashMap<Owner, ledger::Ledger>>>,
+}
+
+impl Engine {
+    pub fn new(
+        seat: Arc<dyn Commit>,
+        past: Arc<dyn Past>,
+        view: Arc<dyn View>,
+        model: String,
+    ) -> Self {
+        Self {
+            seat,
+            past,
+            view,
+            model,
+            embed: None,
+            judge: None,
+            sync: Arc::default(),
+            sessions: Arc::default(),
+            thoughts: vec![],
+            pending: Arc::default(),
+            ledgers: Arc::default(),
+        }
+    }
+
+    pub fn with_embed(mut self, embed: Arc<dyn Embed>) -> Self {
+        self.embed = Some(embed);
+        self
+    }
+
+    pub fn with_judge(mut self, judge: Arc<dyn Judge>) -> Self {
+        self.judge = Some(judge);
+        self
+    }
+
+    pub fn with_thought(mut self, thought: Arc<dyn Thought>) -> Self {
+        if self.thoughts.is_empty() {
+            self.ledgers = Arc::default();
+        }
+        self.thoughts.retain(|old| old.name() != thought.name());
+        self.thoughts.push(thought);
+        self.thoughts.sort_by_key(|t| t.name() != "period");
+        self
+    }
+
+    /// Select up to `width` independent steps. The host must claim each one
+    /// and recheck its basis before sending. Uncommitted steps remain selectable.
+    pub async fn ready(&self, owner: &Owner, width: usize) -> Result<Vec<Todo>, WorkerError> {
+        if width == 0 {
+            return Ok(Vec::new());
+        }
+        let ended = self.past.ended(owner).await.map_err(|e| error(&e.0))?;
+        self.follow_ended(owner, &Cancel::default(), &ended, None)
+            .await?;
+        // Take ownership across awaits. On cancellation or a partial read,
+        // the next selection can always reconstruct from the seat.
+        let mut ledger = self
+            .ledgers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(owner)
+            .unwrap_or_default();
+        ledger
+            .refresh(self.seat.as_ref(), owner, !self.thoughts.is_empty())
+            .await?;
+        let mut pairs = link::Pairs::find(&ledger)?;
+        let mut deferred = std::collections::HashSet::new();
+        pairs.0.retain(|&(a, b)| {
+            if ledger.finished("compare", &format!("{a}/{b}")) {
+                deferred.extend([a, b]);
+                return false;
+            }
+            true
+        });
+        let mut work = if !pairs.0.is_empty() {
+            self.think(owner, &mut ledger, 1, &pairs, &deferred).await?
+        } else {
+            vec![]
+        };
+        if work.is_empty() {
+            work = self.recompare(owner, &ledger, width, &pairs)?;
+        }
+        if work.is_empty() {
+            work = self.check(owner, &ledger, width).await?;
+        }
+        if work.len() < width {
+            work.extend(
+                self.form(owner, &mut ledger, ended, width - work.len())
+                    .await?,
+            );
+        }
+        if work.is_empty() && pairs.0.is_empty() {
+            work = self
+                .think(owner, &mut ledger, width, &pairs, &deferred)
+                .await?;
+        }
+        let selected = !work.is_empty();
+        let mut available = Vec::new();
+        for item in work {
+            let step = match &item {
+                Work::Ask(p) => &p.step,
+                Work::Ready(step, _) => step,
+            };
+            if self
+                .seat
+                .fallen(&step.basis)
+                .await
+                .map_err(|_| error("cannot confirm sources"))?
+                .is_empty()
+            {
+                available.push(item);
+            }
+        }
+        if selected && available.is_empty() {
+            return Err(error("source withdrawn during selection"));
+        }
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let cache = pending.entry(owner.clone()).or_default();
+        // A concurrent follow can invalidate the snapshot during selection.
+        if cache.withdrawal > ledger.withdrawal {
+            return Err(error("withdrawal during selection"));
+        }
+        let requests = &mut cache.asks;
+        requests.retain(|key, _| !ledger.done.contains(key));
+        self.ledgers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(owner.clone(), ledger);
+        let mut todos = Vec::new();
+        for item in available {
+            todos.push(match item {
+                Work::Ready(step, proposals) => Todo::Ready(step, proposals),
+                Work::Ask(p) => {
+                    let todo = Todo::Ask(p.step.clone(), p.runs.clone());
+                    requests.insert(p.step.key.clone(), Arc::new(p));
+                    todo
+                }
+            });
+        }
+        Ok(todos)
+    }
+
+    fn request(&self, step: &Step) -> Option<Arc<Pending>> {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&step.owner)?
+            .asks
+            .get(&step.key)
+            .filter(|p| p.step == *step)
+            .cloned()
+    }
+}
+
+impl Worker for Engine {
+    fn name(&self) -> &str {
+        NAME
+    }
+
+    fn next<'a>(
+        &'a self,
+        owner: &'a Owner,
+        _now: At,
+    ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
+        Box::pin(async move { Ok(self.ready(owner, 1).await?.pop()) })
+    }
+
+    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
+        let pending = self.request(step).ok_or_else(|| error("request expired"))?;
+        if asked.len() != 1 + pending.runs.others.len() {
+            return Err(error("unexpected request"));
+        }
+        let original = pending
+            .runs
+            .iter()
+            .zip(asked)
+            .map(|(run, reply)| {
+                let mut sent = reply.run.clone();
+                sent.limits.ms = run.limits.ms;
+                if sent != *run || reply.run.limits.ms > run.limits.ms {
+                    return Err(error("request changed"));
+                }
+                Ok(Asked {
+                    run,
+                    answer: reply.answer,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut records = (pending.decode)(&original)?;
+        records.extend(pending.turn_input.clone());
+        Ok(records)
+    }
+
+    fn shorter(&self, _: &Step, _: &Private) -> Option<Private> {
+        None
+    }
+
+    fn give_up(&self, step: &Step) -> Vec<Proposal> {
+        let pending = self.request(step);
+        if let Some(draw) = pending.as_ref().and_then(|p| p.draw.as_ref()) {
+            return vec![draw.gave_up(&step.basis)];
+        }
+        let mut records = vec![ledger::omitted(&step.basis, "gave_up")];
+        records.extend(pending.and_then(|p| p.turn_input.clone()));
+        records
+    }
+}
+
+fn step(owner: &Owner, key: String, mut basis: Vec<SourceRef>) -> Step {
+    basis.sort();
+    basis.dedup();
+    Step {
+        engine: NAME.into(),
+        owner: owner.clone(),
+        key: StepKey(key),
+        basis,
+        seen: None,
+    }
+}

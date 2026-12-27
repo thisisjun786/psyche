@@ -962,6 +962,43 @@ fn a_date_that_gave_way_to_another_stays_out_of_the_day() {
 }
 
 #[test]
+fn an_instant_is_judged_only_once() {
+    let s = setting();
+    let t = at(0, 15, 0);
+    let mut life = Life::start(&s);
+    for id in ["kite", "reed"] {
+        let day = DayState {
+            day: 0,
+            awake: true,
+            until: at(0, 23, 0),
+            tries: vec![attempt(t)],
+        };
+        life.days.insert(id.into(), day);
+    }
+    life.now = t;
+    // Reed's step came back after this was written. A second judgement could put someone in
+    // two places at once, so for Reed too the hour is over.
+    let judged = Body::Tick(Tick {
+        at: t,
+        verdicts: vec![Verdict {
+            agent: "kite".into(),
+            attempt: attempt(t),
+            result: Outcome::Went,
+            missed: vec![],
+        }],
+        sights: vec![],
+        encounters: vec![],
+    });
+    let row = record(life.seq + 1, "tick/1", t, &judged);
+    life.apply(&s, &row).unwrap();
+    assert!(
+        ["kite", "reed"]
+            .iter()
+            .all(|id| life.days[*id].tries.is_empty())
+    );
+}
+
+#[test]
 fn nobody_wakes_into_an_instant_already_judged() {
     let s = setting();
     let t = at(0, 9, 0);
@@ -1063,6 +1100,8 @@ fn moving_then_dropping_changes_the_other_schedule() {
         Plan {
             agents: vec!["fern".into(), "kite".into()],
             aim: "Draw a map.".into(),
+            written: None,
+            worded: None,
             next: Some(date(at(0, 12, 30))),
             state: PlanState::Open,
             kept: vec![],

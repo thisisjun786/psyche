@@ -54,6 +54,9 @@ fn describe(k: &Kept, id: usize, first: &mut BTreeMap<u64, usize>) -> Value {
     }
     let mut row = json!({"text":c.text, "kind":c.kind, "holder":c.holder,
         "said_at":c.said_at});
+    if let Some(offset) = c.utc_offset_min {
+        row["utc_offset_min"] = json!(offset);
+    }
     if c.fiction {
         row["fiction"] = json!(true);
     }
@@ -91,10 +94,20 @@ pub(super) fn question(batch: &Batch<'_>) -> Question {
                 "enum":["repeat","changed","ended","corrected","undecided"]}}
         }}}
     });
+    let mut instructions = INSTRUCTIONS.to_owned();
+    if batch.pairs.iter().any(|p| {
+        [p.old, p.fresh]
+            .iter()
+            .any(|k| k.claim.utc_offset_min.unwrap_or_default() != 0)
+    }) {
+        instructions.push_str(
+            "\nFor the local date of each report, add its utc_offset_min (minutes, default zero) to said_at. Compare instants in UTC.",
+        );
+    }
     Question {
         // The engine commits this exact question key even for an empty offer.
         key: format!("period:4:{}:{}", batch.first, json!(basis)),
-        instructions: INSTRUCTIONS.into(),
+        instructions,
         input: Value::Array(input).to_string(),
         schema: Json(schema.to_string()),
     }

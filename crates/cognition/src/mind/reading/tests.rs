@@ -21,6 +21,8 @@ fn row(seq: u64, kind: Kind, text: &str) -> Kept {
             held: Span::default(),
             learned_at: Moment(-1),
             said_at: None,
+            utc_offset_min: None,
+            held_utc_offset_min: None,
             fiction: false,
             relation: None,
             always: false,
@@ -74,6 +76,15 @@ fn classification() -> Kept {
     link.claim.evidence.clear();
     link.claim.derived_from = vec![record(1)];
     link
+}
+
+#[test]
+fn local_observation_offsets_are_visible_to_the_reader() {
+    let mut m = scene();
+    m.near[0].claim.utc_offset_min = Some(330);
+    let input: Value = serde_json::from_str(&ask(&m).input).unwrap();
+    assert_eq!(input["claims"][0]["utc_offset_min"], 330);
+    assert!(input["claims"][1].get("utc_offset_min").is_none());
 }
 
 #[test]

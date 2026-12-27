@@ -269,6 +269,8 @@ fn shared_changes_reach_only_the_other_partners() {
         Plan {
             agents: vec!["fern".into(), "kite".into(), "reed".into()],
             aim: "Fish".into(),
+            written: None,
+            worded: None,
             next: None,
             state: PlanState::Open,
             kept: vec![],

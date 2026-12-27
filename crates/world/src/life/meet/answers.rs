@@ -33,29 +33,34 @@ fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer
         let pair = &r.open.encounter.agents;
         let theirs = plan.agents.len() == 2 && pair.iter().all(|a| plan.agents.contains(a));
         let open = matches!(plan.state, PlanState::Open | PlanState::Held);
-        (theirs && open).then(|| (id.to_owned(), plan.aim.clone()))
+        (theirs && open).then(|| (id.to_owned(), plan))
     });
     let over = v["over"] == true;
     if over && shared.is_none() {
         return None;
     }
     let next = &v["next"];
+    let plain = |v: &Value| {
+        let text = ask::undated(&text(v)?);
+        (!text.trim().is_empty()).then_some(text)
+    };
+    let (plan, aim) = match shared {
+        Some((id, plan)) => (Some(id), plan.told(setting)),
+        None => (None, plain(&v["aim"])?),
+    };
     let step = || {
         let place = setting.place(next["place"].as_str()?)?;
         Some(Next {
             at: ask::when(setting, at, next)?,
             place: place.id.clone(),
-            what: text(&next["what"])?,
+            what: plain(&next["what"])?,
         })
     };
-    let (plan, aim) = match shared {
-        Some((id, aim)) => (Some(id), aim),
-        None => (None, text(&v["aim"])?),
-    };
+    let next = if over { None } else { step() };
     Some(Offer {
         plan,
         aim,
-        next: if over { None } else { step() },
+        next,
         over,
     })
 }

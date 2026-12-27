@@ -28,13 +28,15 @@ use super::{
     ports::{Item, Judge, Scope, View},
 };
 use evidence::Evidence;
-use parallel::until;
+pub(super) use parallel::until;
 use psyche_outlets::{
     BoxFuture, Cancel, Owner,
     commit::{Commit, Unsure},
     outlets::{Heard, Note, Outlet, SourceRef},
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 fn record(seq: u64) -> Ref {
     Ref {
@@ -67,6 +69,8 @@ pub struct Query<'a> {
     pub owner: &'a Owner,
     pub question: &'a str,
     pub now: Moment,
+    /// The asker's current minutes east of UTC, independent of recalled speakers.
+    pub utc_offset_min: Option<i32>,
     pub scope: Scope,
     pub vector: &'a [f32],
     pub seeds: &'a [Item],
@@ -88,6 +92,7 @@ impl<'a> Query<'a> {
             owner,
             question,
             now,
+            utc_offset_min: None,
             // An old value may be the only wording in the question. It
             // travels with the successor, never as a standalone current fact.
             scope: Scope {
@@ -130,7 +135,7 @@ pub struct Recall {
 /// A late search or Judge loses only its own votes. Failure to verify
 /// evidence aborts delivery. Hosts must also check Note.from on later reuse.
 pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure> {
-    let start = Instant::now();
+    let start = super::now();
     let budget = query.timeout;
     let deadline = start
         .checked_add(budget)

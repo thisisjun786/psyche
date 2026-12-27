@@ -53,11 +53,13 @@ async fn rebuild_and_drop_preserve_neighbors() {
     };
     let line = Said {
         of: None,
+        utc_offset_min: None,
         source: source.clone(),
         session: "s".into(),
         place: 1,
         at: Moment(1),
         speaker: "a".into(),
+        person: false,
         text: "hello".into(),
     };
     let b = Batch {

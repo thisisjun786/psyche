@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: MIT
+use super::{
+    Engine, HashMap, Owner, Ref, Said, SourceRef, Talk, WorkerError, moment, running, unsure,
+};
+use psyche_outlets::{
+    Cancel,
+    past::{By, Stretch, What},
+};
+
+#[derive(Clone)]
+pub(super) struct Position {
+    session: String,
+    start: u64,
+    end: u64,
+}
+
+fn convert(owner: &Owner, stretch: Stretch, place: &mut u64) -> Result<Vec<Said>, WorkerError> {
+    let mut lines = Vec::with_capacity(stretch.lines.len());
+    for line in stretch.lines {
+        let person = matches!(line.what, What::Said { by: By::Person, .. });
+        let (speaker, text) = match line.what {
+            What::Said { by, text } => {
+                let speaker = match by {
+                    By::Person => owner.person().to_owned(),
+                    By::Agent => owner.agent().to_owned(),
+                    By::Other(label) => label,
+                };
+                (speaker, text)
+            }
+            What::Did {
+                tool, how, text, ..
+            } => (format!("tool:{tool}:{how:?}"), text),
+            What::Noted { .. } => continue,
+        };
+        lines.push(Said {
+            of: line.of,
+            source: Ref::from(&line.source),
+            session: stretch.session.clone(),
+            place: *place,
+            speaker,
+            person,
+            at: moment(line.at),
+            utc_offset_min: line.utc_offset_min,
+            text,
+        });
+        *place = place
+            .checked_add(1)
+            .ok_or_else(|| WorkerError("session too long".into()))?;
+    }
+    Ok(lines)
+}
+
+impl Engine {
+    pub(super) async fn journal(
+        &self,
+        owner: &Owner,
+        ended: &[(SourceRef, psyche_outlets::At)],
+        known: &HashMap<SourceRef, Position>,
+        cancel: &Cancel,
+    ) -> Result<(Vec<Talk>, HashMap<SourceRef, Position>), WorkerError> {
+        let mut positions = HashMap::with_capacity(ended.len());
+        let mut places = HashMap::<String, u64>::new();
+        let mut talks = Vec::new();
+        // Past gives end order. A late insertion can move the positions of
+        // later stretches of that session, but never of another session.
+        for (source, at) in ended.iter().cloned() {
+            running(cancel)?;
+            if let Some(old) = known.get(&source)
+                && places.get(&old.session).copied().unwrap_or_default() == old.start
+            {
+                places.insert(old.session.clone(), old.end);
+                positions.insert(source, old.clone());
+                continue;
+            }
+            let Some(stretch) = self.past.stretch(owner, &source).await.map_err(unsure)? else {
+                continue;
+            };
+            if stretch.source != source {
+                return Err(WorkerError("unexpected stretch revision".into()));
+            }
+            let session = stretch.session.clone();
+            let place = places.entry(session.clone()).or_default();
+            let start = *place;
+            let lines = convert(owner, stretch, place)?;
+            positions.insert(
+                source.clone(),
+                Position {
+                    session,
+                    start,
+                    end: *place,
+                },
+            );
+            talks.push(Talk { source, at, lines });
+        }
+        Ok((talks, positions))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_outlets::{At, Json, outlets::How, past::Line};
+
+    #[test]
+    fn notes_are_not_evidence_and_actions_keep_the_result_verbatim() {
+        let owner = Owner::new("p", "Vexa", "A").unwrap();
+        let line = |id: &str, what| Line {
+            of: None,
+            utc_offset_min: None,
+            source: SourceRef {
+                id: id.into(),
+                revision: 2,
+            },
+            at: At(42),
+            what,
+        };
+        let mut stretch = Stretch {
+            source: SourceRef {
+                id: "run".into(),
+                revision: 3,
+            },
+            session: "session".into(),
+            lines: vec![
+                line(
+                    "1",
+                    What::Said {
+                        by: By::Other("민".into()),
+                        text: "확인해 줘".into(),
+                    },
+                ),
+                line(
+                    "2",
+                    What::Noted {
+                        plug: "memory".into(),
+                        text: "injected".into(),
+                        from: vec![],
+                    },
+                ),
+                line(
+                    "3",
+                    What::Did {
+                        tool: "read".into(),
+                        args: Json("{}".into()),
+                        how: How::Failed,
+                        text: " 없음\n".into(),
+                    },
+                ),
+            ],
+        };
+        let origin = psyche_outlets::past::Of::Relay(stretch.source.clone());
+        stretch.lines[0].of = Some(origin.clone());
+        stretch.lines[0].utc_offset_min = Some(345);
+        let mut place = 5;
+        let lines = convert(&owner, stretch, &mut place).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].of, Some(origin));
+        assert_eq!(lines[1].of, None);
+        assert_eq!(lines[0].utc_offset_min, Some(345));
+        assert_eq!(lines[1].utc_offset_min, None);
+        assert_eq!(lines[0].speaker, "민");
+        assert_eq!(lines[1].text, " 없음\n");
+        assert_eq!(lines[1].source.revision, 2);
+        assert_eq!((lines[0].place, lines[1].place, place), (5, 6, 7));
+    }
+
+    #[test]
+    fn only_the_owners_own_words_can_become_a_standing_request() {
+        use crate::mind::form::{Model, chunks};
+        use psyche_types::Asked;
+        let owner = Owner::new("p", "Vexa", "A").unwrap();
+        let text = "Please use footnotes in future replies.";
+        let said = |by| What::Said {
+            by,
+            text: text.into(),
+        };
+        for (what, always) in [
+            (said(By::Person), true),
+            (said(By::Agent), false),
+            (said(By::Other("Mina".into())), false),
+            // A label confers no role, even when it is the owner's name.
+            (said(By::Other("Vexa".into())), false),
+            (
+                What::Did {
+                    tool: "read".into(),
+                    args: Json("{}".into()),
+                    how: How::Done,
+                    text: text.into(),
+                },
+                false,
+            ),
+        ] {
+            let source = |id: &str| SourceRef {
+                id: id.into(),
+                revision: 1,
+            };
+            let stretch = Stretch {
+                source: source("run"),
+                session: "session".into(),
+                lines: vec![Line {
+                    of: None,
+                    utc_offset_min: None,
+                    source: source("line"),
+                    at: At(42),
+                    what: what.clone(),
+                }],
+            };
+            let rows = convert(&owner, stretch, &mut 0).unwrap();
+            let model = Model {
+                owner: &owner,
+                model: "local",
+                effort: "low",
+            };
+            let chunk = &chunks(&rows, 0, false)[0];
+            let run = chunk.request(&model);
+            let answer = Json(
+                serde_json::json!({"claims":[{"line":1,"quote":text,"text":text,
+                    "holder":rows[0].speaker,"kind":"opinion","always":true}]})
+                .to_string(),
+            );
+            let asked = Asked {
+                run: &run,
+                answer: &answer,
+            };
+            let draft = chunk.read(&model, &asked, moment(At(50))).unwrap();
+            let verdict = Json(r#"{"verdicts":[{"number":1,"verdict":"supported"}]}"#.into());
+            let checks: Vec<_> = draft
+                .checks()
+                .iter()
+                .map(|run| Asked {
+                    run,
+                    answer: &verdict,
+                })
+                .collect();
+            let formed = draft.finish(&checks).unwrap();
+            assert_eq!(formed.claims[0].always, always, "{what:?}");
+            assert_eq!(formed.claims[0].text, text);
+        }
+    }
+}

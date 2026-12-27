@@ -568,6 +568,41 @@ fn a_day_lasts_from_waking_to_sleep_even_past_midnight() {
 }
 
 #[test]
+fn a_note_names_another_day_and_never_the_writing_of_it() {
+    let mut s = setting();
+    let mut both = promise("오늘 고친 조끼를 입어 본다");
+    both.agents = vec!["reed".into(), "kite".into()];
+    both.next.at = at(2, 10, 0);
+    both.next.what = "오늘 잰 값을 본다.".into();
+    s.promises = vec![both];
+    let mut life = fold(&s, &[trip(0, "Mended nets.", Outcome::Went)]);
+    life.now = at(1, 9, 0);
+    let mut open = |written| {
+        let plan = life.plans.get_mut("promise#0").unwrap();
+        (plan.written, plan.worded) = (Some(written), Some(written));
+        let text = today(&s, &life, "reed").unwrap().text;
+        assert!(!text.contains("(Written on"), "{text}");
+        text.split_once("Still open:").unwrap().1.to_owned()
+    };
+    let same = open(at(1, 7, 7));
+    assert!(
+        same.contains("\n- 오늘 고친 조끼를 입어 본다. Together"),
+        "{same}"
+    );
+    assert!(same.contains("pier: 오늘 잰 값을 본다.\n"), "{same}");
+    let before = open(at(0, 23, 50));
+    let day = "(As of 2026-03-02 Monday.)";
+    assert!(
+        before.contains(&format!("입어 본다 {day} Together")),
+        "{before}"
+    );
+    assert!(
+        before.contains(&format!("pier: 오늘 잰 값을 본다. {day}\n")),
+        "{before}"
+    );
+}
+
+#[test]
 fn today_says_what_is_still_ahead_with_whom_and_when() {
     let mut s = setting();
     s.ties.clear();

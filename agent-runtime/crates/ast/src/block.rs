@@ -1506,8 +1506,9 @@ mod tests {
 			if len == 0 || len > 64 * 1024 {
 				continue;
 			}
+			// Skip, not stop: stopping would leave the rest of the tree unsampled.
 			if used + len > budget {
-				break;
+				continue;
 			}
 			used += len;
 			picked.push(path.clone());

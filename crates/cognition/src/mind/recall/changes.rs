@@ -89,12 +89,13 @@ impl Changes {
         self.incoming.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    pub fn end(&self, row: &Kept) -> Option<Moment> {
+    /// Return the record supplying the effective boundary along with its instant.
+    pub fn end(&self, row: &Kept) -> Option<(Moment, u64)> {
         self.outgoing(row.seq)
             .iter()
             .filter(|e| matches!(e.why, Why::Changed | Why::Ended))
-            .filter_map(|e| e.boundary)
-            .chain(row.claim.held.to)
-            .min()
+            .filter_map(|e| e.boundary.map(|at| (at, e.new)))
+            .chain(row.claim.held.to.map(|at| (at, row.seq)))
+            .min_by_key(|&(at, _)| at)
     }
 }

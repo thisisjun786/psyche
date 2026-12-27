@@ -16,6 +16,49 @@ fn a_separate_mention_blocks_an_alias_with_a_wordless_reason() {
 }
 
 #[test]
+fn local_category_time_follows_the_record_supplying_the_bound() {
+    let mut m = material(vec![link(1, ["Pip", "instance_of", "birds"])]);
+    m.fresh[0].claim.utc_offset_min = Some(-210);
+    let mut parent = link(2, ["birds", "kind_of", "animals"]);
+    parent.claim.holder.clear();
+    parent.claim.utc_offset_min = Some(345);
+    parent.claim.held.from = Some(Moment(10));
+    m.near.push(parent);
+    let offset = |m: &Material| Concept::default().settled(m, NOW).claims[0].utc_offset_min;
+    assert_eq!(offset(&m), Some(345));
+    m.fresh[0].claim.held.from = Some(Moment(12));
+    assert_eq!(offset(&m), Some(-210));
+    m.fresh[0].claim.held.from = None;
+    m.near[0].claim.held.from = None;
+    m.near[0].claim.held.to = Some(Moment(15));
+    assert_eq!(offset(&m), Some(345));
+}
+
+#[test]
+fn category_uses_the_first_overlapping_record_in_sequence_order() {
+    let mut source = link(1, ["Pip", "instance_of", "birds"]);
+    source.claim.held.from = Some(Moment(10));
+    let mut m = material(vec![source]);
+    for (seq, end) in [(2, 10), (4, 40), (3, 30)] {
+        let mut parent = link(seq, ["birds", "kind_of", "animals"]);
+        parent.claim.holder.clear();
+        parent.claim.held.to = Some(Moment(end));
+        m.near.push(parent);
+    }
+    let t = Concept::default();
+    for _ in 0..2 {
+        let offer = t.settled(&m, NOW);
+        assert_eq!(offer.claims.len(), 1);
+        assert_eq!(offer.claims[0].derived_from, [record(1), record(3)]);
+        assert_eq!(offer.claims[0].held.from, Some(Moment(10)));
+        assert_eq!(offer.claims[0].held.to, Some(Moment(30)));
+        m.near.reverse();
+    }
+    m.near.truncate(1);
+    assert!(t.settled(&m, NOW).claims.is_empty());
+}
+
+#[test]
 fn only_the_described_name_can_gain_a_private_category() {
     let t = Concept::new(["instruments"]);
     let mut oboe = link(1, ["Aro", "played by", "Pia"]);

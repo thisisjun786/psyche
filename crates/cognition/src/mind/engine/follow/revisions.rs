@@ -79,7 +79,11 @@ impl Revisions {
             }
             let changed = match self.originals.lines.get(&source.id) {
                 Some((revision, _)) => source.revision < *revision,
-                None => replaced,
+                // Peer evidence always names a journal line. A clean rebuild
+                // may have no older projection left to report its removal.
+                None => {
+                    replaced || matches!(row.proposal.kind.as_str(), kind::DEDUCTION | kind::PEER)
+                }
             };
             if changed {
                 Arc::make_mut(&mut self.retired).insert(source.clone());

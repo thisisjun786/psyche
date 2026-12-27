@@ -71,6 +71,7 @@ impl Driver {
             task: (!psyche_record::copies_private_context(context, self.caller, &id, &call))
                 .then_some(task.task),
             sources,
+            parent_filter: self.session.withdrawal_filter(),
             expires: at.0.saturating_add(start.grant.limits.ms),
             book: self.children_book(items)?,
         }))

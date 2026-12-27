@@ -135,8 +135,9 @@ valid when there are no sources to check. `visible` omits hidden and withdrawn
 notes. For subsequent requests `prepare` replaces a withdrawn user message
 in place with `[withdrawn by the user]` and rebuilds affected summaries.
 The first receipt for the changed conversation records `Reset::Withdrawn`.
-The append-only journal still contains the original text. Assistant replies
-and tool results can still quote it. Start a new session to leave those behind.
+`Live::forget` also erases stored copies in replies, calls and results.
+See [journal erasure](../record/README.md#erasing-withdrawn-text) for scope
+and recovery after an interrupted operation.
 
 ## Private work
 

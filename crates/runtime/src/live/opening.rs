@@ -246,10 +246,13 @@ impl Driver {
             let first = first.filter(|_| !d.app.child || !d.active);
             d.resume(&items, first, clean).await?;
         }
-        if opened > 0 && !finished {
-            d.sync_withdrawals(None).await?;
+        if opened > 0 {
+            d.record_withdrawals(None).await?;
         }
         d.journal.commit_open(opened, caller_bytes).await?;
+        if opened > 0 {
+            d.purge_withdrawals().await?;
+        }
         Ok(d)
     }
     pub(super) fn publish_open(&mut self) -> Result<usize, Error> {

@@ -31,13 +31,24 @@ impl Driver {
         self.sync_withdrawals(Some(source)).await
     }
 
-    // Repair the seat-to-journal gap before exposing a reopened session.
     pub(super) async fn sync_withdrawals(
         &mut self,
         source: Option<SourceRef>,
     ) -> Result<(), Error> {
+        if self.record_withdrawals(source).await? {
+            self.purge_withdrawals().await?;
+        }
+        Ok(())
+    }
+
+    // Check the seat before publishing an opening. Its marker belongs to
+    // the same durable batch as any staged recovery entries.
+    pub(super) async fn record_withdrawals(
+        &mut self,
+        source: Option<SourceRef>,
+    ) -> Result<bool, Error> {
         let Some(seat) = self.app.parts.seat.as_ref() else {
-            return Ok(());
+            return Ok(false);
         };
         let items = self.session.items()?;
         let known = crate::host::history::known(items);
@@ -70,12 +81,66 @@ impl Driver {
         if source.as_ref().is_some_and(|s| !fallen.contains(s)) {
             return Err(Error::Invalid("seat did not confirm withdrawal"));
         }
-        let entries = fallen
+        let entries: Vec<_> = fallen
             .into_iter()
             .filter(|s| !known.contains(s))
             .map(|source| Entry::Withdrawn { source })
             .collect();
+        let requested = source.is_some() || !entries.is_empty();
         self.session.record_batch(entries).await?;
+        Ok(requested)
+    }
+
+    // Reconcile even an existing marker: the previous process may have
+    // died after committing it and before replacing any of the files.
+    pub(super) async fn purge_withdrawals(&mut self) -> Result<(), Error> {
+        let Some(seat) = self.app.parts.seat.as_ref() else {
+            return Ok(());
+        };
+        let mut erased = crate::host::history::known(self.session.items()?);
+        // A note in a different session can cite a fallen engine record
+        // absent from the current session. Never publish unrelated IDs as
+        // withdrawals in this journal.
+        let mut after = 0;
+        loop {
+            let page = seat
+                .fallen_since(after, 256)
+                .await
+                .map_err(|e| StoreError::Unsure(e.0))?;
+            if page.is_empty() {
+                break;
+            }
+            for (seq, source) in page {
+                if seq <= after {
+                    return Err(StoreError::Unsure("invalid withdrawal cursor".into()).into());
+                }
+                after = seq;
+                erased.insert(source);
+            }
+        }
+        if erased.is_empty() {
+            return Ok(());
+        }
+        self.session
+            .purge_withdrawals(&erased.into_iter().collect::<Vec<_>>())
+            .await?;
+        // Keep subscriber positions and approval decisions intact. Discard
+        // transient previews, which can split a quote between deltas.
+        let mut log = self.feed.log.lock().expect("event log");
+        log.previews.clear();
+        for (_, event) in &mut log.kept {
+            match &mut event.kind {
+                EventKind::ToolOutput { text, .. }
+                | EventKind::Ended {
+                    answer: Some(text), ..
+                }
+                | EventKind::Failure(text) => self.session.redact_copies(text),
+                EventKind::Question { call, .. } | EventKind::ToolStarted { call, .. } => {
+                    self.session.redact_call(call);
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
 }

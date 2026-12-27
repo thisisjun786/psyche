@@ -160,7 +160,7 @@ selects a local extract. Summary calls use the same model and tools but never
 execute calls or stream text to the user. The writer records their usage
 and the cut together. Stop cancels generation. A crash before sync can repeat
 the summary request. After sync the journal supplies the handoff, its reason
-and the surviving tail. The original journal remains available. A withdrawn
+and the surviving tail. A withdrawn
 source invalidates a summary that used it. The host rebuilds from surviving
 history before the next send.
 
@@ -169,10 +169,13 @@ Give trusted callers a `SessionSeat` through `parts.seat`. Engines use its
 returned by `Past` or the seat. The writer withdraws the ID at the seat
 before recording the revision in the journal. If completion is uncertain,
 reopen with the same seat and repeat the call with the original reference.
-Opening checks note and summary sources before returning. A standalone
-`Past` line may appear in neither, so finish the retry before reading
-journal-only views. Repeating a completed withdrawal adds no marker.
-Original conversation text stays in the journal.
+Opening reconciles the seat before returning. Repeating a completed
+withdrawal adds no marker. Success includes [erasure of journal copies](../record/README.md#erasing-withdrawn-text)
+within the opened writer's scope. If another affected journal is busy,
+release its writer before retrying. A partial failure can leave the seat
+withdrawal in effect while some journals still need erasure.
+Once the writer has a filter for withdrawn text, it holds reply previews
+until it can check the full reply, including quotes split across deltas.
 
 Opening validates plug names after applying the session's masking rules.
 Two names that would be stored alike prevent creation or resume.

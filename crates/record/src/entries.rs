@@ -479,6 +479,24 @@ impl<S: Store> Session<S> {
         crate::text::prepare(&mut event, self, output_cut).ok_or(StoreError::Damaged {
             seq: base + batch.len() as u64,
         })?;
+        for filter in self.filters() {
+            filter.scrub(&mut event);
+        }
+        let lost = |from: &[SourceRef]| {
+            from.iter()
+                .any(|source| self.checked.fallen.contains(source))
+        };
+        match &mut event {
+            Entry::Note(_, note) if lost(&note.from) => note.text.clear(),
+            Entry::Shortened(s) => {
+                s.notes.retain(|n| !lost(&n.from));
+                if lost(&s.from) {
+                    s.summary.clear();
+                }
+            }
+            Entry::RebuildProgress { from, summary, .. } if lost(from) => summary.clear(),
+            _ => {}
+        }
         if batch.is_empty() && !self.hidden.is_empty() {
             crate::text::check(&crate::identity(self.key()), &self.hidden, base)?;
         }

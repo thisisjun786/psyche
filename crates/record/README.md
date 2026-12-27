@@ -2,7 +2,8 @@
 
 Give each session a dedicated file. `FileStore::open` opens the handle and
 `Session::open` takes an exclusive, nonblocking OS lock through `Store::open`.
-Keep the same file in place while it is open. The lock lasts until drop.
+Keep the same file in place while it is open. Only the writer may replace
+it during erasure. The lock lasts until drop.
 On Unix, opening a writer removes group and other access to an existing
 journal. If the permission change fails, opening fails.
 Only trusted host code should select the store, policy and session identity.
@@ -64,8 +65,27 @@ The opening stores the inclusive end and original session name of each
 copied segment. A nested fork clips this list at its own cut. Copied lines
 keep their source IDs, and only the session that recorded the end offers
 the completed run to `Past`.
-The host checks for newly fallen sources before sending. Independent words,
-assistant replies and tool output are unaffected by note withdrawals.
+The host checks for newly fallen sources before sending. Independent
+conversation and approval decisions survive erasure.
+
+## Erasing withdrawn text
+
+After the seat confirms a withdrawal, the host records the marker and calls
+`Session::purge_withdrawals` on the same writer. A `Sessions` writer checks
+its owner's journals, including existing forks. A standalone `FileStore`
+has authority over its own file only. Affected files are validated, locked
+and replaced individually with synced, checksummed batches. Sequence numbers,
+offsets, approval decisions, launch receipts and unresolved outcomes stay in
+place. A changed tool argument cannot authorize an action. An unavailable
+writer, a damaged batch or a saved tail containing a copy stops completion.
+Reopen and retry after resolving the obstruction. A crash can leave a
+partially completed sweep. The seat and durable markers drive the retry.
+
+The opening stores lengths and SHA-256 digests to recognize verbatim copies
+in later replies and results across restarts. Treat these as private because
+short values can be guessed. Matching respects word boundaries and does not
+identify arbitrary paraphrases. The original and linked notes lose their
+text, and affected summaries must be rebuilt from surviving messages.
 
 `Past` reads ended runs in end-time order, even if no engine was attached.
 This trusted view includes the original notes given to the model. It pairs
@@ -142,7 +162,7 @@ After `Unsure`, locate the original journal, reopen it and read it before
 reconciling any uncertain action.
 
 `Session::items` returns typed entries in journal order. The session key
-and sequence identify an immutable line. Its revision starts at one.
+and sequence identify a stable position. Its revision starts at one.
 For visible model text, create `StreamingMasker::new(hidden)` for one
 text block with the same configured values as the writer. Display each
 `push(piece)` return value and finally `finish()`. A partial value,
@@ -215,7 +235,8 @@ Replay uses only the recorded range. Keep unmasked progress private.
 `Session::read` returns the JSON payloads in order. `Session::note` masks
 recognized secrets and exact values configured with `with_hidden`.
 An `allowed` array records one batch with each act's run ID, id, revision,
-kind, tool, exact arguments and SHA-256 digest. Restrict access to the file
+kind, tool, arguments and SHA-256 digest. Erasure can retire the arguments.
+Restrict access to the file
 because these arguments can contain sensitive data.
 
 Choose a fresh `RunId` for each new run and reuse it on resume. A launch

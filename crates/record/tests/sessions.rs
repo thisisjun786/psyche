@@ -90,6 +90,8 @@ mod entries;
 mod free_text;
 #[path = "support/offset.rs"]
 mod offset;
+#[path = "support/purge.rs"]
+mod purge;
 #[path = "support/review.rs"]
 mod review;
 #[path = "support/trace.rs"]

@@ -36,12 +36,19 @@ async fn withdrawal_rebuild_masks_before_excerpting_an_older_exchange() {
     through_end(&mut resumed.events()).await;
     resumed.close().await.unwrap();
     let after = std::fs::read(path).unwrap();
-    let appended = after.strip_prefix(original.as_slice()).unwrap();
+    // Withdrawal replaces old batches but retains their physical boundaries.
+    let count = original.split_inclusive(|&b| b == b'\n').count();
+    let appended = after
+        .split_inclusive(|&b| b == b'\n')
+        .skip(count)
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>();
     let sent = model.sent.lock().unwrap();
     let summary = common::input(&sent[1]);
     assert!(summary.contains(&prefix));
     assert!(!summary.contains("replace this"));
-    for bytes in [summary.as_bytes(), &sent[1].bytes, appended] {
+    for bytes in [summary.as_bytes(), &sent[1].bytes, &appended] {
         for fragment in b"VQKPZ NRYHW".windows(4) {
             assert!(!bytes.windows(4).any(|window| window == fragment));
         }

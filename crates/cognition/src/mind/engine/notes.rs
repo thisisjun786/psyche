@@ -16,7 +16,7 @@ use psyche_outlets::{
     BoxFuture, Owner,
     commit::{Commit, Unsure},
     outlets::{
-        Cx, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet, Plug,
+        Answer, Cx, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet, Plug,
         PlugError, Seen, SourceRef,
     },
 };
@@ -90,18 +90,58 @@ impl Engine {
         as_of: Moment,
     ) -> Result<Vec<Note>, PlugError> {
         self.notes(
-            Request::Opening(input, max_chars.min(Heard::MAX_CHARS), as_of),
+            Request::Opening(input, as_of),
             cx,
+            max_chars.min(Heard::MAX_CHARS),
+            vec![],
         )
         .await
     }
 
-    async fn notes(&self, input: Request<'_>, cx: &Cx) -> Result<Vec<Note>, PlugError> {
+    // The two note formats share one outlet, time limit and character budget.
+    // Select editable facts first so a long search result cannot hide their IDs.
+    async fn live_notes(&self, input: Request<'_>, cx: &Cx) -> Result<Vec<Note>, PlugError> {
+        let Some(facts) = &self.short_facts else {
+            return self.notes(input, cx, Heard::MAX_CHARS, vec![]).await;
+        };
+        let (owner, session, words) = match input {
+            Request::Opening(i, _) => (&i.owner, &i.session, None),
+            Request::Heard(i) => (&i.owner, &i.session, Some(i.words.as_str())),
+        };
+        let Some(mut delivery) = facts.prepare(owner, session, words, cx, true).await? else {
+            return Ok(vec![]);
+        };
+        let used = delivery.notes.chars();
+        if used < Heard::MAX_CHARS {
+            let mut covered = Vec::new();
+            for (source, start, end) in delivery.covered.drain(..) {
+                covered.push(Quote {
+                    line: Ref::from(&source),
+                    start: u32::try_from(start)
+                        .map_err(|_| PlugError("invalid fact start".into()))?,
+                    end: u32::try_from(end).map_err(|_| PlugError("invalid fact end".into()))?,
+                });
+            }
+            let notes = self
+                .notes(input, cx, Heard::MAX_CHARS - used, covered)
+                .await?;
+            delivery.notes.extend(notes);
+        }
+        Ok(delivery.publish(cx))
+    }
+
+    async fn notes(
+        &self,
+        input: Request<'_>,
+        cx: &Cx,
+        chars: usize,
+        mut covered: Vec<Quote>,
+    ) -> Result<Vec<Note>, PlugError> {
         if stopped(cx) {
             return Ok(vec![]);
         }
         let (owner, session, limit) = match input {
-            Request::Opening(i, ..) => (&i.owner, &i.session, Opening::LIMIT_MS),
+            Request::Opening(i, _) => (&i.owner, &i.session, Opening::LIMIT_MS),
             Request::Heard(i) => (&i.owner, &i.session, Heard::LIMIT_MS),
         };
         let limit = Duration::from_millis(limit.min(cx.deadline.0.saturating_sub(cx.now.0)));
@@ -131,6 +171,12 @@ impl Engine {
         };
         let key = (owner.clone(), session.clone());
         let given = self.sessions.snapshot(&key);
+        let visible = if covered.is_empty() {
+            given.as_slice()
+        } else {
+            covered.extend_from_slice(&given);
+            &covered
+        };
         let seat = Seat(self.seat.as_ref());
         for attempt in 0..2 {
             let ended = self.past.ended(owner).await.map_err(|e| PlugError(e.0))?;
@@ -153,7 +199,7 @@ impl Engine {
             let mut omitted = 0;
             let result = async {
                 let answer = match input {
-                    Request::Opening(_, chars, now) => {
+                    Request::Opening(_, now) => {
                         let ledger = self.ledger(owner).await.map_err(|e| PlugError(e.0))?;
                         if ledger.withdrawal != mark.withdrawal {
                             self.remember(owner, ledger);
@@ -227,7 +273,7 @@ impl Engine {
                             &talks,
                             &rows,
                             prefix,
-                            &given,
+                            visible,
                             chars,
                             now,
                         )?;
@@ -239,7 +285,8 @@ impl Engine {
                         let mut query = Query::new(owner, &i.words, moment(cx.now));
                         query.utc_offset_min = cx.utc_offset_min;
                         query.vector = &vector;
-                        query.given = &given;
+                        query.given = visible;
+                        query.chars = chars;
                         query.cancel = cx.cancel.clone();
                         query.seat = Some(&seat);
                         query.judge = self.judge.as_deref();
@@ -417,7 +464,7 @@ impl Engine {
 
 #[derive(Clone, Copy)]
 enum Request<'a> {
-    Opening(&'a OpeningIn, usize, Moment),
+    Opening(&'a OpeningIn, Moment),
     Heard(&'a HeardIn),
 }
 
@@ -431,7 +478,7 @@ impl Plug<Opening> for Engine {
         input: &'a OpeningIn,
         cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-        Box::pin(self.opening(input, cx, Heard::MAX_CHARS))
+        Box::pin(self.live_notes(Request::Opening(input, moment(cx.now)), cx))
     }
 }
 
@@ -445,7 +492,7 @@ impl Plug<Heard> for Engine {
         input: &'a HeardIn,
         cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-        Box::pin(self.notes(Request::Heard(input), cx))
+        Box::pin(self.live_notes(Request::Heard(input), cx))
     }
 }
 

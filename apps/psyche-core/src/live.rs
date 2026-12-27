@@ -1240,7 +1240,8 @@ impl Backend for App {
                     Arc::new(db.clone()),
                     Arc::new(MemoryView::default()),
                     tiers.background.clone(),
-                );
+                )
+                .with_short_facts();
                 if let Some(raw) = std::env::var_os("PSYCHE_PEER_POLICY") {
                     let mut policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
                         .map_err(|_| {

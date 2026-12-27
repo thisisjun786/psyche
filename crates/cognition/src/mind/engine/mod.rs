@@ -114,6 +114,7 @@ pub struct Engine {
     judge: Option<Arc<dyn Judge>>,
     sync: Arc<follow::SyncState>,
     sessions: Arc<notes::Sessions>,
+    short_facts: Option<crate::moirai::Recall>,
     dreamer: Option<Arc<peer::Dreamer>>,
     thoughts: Vec<Arc<dyn Thought>>,
     model: String,
@@ -140,6 +141,7 @@ impl Engine {
             judge: None,
             sync: Arc::default(),
             sessions: Arc::default(),
+            short_facts: None,
             dreamer: None,
             thoughts: vec![],
             pending: Arc::default(),
@@ -168,6 +170,12 @@ impl Engine {
             .as_ref()
             .filter(|(key, _)| key == owner)
             .map_or(owner.person(), |(_, label)| label.as_str())
+    }
+
+    /// Keep the editable locations used by hosts with remember and correct tools.
+    pub fn with_short_facts(mut self) -> Self {
+        self.short_facts = Some(crate::moirai::Recall::new(self.seat.clone()));
+        self
     }
 
     pub fn with_embed(mut self, embed: Arc<dyn Embed>) -> Self {

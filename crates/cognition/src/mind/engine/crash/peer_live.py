@@ -194,6 +194,23 @@ def exercise(binary, home, *, product=False):
         assert PRIVATE not in result.stdout + result.stderr
         return [json.loads(line) for line in result.stdout.splitlines()]
 
+    def recalled_location(quote):
+        for item in requests[-1]["input"]:
+            if item.get("role") != "user":
+                continue
+            for part in item["content"]:
+                try:
+                    note = json.loads(part["text"])
+                except (KeyError, json.JSONDecodeError):
+                    continue
+                if not isinstance(note, dict) or note.get("kind") != "moirai":
+                    continue
+                for fact, (record, _) in zip(note["facts"], note["ids"], strict=True):
+                    if fact["quote"] == quote:
+                        location = {k: fact[k] for k in ("message", "start", "end")}
+                        return dict(location, record=record)
+        raise AssertionError("missing editable short fact")
+
     # Start with an explicit saved fact, then switch the host to Mind.
     run(
         "past0",
@@ -204,10 +221,10 @@ def exercise(binary, home, *, product=False):
         mind=False,
     )
     assert any(i.get("output") == "saved" for i in requests[-1]["input"])
-    run("before", "What do I love?", "OK", mind=False)
-    recalled = json.loads(requests[-1]["input"][0]["content"][0]["text"])
-    old = {k: recalled["facts"][0][k] for k in ("message", "start", "end")}
-    old["record"] = recalled["ids"][0][0]
+    run("before", "What do I love?", "OK")
+    old = recalled_location(WORDS[0])
+    # The standing fact adds an opening note before the second observation.
+    policy["experiences"][1]["seq"] = 4
     run("past1", WORDS[1], "Understood.", prepare=True, feelings=True)
     run("prepare", "Understood.", "OK.", prepare=True, feelings=True)
     run("chat", "Tea?", "A cup?", prepare=True)
@@ -336,6 +353,16 @@ def exercise(binary, home, *, product=False):
     )
     assert any(i.get("output") == "saved" for i in requests[-1]["input"])
     run("chat", "Tea?", "Just coffee.", feelings=True)
+    run("after", "What do I love?", "OK", feelings=True)
+    assert recalled_location(new)["record"] != old["record"]
+    assert WORDS[0] not in json.dumps(requests[-1]["input"])
+    assert WORDS[1] in json.dumps(requests[-1]["input"])
+    saved = "I grow purple orchids."
+    run("save", saved, ("remember", {"quote": saved}), "OK", allow="remember")
+    assert any(i.get("output") == "saved" for i in requests[-1]["input"])
+    run("orchid", "What do I grow?", "OK")
+    assert recalled_location(saved)["record"] > old["record"]
+    assert json.dumps(requests[-1]["input"]).count(saved) == 2  # quote and text
     assert len(private) == before_correction
     assert PRIVATE not in json.dumps(requests, ensure_ascii=False)
     assert "I like the aroma, too." not in json.dumps(requests)

@@ -134,6 +134,22 @@ fn metadata_fits_with_unicode_and_dropped_entries_are_eligible_next_time() {
     assert!(next.iter().all(|q| !delivered.contains(q)));
 }
 
+#[test]
+fn search_fits_the_remaining_budget_after_editable_facts_including_provenance() {
+    let owner = owner();
+    let view = view((1..=80).map(|n| line(n, "orchid 水")).collect());
+    let mut query = Query::new(&owner, "orchid", Moment(6));
+    query.chars = 1024;
+    let sessions = Sessions::default();
+    let (note, delivered) =
+        run(sessions.recall(&view, query, Instant::now() + Duration::from_millis(1500)))
+            .unwrap()
+            .unwrap();
+    assert!(note.text.chars().count() <= 1024);
+    assert_eq!(note.text.matches("orchid 水").count(), delivered.len());
+    assert!(!delivered.is_empty());
+}
+
 struct Guard(Result<Vec<SourceRef>, Unsure>);
 impl Withdrawals for Guard {
     fn fallen<'a>(&'a self, _: &'a [SourceRef]) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {

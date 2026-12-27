@@ -106,8 +106,11 @@ withdrawal log before opening a restored view.
 In Psyche Core, select Moirai and set `PSYCHE_MIND=on` to run this worker
 and its opening, heard and ended plugs. It rebuilds a memory view from
 the seat and journal. Leave this unset to keep the short-fact worker.
-The explicit remember and correct actions still use short-fact records.
-A correction receipt retires the overlapping evidence for peer reasoning.
+Core uses `with_short_facts()` to keep the locations needed by remember and
+correct available across sessions. Editable facts and invalidations take
+priority within the shared note budget. Mind skips their delivered or
+corrected source ranges during recall. A correction receipt also retires
+the overlapping evidence for peer reasoning.
 
 The trusted launcher can additionally supply `PSYCHE_PEER_POLICY` as JSON.
 This example authorizes one observation. A pattern needs at least one

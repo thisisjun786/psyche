@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 pub struct Bridge {
     forget: crate::forget::Requests,
     pending_folder: Option<String>,
+    exclusions: crate::exclusions::Exclusions,
     background: crate::background::Background,
     interrupted: Option<crate::signals::Interrupted>,
     live: Live,
@@ -207,11 +208,12 @@ impl Bridge {
         db: Sessions,
         key: SessionKey,
         events: SyncSender<Input>,
-        (resumed, first, background, pending_folder): (
+        (resumed, first, background, pending_folder, exclusions): (
             bool,
             bool,
             crate::background::Background,
             Option<String>,
+            crate::exclusions::Exclusions,
         ),
         interrupted: Option<crate::signals::Interrupted>,
     ) -> Result<Self, Failure> {
@@ -331,6 +333,7 @@ impl Bridge {
         Ok(Self {
             forget: Default::default(),
             pending_folder,
+            exclusions,
             background,
             interrupted,
             rt,
@@ -352,6 +355,7 @@ impl Bridge {
                 if self.live.take_back(MessageId(number)).await? == Status::Late {
                     return Err(Error::Invalid("message already sent"));
                 }
+                self.exclusions.clear();
                 Event::TakenBack { id }
             }
             // Controller::check has matched the run, act and revision. The driver
@@ -367,7 +371,10 @@ impl Bridge {
                 Event::Decision { id, taken }
             }
             Request::Stop { run, .. } => match self.live.stop().await? {
-                Stopped::Stopped => return Ok(Vec::new()),
+                Stopped::Stopped => {
+                    self.exclusions.clear();
+                    return Ok(Vec::new());
+                }
                 Stopped::StillRunning(acts) => {
                     let calls = snapshot(&self.live)
                         .filter_map(|event| match event.kind {
@@ -415,6 +422,7 @@ impl Bridge {
                 }
             }
             Request::Shorten { words, .. } => {
+                let words = self.exclusions.summary(words).map_err(Error::Invalid)?;
                 self.live.shorten(words).await?;
                 return Ok(Vec::new());
             }
@@ -448,7 +456,12 @@ impl Bridge {
     }
 
     async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Event, Error> {
-        let message = self.live.say(text, delivery).await?;
+        let text = self.exclusions.prepare(text).map_err(Error::Invalid)?;
+        let message = self
+            .live
+            .say(text, delivery)
+            .await
+            .inspect_err(|_| self.exclusions.clear())?;
         let (run, _) = self
             .journal
             .latest()?

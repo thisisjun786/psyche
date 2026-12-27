@@ -451,6 +451,8 @@ impl Backend for App {
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }
+        let exclusions = crate::exclusions::Exclusions::open(dir, &key.owner, &hidden)
+            .map_err(|cause| Failure::new(Exit::Session, cause))?;
         let mut update = if items.is_empty() {
             None
         } else {
@@ -491,6 +493,7 @@ impl Backend for App {
             gateway,
             parent: opening.affinity.clone(),
         };
+        let model = exclusions.wrap(opening.affinity.clone(), model);
         let mut parts = Parts::new(Arc::new(model), gate, move |requested| {
             if requested == &parent {
                 return Ok(store.clone());
@@ -598,6 +601,9 @@ impl Backend for App {
             How::Create
         };
         let first = if let Start::Run(text) = start {
+            let text = exclusions
+                .prepare(text)
+                .map_err(|cause| Failure::new(Exit::Session, cause))?;
             Some((text, Delivery::Immediate))
         } else {
             None
@@ -654,7 +660,7 @@ impl Backend for App {
             db,
             key,
             events,
-            (resumed, with_words, background, update),
+            (resumed, with_words, background, update, exclusions),
             interrupted,
         )
         .map(|bridge| bridge.with_files(folder.files))

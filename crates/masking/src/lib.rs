@@ -1198,7 +1198,13 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, reject_clock: bool) -> Cow<'a
             val = &val[..val.len() - 1];
             end -= 1;
         }
-        if !conceal(caps.name("name").unwrap().as_str(), val, reject_clock) {
+        // An earlier key rule can already have replaced the first part of
+        // a pair. A leading marker does not make the rest of a scalar safe.
+        let name = &caps["name"];
+        let partial = caps.name("marks").is_some()
+            && (1..val.len()).contains(&marker_len(val))
+            && Field::of(name).is_some();
+        if !partial && !conceal(name, val, reject_clock) {
             return whole.as_str().to_owned();
         }
         let (start, end) = (value.start() - whole.start(), end - whole.start());
@@ -2139,6 +2145,22 @@ mod tests {
                 let expected = format!("{name}: !!str {}", expected.replace("{S}", SECRET));
                 assert_eq!(file_content(&input, false), expected, "{input}");
                 assert_eq!(stored(&input), expected, "{input}");
+            }
+        }
+    }
+
+    #[test]
+    fn yaml_scalars_hide_both_parts_of_a_key_pair() {
+        for name in ["key", "키", "비밀번호"] {
+            for mark in ["!!str", "&login", "!!str &login", "&login !!str"] {
+                let lead = format!("{name}: {mark} ");
+                for prefix in ["ASIA", "AKIA", "ghp_"] {
+                    for body in ["A1".repeat(8), "A".repeat(16)] {
+                        let input = format!("{lead}{prefix}{body}:test-tail");
+                        assert_eq!(file_content(&input, false), format!("{lead}{SECRET}"));
+                        assert_eq!(stored(&input), format!("{lead}{SECRET}"));
+                    }
+                }
             }
         }
     }

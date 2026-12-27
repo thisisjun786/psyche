@@ -105,6 +105,19 @@ fn yaml_and_korean_fields_stay_decidable_across_every_split() {
 }
 
 #[test]
+fn a_split_key_pair_in_a_tagged_field_has_no_visible_tail() {
+    for lead in ["key: !!str ", "키: &login ", "비밀번호: !!str &login "] {
+        for prefix in ["ASIA", "AKIA", "ghp_"] {
+            let input = format!("{lead}{prefix}{}:test-tail\n", "A1".repeat(8));
+            assert_eq!(stored(&input, &[]), format!("{lead}«redacted-secret»\n"));
+            for (at, _) in input.char_indices() {
+                compare(&input, &[], &[&input[..at], &input[at..]]);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_masked_newline_cannot_separate_touching_hidden_values() {
     let hidden = ["first\n", "second"].map(String::from);
     compare("first\nsecond!", &hidden, &["first\n", "second!"]);

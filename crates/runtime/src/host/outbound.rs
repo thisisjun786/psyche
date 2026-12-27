@@ -50,10 +50,14 @@ impl Privacy<'_> {
             ))?;
         }
         for message in &mut request.messages {
-            self.text_blocks(&mut message.blocks)?;
-            self.fields(&mut message.blocks)?;
+            self.protect(&mut message.blocks)?;
         }
         encode(request).map_err(|error| self.error(error))
+    }
+
+    pub(crate) fn protect(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
+        self.text_blocks(blocks)?;
+        self.fields(blocks)
     }
 
     /// Protect new text as a whole before the journal checks each block.

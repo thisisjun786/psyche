@@ -222,6 +222,7 @@ impl Model for Script {
 #[derive(Default)]
 struct Counts {
     syncs: AtomicUsize,
+    during_launch: std::sync::Mutex<Option<psyche_runtime::RunHealth>>,
     launches: AtomicUsize,
     releases: AtomicUsize,
     ledger: std::sync::Mutex<Vec<String>>,
@@ -331,6 +332,9 @@ impl Tools for Hands {
         Box::pin(async move {
             assert_eq!(begun.call().args, ARGS);
             self.counts.launches.fetch_add(1, SeqCst);
+            if let Some(health) = self.counts.during_launch.lock().unwrap().take() {
+                health.stop(psyche_runtime::Module::Cradle);
+            }
             Ok(Box::new(Waiting {
                 journal: self.journal.clone(),
                 counts: self.counts.clone(),

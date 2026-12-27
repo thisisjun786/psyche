@@ -963,6 +963,7 @@ fn held_previews(feed: &Feed) -> usize {
 fn live_over(feed: &Feed, opened: u64, start: usize) -> Live {
     Live {
         health: crate::RunHealth::new(false, false),
+        repairs: Arc::default(),
         hidden: Default::default(),
         tx: tokio::sync::mpsc::channel(1).0,
         feed: feed.clone(),

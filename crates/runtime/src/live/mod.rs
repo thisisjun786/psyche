@@ -206,7 +206,8 @@ pub struct Icarus {
 }
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
-        let private = Arc::new(PrivateHost::new(parts.model.clone(), 4096));
+        let private =
+            Arc::new(PrivateHost::new(parts.model.clone(), 4096).with_hidden(parts.hidden.clone()));
         let has = |part| {
             parts
                 .plugs
@@ -243,6 +244,7 @@ impl Icarus {
         let mut driver = driver::Driver::open(app, key, opening, how, first, feed.clone())
             .await
             .map_err(|e| e.masked(&self.parts.hidden))?;
+        let repairs = driver.repairs().into();
         let opened = driver.opened;
         let start = driver
             .publish_open()
@@ -254,12 +256,19 @@ impl Icarus {
                 .and(driver.children.park().await)
                 .map_err(|e| e.masked(&driver.app.parts.hidden));
             if let Err(err) = &result {
-                driver.failure(err.to_string());
+                driver.failure(
+                    driver
+                        .app
+                        .health
+                        .cause()
+                        .map_or_else(|| err.to_string(), |part| part.cause().to_owned()),
+                );
             }
             drop(driver);
             done.send_replace(Some(result));
         });
         Ok(Live {
+            repairs,
             health,
             hidden: self.parts.hidden.clone().into(),
             tx,
@@ -416,6 +425,11 @@ impl Drop for Events {
     }
 }
 
+const WORKERS: [(Module, &str); 2] = [
+    (Module::Moirai, "requires Moirai"),
+    (Module::Cradle, "requires Cradle"),
+];
+
 type Reply<T> = oneshot::Sender<Result<T, Error>>;
 enum Command {
     Worker(Module, bool, Reply<u32>),
@@ -431,6 +445,7 @@ enum Command {
 }
 #[derive(Clone)]
 pub struct Live {
+    repairs: Arc<[Module]>,
     health: RunHealth,
     hidden: Arc<[String]>,
     tx: mpsc::Sender<Command>,
@@ -440,6 +455,11 @@ pub struct Live {
     closed: watch::Receiver<Option<Result<(), Error>>>,
 }
 impl Live {
+    /// Whether this opening needs a confirmed worker probe before dispatch.
+    pub fn pending_repair(&self, module: Module) -> bool {
+        self.repairs.contains(&module)
+    }
+
     pub fn health(&self) -> RunHealth {
         self.health.clone()
     }

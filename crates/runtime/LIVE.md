@@ -163,7 +163,10 @@ Opening validates plug names after applying the session's masking rules.
 Two names that would be stored alike prevent creation or resume.
 
 Live checks text across provider deltas for both recognized secrets and
-values in `parts.hidden`. Subscribers see safe prefixes as the reply arrives.
+values in `parts.hidden`. Sessions with a seat or active memory or world
+publish text only after the final answer is durable. Tool requests and
+failed attempts supply no preview in those sessions. In standalone sessions
+without these dependencies, subscribers see safe prefixes as the reply arrives.
 Long fields and possible secrets can wait for a line break or the end. After a
 successful reply, only the remaining suffix of the checked answer is
 shown. If the final text differs, the recorded answer is authoritative.
@@ -178,7 +181,7 @@ A hidden identifier or signed block invalidates the whole reply and consumes
 the configured retry budget. A failed append stops the writer.
 
 When a model failure schedules a retry, the same batch records the delay.
-Recovery waits that interval again without recording another retry.
+Recovery waits the remaining interval without resetting the retry count.
 
 `tests/live.rs` and `tests/live_tools.rs` contain runnable examples using
 scripted models, a gated tool adapter and real files.

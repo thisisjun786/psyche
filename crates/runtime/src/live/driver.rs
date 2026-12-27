@@ -272,7 +272,20 @@ impl Driver {
                 why: why.clone(),
                 answer,
             });
+            self.check_health()?;
             self.session.record_batch(entries).await?;
+            self.check_health()?;
+            // A tool request may also contain prose. Only the durable final
+            // answer can be released when the session depends on engines.
+            if self.defer_preview()
+                && let Some(Entry::Ended {
+                    answer: Some(text), ..
+                }) = self.session.items()?.last().map(|i| &i.event)
+                && !text.is_empty()
+            {
+                self.feed
+                    .transient(self.session.run(), EventKind::Text(text.clone()));
+            }
             self.active = false;
             self.wake = None;
             self.unsure = self.run.why == Why::StillRunning;
@@ -363,8 +376,9 @@ impl Driver {
     pub(super) async fn check_storage(&mut self) -> Result<(), Error> {
         self.check_health()?;
         if let Some(seat) = &self.app.parts.seat {
-            seat.fallen_since(0, 1)
+            tokio::time::timeout(Duration::from_secs(5), seat.fallen_since(0, 1))
                 .await
+                .map_err(|_| Error::Unavailable(Module::Mnemosyne))?
                 .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
         }
         self.check_health()
@@ -385,6 +399,7 @@ impl Driver {
             _ => return result,
         };
         self.app.health.stop(part);
+        self.publish().ok();
         self.cancel.cancel();
         if let Some(workers) = &mut self.workers {
             workers.signal();
@@ -402,8 +417,21 @@ impl Driver {
     }
 
     async fn drive(&mut self, mut rx: mpsc::Receiver<Command>) -> Result<(), Error> {
+        // On recovery, only a successful probe clears an exhausted streak.
+        // Accept incoming words and stop requests, but hold all queued effects.
+        while !self.repairs().is_empty() {
+            tokio::select! {
+                biased;
+                module = self.app.health.stopped() => return Err(Error::Unavailable(module)),
+                command = rx.recv() => self.command(command.unwrap_or(Command::Close)).await?,
+            }
+            if self.closing {
+                return Ok(());
+            }
+        }
         self.tell().await?;
         loop {
+            self.check_health()?;
             self.effects().await?;
             if self.closing || self.app.child && !self.active {
                 return Ok(());

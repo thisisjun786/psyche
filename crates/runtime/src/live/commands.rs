@@ -3,6 +3,15 @@ use super::{driver::Driver, *};
 use psyche_loop::{Event as Input, Run, State, Why};
 use psyche_record::Session;
 use psyche_types::{Entry, Message};
+fn respond<T>(reply: Reply<T>, result: Result<T, Error>) -> Result<(), Error> {
+    let fatal = match &result {
+        Err(error @ (Error::Store(_) | Error::Unavailable(_))) => Err(error.clone()),
+        _ => Ok(()),
+    };
+    let _ = reply.send(result);
+    fatal
+}
+
 impl Driver {
     pub(super) async fn say(
         &mut self,
@@ -53,6 +62,18 @@ impl Driver {
             self.allowed.clear();
             self.wake = None;
         }
+        if !self.active {
+            // Attach dependencies before accepting words. A resume may change
+            // future runs, but cannot drop an unfinished run's requirements.
+            for (part, marker) in WORKERS {
+                if self.app.health.required().contains(&part) {
+                    if self.session.stored_text(marker) != marker {
+                        return Err(Error::Unavailable(part));
+                    }
+                    self.session.note(marker).await?;
+                }
+            }
+        }
         let id = MessageId(self.session.read().len() as u64 + 1);
         let words = Entry::Words(Message { id, text, delivery });
         if self.active {
@@ -74,15 +95,13 @@ impl Driver {
     pub(super) async fn command(&mut self, cmd: Command) -> Result<(), Error> {
         match cmd {
             Command::Worker(part, success, reply) => {
-                let result = self.worker_progress(part, success).await;
-                let _ = reply.send(result.clone());
-                result?;
+                respond(reply, self.worker_progress(part, success).await)?;
             }
             Command::Say(text, delivery, r) => {
-                let _ = r.send(self.say(text, delivery).await);
+                respond(r, self.say(text, delivery).await)?;
             }
             Command::Answer(id, d, r) => {
-                let _ = r.send(self.decide(id, d).await);
+                respond(r, self.decide(id, d).await)?;
             }
             Command::Stop(r) => {
                 let confirmed = self.run.why == Why::StillRunning && self.cut().await?;
@@ -128,27 +147,20 @@ impl Driver {
                 self.closing = true;
             }
             Command::Forget(source, r) => {
-                let result = self.forget(source).await;
-                let failed = match &result {
-                    Err(Error::Store(e)) => Some(e.clone()),
-                    _ => None,
-                };
-                let _ = r.send(result);
-                if let Some(e) = failed {
-                    return Err(e.into());
-                }
+                respond(r, self.forget(source).await)?;
             }
             Command::TakeBack(id, r) => {
-                let _ = r.send(self.take_back(id).await);
+                respond(r, self.take_back(id).await)?;
             }
             Command::Note(plug, note, r) => {
-                let _ = r.send(self.edit(Entry::Note(plug, note)).await);
+                respond(r, self.edit(Entry::Note(plug, note)).await)?;
             }
             Command::Shorten(words, r) => {
-                let _ = r.send(self.shorten(words).await);
+                respond(r, self.shorten(words).await)?;
             }
             Command::Model(format, model, effort, thinking, r) => {
-                let _ = r.send(
+                respond(
+                    r,
                     self.edit(Entry::ModelChanged {
                         format,
                         model,
@@ -157,12 +169,12 @@ impl Driver {
                         reason: "caller changed model settings".into(),
                     })
                     .await,
-                );
+                )?;
             }
         }
         Ok(())
     }
-    async fn worker_progress(&mut self, part: Module, success: bool) -> Result<u32, Error> {
+    fn streak(&self, part: Module) -> Result<(&'static str, u32), Error> {
         let prefix = match part {
             Module::Moirai => "memory failures ",
             Module::Cradle => "world failures ",
@@ -187,6 +199,22 @@ impl Driver {
                     .ok()
             })
             .unwrap_or_default();
+        Ok((prefix, prior))
+    }
+
+    pub(super) fn repairs(&self) -> Vec<Module> {
+        WORKERS
+            .into_iter()
+            .filter_map(|(part, _)| {
+                (self.app.health.required().contains(&part)
+                    && self.streak(part).is_ok_and(|(_, n)| n >= 3))
+                .then_some(part)
+            })
+            .collect()
+    }
+
+    async fn worker_progress(&mut self, part: Module, success: bool) -> Result<u32, Error> {
+        let (prefix, prior) = self.streak(part)?;
         let count = if success { 0 } else { prior.saturating_add(1) };
         if prior != count {
             let marker = format!("{prefix}{count}");

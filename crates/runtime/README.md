@@ -23,14 +23,26 @@ turns so blocked or panicking plugs remain quarantined. Each call takes one
 input and a `Cancel`. A slot keeps up to four idle threads for reuse. Concurrent
 calls can start additional threads and each uses its caller's Tokio runtime.
 `host::session::SessionOutlets` records failures before returning contributions.
+Icarus, Mnemosyne and the selected gateway are required. Registering
+Moirai or Cradle contributions activates those engines. Set `Parts::world`
+for a scheduled world without a resident. A failed lookup retries only its
+own slot after 50 and 100 ms. The journal retains the count across restarts.
+`Live::health` shares the first terminal cause with children and workers.
+An unfinished run cannot resume with a required engine removed.
+
+When a host supplies an optional graph index, wrap its primary recall plug
+in `host::graph::GraphRecall`. Matching notes always come from primary
+storage. Graph checks and link repairs run separately, using a second
+reader of the same journal. Neither a model nor a store changes on failure.
+
 A synchronous plug that blocks its own thread can outlive the deadline.
 Its answers are discarded and that slot stays unavailable.
 
 | Method | Input | Output | Missing answer | Deadline |
 | --- | --- | --- | --- | --- |
 | `instructing` | owner, session | fixed and session parts | refuse opening | 5 s |
-| `opening` | owner, session | notes | omit | 3 s |
-| `heard` | owner, session, words | notes | omit | 1.5 s |
+| `opening` | owner, session | notes | stop for required engines, otherwise omit | 3 s |
+| `heard` | owner, session, words | notes | stop for required engines, otherwise omit | 1.5 s |
 | `act_before` | owner, session, tool, arguments, outward flag | strictest objection | deny | 2 s |
 | `acts_after` | owner, session, settled acts | notes | omit | 1.5 s |
 | `shortening` | owner, session | notes beside summary | omit | 3 s |
@@ -76,7 +88,9 @@ share one durable batch, as do withdrawal and replacement.
 
 Call `host::history::prepare` before **every** send. Supply an async
 compactor that accepts surviving originals and returns a completed summary.
-Summary extraction masks each block before cutting it, so a hidden value split across two blocks can still go undetected.
+Summary extraction checks adjacent text together before cutting excerpts.
+Live and private calls mask free text before encoding. A protected value in
+an immutable field such as a signed item prevents the send.
 The compactor owns chunk boundaries and progress. A failed rebuild leaves
 the original record intact. A changed source set invalidates the result.
 Two failed source checks stop the request. An absent seat is

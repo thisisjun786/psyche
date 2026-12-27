@@ -151,7 +151,7 @@ fn losing_engine_storage_stops_the_next_request_and_names_the_failure() {
     assert_eq!(server.requests().len(), 1);
     assert!(!output.status.success());
     let cause = String::from_utf8(output.stderr).unwrap();
-    assert!(cause.contains("engine storage"), "{cause}");
+    assert_eq!(cause.matches("Mnemosyne").count(), 1, "{cause}");
 }
 
 #[test]

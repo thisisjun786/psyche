@@ -318,7 +318,11 @@ async fn a_missing_journal_reports_the_loss_before_sending_any_words() {
     let error = live.say("hello", Delivery::Immediate).await.unwrap_err();
     assert!(matches!(error, Error::Store(StoreError::Unsure(_))));
     assert!(error.to_string().contains("deleted or moved"));
-    live.close().await.unwrap();
+    assert_eq!(live.close().await, Err(error));
+    assert_eq!(
+        live.health().cause(),
+        Some(psyche_runtime::Module::Mnemosyne)
+    );
     assert!(model.sent.lock().unwrap().is_empty());
     assert!(!path.exists());
 }
@@ -457,6 +461,7 @@ async fn a_broken_tool_stream_retries_without_replaying_or_running_the_call() {
     let model = automatic(|turn| {
         if turn == 1 {
             vec![
+                Ok(Piece::Block(Block::Text("incomplete reply".into()))),
                 Ok(Piece::Block(Block::Call {
                     id: "unfinished".into(),
                     item_id: None,
@@ -490,6 +495,8 @@ async fn a_broken_tool_stream_retries_without_replaying_or_running_the_call() {
     }
     assert_eq!(retries, 1);
     assert_eq!(reasons, [Some("first".into()), None]);
+    let saved = std::fs::read_to_string(dir.path().join(key().name)).unwrap();
+    assert!(!saved.contains("incomplete reply") && !saved.contains("unfinished"));
     let sent = model.sent.lock().unwrap();
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0], sent[1]);
@@ -1936,4 +1943,40 @@ async fn consecutive_background_failures_survive_reopen_and_clear_only_after_suc
         }
         live.close().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_reopened_run_waits_for_a_successful_worker_probe() {
+    use psyche_runtime::Module;
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let mut parts = parts(&dir, model.clone());
+    parts.world = true;
+    let app = Icarus::new(parts);
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    for i in 1..=3 {
+        assert_eq!(live.worker_progress(Module::Cradle, false).await, Ok(i));
+    }
+    live.close().await.unwrap();
+    let live = app
+        .open(
+            key(),
+            opening(),
+            How::Resume,
+            Some(("probe".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    assert!(live.pending_repair(Module::Cradle));
+    let mut events = live.events();
+    assert!(
+        timeout(Duration::from_millis(100), events.recv())
+            .await
+            .is_err()
+    );
+    assert!(model.sent.lock().unwrap().is_empty());
+    assert_eq!(live.worker_progress(Module::Cradle, true).await, Ok(0));
+    through_end(&mut events).await;
+    live.close().await.unwrap();
+    assert_eq!(model.sent.lock().unwrap().len(), 1);
 }

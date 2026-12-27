@@ -249,9 +249,11 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
             };
             match event {
                 Event::Closed { .. } => return Ok(completed),
-                Event::Error { ref run, .. } if once || run.is_some() => {
+                Event::Error {
+                    ref run, ref code, ..
+                } if once || run.is_some() || code == "module_unavailable" => {
                     exit = Exit::Failed;
-                    if once {
+                    if once || code == "module_unavailable" {
                         if matches!(mode, Mode::Run { jsonl: true, .. }) {
                             lines::display(&event, err)?;
                         }

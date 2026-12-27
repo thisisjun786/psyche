@@ -78,6 +78,16 @@ impl RunHealth {
         *self.stopped.borrow()
     }
 
+    /// Serialize the last synchronous handoff with a concurrent stop. Never
+    /// hold the watch guard across preparation, journal I/O or worker execution.
+    pub(crate) fn release<T>(&self, send: impl FnOnce() -> Option<T>) -> Option<T> {
+        let state = self.stopped.borrow();
+        if state.is_some() {
+            return None;
+        }
+        send()
+    }
+
     pub async fn stopped(&self) -> Module {
         let mut rx = self.stopped.subscribe();
         loop {

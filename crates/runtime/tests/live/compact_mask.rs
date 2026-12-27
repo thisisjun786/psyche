@@ -53,7 +53,13 @@ async fn compact(earlier: &str) -> String {
     let sent = model.sent.lock().unwrap();
     assert_eq!(sent.len(), 4);
     assert_eq!(common::input(&sent[0]), earlier);
-    assert!(sent[0].is_continued_by(&sent[2]));
+    // Only the original request predates the new hidden value. Both
+    // overflow attempts must protect history before the excerpt is built.
+    for request in &sent[1..=2] {
+        for fragment in HIDDEN.as_bytes().windows(4) {
+            assert!(!request.bytes.windows(4).any(|part| part == fragment));
+        }
+    }
     assert_eq!(common::input(&sent[3]), summary);
     let retry: serde_json::Value = serde_json::from_slice(&sent[3].bytes).unwrap();
     assert_eq!(retry["messages"][1]["role"], "assistant");

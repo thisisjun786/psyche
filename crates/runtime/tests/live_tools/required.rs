@@ -79,6 +79,15 @@ async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_u
                 .unwrap()
                 .contains("private error details")
         );
+        let (parts, model, counts) = fixture(&path, Script::new("send", How::Resume), false);
+        let error = Icarus::new(parts)
+            .open(key(), opening("send"), How::Resume, None)
+            .await
+            .err()
+            .expect("cannot drop a required engine on resume");
+        assert!(error.to_string().contains(module));
+        assert_eq!(model.sends.load(SeqCst), 0);
+        assert_eq!(counts.releases.load(SeqCst), 0);
         let (seen, attempts, sends, acts) = conversation(&path, Some(name), 99, How::Resume).await;
         assert_eq!((attempts, sends, acts), (1, 0, 0), "{seen:?}");
         let (seen, attempts, sends, acts) = conversation(&path, Some(name), 0, How::Resume).await;
@@ -298,4 +307,36 @@ async fn one_late_memory_search_is_retried_without_repeating_healthy_contributio
     live.close().await.unwrap();
     assert_eq!((memory.load(SeqCst), other.load(SeqCst)), (2, 1));
     assert_eq!(counts.releases.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_stop_during_preparation_keeps_the_release_gate_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let (mut parts, _, counts) = fixture(&path, Script::new("send", How::Create), false);
+    parts.world = true;
+    let live = Icarus::new(parts)
+        .open(key(), opening("send"), How::Create, None)
+        .await
+        .unwrap();
+    *counts.during_launch.lock().unwrap() = Some(live.health());
+    let mut events = live.events();
+    live.say("go", Delivery::Immediate).await.unwrap();
+    while let Some(event) = timeout(Duration::from_secs(3), events.recv())
+        .await
+        .unwrap()
+    {
+        assert!(!matches!(
+            event.kind,
+            EventKind::Text(_) | EventKind::Ended { .. }
+        ));
+    }
+    assert_eq!(counts.launches.load(SeqCst), 1);
+    assert_eq!(counts.releases.load(SeqCst), 0);
+    assert_eq!(
+        live.close().await,
+        Err(psyche_runtime::Error::Unavailable(
+            psyche_runtime::Module::Cradle
+        ))
+    );
 }

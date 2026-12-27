@@ -196,8 +196,12 @@ By default `run` cancels pending work once the answer is recorded.
 The next start with that engine enabled resumes unfinished work.
 `--wait-engines` gives workers time to finish. If a previous process died
 during a step, this option reports the lease deadline on stderr and waits
-to retry. An open chat also retries without another message. A failed step
-does not change the conversation's exit code.
+to retry. Temporary lookup and worker failures get up to two retries with
+longer waits. Restarting preserves the recorded failure count. A required
+engine that cannot recover stops the run, including outward actions.
+Psyche names the failing part in a system error. Repair it and resume the
+same session to continue from the last confirmed record. An uncertain
+outward action must be checked before it can run again.
 
 The optional Cradle simulation is off by default. Select `--engines pieria,moirai,cradle` to
 include it. It stays idle without a plan. For a meeting, put a JSON
@@ -231,8 +235,8 @@ be strictly earlier than `close`. All times are Unix milliseconds.
 ]
 ```
 
-A missing or repeated day name disables Cradle for that start. Psyche
-prints a warning and continues the conversation.
+A missing or repeated day name stops startup when Cradle is enabled.
+Correct the plan before resuming.
 
 Use an object instead of an array for characters who choose their own
 days. They wake, make plans, meet and sleep while Psyche is open. A long
@@ -254,7 +258,7 @@ from midnight, and `utc_offset_min` says how far local time is from UTC.
 
 `travel_min`, `ties`, `seeds`, `promises` and a character's `knows` are
 optional. Keep the file unchanged once the first day has begun. A name or
-place that does not exist disables Cradle for that start.
+place that does not exist prevents startup with Cradle enabled.
 
 To connect the village to a conversation, include the agent you talk to
 in `cast`. The built-in agent uses the ID `core`. For example, change Ari's

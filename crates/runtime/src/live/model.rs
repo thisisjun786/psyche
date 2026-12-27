@@ -8,6 +8,12 @@ use psyche_loop::{Event as Input, ModelError as Failure};
 use psyche_record::StreamingMasker;
 use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
 impl Driver {
+    pub(super) fn defer_preview(&self) -> bool {
+        self.app.parts.seat.is_some()
+            || self.app.health.required().contains(&Module::Moirai)
+            || self.app.health.required().contains(&Module::Cradle)
+    }
+
     pub(super) async fn prepare(&mut self, attempt: u64) -> Result<(), Error> {
         if !self.app.task_sources.is_empty() {
             self.sync_withdrawals(None).await?;
@@ -109,9 +115,7 @@ impl Driver {
         }
         self.check_health()?;
         let feed = self.feed.clone();
-        let defer_preview = self.app.parts.seat.is_some()
-            || self.app.health.required().contains(&Module::Moirai)
-            || self.app.health.required().contains(&Module::Cradle);
+        let defer_preview = self.defer_preview();
         let hidden = self
             .summary
             .is_none()
@@ -124,7 +128,7 @@ impl Driver {
             let mut masker = hidden.map(StreamingMasker::new);
             // A preview cannot be retracted if the seat or a required
             // engine fails while the model is still answering.
-            let mut shown = (defer_preview && masker.is_some()).then(String::new);
+            let mut shown = None;
             let mut report = send
                 .send(cancel, |piece| {
                     if defer_preview {
@@ -160,7 +164,7 @@ impl Driver {
         if matches!(report.error, Some(ModelError::Fatal(_)))
             || (matches!(report.error, Some(ModelError::Later { .. }))
                 && report.answer.end.is_none()
-                && self.summary.is_none()
+                && !matches!(self.summary, Some(compact::Summary::Automatic(_)))
                 && !self.run.can_retry())
         {
             self.receipt(&mut report).await?;
@@ -194,6 +198,10 @@ impl Driver {
                 report.error = Some(ModelError::Later { after_ms: None });
             }
         }
+        if report.answer.end.is_none() && report.error.is_some() {
+            // A failed stream is usage, never conversation history.
+            report.answer.blocks.clear();
+        }
         let kinds: Vec<Kind> = report
             .answer
             .blocks
@@ -208,7 +216,7 @@ impl Driver {
         // A finished block can replace or supply the deltas. Flush only the
         // suffix the checked answer confirms, never a failed attempt's tail.
         let tail = match report.shown {
-            _ if report.error.is_some() || report.text.is_empty() => None,
+            _ if self.defer_preview() || report.error.is_some() || report.text.is_empty() => None,
             Some(shown) => self
                 .session
                 .stored_text(&report.text)

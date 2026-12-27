@@ -149,6 +149,24 @@ impl Driver {
                 );
                 active = false;
             }
+            if active {
+                for line in session
+                    .read()
+                    .iter()
+                    .rev()
+                    .filter(|line| line.0.contains("requires "))
+                {
+                    let raw: serde_json::Value = serde_json::from_str(&line.0)
+                        .map_err(|_| Error::Invalid("invalid journal metadata"))?;
+                    if raw["run"] == run_id.0 {
+                        for (part, marker) in WORKERS {
+                            if raw["note"] == marker && !app.health.required().contains(&part) {
+                                return Err(Error::Unavailable(part));
+                            }
+                        }
+                    }
+                }
+            }
             if run_id != session.run() {
                 session.enter_run(&key, run_id, &parts.gate)?;
             }

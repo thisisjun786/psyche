@@ -521,6 +521,18 @@ impl Connection for Bridge {
         let forgetting = matches!(request, Request::Forget { .. });
         match self.rt.block_on(self.request(request)) {
             Ok(events) => Ok(events),
+            Err(error @ (Error::Unavailable(_) | Error::Store(_))) => {
+                let module = match error {
+                    Error::Unavailable(part) => part,
+                    _ => psyche_runtime::Module::Mnemosyne,
+                };
+                Ok(vec![Event::Error {
+                    id: Some(id),
+                    run: None,
+                    code: "module_unavailable".into(),
+                    cause: module.cause().into(),
+                }])
+            }
             Err(Error::Closed) => Err(io::ErrorKind::BrokenPipe.into()),
             Err(error) => Ok(vec![Event::Error {
                 id: Some(id),
@@ -560,9 +572,9 @@ impl Connection for Bridge {
         // Keep the writer available until draining workers have recorded their
         // last failure or recovery. The event pump no longer holds a wake sender.
         self.rt.block_on(self.background.finish(interrupted));
-        self.rt
-            .block_on(self.live.close())
-            .map_err(io::Error::other)
+        self.rt.block_on(self.live.close()).map_err(|error| {
+            io::Error::other(self.live.health().cause().map_or(error, Error::Unavailable))
+        })
     }
 }
 

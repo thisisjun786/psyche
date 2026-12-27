@@ -103,7 +103,10 @@ async fn failed_answer(format: Format, error: StoreError) {
     let mut events = live.events();
     let expected = Error::Store(error);
     let failure = events.recv().await.expect("missing storage failure");
-    assert_eq!(failure.kind, EventKind::Failure(expected.to_string()));
+    assert_eq!(
+        failure.kind,
+        EventKind::Failure(psyche_runtime::Module::Mnemosyne.cause().into())
+    );
     assert_eq!(failure.seq, None);
     assert_eq!(events.recv().await, None);
     assert_eq!(live.close().await, Err(expected));

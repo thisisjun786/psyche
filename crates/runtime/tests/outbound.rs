@@ -314,7 +314,10 @@ async fn open_live(
             loop {
                 let event = events.recv().await.unwrap();
                 observed.push_str(&format!("{:?}", event.kind));
-                if matches!(event.kind, EventKind::Ended { .. }) {
+                if matches!(event.kind, EventKind::Ended { .. })
+                    || session.health().cause().is_some()
+                        && matches!(event.kind, EventKind::Failure(_))
+                {
                     break;
                 }
             }
@@ -322,7 +325,15 @@ async fn open_live(
         .await
         .unwrap();
     }
-    session.close().await.unwrap();
+    if let Some(part) = session.health().cause() {
+        assert_eq!(part, psyche_runtime::Module::Gateway);
+        assert_eq!(
+            session.close().await,
+            Err(psyche_runtime::Error::Unavailable(part))
+        );
+    } else {
+        session.close().await.unwrap();
+    }
     observed
 }
 
@@ -600,4 +611,19 @@ async fn a_number_spanning_distinct_result_slots_blocks_the_follow_up() {
         .await;
     model.check(1);
     assert!(!matches!(result.end, PrivateEnd::Answer(_)));
+}
+
+#[tokio::test]
+async fn private_hosts_apply_product_hidden_values_before_encoding() {
+    let model = Arc::new(Capture::default());
+    let mut run = private();
+    run.input = "Keep violet meadow private.".into();
+    let host = PrivateHost::new(model.clone(), 128).with_hidden(vec!["violet meadow".into()]);
+    host.private(run, None, &Cancel::default()).await;
+    model.check(1);
+    let requests = model.requests.lock().unwrap();
+    assert!(!format!("{requests:?}").contains("violet meadow"));
+    assert!(
+        !String::from_utf8_lossy(&model.sends.lock().unwrap()[0].bytes).contains("violet meadow")
+    );
 }

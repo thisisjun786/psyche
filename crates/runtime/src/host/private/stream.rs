@@ -26,7 +26,7 @@ pub(super) async fn answer(
     let new_request = wire.is_none();
     let wire = match wire {
         Some(wire) => wire,
-        None => wire.insert(Privacy(&[]).wire(request, |safe| model.wire(safe))?),
+        None => wire.insert(Privacy(control.hidden).wire(request, |safe| model.wire(safe))?),
     };
     if control.stopped().is_some() {
         return Err(ModelError::Cancelled);
@@ -42,7 +42,7 @@ pub(super) async fn answer(
     let result = receive(model, wire, control, &mut attempt).await;
     attempt.declined =
         !attempt.started && matches!(result, Err(ModelError::TooLong | ModelError::Refused(_)));
-    result.map_err(|error| Privacy(&[]).error(error))
+    result.map_err(|error| Privacy(control.hidden).error(error))
 }
 
 // The stream drops first, so even a cancelled send has its final measurement.

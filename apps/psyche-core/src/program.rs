@@ -313,6 +313,19 @@ pub fn execute(
         )?)
     };
     let result = drive();
-    live.close()?;
+    if let Err(error) = live.close() {
+        // The event loop already displayed a terminal module error. A
+        // failure discovered only while draining still needs a diagnostic.
+        if !matches!(result, Ok(Exit::Failed))
+            || !matches!(
+                error
+                    .get_ref()
+                    .and_then(|e| e.downcast_ref::<psyche_runtime::Error>()),
+                Some(psyche_runtime::Error::Unavailable(_))
+            )
+        {
+            return Err(error.into());
+        }
+    }
     result
 }

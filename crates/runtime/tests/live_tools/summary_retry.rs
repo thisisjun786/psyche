@@ -101,18 +101,30 @@ async fn summary_exhausts_the_same_single_retry_and_keeps_both_receipts() {
                     EventKind::Retrying { after_ms, .. } => waits.push(after_ms),
                     EventKind::Shortened { .. } => panic!("failed summary was applied"),
                     EventKind::Ended { why, answer } => {
-                        if window.is_some() {
-                            assert_eq!(why, "Answer");
-                            assert_eq!(answer.as_deref(), Some("finished"));
-                        } else {
-                            assert_eq!(why, "ModelFailed");
-                        }
+                        assert!(window.is_some());
+                        assert_eq!(why, "Answer");
+                        assert_eq!(answer.as_deref(), Some("finished"));
+                        break;
+                    }
+                    EventKind::Failure(cause)
+                        if cause == psyche_runtime::Module::Gateway.cause() =>
+                    {
+                        assert!(window.is_none());
                         break;
                     }
                     _ => {}
                 }
             }
-            live.close().await.unwrap();
+            if window.is_some() {
+                live.close().await.unwrap();
+            } else {
+                assert_eq!(
+                    live.close().await,
+                    Err(psyche_runtime::Error::Unavailable(
+                        psyche_runtime::Module::Gateway
+                    ))
+                );
+            }
             assert_eq!(waits, [51]);
             assert_eq!(receipts, expected);
             let sent = model.sent.lock().unwrap();

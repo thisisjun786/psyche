@@ -2,7 +2,7 @@
 //! One session's summary tree, projected from a withdrawal-checked snapshot.
 use crate::{Entries, past::visible};
 use psyche_types::{Block, Entry, Item, Seen, Stop};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 /// Scoped to the journal. Both IDs use the durable Shortened sequence, never
@@ -44,7 +44,8 @@ pub struct SummaryTrace {
 impl Entries {
     /// Consume the trusted view once. Page requests neither reread the journal
     /// nor copy full messages. Refresh the snapshot after a withdrawal.
-    pub fn summary_trace(self) -> SummaryTrace {
+    pub fn summary_trace(mut self) -> SummaryTrace {
+        self.filter_calls();
         let mut trace = SummaryTrace {
             steps: BTreeMap::new(),
             messages: vec![],
@@ -52,7 +53,9 @@ impl Entries {
         let mut arrivals = HashMap::new();
         for mut item in self.items {
             let seq = item.seq;
-            if self.withdrawn.contains(&seq) && !matches!(item.event, Entry::Shortened(_)) {
+            if self.withdrawn.contains(&seq)
+                && !matches!(item.event, Entry::Shortened(_) | Entry::Answer { .. })
+            {
                 continue;
             }
             match &mut item.event {
@@ -68,7 +71,11 @@ impl Entries {
                     if matches!(answer.end, Some(Stop::Calls | Stop::Done)) =>
                 {
                     visible(answer);
-                    if !answer.blocks.is_empty() {
+                    if answer
+                        .blocks
+                        .iter()
+                        .any(|b| !matches!(b, Block::Text(t) if t.is_empty()))
+                    {
                         trace.messages.push((seq, item));
                     }
                 }
@@ -85,6 +92,33 @@ impl Entries {
             }
         }
         trace
+    }
+
+    // Past attributes the tool and its arguments to the result's source.
+    // Match backwards so a reused ID cannot authorize an earlier call.
+    fn filter_calls(&mut self) {
+        let mut results = HashSet::new();
+        for item in self.items.iter_mut().rev() {
+            let id = match &mut item.event {
+                Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } => id,
+                Entry::ChildSettled(c) => &c.call_id,
+                Entry::Answer { answer, .. } => {
+                    for block in &mut answer.blocks {
+                        if let Block::Call { id, .. } = block
+                            && !results.remove(id.as_str())
+                        {
+                            // Preserve part numbers for surviving text sources.
+                            *block = Block::Text(String::new());
+                        }
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            if !self.withdrawn.contains(&item.seq) {
+                results.insert(id.as_str());
+            }
+        }
     }
 }
 
@@ -155,7 +189,7 @@ fn excerpt(item: &Item) -> String {
             .blocks
             .iter()
             .find_map(|b| match b {
-                Block::Text(text) => Some(text),
+                Block::Text(text) if !text.trim().is_empty() => Some(text),
                 Block::Call { tool, .. } => Some(tool),
                 _ => None,
             })

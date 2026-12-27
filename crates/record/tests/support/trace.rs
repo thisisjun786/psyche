@@ -230,3 +230,122 @@ async fn a_fork_omitting_private_progress_keeps_a_replayable_summary_boundary() 
         checkpoint
     );
 }
+
+fn reply(blocks: Vec<Block>, end: Stop) -> Entry {
+    Entry::Answer {
+        request: 9,
+        attempt: 1,
+        answer: Answer {
+            blocks,
+            end: Some(end),
+            native_stop: None,
+        },
+    }
+}
+
+async fn call(s: &mut Session<FileStore>, value: &str) -> Item {
+    s.record(reply(
+        vec![Block::Call {
+            id: "call".into(),
+            item_id: None,
+            tool: "read".into(),
+            args: Json(serde_json::json!({"value":value}).to_string()),
+        }],
+        Stop::Calls,
+    ))
+    .await
+    .unwrap();
+    s.record(Entry::ToolResult {
+        id: "call".into(),
+        text: "ok".into(),
+        view: 0..2,
+        how: How::Done,
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn an_unreadable_origin_cannot_supply_a_call_only_answer() {
+    let dir = Folder::new("trace-missing");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let path = dir.journal();
+    let result = call(&mut s, "private").await;
+    let root = s
+        .record(shortened(result.seq, "handoff"))
+        .await
+        .unwrap()
+        .seq;
+    let copy = db.fork(&key(), root, "copy").await.unwrap();
+    drop(s);
+    fs::remove_file(path).unwrap();
+    let trace = db.entries(&copy).unwrap().summary_trace();
+    assert!(trace.latest().unwrap().text.is_empty());
+    assert!(trace.expand(SummaryId::Added(root), 0, 10).is_none());
+    assert_eq!(
+        trace.expand(SummaryId::Recorded(10), 0, 10),
+        Some(SummaryPage::Messages(vec![]))
+    );
+}
+
+#[tokio::test]
+async fn withdrawing_one_execution_removes_its_arguments_without_hiding_reused_call_ids() {
+    let dir = Folder::new("trace-execution");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let old = call(&mut s, "withdrawn").await;
+    let new = call(&mut s, "kept").await;
+    let root = s.record(shortened(new.seq, "handoff")).await.unwrap().seq;
+    s.record(Entry::Withdrawn {
+        source: s.line_source(&old, 0),
+    })
+    .await
+    .unwrap();
+    let trace = db.entries(&key()).unwrap().summary_trace();
+    let Some(SummaryPage::Messages(lines)) = trace.expand(SummaryId::Added(root), 0, 8) else {
+        panic!()
+    };
+    assert_eq!(
+        lines.iter().map(|i| i.seq).collect::<Vec<_>>(),
+        [new.seq - 1, new.seq]
+    );
+    assert!(matches!(&lines[0].event, Entry::Answer { answer, .. }
+        if matches!(&answer.blocks[..], [Block::Call {args,..}] if args.0.contains("kept"))));
+}
+
+#[tokio::test]
+async fn a_partial_withdrawal_preserves_the_other_answer_parts() {
+    let dir = Folder::new("trace-answer");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let response = s
+        .record(reply(
+            vec![Block::Text("remove".into()), Block::Text("keep".into())],
+            Stop::Done,
+        ))
+        .await
+        .unwrap();
+    let root = s
+        .record(shortened(response.seq, "handoff"))
+        .await
+        .unwrap()
+        .seq;
+    s.record(Entry::Withdrawn {
+        source: s.line_source(&response, 0),
+    })
+    .await
+    .unwrap();
+    let trace = db.entries(&key()).unwrap().summary_trace();
+    let Some(SummaryPage::Messages(lines)) = trace.expand(SummaryId::Added(root), 0, 1) else {
+        panic!()
+    };
+    assert_eq!(lines[0].seq, response.seq);
+    let Some(SummaryPage::Summaries(children)) = trace.expand(SummaryId::Recorded(root), 1, 1)
+    else {
+        panic!()
+    };
+    assert_eq!(children[0].text, "keep");
+    assert!(matches!(&lines[0].event, Entry::Answer { answer, .. }
+        if answer.blocks == [Block::Text(String::new()), Block::Text("keep".into())]));
+}

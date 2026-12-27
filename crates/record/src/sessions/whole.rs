@@ -93,6 +93,13 @@ impl Sessions {
                     *view = 0..0;
                 }
                 Entry::ChildSettled(c) if lost(0) => c.result.clear(),
+                Entry::Answer { answer, .. } if missing => {
+                    // A copied answer can consist solely of calls or images.
+                    // No part can be checked against the missing original.
+                    unacknowledged.insert(line_source(&id, item.seq, 0, item.revision));
+                    answer.blocks.clear();
+                    hidden_answers.insert(item.run);
+                }
                 Entry::Answer { answer, .. } => {
                     // Past numbers the visible parts, including opaque Responses messages.
                     let mut shown = answer.clone();

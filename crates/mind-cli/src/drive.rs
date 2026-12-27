@@ -197,7 +197,7 @@ pub async fn run(
         Some(model) => index::view(model.as_ref()).await?.into(),
         None => Arc::new(MemoryView::default()),
     };
-    let mut engine = Engine::new(seat.clone(), seat.clone(), view, client.model().into());
+    let mut engine = seat.engine(view, client.model().into());
     let measured = embed.map(|model| Arc::new(Measured::new(model)));
     if let Some(embed) = &measured {
         engine = engine.with_embed(embed.clone());

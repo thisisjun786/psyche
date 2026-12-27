@@ -28,6 +28,8 @@ struct Input {
     session: String,
     id: String,
     speaker: Option<String>,
+    #[serde(default)]
+    person: bool,
     at: String,
     text: String,
 }
@@ -49,6 +51,15 @@ pub(crate) fn number(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result
 }
 
 impl Ledger {
+    // The display label is separate from the permanent random owner ID (1)
+    // and the embedding model (2). Neither changes when a label is supplied.
+    pub fn person_label(&self) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row("SELECT name FROM identity WHERE k=3", [], |r| r.get(0))
+            .optional()?)
+    }
+
     pub fn owner(&self) -> Result<psyche_outlets::Owner> {
         let name: String = self
             .db
@@ -74,6 +85,7 @@ impl Ledger {
                  id TEXT PRIMARY KEY, session TEXT, place INTEGER, speaker TEXT,
                  at INTEGER, text TEXT, added INTEGER, done INTEGER);
              CREATE INDEX IF NOT EXISTS positions ON sources(session,place);
+             CREATE TABLE IF NOT EXISTS person_lines(id TEXT PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS fallen(n INTEGER PRIMARY KEY, id TEXT UNIQUE);
              CREATE TABLE IF NOT EXISTS coverage(step INTEGER PRIMARY KEY, report TEXT);
              CREATE TABLE IF NOT EXISTS worker_done(k TEXT PRIMARY KEY, end INTEGER UNIQUE, count INTEGER);
@@ -94,6 +106,7 @@ impl Ledger {
 
     /// Persist input before inference. Null `done` is the durable work queue.
     pub fn stage(&mut self, input: impl BufRead) -> Result<usize> {
+        let mut label = self.person_label()?;
         let tx = self.db.transaction()?;
         ensure!(
             !tx.query_row(
@@ -110,6 +123,10 @@ impl Ledger {
             let v: Input =
                 serde_json::from_str(&row?).with_context(|| format!("invalid line {n}"))?;
             ensure!(
+                !v.person || v.speaker.as_ref().is_some_and(|s| !s.trim().is_empty()),
+                "person requires a nonempty speaker at line {n}"
+            );
+            ensure!(
                 !v.id.trim().is_empty()
                     && !v.id.starts_with("record:")
                     && !v.id.starts_with("stretch:")
@@ -120,14 +137,31 @@ impl Ledger {
             let at = DateTime::parse_from_rfc3339(&v.at)
                 .with_context(|| format!("invalid time at line {n}"))?
                 .timestamp_millis();
-            let matches = tx.query_row(
-                "SELECT session=?2 AND speaker IS ?3 AND at=?4 AND text=?5 FROM sources WHERE id=?1
-                 UNION ALL SELECT 1 FROM fallen WHERE id=?1",
-                params![v.id,v.session,v.speaker,at,v.text], |r| r.get::<_,bool>(0)
-            ).optional()?;
-            if let Some(same) = matches {
+            let matches = tx
+                .query_row(
+                    "SELECT session=?2 AND speaker IS ?3 AND at=?4 AND text=?5,
+                        EXISTS(SELECT 1 FROM person_lines WHERE id=?1) FROM sources WHERE id=?1
+                     UNION ALL SELECT 1,?6 FROM fallen WHERE id=?1",
+                    params![v.id, v.session, v.speaker, at, v.text, v.person],
+                    |r| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?)),
+                )
+                .optional()?;
+            if let Some((same, person)) = matches {
+                ensure!(person == v.person, "conflicting person marker at line {n}");
                 ensure!(same, "conflicting source id at line {n}");
                 continue;
+            }
+            if v.person {
+                if let Some(name) = &label {
+                    ensure!(
+                        v.speaker.as_ref() == Some(name),
+                        "conflicting owner speaker at line {n}"
+                    );
+                } else {
+                    tx.execute("INSERT INTO identity VALUES(3,?1)", [&v.speaker])?;
+                    label.clone_from(&v.speaker);
+                }
+                tx.execute("INSERT INTO person_lines VALUES(?1)", [&v.id])?;
             }
             if inserted == 0 {
                 tx.execute("INSERT INTO entries DEFAULT VALUES", [])?;
@@ -149,7 +183,8 @@ impl Ledger {
 
     pub fn lines_after(&self, after: u64) -> Result<Vec<(Said, bool)>> {
         let mut query = self.db.prepare(
-            "SELECT id,session,place,coalesce(speaker,''),at,text,done IS NOT NULL FROM sources WHERE added>?1 ORDER BY rowid"
+            "SELECT id,session,place,coalesce(speaker,''),at,text,done IS NOT NULL,
+                    id IN person_lines FROM sources WHERE added>?1 ORDER BY rowid",
         )?;
         let rows = query.query_map([i64::try_from(after)?], |r| {
             Ok((
@@ -159,8 +194,7 @@ impl Ledger {
                     session: r.get(1)?,
                     place: number(r, 2)?,
                     speaker: r.get(3)?,
-                    // Imported speaker labels carry no proof of ownership.
-                    person: false,
+                    person: r.get(7)?,
                     at: Moment(r.get(4)?),
                     utc_offset_min: None,
                     text: r.get(5)?,
@@ -297,6 +331,7 @@ impl Ledger {
         let records = self.records()?;
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM sources WHERE id=?1", [id])?;
+        tx.execute("DELETE FROM person_lines WHERE id=?1", [id])?;
         let mut gone = HashSet::from([reference(id.to_owned())]);
         // Parents must already stand at commit time, so one forward pass suffices.
         for (seq, record) in records {

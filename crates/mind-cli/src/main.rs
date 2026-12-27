@@ -35,6 +35,7 @@ enum Command {
     /// Read JSON lines from stdin and send text to the configured model for extraction.
     #[command(
         after_help = "Each line needs session, id, speaker, at (RFC 3339) and text. \
+        Set person=true only on confirmed owner lines with the same speaker label. \
         Set space on each line or pass --space. An empty input resumes pending work. \
         Set ICARUS_BASE_URL and ICARUS_API_KEY in the environment."
     )]

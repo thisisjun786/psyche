@@ -6,17 +6,21 @@ mod records;
 
 use crate::{Ledger, ledger::number};
 use anyhow::{Result, ensure};
-use psyche_cognition::mind::engine::NAME;
+use psyche_cognition::mind::{
+    engine::{Engine, NAME},
+    ports::View,
+};
 use psyche_outlets::{
     At, BoxFuture, Owner,
     commit::{Claim, Claimed, Commit, Committed, Proposal, Record, Refusal, Step, StepKey, Unsure},
     outlets::SourceRef,
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 pub struct Seat {
     pub owner: Owner,
+    person_label: Option<String>,
     ledger: Mutex<Ledger>,
 }
 
@@ -26,8 +30,17 @@ impl Seat {
     pub fn new(ledger: Ledger) -> Result<Self> {
         Ok(Self {
             owner: ledger.owner()?,
+            person_label: ledger.person_label()?,
             ledger: Mutex::new(ledger),
         })
+    }
+
+    pub fn engine(self: &Arc<Self>, view: Arc<dyn View>, model: String) -> Engine {
+        let engine = Engine::new(self.clone(), self.clone(), view, model);
+        match &self.person_label {
+            Some(label) => engine.with_person_label(self.owner.clone(), label.clone()),
+            None => engine,
+        }
     }
 
     pub fn lock(&self) -> Result<MutexGuard<'_, Ledger>, Unsure> {

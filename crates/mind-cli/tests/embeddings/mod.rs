@@ -81,6 +81,57 @@ fn working_provider() {
 }
 
 #[test]
+fn an_explicit_person_keeps_the_speaker_in_the_opening_after_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let text = "Please always use metric units.";
+    let row = json!({"session":"s","id":"1","speaker":"Mira","person":true,
+        "at":"2025-01-01T00:00:00Z","text":text});
+    let run = || {
+        let mut child = command(&dir, &listener).spawn().unwrap();
+        writeln!(child.stdin.take().unwrap(), "{row}").unwrap();
+        child
+    };
+    let child = run();
+    let (socket, body) = receive_body(&listener);
+    let sent: Value = serde_json::from_slice(&body).unwrap();
+    let form: Value =
+        serde_json::from_str(sent["messages"][0]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let mut proposed = claim(1);
+    proposed["claims"][0]["text"] = json!(text);
+    proposed["claims"][0]["quote"] = json!(text);
+    proposed["claims"][0]["always"] = json!(true);
+    reply(socket, &proposed.to_string());
+    if form["new"][0]["role"] == "person" {
+        reply(
+            receive(&listener),
+            r#"{"verdicts":[{"number":1,"verdict":"supported"}]}"#,
+        );
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(form["new"][0]["role"], "person");
+    assert_eq!(form["new"][0]["speaker"], "Mira");
+    let replay = run().wait_with_output().unwrap();
+    assert!(replay.status.success());
+    let report: Value = serde_json::from_slice(&replay.stdout).unwrap();
+    assert_eq!(report["inserted"], 0);
+    assert_eq!(report["calls"]["attempts"], 0);
+    let out = Command::new(env!("CARGO_BIN_EXE_psyche-mind"))
+        .env_clear()
+        .env("PSYCHE_HOME", dir.path())
+        .env("PSYCHE_EMBED_MODEL", "fixture")
+        .args(["search", "--space", "restart", "--question", "metric"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let found: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let opening: Value = serde_json::from_str(found["opening"].as_str().unwrap()).unwrap();
+    assert_eq!(opening["memory_data"][0]["who"], "Mira");
+    assert_eq!(opening["memory_data"][0]["text"], text);
+}
+
+#[test]
 fn a_speaker_label_cannot_create_a_standing_request() {
     let dir = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

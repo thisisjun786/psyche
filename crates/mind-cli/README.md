@@ -55,13 +55,24 @@ overrides `--space`. The CLI groups input in memory until EOF and prints
 one JSON report per space as work finishes. Progress and errors go to
 standard error. `stats` alone counts spaces.
 
-Speaker names are labels. The input format cannot confirm which lines
-the owner spoke, even if a name matches the owner. The CLI therefore sends
-no line with the `person` role. New claims have `always: false` even when
-the model proposes a standing request. They remain searchable but do not
-appear as standing requests in the opening. The proposal alone triggers
-no extra review. Other reasons for review still apply. Opening an existing
-ledger does not rewrite previously stored claims.
+Set the optional boolean `person` to `true` only when the host has
+confirmed that the space owner spoke that line.
+
+```json
+{"session":"move","id":"2","speaker":"Mira","person":true,"at":"2025-01-10T09:01:00Z","text":"Please always use metric units."}
+```
+
+All marked lines in a space must have the same nonempty speaker label.
+The CLI keeps that label as space metadata, separate from the permanent
+owner ID, and uses it in claims and notes. A confirmed request can appear
+in the opening after review. A null speaker cannot be marked.
+
+Omitting `person` means `false`, including for lines in older ledgers.
+An unmarked line never gets the `person` role, even with the same name.
+It can produce searchable claims but cannot create a standing request or
+trigger review on that basis alone. Other review rules still apply.
+Replaying a stored ID with a changed marker fails. Existing claims are
+not relabeled.
 
 ## Storage and recovery
 

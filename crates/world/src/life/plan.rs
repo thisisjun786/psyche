@@ -24,6 +24,7 @@ impl Plan {
             ended: None,
             trail: origin.iter().map(|o| o.0).collect(),
             changed: 0,
+            reworded: false,
             set,
         }
     }
@@ -35,6 +36,27 @@ impl Plan {
             Some(at) => ask::dated(setting, self.aim.clone(), at),
             None => self.aim.clone(),
         }
+    }
+
+    /// Whether the next step may speak of the day it was written as if it were its own.
+    pub(super) fn leans(&self) -> bool {
+        let next = self.next.as_ref();
+        self.set > 0 && !self.reworded && next.is_some_and(|n| ask::points_in_time(&n.what))
+    }
+
+    /// The next step for reading at `now`, on whichever day that is.
+    pub(super) fn coming(&self, setting: &Setting, now: Ms) -> Option<Next> {
+        let mut next = self.next.clone()?;
+        if self.leans() && setting.day(now) != setting.day(self.set) {
+            next.what = ask::dated(setting, next.what, self.set);
+        }
+        Some(next)
+    }
+
+    /// Whether a step is the one that stands, at most in other words.
+    pub(super) fn same_step(&self, next: &Next) -> bool {
+        let stands = self.next.as_ref();
+        stands.is_some_and(|n| (n.at, &n.place) == (next.at, &next.place))
     }
 
     pub(super) fn active_for(&self, agent: &str) -> bool {
@@ -78,7 +100,14 @@ fn sprout(life: &mut Life, setting: &Setting) {
     }
 }
 
-fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[PlanMove]) {
+fn moves(
+    life: &mut Life,
+    setting: &Setting,
+    entry: &Entry<'_>,
+    agent: &str,
+    at: Ms,
+    changes: &[PlanMove],
+) {
     let mut new = 0;
     for change in changes {
         let id = match change {
@@ -106,8 +135,11 @@ fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[Pla
         match change {
             PlanMove::Next { next, .. } => {
                 plan.state = PlanState::Open;
+                plan.reworded = plan.same_step(next) && setting.day(at) == setting.day(next.at);
                 plan.next = Some(next.clone());
-                plan.set = at;
+                if !plan.reworded {
+                    plan.set = at;
+                }
                 plan.unanswered = None;
             }
             PlanMove::Done { .. } if !plan.kept.is_empty() => {
@@ -174,7 +206,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Wake(wake) => {
             overdue(life, &wake.agent, wake.at, entry.seq);
-            moves(life, entry, &wake.agent, wake.at, &wake.plans);
+            moves(life, setting, entry, &wake.agent, wake.at, &wake.plans);
             for plan in life.plans.values_mut() {
                 if plan.agents.first() != Some(&wake.agent) || plan.trail.last() == Some(&entry.seq)
                 {
@@ -191,7 +223,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 }
             }
         }
-        Body::Rethink(r) => moves(life, entry, &r.agent, r.at, &r.plans),
+        Body::Rethink(r) => moves(life, setting, entry, &r.agent, r.at, &r.plans),
         Body::Close(close) => {
             let agents = before
                 .meeting
@@ -216,6 +248,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             } else if offer.next.is_some() {
                                 plan.state = PlanState::Open;
                                 plan.next.clone_from(&offer.next);
+                                plan.reworded = false;
                                 plan.set = close.until;
                                 plan.unanswered = None;
                             }

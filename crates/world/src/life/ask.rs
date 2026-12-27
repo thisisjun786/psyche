@@ -44,8 +44,10 @@ pub(super) fn when(setting: &Setting, now: Ms, step: &Value) -> Option<Ms> {
     (at > now).then_some(at)
 }
 
+const NOTE: &str = " (Written on ";
+
 /// Whether a text speaks of a day or an hour from where the writer stands.
-fn points_in_time(text: &str) -> bool {
+pub(super) fn points_in_time(text: &str) -> bool {
     const KOREAN: [&str; 15] = [
         "오늘",
         "어제",
@@ -72,11 +74,21 @@ fn points_in_time(text: &str) -> bool {
         || words.any(|w| ENGLISH.iter().any(|e| w.eq_ignore_ascii_case(e)))
 }
 
+/// Without the note `dated` adds, for words a model copied from what it was shown.
+pub(super) fn undated(text: &str) -> String {
+    let mut parts = text.split(NOTE);
+    let mut plain = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        plain.push_str(part.split_once(')').map_or("", |(_, rest)| rest));
+    }
+    plain
+}
+
 /// A text written on one day and read on another. "Today" would mean the wrong day by then,
 /// so the day it was written goes with it. The words themselves stay as they are.
 pub(super) fn dated(setting: &Setting, text: String, written: Ms) -> String {
-    if points_in_time(&text) && !text.contains(" (Written on ") {
-        format!("{text} (Written on {}.)", setting.stamp(written))
+    if points_in_time(&text) && !text.contains(NOTE) {
+        format!("{text}{NOTE}{}.)", setting.stamp(written))
     } else {
         text
     }

@@ -46,18 +46,11 @@ fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer
     };
     let step = || {
         let place = setting.place(next["place"].as_str()?)?;
-        let then = ask::when(setting, at, next)?;
-        let up = |a: &AgentId| life.days.get(a).is_none_or(|d| then < d.until);
-        let same = setting.day(then) == setting.day(at) && r.open.encounter.agents.iter().all(up);
-        let what = text(&next["what"])?;
-        Some(Next {
-            at: then,
+        let what = ask::undated(&text(&next["what"])?);
+        (!what.trim().is_empty()).then_some(Next {
+            at: ask::when(setting, at, next)?,
             place: place.id.clone(),
-            what: if same {
-                what
-            } else {
-                ask::dated(setting, what, at)
-            },
+            what,
         })
     };
     let next = if over { None } else { step() };

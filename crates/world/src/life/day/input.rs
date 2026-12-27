@@ -166,6 +166,7 @@ impl Day<'_> {
             .map(|(id, p)| {
                 let mut item = json!(p);
                 item["aim"] = json!(p.told(self.setting));
+                item["next"] = json!(p.coming(self.setting, self.at));
                 let awake = self.all_awake(p);
                 if awake > self.at {
                     item["not_before"] = json!(self.setting.stamp(awake));

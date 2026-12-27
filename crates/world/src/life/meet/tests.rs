@@ -263,27 +263,6 @@ fn a_step_set_for_the_middle_of_a_talk_starts_when_it_is_over() {
 }
 
 #[test]
-fn a_step_put_off_past_midnight_says_which_day_was_meant() {
-    let s = setting();
-    let mut l = start(&s);
-    let r = l.meeting.as_mut().unwrap();
-    let last = MIDNIGHT + 24 * HOUR - 2 * MINUTE;
-    r.open.at = last;
-    let said = Next {
-        at: last + MINUTE,
-        place: "pier".into(),
-        what: "Match today's line.".into(),
-    };
-    assert_eq!(super::soonest(&s, r, last + MINUTE, &said), said);
-    let kept = super::soonest(&s, r, last + 2 * MINUTE, &said);
-    assert_eq!(kept.at, last + 2 * MINUTE);
-    assert_eq!(
-        kept.what,
-        format!("{} (Written on {}.)", said.what, s.stamp(last))
-    );
-}
-
-#[test]
 fn everyone_is_told_the_time_that_is_kept() {
     let mut s = setting();
     s.rules.turns = 4;
@@ -1014,33 +993,34 @@ fn invalid_step_loses_only_the_step_and_bad_lines_retry() {
 }
 
 #[test]
-fn an_offer_for_another_day_says_which_day_it_was_made() {
+fn what_an_offer_leans_on_is_dated_for_reading_and_never_in_the_step() {
     let mut s = setting();
     s.rules.turns = 2;
     let what = "Pass today's mark.";
     let day = format!(" (Written on {}.)", s.stamp(AT));
-    let line = |at: Ms| {
-        let mut v = offer(at, "pier");
-        v["offer"]["aim"] = json!(what);
-        v["offer"]["next"]["what"] = json!(what);
-        v
-    };
-    let same = speak(&s, &mut start(&s), line(AT + HOUR)).offer.unwrap();
-    assert_eq!(same.next.unwrap().what, what);
+    let mut line = offer(AT + 24 * HOUR, "pier");
+    line["offer"]["aim"] = json!(what);
+    // A note copied from what they were shown is no part of the step.
+    line["offer"]["next"]["what"] = json!(format!("{what}{day}"));
     let mut l = start(&s);
-    let other = speak(&s, &mut l, line(AT + 24 * HOUR)).offer.unwrap();
-    assert_eq!(other.next.unwrap().what, format!("{what}{day}"));
+    let made = speak(&s, &mut l, line.clone()).offer.unwrap();
+    assert_eq!(made.next.unwrap().what, what);
     speak(&s, &mut l, answer(1, true));
     let end = finish(&s, &l);
     push(&s, &mut l, &Body::Close(end));
-    // They name the plan again. Its aim keeps its date and is not taken for what they do.
     let (id, plan) = l.plans.iter().find(|(_, p)| p.aim == what).unwrap();
+    let on = |hours: u64| plan.coming(&s, AT + hours * HOUR).unwrap().what;
+    assert_eq!(on(1), what);
+    assert_eq!(
+        on(24),
+        format!("{what} (Written on {}.)", s.stamp(plan.set))
+    );
+    // They name the plan again. Its aim keeps its date and is not taken for what they do.
     let mut again = start(&s);
     again.plans.insert(id.clone(), plan.clone());
-    let mut v = line(AT + 24 * HOUR);
-    v["offer"]["plan"] = json!(id);
-    v["offer"]["next"]["what"] = json!("Read the scale.");
-    let made = speak(&s, &mut again, v).offer.unwrap();
+    line["offer"]["plan"] = json!(id);
+    line["offer"]["next"]["what"] = json!("Read the scale.");
+    let made = speak(&s, &mut again, line).offer.unwrap();
     assert_eq!(made.aim, format!("{what}{day}"));
     assert_eq!(made.next.unwrap().what, "Read the scale.");
 }

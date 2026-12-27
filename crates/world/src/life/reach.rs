@@ -296,7 +296,7 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
         if plan.state == PlanState::Held {
             open.push_str(" On hold since a gap.");
         }
-        match &plan.next {
+        match &plan.coming(setting, life.now) {
             Some(next) => {
                 let (lead, end) = if over_by_now(life, next.at) {
                     ("It was set for", " That hour is over.")

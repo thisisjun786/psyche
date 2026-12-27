@@ -264,3 +264,18 @@ fn operator_model_selection_overrides_product_defaults() {
         assert_eq!(gateway.requests()[0]["model"], expected);
     }
 }
+
+#[test]
+fn switching_off_world_skips_the_simulation_even_when_selected() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("cradle.json"), "invalid plan").unwrap();
+    let gateway = Gateway::new(vec![answer()]);
+    let output = run(dir.path(), &gateway, "no-world")
+        .env("PSYCHE_WORLD", "off")
+        .args(["--engines", "pieria,cradle", "Hello"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("Cradle"));
+    check_moirai(&gateway.requests()[0], false, true);
+}

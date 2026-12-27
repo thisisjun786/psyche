@@ -36,6 +36,18 @@ impl App {
         }
     }
 
+    /// Bind host-authorized work to the same product, owner and storage as chat.
+    /// No model call or tool grant is involved.
+    pub async fn work_records(
+        &self,
+        sessions: &Path,
+    ) -> Result<crate::completion::Records, Failure> {
+        let owner = self.product()?.owner.clone();
+        let setting = std::env::var_os("PSYCHE_SEAT_POSTGRES");
+        let seat = crate::seat::select(sessions, setting.as_deref(), &mut Vec::new()).await?;
+        Ok(crate::completion::Records::new(seat, owner))
+    }
+
     fn product(&self) -> Result<&Product, Failure> {
         self.product
             .get_or_init(Product::load)

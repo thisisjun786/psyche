@@ -356,6 +356,44 @@ be recalled. The append-only journal still contains the original text,
 and replies and tool results can still quote it. Start a fresh session
 to leave those messages behind.
 
+## Confirm a file or delivery
+
+A chat answer ends a turn. For a host-authorized file task, use
+[`App::work_records`](src/live.rs) with the same sessions directory.
+Give it a private output folder and a trusted, ordered recipe. A repair
+shop could reuse the same steps for a quote and a customer letter.
+
+```rust
+use psyche_core::{completion::{Part, Step}, live::App};
+# let tmp = tempfile::tempdir().unwrap();
+# let sessions = tmp.path().join("sessions");
+# let output = tmp.path();
+# tokio::runtime::Runtime::new().unwrap().block_on(async {
+let records = App::default().work_records(&sessions).await.unwrap();
+let letter = Step {
+    id: "letter".into(),
+    requires: vec!["quote".into()],
+    parts: vec![Part::Text("Estimate: ".into()), Part::Use("quote".into())],
+    send_to: Some("customer".into()),
+};
+let mut work = records.create("repair-1", output, vec![
+    Step::value("quote", "42"), letter,
+]).await.unwrap();
+let report = work.check(|_| None).await.unwrap();
+assert!(!report.complete());
+assert_eq!(report.pending[0].destination, "customer");
+# });
+```
+
+The lookup must query the host's delivery records for the given dispatch.
+Return `None` if the outcome is unknown. Checking never sends or retries.
+Only a matching receipt can confirm delivery. The host must resolve an
+unknown outcome and obtain permission before another attempt.
+`Part::Use` reads and appends the checked file. Declaring a required step
+alone leaves work incomplete. After completion, `correct` records a reason
+and returns the IDs it reissued. See the [executable cases](tests/completion.rs)
+for reopening, stale receipts and preserved history.
+
 ## Library example
 
 Read one command without invoking a model.

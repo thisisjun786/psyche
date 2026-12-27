@@ -7,6 +7,7 @@ mod background;
 mod bridge;
 mod children;
 pub mod cli;
+pub mod completion;
 pub mod config;
 pub mod controller;
 mod cradle;

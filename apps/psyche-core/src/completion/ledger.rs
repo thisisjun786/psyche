@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! One immutable chain per owner and work ID: edition, completed, edition, ...
+use super::{Edition, Report, Result};
+use crate::live::Wall;
+use psyche_model::Clock;
+use psyche_outlets::commit::{Claimed, Commit, Committed, Proposal, Step, StepKey};
+use psyche_types::{Json, Owner, SourceRef};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+const ENGINE: &str = "completion";
+
+pub(super) struct Ledger<'a> {
+    seat: &'a dyn Commit,
+    pub owner: Owner,
+    pub id: String,
+    pub directory: PathBuf,
+}
+
+pub(super) struct Log {
+    pub seq: u64,
+    pub edition: Edition,
+    pub history: Vec<Report>,
+}
+
+impl<'a> Ledger<'a> {
+    pub async fn start(
+        seat: &'a dyn Commit,
+        owner: Owner,
+        id: &str,
+        directory: &Path,
+    ) -> Result<Self> {
+        if id.trim().is_empty() || id.contains('/') || id.chars().any(char::is_control) {
+            return Err("invalid work ID");
+        }
+        let directory = directory
+            .canonicalize()
+            .map_err(|_| "cannot resolve output directory")?;
+        if !directory.is_dir() {
+            return Err("invalid output directory");
+        }
+        seat.start(ENGINE)
+            .await
+            .map_err(|_| "cannot start completion records")?;
+        Ok(Self {
+            seat,
+            owner,
+            id: id.into(),
+            directory,
+        })
+    }
+
+    pub async fn current(&self, revision: u64) -> Result<Log> {
+        let log = self.read().await?;
+        if log.edition.revision != revision {
+            return Err("work has changed; reopen it");
+        }
+        Ok(log)
+    }
+
+    pub async fn read(&self) -> Result<Log> {
+        let prefix = format!("{}/", self.id);
+        let mut after = 0;
+        let mut seq = 0;
+        let mut edition = None;
+        let mut history = Vec::new();
+        loop {
+            let records = self
+                .seat
+                .read(ENGINE, &self.owner, after, 128)
+                .await
+                .map_err(|_| "cannot read completion records")?;
+            if records.is_empty() {
+                break;
+            }
+            for record in records {
+                after = record.seq;
+                let Some(key) = record.key.0.strip_prefix(&prefix) else {
+                    continue;
+                };
+                let revision = history.len() as u64 + 1;
+                let body = &record.proposal.body.0;
+                match record.proposal.kind.as_str() {
+                    "edition" if key == format!("edition/{revision}") => {
+                        let next: Edition =
+                            serde_json::from_str(body).map_err(|_| "invalid edition")?;
+                        if next.revision != revision || next.outputs.is_empty() {
+                            return Err("invalid edition");
+                        }
+                        edition = Some(next);
+                    }
+                    "completed" if key == format!("completed/{revision}") => {
+                        let report: Report =
+                            serde_json::from_str(body).map_err(|_| "invalid report")?;
+                        let current = edition.as_ref().ok_or("missing edition")?;
+                        if !report.complete()
+                            || report.revision != revision
+                            || current.report(self, |dispatch| report.receipt(dispatch)) != report
+                        {
+                            return Err("invalid completion record");
+                        }
+                        history.push(report);
+                    }
+                    _ => return Err("invalid completion history"),
+                }
+                seq = record.seq;
+            }
+        }
+        Ok(Log {
+            seq,
+            edition: edition.ok_or("work not found")?,
+            history,
+        })
+    }
+
+    pub async fn write<T: Serialize>(
+        &self,
+        kind: &str,
+        revision: u64,
+        previous: Option<u64>,
+        prepare: impl FnOnce(u64) -> Result<T>,
+    ) -> Result<T> {
+        // Each predecessor has just one possible successor key. Other work
+        // under this owner can advance independently of this chain.
+        let step = Step {
+            engine: ENGINE.into(),
+            owner: self.owner.clone(),
+            key: StepKey(format!("{}/{kind}/{revision}", self.id)),
+            basis: previous
+                .map(|seq| SourceRef {
+                    id: format!("record:{seq}"),
+                    revision: 1,
+                })
+                .into_iter()
+                .collect(),
+            seen: None,
+        };
+        let claim = match self
+            .seat
+            .claim(step, Wall.now(), 30_000, 3)
+            .await
+            .map_err(|_| "cannot claim work")?
+        {
+            Claimed::Yours(claim) => claim,
+            Claimed::GiveUp(claim) => {
+                let _ = self.seat.release(claim).await;
+                return Err("work exceeded its attempt limit");
+            }
+            Claimed::Already => return Err("work already recorded"),
+            Claimed::Held(_) => return Err("work in progress"),
+            Claimed::No(_) => return Err("work refused"),
+        };
+        let prepared = prepare(claim.fence()).and_then(|value| {
+            let body = serde_json::to_string(&value).map_err(|_| "cannot encode work")?;
+            Ok((value, Json(body)))
+        });
+        let (value, body) = match prepared {
+            Ok(pair) => pair,
+            Err(error) => {
+                let _ = self.seat.release(claim).await;
+                return Err(error);
+            }
+        };
+        let proposal = Proposal {
+            kind: kind.into(),
+            at: Wall.now(),
+            body,
+            made_from: claim.step().basis.clone(),
+        };
+        match self.seat.commit(claim, vec![proposal]).await {
+            Ok(Committed::Written(records)) if records.len() == 1 => Ok(value),
+            Ok(Committed::Already(_)) => Err("work already recorded; reopen it"),
+            Ok(Committed::Refused(_)) => Err("work refused"),
+            Ok(Committed::Written(_)) | Err(_) => Err("commit uncertain; reopen work to check"),
+        }
+    }
+}
+
+pub(super) mod owner {
+    use psyche_types::Owner;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(owner: &Owner, serializer: S) -> Result<S::Ok, S::Error> {
+        [owner.product(), owner.person(), owner.agent()].serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Owner, D::Error> {
+        let [product, person, agent] = <[String; 3]>::deserialize(deserializer)?;
+        Owner::new(&product, &person, &agent)
+            .ok_or_else(|| serde::de::Error::custom("invalid owner"))
+    }
+}

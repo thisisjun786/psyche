@@ -90,6 +90,7 @@ impl JudgmentProvider for Script {
         Box::pin(async move {
             match self.0 {
                 "pending" => std::future::pending().await,
+                "late" => std::thread::sleep(std::time::Duration::from_millis(70)),
                 "racing" | "racing-outage" => tokio::task::yield_now().await,
                 "concurrent" if questions[0].id == 1 => std::future::pending().await,
                 "stale" => self.1.stale.store(true, SeqCst),
@@ -513,4 +514,65 @@ async fn simultaneous_cancellation_discards_advice_but_keeps_billing_and_health(
             usize::from(mode == "racing-outage")
         );
     }
+}
+
+#[tokio::test]
+async fn independent_questions_split_on_each_snapshot_field_before_chunking() {
+    for change in 0..6 {
+        let (runner, host) = runner("vision");
+        let mut q = question(2);
+        match change {
+            0 => q.scope.owner = Owner::new("desk", "other", "agent").unwrap(),
+            1 => q.scope.visibility_scope = "shared".into(),
+            2 => q.scope.reference_timestamp = At(43),
+            3 => q.scope.source_revision += 1,
+            4 => q.scope.model_path = "jev".into(),
+            _ => q.scope.deadline = At(u64::MAX - 1),
+        }
+        let out = runner
+            .judge_independent(vec![question(1), q, question(3)], &Cancel::default())
+            .await;
+        let receipts = host.receipts.lock().unwrap();
+        assert_eq!(receipts[0].question_ids, [1, 3]);
+        if change == 3 {
+            assert_eq!(out, Err(JudgmentError::StaleRevision));
+            assert_eq!(receipts.len(), 1);
+        } else if change == 4 {
+            assert_eq!(out.unwrap()[1], Err(FallbackReason::Unconfigured));
+            assert_eq!(receipts.len(), 1);
+        } else {
+            assert!(out.unwrap().iter().all(Result::is_ok));
+            assert_eq!(receipts[1].question_ids, [2]);
+        }
+    }
+    let (runner, host) = runner("vision");
+    let mut dependent = question(4);
+    dependent.depends_on = Some(1);
+    assert_eq!(
+        runner
+            .judge_independent(vec![question(1), dependent], &Cancel::default())
+            .await,
+        Err(JudgmentError::InvalidRequest)
+    );
+    assert!(host.receipts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_already_billed_reply_after_the_deadline_cannot_be_used() {
+    let (runner, host) = runner("late");
+    let mut request = batch(1);
+    use std::time::{SystemTime, UNIX_EPOCH};
+    request.questions[0].scope.deadline = At(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 50);
+    let answers = runner.judge(request, &Cancel::default()).await.unwrap();
+    assert_eq!(answers, [Err(FallbackReason::TimedOut)]);
+    let receipts = host.receipts.lock().unwrap();
+    assert_eq!(receipts[0].usage.as_ref().unwrap().tokens.input, Some(1));
+    assert_eq!(
+        receipts[0].outcomes,
+        Ok(vec![Err(FallbackReason::TimedOut)])
+    );
 }

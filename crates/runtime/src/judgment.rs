@@ -74,6 +74,51 @@ impl JudgmentRunner {
         Ok(())
     }
 
+    /// Partition independent questions in first-seen order. Each group is
+    /// still subject to the bound route, host authorization and provider cap.
+    pub async fn judge_independent(
+        &self,
+        questions: Vec<JudgmentQuestion>,
+        cancel: &Cancel,
+    ) -> Result<Vec<JudgmentOutcome>, JudgmentError> {
+        if questions.is_empty() {
+            return Err(JudgmentError::InvalidRequest);
+        }
+        let deadlines: Vec<_> = questions.iter().map(|q| q.scope.deadline).collect();
+        let mut results = vec![Err(FallbackReason::Unconfigured); questions.len()];
+        let mut groups: Vec<(JudgmentBatchRequest, Vec<usize>)> = Vec::new();
+        let mut scopes = HashMap::new();
+        for (index, question) in questions.into_iter().enumerate() {
+            let next = groups.len();
+            let group = *scopes.entry(question.scope.clone()).or_insert_with(|| {
+                groups.push((JudgmentBatchRequest { questions: vec![] }, vec![]));
+                next
+            });
+            groups[group].0.questions.push(question);
+            groups[group].1.push(index);
+        }
+        // Reject dependent work before making even the first paid call.
+        for (request, _) in &groups {
+            request.validate()?;
+        }
+        for (request, positions) in groups {
+            for (index, outcome) in positions.into_iter().zip(self.run(request, cancel).await?) {
+                results[index] = outcome;
+            }
+        }
+        // A later group may have consumed an earlier one's remaining time.
+        for scope in scopes.keys() {
+            self.check(scope, cancel)?;
+        }
+        let now = self.clock.now();
+        for (outcome, deadline) in results.iter_mut().zip(deadlines) {
+            if now >= deadline {
+                *outcome = Err(FallbackReason::TimedOut);
+            }
+        }
+        Ok(results)
+    }
+
     async fn run(
         &self,
         request: JudgmentBatchRequest,

@@ -21,17 +21,47 @@ pub enum Site {
     Reaction,
     Continuation,
     Location,
+    Recall,
+    EvidenceSelection,
+    Skill,
+    Delegation,
+    Correction,
+    ClaimConflict,
+    TurnAction,
 }
 
-/// Paired evaluation metadata from the host, never from the judgment provider.
-/// Each arm identifies the writing model and its budget in the same units.
+/// Scores come from the host's rubric. A point gained on one case
+/// cannot compensate for a regression on another.
 #[derive(Clone, Copy, Debug)]
-pub struct Comparison<'a> {
-    pub site: Site,
-    pub baseline: (&'a str, u64),
-    pub candidate: (&'a str, u64),
-    pub won: bool,
-    pub regressions: usize,
+pub struct Comparison {
+    site: Site,
+    matched: bool,
+    improvements: usize,
+    regressions: usize,
+}
+
+impl Comparison {
+    /// Each pair scores the rule and the recommendation on the same case,
+    /// in that order. Higher is better. Both arms must use the same writer
+    /// and token allowance.
+    pub fn paired(
+        site: Site,
+        baseline: (&str, u64),
+        candidate: (&str, u64),
+        scores: impl IntoIterator<Item = (u32, u32)>,
+    ) -> Self {
+        let mut result = Self {
+            site,
+            matched: baseline == candidate && !baseline.0.trim().is_empty() && baseline.1 > 0,
+            improvements: 0,
+            regressions: 0,
+        };
+        for (rule, advice) in scores {
+            result.improvements += usize::from(advice > rule);
+            result.regressions += usize::from(advice < rule);
+        }
+        result
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,24 +74,33 @@ pub enum Mode {
 impl Site {
     pub fn mode(self) -> Mode {
         match self {
-            Self::Worker | Self::Tier | Self::Effort | Self::Shape => Mode::Recommendation,
-            Self::Retention | Self::FreeTurn | Self::Reaction | Self::Continuation => Mode::Ranking,
+            Self::Worker
+            | Self::Tier
+            | Self::Effort
+            | Self::Shape
+            | Self::Skill
+            | Self::Delegation
+            | Self::TurnAction => Mode::Recommendation,
+            Self::Retention
+            | Self::FreeTurn
+            | Self::Reaction
+            | Self::Continuation
+            | Self::Recall
+            | Self::EvidenceSelection => Mode::Ranking,
             Self::Grounding
             | Self::Completion
             | Self::ToolObjection
             | Self::UnexpectedStop
-            | Self::Location => Mode::Warning,
+            | Self::Location
+            | Self::Correction
+            | Self::ClaimConflict => Mode::Warning,
         }
     }
 
     /// Eligibility only. A winning evaluation does not itself enable a branch.
-    pub fn eligible(self, comparison: Option<&Comparison<'_>>) -> bool {
+    pub fn eligible(self, comparison: Option<&Comparison>) -> bool {
         comparison.is_some_and(|c| {
-            c.site == self
-                && c.won
-                && c.regressions == 0
-                && !c.baseline.0.trim().is_empty()
-                && c.baseline == c.candidate
+            c.site == self && c.matched && c.improvements > 0 && c.regressions == 0
         })
     }
 }
@@ -147,6 +186,23 @@ impl Assessment {
 /// Independent of advice. The host supplies the remaining token allowance
 /// and the complete set of verified obligations at each cut.
 pub type Outstanding = dyn Fn(Context<'_>) -> (u64, Vec<Unfinished>) + Send + Sync;
+
+/// A read-only view of one committed placement, before the writing call.
+/// Child sessions do not receive the parent's observer.
+pub struct TurnEvidence<'a> {
+    pub context: Context<'a>,
+    pub words: &'a str,
+    pub notes: Vec<&'a psyche_types::Note>,
+    pub health: &'a crate::RunHealth,
+}
+
+pub trait TurnObserver: Send + Sync {
+    fn observe<'a>(
+        &'a self,
+        turn: TurnEvidence<'a>,
+        cancel: &'a psyche_types::Cancel,
+    ) -> psyche_outlets::BoxFuture<'a, ()>;
+}
 
 /// Local, nonblocking host hooks. Use only assessments for this session and
 /// journal frontier. Do not run network calls on the session writer.

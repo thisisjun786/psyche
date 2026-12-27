@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use std::cmp::Reverse;
 
 const MINUTE: Ms = 60_000;
 
@@ -48,18 +47,12 @@ impl Day<'_> {
         self.leaning()
             .filter(|(id, _)| !done.plans.contains(*id))
             .filter_map(|(id, p)| {
-                let next = Next {
-                    what: new(id)?,
-                    ..p.next.clone()?
-                };
+                let (plan, step, what) = (id.clone(), p.next.clone()?, new(id)?);
                 // The one who wakes first words it for both, with only their own mind before them.
-                if p.agents.len() > 1
-                    && !ask::only_the_day_differs(&next.what, &p.next.as_ref()?.what)
-                {
+                if p.agents.len() > 1 && !ask::only_the_day_differs(&what, &step.what) {
                     return None;
                 }
-                let plan = id.clone();
-                Some(PlanMove::Next { plan, next })
+                Some(PlanMove::Worded { plan, step, what })
             })
             .collect()
     }
@@ -100,11 +93,7 @@ impl Day<'_> {
     pub(super) fn promised(&self, changed: &BTreeSet<PlanId>) -> Vec<Attempt> {
         let mut tries = vec![];
         let mut today = self.today();
-        // Where two dates collide, what was agreed with someone comes first, the latest word before older ones.
-        today.sort_by_key(|a| {
-            let plan = a.plan.as_ref().and_then(|id| self.life.plans.get(id));
-            (a.with.is_empty(), Reverse(plan.map_or(0, |p| p.set)))
-        });
+        today.sort_by_key(|a| plan::precedence(self.life, a));
         // Waking and new words come before the tick of a step due at the same instant.
         for mut a in today {
             if let Some(id) = &a.plan
@@ -204,7 +193,7 @@ impl Day<'_> {
                         .collect();
                     (plan.clone(), next, with)
                 }
-                PlanMove::Drop { .. } | PlanMove::Done { .. } => continue,
+                PlanMove::Worded { .. } | PlanMove::Drop { .. } | PlanMove::Done { .. } => continue,
             };
             if next.at < self.until() {
                 steps.push(Attempt {
@@ -262,12 +251,9 @@ impl Day<'_> {
             insert(&mut tries, a);
         }
         for change in self.reworded(answer, &done) {
-            if let PlanMove::Next { plan, next } = &change {
-                for a in tries.iter_mut().filter(|a| a.plan.as_ref() == Some(plan)) {
-                    a.what.clone_from(&next.what);
-                }
-            }
-            plans.push(change);
+            let change = std::slice::from_ref(&change);
+            tries.iter_mut().for_each(|a| clock::reword(a, change));
+            plans.extend_from_slice(change);
         }
         let people = self.people();
         let mut ordinary: Vec<_> = items(answer, "tries")

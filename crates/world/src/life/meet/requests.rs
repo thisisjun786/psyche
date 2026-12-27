@@ -135,7 +135,8 @@ pub(super) fn runs(
         .map(|t| json!({"n":t.n,"agent":t.agent,"words":t.words}))
         .collect();
     common["agreed"] = json!(match step {
-        Due::Close { .. } => super::agreed(setting, life, r),
+        Due::Close { .. } =>
+            super::agreed(setting, life, r, super::ends(r.open.at, super::last(r))),
         _ => super::answers::agreements(&r.turns),
     });
     common["ending"] = json!(ending(setting, r));

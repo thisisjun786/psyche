@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: MIT
 //! What a character is after over several days.
 use super::{Entry, ask, ledger::*, meet};
+use std::cmp::Reverse;
 
 #[cfg(test)]
 mod tests;
+
+/// Where two dates collide, what was agreed with someone comes first, the latest word before
+/// older ones.
+pub(super) fn precedence(life: &Life, step: &Attempt) -> (bool, Reverse<Ms>) {
+    let plan = step.plan.as_ref().and_then(|id| life.plans.get(id));
+    (step.with.is_empty(), Reverse(plan.map_or(0, |p| p.set)))
+}
 
 impl Plan {
     fn open(
@@ -24,7 +32,7 @@ impl Plan {
             ended: None,
             trail: origin.iter().map(|o| o.0).collect(),
             changed: 0,
-            reworded: false,
+            worded: origin.map(|o| o.1),
             set,
         }
     }
@@ -41,22 +49,19 @@ impl Plan {
     /// Whether the next step may speak of the day it was written as if it were its own.
     pub(super) fn leans(&self) -> bool {
         let next = self.next.as_ref();
-        self.set > 0 && !self.reworded && next.is_some_and(|n| ask::points_in_time(&n.what))
+        self.worded.is_some() && next.is_some_and(|n| ask::points_in_time(&n.what))
     }
 
     /// The next step for reading at `now`, on whichever day that is.
     pub(super) fn coming(&self, setting: &Setting, now: Ms) -> Option<Next> {
         let mut next = self.next.clone()?;
-        if self.leans() && setting.day(now) != setting.day(self.set) {
-            next.what = ask::dated(setting, next.what, self.set);
+        if let Some(at) = self
+            .worded
+            .filter(|at| setting.day(now) != setting.day(*at))
+        {
+            next.what = ask::dated(setting, next.what, at);
         }
         Some(next)
-    }
-
-    /// Whether a step is the one that stands, at most in other words.
-    pub(super) fn same_step(&self, next: &Next) -> bool {
-        let stands = self.next.as_ref();
-        stands.is_some_and(|n| (n.at, &n.place) == (next.at, &next.place))
     }
 
     pub(super) fn active_for(&self, agent: &str) -> bool {
@@ -100,14 +105,7 @@ fn sprout(life: &mut Life, setting: &Setting) {
     }
 }
 
-fn moves(
-    life: &mut Life,
-    setting: &Setting,
-    entry: &Entry<'_>,
-    agent: &str,
-    at: Ms,
-    changes: &[PlanMove],
-) {
+fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[PlanMove]) {
     let mut new = 0;
     for change in changes {
         let id = match change {
@@ -125,9 +123,10 @@ fn moves(
                 new += 1;
                 continue;
             }
-            PlanMove::Next { plan, .. } | PlanMove::Done { plan } | PlanMove::Drop { plan, .. } => {
-                plan
-            }
+            PlanMove::Next { plan, .. }
+            | PlanMove::Worded { plan, .. }
+            | PlanMove::Done { plan }
+            | PlanMove::Drop { plan, .. } => plan,
         };
         let Some(plan) = life.plans.get_mut(id).filter(|p| p.active_for(agent)) else {
             continue;
@@ -135,12 +134,17 @@ fn moves(
         match change {
             PlanMove::Next { next, .. } => {
                 plan.state = PlanState::Open;
-                plan.reworded = plan.same_step(next) && setting.day(at) == setting.day(next.at);
                 plan.next = Some(next.clone());
-                if !plan.reworded {
-                    plan.set = at;
-                }
+                plan.worded = Some(at);
+                plan.set = at;
                 plan.unanswered = None;
+            }
+            PlanMove::Worded { step, what, .. } => {
+                let Some(next) = plan.next.as_mut().filter(|n| *n == step) else {
+                    continue;
+                };
+                next.what.clone_from(what);
+                plan.worded = None;
             }
             PlanMove::Done { .. } if !plan.kept.is_empty() => {
                 plan.end(PlanState::Done, "A step was kept and the aim was met.");
@@ -206,7 +210,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Wake(wake) => {
             overdue(life, &wake.agent, wake.at, entry.seq);
-            moves(life, setting, entry, &wake.agent, wake.at, &wake.plans);
+            moves(life, entry, &wake.agent, wake.at, &wake.plans);
             for plan in life.plans.values_mut() {
                 if plan.agents.first() != Some(&wake.agent) || plan.trail.last() == Some(&entry.seq)
                 {
@@ -223,7 +227,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 }
             }
         }
-        Body::Rethink(r) => moves(life, setting, entry, &r.agent, r.at, &r.plans),
+        Body::Rethink(r) => moves(life, entry, &r.agent, r.at, &r.plans),
         Body::Close(close) => {
             let agents = before
                 .meeting
@@ -236,10 +240,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 })
                 .unwrap_or_else(|| close.sides.iter().map(|s| s.agent.clone()).collect());
             if agents.len() == 2 {
-                for (n, offer) in close.agreed.iter().enumerate() {
-                    if !meet::stands(setting, before, close, offer) {
-                        continue;
-                    }
+                for (n, offer) in meet::standing(setting, before, close) {
                     if let Some(id) = &offer.plan {
                         let shared = |p: &&mut Plan| agents.iter().all(|a| p.active_for(a));
                         if let Some(plan) = life.plans.get_mut(id).filter(shared) {
@@ -248,7 +249,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             } else if offer.next.is_some() {
                                 plan.state = PlanState::Open;
                                 plan.next.clone_from(&offer.next);
-                                plan.reworded = false;
+                                plan.worded = Some(close.at);
                                 plan.set = close.until;
                                 plan.unanswered = None;
                             }

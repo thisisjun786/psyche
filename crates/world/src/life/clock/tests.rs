@@ -1101,7 +1101,7 @@ fn moving_then_dropping_changes_the_other_schedule() {
             agents: vec!["fern".into(), "kite".into()],
             aim: "Draw a map.".into(),
             written: None,
-            reworded: false,
+            worded: None,
             next: Some(date(at(0, 12, 30))),
             state: PlanState::Open,
             kept: vec![],

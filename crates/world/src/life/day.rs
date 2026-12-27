@@ -108,7 +108,7 @@ pub(super) fn ask(
                     .iter()
                     .map(|(id, p)| {
                         let what = p.next.as_ref().map(|n| &n.what);
-                        json!({"plan":id,"what":what,"written":setting.stamp(p.set)})
+                        json!({"plan":id,"what":what,"written":p.worded.map(|at| setting.stamp(at))})
                     })
                     .collect();
                 schema::reworded(&mut schema, leaning.iter().map(|(id, _)| *id).collect());

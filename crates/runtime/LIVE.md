@@ -217,7 +217,7 @@ scripted models, a gated tool adapter and real files.
 An editor can request a patch and a batch host can request a report.
 Call [external::install](src/external/mod.rs) with mutable `Parts`, one
 outward tool name, a fixed executable, a private persistent
-state directory, a protocol and a bounded progress channel. It installs
+state directory, a protocol and a bounded queue for progress updates. It installs
 the child tool factory and restricts child grants to that tool. Keep the
 executable and state outside writable project trees. The core validates
 the exact call and decides what to do with the returned files. The worker

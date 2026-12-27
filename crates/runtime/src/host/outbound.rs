@@ -2,6 +2,8 @@
 //! The last typed boundary before either model adapter sees a request.
 use psyche_types::{Affinity, Answer, Block, Json, ModelError, Request, Wire};
 
+mod schema;
+
 pub(crate) struct Privacy<'a>(pub &'a [String]);
 
 fn blocked() -> ModelError {
@@ -33,11 +35,11 @@ impl Privacy<'_> {
         }
         if let Some(shape) = &request.shape {
             self.exact(&shape.name)?;
-            self.json(&shape.schema)?;
+            self.schema(&shape.schema)?;
         }
         for tool in &mut request.tools {
             self.exact(&tool.name)?;
-            self.json(&tool.schema)?;
+            self.schema(&tool.schema)?;
             tool.about = self.text(&tool.about)?;
         }
         let instructions = &mut request.instructions;
@@ -148,16 +150,22 @@ impl Privacy<'_> {
         // A JSON map collapses duplicate keys. Inspect every escaped string
         // in source order, including ones shadowed by a later field.
         if raw.contains('\\') {
-            let mut rest = raw.as_str();
-            while let Some(start) = rest.find('"') {
-                let mut token =
-                    serde_json::Deserializer::from_str(&rest[start..]).into_iter::<String>();
-                let value = token.next().ok_or_else(blocked)?.map_err(|_| blocked())?;
-                self.exact(&value)?;
-                rest = &rest[start + token.byte_offset()..];
-            }
+            self.strings(raw)?;
         }
         Ok(())
+    }
+
+    fn strings(&self, mut rest: &str) -> Result<usize, ModelError> {
+        let mut keys = 0;
+        while let Some(start) = rest.find('"') {
+            let mut token =
+                serde_json::Deserializer::from_str(&rest[start..]).into_iter::<String>();
+            let value = token.next().ok_or_else(blocked)?.map_err(|_| blocked())?;
+            self.exact(&value)?;
+            rest = &rest[start + token.byte_offset()..];
+            keys += usize::from(rest.trim_start().starts_with(':'));
+        }
+        Ok(keys)
     }
 
     /// Provider blocks need not coincide with token boundaries. Only merge

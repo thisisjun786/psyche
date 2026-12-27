@@ -192,6 +192,81 @@ async fn structural_values_are_never_rewritten_or_shown_to_the_adapter() {
     }
 }
 
+#[tokio::test]
+async fn tool_and_response_schemas_can_declare_credential_fields_byte_for_byte() {
+    let tool = r#"{ "type":"object", "properties":{"password":{"type":"string","minLength":8},"token":{"type":"string"}}, "required":["password"] }"#;
+    let shape = r#"{"type":"object","properties":{"login":{"anyOf":[{"properties":{"api_key":{"type":"string","description":"Key to use"}}},{"type":"null"}]}}}"#;
+    let mut run = private();
+    run.shape.schema = Json(shape.into());
+    run.looks.push(Look {
+        name: "read".into(),
+        about: "Read".into(),
+        schema: Json(tool.into()),
+    });
+    let step = Step {
+        engine: "reader".into(),
+        owner: run.owner.clone(),
+        key: StepKey("step".into()),
+        basis: vec![],
+        seen: None,
+    };
+    let model = Arc::new(Capture::default());
+    model.replies.lock().unwrap().push_back(vec![
+        Ok(Piece::Text("{}".into())),
+        Ok(Piece::End(Stop::Done)),
+    ]);
+    let result = PrivateHost::new(model.clone(), 128)
+        .private(run, Some((&step, &Reader)), &Cancel::default())
+        .await;
+    assert_eq!(result.end, PrivateEnd::Answer(Json("{}".into())));
+    model.check(1);
+    let sends = model.sends.lock().unwrap();
+    for bytes in [&sends[0].bytes, &sends[0].plain] {
+        let body = std::str::from_utf8(bytes).unwrap();
+        assert!(body.contains(tool) && body.contains(shape));
+    }
+}
+
+#[tokio::test]
+async fn schema_values_still_block_encoding_even_under_credential_declarations() {
+    for schema in [
+        r#"{"properties":{"password":{"type":"string","default":"spring882"}}}"#,
+        r#"{"properties":{"password":{"anyOf":[{"const":"spring882"}]}}}"#,
+        r#"{"properties":{"token":{"enum":["a1B2c3D4e5F6g7H8i9J0"]}}}"#,
+        r#"{"properties":{"account_number":{"examples":["98237065432"]}}}"#,
+        r#"{"properties":{"password":{"value":"spring882"}}}"#,
+        r#"{"properties":{"password":{"description":"password: spring882"}}}"#,
+        r#"{"properties":{"password":{"type":"string"},"violet\u0020meadow":{}}}"#,
+        r#"{"properties":{"password":{"description":"900101-\u0031234567"}}}"#,
+        r#"{"properties":{"password":{"description":"violet\u0020meadow"}}}"#,
+        r#"{"properties":{"password":{"type":"string"}},"examples":[{"properties":{"password":{"value":"spring882"}}}]}"#,
+        r#"{"properties":{"password":{"default":"spring882"},"pass\u0077ord":{"type":"string"}}}"#,
+    ] {
+        let mut run = private();
+        run.shape.schema = Json(schema.into());
+        let model = Arc::new(Capture::default());
+        let result = PrivateHost::new(model.clone(), 128)
+            .with_hidden(vec!["violet meadow".into()])
+            .private(run, None, &Cancel::default())
+            .await;
+        model.check(0);
+        assert!(matches!(result.end, PrivateEnd::ModelFailed(_)));
+        check_safe(&format!("{:?}", result.end));
+    }
+}
+
+#[tokio::test]
+async fn a_schema_shaped_object_in_regular_data_keeps_its_secret_labels() {
+    let model = Arc::new(Capture::default());
+    let mut run = private();
+    run.input = r#"{"properties":{"password":{"type":"spring882"}}}"#.into();
+    assert!(matches!(
+        execute(&model, run).await.end,
+        PrivateEnd::Answer(_)
+    ));
+    model.check(1);
+}
+
 fn signed(raw: &str) -> Block {
     Block::Opaque {
         model: private().model,

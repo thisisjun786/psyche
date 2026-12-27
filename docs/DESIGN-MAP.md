@@ -125,7 +125,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | --- | --- | --- | --- | --- | --- |
 | `pillar/safety-isolation` | P0 | 대담 완료 | `in_progress` | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수, 철회 데이터 부활이 구조적으로 불가능해야 한다. |
 | `pillar/failure-mode-policy` | P0 | 대담 완료 | `in_progress` | 활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
-| `pillar/eval-and-trace` | P0 | 대담 완료 | `planned` | 횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트 | 프시케 엔진을 고칠 때마다 겉핥기나 품질 후퇴를 사람 눈이 아니라 싼 모델 페어 비교와 장기 기억 회귀 벤치로 자동 적발한다. |
+| `pillar/eval-and-trace` | P0 | 대담 완료 | `planned` | 횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트 | 프시케의 모든 실모델 테스트·벤치·평가는 experiential의 deepseek-flash-latest(추론 강도 high)를 기준으로 한다. 엔진을 고칠 때마다 싼 모델 페어 비교와 장기 기억 회귀 벤치로 겉핥기와 품질 후퇴를 자동 감지한다. |
 | `pillar/version-compat` | P1 | 대담 완료 | `planned` | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
 | `pillar/cost-model-tier` | P1 | 대담 완료 | `planned` | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
 | `pillar/licence-boundary` | P1 | 대담 완료 | `in_progress` | 횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계 | 엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다. |
@@ -134,6 +134,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 ## Decisions & Open Gates
 
+- **[정한 것] 2026-12-28 — 프시케 실모델 테스트·벤치·평가의 공식 기준 모델:** 프시케의 모든 실모델 테스트·벤치·평가는 experiential API(`https://api.experientiallabs.ai/v1`)의 deepseek-flash-latest(추론 강도 high)를 기준으로 한다. 코드·테스트 작성 에이전트의 모델은 따로 정한다.
 - **[정한 것] 2026-12-28 — 엔진·코어 슬롯·제품 코어의 세 층과 작업 조율의 소유권:** 엔진(하위 실행 하네스·런타임)과 코어 슬롯(빈자리·연결 규격)은 MIT다. 슬롯에 꽂는 프시케 코어(SUL 1.0, apps/psyche-core/)나 LINA Core가 OMH/OMO식 에이전트 조율을 맡는다.
 - **[정한 것] 2026-12-28 — 대담 기능은 피에리아에 내장하지 않고 라르낙스가 맡는다:** 대담은 라르낙스의 공식 스킬·워크플로로 제공한다. 에이전트의 주된 행동은 피에리아에 두되 대담 기능은 넣지 않는다.
 - **[정한 것] 2026-12-28 — design-map 레포와 공통 CI 키트를 라르낙스·프시케로 완전 흡수:** 대담표·설계 지도·결정 피드·겉핥기 방지 게이트와 공통 CI 키트를 모두 프시케 안으로 옮긴다. 그 전에는 고정 판본을 재사용해 CI를 유지하고 통합 단계에서 일괄 이관한다.
@@ -143,7 +144,6 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 - **[정한 것] 2026-12-27 — Merge Queue 없는 빠른 PR · 2회 재현 자동 롤백 · Scope Canary 표준:** PR은 2~3분대 빠른 레인으로 즉시 머지하고, main에서 2회 재현된 실패는 자동 롤백하며 스킵 누락은 Scope Canary로 환류한다. 공통 워크플로는 프시케로 흡수하기 전까지 design-map에서 재사용한다.
 - **[정한 것] 2026-12-27 — CI 경로별 빠른 레인 · 병렬 Rust · 비가역 변경 요약 알림 정책:** PR은 psyche_lanes.py로 영향 레인만 병렬 실행(nextest·rust-cache)하고 비가역 경계 변경은 Step Summary 경고로 알린다. main 푸시·dispatch·빈 diff는 전체 실행한다.
 - **[정한 것] 2026-12-27 — 모이라이 Honcho 피어카드·2단계 Dreamer 추론 깊이 필수화:** 관찰자×대상 피어카드와 2단계 LLM Dreamer(연역→귀납) 없이 키워드·벡터 회상만 붙이는 구현은 shallow로 판정하고 완료를 금지한다.
-- **[정한 것] 2026-12-27 — 헌법 ADR 전용 및 .design-map 단일 진실원 정책 채택:** docs/decisions/에는 되돌리기 어려운 헌법 경계 ADR 8건만 유지하고, 기능 스펙·겉핥기 방지 기준은 .design-map/map.json으로 일원화한다.
 
 ---
 Run `design-map brief <id> --agent` for the full anti-shallow agent brief and `design-map check --check-doc` to verify sync.

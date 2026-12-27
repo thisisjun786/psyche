@@ -2,6 +2,17 @@
   "version": 1,
   "entries": [
     {
+      "id": "live-eval-model-baseline",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "프시케 실모델 테스트·벤치·평가의 공식 기준 모델",
+      "now": "프시케의 모든 실모델 테스트·벤치·평가는 experiential API(`https://api.experientiallabs.ai/v1`)의 deepseek-flash-latest(추론 강도 high)를 기준으로 한다. 코드·테스트 작성 에이전트의 모델은 따로 정한다.",
+      "item_ids": [
+        "pillar/eval-and-trace",
+        "pillar/cost-model-tier"
+      ]
+    },
+    {
       "id": "three-layer-slot-core-engine-boundary",
       "kind": "decided",
       "date": "2026-12-28",

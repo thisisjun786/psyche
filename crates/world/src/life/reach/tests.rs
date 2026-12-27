@@ -400,39 +400,46 @@ fn a_plan_whose_step_was_kept_is_open_but_not_undone() {
 #[test]
 fn an_hour_that_is_over_is_not_what_comes_next() {
     let mut s = setting();
-    for (minute, pending, ahead) in [
-        (1, false, false),
-        (5, false, false),
-        (5, true, true),
-        (6, false, true),
+    // Someone who just woke has no try left for a step, yet the others may still keep it.
+    let mut woke = wake(vec![]);
+    woke.1 = at(0, 0, 5);
+    if let Body::Wake(w) = &mut woke.2 {
+        (w.day, w.at, w.until) = (0, at(0, 0, 5), at(0, 23, 0));
+    }
+    let judged = trip(0, "Read the gauge.", Outcome::Went);
+    let mut early = judged.clone();
+    early.1 = at(0, 0, 1);
+    if let Body::Tick(t) = &mut early.2 {
+        t.at = early.1;
+        t.verdicts[0].attempt.at = early.1;
+    }
+    for (minute, last, ahead) in [
+        (1, &judged, false),
+        (5, &judged, false),
+        (6, &judged, true),
+        (5, &woke, true),
+        (6, &woke, true),
     ] {
         s.promises = vec![promise("Read the gauge."), promise("Chart")];
         s.promises[1].next.at = at(0, 0, minute);
-        // The day is told at 00:05, after a tick that judged only the first of them.
-        let mut life = fold(&s, &[trip(0, "Read the gauge.", Outcome::Went)]);
-        let mut day = DayState {
-            day: 0,
-            awake: true,
-            until: at(0, 23, 0),
-            tries: vec![],
+        let steps = match last.2 {
+            Body::Tick(_) => vec![last.clone()],
+            _ => vec![early.clone(), last.clone()],
         };
-        if pending {
-            day.tries = crate::life::plan::today(&life, "reed", at(0, 0, 5), at(0, 23, 0));
-            assert_eq!(day.tries.len(), 1);
+        let mut life = fold(&s, &steps);
+        // What the day still holds, or whether there is one, changes nothing.
+        for asleep in [false, true] {
+            if asleep {
+                life.days.clear();
+            }
+            let text = today(&s, &life, "reed").unwrap().text;
+            let (_, open) = text.split_once("Chart.").unwrap();
+            let case = format!("{minute} {} {asleep}", last.0);
+            let next = open.contains(" Next, 2026-03-02 Monday 00:0");
+            let set = open.contains(" It was set for 2026-03-02 Monday 00:0");
+            assert_eq!((next, set), (ahead, !ahead), "{case}");
+            assert_eq!(open.contains("That hour is over."), !ahead, "{case}");
         }
-        life.days.insert("reed".into(), day);
-        let text = today(&s, &life, "reed").unwrap().text;
-        let (_, open) = text.split_once("Chart.").unwrap();
-        assert_eq!(
-            open.contains(" Next, 2026-03-02 Monday 00:0"),
-            ahead,
-            "{minute} {pending}"
-        );
-        assert_eq!(
-            open.contains(" It was set for 2026-03-02 Monday 00:0"),
-            !ahead
-        );
-        assert_eq!(open.contains("That hour is over."), !ahead);
     }
 }
 

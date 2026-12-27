@@ -139,6 +139,11 @@ ranked candidates that may not fit. Check `paths` and `judge` for late
 or failed work. A late path loses its votes. A late judge leaves the fused
 order in place.
 
+`opening_late` counts opening attempts that reached their deadline across
+all passes to fit the token budget. If `opening` is empty and the count is
+positive, retry the search. The CLI calls recall directly and has no later
+conversation turn to recover a missed request.
+
 The CLI and live conversation use the same engine opening, ranking,
 evidence checks and rendering. The CLI starts a fresh session, fits whole
 opening entries into a quarter of `--tokens` and uses the remaining tokens

@@ -218,6 +218,7 @@ async fn memories(
     let heard = ranked.note.as_ref().map_or("", |note| note.text.as_str());
     given.extend(ranked.delivered);
     Ok(json!({"text":text,"items":items,"source_ids":sources,
+        "opening_late":engine.path_counts().opening_late,
         "opening":first,"opening_tokens":first_tokens,"heard":heard,"heard_tokens":encoder.count_ordinary(heard),
         "paths":paths,"judge":ranked.ranking.judge.as_ref().map(status),"delivered":given,
         "memory_tokens":tokens,"recall_ms":recall_ms}))

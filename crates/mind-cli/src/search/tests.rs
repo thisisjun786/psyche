@@ -138,6 +138,7 @@ async fn search(seat: &Arc<Seat>, view: &Arc<dyn View>, limit: usize) -> Result<
     let mut query = recall::Query::new(&seat.owner, "harbor", Moment(1));
     query.seat = Some(seat.as_ref());
     let out = memories(seat, view.clone(), query, limit).await?;
+    assert_eq!(out["opening_late"], 0);
     let encoder = tiktoken_rs::o200k_base_singleton();
     let opening = out["opening"].as_str().unwrap();
     let heard = out["heard"].as_str().unwrap();

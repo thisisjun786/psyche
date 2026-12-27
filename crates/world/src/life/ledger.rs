@@ -646,6 +646,10 @@ pub struct Stay {
     pub busy_until: Ms,
     /// Until then they are in a conversation, which nothing cuts short.
     pub talk_until: Ms,
+    /// Until then they are on their way back from a trip they gave up, and nobody sees them.
+    pub back_at: Ms,
+    /// Where they are going and since when, once something happened on the way.
+    pub heading: Option<(PlaceId, Ms)>,
     /// The plan whose step brought them here.
     pub plan: Option<PlanId>,
 }

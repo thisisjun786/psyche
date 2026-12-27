@@ -116,6 +116,8 @@ fn a_finished_activity_is_no_longer_what_someone_is_doing() {
             from: AT - HOUR,
             busy_until,
             talk_until: AT - HOUR,
+            back_at: 0,
+            heading: None,
             plan: None,
         };
         l.stays.insert(id.into(), stay);

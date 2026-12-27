@@ -785,10 +785,16 @@ fn agreement() -> (Sim, String) {
 #[test]
 fn agreement_replaces_collisions_for_both() {
     let (mut sim, id) = agreement();
+    let s = setting();
     let t = at(0, 12, 30);
     for (agent, other) in [("fern", "kite"), ("kite", "fern")] {
+        let (own, rest) = sim.life.days[agent].tries.split_first().unwrap();
+        // What they were at before it ends in time to get there.
+        let leave = t - s.travel(&own.place, "cafe");
+        assert_eq!(leave, at(0, 12, 10));
+        assert_eq!((own.at, own.until, &own.plan), (at(0, 12, 0), leave, &None));
         assert_eq!(
-            sim.life.days[agent].tries,
+            rest,
             [Attempt {
                 at: t,
                 until: t + HOUR,
@@ -799,6 +805,8 @@ fn agreement_replaces_collisions_for_both() {
             }]
         );
     }
+    let noon = at(0, 12, 0);
+    assert_eq!(sim.step(t), Some(Due::Tick { at: noon }));
     assert_eq!(sim.step(t), Some(Due::Tick { at: t }));
     assert!(sim.life.days.values().all(|d| d.tries.is_empty()));
 }
@@ -907,6 +915,286 @@ fn a_day_thought_over_holds_the_steps_its_plans_have_now() {
     assert_eq!(life.days["reed"].tries[2].plan.as_ref(), Some(&own));
     let mut places = life.days["reed"].tries.iter().map(|a| a.place.as_str());
     assert!(places.all(|place| place == "cafe"));
+}
+
+#[test]
+fn only_time_added_by_the_clock_is_cut_at_closing() {
+    let mut s = setting();
+    s.places.iter_mut().find(|p| p.id == "cafe").unwrap().open =
+        vec![(9 * 60, 12 * 60), (13 * 60, 22 * 60)];
+    let close = at(0, 22, 0);
+    let visit = |start, end| Attempt {
+        place: "cafe".into(),
+        until: end,
+        ..attempt(start)
+    };
+    let day = |free, tries| super::lay(&s, ("pier", free), at(0, 23, 0), vec![], tries, None);
+    let short = visit(at(0, 21, 35), at(0, 21, 55));
+    let later = attempt(at(0, 22, 20));
+    let tries = day(at(0, 21, 30), vec![short.clone(), later.clone()]);
+    assert_eq!(tries[0], visit(at(0, 21, 50), close));
+    assert_eq!(tries[1].at, later.at);
+
+    // A closed door still gets a verdict, as does a visit written past closing.
+    let late = day(at(0, 21, 40), vec![short]);
+    assert_eq!(late, [visit(close, at(0, 22, 20))]);
+    let long = visit(at(0, 21, 50), at(0, 22, 10));
+    assert_eq!(day(at(0, 21, 30), vec![long.clone()]), [long]);
+
+    // The original visit ran into the lunch break, even though it ended before 22:00.
+    let lunch = visit(at(0, 11, 55), at(0, 12, 15));
+    assert_eq!(
+        day(at(0, 21, 30), vec![lunch]),
+        [visit(at(0, 21, 50), at(0, 22, 10))]
+    );
+}
+
+#[test]
+fn a_new_date_leaves_room_for_what_was_planned_around_it() {
+    const M: Ms = 60_000;
+    let s = setting();
+    assert_eq!(s.travel("cafe", "pier"), 20 * M);
+    let own = |place: &str, from: Ms, to: Ms| Attempt {
+        at: MIDNIGHT + from * M,
+        until: MIDNIGHT + to * M,
+        place: place.into(),
+        what: "Draw.".into(),
+        with: vec![],
+        plan: None,
+    };
+    let later = || Attempt {
+        plan: Some("old".into()),
+        ..own("pier", 1200, 1260)
+    };
+    let next = Next {
+        at: MIDNIGHT + 840 * M,
+        place: "pier".into(),
+        what: "Read.".into(),
+    };
+    for (acts, want) in [
+        (
+            vec![own("pier", 820, 850), own("pier", 890, 940)],
+            vec![(false, 820, 840), (true, 840, 900), (false, 900, 950)],
+        ),
+        // There is time to get there, or they stay where they are.
+        (
+            vec![own("cafe", 780, 850)],
+            vec![(false, 780, 820), (true, 840, 900)],
+        ),
+        (
+            vec![own("cafe", 815, 850)],
+            vec![(true, 840, 900), (false, 920, 955)],
+        ),
+        (
+            vec![own("cafe", 835, 870)],
+            vec![(true, 840, 900), (false, 920, 955)],
+        ),
+        // What the way there leaves too little of begins on arrival, however far the next date.
+        (
+            vec![own("cafe", 900, 925), later()],
+            vec![(true, 840, 900), (false, 920, 945), (true, 1200, 1260)],
+        ),
+        // One thing listed twice is done once.
+        (
+            vec![own("cafe", 930, 960), own("cafe", 930, 960)],
+            vec![(true, 840, 900), (false, 930, 960)],
+        ),
+        // Two things for one hour are both done.
+        (
+            vec![
+                own("cafe", 930, 960),
+                Attempt {
+                    what: "Eat.".into(),
+                    ..own("cafe", 930, 950)
+                },
+            ],
+            vec![(true, 840, 900), (false, 930, 960), (false, 960, 980)],
+        ),
+        // What was put off until another date is still no date.
+        (
+            vec![
+                own("cafe", 835, 870),
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("cafe", 920, 980)
+                },
+            ],
+            vec![(true, 840, 900), (true, 920, 980), (false, 980, 1015)],
+        ),
+        // A date is only cut short by what does follow it.
+        (
+            vec![
+                own("cafe", 860, 900),
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 905, 965)
+                },
+            ],
+            vec![(true, 840, 900), (true, 905, 965), (false, 985, 1025)],
+        ),
+        (
+            vec![
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 1320, 1380)
+                },
+                own("cafe", 1365, 1380),
+            ],
+            vec![(true, 840, 900), (true, 1320, 1345), (false, 1365, 1380)],
+        ),
+        // What waits for the end of a date keeps its length, long or short.
+        (
+            vec![own("cafe", 840, 930)],
+            vec![(true, 840, 900), (false, 920, 1010)],
+        ),
+        (
+            vec![own("cafe", 815, 960)],
+            vec![(true, 840, 900), (false, 920, 1065)],
+        ),
+        // The date listed again is dropped, whatever else is listed before it.
+        (
+            vec![own("cafe", 835, 870), own("pier", 840, 900)],
+            vec![(true, 840, 900), (false, 920, 955)],
+        ),
+        // What was put off ends no other date either.
+        (
+            vec![
+                own("cafe", 830, 870),
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 910, 970)
+                },
+            ],
+            vec![(true, 840, 900), (true, 910, 970), (false, 990, 1030)],
+        ),
+        // Two that wait for one date both keep their length.
+        (
+            vec![own("cafe", 832, 862), own("pier", 838, 1038)],
+            vec![(true, 840, 900), (false, 920, 950), (false, 970, 1170)],
+        ),
+        // Nor does what finds no room between two dates cut the first.
+        (
+            vec![
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 780, 840)
+                },
+                own("cafe", 815, 855),
+            ],
+            vec![(true, 780, 840), (true, 840, 900), (false, 920, 960)],
+        ),
+        // What only seems to follow it cuts nothing.
+        (
+            vec![
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 720, 730)
+                },
+                own("pier", 740, 760),
+                Attempt {
+                    what: "Eat.".into(),
+                    ..own("cafe", 750, 790)
+                },
+            ],
+            vec![
+                (true, 720, 740),
+                (false, 740, 760),
+                (false, 780, 790),
+                (true, 840, 900),
+            ],
+        ),
+        // Nothing was meant to end a date that came up later.
+        (
+            vec![own("cafe", 900, 960)],
+            vec![(true, 840, 900), (false, 920, 980)],
+        ),
+        // A date cut short earlier stays so only while something still follows it.
+        (
+            vec![
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 760, 770)
+                },
+                own("cafe", 790, 830),
+            ],
+            vec![(true, 760, 770), (false, 790, 820), (true, 840, 900)],
+        ),
+        (
+            vec![
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 780, 795)
+                },
+                own("cafe", 815, 855),
+            ],
+            vec![(true, 780, 840), (true, 840, 900), (false, 920, 960)],
+        ),
+        (
+            vec![Attempt {
+                plan: Some("old".into()),
+                ..own("pier", 700, 710)
+            }],
+            vec![(true, 700, 760), (true, 840, 900)],
+        ),
+        // All that a later date runs into wait for it, one after the other.
+        (
+            vec![
+                own("pier", 845, 855),
+                Attempt {
+                    what: "Eat.".into(),
+                    ..own("pier", 855, 920)
+                },
+            ],
+            vec![(true, 840, 900), (false, 900, 910), (false, 910, 975)],
+        ),
+        // From one date to the next there is a way too.
+        (
+            vec![Attempt {
+                plan: Some("old".into()),
+                ..own("cafe", 900, 960)
+            }],
+            vec![(true, 840, 880), (true, 900, 960)],
+        ),
+        // And time to get away from it.
+        (
+            vec![own("cafe", 855, 930)],
+            vec![(true, 840, 900), (false, 920, 995)],
+        ),
+        // At the same instant the date comes first. At the same place it is the date itself.
+        (
+            vec![own("cafe", 840, 900)],
+            vec![(true, 840, 900), (false, 920, 980)],
+        ),
+        (vec![own("pier", 840, 900)], vec![(true, 840, 900)]),
+        (
+            vec![own("pier", 844, 849)],
+            vec![(true, 840, 900), (false, 900, 905)],
+        ),
+    ] {
+        let mut life = Life::start(&s);
+        life.days.insert(
+            "reed".into(),
+            DayState {
+                day: 0,
+                awake: true,
+                until: MIDNIGHT + 1380 * M,
+                tries: acts.clone(),
+            },
+        );
+        let agents = ["reed".to_owned(), "kite".to_owned()];
+        super::schedule(
+            &mut life,
+            (&s, MIDNIGHT + 720 * M),
+            &agents,
+            "reed",
+            "p",
+            &next,
+        );
+        let min = |at: Ms| (at - MIDNIGHT) / M;
+        let span = |a: &Attempt| (a.plan.is_some(), min(a.at), min(a.until));
+        let got: Vec<_> = life.days["reed"].tries.iter().map(span).collect();
+        assert_eq!(got, want, "{acts:?}");
+    }
 }
 
 #[test]
@@ -1079,7 +1367,8 @@ fn a_step_that_comes_back_after_its_hour_moves_nobody() {
 
 #[test]
 fn a_late_promise_ends_at_bedtime() {
-    let mut life = Life::start(&setting());
+    let s = setting();
+    let mut life = Life::start(&s);
     let day = DayState {
         day: 0,
         awake: true,
@@ -1088,7 +1377,14 @@ fn a_late_promise_ends_at_bedtime() {
     };
     life.days.insert("reed".into(), day);
     let pair = ["kite".into(), "reed".into()];
-    super::schedule(&mut life, &pair, "reed", "promise#0", &date(at(0, 21, 50)));
+    super::schedule(
+        &mut life,
+        (&s, at(0, 21, 0)),
+        &pair,
+        "reed",
+        "promise#0",
+        &date(at(0, 21, 50)),
+    );
     assert_eq!(life.days["reed"].tries[0].until, at(0, 22, 0));
 }
 
@@ -1147,12 +1443,14 @@ fn moving_then_dropping_changes_the_other_schedule() {
         );
         if t == at(0, 10, 0) {
             let tries = &sim.life.days["kite"].tries;
-            assert_eq!(tries.len(), 1);
-            assert_eq!(tries[0].at, moved);
-            assert_eq!(tries[0].with, ["fern"]);
+            let hours: Vec<_> = tries.iter().map(|a| (a.at, a.plan.is_some())).collect();
+            assert_eq!(hours, [(at(0, 12, 0), false), (moved, true)]);
+            assert_eq!(tries[1].with, ["fern"]);
         }
     }
-    assert!(sim.life.days["kite"].tries.is_empty());
+    let left = &sim.life.days["kite"].tries;
+    assert_eq!(left.len(), 1);
+    assert_eq!((left[0].at, &left[0].plan), (at(0, 12, 0), &None));
 }
 
 #[test]
@@ -1187,5 +1485,95 @@ fn generated_days_never_rewind_repeat_or_stay_open() {
             now = (sim.timer(now) + pause).min(end);
         }
         assert!(awake.is_empty(), "seed {seed}: {awake:?}");
+    }
+}
+
+#[test]
+fn what_could_not_be_done_is_thought_about_with_the_rest_of_the_day() {
+    let s = setting();
+    let act = |hour: u64, what: &str| Attempt {
+        at: at(0, hour, 0),
+        until: at(0, hour + 1, 0),
+        place: "cafe".into(),
+        what: what.into(),
+        with: vec![],
+        plan: None,
+    };
+    let wake = Body::Wake(Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+        until: at(0, 23, 30),
+        tries: vec![act(12, "Draw the boat."), act(15, "Show the drawing.")],
+        plans: vec![],
+        read: vec![],
+        comments: vec![],
+        gave_up: false,
+    });
+    for (result, asked) in [
+        (Outcome::Went, false),
+        (Outcome::NotFree, true),
+        (Outcome::TooFar, true),
+        (Outcome::Closed, true),
+    ] {
+        let tick = Body::Tick(Tick {
+            at: at(0, 12, 0),
+            verdicts: vec![Verdict {
+                agent: "reed".into(),
+                attempt: act(12, "Draw the boat."),
+                result: result.clone(),
+                missed: vec![],
+            }],
+            sights: vec![],
+            encounters: vec![],
+        });
+        let life = fold(
+            &s,
+            &[
+                ("life/reed/0/wake".into(), at(0, 7, 30), wake.clone()),
+                ("tick/1".into(), at(0, 12, 0), tick),
+            ],
+        );
+        let news = life.unweighed.get("reed").cloned().unwrap_or_default();
+        assert_eq!(!news.is_empty(), asked, "{result:?}");
+        let told = life.known["reed"]
+            .iter()
+            .any(|k| news.contains(&k.seq) && k.what.ends_with(": Draw the boat."));
+        assert_eq!(told, asked, "{result:?}");
+    }
+}
+
+#[test]
+fn a_date_cut_short_still_collides_like_a_whole_one() {
+    const M: Ms = 60_000;
+    let s = setting();
+    let agents = ["reed".to_owned(), "kite".to_owned()];
+    let step = |from: Ms, to: Ms, plan: Option<&str>| Attempt {
+        at: MIDNIGHT + from * M,
+        until: MIDNIGHT + to * M,
+        place: "pier".into(),
+        what: "Draw.".into(),
+        with: vec![],
+        plan: plan.map(Into::into),
+    };
+    for (until, new, both) in [(855, 870, false), (900, 870, false), (855, 900, true)] {
+        let mut life = Life::start(&s);
+        let day = DayState {
+            day: 0,
+            awake: true,
+            until: MIDNIGHT + 1380 * M,
+            tries: vec![step(840, until, Some("old")), step(1000, 1030, None)],
+        };
+        life.days.insert("reed".into(), day);
+        let next = Next {
+            at: MIDNIGHT + new * M,
+            place: "pier".into(),
+            what: "Read.".into(),
+        };
+        let now = MIDNIGHT + 720 * M;
+        super::schedule(&mut life, (&s, now), &agents, "reed", "new", &next);
+        let tries = &life.days["reed"].tries;
+        let old = tries.iter().any(|a| a.plan.as_deref() == Some("old"));
+        assert_eq!(old, both, "{until} {new}");
     }
 }

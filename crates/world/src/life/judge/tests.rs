@@ -285,6 +285,29 @@ fn three_share_a_sight_but_only_one_pair_meets() {
 }
 
 #[test]
+fn the_last_open_minute_leaves_time_for_a_brief_exchange() {
+    let s = setting();
+    let close = at(0, 22, 0);
+    for (left, why) in [
+        (2 * MINUTE, Some(Meaning::Sought)),
+        (MINUTE, Some(Meaning::Everyday)),
+        (MINUTE - 1, None),
+    ] {
+        let t = close - left;
+        let mut life = awake(&s, t - HOUR);
+        for (id, other) in [("kite", "reed"), ("reed", "kite")] {
+            let mut step = visit("cafe", t, &[other]);
+            step.plan = Some("promise#0".into());
+            plan(&mut life, id, step);
+        }
+        let result = tick(&s, &life, t);
+        assert_eq!(result.encounters.first().map(|e| e.why), why);
+        assert_eq!(result.sights.len(), 1);
+        assert!(result.verdicts.iter().all(|v| v.attempt.until == close));
+    }
+}
+
+#[test]
 fn open_matter_beats_a_visit_and_everyday_in_either_direction() {
     let s = setting();
     let t = at(0, 10, 0);
@@ -544,6 +567,120 @@ fn someone_due_elsewhere_has_left_and_cannot_be_met() {
 }
 
 #[test]
+fn who_leaves_an_hour_early_for_a_date_is_gone_from_then_on() {
+    let s = setting();
+    let t = at(0, 14, 0);
+    let mut life = awake(&s, t - HOUR);
+    plan(&mut life, "fern", visit("pier", t, &[]));
+    let first = tick(&s, &life, t);
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(first)))
+        .unwrap();
+    assert_eq!(life.stays["fern"].busy_until, t + HOUR);
+    // The cafe is twenty minutes away. Its hour is a date made at `set`, or nothing of the kind.
+    for (set, minute, here, went) in [
+        (Some(10), 39, true, true),
+        (Some(10), 40, false, true),
+        (Some(10), 59, false, true),
+        // Made too late to get there, so they never left.
+        (Some(45), 50, true, false),
+        (None, 50, true, false),
+    ] {
+        let mut life = life.clone();
+        let mut next = visit("cafe", t + HOUR, &[]);
+        if let Some(set) = set {
+            let mut made = Life::start(&s).plans.remove("seed#0").unwrap();
+            made.set = t + set * MINUTE;
+            life.plans.insert("tea".into(), made);
+            next.plan = Some("tea".into());
+        }
+        plan(&mut life, "fern", next);
+        let now = t + minute * MINUTE;
+        let mut watched = life.clone();
+        plan(&mut watched, "moss", visit("pier", now, &["fern"]));
+        let missed = &tick(&s, &watched, now).verdicts[0].missed;
+        assert_eq!(missed.is_empty(), here, "{set:?} {minute}");
+        let result = &tick(&s, &life, t + HOUR).verdicts[0].result;
+        assert_eq!(*result == Outcome::Went, went, "{set:?} {minute}");
+    }
+}
+
+#[test]
+fn nobody_sets_out_for_closed_doors() {
+    let s = setting();
+    let t = at(0, 21, 0);
+    let mut life = awake(&s, t - 2 * HOUR);
+    plan(&mut life, "fern", visit("cafe", t + HOUR, &[]));
+    for minutes in [59, 60] {
+        let now = t + minutes * MINUTE;
+        let mut life = life.clone();
+        plan(&mut life, "moss", visit("fern-home", now, &["fern"]));
+        let result = tick(&s, &life, now);
+        let moss = result.verdicts.iter().find(|v| v.agent == "moss").unwrap();
+        assert!(moss.missed.is_empty(), "{minutes}");
+    }
+}
+
+#[test]
+fn who_turns_round_on_the_way_needs_as_long_to_come_back() {
+    let s = setting();
+    let t = at(0, 14, 0);
+    let mut life = awake(&s, t - HOUR);
+    plan(&mut life, "fern", visit("pier", t, &[]));
+    let first = tick(&s, &life, t);
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(first)))
+        .unwrap();
+    let rethink = |life: &mut Life, minute: u64, tries: Vec<Attempt>| {
+        let at = t + minute * MINUTE;
+        let body = Body::Rethink(Rethink {
+            agent: "fern".into(),
+            day: 0,
+            at,
+            about: vec![],
+            tries,
+            plans: vec![],
+            gave_up: false,
+        });
+        life.apply(
+            &s,
+            &record(life.seq + 1, &format!("again/{minute}"), at, &body),
+        )
+        .unwrap();
+    };
+    let cafe = |minute: u64| visit("cafe", t + minute * MINUTE, &[]);
+    // Free from ten past two, on the way from twenty to three.
+    rethink(&mut life, 10, vec![cafe(60)]);
+    let here = |life: &Life, minute: u64| {
+        let now = t + minute * MINUTE;
+        let mut life = life.clone();
+        plan(&mut life, "moss", visit("pier", now, &["fern"]));
+        let result = tick(&s, &life, now);
+        let moss = result.verdicts.iter().find(|v| v.agent == "moss").unwrap();
+        moss.missed.is_empty()
+    };
+    for tries in [vec![], vec![cafe(120)]] {
+        let mut life = life.clone();
+        rethink(&mut life, 55, tries);
+        assert_eq!([56, 69, 70].map(|m| here(&life, m)), [false, false, true]);
+    }
+    // Whoever has not left yet is simply still there.
+    let mut stayed = life.clone();
+    rethink(&mut stayed, 35, vec![]);
+    assert!(here(&stayed, 56));
+    // The same way for another reason is no turning round.
+    let mut other = life.clone();
+    rethink(
+        &mut other,
+        55,
+        vec![Attempt {
+            what: "Eat.".into(),
+            ..cafe(60)
+        }],
+    );
+    assert!(!here(&other, 59));
+    assert_eq!(tick(&s, &other, t + HOUR).verdicts[0].result, Outcome::Went);
+}
+
+#[test]
 fn nobody_joins_a_new_talk_before_the_last_one_is_over() {
     let s = setting();
     let t = at(0, 12, 0);
@@ -555,6 +692,8 @@ fn nobody_joins_a_new_talk_before_the_last_one_is_over() {
             from: t,
             busy_until: t + 6 * MINUTE,
             talk_until: t + 6 * MINUTE,
+            back_at: 0,
+            heading: None,
             plan: None,
         };
         life.stays.insert(id.into(), stay);

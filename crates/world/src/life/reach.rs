@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! What a character has to tell the person who comes back.
-use super::{ask, known, ledger::*};
+use super::{ask, judge, known, ledger::*};
 use contracts::outlets::{Note, Seen, SourceRef};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -218,7 +218,14 @@ fn over_by_now(life: &Life, at: Ms) -> bool {
 /// The day they are in, what of it still lies ahead and nothing cut short.
 pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note> {
     let person = setting.person(agent)?;
-    let place = setting.place(&life.stays.get(agent)?.place)?;
+    let stay = life.stays.get(agent)?;
+    let place = &setting.place(&stay.place)?.name;
+    let way = judge::departed(setting, life, agent, life.now);
+    let place = match way.and_then(|w| setting.place(&w.to)) {
+        _ if stay.back_at > life.now => format!("on your way back to {place}"),
+        Some(to) => format!("on your way from {place} to {}", to.name),
+        None => format!("at {place}"),
+    };
     let own = |k: &&Known| {
         k.how == How::TookPart
             && !k.what.is_empty()
@@ -332,10 +339,10 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
         })
         .collect();
     let mut text = format!(
-        "{}\nNow it is {} there and you are at {}.\nYour day, {}:{}{felt}",
+        "{}\nNow it is {} there and you are {}.\nYour day, {}:{}{felt}",
         frame(&person.name),
         setting.stamp(life.now),
-        place.name,
+        place,
         date(day),
         done.concat()
     );

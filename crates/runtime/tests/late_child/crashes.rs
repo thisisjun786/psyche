@@ -1,45 +1,29 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use std::{
-    collections::VecDeque,
     io::Write,
     process::Command,
     sync::mpsc,
     time::{Duration, SystemTime},
 };
-use tokio::sync::watch;
+#[path = "../common/write_order.rs"]
+mod write_order;
+use write_order::{AFTER_APPEND, WriteOrder};
 
 const POINT: &str = "ICARUS_LATE_CHILD_APPEND";
 const LIMIT: Duration = Duration::from_secs(8);
-const AFTER_APPEND: i32 = 86;
 pub(super) const AT_GATE: i32 = 87;
 
 pub(super) struct Disk {
     dir: PathBuf,
-    turns: Option<watch::Sender<VecDeque<bool>>>,
+    turns: WriteOrder,
 }
 
 impl Disk {
     pub fn new(dir: &Path, kill: Option<usize>) -> Self {
-        // Control and recovery run freely. During fault injection reproduce
-        // only which journal writes next, including across a gate restart.
-        let turns = kill.map(|point| {
-            let done = fs::read_to_string(dir.join("trace"))
-                .unwrap_or_default()
-                .lines()
-                .count();
-            let order = fs::read_to_string(dir.join("order")).unwrap();
-            let turns = order
-                .lines()
-                .take(point)
-                .skip(done)
-                .map(|batch| batch.starts_with("parent:"))
-                .collect();
-            watch::channel(turns).0
-        });
         Self {
             dir: dir.into(),
-            turns,
+            turns: WriteOrder::new(dir, kill),
         }
     }
 
@@ -59,7 +43,7 @@ pub(super) struct Journal {
     file: FileStore,
     dir: PathBuf,
     root: bool,
-    turns: Option<watch::Sender<VecDeque<bool>>>,
+    turns: WriteOrder,
 }
 
 impl Store for Journal {
@@ -74,13 +58,7 @@ impl Store for Journal {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
-            if let Some(turns) = &self.turns {
-                turns
-                    .subscribe()
-                    .wait_for(|queue| queue.front() == Some(&self.root))
-                    .await
-                    .unwrap();
-            }
+            self.turns.before(self.root).await;
             let who = if self.root { "parent" } else { "child" };
             let mut labels = vec![];
             for line in lines {
@@ -133,14 +111,7 @@ impl Store for Journal {
                 .open(self.dir.join("trace"))
                 .unwrap();
             writeln!(trace, "{batch}").unwrap();
-            if let Some(turns) = &self.turns {
-                turns.send_modify(|queue| {
-                    assert_eq!(queue.pop_front(), Some(self.root));
-                    if queue.is_empty() {
-                        std::process::exit(AFTER_APPEND);
-                    }
-                });
-            }
+            self.turns.after(self.root);
             Ok(seq)
         })
     }

@@ -6,7 +6,7 @@ const EXIT_AFTER: &str = "ICARUS_SCENE_WRITE";
 
 // Each launch uses a fresh directory and one current-thread runtime. The
 // counter advances only after FileStore confirms an entire physical batch.
-// Run one step past the last write so a new durable point extends coverage.
+// A complete control run supplies every durable boundary to replay.
 async fn sweep(scene: Scene, format: Format, name: &str) {
     if let Ok(point) = std::env::var(EXIT_AFTER) {
         let dir = std::env::current_dir().unwrap();
@@ -19,45 +19,37 @@ async fn sweep(scene: Scene, format: Format, name: &str) {
         return;
     }
     let mut failures = vec![];
-    let mut prefix = Vec::new();
-    for point in 1.. {
+    let control = tempfile::tempdir().unwrap();
+    timeout(
+        Duration::from_secs(8),
+        run(control.path(), scene, format, None),
+    )
+    .await
+    .expect("control run stalled");
+    let trace = fs::read_to_string(control.path().join("trace")).unwrap();
+    let path: Vec<_> = trace.lines().collect();
+    assert!(!path.is_empty());
+    if scene == Scene::Overflow {
+        assert_eq!(path.len(), 14, "overflow durability boundaries changed");
+    }
+    for (index, label) in path.iter().enumerate() {
+        let point = index + 1;
         let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("order"), &trace).unwrap();
         let output = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", name, "--nocapture"])
             .current_dir(dir.path())
             .env(EXIT_AFTER, point.to_string())
             .output()
             .unwrap();
-        let trace = fs::read_to_string(dir.path().join("trace")).unwrap();
-        let labels: Vec<_> = trace.lines().map(str::to_owned).collect();
-        if output.status.code() != Some(86) {
-            assert_eq!(
-                labels,
-                prefix,
-                "unexpected durable path\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(!labels.is_empty());
-            if scene == Scene::Overflow {
-                assert_eq!(labels.len(), 14, "overflow durability boundaries changed");
-            }
-            eprintln!(
-                "{name}: {} boundaries, {} failed reopens, control passed={}",
-                prefix.len(),
-                failures.len(),
-                output.status.success()
-            );
-            if !output.status.success() {
-                failures.push(format!(
-                    "uninterrupted: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                ));
-            }
-            break;
-        }
-        assert_eq!(labels.len(), point);
-        assert_eq!(&labels[..point - 1], prefix, "non-repeatable order");
-        prefix = labels;
+        assert_eq!(
+            output.status.code(),
+            Some(disk::AFTER_APPEND),
+            "{name} at batch {point}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual = fs::read_to_string(dir.path().join("trace")).unwrap();
+        assert_eq!(actual.lines().collect::<Vec<_>>(), path[..point]);
         let folder = dir.path().to_owned();
         let reopened = tokio::spawn(async move {
             timeout(Duration::from_secs(5), run(&folder, scene, format, None))
@@ -65,7 +57,6 @@ async fn sweep(scene: Scene, format: Format, name: &str) {
                 .expect("reopened run stalled");
         })
         .await;
-        let label = prefix.last().unwrap();
         match reopened {
             Ok(()) => eprintln!("{name} {point} {label} ok"),
             Err(e) => {

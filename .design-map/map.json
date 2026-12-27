@@ -2434,9 +2434,9 @@
         138
       ],
       "proof": {
-        "commit": "5e75d9693fd53c8520613b240865d3474628efbd",
+        "commit": "df470be7b5b19bbe9af8ad63dc50b178c7b8739a",
         "checked_at": "2026-12-28",
-        "evidence": "cargo nextest run --locked --workspace 2470 passed, 56 skipped. 문서 예제 19개 통과. RIYA 경로 고정·요약 복구·부분 사용량·판단 묶음·비용·재시도·재시작·시간 구간 갱신·중지·장애 알림을 검증했다."
+        "evidence": "cargo nextest run --locked --workspace 2489 passed, 56 skipped. 문서 예제 19개 통과. RIYA 경로 고정·요약 시간 초과와 복구·부분 사용량·판단 묶음·비용·재시도·재시작·시간 구간 갱신·중지·장애 알림을 검증했다."
       }
     },
     {

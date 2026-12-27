@@ -20,6 +20,7 @@ pub(super) struct Position {
 #[derive(Default)]
 pub(super) struct Fresh {
     page: Vec<Said>,
+    pub next_place: HashMap<String, u64>,
     pub witness: Option<Ref>,
     pub lines: Vec<(Said, Vec<f32>)>,
 }
@@ -30,14 +31,12 @@ impl Fresh {
             return Ok(());
         }
         let refs: Vec<_> = self.page.iter().map(|l| l.source.clone()).collect();
-        let known: HashSet<_> = engine
-            .view
-            .lines(owner, &refs, 0)
-            .await
-            .map_err(unsure)?
-            .into_iter()
-            .map(|l| l.source)
-            .collect();
+        let mut known = HashSet::new();
+        for line in engine.view.lines(owner, &refs, 0).await.map_err(unsure)? {
+            let next = self.next_place.entry(line.session).or_default();
+            *next = (*next).max(line.place.saturating_add(1));
+            known.insert(line.source);
+        }
         self.witness.get_or_insert_with(|| refs[0].clone());
         self.lines.extend(
             self.page
@@ -146,6 +145,18 @@ impl Engine {
         }
         if let Some(new) = fresh {
             new.flush(self, owner).await?;
+            // Replay counts only surviving lines. Indexed positions still have
+            // gaps after a withdrawal, so append beyond every surviving page.
+            new.next_place
+                .retain(|session, _| places.contains_key(session));
+            for (line, _) in &mut new.lines {
+                let next = new.next_place.entry(line.session.clone()).or_default();
+                line.place = line.place.max(*next);
+                *next = line
+                    .place
+                    .checked_add(1)
+                    .ok_or_else(|| WorkerError("session too long".into()))?;
+            }
         }
         Ok((talks, positions))
     }

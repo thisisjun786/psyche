@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -59,8 +61,9 @@ def run_ci_format(cwd: Path, command: str) -> subprocess.CompletedProcess[str]:
 
 
 class CheckRustFmtTest(unittest.TestCase):
-    def test_ci_format_command_rejects_unformatted_talk_files(self) -> None:
-        command = ci_format_command(_REPO)
+    def test_legacy_format_checker_rejects_unformatted_talk_files(self) -> None:
+        # Only the legacy checker follows files included through generated Rust.
+        command = f"{shlex.quote(sys.executable)} scripts/ci/check_rust_fmt.py"
         with tempfile.TemporaryDirectory() as raw:
             root = make_temp_workspace(Path(raw), _REPO)
 

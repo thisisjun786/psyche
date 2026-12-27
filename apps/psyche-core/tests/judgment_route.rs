@@ -159,7 +159,7 @@ fn flipping_the_advice_changes_nothing_the_core_decides() {
         "Reply",
         "Clarify",
         "ProposeVerifiedSkill",
-        "ProposeRegisteredDelegation",
+        "ProposeRegisteredDelegation(\"delegate\")",
         "Silence",
     ]
     .into_iter()

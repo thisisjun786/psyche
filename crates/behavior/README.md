@@ -67,7 +67,7 @@ Without a clear need, no skill is proposed even if the final choice favors one. 
 
 For each case, including after resume, rebuild `adaptation::Core` from current decisions and direct source revisions. Resolve each original case only if the full target audience can still use that revision. Only methods can cross recipients, with separate approvals for both audiences. A conflict or withdrawal suspends the rule. Set the repetition threshold in the host.
 
-After a correction repeats, `Core::generalize` asks whether it holds for other cases and compares it with every other current correction visible to that audience. `Verdict::Supported` lets the host submit the rule for review. A recorded or judged conflict always gives `Verdict::Conflict`, and doubt gives `Verdict::Hold`. The verdict never changes `Core::evaluate`. On a judged conflict, ask the person and record `Status::Conflict` in the core to suspend the rule.
+After a correction repeats, the host can call `Core::generalize`. It asks whether it holds for other cases and compares it with every other current correction visible to that audience. `Verdict::Supported` lets the host submit the rule for review. A recorded or judged conflict always gives `Verdict::Conflict`, and doubt gives `Verdict::Hold`. The verdict never changes `Core::evaluate`. On a judged conflict, ask the person and record `Status::Conflict` in the core to suspend the rule.
 
 Call `Phrasing::render` only after deciding the work. Pass the worker only the result of `worker_input` for that worker's grant. Keep the owner's voice, private material and mood outside the worker request.
 

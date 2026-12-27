@@ -671,3 +671,41 @@ fn replaced_claims_and_records_past_the_cutoff_are_not_compared() {
     });
     assert!(advice(&undecided(lines(), explicit), None).is_none());
 }
+
+#[test]
+fn a_quote_from_someone_else_still_needs_the_support_question() {
+    let o = owner("a");
+    let q = Query::new(&o, "red", Moment(100));
+    let mut other = line(1, "red");
+    other.speaker = "Zoe".into();
+    let view = load(
+        vec![other, line(2, "blue")],
+        vec![(1, claim(1, "red")), (2, claim(2, "blue"))],
+    );
+    decide(&view, 1, 2, Standing::Undecided, None);
+    let reader = Reader::new(compare);
+    let judge = bind(&q, reader.clone());
+    assert!(run(judge.claim_advice(&q, &view, 1, 2)).unwrap().is_some());
+    let prompts = reader.prompts();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].len() == 1 && prompts[0][0].contains("Zoe: red"));
+}
+
+#[test]
+fn a_cancelled_query_never_reaches_the_judge() {
+    let o = owner("a");
+    let q = Query::new(&o, "gate", Moment(100));
+    let reader = Reader::new(compare);
+    let judge = bind(&q, reader.clone());
+    q.cancel.cancel();
+    let passage = [Passage {
+        text: "red".into(),
+        support: Support::Itself,
+    }];
+    assert!(run(judge.score_recall(&q, &passage)).is_err());
+    assert_eq!(
+        run(judge.claim_advice(&q, &paraphrases(10), 1, 2)).unwrap(),
+        None
+    );
+    assert!(reader.prompts().is_empty());
+}

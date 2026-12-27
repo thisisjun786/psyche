@@ -32,7 +32,8 @@ pub(super) struct Route {
     seat: Arc<dyn Commit>,
     health: OnceLock<RunHealth>,
     skills: Vec<psyche_method::Pinned>,
-    delegate: bool,
+    /// The registered delegation tool, if this session has one.
+    delegate: Option<psyche_types::Tool>,
 }
 
 struct Snapshot {
@@ -97,7 +98,11 @@ impl Route {
             seat,
             health: OnceLock::new(),
             skills,
-            delegate: opening.tools.iter().any(|tool| tool.name == "delegate"),
+            delegate: opening
+                .tools
+                .iter()
+                .find(|tool| tool.name == "delegate")
+                .cloned(),
         }
     }
 
@@ -184,12 +189,15 @@ impl TurnObserver for Route {
                     detail: skill.body(),
                 })
                 .collect();
-            let delegates = [Candidate {
-                id: "worker",
-                summary: "A child worker for a separate task",
-                detail: "Restricted to the parent grant. Cannot delegate or request approval.",
-            }];
-            let delegates = if self.delegate { &delegates[..] } else { &[] };
+            let delegates: Vec<_> = self
+                .delegate
+                .iter()
+                .map(|tool| Candidate {
+                    id: &tool.name,
+                    summary: &tool.about,
+                    detail: &tool.schema.0,
+                })
+                .collect();
             let ids: Vec<_> = (0..turn.notes.len()).map(|n| n.to_string()).collect();
             let passages: Vec<_> = turn
                 .notes
@@ -212,7 +220,7 @@ impl TurnObserver for Route {
             let materials = Materials {
                 passages: &passages,
                 skills: &skills,
-                delegates,
+                delegates: &delegates,
             };
             if let Ok(advice) = input
                 .advise(&materials, &runner, scope.clone(), cancel)

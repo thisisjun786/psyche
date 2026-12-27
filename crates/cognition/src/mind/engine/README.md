@@ -181,6 +181,8 @@ longer resolves, is never sent and ranks behind the other judged passages.
 undecided. It returns nothing if a rule already settles the pair or a
 citation is stale. It asks whether the cited words support each paraphrase,
 and only then sends the comparison. The result never writes a verdict.
+Live recall does not call it. A host calls it for the pair it wants to show
+or review, with a query bound to the same snapshot.
 
 ## Recover from an embedding model change
 

@@ -567,3 +567,31 @@ fn a_poor_match_is_not_inspected_even_with_room_on_the_shortlist() {
     assert_eq!(advice.decision.action, ProposeVerifiedSkill("draft"));
     assert!(!format!("{:?}", script.sent()[1]).contains("D-review"));
 }
+
+#[test]
+fn delegates_are_inspected_correctly_without_any_skill() {
+    let script = Script::new(|q: &JudgmentQuestion| {
+        assert!(!none_needed(q));
+        if q.primitive == Primitive::Noul && q.prompt.contains("D-clerk") {
+            return yes(0.1);
+        }
+        favor(q, 3)
+    });
+    let materials = Materials {
+        skills: &[],
+        ..MATERIALS
+    };
+    let advice = block(turn().advise(&materials, &script, scope(), &Cancel::default())).unwrap();
+    assert_eq!(
+        advice.decision.action,
+        ProposeRegisteredDelegation("auditor")
+    );
+    // A favorable first delegate must win with its own answer.
+    let script = Script::new(|q: &JudgmentQuestion| favor(q, 3));
+    let materials = Materials {
+        delegates: &DELEGATES[1..2],
+        ..materials
+    };
+    let advice = block(turn().advise(&materials, &script, scope(), &Cancel::default())).unwrap();
+    assert_eq!(advice.decision.action, ProposeRegisteredDelegation("clerk"));
+}

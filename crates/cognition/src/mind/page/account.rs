@@ -100,13 +100,10 @@ pub(super) fn recurring(rows: &[&Kept], history: bool) -> Option<Sentence> {
 
 impl<'a> Draft<'a> {
     pub(super) fn basis(&self, ids: impl IntoIterator<Item = u64>) -> BTreeSet<Ref> {
-        let mut refs: BTreeSet<_> = ids.into_iter().map(record).collect();
-        for (id, v) in &self.verdicts {
-            if refs.contains(&v.earlier) && refs.contains(&v.later) {
-                refs.insert(record(*id));
-            }
-        }
-        refs
+        ids.into_iter()
+            .chain(self.decisions.iter().copied())
+            .map(record)
+            .collect()
     }
 
     pub(super) fn account(&self, now: Moment) -> (Vec<Sentence>, Vec<&'a Kept>) {

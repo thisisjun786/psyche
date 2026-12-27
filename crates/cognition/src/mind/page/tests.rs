@@ -267,5 +267,6 @@ fn verdict_repeat_counts_once_even_before_the_view_projects_it() {
     assert!(before.text.contains("total 25 L"));
     let p = PAGE.settled(&m, NOW).claims.remove(0);
     assert!(p.text.contains("total 15 L"));
-    assert_eq!(p.derived_from, [record(1), record(3)]);
+    // The total rests on the decision that merged two of the events.
+    assert_eq!(p.derived_from, [record(1), record(3), record(4)]);
 }

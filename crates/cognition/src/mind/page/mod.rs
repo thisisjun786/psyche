@@ -41,6 +41,9 @@ struct Draft<'a> {
     fresh: BTreeSet<u64>,
     repeats: repeats::Groups,
     verdicts: Vec<(u64, &'a Verdict)>,
+    /// Every decision about the reports read, including merged ones. The page
+    /// is drawn again when any of them is withdrawn.
+    decisions: Vec<u64>,
     history: bool,
 }
 
@@ -80,6 +83,15 @@ fn drafts(m: &Material, now: Moment) -> Vec<Draft<'_>> {
             k.claim.kind == Kind::Page && k.claim.holder == m.holder && k.replaced_by.is_none()
         });
         let mut rows: Vec<_> = related.filter(|k| eligible(k)).collect();
+        let read: BTreeSet<_> = rows.iter().map(|k| record(k.seq)).collect();
+        let decisions = known
+            .clone()
+            .filter(|(_, v)| {
+                v.standing != Standing::Together
+                    && (read.contains(&v.earlier) || read.contains(&v.later))
+            })
+            .map(|(id, _)| *id)
+            .collect();
         let repeats = repeats::fold(&mut rows, known.clone().map(|(_, v)| v));
         fresh.retain(|id| !repeats.folded.contains(&record(*id)));
         let refs: BTreeSet<_> = rows.iter().map(|k| record(k.seq)).collect();
@@ -110,6 +122,7 @@ fn drafts(m: &Material, now: Moment) -> Vec<Draft<'_>> {
                 rows,
                 fresh,
                 verdicts,
+                decisions,
             });
         }
     }

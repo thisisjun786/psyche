@@ -5,6 +5,27 @@ use psyche_outlets::outlets::Narrow;
 use psyche_permission::{Answer, Decision as Judgment};
 use psyche_record::tools::{Effect, LaunchError};
 
+// Restore the call the person actually saw. A Yes in the reducer can
+// also be the answer to an uncertainty question, which grants nothing.
+fn confirmed(items: &[Item], run: RunId, call: &Call, after: u64) -> bool {
+    let mut question = None;
+    for item in items.iter().filter(|item| item.run == run) {
+        match &item.event {
+            Entry::Question {
+                id,
+                call: draft,
+                why: QuestionWhy::Permission,
+                ..
+            } if draft == call => question = Some(*id),
+            Entry::QuestionClosed { id, yes } if Some(*id) == question => {
+                return *yes && item.seq > after;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 // An act number indexes one immutable call in this run. A positive answer
 // may be durable before Allowed. Once Allowed is written, only Checked(Not)
 // can return that outward act to judgment, advancing its revision by one.
@@ -18,6 +39,7 @@ fn renewable(items: &[Item], run: RunId, call: &Call, opened: u64) -> bool {
                 call: prior, why, ..
             } if prior.act.id == act.id => {
                 if *why != QuestionWhy::Permission
+                    || prior.act.kind != act.kind
                     || prior.tool != call.tool
                     || prior.args != call.args
                 {
@@ -26,7 +48,7 @@ fn renewable(items: &[Item], run: RunId, call: &Call, opened: u64) -> bool {
                 approved = false;
             }
             Entry::Loop(Input::Yes { id, rev }) if *id == act.id => {
-                approved = item.seq <= opened && *rev == act.rev;
+                approved = item.seq <= opened && *rev == act.rev && confirmed(items, run, call, 0);
             }
             Entry::Loop(Input::Allowed { id, rev }) if *id == act.id => {
                 allowed = (item.seq <= opened).then_some(*rev);
@@ -190,33 +212,25 @@ impl Driver {
                         .proposed(self.session.run(), a.id)
                         .is_none_or(|seq| seq <= self.opened);
                 let run = self.session.run();
-                let approved = self.run.acts[a.id as usize].1 == Mark::Answered
-                    && (!old_outward || items.iter().rev().take_while(|i| i.seq > self.opened).any(|i| {
-                        i.run == run && matches!(i.event, Entry::Loop(Input::Yes { id, rev }) if id == a.id && rev == a.rev)
-                    }));
+                let gate = &self.app.parts.gate;
+                let who = self.session.key();
+                let answered = self.run.acts[a.id as usize].1 == Mark::Answered;
+                let approved = answered
+                    && confirmed(items, run, &call, if old_outward { self.opened } else { 0 });
                 let renewed = old_outward
+                    && !approved
                     && matches!(objection, Narrow::NoObjection)
-                    && self.app.parts.gate.may_resume(self.session.key(), &call)
                     && renewable(items, run, &call, self.opened);
-                let answer =
-                    (approved || renewed).then(|| Answer::new(self.session.key(), run, &call));
-                let risk = a.kind == Kind::Outward
-                    && !self.run.accepted_risk(a)
-                    && risk::uncertain(items, &call);
+                let risk = a.kind == Kind::Outward && risk::uncertain(items, run, &call);
                 let decision = if !available || matches!(objection, Narrow::Deny(_)) {
                     Judgment::Denied
                 } else if let Some(first) = &opening.parent {
-                    self.app
-                        .parts
-                        .gate
-                        .decide_child(&first.parent, self.session.key(), run, call)
+                    gate.decide_child(&first.parent, who, run, call)
+                } else if renewed {
+                    gate.resume(who, run, call)
                 } else {
-                    self.app.parts.gate.decide(
-                        self.session.key(),
-                        self.session.run(),
-                        call,
-                        answer.as_ref(),
-                    )
+                    let answer = approved.then(|| Answer::new(who, run, &call));
+                    gate.decide(who, run, call, answer.as_ref())
                 };
                 let (id, rev) = (a.id, a.rev);
                 let event = match decision {
@@ -230,12 +244,13 @@ impl Driver {
                             self.ordered_slots(vec![], Some((a, Outcome::Blocked, text)))?;
                         return self.transition(Input::Denied { id, rev }, entries).await;
                     }
+                    _ if self.run.accepted_risk(a) => Input::Ask { id, rev },
                     _ if risk => Input::Unsure { id, rev },
                     Judgment::Ask => Input::Ask { id, rev },
                     Judgment::Allowed(_)
                         if !approved
                             && !renewed
-                            && (old_outward || matches!(objection, Narrow::Ask(_))) =>
+                            && (answered || old_outward || matches!(objection, Narrow::Ask(_))) =>
                     {
                         Input::Ask { id, rev }
                     }

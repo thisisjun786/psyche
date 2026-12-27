@@ -11,6 +11,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub trait Rules: Send + Sync {
     fn may(&self, who: &SessionKey, call: &Call, said_yes: bool) -> Option<bool>;
 
+    /// The host identifies acts in the person's name from its trusted tool
+    /// contract. Only the person's answer to this final draft can allow one.
+    fn in_persons_name(&self, _who: &SessionKey, _call: &Call) -> bool {
+        false
+    }
+
     /// A current, explicit grant the host would apply to a new question
     /// for this exact call. Never infer this from a previous approval.
     fn standing_grant(&self, _who: &SessionKey, _call: &Call) -> bool {
@@ -63,10 +69,17 @@ impl Answer {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Consent {
+    Policy,
+    Confirmed,
+    Renewed,
+}
+
 #[derive(Debug)]
 pub struct Allowed {
     gate: u64,
-    said_yes: bool,
+    consent: Consent,
     session: SessionKey,
     run: RunId,
     call: Call,
@@ -117,27 +130,55 @@ impl Gate {
     }
 
     pub fn may_resume(&self, who: &SessionKey, call: &Call) -> bool {
-        self.rules.may_resume(who, call)
+        !self.rules.in_persons_name(who, call) && self.rules.may_resume(who, call)
+    }
+
+    /// The caller must first verify the prior approval in the journal.
+    /// A new standing grant can lapse before the worker is released.
+    pub fn resume(&self, who: &SessionKey, run: RunId, call: Call) -> Decision {
+        let policy = self.policy(who, &call, Consent::Renewed);
+        self.verdict(who, run, call, Consent::Renewed, policy)
+    }
+
+    fn policy(&self, who: &SessionKey, call: &Call, consent: Consent) -> Option<bool> {
+        let valid = match consent {
+            Consent::Confirmed => true,
+            Consent::Policy => !self.rules.in_persons_name(who, call),
+            Consent::Renewed => self.may_resume(who, call),
+        };
+        match self
+            .rules
+            .may(who, call, valid && consent != Consent::Policy)
+        {
+            Some(true) if !valid => None,
+            other => other,
+        }
     }
 
     /// The adapter consumes the single-use token before it has a worker.
-    /// Keep a read-only check on the original decision until release.
+    /// Compare the worker's immutable final draft against the original grant.
+    /// A personal delivery must supply the draft again at release.
     pub fn recheck(
         &self,
         token: &Allowed,
         parent: Option<&SessionKey>,
-    ) -> impl Fn() -> bool + use<> {
+    ) -> impl Fn(Option<&Call>) -> bool + use<> {
         let gate = self.clone();
         let same_gate = self.id == token.gate;
         let who = token.session.clone();
         let call = token.call.clone();
-        let said_yes = token.said_yes;
+        let consent = token.consent;
         let parent = parent.cloned();
-        move || {
+        move |prepared| {
+            let exact = match prepared {
+                Some(actual) => actual == &call,
+                None => !gate.rules.in_persons_name(&who, &call),
+            };
             same_gate
+                && exact
                 && match &parent {
                     Some(parent) => gate.child_policy(parent, &who, &call),
-                    None => gate.rules.may(&who, &call, said_yes),
+                    None => gate.policy(&who, &call, consent),
                 } == Some(true)
         }
     }
@@ -147,6 +188,8 @@ impl Gate {
         if parent == child
             || parent.owner != child.owner
             || call.act.kind == Kind::Child
+            || self.rules.in_persons_name(parent, call)
+            || self.rules.in_persons_name(child, call)
             || !self.rules.may(child, call, false)?
         {
             return Some(false);
@@ -165,7 +208,7 @@ impl Gate {
         call: Call,
     ) -> Decision {
         let decision = self.child_policy(parent, child, &call);
-        self.verdict(child, run, call, false, decision)
+        self.verdict(child, run, call, Consent::Policy, decision)
     }
 
     pub fn decide(
@@ -182,8 +225,17 @@ impl Gate {
                 && a.rev == call.act.rev
                 && a.print == fingerprint(run, &call)
         });
-        let decision = self.rules.may(who, &call, said_yes);
-        self.verdict(who, run, call, said_yes, decision)
+        let consent = if said_yes {
+            Consent::Confirmed
+        } else {
+            Consent::Policy
+        };
+        let decision = self.policy(who, &call, consent);
+        // A stale answer must never silently fall back to a blanket grant.
+        if answer.is_some() && !said_yes && decision == Some(true) {
+            return Decision::Ask;
+        }
+        self.verdict(who, run, call, consent, decision)
     }
 
     fn verdict(
@@ -191,13 +243,13 @@ impl Gate {
         who: &SessionKey,
         run: RunId,
         call: Call,
-        said_yes: bool,
+        consent: Consent,
         decision: Option<bool>,
     ) -> Decision {
         match decision {
             Some(true) => Decision::Allowed(Allowed {
                 gate: self.id,
-                said_yes,
+                consent,
                 session: who.clone(),
                 run,
                 call,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-#[path = "live_tools/approval.rs"]
-mod approval;
 #[path = "live_tools/after_reuse.rs"]
 mod after_reuse;
+#[path = "live_tools/approval.rs"]
+mod approval;
 mod common;
 #[path = "live_tools/compaction.rs"]
 mod compaction;
@@ -243,6 +243,10 @@ struct Waiting {
 }
 
 impl Pending for Waiting {
+    fn final_call(&self) -> Option<&Call> {
+        Some(self.begun.call())
+    }
+
     fn identity(&self) -> Identity {
         if self.begun.call().tool == "read_fast" {
             Identity {
@@ -327,6 +331,14 @@ impl Running for Process {
 }
 
 impl Tools for Hands {
+    fn prerequisites(&self, begun: &Begun) -> Option<Vec<u64>> {
+        match begun.call().tool.as_str() {
+            "follow_up" => Some(vec![0]),
+            "unclear" => None,
+            _ => Some(vec![]),
+        }
+    }
+
     fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
         Box::pin(async move {
             assert_eq!(begun.call().args, ARGS);
@@ -405,7 +417,7 @@ fn fixture_with_store<M: Model + 'static, S: Store + 'static>(
         "read" | "stream" | "read_slow" | "read_denied" | "read_fast" | "read_limited" => {
             Kind::Read
         }
-        "send" | "send_slow" | "notify" => Kind::Outward,
+        "send" | "send_slow" | "notify" | "follow_up" | "unclear" => Kind::Outward,
         _ => panic!("unexpected tool {name}"),
     };
     (parts, model, counts)

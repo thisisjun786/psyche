@@ -62,6 +62,12 @@ impl Release<'_> {
 /// Drop (including cancellation or host death) must close the gate without
 /// acting. Only an explicit release matching this worker may open it.
 pub trait Pending: Send {
+    /// The exact frozen payload this worker will use. Required for actions
+    /// in the person's name, including immutable attachment versions.
+    fn final_call(&self) -> Option<&psyche_types::Call> {
+        None
+    }
+
     fn identity(&self) -> Identity;
     fn release(self: Box<Self>, permit: Release<'_>) -> Option<Box<dyn Running>>;
 }
@@ -121,6 +127,12 @@ pub enum Effect {
 pub type Survivors = Option<Vec<(u32, String)>>;
 
 pub trait Tools: Send + Sync {
+    /// Stable prerequisites from the host's plan, indexed by earlier act
+    /// number in this run. An unclear dependency holds outward work only.
+    fn prerequisites(&self, _begun: &Begun) -> Option<Vec<u64>> {
+        Some(Vec::new())
+    }
+
     /// Spawn behind a closed gate. Cancellation must also fail closed.
     fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>>;
 
@@ -170,12 +182,23 @@ impl<S: Store> Session<S> {
         let permitted = self
             .gate
             .recheck(&begun.allowed, child.map(|first| &first.parent));
-        if child.is_some_and(|first| !first.grant.tools.contains(&begun.call().tool))
-            || !permitted()
+        let ready = match tools.prerequisites(&begun) {
+            Some(ids) => ids
+                .into_iter()
+                .all(|id| id < act.id && self.checked.succeeded(run, id)),
+            None => act.kind == psyche_types::Kind::Read,
+        };
+        if !ready
+            || child.is_some_and(|first| !first.grant.tools.contains(&begun.call().tool))
+            || !permitted(Some(begun.call()))
         {
             return Err(LaunchError::Revoked);
         }
         let pending = tools.launch(begun).await.map_err(LaunchError::Spawn)?;
+        // Never leave a launch receipt for a draft already known to be refused.
+        if !permitted(pending.final_call()) {
+            return Err(LaunchError::Revoked);
+        }
         let receipt = Launched {
             run,
             act: act.id,
@@ -188,7 +211,7 @@ impl<S: Store> Session<S> {
             .map_err(|error| LaunchError::Refused(Refused::Store(error)))?;
         // Preparation and the durable write both yield. Dropping Pending
         // leaves the gate shut even if authority disappeared during either.
-        if !permitted() {
+        if !permitted(pending.final_call()) {
             return Err(LaunchError::Revoked);
         }
         match pending.release(Release(&receipt)) {
@@ -259,6 +282,9 @@ mod tests {
         log: Arc<Mutex<Vec<&'static str>>>,
         fail_sync: bool,
         confirm_stop: bool,
+        personal: bool,
+        withdraw_after_sync: bool,
+        prepared: Option<Call>,
     }
 
     impl Fake {
@@ -284,7 +310,11 @@ mod tests {
                 tool: "fake".into(),
                 args: "{}".into(),
             };
-            let Decision::Allowed(token) = gate.decide(session.key(), session.run(), call, None)
+            let answer = self
+                .personal
+                .then(|| psyche_permission::Answer::new(session.key(), session.run(), &call));
+            let Decision::Allowed(token) =
+                gate.decide(session.key(), session.run(), call, answer.as_ref())
             else {
                 panic!("expected permission")
             };
@@ -294,8 +324,12 @@ mod tests {
     }
 
     impl Rules for Fake {
+        fn in_persons_name(&self, _: &SessionKey, _: &Call) -> bool {
+            self.personal
+        }
+
         fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
-            Some(true)
+            Some(!self.withdraw_after_sync || !self.log.lock().unwrap().contains(&"synced"))
         }
     }
 
@@ -352,6 +386,10 @@ mod tests {
     }
 
     impl Pending for Waiting {
+        fn final_call(&self) -> Option<&Call> {
+            self.0.as_ref()?.prepared.as_ref()
+        }
+
         fn identity(&self) -> Identity {
             ID
         }
@@ -418,6 +456,45 @@ mod tests {
                 Effect::Happened
             })
         }
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_changed_personal_draft_cannot_be_released() {
+        for altered in [false, true] {
+            let mut fake = Fake {
+                personal: true,
+                ..Default::default()
+            };
+            let (mut session, begun) = fake.begin().await;
+            if altered {
+                fake.prepared = Some(Call {
+                    args: r#"{"recipient":"another"}"#.into(),
+                    ..begun.call().clone()
+                });
+            }
+            assert!(matches!(
+                session.launch(&fake, begun).await,
+                Err(LaunchError::Revoked)
+            ));
+            assert_eq!(*fake.log.lock().unwrap(), ["allowed", "pending", "closed"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn withdrawal_during_receipt_sync_keeps_the_gate_closed() {
+        let fake = Fake {
+            withdraw_after_sync: true,
+            ..Default::default()
+        };
+        let (mut session, begun) = fake.begin().await;
+        assert!(matches!(
+            session.launch(&fake, begun).await,
+            Err(LaunchError::Revoked)
+        ));
+        assert_eq!(
+            *fake.log.lock().unwrap(),
+            ["allowed", "pending", "synced", "closed"]
+        );
     }
 
     #[tokio::test]

@@ -25,7 +25,8 @@ This ceiling includes retained history for this workload. It is not a
 constant-space claim for arbitrary transcripts.
 
 Run the [paired gate](tests/gate/run.py) from the workspace root on Linux
-with a release build of the [legacy runtime](../../agent-runtime/README.md).
+with a separately built copy of the
+[legacy runtime from #294](https://github.com/thisisjun786/psyche/blob/f20d8625fff3bbd0b4aafc1063ed62bb7ec46d47/agent-runtime/README.md).
 The comparison is separate from CI so Rust tests need no legacy installation.
 
 ```sh

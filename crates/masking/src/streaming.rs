@@ -158,12 +158,11 @@ pub fn continues_line(text: &str) -> bool {
     {
         return true;
     }
-    // Only trailing YAML marks can bind a quoted field on the next line.
-    // A heading's colon and punctuation later in the prose cannot.
-    static MARKS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(&format!(r":(?:\s*{}){{1,2}}\z", super::YAML_MARK)).unwrap());
-    let line = tail.rsplit('\n').next().unwrap_or_default();
-    MARKS.is_match(line)
+    // A tag or anchor can stand on its own line, follow a colon directly,
+    // or follow a displayed line number. Leave its spelling to the writer.
+    tail.split_whitespace()
+        .next_back()
+        .is_some_and(|word| word.split([':', '|']).any(|s| s.starts_with(['!', '&'])))
 }
 
 /// Bytes a stream can forget after emitting unchanged, decided prose.

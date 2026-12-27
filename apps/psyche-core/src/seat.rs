@@ -35,7 +35,10 @@ impl<T: MemorySeat + DriverSeat + SessionSeat> AppSeat for T {}
 
 fn allows(engine: &str, _: &Owner, kind: &str) -> bool {
     match engine {
-        "completion" => matches!(kind, "edition" | "completed" | "give_up"),
+        "completion" => matches!(
+            kind,
+            "edition" | "completed" | "plan" | "artifact" | "give_up"
+        ),
         "world" => kind.starts_with("world_") || kind.starts_with("life_"),
         "moirai" => {
             // Keep the current journal and correction records until Moirai is replaced.

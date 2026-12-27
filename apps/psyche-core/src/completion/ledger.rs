@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! One immutable chain per owner and work ID: edition, completed, edition, ...
-use super::{Edition, Report, Result};
+//! One immutable chain per owner and work ID, shared by ordered and concurrent work.
+use super::{Edition, Output, Report, Result, orchestration::Plan};
 use crate::live::Wall;
 use psyche_model::Clock;
 use psyche_outlets::commit::{Claimed, Commit, Committed, Proposal, Step, StepKey};
@@ -26,10 +26,15 @@ pub(super) struct Log {
     retry: String,
     pub edition: Option<Edition>,
     pub history: Vec<Report>,
+    pub plan: Option<Plan>,
+    pub outputs: std::collections::BTreeMap<String, Output>,
 }
 
 impl Log {
-    fn next(&self) -> (&'static str, u64) {
+    pub(super) fn next(&self) -> (&'static str, u64) {
+        if self.plan.is_some() {
+            return ("artifact", self.seq.expect("recorded plan"));
+        }
         let revision = self.history.len() as u64 + 1;
         if self
             .edition
@@ -116,6 +121,14 @@ impl<'a> Ledger<'a> {
                 let body = &record.proposal.body.0;
                 match record.proposal.kind.as_str() {
                     "give_up" => log.retry = format!("/after/{}", record.seq),
+                    "plan" if (kind, revision) == ("edition", 1) => {
+                        log.plan = Some(serde_json::from_str(body).map_err(|_| "invalid plan")?);
+                    }
+                    "artifact" if kind == "artifact" => {
+                        let file: Output =
+                            serde_json::from_str(body).map_err(|_| "invalid artifact")?;
+                        log.outputs.insert(file.step.id.clone(), file);
+                    }
                     "edition" if kind == "edition" => {
                         let next: Edition =
                             serde_json::from_str(body).map_err(|_| "invalid edition")?;
@@ -152,18 +165,21 @@ impl<'a> Ledger<'a> {
         &self,
         kind: &str,
         revision: u64,
-        log: &Log,
-        prepare: impl FnOnce(u64) -> Result<T>,
+        log: &mut Log,
+        prepare: impl FnOnce(u64, &Log) -> Result<T>,
     ) -> Result<T> {
         // Each predecessor has just one possible successor key. Other work
         // under this owner can advance independently of this chain.
-        if (kind, revision) != log.next() {
+        // A plan reserves the same first key as an ordered edition. The
+        // same work ID can never acquire two meanings, even in a race.
+        let key_kind = if kind == "plan" { "edition" } else { kind };
+        if (key_kind, revision) != log.next() {
             return Err("work already recorded");
         }
         let step = Step {
             engine: ENGINE.into(),
             owner: self.owner.clone(),
-            key: StepKey(format!("{}/{kind}/{revision}{}", self.id, log.retry)),
+            key: StepKey(format!("{}/{key_kind}/{revision}{}", self.id, log.retry)),
             basis: log
                 .seq
                 .map(|seq| SourceRef {
@@ -201,7 +217,7 @@ impl<'a> Ledger<'a> {
             Claimed::Held(_) => return Err("work in progress"),
             Claimed::No(_) => return Err("work refused"),
         };
-        let prepared = prepare(claim.fence()).and_then(|value| {
+        let prepared = prepare(claim.fence(), log).and_then(|value| {
             let body = serde_json::to_string(&value).map_err(|_| "cannot encode work")?;
             Ok((value, Json(body)))
         });
@@ -219,7 +235,11 @@ impl<'a> Ledger<'a> {
             made_from: claim.step().basis.clone(),
         };
         match self.seat.commit(claim, vec![proposal]).await {
-            Ok(Committed::Written(records)) if records.len() == 1 => Ok(value),
+            Ok(Committed::Written(records)) if records.len() == 1 => {
+                log.seq = Some(records[0]);
+                log.retry.clear();
+                Ok(value)
+            }
             Ok(Committed::Already(_)) => Err("work already recorded; reopen it"),
             Ok(Committed::Refused(_)) => Err("work refused"),
             Ok(Committed::Written(_)) | Err(_) => Err("commit uncertain; reopen work to check"),

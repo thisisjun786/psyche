@@ -647,7 +647,15 @@ async fn a_restart_at_every_step_writes_the_same_ledger() {
     let expected = steady.records().await;
     assert!(count(&expected, "life_close") > 0);
     assert_eq!(restarted.records().await, expected);
-    assert_eq!(restarted.life().await, living.life().await.unwrap());
+    let before = living.life().await.unwrap();
+    assert_eq!(restarted.life().await, before);
+
+    // The running worker also lets go of a record that is withdrawn itself.
+    let last = expected.last().unwrap().seq;
+    seat.withdraw(&format!("record:{last}")).unwrap();
+    let after = living.life().await.unwrap();
+    assert_ne!(after, before);
+    assert_eq!(after, steady.life().await);
 }
 
 #[tokio::test]

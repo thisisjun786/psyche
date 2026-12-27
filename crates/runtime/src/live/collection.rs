@@ -118,6 +118,11 @@ impl Driver {
         stopping: bool,
     ) -> Result<(), Error> {
         let Completion { act, start, items } = done;
+        // A required failure leaves the launch open for recovery and must
+        // reach the parent even when the child uses an external worker.
+        if let Err(error @ (Error::Unavailable(_) | Error::Store(_))) = items {
+            return Err(error);
+        }
         // Keep the original launch pending across reopen and repeated stops.
         // A missing external journal or termination proof cannot be settled
         // as an ordinary unknown answer: that would lose the next recheck.

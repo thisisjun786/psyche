@@ -3,6 +3,7 @@
 //! model path and owns source visibility, accounting and the stop signal.
 pub use crate::drive::receipts::JudgmentReceipt;
 use crate::host::dispatch::{Clock, SystemClock};
+use crate::host::outbound::Privacy;
 use psyche_model::budget::{Budget, Charge, Completion, Permit, Task};
 use psyche_outlets::{At, BoxFuture, Cancel, judgment::*};
 use std::{
@@ -24,6 +25,7 @@ pub trait JudgmentHost: Send + Sync {
 pub struct JudgmentRunner {
     provider: Option<Arc<dyn JudgmentProvider>>,
     host: Arc<dyn JudgmentHost>,
+    hidden: Vec<String>,
     clock: SystemClock,
     outage: Cancel,
     alert: Once,
@@ -32,14 +34,24 @@ pub struct JudgmentRunner {
 
 impl JudgmentRunner {
     pub fn new(provider: Option<Arc<dyn JudgmentProvider>>, host: Arc<dyn JudgmentHost>) -> Self {
+        if provider.is_some() {
+            Privacy::prepare();
+        }
         Self {
             provider,
             host,
+            hidden: Vec::new(),
             clock: SystemClock::default(),
             outage: Cancel::default(),
             alert: Once::new(),
             budget: None,
         }
+    }
+
+    /// Apply the product's hidden literals to judgment requests as well.
+    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
+        self.hidden = hidden;
+        self
     }
 
     /// Share the host's judgment allowance across provider calls.
@@ -91,6 +103,9 @@ impl JudgmentRunner {
                 questions.push(q);
             }
         }
+        Privacy(&self.hidden)
+            .judgments(&mut questions)
+            .map_err(|_| JudgmentError::InvalidRequest)?;
         let cap = provider.batch_cap().get();
         for (offset, (chunk, indices)) in
             questions.chunks(cap).zip(positions.chunks(cap)).enumerate()

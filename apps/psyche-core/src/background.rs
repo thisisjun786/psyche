@@ -4,10 +4,11 @@ use crate::live::Wall;
 use psyche_model::Clock;
 #[cfg(test)]
 use psyche_outlets::commit::Commit;
-use psyche_outlets::run::{Worker, WorkerError};
+use psyche_outlets::run::Worker;
 #[cfg(test)]
 use psyche_runtime::drive::seat::FileSeat;
 use psyche_runtime::{
+    Live, Module,
     drive::{Driver, DriverSeat, Outcome, Runner},
     host::private::PrivateHost,
 };
@@ -15,7 +16,7 @@ use psyche_types::{At, Cancel, Committed, Owner, Refusal};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     runtime::Runtime,
-    sync::{Notify, watch},
+    sync::watch,
     task::JoinHandle,
     time::{Instant, sleep_until},
 };
@@ -28,26 +29,16 @@ mod tests;
 mod world;
 
 // Independent of the seat's try limit: an unavailable model refunds its try.
-const DRAIN_FAILURES: u32 = 3;
+const MAX_FAILURES: u32 = Live::WORKER_FAILURE_LIMIT;
 
 const MODEL_REFUSED: &str = "model refused the request";
 
-async fn planned_wake(
-    worker: &dyn Worker,
-    owner: &Owner,
-    scanned_at: At,
-    clock: &dyn Clock,
-    overdue_secs: &mut u64,
-) -> Result<(), WorkerError> {
-    // A deadline can pass during selection. Ask from the time next saw.
-    let Some(at) = worker.wake_at(owner, scanned_at).await? else {
-        return std::future::pending().await;
-    };
+async fn planned_wake(at: At, scanned_at: At, clock: &dyn Clock, overdue_secs: &mut u64) {
     if at <= scanned_at {
         // A quiet worker can keep returning the same overdue time.
         tokio::time::sleep(Duration::from_secs(*overdue_secs)).await;
         *overdue_secs = (*overdue_secs * 2).min(60);
-        return Ok(());
+        return;
     }
     *overdue_secs = 1;
     // Limit the delay after suspend or a forward jump. A backwards jump
@@ -55,7 +46,7 @@ async fn planned_wake(
     loop {
         let remaining = at.0.saturating_sub(clock.now().0);
         if remaining == 0 {
-            return Ok(());
+            return;
         }
         tokio::time::sleep(Duration::from_millis(remaining.min(60_000))).await;
     }
@@ -67,31 +58,35 @@ fn pending(worker: &str, reason: &str, attempts: u32) {
     );
 }
 
-// The driver's cancellation flag alone cannot wake a sleeping job.
-#[derive(Clone, Default)]
-pub(crate) struct Stop {
-    token: Cancel,
-    signal: Arc<Notify>,
+struct WorkerRun {
+    live: Option<Live>,
+    cancel: Cancel,
+    module: Module,
 }
 
-impl Stop {
-    pub fn cancel(&self) {
-        self.token.cancel();
-        self.signal.notify_waiters();
+impl WorkerRun {
+    fn stop(&self, cause: Module) {
+        if let Some(live) = &self.live {
+            live.health().stop(cause);
+        }
+        self.cancel.cancel();
     }
+}
 
-    async fn cancelled(&self) {
-        let notified = self.signal.notified();
-        if !self.token.is_cancelled() {
-            notified.await;
+impl Drop for WorkerRun {
+    fn drop(&mut self) {
+        // Tokio catches a panic long before the host joins the job at shutdown.
+        if std::thread::panicking() {
+            self.stop(self.module);
         }
     }
 }
 
 pub(crate) struct Background {
     pub wake: watch::Sender<()>,
-    pub cancel: Stop,
+    pub cancel: Cancel,
     pub wait: bool,
+    pub live: Option<Live>,
     pub window_seconds: Option<std::num::NonZeroU64>,
     jobs: Vec<JoinHandle<()>>,
 }
@@ -100,8 +95,9 @@ impl Background {
     pub fn new(wait: bool) -> Self {
         Self {
             wake: watch::channel(()).0,
-            cancel: Stop::default(),
+            cancel: Cancel::default(),
             wait,
+            live: None,
             window_seconds: None,
             jobs: Vec::new(),
         }
@@ -141,24 +137,39 @@ impl Background {
         clock: impl Clock + 'static,
     ) {
         let mut wakes = self.wake.subscribe();
-        let cancel = self.cancel.clone();
         let report_wait = self.wait;
         let window = self.window_seconds;
-        self.jobs.push(rt.spawn(async move {
-            if seat.start(worker.name()).await.is_err() {
-                eprintln!("psyche: cannot start {} in engine storage", worker.name());
+        let mut run = WorkerRun {
+            live: self.live.clone(),
+            cancel: self.cancel.clone(),
+            module: Module::Icarus,
+        };
+        let job = async move {
+            run.module = match worker.name() {
+                "moirai" => Module::Moirai,
+                "world" => Module::Cradle,
+                _ => Module::Icarus,
+            };
+            let module = run.module;
+            let cancel = &run.cancel;
+            let live = run.live.as_ref();
+            let mut repair = live.is_some_and(|live| live.pending_repair(module));
+            if cancel.is_cancelled() {
                 return;
+            }
+            if seat.start(worker.name()).await.is_err() {
+                return run.stop(Module::Mnemosyne);
             }
             if PROCESS_START {
                 let name = worker.name();
                 match seat.halted(name, &owner).await {
                     Ok(Some(_)) => {
                         if seat.resume(name, &owner).await.is_err() {
-                            eprintln!("psyche: could not resume {name} at startup");
+                            return run.stop(Module::Mnemosyne);
                         }
                     }
                     Ok(None) => {}
-                    Err(_) => eprintln!("psyche: could not check whether {name} stopped at startup"),
+                    Err(_) => return run.stop(Module::Mnemosyne),
                 }
             }
             let driver = Driver {
@@ -171,9 +182,10 @@ impl Background {
             let mut held: Option<(At, Instant)> = None;
             let mut refused_until = None;
             let mut overdue_secs = 1;
+            let mut failures = 0_u32;
+            let mut first = true;
             'wake: loop {
-                let mut failures = 0_u32;
-                while !cancel.token.is_cancelled() {
+                while !cancel.is_cancelled() {
                     let started = Instant::now();
                     let mut now = clock.now();
                     // A backwards wall jump cannot renew the same lease.
@@ -182,7 +194,7 @@ impl Background {
                     {
                         now = now.max(until);
                     }
-                    let result = driver.work(&worker, now, &cancel.token).await;
+                    let result = driver.work(&worker, now, cancel).await;
                     if result.lost_receipts != 0 {
                         eprintln!(
                             "psyche: missing {} usage receipts for {}",
@@ -192,18 +204,30 @@ impl Background {
                     }
                     let previous = held.take();
                     let prior_refusal = refused_until.take();
-                    let exhausted = failures >= DRAIN_FAILURES - 1;
+                    let cause = match result.outcome {
+                        Outcome::ModelFailed(_) => Module::Gateway,
+                        Outcome::Unsure(_) => Module::Mnemosyne,
+                        _ => module,
+                    };
                     let (reason, stop_on_close) = match result.outcome {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
                         | Outcome::Already => {
+                            if (first || failures > 0)
+                                && let Some(live) = live
+                                && live.worker_progress(module, Ok(())).await.is_err()
+                            {
+                                return run.stop(Module::Mnemosyne);
+                            }
+                            repair = false;
+                            first = false;
                             failures = 0;
                             overdue_secs = 1;
                             tokio::task::yield_now().await;
                             continue;
                         }
                         Outcome::Quiet => {
-                            // A wake or shutdown also interrupts the schedule lookup.
-                            tokio::select! {
+                            // A deadline can pass during selection. Ask from the time next saw.
+                            let schedule = tokio::select! {
                                 biased;
                                 _ = cancel.cancelled() => return,
                                 wake = wakes.changed() => match wake {
@@ -213,11 +237,37 @@ impl Background {
                                     }
                                     Err(_) => return,
                                 },
-                                result = planned_wake(&worker, &owner, now, &clock, &mut overdue_secs) => match result {
-                                    Ok(()) => continue 'wake,
-                                    Err(_) => ("worker could not schedule work", exhausted),
-                                },
+                                result = worker.wake_at(&owner, now) => result,
+                            };
+                            if let Ok(at) = schedule {
+                                // An idle scan confirms progress only after the schedule
+                                // lookup succeeds. A wake by itself leaves the streak intact.
+                                if (first || failures > 0)
+                                    && let Some(live) = live
+                                    && live.worker_progress(module, Ok(())).await.is_err()
+                                {
+                                    return run.stop(Module::Mnemosyne);
+                                }
+                                repair = false;
+                                first = false;
+                                failures = 0;
+                                let Some(at) = at else { break };
+                                tokio::select! {
+                                    _ = cancel.cancelled() => return,
+                                    wake = wakes.changed() => {
+                                        if wake.is_err() { return; }
+                                        overdue_secs = 1;
+                                    }
+                                    _ = planned_wake(at, now, &clock, &mut overdue_secs) => {}
+                                }
+                                continue 'wake;
                             }
+                            ("worker could not schedule work", false)
+                        }
+                        Outcome::Yielded | Outcome::Cancelled
+                            if repair && !cancel.is_cancelled() =>
+                        {
+                            return run.stop(module);
                         }
                         Outcome::Yielded => break,
                         Outcome::Held(until) => {
@@ -257,22 +307,14 @@ impl Background {
                             }
                             continue;
                         }
-                        Outcome::TimedOut => {
-                            eprintln!(
-                                "psyche: {} ran out of time before a model call",
-                                worker.name()
-                            );
-                            // Reclaim if expired, otherwise Held supplies the deadline.
-                            tokio::task::yield_now().await;
-                            continue;
-                        }
+                        Outcome::TimedOut => ("ran out of time before a model call", false),
                         Outcome::Cancelled => return,
                         Outcome::Halted(_) => {
                             eprintln!(
                                 "psyche: {} stopped after three consecutive give-ups. Open psyche again to retry with new work.",
                                 worker.name()
                             );
-                            return;
+                            return run.stop(module);
                         }
                         // The seat counts unreadable answers through to give-up.
                         Outcome::Unreadable => ("unreadable answer", false),
@@ -281,10 +323,19 @@ impl Background {
                             refused_until = Some(until);
                             (MODEL_REFUSED, true)
                         }
-                        Outcome::BudgetDeferred(psyche_types::BudgetStop::Busy) => ("background model busy", false),
+                        // A deferred probe cannot certify an exhausted worker as healthy.
+                        Outcome::BudgetDeferred(_) if repair => return run.stop(module),
+                        Outcome::BudgetDeferred(psyche_types::BudgetStop::Busy) => {
+                            ("background model busy", false)
+                        }
                         Outcome::BudgetDeferred(reason) => {
-                            eprintln!("psyche: {} deferred by background budget ({reason:?}). Leaving work pending.", worker.name());
-                            let Some(seconds) = window.filter(|_| reason != psyche_types::BudgetStop::Unconfirmed) else {
+                            eprintln!(
+                                "psyche: {} deferred by background budget ({reason:?}). Leaving work pending.",
+                                worker.name()
+                            );
+                            let Some(seconds) =
+                                window.filter(|_| reason != psyche_types::BudgetStop::Unconfirmed)
+                            else {
                                 return;
                             };
                             let width = seconds.get().saturating_mul(1000);
@@ -295,20 +346,54 @@ impl Background {
                                 _ = tokio::time::sleep(Duration::from_millis(delay)) => continue 'wake,
                             }
                         }
-                        Outcome::ModelFailed(_) => ("model unavailable", exhausted),
-                        Outcome::Worker(_) => ("worker could not select work", exhausted),
-                        Outcome::Unsure(_) => ("engine storage could not confirm the step", exhausted),
+                        Outcome::ModelFailed(_) => ("model unavailable", false),
+                        Outcome::Worker(_) => ("worker could not select work", false),
+                        Outcome::Unsure(_) => ("engine storage could not confirm the step", false),
                         // Ask for fresh work, never replay a rejected or uncertain write.
                         Outcome::Refused(reason)
                         | Outcome::Committed(Committed::Refused(reason)) => match reason {
-                            Refusal::Stopped => return,
+                            Refusal::Stopped => return run.stop(module),
                             Refusal::Changed
                             | Refusal::NotHeld
                             | Refusal::Withdrawn
                             | Refusal::NotAllowed
-                            | Refusal::Invalid => ("step refused", exhausted),
+                            | Refusal::Invalid => ("step refused", false),
                         },
                     };
+                    // A failed probe leaves the exhausted streak intact, even for
+                    // failures that would normally count only against a seat claim.
+                    if repair {
+                        return run.stop(cause);
+                    }
+                    // Unreadable and refused answers retain a counted seat claim.
+                    // Connection and selection failures have no such receipt.
+                    // A withdrawn or superseded proposal also needs a fresh
+                    // selection. It says nothing about engine availability.
+                    if !matches!(
+                        result.outcome,
+                        Outcome::Unreadable
+                            | Outcome::ModelRefused(..)
+                            | Outcome::BudgetDeferred(_)
+                            | Outcome::Refused(
+                                Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn
+                            )
+                            | Outcome::Committed(Committed::Refused(
+                                Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn
+                            ))
+                    ) {
+                        let attempts = if let Some(live) = live {
+                            match live.worker_progress(module, Err(cause)).await {
+                                Ok(attempts) => attempts,
+                                Err(_) => return run.stop(Module::Mnemosyne),
+                            }
+                        } else {
+                            failures.saturating_add(1)
+                        };
+                        if attempts >= MAX_FAILURES {
+                            return run.stop(cause);
+                        }
+                        failures = attempts - 1;
+                    }
                     if failures == 0 {
                         eprintln!(
                             "psyche: {} could not finish its step ({reason}). Will ask again.",
@@ -336,6 +421,22 @@ impl Background {
                 }
                 overdue_secs = 1;
             }
+        };
+        let health = self.live.as_ref().map(Live::health);
+        let cancel = self.cancel.clone();
+        self.jobs.push(rt.spawn(async move {
+            let Some(health) = health else {
+                return job.await;
+            };
+            // Stop independently of the event reader. Let an in-flight driver
+            // release its claim and account for usage after signalling cancellation.
+            tokio::pin!(job);
+            tokio::select! {
+                biased;
+                _ = health.stopped() => cancel.cancel(),
+                () = &mut job => return,
+            }
+            job.await;
         }));
     }
 

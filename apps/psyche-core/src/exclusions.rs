@@ -48,6 +48,10 @@ impl Exclusions {
         Ok(this)
     }
 
+    pub(crate) fn hidden(&self) -> &[String] {
+        &self.hidden
+    }
+
     // User-provided summaries are another durable input. Their contents
     // cannot release a rule or authorize a transient model send.
     pub(crate) fn summary(&self, text: String) -> Result<String, &'static str> {
@@ -124,6 +128,14 @@ impl Exclusions {
         }
         if configured && !turn.values.is_empty() {
             return Err("Cannot use a hidden setting in a private answer. Nothing sent.");
+        }
+        // The one-answer adapter adds these digits after the runtime has
+        // checked the ordinary request. Screen them before staging a send.
+        if !turn.values.is_empty() {
+            let values = turn.values.join(", ");
+            if self.mask(&values) != values {
+                return Err("Cannot use a protected number in a private answer. Nothing sent.");
+            }
         }
         if kinds != before {
             self.publish(&kinds).map_err(|_| UNAVAILABLE)?;

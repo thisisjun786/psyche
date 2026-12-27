@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use psyche_outlets::worker::{Progress, Protocol};
-use psyche_runtime::{Decision, Live, Stopped as StopStatus, advice, external};
+use psyche_runtime::{Decision, Live, Module, Stopped as StopStatus, advice, external};
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::{sync::mpsc, time::timeout};
 
-struct Propose(&'static str);
+struct Propose(&'static str, Arc<AtomicBool>);
 
 impl Model for Propose {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
@@ -20,8 +21,9 @@ impl Model for Propose {
         Box::pin(async move {
             let text = std::str::from_utf8(&wire.bytes).unwrap();
             let parent = text.contains("assign report");
-            if !parent && text.contains("tool_result") {
+            if !parent && text.contains("tool_result") && !self.1.load(Ordering::SeqCst) {
                 match self.0 {
+                    "refused" => return Err(ModelError::Refused("refused".into())),
                     "offline" => return Err(ModelError::Fatal("offline".into())),
                     "exhaust" => return Err(ModelError::Later { after_ms: Some(1) }),
                     _ => {}
@@ -104,6 +106,7 @@ struct Scene {
     progress: mpsc::Receiver<Progress>,
     key: SessionKey,
     answers: Arc<ChildAnswers>,
+    repaired: Arc<AtomicBool>,
 }
 
 impl Scene {
@@ -120,7 +123,12 @@ impl Scene {
         let state = root.join("state");
         fs::create_dir(&state).unwrap();
         let gate = Gate::new(Box::new(Policy(state.clone(), mode == "revoke")));
-        let mut parts = Parts::new(Arc::new(Propose(mode)), gate, move |key| {
+        let repaired = Arc::new(AtomicBool::new(false));
+        let model = Arc::new(Propose(mode, repaired.clone()));
+        let mut parts = Parts::new(model, gate, move |key| {
+            if mode == "missing-store" && key.name != "parent" {
+                return Err(StoreError::Unsure("child store unavailable".into()));
+            }
             FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
         });
         let (send, progress) = mpsc::channel(8);
@@ -177,7 +185,31 @@ impl Scene {
             progress,
             key,
             answers,
+            repaired,
         }
+    }
+
+    async fn expect_stop(&self, cause: Module) {
+        let mut events = self.live.events_after(0);
+        let failure = timeout(Duration::from_secs(5), async {
+            loop {
+                match events.recv().await.unwrap().kind {
+                    EventKind::Failure(text) => break text,
+                    EventKind::Text(_) | EventKind::Ended { .. } => panic!("unexpected answer"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(failure, cause.cause());
+        assert!(self.live.close().await.is_err());
+        let parent = journal(self.dir.path(), self.key.clone()).await;
+        assert!(
+            !parent
+                .iter()
+                .any(|i| matches!(i.event, Entry::ChildSettled(_) | Entry::Ended { .. }))
+        );
     }
 
     async fn finish(&self) -> Vec<Item> {
@@ -444,18 +476,46 @@ fn supervisor_confines_real_workers() {
 }
 
 #[tokio::test]
+async fn missing_external_child_storage_stops_the_parent_before_release() {
+    let mut scene = Scene::start("missing-store", Protocol::JsonLines).await;
+    scene.expect_stop(Module::Mnemosyne).await;
+    assert!(scene.progress.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn child_prose_or_model_failure_cannot_replace_a_verified_receipt() {
     for (mode, outcome) in [
         ("skip", ChildHow::Failed),
         ("masked", ChildHow::Unknown),
         ("ok", ChildHow::Done),
+        ("refused", ChildHow::Done),
         ("offline", ChildHow::Done),
         ("exhaust", ChildHow::Done),
         ("limit", ChildHow::Done),
         ("truncated", ChildHow::Done),
     ] {
-        let scene = Scene::start(mode, Protocol::JsonLines).await;
+        let mut scene = Scene::start(mode, Protocol::JsonLines).await;
+        if matches!(mode, "offline" | "exhaust") {
+            scene.expect_stop(Module::Gateway).await;
+            let progress = scene.progress.try_recv().unwrap();
+            let saved = journal(scene.dir.path(), progress.session).await;
+            assert_eq!(result(&saved).0, How::Done);
+            scene.repaired.store(true, Ordering::SeqCst);
+            scene.live = scene
+                .app
+                .open(
+                    scene.key.clone(),
+                    scene.settings.clone(),
+                    Open::Resume,
+                    None,
+                )
+                .await
+                .unwrap();
+        }
         let child = scene.finish().await;
+        if matches!(mode, "offline" | "exhaust") {
+            assert!(scene.progress.try_recv().is_err(), "worker ran twice");
+        }
         let parent = journal(scene.dir.path(), scene.key.clone()).await;
         let settled = parent
             .iter()

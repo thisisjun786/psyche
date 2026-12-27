@@ -9,6 +9,7 @@ pub(super) struct Tiers {
     pub budget: Arc<Budget>,
     gateway: Gateway,
     receipts: Arc<FileReceipts>,
+    hidden: Vec<String>,
 }
 
 fn amount(name: &str) -> Result<Option<u64>, Failure> {
@@ -76,6 +77,7 @@ impl Tiers {
             budget: Arc::new(budget),
             gateway,
             receipts: Arc::new(FileReceipts::at(dir)),
+            hidden: hidden.to_vec(),
         })
     }
 
@@ -94,10 +96,9 @@ impl Tiers {
     }
 
     pub fn host(&self, task: Task) -> Arc<PrivateHost> {
-        Arc::new(PrivateHost::recording(
-            self.background(task),
-            4096,
-            self.receipts.clone(),
-        ))
+        Arc::new(
+            PrivateHost::recording(self.background(task), 4096, self.receipts.clone())
+                .with_hidden(self.hidden.clone()),
+        )
     }
 }

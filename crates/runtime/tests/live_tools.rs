@@ -30,6 +30,8 @@ mod masking;
 mod notices;
 #[path = "live_tools/renew.rs"]
 mod renew;
+#[path = "live_tools/required.rs"]
+mod required;
 #[path = "live_tools/storage.rs"]
 mod storage;
 #[path = "live_tools/survivors.rs"]
@@ -226,7 +228,9 @@ impl Model for Script {
 #[derive(Default)]
 struct Counts {
     pause_at_receipt: std::sync::atomic::AtomicBool,
+    pause_after: std::sync::Mutex<Option<&'static str>>,
     syncs: AtomicUsize,
+    during_launch: std::sync::Mutex<Option<psyche_runtime::Live>>,
     launches: AtomicUsize,
     releases: AtomicUsize,
     ledger: std::sync::Mutex<Vec<String>>,
@@ -348,6 +352,17 @@ impl Tools for Hands {
         Box::pin(async move {
             assert_eq!(begun.call().args, ARGS);
             self.counts.launches.fetch_add(1, SeqCst);
+            let live = self.counts.during_launch.lock().unwrap().take();
+            if let Some(live) = live {
+                assert_eq!(
+                    live.worker_progress(
+                        psyche_runtime::Module::Cradle,
+                        Err(psyche_runtime::Module::Cradle)
+                    )
+                    .await,
+                    Ok(3)
+                );
+            }
             Ok(Box::new(Waiting {
                 journal: self.journal.clone(),
                 counts: self.counts.clone(),
@@ -387,8 +402,10 @@ impl Store for Counted {
         Box::pin(async move {
             let seq = self.file.append(writer, after, lines).await?;
             self.counts.syncs.fetch_add(1, SeqCst);
-            if self.counts.pause_at_receipt.load(SeqCst)
-                && lines.iter().any(|line| line.0.contains(r#""launched""#))
+            let pause = *self.counts.pause_after.lock().unwrap();
+            if (self.counts.pause_at_receipt.load(SeqCst)
+                && lines.iter().any(|line| line.0.contains(r#""launched""#)))
+                || pause.is_some_and(|marker| lines.iter().any(|line| line.0.contains(marker)))
             {
                 self.counts.first_started.notify_one();
                 self.counts.last_finished.notified().await;

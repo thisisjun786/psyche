@@ -61,7 +61,7 @@ impl Group {
             .join_next()
             .await
             .expect("nonempty group")
-            .map_err(|_| Error::Invalid("child worker failed"))?;
+            .map_err(|_| Error::Unavailable(Module::Icarus))?;
         self.running.remove(&done.act.id);
         Ok(done)
     }

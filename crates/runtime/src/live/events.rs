@@ -112,6 +112,7 @@ struct RunState {
     unread: Vec<(psyche_types::MessageId, psyche_types::Delivery)>,
     placed: std::collections::HashSet<psyche_types::MessageId>,
     hidden: std::collections::HashSet<QuestionId>,
+    publication: Option<super::Publication>,
 }
 
 impl RunState {
@@ -174,7 +175,11 @@ impl Projector {
         lines: &[psyche_types::Json],
         caller: [usize; 2],
     ) -> Vec<Event> {
-        for line in lines.iter().skip(self.seen_lines) {
+        for (index, line) in lines.iter().enumerate().skip(self.seen_lines) {
+            if let Some((run, decision)) = super::Publication::read(index, line) {
+                self.runs.entry(run).or_default().publication = Some(decision);
+                continue;
+            }
             if !line.0.contains("take-back ") {
                 continue;
             }
@@ -200,10 +205,33 @@ impl Projector {
         let mut events = Vec::new();
         for (item_index, item) in items.iter().enumerate().skip(self.seen_items) {
             let run = self.runs.entry(item.run).or_default();
+            let mut discard = false;
+            let seq = if matches!(
+                item.event,
+                Entry::Ended {
+                    answer: Some(_),
+                    ..
+                }
+            ) {
+                match run.publication {
+                    Some(super::Publication::Pending) => {
+                        self.seen_items = item_index;
+                        return events;
+                    }
+                    Some(super::Publication::Released(seq)) => seq,
+                    Some(super::Publication::Discarded(seq)) => {
+                        discard = true;
+                        seq
+                    }
+                    None => item.seq,
+                }
+            } else {
+                item.seq
+            };
             let mut emit = |kind| {
                 events.push(Event {
                     run: item.run,
-                    seq: Some(item.seq),
+                    seq: Some(seq),
                     kind,
                 })
             };
@@ -296,8 +324,12 @@ impl Projector {
                         });
                     }
                     emit(EventKind::Ended {
-                        why: why.clone(),
-                        answer: answer.clone(),
+                        why: if discard {
+                            "Stopped".into()
+                        } else {
+                            why.clone()
+                        },
+                        answer: if discard { None } else { answer.clone() },
                     });
                 }
                 _ => {}
@@ -419,6 +451,8 @@ mod tests {
     async fn reissued_question_neither_hides_later_output_nor_repeats_on_replay() {
         let history = revised_questions_and_late_output();
         let live = Live {
+            health: crate::RunHealth::new(false, false),
+            workers: std::sync::Arc::default(),
             hidden: Default::default(),
             tx: mpsc::unbounded_channel().0,
             slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),

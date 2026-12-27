@@ -93,12 +93,27 @@ impl Copies {
     // Host recovery stores a few control records in the legacy note slot.
     // A phrase like "workers gone" or an act number is not a quotation there.
     pub(super) fn raw_note(&self, note: &mut String) {
-        if matches!(note.as_str(), "parked" | "workers gone")
-            || ["survivor ", "take-back "].iter().any(|prefix| {
-                note.strip_prefix(prefix)
-                    .is_some_and(|s| s.parse::<u64>().is_ok())
-            })
-        {
+        use crate::publication::{DISCARDED, PENDING, RELEASED};
+        if matches!(
+            note.as_str(),
+            "parked"
+                | "workers gone"
+                | "requires Moirai"
+                | "requires Cradle"
+                | PENDING
+                | RELEASED
+                | DISCARDED
+        ) || [
+            "survivor ",
+            "take-back ",
+            "world failures ",
+            "memory failures ",
+        ]
+        .iter()
+        .any(|prefix| {
+            note.strip_prefix(prefix)
+                .is_some_and(|s| s.parse::<u64>().is_ok())
+        }) {
             return;
         }
         if let Some((id, output)) = note

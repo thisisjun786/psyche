@@ -29,6 +29,10 @@ and the writer can be used separately and do not share configuration.
 words, visible notes, answers and full masked results. It excludes internal
 reasoning, private notes, checkpoints and withdrawn notes. `receipts(&key)`
 returns attempts unchanged, including missing counts and times.
+When a host marks an answer pending, readers wait for a release receipt
+before showing the answer or offering the exchange to memory. A fork
+cannot copy a pending answer. After a stop, it copies only the stopped
+outcome. The writer retains the private response for recovery.
 Readers take no lock, read up to the initial file length and leave an
 unterminated batch untouched. A damaged complete line fails the read.
 

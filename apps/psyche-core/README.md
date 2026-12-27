@@ -274,8 +274,12 @@ By default `run` cancels pending work once the answer is recorded.
 The next start with that engine enabled resumes unfinished work.
 `--wait-engines` gives workers time to finish. If a previous process died
 during a step, this option reports the lease deadline on stderr and waits
-to retry. An open chat also retries without another message. A failed step
-does not change the conversation's exit code.
+to retry. Temporary lookup and worker failures get up to two retries with
+longer waits. Restarting preserves the recorded failure count. A required
+engine that cannot recover stops the run, including outward actions.
+Psyche names the failing part in a system error. Repair it and resume the
+same session to continue from the last confirmed record. An uncertain
+outward action must be checked before it can run again.
 
 The optional Cradle simulation is off by default. Select `--engines pieria,moirai,cradle` to
 include it. It stays idle without a plan. For a meeting, put a JSON
@@ -309,8 +313,8 @@ be strictly earlier than `close`. All times are Unix milliseconds.
 ]
 ```
 
-A missing or repeated day name disables Cradle for that start. Psyche
-prints a warning and continues the conversation.
+A missing or repeated day name stops startup when Cradle is enabled.
+Correct the plan before resuming.
 
 Use an object instead of an array for characters who choose their own
 days. They wake, make plans, meet and sleep while Psyche is open. A long
@@ -332,7 +336,7 @@ from midnight, and `utc_offset_min` says how far local time is from UTC.
 
 `travel_min`, `ties`, `seeds`, `promises` and a character's `knows` are
 optional. Keep the file unchanged once the first day has begun. A name or
-place that does not exist disables Cradle for that start.
+place that does not exist prevents startup with Cradle enabled.
 
 To connect the village to a conversation, include the agent you talk to
 in `cast`. The built-in agent uses the ID `core`. For example, change Ari's
@@ -344,8 +348,9 @@ your words, `cradle.heard` can add news whose sources have not already
 been shared in this owner's conversations. Delegated tasks receive no
 village notes and their journals do not count as delivery. These private model notes are
 appended to the journal. Reopening preserves the recorded prefix and
-does not add another opening note. A missing, broken or slow village
-does not prevent a reply.
+does not add another opening note. A new session without a plan leaves
+Cradle idle. If a run started with an active world, it needs that world
+to resume. A failed or timed-out startup stops the run.
 
 The village receives the time of each exchange's first end and a stable
 identifier, without the words or answer. A fork can finish an exchange
@@ -374,6 +379,11 @@ specifying a different `--model` or `--effort` gives code 2.
 The model reads the new text at the next safe boundary, after pending
 work settles and before the next model request.
 One invocation waits for the run to finish and all input to be read.
+
+If a worker failed after the answer was saved but before it appeared,
+Psyche holds the answer and declines new input. Use `psyche resume first`
+without a new prompt. After the worker confirms recovery, Psyche delivers
+the saved answer once. Stopping the run discards the held answer.
 
 If a command you ran directly in the session outlives Psyche, reopening leaves it
 running and reports its outcome as unknown. You can send messages and
@@ -463,6 +473,8 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 “My room number is 4417, use it but don't keep it” lets the parent model
 use those digits for one text answer. Core omits them from the journal and
 blocks tool calls for that answer. The provider still receives the digits.
+If the digits match a protected number such as a payment card, Core
+rejects the request before contacting the provider.
 The rule applies to later labeled room numbers, locker numbers or door codes
 of the same kind for this owner in this sessions folder. Use a single group
 of digits immediately after the label. Unlabeled numbers, paraphrases and

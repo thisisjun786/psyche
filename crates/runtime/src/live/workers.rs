@@ -12,6 +12,65 @@ use std::{
 };
 use tokio::{sync::oneshot, task::JoinHandle};
 
+// The journal owns the single-use release capability. Check health at
+// delivery, after both tool preparation and the durable receipt write.
+struct Gated<'a>(&'a dyn Tools, &'a crate::RunHealth);
+struct PendingGate(Box<dyn psyche_record::tools::Pending>, crate::RunHealth);
+
+impl psyche_record::tools::Pending for PendingGate {
+    fn final_call(&self) -> Option<&psyche_types::Call> {
+        self.0.final_call()
+    }
+
+    fn identity(&self) -> Identity {
+        self.0.identity()
+    }
+
+    fn release(
+        self: Box<Self>,
+        permit: psyche_record::tools::Release<'_>,
+    ) -> Option<Box<dyn psyche_record::tools::Running>> {
+        let Self(pending, health) = *self;
+        health.release(|| pending.release(permit))
+    }
+}
+
+impl Tools for Gated<'_> {
+    fn prerequisites(&self, begun: &Begun) -> Option<Vec<u64>> {
+        self.0.prerequisites(begun)
+    }
+
+    fn launch(
+        &self,
+        begun: Begun,
+    ) -> super::BoxFuture<'_, Result<Box<dyn psyche_record::tools::Pending>, String>> {
+        Box::pin(async move {
+            let pending = tokio::select! {
+                biased;
+                module = self.1.stopped() => return Err(module.cause().into()),
+                pending = self.0.launch(begun) => pending?,
+            };
+            Ok(Box::new(PendingGate(pending, self.1.clone()))
+                as Box<dyn psyche_record::tools::Pending>)
+        })
+    }
+
+    fn reopen<'a>(&'a self, identity: &'a Identity) -> super::BoxFuture<'a, Reopened> {
+        self.0.reopen(identity)
+    }
+
+    fn survivors<'a>(
+        &'a self,
+        identity: &'a Identity,
+    ) -> super::BoxFuture<'a, psyche_record::tools::Survivors> {
+        self.0.survivors(identity)
+    }
+
+    fn check<'a>(&'a self, act: psyche_record::tools::Gone<'a>) -> super::BoxFuture<'a, Effect> {
+        self.0.check(act)
+    }
+}
+
 struct Worker {
     act: Act,
     identity: Option<Identity>,
@@ -73,10 +132,13 @@ impl Workers {
         &mut self,
         session: &mut Session<S>,
         begun: Begun,
+        health: &crate::RunHealth,
         stop: &psyche_types::Cancel,
     ) -> Result<(), LaunchError> {
         let act = begun.call().act;
-        let launch = session.launch_with_stop(&*self.tools, begun, stop).await;
+        let launch = session
+            .launch_with_stop(&Gated(&*self.tools, health), begun, stop)
+            .await;
         if let Err(LaunchError::Unknown(receipt)) = &launch {
             self.uncertain.push(receipt.identity.clone());
         }

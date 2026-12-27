@@ -141,7 +141,29 @@ impl Sessions {
     }
     pub(super) fn journal(&self, key: &SessionKey) -> Result<crate::Validated, StoreError> {
         let lines = snapshot(&self.path(key), key)?;
-        validate(key, &lines)
+        let mut journal = validate(key, &lines)?;
+        let decisions = crate::publication::decisions(&lines);
+        if !decisions.is_empty() {
+            journal.items.retain_mut(|item| {
+                let Some(decision) = decisions.get(&item.run) else {
+                    return true;
+                };
+                if matches!(decision, crate::publication::Publication::Pending)
+                    && matches!(
+                        item.event,
+                        Entry::Ended {
+                            answer: Some(_),
+                            ..
+                        }
+                    )
+                {
+                    return false;
+                }
+                decision.project(item);
+                true
+            });
+        }
+        Ok(journal)
     }
     fn items(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
         Ok(self.journal(key)?.items)
@@ -339,7 +361,8 @@ impl Sessions {
         let mut position = 0;
         let mut last_copied = 0;
         let mut omitted = std::collections::HashMap::new();
-        for item in all {
+        let decisions = crate::publication::decisions(&lines);
+        for mut item in all {
             if item.seq <= seq {
                 while position + 1 < item.seq {
                     prefix.push(Json(r#"{"note":""}"#.into()));
@@ -355,6 +378,19 @@ impl Sessions {
                 } else {
                     last_copied = item.seq;
                     let mut line = lines[prefix.len()].clone();
+                    // Forks drop raw recovery notes. Do not turn a pending or
+                    // discarded response into an ordinary historical answer.
+                    if let Some(decision) = decisions.get(&item.run)
+                        && decision.project(&mut item)
+                    {
+                        if matches!(decision, crate::publication::Publication::Pending) {
+                            return Err(bad);
+                        }
+                        let mut data: serde_json::Value =
+                            serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
+                        data["item"] = crate::codec::encode(&item)?;
+                        line = Json(data.to_string());
+                    }
                     // A cut may land on a private checkpoint. Keep its covered
                     // messages and the node ID when the fork drops that item.
                     if let Entry::Shortened(s) = &item.event

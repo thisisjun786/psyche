@@ -2282,7 +2282,7 @@
         "0015",
         "0034"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다.",
       "must_keep": [
@@ -2295,7 +2295,7 @@
         "기억이 사라진 채로 답하거나 고장 난 활성 모듈을 임의로 꺼서 실행을 계속하는 구현",
         "모델에 보낸 뒤 화면에서만 가리거나 오류·재시도 기록에 인증 정보를 남기는 구현"
       ],
-      "current_gap": "crates/masking/은 문자열과 스트림을 가린다. 복구 불가 장애에서 실행이 멈추는지, 외부 요청과 로그에 비밀값이 남지 않는지 함께 검증해야 한다.",
+      "current_gap": "Verified with PostgreSQL and an injected graph outage. Hosts supply the optional graph adapter and a separate reader of the same journal.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2306,8 +2306,10 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/masking/",
+        "crates/record/",
         "crates/runtime/",
-        "crates/permission/"
+        "crates/permission/",
+        "apps/psyche-core/"
       ],
       "ignore_paths": [
         "core/"
@@ -2323,7 +2325,12 @@
         11,
         13,
         103
-      ]
+      ],
+      "proof": {
+        "commit": "978447df0a3c7c5c3d762338c86d68d8b3b140ab",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 2571 passed, 62 skipped. 19 doctests and 4 PostgreSQL 18.7 tests passed. Covered restart, recall after repair, release gates, graph loss and protected payloads."
+      }
     },
     {
       "id": "pillar/eval-and-trace",

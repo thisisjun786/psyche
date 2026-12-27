@@ -161,7 +161,9 @@ impl Driver {
             })
             .await?;
         }
-        if self.active && self.run.state == State::Ended {
+        // Answered can be durable without Ended if a worker failed during
+        // the append. Let the driver finish it after the repair probe.
+        if self.active && self.run.state == State::Ended && !self.needs_repair() {
             self.effects().await?;
         }
         if let Some((text, delivery)) = first {

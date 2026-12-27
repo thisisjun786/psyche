@@ -98,15 +98,13 @@ fn field_start(text: &str) -> usize {
     }
     static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
-            r#"(?i)(?:bearer[ \t]+|"#,
-            r#"(?:authorization|x-api-key|x-goog-api-key|api-key|apikey|x-api-token|x-auth-token|x-access-token)\s*:\s*"?|"#,
+            r#"(?i)(?:bearer[ \t]+|authorization["']?\s*:\s*["']?(?:[a-z][\w.+-]*\s+)?|"#,
+            r#"(?:x-api-key|x-goog-api-key|api-key|apikey|x-api-token|x-auth-token|x-access-token)\s*:\s*"?|"#,
             r#"(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^:\s]+:|\d{8,}:)"#,
             r#"([^\s@"']+)\z"#
         )).unwrap()
     });
-    static USER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)(?:https?|wss?|git|ssh|ftp|ftps|sftp)://([^\s:@/]+)\z").unwrap()
-    });
+    static USER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"://([^/\s?#@]+)\z").unwrap());
     if let Some(value) = USER.captures(text).and_then(|c| c.get(1)) {
         start = start.min(value.start());
     }
@@ -115,8 +113,9 @@ fn field_start(text: &str) -> usize {
     {
         start = start.min(value.start());
     }
-    static SCHEME: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)authorization:\s*([a-z][\w.+-]*\s+)\z").unwrap());
+    static SCHEME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)authorization["']?\s*:\s*["']?([a-z][\w.+-]*\s+)\z"#).unwrap()
+    });
     if let Some(value) = SCHEME.captures(text).and_then(|c| c.get(1)) {
         start = start.min(value.start());
     }
@@ -190,7 +189,23 @@ pub fn discardable_prefix(text: &str) -> usize {
 /// First byte which may still be part of a recognized key in a later piece.
 /// Offsets refer to the input before `file_content` replaces complete keys.
 pub fn undecided_start(text: &str) -> usize {
-    let mut start = field_start(text);
+    let mut start = field_start(text).min(super::numbers::pending(text));
+    // Only an unfinished field needs to wait. A complete value can be
+    // masked even when the surrounding object is still being streamed.
+    if text.contains('{') {
+        for key in super::JSON_KEY.find_iter(text) {
+            let rest = &text[key.end()..];
+            if rest.starts_with(['"', '[', '{'])
+                && let Some(Err(error)) = serde_json::Deserializer::from_str(rest)
+                    .into_iter::<serde_json::Value>()
+                    .next()
+                && error.is_eof()
+            {
+                start = start.min(key.end());
+                break;
+            }
+        }
+    }
     if let Some(head) = text.strip_suffix('@') {
         start = start.min(field_start(head));
     }
@@ -209,7 +224,7 @@ pub fn undecided_start(text: &str) -> usize {
         if PREFIX
             .rules
             .iter()
-            .any(|(prefix, _, _)| prefix.starts_with(tail) || tail.starts_with(prefix))
+            .any(|rule| rule.prefix.starts_with(tail) || tail.starts_with(rule.prefix))
         {
             start = start.min(at);
             break;

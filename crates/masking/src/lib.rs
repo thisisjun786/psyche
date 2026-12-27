@@ -294,7 +294,7 @@ pub fn marker_len(text: &str) -> usize {
     let Some(rest) = text.strip_prefix("«redacted:") else {
         return 0;
     };
-    for &(prefix, _, _) in &PREFIX.rules {
+    for &PrefixRule { prefix, .. } in &PREFIX.rules {
         if rest
             .strip_prefix(prefix)
             .is_some_and(|tail| tail.starts_with("…»"))
@@ -309,11 +309,17 @@ fn token_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
 }
 
+struct PrefixRule {
+    prefix: &'static str,
+    body_idx: usize,
+    late: bool,
+    can_be_name: bool,
+}
+
 struct PrefixMatcher {
     starts: Box<[[u8; 128]; 128]>,
     buckets: Vec<Vec<usize>>,
-    /// The prefix, its body and whether it is one of [`LATE_PREFIX_GROUPS`].
-    rules: Vec<(&'static str, usize, bool)>,
+    rules: Vec<PrefixRule>,
     bodies: Vec<Regex>,
 }
 
@@ -339,7 +345,12 @@ static PREFIX: LazyLock<PrefixMatcher> = LazyLock::new(|| {
                 *slot = u8::try_from(buckets.len()).expect("prefix bucket count fits in u8");
             }
             let rule_idx = rules.len();
-            rules.push((prefix, body_idx, late));
+            rules.push(PrefixRule {
+                prefix,
+                body_idx,
+                late,
+                can_be_name: has_part(NAME_PREFIXES, prefix),
+            });
             buckets[usize::from(*slot - 1)].push(rule_idx);
         }
     }
@@ -366,7 +377,7 @@ static PATTERNS: LazyLock<Vec<(Regex, String)>> = LazyLock::new(|| {
         ),
         (r"eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){0,2}", "{S}"),
         (
-            r#"(?i)((?:Proxy-)?Authorization:\s*)([A-Za-z][\w.+-]*\s+)?[^\s"']+"#,
+            r#"(?i)((?:Proxy-)?Authorization["']?\s*:\s*["']?)([A-Za-z][\w.+-]*\s+)?[^\s"']+"#,
             "${1}${2}{S}",
         ),
         (&hdr_pat, "${1}{S}"),
@@ -556,9 +567,93 @@ static FIELD_PATTERNS: LazyLock<(Vec<Quoted>, Regex)> = LazyLock::new(|| {
     (quoted.collect(), Regex::new(&colon).unwrap())
 });
 
-/// Redacts `text` read from a file. `secret_file` also masks shell assignments (e.g. rc files).
+/// Text shared by the journal, previews and model requests. Secret files
+/// also use the wider shell assignment policy (e.g. rc files).
 pub fn file_content(text: &str, secret_file: bool) -> String {
-    masked_last(unjoined(text, secret_file))
+    let mut source = Cow::Borrowed(text);
+    if source.contains('\0') {
+        source = Cow::Owned(source.replace('\0', ""));
+    }
+    if source.contains("-----BEGIN") {
+        source = Cow::Owned(key_blocks(&source));
+    }
+    let mut text = unjoined(&source, secret_file);
+    if text.contains("://") {
+        text = url_credentials(&text);
+    }
+    let text = masked_last(inline_credentials(text));
+    let text = json_fields(&text);
+    // Inspect decoded fields as well as the original spelling. Keep the
+    // original bytes, including whitespace, whenever nothing changed.
+    if text.trim_start().starts_with(['{', '['])
+        && let Ok(value) = serde_json::from_str::<Value>(&text)
+    {
+        let masked = captured_json(&value);
+        if masked != value {
+            return masked.to_string();
+        }
+    }
+    numbers::mask(&text)
+}
+
+static JSON_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?:\{|,)\s*("(?:[^"\\]|\\.)*")\s*:\s*"#).unwrap());
+
+// Diagnostics often wrap a JSON object in prose. Inspect fields in
+// source order, before decoding a map could discard a duplicate key. Keep
+// unaffected whitespace and escapes verbatim, including in signed items.
+fn json_fields(text: &str) -> Cow<'_, str> {
+    if !text.contains('{') || !text.contains(':') {
+        return Cow::Borrowed(text);
+    }
+    let mut result = String::new();
+    let mut copied = 0;
+    for caps in JSON_KEY.captures_iter(text) {
+        let start = caps.get(0).unwrap().end();
+        let rest = &text[start..];
+        if start < copied
+            || !rest.starts_with(|c: char| matches!(c, '"' | '[' | '{') || c.is_ascii_digit())
+        {
+            continue;
+        }
+        let Ok(name) = serde_json::from_str::<String>(&caps[1]) else {
+            continue;
+        };
+        let mut fields = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let Some(Ok(value)) = fields.next() else {
+            continue;
+        };
+        let value = match value {
+            Value::String(s) => s,
+            Value::Number(n) => n.to_string(),
+            Value::Array(_) | Value::Object(_) => {
+                let wrapped = Value::Object([(name.clone(), value)].into_iter().collect());
+                let masked = captured_json(&wrapped);
+                if masked != wrapped {
+                    result.push_str(&text[copied..start]);
+                    result.push_str(&masked[&name].to_string());
+                    copied = start + fields.byte_offset();
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if numbers::named(&name, &value)
+            || Field::of(&name).is_some_and(|field| field.hides(&value))
+            || (rest[..fields.byte_offset()].contains('\\') && captured(&value) != value)
+        {
+            result.push_str(&text[copied..start]);
+            result.push('"');
+            result.push_str(SECRET);
+            result.push('"');
+            copied = start + fields.byte_offset();
+        }
+    }
+    if copied == 0 {
+        return Cow::Borrowed(text);
+    }
+    result.push_str(&text[copied..]);
+    Cow::Owned(result)
 }
 
 /// The rules that every caller runs last: a mask inside a longer secret would hide that one from the other rules and leave
@@ -1336,7 +1431,7 @@ static URL_USERINFO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"//[^/\s?#@]
 /// Masks sensitive URL parameters as `***` and URL userinfo as `***:***@`.
 pub fn url_credentials(text: &str) -> String {
     let text = URL_PARAM.replace_all(text, |caps: &Captures| match url_param_label(&caps[2]) {
-        Some(label) if convicts(label, &form_decoded(&caps[3])) => {
+        Some(label) if !caps[3].is_empty() && convicts(label, &form_decoded(&caps[3])) => {
             format!("{}{}=***", &caps[1], &caps[2])
         }
         _ => caps[0].to_owned(),
@@ -1347,11 +1442,23 @@ pub fn url_credentials(text: &str) -> String {
 /// Masks text before storing or sending to a model (shared by owner input and the memory spool).
 /// Strips NUL bytes first because Postgres text columns reject them and a NUL must not split a secret.
 pub fn stored(text: &str) -> String {
-    static INLINE_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)(?:^|\s)(?P<name>password|passwd|pw)=(?P<value>[^\s,;&|"']+)"#).unwrap()
-    });
     let text = url_credentials(&unjoined(&key_blocks(&text.replace('\0', "")), true));
-    masked_last(mask_fields(&text, &INLINE_PASSWORD, true).into_owned())
+    masked_last(inline_credentials(text))
+}
+
+fn inline_credentials(text: String) -> String {
+    static INLINE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?i)(?:^|\s)(?P<name>password|passwd|pw|api[_-]?key|access[_-]?token|token)=(?P<value>(?:\\.|[^\s,;&|"'\\])+)"#,
+        )
+        .unwrap()
+    });
+    if text.contains('=')
+        && let Cow::Owned(masked) = mask_fields(&text, &INLINE, true)
+    {
+        return masked;
+    }
+    text
 }
 
 /// Masks what [`stored`] does and also card, bank account and national ID numbers, for text a device collected.
@@ -1478,7 +1585,7 @@ fn prefixed(text: &str, late_pass: bool) -> Cow<'_, str> {
                     buf.push_str(&text[last..i]);
                     let label = bucket
                         .iter()
-                        .map(|&idx| matcher.rules[idx].0)
+                        .map(|&idx| matcher.rules[idx].prefix)
                         .find(|p| text[i..end].starts_with(p))
                         .unwrap_or("");
                     buf.push_str("«redacted:");
@@ -1512,7 +1619,12 @@ fn match_prefix_at(
 ) -> Option<usize> {
     let rest = &text.as_bytes()[i..];
     for &idx in bucket {
-        let (prefix, body_idx, late) = matcher.rules[idx];
+        let PrefixRule {
+            prefix,
+            body_idx,
+            late,
+            can_be_name,
+        } = matcher.rules[idx];
         if !rest.starts_with(prefix.as_bytes()) {
             continue;
         }
@@ -1527,7 +1639,7 @@ fn match_prefix_at(
         }
         let name_end = names
             .as_deref_mut()
-            .filter(|_| has_part(NAME_PREFIXES, prefix))
+            .filter(|_| can_be_name)
             .map(|ends| &mut ends[body_idx]);
         if name_end
             .as_ref()
@@ -1561,6 +1673,10 @@ fn reads_as_name(body: &str) -> bool {
         Regex::new(r"\A(?:[A-Za-z]{0,24}\d{0,4}|\d{1,14}[A-Za-z]{0,2}|\d{8}T\d{4,6}Z?)\z").unwrap()
     });
     let plain = |part: &&str| {
+        // Short ASCII words always match the first alternative and need no case check.
+        if part.len() < 8 && part.as_bytes().iter().all(u8::is_ascii_alphabetic) {
+            return true;
+        }
         PART.is_match(part) && (part.len() < 8 || part.len() >= 4 * (case_flips(part) + 1))
     };
     let mut others = body
@@ -2514,7 +2630,7 @@ mod tests {
             "a=1&password=hunter2&b=2", "password=hunter2&a=1", "a=&password=hunter2",
             "password=hunter2&a=", "a=1&accessToken=abc123xyz", "1|password=hunter2&a=1",
             "note\npassword=hunter2&a=1", "user casey password: hunter2", "password: hunter2",
-            "password: hunter2 ", "password: hunter2\r\n",
+            "password: hunter2 ", "password: hunter2\r\n", "I set password=hunter2 in prose",
         ];
         let kept = [
             "I reset the password yesterday", "Remember the password: never write it down",
@@ -2522,7 +2638,7 @@ mod tests {
             "The meeting is at: 09:15", "password: 09:15", "Call 415-555-0199 or +82 10 1234 5678 tomorrow",
             "a=1&phone=415-555-0199", "a=1&token_count=12", "a=1&password_policy=strict",
             "keyboard=clicky&a=1", "monkey=banana&a=1", "a|password=hunter2&b=1",
-            "I set password=hunter2 in prose", "a=1&token=/usr/bin", "a=1&token=$HOME",
+            "a=1&token=/usr/bin", "a=1&token=$HOME",
             "a=1&password=$HOME", "tokenizer: cl100k",
         ];
         for sf in [false, true] {
@@ -2530,7 +2646,7 @@ mod tests {
             for text in kept { assert_eq!(file_content(text, sf), text, "sf={sf} {text}"); }
         }
         let cases = [
-            ("export API_KEY=abc123xyz\n", false, ""),
+            ("export API_KEY=abc123xyz\n", false, "export API_KEY={S}\n"),
             ("export API_KEY=abc123xyz\n", true, "export API_KEY={S}\n"),
             ("KEYBOARD=clicky\n", true, ""),
             ("SSH_AUTH_SOCK=/run/agent.sock\n", true, ""),
@@ -2540,7 +2656,7 @@ mod tests {
             (r#"login password="alpha\"beta" now"#, false, r#"login password="{S}" now"#),
             (r"{'api_key': 'alpha\'beta'}", false, "{'api_key': '{S}'}"),
             ("PASSWORD=alpha\\&beta\n", true, "PASSWORD={S}\n"),
-            ("PASSWORD=alpha\\&beta\n", false, ""),
+            ("PASSWORD=alpha\\&beta\n", false, "PASSWORD={S}\n"),
             ("PASSWORD=alpha\\\"beta\nX=1&Y=2\n", true, "PASSWORD={S}\nX=1&Y=2\n"),
             (r#"MY_PASSWORD_VALUE="a\"secret""#, true, r#"MY_PASSWORD_VALUE="{S}""#),
             (r#"MY_PASSWORD_VALUE="a\\" # keep"#, true, r#"MY_PASSWORD_VALUE="{S}" # keep"#),

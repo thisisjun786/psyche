@@ -128,7 +128,7 @@ fn cradle_is_idle_without_characters_for_every_engine_combination() {
 }
 
 #[test]
-fn invalid_day_names_disable_only_cradle() {
+fn invalid_active_world_stops_before_any_model_send() {
     let day = json!({
         "kind":"day","name":"watch","slots":[1],"close":2,
         "agent":{"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":""}
@@ -138,10 +138,7 @@ fn invalid_day_names_disable_only_cradle() {
     let mut later = day.clone();
     later["slots"] = json!([3]);
     later["close"] = json!(4);
-    for (plan, reason) in [
-        (json!([missing]), "invalid cradle.json"),
-        (json!([day, later]), "invalid Cradle schedule"),
-    ] {
+    for plan in [json!([missing]), json!([day, later])] {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("cradle.json"), plan.to_string()).unwrap();
         let gateway = Gateway::new(vec![answer()]);
@@ -149,12 +146,10 @@ fn invalid_day_names_disable_only_cradle() {
             .args(["--engines", "cradle", "--wait-engines", "Hello"])
             .output()
             .unwrap();
-        assert!(output.status.success());
-        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "DONE");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stderr).trim(),
-            format!("psyche: Cradle disabled: {reason}\nSession plan ready")
-        );
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(gateway.requests().is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Cradle is unavailable"));
     }
 }
 
@@ -194,7 +189,7 @@ async fn a_village_runs_beside_the_conversation_and_goes_on_after_a_restart() {
 }
 
 #[test]
-fn an_impossible_village_disables_only_cradle() {
+fn an_impossible_active_village_stops_the_session() {
     let dir = tempfile::tempdir().unwrap();
     let mut nowhere = village();
     nowhere["cast"][0]["home"] = json!("nowhere");
@@ -204,12 +199,10 @@ fn an_impossible_village_disables_only_cradle() {
         .args(["--engines", "cradle", "--wait-engines", "Hello"])
         .output()
         .unwrap();
-    assert!(output.status.success());
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "DONE");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr).trim(),
-        "psyche: Cradle disabled: invalid Cradle village\nSession village ready"
-    );
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(gateway.requests().is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Cradle is unavailable"));
 }
 
 #[test]

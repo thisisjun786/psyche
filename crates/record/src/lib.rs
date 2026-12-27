@@ -10,6 +10,7 @@ mod family;
 mod file;
 mod past;
 mod pieces;
+pub mod publication;
 mod sessions;
 mod text;
 mod trace;

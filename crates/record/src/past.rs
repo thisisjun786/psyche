@@ -126,6 +126,7 @@ fn stretches(
                     source,
                     of: None,
                     at: item.at,
+                    utc_offset_min: None,
                     what,
                 });
             }

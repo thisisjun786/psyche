@@ -148,6 +148,7 @@ where
     let (mut sender, reply) = oneshot::channel();
     let state = Arc::new(AtomicU8::new(WAITING));
     let cx = Cx {
+        utc_offset_min: None,
         now,
         deadline,
         cancel: Cancel::default(),

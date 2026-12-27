@@ -2186,7 +2186,7 @@
       "adrs": [
         "0037"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다.",
       "must_keep": [
@@ -2200,7 +2200,6 @@
         "릴리스·계약 버전 규칙 없이 내부 구조체를 바꿔 기존 앱 저장소를 깨뜨리는 운영",
         "로컬 새 DB에서만 시험하고 이전 스키마에서의 업그레이드 경로를 검증하지 않는 변경"
       ],
-      "current_gap": "ADR 0037은 채택됐으나 첫 릴리스 전이라 계약 호환 게이트와 업그레이드 리허설 CI가 아직 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2236,7 +2235,12 @@
       ],
       "issues": [
         299
-      ]
+      ],
+      "proof": {
+        "commit": "43b76343bc6398856fad553b809a255b32c23b7d",
+        "checked_at": "2026-12-28",
+        "evidence": "Workspace: 2167 passed, 51 skipped. 18 doctests. PostgreSQL 18: 36 passed, 004 to 005, 0460 to 0461 and v2 restore. Harbor round trip, no repeats, helper and future format refusals passed."
+      }
     },
     {
       "id": "pillar/cost-model-tier",

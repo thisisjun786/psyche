@@ -141,6 +141,10 @@ async fn check_replay(mut source: Client, mut target: Client, dir: Temp) {
         .unwrap();
     log.withdraw(&log.id().to_string(), "one", "message")
         .unwrap();
+    // A record created and withdrawn after the snapshot must not lend its ID
+    // to an unrelated record in the restored journal.
+    log.withdraw(&log.id().to_string(), "one", "record:4")
+        .unwrap();
     source
         .execute(
             include_str!("../../seat-pg/src/withdraw.sql"),
@@ -172,6 +176,14 @@ async fn check_replay(mut source: Client, mut target: Client, dir: Temp) {
     assert_eq!(row.get::<_, i64>(6), 1);
     assert_eq!(row.get::<_, String>(7), "met at the cafe");
     assert_eq!(row.get::<_, i64>(8), 3);
+    assert_eq!(
+        target
+            .query_one("SELECT last_record FROM psyche_seat.seats WHERE id=1", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        4
+    );
     assert!(!dest.join("files").join(hashes[0].to_string()).exists());
     assert_eq!(
         fs::read(dest.join("files").join(hashes[1].to_string())).unwrap(),
@@ -340,11 +352,22 @@ async fn one_snapshot_even_if_rows_and_references_change_mid_copy() {
             .parse()
             .unwrap();
         let mut writer = connect(config.dbname(&db)).await;
-        let block = writer.transaction().await.unwrap();
-        block
-            .batch_execute("LOCK TABLE app.chat IN ACCESS EXCLUSIVE MODE")
+        let exclusive = writer.transaction().await.unwrap();
+        exclusive
+            .batch_execute("LOCK TABLE app.files IN ACCESS EXCLUSIVE MODE")
             .await
             .unwrap();
+        let attempted = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            plan().capture(&mut source, &files, &dir.0.join("blocked"), &log),
+        )
+        .await;
+        assert!(
+            matches!(attempted, Ok(Err(Error::Database(_)))),
+            "capture started during an exclusive rewrite"
+        );
+        exclusive.rollback().await.unwrap();
+        let block = writer.transaction().await.unwrap();
         let set = dir.0.join("set");
         let out = dir.0.join("out");
         let change = async {
@@ -424,6 +447,42 @@ async fn broken_erasure_or_missing_provenance_never_publishes_originals() {
             plan().capture(&mut source, &files, &incomplete, &log).await,
             Err(Error::Mismatch(_))
         ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_history_trigger_cannot_recreate_a_forgotten_memory_during_replay() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let set = dir.0.join("set");
+        plan()
+            .capture(&mut source, &files, &set, &log)
+            .await
+            .unwrap();
+        log.withdraw(&log.id().to_string(), "one", "message")
+            .unwrap();
+        target
+            .batch_execute(
+                "CREATE FUNCTION app.history() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN INSERT INTO app.memories VALUES (OLD.seat, OLD.source, OLD.body, '[0,1]');
+             RETURN OLD; END $$;
+             CREATE TRIGGER keep_history AFTER DELETE ON app.chat
+             FOR EACH ROW EXECUTE FUNCTION app.history()",
+            )
+            .await
+            .unwrap();
+        let result = plan()
+            .restore(&mut target, &set, &dir.0.join("restored"), &log)
+            .await;
+        assert!(matches!(result, Err(Error::Mismatch(_))));
+        assert!(
+            target
+                .query_opt("SELECT FROM app.memories LIMIT 1", &[])
+                .await
+                .unwrap()
+                .is_none()
+        );
     })
     .await;
 }

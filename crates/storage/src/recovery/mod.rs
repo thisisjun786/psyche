@@ -127,10 +127,15 @@ impl Plan {
             .isolation_level(IsolationLevel::RepeatableRead)
             .start()
             .await?;
-        if freeze {
-            tx.batch_execute(&format!("LOCK TABLE {} IN SHARE MODE NOWAIT", self.names()))
-                .await?;
-        }
+        // TRUNCATE is not MVCC-safe. Protect every relation before taking the
+        // first snapshot, including those copied last. Normal writers may still
+        // proceed during a backup. A rehearsal also excludes those writers.
+        let mode = if freeze { "SHARE" } else { "ACCESS SHARE" };
+        tx.batch_execute(&format!(
+            "LOCK TABLE {} IN {mode} MODE NOWAIT",
+            self.names()
+        ))
+        .await?;
         postgres::configure(&tx).await?;
         Ok(tx)
     }

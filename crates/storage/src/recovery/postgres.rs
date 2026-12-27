@@ -228,13 +228,13 @@ impl Plan {
             )
             .await?;
         }
-        check_records(tx).await?;
-        for t in self.0.iter().rev().filter(|t| {
+        let copies = self.0.iter().filter(|t| {
             matches!(
                 t.role,
                 Some(Role::Conversation | Role::Derived | Role::Files)
             )
-        }) {
+        });
+        for t in copies.clone().rev() {
             let name = &t.name;
             tx.execute(
                 &*format!(
@@ -244,6 +244,12 @@ impl Plan {
                 &[],
             )
             .await?;
+        }
+        // Product history triggers may write to a table already visited.
+        // No writes between this final pass and selecting the surviving blobs.
+        check_records(tx).await?;
+        for t in copies {
+            let name = &t.name;
             let missing = format!(
                 "SELECT FROM {name} t WHERE NOT EXISTS
                 (SELECT FROM psyche_seat.sources s WHERE s.seat=t.seat

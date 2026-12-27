@@ -255,15 +255,9 @@ fn changes(
                 ),
             ),
             PlanMove::Drop { plan, why } => (plan, format!("Dropped: {why}")),
-            PlanMove::New { .. } | PlanMove::Done { .. } => continue,
+            PlanMove::New { .. } | PlanMove::Worded { .. } | PlanMove::Done { .. } => continue,
         };
-        // Other words for the same step are nothing to be told.
-        let same = |p: &&Plan| matches!(change, PlanMove::Next { next, .. } if p.same_step(next));
-        if let Some(plan) = before
-            .plans
-            .get(id)
-            .filter(|p| p.agents.contains(agent) && !same(p))
-        {
+        if let Some(plan) = before.plans.get(id).filter(|p| p.agents.contains(agent)) {
             for other in plan.agents.iter().filter(|a| *a != agent) {
                 add(
                     other,

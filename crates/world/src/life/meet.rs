@@ -166,8 +166,7 @@ pub(super) fn ask(
 }
 
 /// What the two leave with, at the times it can happen.
-fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
-    let until = ends(r.open.at, last(r));
+fn agreed(setting: &Setting, life: &Life, r: &Running, until: Ms) -> Vec<Offer> {
     let mut agreed = answers::agreements(&r.turns);
     for offer in &mut agreed {
         offer.next = offer.next.as_ref().map(|n| soonest(setting, r, until, n));
@@ -200,8 +199,26 @@ fn soonest(setting: &Setting, r: &Running, until: Ms, next: &Next) -> Next {
     }
 }
 
+/// What they agreed on in lines that are still there. Without the last word about a plan the
+/// one before it counts.
+pub(super) fn standing(setting: &Setting, before: &Life, close: &Close) -> Vec<(usize, Offer)> {
+    let kept = close.agreed.iter().cloned().enumerate();
+    let mut kept: Vec<_> = kept
+        .filter(|(_, o)| stands(setting, before, close, o))
+        .collect();
+    let running = before.meeting.as_ref();
+    if let Some(r) = running.filter(|r| r.open.meeting == close.meeting) {
+        for offer in agreed(setting, before, r, close.until) {
+            if offer.plan.is_some() && kept.iter().all(|(_, k)| k.plan != offer.plan) {
+                kept.push((close.agreed.len(), offer));
+            }
+        }
+    }
+    kept
+}
+
 /// Whether the lines in which they agreed on it are still there.
-pub(super) fn stands(setting: &Setting, before: &Life, close: &Close, offer: &Offer) -> bool {
+fn stands(setting: &Setting, before: &Life, close: &Close, offer: &Offer) -> bool {
     let running = before.meeting.as_ref();
     let Some(r) = running.filter(|r| r.open.meeting == close.meeting) else {
         return true;
@@ -232,7 +249,7 @@ fn close(setting: &Setting, life: &Life, r: &Running) -> Close {
         until,
         ending: ending(setting, r).unwrap_or(Ending::Limit),
         what: None,
-        agreed: agreed(setting, life, r),
+        agreed: agreed(setting, life, r, until),
         sides: vec![],
     }
 }

@@ -705,10 +705,57 @@ fn about_one_plan_the_last_word_counts() {
         speak(&s, &mut l, answer(3, true));
         let c = finish(&s, &l);
         assert_eq!(c.agreed.len(), 1);
-        push(&s, &mut l, &Body::Close(c));
+        push(&s, &mut l, &Body::Close(c.clone()));
         let plan = &l.plans["promise#0"];
+        if next.is_some() {
+            // "Today" is the day they spoke, even where the talk ends after midnight.
+            assert_eq!((plan.worded, plan.set), (Some(c.at), c.until));
+        }
         assert_eq!(plan.state, state);
         assert_eq!(plan.next.as_ref().map(|n| n.at), next);
+    }
+}
+
+#[test]
+fn without_the_last_word_the_one_before_it_counts() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    s.promises = vec![Promise {
+        agents: vec!["kite".into(), "reed".into()],
+        aim: "Read the gauge.".into(),
+        next: Next {
+            at: AT + 3 * HOUR,
+            place: "pier".into(),
+            what: "Reads the gauge.".into(),
+        },
+        since: MIDNIGHT,
+    }];
+    let first = start(&s);
+    let mut l = first.clone();
+    for (n, hours) in [(1, 2), (3, 4)] {
+        let mut moved = offer(AT + hours * HOUR, "pier");
+        moved["offer"]["plan"] = json!("promise#0");
+        speak(&s, &mut l, moved);
+        speak(&s, &mut l, answer(n, true));
+    }
+    let turns = l.meeting.as_ref().unwrap().turns.clone();
+    let (key, close) = (due(&s, &l).unwrap().key(), Body::Close(finish(&s, &l)));
+    for (gone, hours) in [
+        (&[][..], 4),
+        (&[3], 2),
+        (&[2], 2),
+        (&[1], 4),
+        (&[0], 4),
+        (&[1, 3], 3),
+    ] {
+        let mut left = first.clone();
+        for (_, t) in turns.iter().enumerate().filter(|(i, _)| !gone.contains(i)) {
+            push(&s, &mut left, &Body::Turn(t.clone()));
+        }
+        let end = record(left.seq + 1, &key, AT, &close);
+        left.apply(&s, &end).unwrap();
+        let next = left.plans["promise#0"].next.as_ref().unwrap();
+        assert_eq!(next.at, AT + hours * HOUR, "without {gone:?}");
     }
 }
 
@@ -1011,10 +1058,7 @@ fn what_an_offer_leans_on_is_dated_for_reading_and_never_in_the_step() {
     let (id, plan) = l.plans.iter().find(|(_, p)| p.aim == what).unwrap();
     let on = |hours: u64| plan.coming(&s, AT + hours * HOUR).unwrap().what;
     assert_eq!(on(1), what);
-    assert_eq!(
-        on(24),
-        format!("{what} (Written on {}.)", s.stamp(plan.set))
-    );
+    assert_eq!(on(24), format!("{what}{day}"));
     // They name the plan again. Its aim keeps its date and is not taken for what they do.
     let mut again = start(&s);
     again.plans.insert(id.clone(), plan.clone());

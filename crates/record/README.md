@@ -51,6 +51,12 @@ order, including full masked results. An equal-cut rebuild starts from the
 surviving originals. IDs are local to the session. Refresh the snapshot and
 check sources again before use after a withdrawal.
 
+A withdrawal in another session or an unavailable original can invalidate
+a copied handoff. Rebuild from the surviving originals in a fresh
+`entries(&key)?` view and call `record_rebuilt(&view, summary).await`.
+The same append records which omissions the rebuild accounted for. A later
+loss invalidates that handoff again. This does not revoke the original.
+
 `fork(&key, seq, name).await` publishes a complete prefix under a new key.
 Choose a settled point. The fork retains the original affinity and sequence
 positions, omits private recovery state and carries later withdrawals forward.

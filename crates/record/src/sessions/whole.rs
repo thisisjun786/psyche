@@ -12,6 +12,9 @@ pub struct Launch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entries {
+    pub(crate) key: SessionKey,
+    pub(crate) through: usize,
+    pub(crate) omissions: [u8; 32],
     pub items: Vec<Item>,
     /// Recorded offsets by raw sequence minus one, including any gaps.
     pub utc_offsets: Vec<Option<i32>>,
@@ -21,6 +24,18 @@ pub struct Entries {
     /// journal is missing, damaged or shorter than the copied sequence.
     pub withdrawn: BTreeSet<u64>,
     pub launches: Vec<Launch>,
+}
+
+// Sorted, length-delimited identities avoid storing conversation data or
+// an unbounded list of source references with every rebuilt handoff.
+fn omissions(sources: &BTreeSet<SourceRef>) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    for source in sources {
+        digest.update((source.id.len() as u64).to_le_bytes());
+        digest.update(&source.id);
+        digest.update(source.revision.to_le_bytes());
+    }
+    digest.finalize().into()
 }
 
 type Related = (HashSet<SourceRef>, HashMap<String, u64>);
@@ -65,7 +80,7 @@ impl Sessions {
         // Older handoffs only list note dependencies. Their prompts can also
         // contain any earlier line, including the retained tail. Until the
         // writer observes its withdrawal, the handoff cannot be trusted.
-        let mut unacknowledged = HashSet::new();
+        let mut unacknowledged = BTreeSet::new();
         for item in &mut items {
             while ranges.peek().is_some_and(|(end, _)| *end < item.seq) {
                 ranges.next();
@@ -129,12 +144,25 @@ impl Sessions {
                     unacknowledged.remove(source);
                     continue;
                 }
-                Entry::Shortened(s)
-                    if missing
-                        || !unacknowledged.is_empty()
-                        || depends(&s.from)
-                        || s.notes.iter().any(|n| depends(&n.from)) =>
-                {
+                Entry::Shortened(s) => {
+                    // A fork cannot observe a later withdrawal as a local
+                    // event. Only a rebuild from the same visible inputs can
+                    // acknowledge it. A new loss invalidates the match.
+                    if !missing
+                        && journal
+                            .summary_omissions
+                            .get(&item.seq)
+                            .is_some_and(|stamp| *stamp == omissions(&unacknowledged))
+                    {
+                        unacknowledged.clear();
+                    }
+                    if !missing
+                        && unacknowledged.is_empty()
+                        && !depends(&s.from)
+                        && !s.notes.iter().any(|n| depends(&n.from))
+                    {
+                        continue;
+                    }
                     s.summary.clear();
                     for n in &mut s.notes {
                         if missing || depends(&n.from) {
@@ -146,12 +174,54 @@ impl Sessions {
             }
             withdrawn.insert(item.seq);
         }
+        if !withdrawn.is_empty() {
+            redact_pending_handoffs(&mut items, &mut withdrawn);
+        }
         Ok(Entries {
+            key: key.clone(),
+            through: journal.offsets.len(),
+            omissions: omissions(&unacknowledged),
             items,
             utc_offsets: journal.offsets,
             origins,
             withdrawn,
             launches: journal.launches,
         })
+    }
+}
+
+// A pending call can already be in a handoff before its result supplies
+// the source ID. Invalidate intervening handoffs on loss of that result.
+// Each affected handoff is removed from this stack only once.
+fn redact_pending_handoffs(items: &mut [Item], withdrawn: &mut BTreeSet<u64>) {
+    let mut calls = HashMap::new();
+    let mut handoffs = Vec::new();
+    for item in items {
+        let id = match &mut item.event {
+            Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
+                for block in &answer.blocks {
+                    if let Block::Call { id, .. } = block {
+                        calls.insert(id.as_str(), item.seq);
+                    }
+                }
+                continue;
+            }
+            Entry::Shortened(s) => {
+                handoffs.push((item.seq, &mut s.summary));
+                continue;
+            }
+            Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } => id,
+            Entry::ChildSettled(c) => &c.call_id,
+            _ => continue,
+        };
+        if let Some(start) = calls.remove(id.as_str())
+            && withdrawn.contains(&item.seq)
+        {
+            let first = handoffs.partition_point(|(seq, _)| *seq < start);
+            for (seq, text) in handoffs.drain(first..) {
+                text.clear();
+                withdrawn.insert(seq);
+            }
+        }
     }
 }

@@ -349,3 +349,139 @@ async fn a_partial_withdrawal_preserves_the_other_answer_parts() {
     assert!(matches!(&lines[0].event, Entry::Answer { answer, .. }
         if answer.blocks == [Block::Text(String::new()), Block::Text("keep".into())]));
 }
+
+#[tokio::test]
+async fn late_execution_owns_only_the_completed_call_even_across_a_handoff() {
+    let dir = Folder::new("trace-delayed");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let block = Block::Call {
+        id: "later".into(),
+        item_id: None,
+        tool: "read".into(),
+        args: Json(r#"{"name":"indigo"}"#.into()),
+    };
+    let batch = s
+        .record_batch(vec![
+            reply(vec![block.clone()], Stop::Calls),
+            Entry::Question {
+                why: QuestionWhy::Permission,
+                id: QuestionId(4),
+                call_id: "later".into(),
+                call: Call {
+                    act: Act {
+                        id: 0,
+                        rev: 0,
+                        kind: Kind::Read,
+                    },
+                    tool: "read".into(),
+                    args: "{}".into(),
+                },
+            },
+            Entry::QuestionClosed {
+                id: QuestionId(4),
+                yes: true,
+            },
+            Entry::Pending { id: "later".into() },
+        ])
+        .await
+        .unwrap();
+    let Entry::Shortened(mut summary) = shortened(batch.last().unwrap().seq, "indigo") else {
+        unreachable!()
+    };
+    summary.anchors.open_calls.push("later".into());
+    let handoff = s.record(Entry::Shortened(summary)).await.unwrap();
+    s.record(reply(vec![block], Stop::CutOff)).await.unwrap();
+    let late = s
+        .record(Entry::ToolResult {
+            id: "later".into(),
+            text: "done".into(),
+            how: How::Done,
+            view: 0..4,
+        })
+        .await
+        .unwrap();
+    let trace = db.entries(&key()).unwrap().summary_trace();
+    let Some(SummaryPage::Messages(lines)) = trace.expand(SummaryId::Added(handoff.seq), 0, 1)
+    else {
+        panic!("lost original call")
+    };
+    assert_eq!(lines[0].seq, batch[0].seq);
+    s.record(Entry::Withdrawn {
+        source: s.line_source(&late, 0),
+    })
+    .await
+    .unwrap();
+    let trace = db.entries(&key()).unwrap().summary_trace();
+    assert!(trace.latest().unwrap().text.is_empty());
+    assert!(trace.expand(SummaryId::Added(handoff.seq), 0, 1).is_none());
+}
+
+#[tokio::test]
+async fn rebuilding_in_a_fork_acknowledges_only_losses_seen_by_that_snapshot() {
+    for missing in [false, true] {
+        let dir = Folder::new("trace-rebuild");
+        let db = Sessions::at(&dir.0);
+        let mut root = start(&db).await;
+        let path = dir.journal();
+        let copy = db.fork(&key(), 11, "copy").await.unwrap();
+        let mut s = resume(&db, &copy).await;
+        let cut = say(&mut s, 2, "local").await;
+        s.record(shortened(cut, "contains original")).await.unwrap();
+        let first = root.line_source(&root.items().unwrap()[1], 0);
+        let second = root.line_source(&root.items().unwrap()[4], 0);
+        if missing {
+            drop(root);
+            fs::remove_file(path).unwrap();
+        } else {
+            root.record(Entry::Withdrawn { source: first })
+                .await
+                .unwrap();
+            drop(root);
+        }
+        let view = db.entries(&copy).unwrap();
+        assert!(
+            view.clone()
+                .summary_trace()
+                .latest()
+                .unwrap()
+                .text
+                .is_empty()
+        );
+        let Entry::Shortened(clean) = shortened(cut, "local only") else {
+            unreachable!()
+        };
+        let rebuilt = s.record_rebuilt(&view, clean.clone()).await.unwrap();
+        assert!(s.record_rebuilt(&view, clean).await.is_err());
+        drop(s);
+        let checked = db.entries(&copy).unwrap();
+        assert!(checked.withdrawn.contains(&(rebuilt.seq - 1)));
+        assert_eq!(checked.summary_trace().latest().unwrap().text, "local only");
+        let mut s = resume(&db, &copy).await;
+        let further = say(&mut s, 3, "another").await;
+        let next = s.record(shortened(further, "more")).await.unwrap();
+        let nested = db.fork(&copy, next.seq, "nested").await.unwrap();
+        for k in [&copy, &nested] {
+            assert_eq!(
+                db.entries(k)
+                    .unwrap()
+                    .summary_trace()
+                    .latest()
+                    .unwrap()
+                    .text,
+                "more"
+            );
+        }
+        if !missing {
+            let mut root = resume(&db, &key()).await;
+            root.record(Entry::Withdrawn { source: second })
+                .await
+                .unwrap();
+            for k in [&copy, &nested] {
+                let checked = db.entries(k).unwrap();
+                assert!(checked.withdrawn.contains(&rebuilt.seq));
+                assert!(checked.summary_trace().latest().unwrap().text.is_empty());
+            }
+        }
+    }
+}

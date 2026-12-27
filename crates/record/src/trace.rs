@@ -2,7 +2,7 @@
 //! One session's summary tree, projected from a withdrawal-checked snapshot.
 use crate::{Entries, past::visible};
 use psyche_types::{Block, Entry, Item, Seen, Stop};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 /// Scoped to the journal. Both IDs use the durable Shortened sequence, never
@@ -97,7 +97,7 @@ impl Entries {
     // Past attributes the tool and its arguments to the result's source.
     // Match backwards so a reused ID cannot authorize an earlier call.
     fn filter_calls(&mut self) {
-        let mut results = HashSet::new();
+        let mut results = HashMap::new();
         for item in self.items.iter_mut().rev() {
             let id = match &mut item.event {
                 Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } => id,
@@ -105,7 +105,8 @@ impl Entries {
                 Entry::Answer { answer, .. } => {
                     for block in &mut answer.blocks {
                         if let Block::Call { id, .. } = block
-                            && !results.remove(id.as_str())
+                            && (answer.end != Some(Stop::Calls)
+                                || results.remove(id.as_str()) != Some(true))
                         {
                             // Preserve part numbers for surviving text sources.
                             *block = Block::Text(String::new());
@@ -115,9 +116,7 @@ impl Entries {
                 }
                 _ => continue,
             };
-            if !self.withdrawn.contains(&item.seq) {
-                results.insert(id.as_str());
-            }
+            results.insert(id.as_str(), !self.withdrawn.contains(&item.seq));
         }
     }
 }

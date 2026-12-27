@@ -238,38 +238,9 @@ fn an_oversized_escaped_entry_is_omitted_whole() {
 
 #[test]
 fn withdrawing_a_reaction_keeps_the_world_event_and_removing_a_witness_hides_the_card() {
-    use psyche_outlets::commit::{Proposal, StepKey};
     let mut case = Case::new(2);
+    world(&mut case);
     let world = Owner::new("app", "Nia", "world").unwrap();
-    block(case.seat.start("world")).unwrap();
-    for i in 0..2 {
-        let step = Step {
-            owner: world.clone(),
-            engine: "world".into(),
-            seen: None,
-            key: StepKey(format!("meet/{i}")),
-            basis: vec![],
-        };
-        let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
-            panic!()
-        };
-        let proposal = Proposal {
-            at: At(1),
-            kind: "life_close".into(),
-            made_from: vec![],
-            body: Json(json!({"kind":"close", "what":"Shared tea at the garden."}).to_string()),
-        };
-        let Committed::Written(ids) = block(case.seat.commit(lease, vec![proposal])).unwrap()
-        else {
-            panic!()
-        };
-        case.policy.witnessed(
-            Ref::from(&case.past.0[i].lines[0].source),
-            ids[0],
-            At(1),
-            "Shared tea at the garden.".into(),
-        );
-    }
     let events = || block(case.seat.read("world", &world, 0, 10)).unwrap();
     let before = events();
     let engine = case.open();
@@ -329,4 +300,159 @@ fn disabled_feelings_do_not_write_private_moods_or_consume_the_opt_in_pass() {
     case.induce(&enabled, "Enjoys tea.");
     assert!(answer(&enabled, "tea", true).is_some());
     assert!(answer(&engine, "tea", true).is_none());
+}
+
+fn induced(case: &Case, engine: &Engine, kind: &str, n: usize) {
+    for _ in 0..n {
+        case.deduce(engine, kind);
+    }
+    case.induce(engine, "Hurt by tea quarrel.");
+}
+
+fn strength(engine: &Engine, at: Moment) -> Option<u64> {
+    let cards = block(engine.answer_cards(&owner(), "tea", at, true)).unwrap()?;
+    let input = cards.input;
+    input["person"]["entries"][0]["strength"].as_u64()
+}
+
+#[test]
+fn a_withdrawal_does_not_revive_a_faded_feeling() {
+    let mut case = Case::new(3);
+    let engine = case.open();
+    case.draw(&engine);
+    induced(&case, &engine, "feeling", 3);
+    let later = Moment(AT.0 + 40 * DAY);
+    assert_eq!(strength(&engine, AT), Some(100));
+    assert_eq!(strength(&engine, later), None);
+    case.seat.withdraw("line-2");
+    case.policy.now = At(later.0 as u64);
+    let engine = case.open();
+    case.induce(&engine, "Hurt by tea quarrel.");
+    let after = strength(&engine, later);
+    assert_eq!(after, None);
+}
+
+#[test]
+fn an_old_event_learned_late_has_already_eased() {
+    let mut case = Case::new(2);
+    let later = Moment(AT.0 + 400 * DAY);
+    case.policy.now = At(later.0 as u64);
+    let engine = case.open();
+    case.draw(&engine);
+    induced(&case, &engine, "feeling", 2);
+    let s = strength(&engine, later);
+    assert_eq!(s, None);
+}
+
+#[test]
+fn many_allowed_sessions_still_leave_room_for_a_card() {
+    let mut case = Case::new(2);
+    let engine = case.open();
+    case.draw(&engine);
+    induced(&case, &engine, "trait", 2);
+    for i in 0..300 {
+        case.policy
+            .sessions
+            .insert(format!("0197f0aa-0000-7000-8000-{i:012}"), true);
+    }
+    let selected = answer(&case.open(), "tea", false).unwrap();
+    assert_eq!(selected.input["sessions"], json!(["chat-0", "chat-1"]));
+}
+
+fn world(case: &mut Case) -> Vec<u64> {
+    use psyche_outlets::commit::{Proposal, StepKey};
+    let world = Owner::new("app", "Nia", "world").unwrap();
+    block(case.seat.start("world")).unwrap();
+    (0..2)
+        .map(|i| {
+            let step = Step {
+                owner: world.clone(),
+                engine: "world".into(),
+                seen: None,
+                key: StepKey(format!("meet/{i}")),
+                basis: vec![],
+            };
+            let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
+                panic!()
+            };
+            let what = "Shared tea at the garden.";
+            let row = Proposal {
+                at: At(1),
+                kind: "life_close".into(),
+                made_from: vec![],
+                body: Json(json!({"kind":"close","what":what}).to_string()),
+            };
+            let Committed::Written(ids) = block(case.seat.commit(lease, vec![row])).unwrap() else {
+                panic!()
+            };
+            case.policy.witnessed(
+                Ref::from(&case.past.0[i].lines[0].source),
+                ids[0],
+                At(1),
+                what.into(),
+            );
+            ids[0]
+        })
+        .collect()
+}
+
+#[test]
+fn a_world_event_withdrawn_in_flight_fences_the_deduction() {
+    let mut case = Case::new(2);
+    let ids = world(&mut case);
+    let engine = case.open();
+    case.draw(&engine);
+    let who = owner();
+    let (step, run) = case.ask(&engine);
+    let writer = crate::mind::authority::Role::Past.writer(case.seat.as_ref(), &who);
+    let Claimed::Yours(lease) = block(writer.claim(step.clone(), NOW, HOLD, 3)).unwrap() else {
+        panic!()
+    };
+    for id in &ids {
+        case.seat.withdraw(&format!("record:{id}"));
+    }
+    let answer = Json(
+        json!({"observations": [
+            {"kind":"feeling","topic":"tea","text":"Enjoyed the garden."}
+        ]})
+        .to_string(),
+    );
+    let rows = engine
+        .read(
+            &step,
+            &[Asked {
+                run: &run,
+                answer: &answer,
+            }],
+        )
+        .unwrap();
+    let result = block(writer.commit(lease, rows)).unwrap();
+    assert_eq!(result, Committed::Refused(Refusal::Withdrawn));
+}
+
+#[test]
+fn withdrawing_a_world_event_erases_what_was_derived_from_it() {
+    let mut case = Case::new(2);
+    let ids = world(&mut case);
+    let engine = case.open();
+    case.draw(&engine);
+    for _ in 0..2 {
+        case.settle(
+            &engine,
+            "moirai_deduce",
+            json!({"observations":[{"kind":"trait","topic":"tea","text":"Enjoyed the garden."}]}),
+        );
+    }
+    case.induce(&engine, "Recalls the garden.");
+    for id in &ids {
+        case.seat.withdraw(&format!("record:{id}"));
+    }
+    assert!(answer(&case.open(), "tea", true).is_none());
+    let left: Vec<_> = snapshot(&case.seat)
+        .rows
+        .into_iter()
+        .filter(|r| r.proposal.body.0.contains("the garden"))
+        .map(|r| (r.seq, r.proposal.kind, r.proposal.made_from))
+        .collect();
+    assert!(left.is_empty());
 }

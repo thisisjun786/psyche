@@ -28,8 +28,7 @@ pub(super) struct Deduction {
 impl Deduction {
     pub fn decode(owner: &Owner, p: &Proposal) -> Option<Self> {
         let d: Self = serde_json::from_str(&p.body.0).ok()?;
-        let mut basis = [record(d.support.claim), (&d.support.line).into()];
-        basis.sort();
+        let basis = d.support.basis();
         (basis.as_slice() == p.made_from
             && d.support.deduction == 0
             && [owner.agent(), owner.person()].contains(&d.target.as_str())
@@ -139,11 +138,7 @@ impl Engine {
             }
             let target = original.target.name(owner).to_owned();
             let support = original.support;
-            let step = ledger.step(
-                owner,
-                format!("{key}/{}", policy.retry),
-                vec![record(seq), (&support.line).into()],
-            );
+            let step = ledger.step(owner, format!("{key}/{}", policy.retry), support.basis());
             let q = question(
                 "observations",
                 json!({"kind":{"enum":kinds,"type":"string"},

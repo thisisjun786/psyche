@@ -36,7 +36,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 struct PeerPolicy {
     owner: [String; 3],
     sessions: std::collections::BTreeMap<String, bool>,
-    answers: Vec<String>,
+    // Only a trusted host can opt a specific conversational prompt in.
+    answers: std::collections::BTreeMap<String, Vec<String>>,
+    reactions: Vec<String>,
     experiences: Vec<Witness>,
 }
 
@@ -181,6 +183,8 @@ struct AnswerDisplay {
     db: Sessions,
     key: SessionKey,
     feelings: bool,
+    prompts: Vec<String>,
+    reactions: Vec<String>,
     exclusions: crate::exclusions::Exclusions,
 }
 
@@ -227,30 +231,58 @@ impl AnswerDisplay {
         {
             return None;
         }
+        use sha2::{Digest, Sha256};
         let (question, line) = self.question(run, seq)?;
+        let hash = base16ct::lower::encode_string(&Sha256::digest(question.as_bytes()));
+        if !self.prompts.contains(&hash) || self.reactions.is_empty() {
+            return None;
+        }
         let owner = &self.key.owner;
         let at = Moment(Wall.now().0.try_into().ok()?);
         let select = || {
             self.engine
                 .answer_cards(owner, &question, at, self.feelings)
         };
-        let cards = select().await.ok()??;
-        let mut sources = cards.sources.clone();
-        sources.push(line.clone());
-        let request = self.engine.private_answer(owner, &cards, &question, answer);
-        if request.input.len() > 32_768
-            || self.exclusions.receipt(request.input.clone())? != request.input
-            || select().await.ok()?? != cards
-        {
-            return None;
-        }
-        let host = self.host.guarded(self.seat.clone(), sources);
-        let response = host.private(request, None, &Default::default()).await;
-        let PrivateEnd::Answer(json) = response.end else {
-            return None;
+        // The background worker may still hold the one memory slot for this
+        // turn. Retry only before dispatch, against a fresh source snapshot.
+        let (cards, json) = loop {
+            let cards = match select().await {
+                Ok(cards) => cards?,
+                Err(e) if e.0 == "peer sources changed" => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    continue;
+                }
+                Err(_) => return None,
+            };
+            let mut sources = cards.sources.clone();
+            sources.push(line.clone());
+            let request =
+                self.engine
+                    .private_answer(owner, &cards, &question, answer, &self.reactions);
+            if request.input.len() > 32_768
+                || self.exclusions.receipt(request.input.clone())? != request.input
+                || self.question(run, seq)? != (question.clone(), line.clone())
+            {
+                return None;
+            }
+            let host = self.host.guarded(self.seat.clone(), sources);
+            match host.private(request, None, &Default::default()).await.end {
+                PrivateEnd::Answer(json) => break (cards, json),
+                PrivateEnd::BudgetDeferred(psyche_types::BudgetStop::Busy) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                _ => return None,
+            }
         };
-        let body: serde_json::Value = serde_json::from_str(&json.0).ok()?;
-        let text = body["aside"].as_str()?.trim();
+        // Private model text never crosses the display boundary. Only a
+        // one-based index into the host's public phrases is accepted.
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Choice {
+            choice: usize,
+        }
+        let choice = serde_json::from_str::<Choice>(&json.0).ok()?.choice;
+        let text = self.reactions.get(choice.checked_sub(1)?)?.trim();
         if text.is_empty()
             || cards.quotes_entry(text)
             || text.chars().any(char::is_control)
@@ -1145,16 +1177,17 @@ impl Backend for App {
                     tiers.background.clone(),
                 );
                 if let Some(raw) = std::env::var_os("PSYCHE_PEER_POLICY") {
-                    let policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
+                    let mut policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
                         .map_err(|_| {
                             Failure::new(Exit::Config, "invalid peer observation policy")
                         })?;
-                    let allowed = policy.answers.contains(&key.name);
+                    let prompts = policy.answers.remove(&key.name);
+                    let reactions = std::mem::take(&mut policy.reactions);
                     let feelings = peer_feelings()?;
                     let mut policy = rt.block_on(policy.bind(&db, &key, seat.as_ref()))?;
                     policy.feelings = feelings;
                     engine = engine.with_dreamer(policy);
-                    if allowed {
+                    if let Some(prompts) = prompts {
                         display = Some(AnswerDisplay {
                             engine: engine.clone(),
                             host: tiers.host(Task::Memory),
@@ -1163,6 +1196,8 @@ impl Backend for App {
                             key: key.clone(),
                             exclusions: exclusions.clone(),
                             feelings,
+                            reactions,
+                            prompts,
                         });
                     }
                 }

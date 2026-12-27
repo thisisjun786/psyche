@@ -58,7 +58,7 @@ impl Past for PastTea {
     }
 }
 
-// Optional physical rehearsal. Use two disposable databases on the same
+// Optional dump and restore rehearsal. Use two disposable databases on the same
 // PGHOST/PGPORT as DATABASE_URL. The destination must be empty.
 fn snapshot(path: &Path, source: &str) {
     assert!(

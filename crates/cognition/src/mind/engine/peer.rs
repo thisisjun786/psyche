@@ -80,13 +80,6 @@ impl Dreamer {
         self.world.insert(line, Witnessed { seq, at, what });
     }
 
-    fn witnesses(&self, entry: &PeerEntry) -> impl Iterator<Item = SourceRef> {
-        entry
-            .evidence
-            .iter()
-            .filter_map(|e| self.world.get(&e.line).map(|w| record(w.seq)))
-    }
-
     pub fn new(owner: Owner, now: At) -> Self {
         Self {
             owner,
@@ -118,6 +111,17 @@ pub struct Support {
     pub session: String,
     pub reason: String,
     pub experience: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_record: Option<u64>,
+}
+
+impl Support {
+    fn basis(&self) -> Vec<SourceRef> {
+        let mut refs = vec![record(self.claim), (&self.line).into()];
+        refs.extend(self.world_record.map(record));
+        refs.sort();
+        refs
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,11 +148,10 @@ impl PeerEntry {
             .evidence
             .iter()
             .flat_map(|e| {
-                [
-                    Ref::from(&record(e.claim)),
-                    Ref::from(&record(e.deduction)),
-                    e.line.clone(),
-                ]
+                e.basis()
+                    .into_iter()
+                    .chain([record(e.deduction)])
+                    .map(|r| Ref::from(&r))
             })
             .collect();
         refs.sort();
@@ -169,6 +172,8 @@ impl PeerEntry {
             && self.evidence.iter().all(|e| {
                 e.claim > 0
                     && e.claim < e.deduction
+                    && e.world_record
+                        .is_none_or(|id| id > 0 && id < e.deduction && records.insert(id))
                     && records.insert(e.claim)
                     && records.insert(e.deduction)
                     && !e.line.id.starts_with("record:")
@@ -233,6 +238,7 @@ pub struct Cards {
     pub sessions: Vec<String>,
     pub observer: PeerCard,
     pub person: PeerCard,
+    experienced: BTreeMap<u64, Moment>,
 }
 
 impl Engine {
@@ -291,7 +297,6 @@ impl Engine {
                 }
                 for (seq, entry) in latest.values() {
                     basis.push(record(*seq));
-                    basis.extend(policy.witnesses(entry));
                     basis.extend(entry.sources().iter().map(SourceRef::from));
                 }
                 Ok(PeerCard {
@@ -331,6 +336,11 @@ impl Engine {
         }
         Ok(Some(Cards {
             as_of,
+            experienced: eligible
+                .originals
+                .into_iter()
+                .map(|(id, o)| (id, o.at))
+                .collect(),
             sessions: policy.sessions.keys().cloned().collect(),
             observer,
             person,

@@ -97,7 +97,13 @@ fn dependencies(d: &mut State, k: &Key, mut refs: Sources) -> Result<Sources, Re
         };
         let parent = record(d, id).ok_or(Refusal::Withdrawn)?;
         let p = &parent.0;
-        if p.1 != k.1 || p.2 != k.2 || p.3 != k.3 {
+        // Mirror the host binding for a shared Cradle meeting in the test seat.
+        let meeting = p.0 == "world"
+            && p.3 == "world"
+            && parent.1 == "life_close"
+            && k.0 == "moirai"
+            && (k.4.starts_with("deduce/") || k.4.starts_with("induce/"));
+        if p.1 != k.1 || p.2 != k.2 || (p.3 != k.3 && !meeting) {
             return Err(Refusal::NotAllowed);
         }
         refs.extend_from_slice(&parent.5);

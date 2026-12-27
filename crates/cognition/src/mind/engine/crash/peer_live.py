@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: MIT
 """Exercise the installed Core and worker against a local Responses endpoint."""
 
+import hashlib
 import json
+import queue
 import shutil
 import subprocess
 import sys
@@ -31,7 +33,7 @@ def exercise(binary, home, *, product=False):
             label = body.get("text", {}).get("format", {}).get("name")
             if label == "moirai_answer":
                 private.append(body)
-                text = {"aside": "I like the aroma, too."}
+                text = {"choice": 1}
             elif label == "form_draw":
                 text = {
                     "claims": [
@@ -107,7 +109,19 @@ def exercise(binary, home, *, product=False):
         )
         (folder / "agents/core.yaml").write_text("name: Mara\n")
     policy = {
-        "answers": ["chat", "work"],
+        "answers": {
+            name: [
+                hashlib.sha256(q.encode()).hexdigest()
+                for q in (
+                    "Tea?",
+                    "What is two plus two?",
+                    "Delegate the tea file.",
+                    "Return only tea inventory JSON.",
+                )
+            ]
+            for name in ("chat", "work")
+        },
+        "reactions": ["I like the aroma, too.", "Thank you for asking."],
         "owner": ["Harbor" if product else "psyche", "local", "core"],
         "sessions": {"past0": True, "past1": True},
         "experiences": [
@@ -123,6 +137,21 @@ def exercise(binary, home, *, product=False):
             for i, w in enumerate(WORDS)
         ],
     }
+
+    def environment(feelings, mind):
+        env = dict(
+            PSYCHE_HOME=str(home),
+            PSYCHE_FORMAT="openai-responses",
+            ICARUS_BASE_URL=f"http://127.0.0.1:{server.server_port}/v1",
+            ICARUS_API_KEY="fixture-only",
+            PSYCHE_MIND="on" if mind else "off",
+            PSYCHE_ENGINES="moirai",
+            PSYCHE_PEER_POLICY=json.dumps(policy),
+            PSYCHE_PEER_FEELINGS="on" if feelings else "off",
+        )
+        if product:
+            env["PSYCHE_PRODUCT"] = str(folder)
+        return env
 
     def run(
         session,
@@ -149,20 +178,9 @@ def exercise(binary, home, *, product=False):
         ]
         if prepare:
             args.append("--wait-engines")
-        env = dict(
-            PSYCHE_HOME=str(home),
-            PSYCHE_FORMAT="openai-responses",
-            ICARUS_BASE_URL=f"http://127.0.0.1:{server.server_port}/v1",
-            ICARUS_API_KEY="fixture-only",
-            PSYCHE_MIND="on" if mind else "off",
-            PSYCHE_PEER_POLICY=json.dumps(policy),
-            PSYCHE_PEER_FEELINGS="on" if feelings else "off",
-        )
-        if product:
-            env["PSYCHE_PRODUCT"] = str(folder)
         result = subprocess.run(
             [*args, prompt],
-            env=env,
+            env=environment(feelings, mind),
             cwd=work,
             capture_output=True,
             check=False,
@@ -207,6 +225,12 @@ def exercise(binary, home, *, product=False):
     result = run("chat", "Return only tea inventory JSON.", '{"tea":3}', feelings=True)
     assert result[-1]["answer"] == '{"tea":3}'
     assert len(private) == 1
+    for prompt, answer in [
+        ("Return tea inventory as CSV only.", "item,count\ntea,3"),
+        ("Return only the uppercase label for tea.", "TEA"),
+    ]:
+        events = run("chat", prompt, answer, feelings=True)
+        assert "".join(e["text"] for e in events if e["type"] == "text") == answer
     run("chat", "What is two plus two?", "Four.", feelings=True)
     assert "memory_data" in json.dumps(requests)
     run("unauthorized", "Tea?", "No aside.", feelings=True)
@@ -251,6 +275,44 @@ def exercise(binary, home, *, product=False):
             )
         assert outcomes[0] == outcomes[1]
     assert len(private) == 1
+    # Keep Core open while memory extraction and the private choice compete
+    # for the same model slot. The public response remains unchanged.
+    with subprocess.Popen(
+        [binary, "rpc", "--session", "chat", "--model", "fixture"],
+        cwd=work,
+        env=environment(True, True),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as rpc:
+        messages = queue.Queue()
+
+        def receive():
+            for line in rpc.stdout:
+                messages.put(json.loads(line))
+
+        threading.Thread(target=receive, daemon=True).start()
+        try:
+            for turn in [1, 2]:
+                actions.append("A cup?")
+                print(
+                    json.dumps({"type": "prompt", "id": turn, "text": "Tea?"}),
+                    file=rpc.stdin,
+                    flush=True,
+                )
+                display = ""
+                while True:
+                    event = messages.get(timeout=15)
+                    assert PRIVATE not in json.dumps(event)
+                    if event["type"] == "text":
+                        display += event["text"]
+                    if event["type"] == "done":
+                        assert event["answer"] == "A cup?"
+                        assert display == "A cup? I like the aroma, too.", display
+                        break
+        finally:
+            rpc.terminate()
+    assert len(private) == 3
     new = "I never loved tea. I meant coffee."
     run(
         "correct",
@@ -263,7 +325,7 @@ def exercise(binary, home, *, product=False):
     )
     assert any(i.get("output") == "saved" for i in requests[-1]["input"])
     run("chat", "Tea?", "Just coffee.", feelings=True)
-    assert len(private) == 1
+    assert len(private) == 3
     assert PRIVATE not in json.dumps(requests)
     assert "I like the aroma, too." not in json.dumps(requests)
     server.shutdown()

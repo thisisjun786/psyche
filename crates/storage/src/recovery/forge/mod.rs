@@ -33,6 +33,8 @@ pub enum Mirror<'a> {
     },
 }
 
+const MAX_DEPTH: usize = 128;
+
 fn invalid() -> Error {
     Error::Mismatch("local Git repository".into())
 }
@@ -384,8 +386,16 @@ impl Forge {
             )
             .await?;
         let tmp = Scratch::new(&self.root)?;
-        let View { dir, .. } = self.view(db, row.try_get(0)?, &guard, &tmp).await?;
-        let patch = diff(&dir, base, head)?;
+        let view = self.view(db, row.try_get(0)?, &guard, &tmp).await?;
+        let patch = diff(&view.dir, base, head)?;
+        // A second withdrawal must start from the exact graph the reviewer
+        // saw. Intermediate IDs cannot be derived from a later clean graph.
+        if !view.rewritten.is_empty() {
+            let next = Uuid::new_v4();
+            let dest = self.root.join(next.to_string());
+            fs::rename(view.dir, &dest)?;
+            publish(db, view.id, next, &dest, view.rewritten).await?;
+        }
         db.execute(
             "INSERT INTO psyche_forge.reviews VALUES ($1,$2,$3,$2,$3) ON CONFLICT DO NOTHING",
             &[&issue, &base, &head],
@@ -429,8 +439,13 @@ fn clone(source: &Path, dest: &Path, branch: &str) -> Result<()> {
 }
 
 fn diff(dir: &Path, base: &str, head: &str) -> Result<String> {
-    history::oid(base.as_bytes())?;
-    history::oid(head.as_bytes())?;
+    for id in [base, head] {
+        if history::oid(id.as_bytes())? != id
+            || git(dir, &["cat-file", "-t", id], b"")? != b"commit\n"
+        {
+            return Err(invalid());
+        }
+    }
     String::from_utf8(git(dir, &["diff", "--no-ext-diff", base, head, "--"], b"")?)
         .map_err(|_| invalid())
 }

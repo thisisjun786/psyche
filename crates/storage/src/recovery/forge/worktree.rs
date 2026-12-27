@@ -46,7 +46,10 @@ impl Forge {
 }
 
 fn file(value: &str) -> Result<()> {
-    for part in value.split('/') {
+    for (depth, part) in value.split('/').enumerate() {
+        if depth > super::MAX_DEPTH {
+            return Err(super::invalid());
+        }
         name(part)?;
     }
     Ok(())

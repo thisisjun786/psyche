@@ -55,6 +55,10 @@ async fn offline_review_and_revert_are_isolated_from_another_branch() {
         assert_eq!(a.read("map").unwrap(), b"base");
         assert_eq!(b.read("map").unwrap(), b"unfinished");
         assert!(b.write("../escape", b"bad").is_err());
+        assert!(
+            b.write(&format!("{}file", "d/".repeat(129)), b"too deep")
+                .is_err()
+        );
         assert!(forge.checkout(&db, "design", "--help", None).await.is_err());
         let remote = dir.0.join("mirror.git");
         git(&dir.0, &["init", "--bare", "mirror.git"]);
@@ -383,6 +387,59 @@ async fn revert_cannot_synthesize_an_unlinked_copy_or_leave_conflicts() {
         let clean = forge.checkout(&db, "design", "main", None).await.unwrap();
         assert!(clean.read("note").is_err());
         assert!(clean.write("copy", &before).is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_review_between_two_withdrawals_follows_the_surviving_commits() {
+    databases(|mut db, mut target, dir| async move {
+        let (forge, files, _) = setup(&mut db, &target, &dir).await;
+        let log = forge.ledger();
+        let mut work = forge.checkout(&db, "design", "main", None).await.unwrap();
+        let base = work.head().unwrap();
+        work.write_from(&db, "first", b"first private", "one", "message")
+            .await
+            .unwrap();
+        work.write_from(&db, "second", b"second private", "two", "message")
+            .await
+            .unwrap();
+        work.write("keep", b"kept").unwrap();
+        work.commit().unwrap();
+        work.push(&db).await.unwrap();
+        log.withdraw(&log.id().to_string(), "one", "message")
+            .unwrap();
+        let reviewed = forge
+            .checkout(&db, "design", "main", None)
+            .await
+            .unwrap()
+            .head()
+            .unwrap();
+        let issue = forge.open_issue(&db, "design", "group/item").await.unwrap();
+        let patch = forge.review(&db, issue, &base, &reviewed).await.unwrap();
+        assert!(patch.contains("second private") && !patch.contains("first private"));
+        let plan = plan().with_forge(&forge);
+        let set = dir.0.join("set");
+        let dest = dir.0.join("restored");
+        plan.capture(&mut db, &files, &set, log).await.unwrap();
+        log.withdraw(&log.id().to_string(), "two", "message")
+            .unwrap();
+        plan.restore(&mut target, &set, &dest, log).await.unwrap();
+        let live = Forge::new(dest.join("git"), log.clone());
+        let clean = live
+            .checkout(&target, "design", "main", None)
+            .await
+            .unwrap();
+        let row = target
+            .query_one(
+                "SELECT head,visible_head FROM psyche_forge.reviews WHERE issue=$1",
+                &[&issue],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, String>(0), reviewed);
+        assert_eq!(row.get::<_, String>(1), clean.head().unwrap());
+        assert!(clean.read("first").is_err() && clean.read("second").is_err());
     })
     .await;
 }

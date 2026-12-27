@@ -111,7 +111,7 @@ struct CopyHistory<'a> {
 
 impl CopyHistory<'_> {
     fn tree(&mut self, id: &str, depth: usize) -> Result<Option<String>> {
-        if depth > 128 {
+        if depth > super::MAX_DEPTH {
             return Err(invalid());
         }
         let entries = git(self.source, &["ls-tree", "-z", id], b"")?;

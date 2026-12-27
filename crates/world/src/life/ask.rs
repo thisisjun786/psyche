@@ -78,7 +78,7 @@ pub(super) fn points_in_time(text: &str) -> bool {
     ];
     const ENGLISH: [&str; 5] = ["today", "tonight", "yesterday", "tomorrow", "now"];
     let text = OTHERS.iter().fold(text.to_owned(), |t, w| t.replace(w, ""));
-    let mut words = text.split(|c: char| !c.is_alphanumeric());
+    let mut words = text.split(|c: char| !c.is_ascii_alphanumeric());
     KOREAN.iter().any(|w| text.contains(w))
         || words.any(|w| ENGLISH.iter().any(|e| w.eq_ignore_ascii_case(e)))
 }
@@ -105,7 +105,7 @@ pub(super) fn only_the_day_moved(old: &str, new: &str, days: i128) -> bool {
     // A particle that changes with the word before it.
     const PARTICLES: [(&str, &str); 4] = [("은", "는"), ("이", "가"), ("을", "를"), ("과", "와")];
     let plain = |c: char| c.is_alphanumeric() || c.is_whitespace() || ",.!?;:-~…·".contains(c);
-    if !old.chars().all(plain) || OTHERS.iter().any(|w| old.contains(w)) {
+    if !old.chars().all(plain) || OTHERS.iter().any(|w| old.contains(w) || new.contains(w)) {
         return false;
     }
     let capital = |w: &str| w.starts_with(|c: char| c.is_ascii_uppercase());

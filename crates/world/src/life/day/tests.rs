@@ -826,6 +826,35 @@ fn a_step_is_kept_as_it_was_written_without_a_copied_note() {
 }
 
 #[test]
+fn a_step_past_midnight_keeps_its_words_and_their_day() {
+    let (mut s, mut life) = booked();
+    s.cast.iter_mut().for_each(|c| c.sleeps = 90);
+    let raw = "오늘 표를 읽는다.";
+    let new = "어제 표를 읽는다.";
+    let said = json!({"tries":[attempt("08:00","08:30")],"plans":[],"comments":[],"reworded":[{"plan":"promise#0","what":new}]});
+    for (shared, time, what) in [
+        (true, at(0, 23, 30), new),
+        (true, at(1, 0, 30), raw),
+        (false, at(1, 0, 30), raw),
+    ] {
+        let plan = life.plans.get_mut("promise#0").unwrap();
+        if !shared {
+            plan.agents = vec!["reed".into()];
+        }
+        plan.worded = Some(MIDNIGHT - 10 * HOUR);
+        let step = plan.next.as_mut().unwrap();
+        (step.at, step.what) = (time, raw.into());
+        let body = answer(&s, &life, &wake(), said.clone()).unwrap();
+        let mut after = life.clone();
+        let row = record(after.seq + 1, "life/reed/0/wake", at(0, 7, 30), &body);
+        after.apply(&s, &row).unwrap();
+        let next = after.plans["promise#0"].coming(&s, time).unwrap();
+        assert!(next.what.starts_with(what), "{shared} {time} {}", next.what);
+        assert_eq!(next.what.contains("(Written on"), what == raw);
+    }
+}
+
+#[test]
 fn other_words_for_a_step_move_nothing() {
     let (s, mut life) = booked();
     let raw = "막을 오늘보다 반 뼘 올린다.";
@@ -1019,6 +1048,21 @@ fn a_shared_step_only_moves_its_day_words_to_its_day() {
             "Read yesterday's chart. It's Ada's.",
             false,
         ),
+        // A particle may be stuck to an English word too.
+        (
+            1,
+            "오늘부터 tomorrow까지 표를 읽는다.",
+            "어제부터 tomorrow까지 표를 읽는다.",
+            false,
+        ),
+        (
+            1,
+            "오늘 표와 tonight의 표를 본다.",
+            "어제 표와 tonight의 표를 본다.",
+            false,
+        ),
+        // The new word would read as another.
+        (1, "어제야 온 소포를 연다.", "그제야 온 소포를 연다.", false),
         // Another day, or anything but the day.
         (
             1,

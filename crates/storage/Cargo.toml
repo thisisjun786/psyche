@@ -5,6 +5,18 @@ version.workspace = true
 edition = "2024"
 publish = false
 
+[features]
+postgres-tests = []
+neo4j-tests = ["postgres-tests"]
+
+[[test]]
+name = "recovery"
+required-features = ["postgres-tests"]
+
+[[test]]
+name = "links"
+required-features = ["neo4j-tests"]
+
 [dependencies]
 base16ct = { version = "1.0.0", features = ["alloc"] }
 base64 = "0.23.1"

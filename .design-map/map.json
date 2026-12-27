@@ -1446,7 +1446,7 @@
         "0034",
         "0035"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다.",
       "must_keep": [
@@ -1460,7 +1460,7 @@
         "단순 pg_dump만 뜨고 대용량 파일이나 철회 장부 재적용을 빠뜨리는 구현",
         "이미 적용된 마이그레이션을 사후 수정해 기존 저장소 업그레이드를 깨뜨리는 구현"
       ],
-      "current_gap": "crates/storage 스키마·pg 서버 빌드는 동작하나 백업·복원·철회 CLI가 아직 excluded core/에 묶여 있다.",
+      "current_gap": "저장소 기능과 복원 시험을 검증했다. 제품별 표 등록, 별도 장부 보관, 승인·일정 확인 화면과 회상 색인 재구축은 연결하는 코어가 맡는다.",
       "evidence": [
         "atlas-honcho-removal",
         "review-postgresql",
@@ -1510,7 +1510,12 @@
         40,
         91,
         272
-      ]
+      ],
+      "proof": {
+        "commit": "583bb57224291616b1f9afd0e22eab190b3597f2",
+        "checked_at": "2026-12-28",
+        "evidence": "PostgreSQL 18.7·pgvector·Neo4j 5.26 연동 포함 저장소 34건, 좌석 19건 통과. 동시점 복원, 손상 거부, 철회 노출 0건, 독립 사건·발급 위치 보존, 연결 대조·교체 거부, 복원 중 변조·업그레이드 충돌 차단, 재확인 전 발송 차단과 중복 방지 검증."
+      }
     },
     {
       "id": "mnemosyne/local-git-forge",

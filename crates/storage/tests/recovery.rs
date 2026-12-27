@@ -1,0 +1,872 @@
+// SPDX-License-Identifier: MIT
+use psyche_storage::{
+    large_files::{Bucket, LargeFiles, Sha256},
+    recovery::{Error, Ledger, Plan, Role},
+};
+use sha2::Digest;
+use std::{
+    env, fs,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+use tokio_postgres::{Client, Config, NoTls};
+use uuid::Uuid;
+
+mod common;
+use common::Temp;
+
+fn plan() -> Plan {
+    Plan::new(&[
+        ("app.chat", Role::Conversation),
+        ("app.permissions", Role::Permission),
+        ("app.work", Role::Unfinished),
+        ("app.dates", Role::Schedule),
+        ("app.memories", Role::Derived),
+        ("app.files", Role::Files),
+        ("app.world", Role::Original),
+    ])
+    .unwrap()
+}
+
+async fn connect(config: &Config) -> Client {
+    let (client, driver) = config.connect(NoTls).await.unwrap();
+    tokio::spawn(driver);
+    client
+}
+
+async fn databases<F: Future<Output = ()> + Send + 'static>(
+    test: impl FnOnce(Client, Client, Temp) -> F,
+) {
+    let mut config: Config = env::var("PSYCHE_RECOVERY_TEST_URL")
+        .expect("disposable PostgreSQL 18 with pgvector")
+        .parse()
+        .unwrap();
+    let admin = connect(&config).await;
+    let names =
+        ["source", "empty"].map(|prefix| format!("recovery_{prefix}_{}", Uuid::new_v4().simple()));
+    let mut clients = vec![];
+    for name in &names {
+        admin
+            .batch_execute(&format!("CREATE DATABASE {name}"))
+            .await
+            .unwrap();
+        let db = connect(config.dbname(name)).await;
+        db.batch_execute(concat!(
+            "CREATE SCHEMA psyche_seat; CREATE TABLE psyche_seat.migrations(version integer PRIMARY KEY);",
+            include_str!("../../seat-pg/migrations/001.sql"),
+            include_str!("../../seat-pg/migrations/002.sql"),
+            include_str!("../../seat-pg/migrations/003.sql"),
+            include_str!("../../seat-pg/migrations/004.sql"),
+            include_str!("../../seat-pg/migrations/005.sql"),
+            "INSERT INTO psyche_seat.migrations VALUES (1),(2),(3),(4),(5);
+             CREATE EXTENSION vector; CREATE SCHEMA app;
+             CREATE TABLE app.chat(seat bigint,source text,body text);
+             CREATE TABLE app.permissions(id text, allowed boolean);
+             CREATE TABLE app.work(id text, progress int);
+             CREATE TABLE app.dates(id text, due date);
+             CREATE TABLE app.memories(seat bigint,source text,words text,embedding vector(2));
+             CREATE TABLE app.files(seat bigint,source text,bucket text,sha256 text,size bigint);
+             CREATE TABLE app.world(event text, id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                event_len int GENERATED ALWAYS AS (length(event)) STORED);"
+        )).await.unwrap();
+        clients.push(db);
+    }
+    let result = tokio::spawn(test(clients.remove(0), clients.remove(0), Temp::new())).await;
+    for name in names {
+        admin
+            .batch_execute(&format!("DROP DATABASE {name} WITH (FORCE)"))
+            .await
+            .unwrap();
+    }
+    result.unwrap();
+}
+
+async fn seed(db: &mut Client, dir: &Temp) -> (Ledger, LargeFiles, [Sha256; 2]) {
+    db.batch_execute(
+        "INSERT INTO psyche_seat.seats(name,last_record) VALUES ('one',3),('two',0);
+         INSERT INTO psyche_seat.sources VALUES (1,'message',1,NULL),(1,'record:1',1,NULL),
+          (1,'record:2',1,NULL),(1,'record:3',1,NULL),(2,'message',1,NULL),(1,'unrelated',1,NULL);
+         INSERT INTO psyche_seat.records
+          SELECT 1,n,'mind','{product,owner,agent}','step'||n,'note',1,body,ARRAY[parent],ARRAY[1]
+          FROM (VALUES (1,'withdrawn quote','message'),(2,'withdrawn summary','record:1'),
+            (3,'met at the cafe','unrelated')) AS entries(n,body,parent);
+         INSERT INTO psyche_seat.edges VALUES (1,'message',1),(1,'record:1',2),(1,'unrelated',3);
+         INSERT INTO app.chat VALUES (1,'message','withdrawn words'),(2,'message','other seat');
+         INSERT INTO app.memories VALUES (1,'record:2','withdrawn summary','[0,1]'),(2,'message','kept','[1,0]');
+         INSERT INTO app.permissions VALUES ('call',true);
+         INSERT INTO app.work VALUES ('unfinished',35);
+         INSERT INTO app.dates VALUES ('call','2030-01-01');
+         INSERT INTO app.world(event) VALUES ('met at the cafe');"
+    ).await.unwrap();
+    let files = LargeFiles::built_in(dir.0.join("source"));
+    let mut hashes = vec![];
+    for (seat, bytes) in [(1i64, b"withdrawn file".as_slice()), (2, b"kept file")] {
+        let hash = Sha256(sha2::Sha256::digest(bytes).into());
+        let len = bytes.len() as i64;
+        files
+            .streamed()
+            .unwrap()
+            .take(
+                Bucket::Files,
+                &hash,
+                len as u64,
+                &mut futures_util::stream::iter([Ok::<_, ()>(bytes)]),
+            )
+            .await
+            .unwrap();
+        db.execute(
+            "INSERT INTO app.files VALUES ($1,'message','files',$2,$3)",
+            &[&seat, &hash.to_string(), &len],
+        )
+        .await
+        .unwrap();
+        hashes.push(hash);
+    }
+    let log = Ledger::create(&dir.0).unwrap();
+    log.enroll(db).await.unwrap();
+    (log, files, hashes.try_into().unwrap())
+}
+
+#[tokio::test]
+async fn old_snapshot_replays_withdrawals_before_publication_and_holds_both_kinds_of_delivery() {
+    databases(check_replay).await;
+}
+
+async fn check_replay(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, hashes) = seed(&mut source, &dir).await;
+    let archive = dir.0.join("set");
+    let dest = dir.0.join("restored");
+    plan()
+        .capture(&mut source, &files, &archive, &log)
+        .await
+        .unwrap();
+    log.withdraw(&log.id().to_string(), "one", "message")
+        .unwrap();
+    // A record created and withdrawn after the snapshot must not lend its ID
+    // to an unrelated record in the restored journal.
+    log.withdraw(&log.id().to_string(), "one", "record:4")
+        .unwrap();
+    source
+        .execute(
+            include_str!("../../seat-pg/src/withdraw.sql"),
+            &[&1i64, &"message"],
+        )
+        .await
+        .unwrap();
+    source.batch_execute("UPDATE app.permissions SET allowed=false; UPDATE app.dates SET due='2030-02-01';
+             UPDATE app.work SET progress=95; UPDATE app.memories SET embedding='[1,1]'; DELETE FROM app.files").await.unwrap();
+    log.dispatch("sent-after-backup", || Ok(())).unwrap();
+    let review = plan()
+        .restore(&mut target, &archive, &dest, &log)
+        .await
+        .unwrap();
+    let sql = "SELECT (SELECT array_agg(body) FROM app.chat),
+                    (SELECT array_agg(words ORDER BY embedding <-> '[0,1]') FROM app.memories),
+                    (SELECT count(*) FROM psyche_seat.records WHERE body LIKE 'withdrawn%'),
+                    (SELECT event FROM app.world),(SELECT progress FROM app.work),
+                    (SELECT embedding::text FROM app.memories),(SELECT count(*) FROM app.files),
+                    (SELECT body FROM psyche_seat.records WHERE seq=3),
+                    (SELECT last_fall FROM psyche_seat.seats WHERE name='one')";
+    let row = target.query_one(sql, &[]).await.unwrap();
+    assert_eq!(row.get::<_, Vec<String>>(0), ["other seat"]);
+    assert_eq!(row.get::<_, Vec<String>>(1), ["kept"]);
+    assert_eq!(row.get::<_, i64>(2), 0);
+    assert_eq!(row.get::<_, String>(3), "met at the cafe");
+    assert_eq!(row.get::<_, i32>(4), 35);
+    assert_eq!(row.get::<_, String>(5), "[1,0]");
+    assert_eq!(row.get::<_, i64>(6), 1);
+    assert_eq!(row.get::<_, String>(7), "met at the cafe");
+    assert_eq!(row.get::<_, i64>(8), 3);
+    assert_eq!(
+        target
+            .query_one("SELECT last_record FROM psyche_seat.seats WHERE id=1", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        4
+    );
+    assert!(!dest.join("files").join(hashes[0].to_string()).exists());
+    assert_eq!(
+        fs::read(dest.join("files").join(hashes[1].to_string())).unwrap(),
+        b"kept file"
+    );
+    let sent = AtomicUsize::new(0);
+    let send = || {
+        sent.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
+    for key in ["notify", "send"] {
+        assert!(matches!(
+            log.dispatch(key, send),
+            Err(Error::ReviewRequired)
+        ));
+    }
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+    let log = Ledger::open(&dir.0, log.checkpoint().unwrap()).unwrap();
+    assert_eq!(log.pending_review().unwrap(), Some(review));
+    log.confirm(review).unwrap();
+    assert!(matches!(
+        log.dispatch("sent-after-backup", send),
+        Err(Error::AlreadyStarted)
+    ));
+    log.dispatch("send", send).unwrap();
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+    assert!(
+        plan()
+            .restore(&mut target, &archive, &dir.0.join("other"), &log)
+            .await
+            .is_err()
+    );
+    target
+        .batch_execute(
+            "INSERT INTO psyche_seat.seats(name) VALUES ('fresh');
+            INSERT INTO app.world(event) VALUES ('new day')",
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn corruption_or_missing_database_vector_or_file_is_rejected_before_restore() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, hashes) = seed(&mut source, &dir).await;
+        let set = dir.0.join("snapshot");
+        plan()
+            .capture(&mut source, &files, &set, &log)
+            .await
+            .unwrap();
+        for file in [
+            set.join("manifest"),
+            set.join("app.chat.copy"),
+            set.join("app.memories.copy"),
+            set.join("files").join(hashes[0].to_string()),
+        ] {
+            let good = fs::read(&file).unwrap();
+            for damage in [true, false] {
+                if damage {
+                    let mut bad = good.clone();
+                    bad[0] ^= 1;
+                    fs::write(&file, bad).unwrap();
+                } else {
+                    fs::remove_file(&file).unwrap();
+                }
+                assert!(plan().verify(&set, &log).await.is_err());
+                assert!(
+                    plan()
+                        .restore(&mut target, &set, &dir.0.join("out"), &log)
+                        .await
+                        .is_err()
+                );
+                assert!(!dir.0.join("out").exists());
+                assert_eq!(
+                    target
+                        .query_one("SELECT count(*) FROM psyche_seat.records", &[])
+                        .await
+                        .unwrap()
+                        .get::<_, i64>(0),
+                    0
+                );
+                fs::write(&file, &good).unwrap();
+            }
+        }
+        fs::remove_file(dir.0.join("source/files").join(hashes[1].to_string())).unwrap();
+        assert!(
+            plan()
+                .capture(&mut source, &files, &dir.0.join("incomplete"), &log)
+                .await
+                .is_err()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn upgrade_never_starts_on_equal_counts_but_different_chat_permission_or_work() {
+    databases(check_upgrade).await;
+}
+
+async fn check_upgrade(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    let runs = AtomicUsize::new(0);
+    let changes = [
+        ("chat", "body='changed'"),
+        ("permissions", "allowed=false"),
+        ("work", "progress=1"),
+    ];
+    for (i, (table, change)) in changes.iter().enumerate() {
+        target.batch_execute(&format!(
+               "CREATE FUNCTION app.change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.{change}; RETURN NEW; END $$;
+                CREATE TRIGGER drift BEFORE INSERT ON app.{table} FOR EACH ROW EXECUTE FUNCTION app.change()")).await.unwrap();
+        let result = plan()
+            .upgrade(
+                &mut source,
+                &mut target,
+                &files,
+                &dir.0.join(format!("trial-{i}")),
+                &log,
+                async |tx| {
+                    tx.batch_execute("UPDATE app.work SET progress=90").await?;
+                    runs.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+            .await;
+        assert!(matches!(result, Err(Error::Mismatch(_))), "{result:?}");
+        target
+            .batch_execute(&format!(
+                "DROP TRIGGER drift ON app.{table}; DROP FUNCTION app.change()"
+            ))
+            .await
+            .unwrap();
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+    plan()
+        .upgrade(
+            &mut source,
+            &mut target,
+            &files,
+            &dir.0.join("trial-good"),
+            &log,
+            async |tx| {
+                tx.batch_execute("UPDATE app.work SET progress=90").await?;
+                runs.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    assert!(log.pending_review().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn one_snapshot_even_if_rows_and_references_change_mid_copy() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, hashes) = seed(&mut source, &dir).await;
+        let db: String = source
+            .query_one("SELECT current_database()", &[])
+            .await
+            .unwrap()
+            .get(0);
+        let mut config: Config = env::var("PSYCHE_RECOVERY_TEST_URL")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut writer = connect(config.dbname(&db)).await;
+        let exclusive = writer.transaction().await.unwrap();
+        exclusive
+            .batch_execute("LOCK TABLE app.files IN ACCESS EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        let attempted = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            plan().capture(&mut source, &files, &dir.0.join("blocked"), &log),
+        )
+        .await;
+        assert!(
+            matches!(attempted, Ok(Err(Error::Database(_)))),
+            "capture started during an exclusive rewrite"
+        );
+        exclusive.rollback().await.unwrap();
+        let block = writer.transaction().await.unwrap();
+        let set = dir.0.join("set");
+        let out = dir.0.join("out");
+        let change = async {
+            // A seat COPY proves the backup transaction has taken its snapshot.
+            while !set.join("psyche_seat.records.copy").exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            block
+                .batch_execute(
+                    "DELETE FROM app.chat; DELETE FROM app.memories; DELETE FROM app.files",
+                )
+                .await
+                .unwrap();
+            block.commit().await.unwrap();
+        };
+        let plan = plan();
+        let copy = plan.capture(&mut source, &files, &set, &log);
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(copy, change)
+        })
+        .await
+        .unwrap();
+        result.unwrap();
+        plan.restore(&mut target, &set, &out, &log).await.unwrap();
+        for table in ["chat", "memories", "files"] {
+            let sql = format!("SELECT count(*) FROM app.{table}");
+            assert_eq!(
+                target.query_one(&*sql, &[]).await.unwrap().get::<_, i64>(0),
+                2
+            );
+        }
+        for hash in hashes {
+            assert!(out.join("files").join(hash.to_string()).is_file());
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn broken_erasure_or_missing_provenance_never_publishes_originals() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let set = dir.0.join("set");
+        let dest = dir.0.join("new");
+        plan()
+            .capture(&mut source, &files, &set, &log)
+            .await
+            .unwrap();
+        log.withdraw(&log.id().to_string(), "one", "message")
+            .unwrap();
+        target
+            .batch_execute("ALTER TABLE psyche_seat.sources DISABLE TRIGGER erase_fallen")
+            .await
+            .unwrap();
+        assert!(matches!(
+            plan().restore(&mut target, &set, &dest, &log).await,
+            Err(Error::Mismatch(_))
+        ));
+        assert!(!dest.exists());
+        assert!(
+            target
+                .query_opt("SELECT FROM app.chat LIMIT 1", &[])
+                .await
+                .unwrap()
+                .is_none()
+        );
+        target
+            .batch_execute("ALTER TABLE psyche_seat.sources ENABLE TRIGGER erase_fallen")
+            .await
+            .unwrap();
+        source
+            .batch_execute("DELETE FROM psyche_seat.edges WHERE child=2")
+            .await
+            .unwrap();
+        let incomplete = dir.0.join("incomplete");
+        assert!(matches!(
+            plan().capture(&mut source, &files, &incomplete, &log).await,
+            Err(Error::Mismatch(_))
+        ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_history_trigger_cannot_recreate_a_forgotten_memory_during_replay() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let set = dir.0.join("set");
+        plan()
+            .capture(&mut source, &files, &set, &log)
+            .await
+            .unwrap();
+        log.withdraw(&log.id().to_string(), "one", "message")
+            .unwrap();
+        target
+            .batch_execute(
+                "CREATE FUNCTION app.history() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN INSERT INTO app.memories VALUES (OLD.seat, OLD.source, OLD.body, '[0,1]');
+             RETURN OLD; END $$;
+             CREATE TRIGGER keep_history AFTER DELETE ON app.chat
+             FOR EACH ROW EXECUTE FUNCTION app.history()",
+            )
+            .await
+            .unwrap();
+        let result = plan()
+            .restore(&mut target, &set, &dir.0.join("restored"), &log)
+            .await;
+        assert!(matches!(result, Err(Error::Mismatch(_))));
+        assert!(
+            target
+                .query_opt("SELECT FROM app.memories LIMIT 1", &[])
+                .await
+                .unwrap()
+                .is_none()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn first_rehearsal_of_each_new_snapshot_can_start_the_upgrade() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        for i in 0..2 {
+            plan()
+                .upgrade(
+                    &mut source,
+                    &mut target,
+                    &files,
+                    &dir.0.join(format!("new-{i}")),
+                    &log,
+                    async |tx| {
+                        tx.execute("UPDATE app.work SET progress=progress+1", &[])
+                            .await?;
+                        Ok(())
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            source
+                .query_one("SELECT progress FROM app.work", &[])
+                .await
+                .unwrap()
+                .get::<_, i32>(0),
+            37
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn recomputed_permission_drift_blocks_rehearsal_and_restore() {
+    databases(check_generated_permission).await;
+}
+
+async fn check_generated_permission(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    for db in [&source, &target] {
+        db.batch_execute(
+                "CREATE FUNCTION app.check_mail(v boolean) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT v';
+                 ALTER TABLE app.permissions ADD COLUMN can_send boolean GENERATED ALWAYS AS (app.check_mail(allowed)) STORED;
+                 CREATE OR REPLACE FUNCTION app.check_mail(v boolean) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT NOT v'"
+            ).await.unwrap();
+    }
+    let set = dir.0.join("set");
+    plan()
+        .capture(&mut source, &files, &set, &log)
+        .await
+        .unwrap();
+    let restored = plan()
+        .restore(&mut target, &set, &dir.0.join("files"), &log)
+        .await;
+    assert!(matches!(restored,Err(Error::Mismatch(name)) if name=="app.permissions"));
+    let result: Result<(), Error> = plan()
+        .upgrade(
+            &mut source,
+            &mut target,
+            &files,
+            &dir.0.join("next"),
+            &log,
+            async |_| panic!("changed authorization admitted"),
+        )
+        .await;
+    assert!(matches!(result,Err(Error::Mismatch(name)) if name=="app.permissions"));
+}
+
+#[tokio::test]
+async fn restoring_an_older_branch_reserves_later_ids_including_absent_seats() {
+    databases(check_record_numbers).await;
+}
+
+async fn check_record_numbers(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    let old = dir.0.join("old");
+    plan()
+        .capture(&mut source, &files, &old, &log)
+        .await
+        .unwrap();
+    source.batch_execute(
+            "UPDATE psyche_seat.seats SET last_record=4 WHERE id=1;
+             INSERT INTO psyche_seat.sources VALUES(1,'record:4',1,NULL);
+             INSERT INTO psyche_seat.records VALUES(1,4,'world','{product,owner,agent}','event','fact',4,'cafe','{}','{}')"
+        ).await.unwrap();
+    plan()
+        .capture(&mut source, &files, &dir.0.join("new"), &log)
+        .await
+        .unwrap();
+    log.withdraw(&log.id().to_string(), "after-backup", "record:7")
+        .unwrap();
+    plan()
+        .restore(&mut target, &old, &dir.0.join("files"), &log)
+        .await
+        .unwrap();
+    let reserved = target
+        .query(
+            "SELECT name,last_record FROM psyche_seat.seats ORDER BY name",
+            &[],
+        )
+        .await
+        .unwrap();
+    let ids: Vec<(&str, i64)> = reserved.iter().map(|r| (r.get(0), r.get(1))).collect();
+    assert_eq!(ids, [("after-backup", 7), ("one", 4), ("two", 0)]);
+}
+
+#[tokio::test]
+async fn database_only_backup_restores_from_a_separate_parent_directory() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        source.batch_execute("DELETE FROM app.files").await.unwrap();
+        let parent = dir.0.join("database-only");
+        fs::create_dir(&parent).unwrap();
+        let set = parent.join("archive");
+        plan()
+            .capture(&mut source, &files, &set, &log)
+            .await
+            .unwrap();
+        plan()
+            .restore(&mut target, &set, &dir.0.join("out"), &log)
+            .await
+            .unwrap();
+        assert_eq!(
+            target
+                .query_one("SELECT progress FROM app.work", &[])
+                .await
+                .unwrap()
+                .get::<_, i32>(0),
+            35
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rehearsal_accepts_only_the_copies_removed_by_a_committed_withdrawal() {
+    databases(check_withdrawn_rehearsal).await;
+}
+
+async fn check_withdrawn_rehearsal(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    log.withdraw(&log.id().to_string(), "one", "message")
+        .unwrap();
+    source
+        .execute(
+            include_str!("../../seat-pg/src/withdraw.sql"),
+            &[&1i64, &"message"],
+        )
+        .await
+        .unwrap();
+    // The seat has erased the originals. Product copies may still await cleanup.
+    target
+        .batch_execute(
+            "CREATE FUNCTION app.drift() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN UPDATE app.chat SET body='unrelated change' WHERE seat=2; RETURN OLD; END $$;
+         CREATE TRIGGER drift AFTER DELETE ON app.chat FOR EACH ROW EXECUTE FUNCTION app.drift()",
+        )
+        .await
+        .unwrap();
+    let result: Result<(), Error> = plan()
+        .upgrade(
+            &mut source,
+            &mut target,
+            &files,
+            &dir.0.join("drift"),
+            &log,
+            async |_| panic!("changed surviving conversation admitted"),
+        )
+        .await;
+    assert!(matches!(result, Err(Error::Mismatch(name)) if name == "app.chat"));
+    target
+        .batch_execute("DROP TRIGGER drift ON app.chat")
+        .await
+        .unwrap();
+    plan()
+        .upgrade(
+            &mut source,
+            &mut target,
+            &files,
+            &dir.0.join("clean"),
+            &log,
+            async |tx| {
+                tx.execute("UPDATE app.work SET progress=40", &[]).await?;
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        source
+            .query_one("SELECT progress FROM app.work", &[])
+            .await
+            .unwrap()
+            .get::<_, i32>(0),
+        40
+    );
+}
+
+#[tokio::test]
+async fn restore_rejects_survivor_or_permission_drift_during_withdrawal() {
+    databases(check_survivors).await;
+}
+
+async fn check_survivors(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    let set = dir.0.join("before");
+    plan()
+        .capture(&mut source, &files, &set, &log)
+        .await
+        .unwrap();
+    log.withdraw(&log.id().to_string(), "one", "message")
+        .unwrap();
+    for (name, change) in [
+        ("app.chat", "UPDATE app.chat SET body='drift' WHERE seat=2"),
+        (
+            "app.permissions",
+            "UPDATE app.permissions SET allowed=false",
+        ),
+        ("app.world", "DELETE FROM app.world"),
+        ("app.world", "PERFORM setval('app.world_id_seq',1,false)"),
+        (
+            "psyche_seat.records",
+            "UPDATE psyche_seat.records SET body='drift' WHERE seq=3",
+        ),
+    ] {
+        target.batch_execute(&format!(
+            "CREATE FUNCTION app.drift() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN {change}; RETURN OLD; END $$;
+             CREATE TRIGGER drift AFTER DELETE ON app.chat FOR EACH ROW EXECUTE FUNCTION app.drift()"
+        )).await.unwrap();
+        let dest = dir.0.join("out");
+        let result = plan().restore(&mut target, &set, &dest, &log).await;
+        assert!(
+            matches!(&result, Err(Error::Mismatch(table)) if table == name),
+            "{name} {result:?}"
+        );
+        assert!(!dest.exists());
+        assert!(log.pending_review().unwrap().is_none());
+        assert!(
+            target
+                .query_opt("SELECT FROM app.world", &[])
+                .await
+                .unwrap()
+                .is_none()
+        );
+        target
+            .batch_execute("DROP TRIGGER drift ON app.chat; DROP FUNCTION app.drift()")
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn upgrade_excludes_row_locking_writers_before_starting_the_rehearsal() {
+    databases(check_writer_lock).await;
+}
+
+async fn check_writer_lock(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    let name: String = source
+        .query_one("SELECT current_database()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let mut config: Config = env::var("PSYCHE_RECOVERY_TEST_URL")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut writer = connect(config.dbname(&name)).await;
+    let held = writer.transaction().await.unwrap();
+    let lock = "SELECT id FROM psyche_seat.seats WHERE id=1 FOR UPDATE NOWAIT";
+    held.query_one(lock, &[]).await.unwrap();
+    let set = dir.0.join("trial");
+    let result = plan()
+        .upgrade(&mut source, &mut target, &files, &set, &log, async |_| {
+            Ok(())
+        })
+        .await;
+    assert!(
+        matches!(result, Err(Error::Database(ref e)) if e.code() == Some(&tokio_postgres::error::SqlState::LOCK_NOT_AVAILABLE)),
+        "{result:?}"
+    );
+    assert!(!set.exists());
+    held.rollback().await.unwrap();
+    writer
+        .batch_execute("SET lock_timeout='300ms'")
+        .await
+        .unwrap();
+    plan()
+        .upgrade(&mut source, &mut target, &files, &set, &log, async |tx| {
+            let error = writer.query_one(lock, &[]).await.unwrap_err();
+            assert_eq!(
+                error.code(),
+                Some(&tokio_postgres::error::SqlState::LOCK_NOT_AVAILABLE)
+            );
+            tx.execute("UPDATE psyche_seat.seats SET fence=fence+1 WHERE id=1", &[])
+                .await?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    writer.query_one(lock, &[]).await.unwrap();
+}
+
+#[tokio::test]
+async fn owned_sequences_keep_deleted_rolled_back_and_uncalled_positions() {
+    databases(check_sequences).await;
+}
+
+async fn check_sequences(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    for db in [&source, &target] {
+        db.batch_execute(
+            "ALTER TABLE app.work ADD COLUMN n bigserial;
+             ALTER TABLE app.dates ADD COLUMN id_num bigint GENERATED BY DEFAULT AS IDENTITY
+                 (INCREMENT BY -3 START WITH -5)",
+        )
+        .await
+        .unwrap();
+    }
+    source
+        .batch_execute(
+            "INSERT INTO app.world(event) SELECT 'day' FROM generate_series(2,10);
+         DELETE FROM app.world WHERE id>5;",
+        )
+        .await
+        .unwrap();
+    source
+        .batch_execute(
+            "BEGIN; INSERT INTO app.world(event) VALUES ('undone'); ROLLBACK;
+         SELECT setval('app.work_n_seq', 87, false);
+         SELECT setval('app.dates_id_num_seq', -50, true)",
+        )
+        .await
+        .unwrap();
+    let set = dir.0.join("trial");
+    plan()
+        .upgrade(&mut source, &mut target, &files, &set, &log, async |_| {
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let trial = target
+        .query_one("SELECT last_value,is_called FROM app.world_id_seq", &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        (trial.get::<_, i64>(0), trial.get::<_, bool>(1)),
+        (1, false)
+    );
+    target
+        .batch_execute("ALTER SEQUENCE app.dates_id_num_seq INCREMENT BY -1")
+        .await
+        .unwrap();
+    let bad = plan()
+        .restore(&mut target, &set, &dir.0.join("bad"), &log)
+        .await;
+    assert!(matches!(bad, Err(Error::Mismatch(name)) if name == "app.dates"));
+    target
+        .batch_execute("ALTER SEQUENCE app.dates_id_num_seq INCREMENT BY -3")
+        .await
+        .unwrap();
+    source
+        .batch_execute("SELECT nextval('app.world_id_seq')")
+        .await
+        .unwrap();
+    plan()
+        .restore(&mut target, &set, &dir.0.join("out"), &log)
+        .await
+        .unwrap();
+    let row = target.query_one(
+        "SELECT nextval('app.world_id_seq'),nextval('app.work_n_seq'),nextval('app.dates_id_num_seq')", &[]
+    ).await.unwrap();
+    assert_eq!(
+        (
+            row.get::<_, i64>(0),
+            row.get::<_, i64>(1),
+            row.get::<_, i64>(2)
+        ),
+        (12, 87, -53)
+    );
+}

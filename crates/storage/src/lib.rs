@@ -2,4 +2,6 @@
 
 pub mod http_client;
 pub mod large_files;
+pub mod links;
+pub mod recovery;
 pub mod store;

@@ -2,7 +2,10 @@
 mod common;
 
 use common::{client, config, name};
+use psyche_outlets::commit::Commit;
+use psyche_runtime::SessionSeat;
 use psyche_seat_pg::PostgresSeat;
+use tokio::time::{Duration, timeout};
 use tokio_postgres::{Client, Config, NoTls};
 
 const BODIES: [&str; 4] = [
@@ -23,6 +26,16 @@ async fn isolated<F: Future<Output = ()> + Send + 'static>(test: impl FnOnce(Cli
     cfg.dbname(&database);
     let (db, driver) = cfg.connect(NoTls).await.unwrap();
     tokio::spawn(driver);
+    // Clean up even when an assertion in the test fails.
+    let result = tokio::spawn(test(db, cfg)).await;
+    admin
+        .batch_execute(&format!("DROP DATABASE {database} WITH (FORCE)"))
+        .await
+        .unwrap();
+    result.unwrap();
+}
+
+async fn seed_v2(db: &Client) {
     db.batch_execute(concat!(
         "CREATE SCHEMA psyche_seat;
          CREATE TABLE psyche_seat.migrations (version integer PRIMARY KEY);",
@@ -55,13 +68,6 @@ async fn isolated<F: Future<Output = ()> + Send + 'static>(test: impl FnOnce(Cli
     )
     .await
     .unwrap();
-    // Clean up even when an assertion in the test fails.
-    let result = tokio::spawn(test(db, cfg)).await;
-    admin
-        .batch_execute(&format!("DROP DATABASE {database} WITH (FORCE)"))
-        .await
-        .unwrap();
-    result.unwrap();
 }
 
 // Use plain alphanumeric markers so JSON escaping cannot conceal a match.
@@ -147,7 +153,11 @@ async fn check_state(db: &Client, before: &[String], fallen: bool, erased: bool)
 #[ignore = "requires an isolated PostgreSQL test database"]
 async fn withdrawal_erases_only_the_root_and_descendants() {
     isolated(|db, cfg| async move {
-        let seat = PostgresSeat::open(cfg, "journal").await.unwrap();
+        seed_v2(&db).await;
+        let seat = PostgresSeat::open(cfg, "journal")
+            .await
+            .unwrap()
+            .with_withdrawal_log(|_, _, _| panic!("unenrolled seat logged a withdrawal"));
         let before = metadata(&db).await;
         check_state(&db, &before, false, false).await;
         for _ in 0..2 {
@@ -160,8 +170,145 @@ async fn withdrawal_erases_only_the_root_and_descendants() {
 
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL test database"]
+async fn prepare_creates_an_empty_schema_with_one_optional_ledger() {
+    isolated(|db, cfg| async move {
+        PostgresSeat::prepare(cfg.clone()).await.unwrap();
+        for table in ["seats", "journals", "recovery"] {
+            let sql = format!("SELECT 1 FROM psyche_seat.{table}");
+            assert!(db.query(&sql, &[]).await.unwrap().is_empty());
+        }
+        let bind = "INSERT INTO psyche_seat.recovery(ledger) VALUES(gen_random_uuid())";
+        db.execute(bind, &[]).await.unwrap();
+        assert!(PostgresSeat::prepare(cfg).await.is_err());
+        assert!(db.execute(bind, &[]).await.is_err());
+        assert!(
+            db.execute(
+                "INSERT INTO psyche_seat.recovery VALUES(false,gen_random_uuid())",
+                &[]
+            )
+            .await
+            .is_err()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn enrollment_blocks_unlogged_withdrawal_on_an_existing_handle() {
+    isolated(|mut db, cfg| async move {
+        seed_v2(&db).await;
+        let seat = PostgresSeat::open(cfg.clone(), "journal").await.unwrap();
+        assert!(PostgresSeat::prepare(cfg).await.is_err());
+        let before = metadata(&db).await;
+        let enrollment = db.transaction().await.unwrap();
+        enrollment
+            .batch_execute(
+                "LOCK TABLE psyche_seat.recovery IN ACCESS EXCLUSIVE MODE;
+                 INSERT INTO psyche_seat.recovery(ledger) VALUES (gen_random_uuid())",
+            )
+            .await
+            .unwrap();
+        let (result, ()) = tokio::join!(seat.withdraw("record:2"), async {
+            timeout(Duration::from_secs(3), async {
+                while enrollment
+                    .query_opt(
+                        "SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid=l.database
+                         WHERE d.datname=current_database() AND NOT l.granted
+                         AND l.relation='psyche_seat.recovery'::regclass AND l.mode='AccessShareLock'",
+                        &[],
+                    )
+                    .await
+                    .unwrap()
+                    .is_none()
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("withdrawal did not wait for enrollment");
+            // The withdrawing handle must not hold the seat while waiting for recovery.
+            enrollment
+                .batch_execute("SELECT id FROM psyche_seat.seats FOR UPDATE NOWAIT")
+                .await
+                .unwrap();
+            enrollment.commit().await.unwrap();
+        });
+        assert!(result.is_err());
+        check_state(&db, &before, false, false).await;
+        assert!(seat.withdraw("private source").await.is_err());
+        check_state(&db, &before, false, false).await;
+
+        let seat = seat.with_withdrawal_log(|_, _, _| Err(std::io::Error::other("private path")));
+        let err = seat.withdraw_source("record:2").await.unwrap_err();
+        assert!(!err.0.contains("private path"));
+        check_state(&db, &before, false, false).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn logged_roots_precede_commit_and_distinguish_named_and_application_seats() {
+    isolated(|db, cfg| async move {
+        seed_v2(&db).await;
+        let named = PostgresSeat::open(cfg.clone(), "journal").await.unwrap();
+        let reader = PostgresSeat::open(cfg.clone(), "journal").await.unwrap();
+        let ledger: String = db
+            .query_one(
+                "INSERT INTO psyche_seat.recovery(ledger)
+                 VALUES(gen_random_uuid()) RETURNING ledger::text",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let before = metadata(&db).await;
+        let (send, mut logs) = tokio::sync::mpsc::unbounded_channel();
+        let log = move |ledger: &str, seat: &str, root: &str| {
+            send.send((ledger.to_owned(), seat.to_owned(), root.to_owned()))
+                .unwrap();
+            Ok(())
+        };
+        let named_log = log.clone();
+        let named = named.with_withdrawal_log(move |ledger, seat, root| {
+            // An independent connection can still see the pre-commit state.
+            let falls = tokio::runtime::Handle::current()
+                .block_on(reader.fallen_since(0, 1))
+                .unwrap();
+            assert!(falls.is_empty());
+            named_log(ledger, seat, root)
+        });
+        named.withdraw_source("record:2").await.unwrap();
+        assert_eq!(
+            logs.try_recv().unwrap(),
+            (ledger.clone(), "journal".into(), "record:2".into())
+        );
+        check_state(&db, &before, true, true).await;
+
+        let app = PostgresSeat::open_journal(cfg, None)
+            .await
+            .unwrap()
+            .with_withdrawal_log(log);
+        let name = app.journal().unwrap().id.clone();
+        for _ in 0..2 {
+            app.withdraw("outside").await.unwrap();
+            assert_eq!(
+                logs.try_recv().unwrap(),
+                (ledger.clone(), name.clone(), "outside".into())
+            );
+        }
+        assert_eq!(app.fallen_since(0, 10).await.unwrap().len(), 1);
+        assert!(logs.try_recv().is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
 async fn opening_v2_erases_bodies_already_fallen() {
     isolated(|db, cfg| async move {
+        seed_v2(&db).await;
         db.batch_execute(
             "UPDATE psyche_seat.sources SET fallen=1 WHERE id='record:2';
              UPDATE psyche_seat.sources SET fallen=2 WHERE id='record:4';
@@ -180,7 +327,7 @@ async fn opening_v2_erases_bodies_already_fallen() {
             )
             .await
             .unwrap();
-        assert_eq!(versions.get::<_, Vec<i32>>(0), [1, 2, 3, 4]);
+        assert_eq!(versions.get::<_, Vec<i32>>(0), [1, 2, 3, 4, 5]);
     })
     .await;
 }
@@ -190,10 +337,7 @@ async fn opening_v2_erases_bodies_already_fallen() {
 #[ignore = "requires an isolated PostgreSQL test database"]
 async fn killed_withdrawal_client_leaves_an_atomic_journal() {
     use std::{env, os::unix::process::ExitStatusExt};
-    use tokio::{
-        process::Command,
-        time::{Duration, timeout},
-    };
+    use tokio::process::Command;
 
     if let Ok(database) = env::var("SEAT_ERASE_CHILD") {
         assert!(database.starts_with("erase_") && config().get_dbname() == Some(database.as_str()));
@@ -204,6 +348,7 @@ async fn killed_withdrawal_client_leaves_an_atomic_journal() {
         return;
     }
     isolated(|db, cfg| async move {
+        seed_v2(&db).await;
         let seat = PostgresSeat::open(cfg.clone(), "journal").await.unwrap();
         let before = metadata(&db).await;
         db.batch_execute(

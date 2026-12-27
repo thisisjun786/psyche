@@ -885,7 +885,7 @@
         "0034",
         "0035"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "An old note contradicts a correction. Moirai flags the conflict and Pieria suggests asking the user before relying on it.",
       "must_keep": [
@@ -924,6 +924,7 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/runtime/",
+        "crates/types/",
         "crates/model/",
         "crates/outlets/",
         "crates/cognition/src/mind/",
@@ -944,7 +945,9 @@
         "모델 누락·지연·저확신에는 안전 기본값을 쓰고 미지원 Box만 비활성화하며 지속 장애에는 알림 후 멈춘다 (test)",
         "판정값을 뒤집어도 0034의 금지 영역은 변하지 않고 비교 평가에서 동점이거나 퇴행한 지점은 자동화되지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        305
+      ]
     },
     {
       "id": "pieria/role-prompt-assembly",

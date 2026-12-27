@@ -3,14 +3,14 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 9 · 구현 전 13 · 검증됨 11
+- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 10 · 구현 전 12 · 검증됨 11
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 1 | 5 | 1 | 4 | 11 |
-| P1 | 0 | 4 | 11 | 7 | 22 |
+| P1 | 0 | 5 | 10 | 7 | 22 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Status by Milestone
@@ -59,7 +59,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `icarus/rust-session-loop` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약 | 세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다. |
 | `icarus/external-worker-adapter` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | External workers with child session safeguards | A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop. |
-| `icarus/typed-judgment-core` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | Typed judgments for Moirai and Pieria | An old note contradicts a correction. Moirai flags the conflict and Pieria suggests asking the user before relying on it. |
+| `icarus/typed-judgment-core` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Typed judgments for Moirai and Pieria | An old note contradicts a correction. Moirai flags the conflict and Pieria suggests asking the user before relying on it. |
 
 ### 피에리아 (Behavior) — `module`
 

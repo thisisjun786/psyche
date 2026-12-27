@@ -13,6 +13,7 @@ pub(crate) struct Batch {
 /// A prepared summary is only valid at this journal frontier.
 pub struct Reduction {
     pub through: u64,
+    pub(crate) candidates: Vec<crate::RetentionCandidate>,
     plan: Plan<u64>,
     cut: u64,
     anchors: Anchors,
@@ -217,10 +218,12 @@ pub fn plan(
         other => other,
     };
     let mut visible = Vec::new();
+    let mut lines = Vec::new();
     for b in batches(items, &fallen, cost)? {
         if prior.is_none_or(|s| b.group.id > s.cut) {
             from.extend(b.sources);
             visible.push(b.group);
+            lines.push(b.lines);
         }
     }
     let work = outstanding(items);
@@ -270,7 +273,19 @@ pub fn plan(
         &anchors,
         !plan.short_views.is_empty() || matches!(trigger, Trigger::TooLong { .. }),
     )?;
+    let candidates = visible
+        .into_iter()
+        .zip(lines)
+        .take_while(|(group, _)| group.id < plan.first_kept)
+        .filter(|(group, _)| group.protect.is_none())
+        .map(|(group, lines)| crate::RetentionCandidate {
+            first: group.id,
+            lines,
+            tokens: group.tokens,
+        })
+        .collect();
     Ok(Some(Reduction {
+        candidates,
         through,
         views,
         plan,

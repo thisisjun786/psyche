@@ -99,9 +99,11 @@ refreshes its endpoints using all surviving comparisons for each endpoint.
 
 Migration 005 scrubs previously fallen documents and removes their dependency
 entries and verdicts. During `apply`, a withdrawal covers all revisions of
-the original ID, including revisions that arrive later. A direct claim survives
-if another original still supports it. A derived claim falls with any required
-parent. In the same transaction as the mark, the view removes live projections
+the original ID, including revisions that arrive later. The seat also reports
+every record that cited the original, and the view drops each one even when
+another original still supports it. Only when the seat has not reported the
+record does a direct claim stay on its remaining original. A derived claim
+falls with any required parent. In the same transaction as the mark, the view removes live projections
 and clears the fallen documents' bodies, search terms, names, relation fields,
 evidence, time fields, comparison state and vectors. Only owner, reference,
 sequence, parent references and the fallen flag carry information. Empty

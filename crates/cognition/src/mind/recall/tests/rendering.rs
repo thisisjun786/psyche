@@ -138,6 +138,32 @@ fn verdict_boundary_is_independent_of_when_the_successor_began() {
 }
 
 #[test]
+fn a_replacement_never_extends_the_end_already_known() {
+    let shown = |stored: Option<i64>, ends: &[(u64, Why, i64)]| {
+        let mut old = claim(1, "cedar");
+        old.held.to = stored.map(Moment);
+        let view = load(
+            vec![],
+            vec![(1, old), (8, claim(20, "spruce")), (9, claim(21, "larch"))],
+        );
+        for &(later, why, end) in ends {
+            decide(&view, 1, later, Standing::Replaces(why), Some(Moment(end)));
+        }
+        let text = ask(&view, "cedar").note.unwrap().text;
+        let json: Value = serde_json::from_str(&text).unwrap();
+        json["memory_data"][0][0]["before"]["until"].clone()
+    };
+    let four = "1970-01-01T00:00:00.004Z";
+    for why in [Why::Changed, Why::Ended] {
+        assert_eq!(shown(Some(4), &[(8, why, 7)]), four);
+        assert_eq!(shown(Some(7), &[(8, why, 4)]), four);
+        // The earliest end can come from a successor other than the first.
+        assert_eq!(shown(None, &[(8, why, 7), (9, why, 4)]), four);
+    }
+    assert_eq!(shown(Some(4), &[(8, Why::Corrected, 2)]), four);
+}
+
+#[test]
 fn matching_old_words_brings_the_correction_at_its_own_rank() {
     for (why, status) in [
         (Why::Corrected, "mistaken belief"),

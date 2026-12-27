@@ -18,24 +18,35 @@ pub struct Trace {
 /// Follow record references, including indirect evidence, without assuming
 /// consecutive sequence numbers. For inspection of the current view only.
 pub async fn trace(view: &dyn View, owner: &Owner, seq: u64) -> Result<Trace, Unsure> {
-    let mut history: BTreeMap<_, _> = view
-        .versions(owner, seq)
-        .await?
-        .into_iter()
-        .map(|k| (k.seq, k))
-        .collect();
-    let mut result = Trace::default();
-    let mut next = Some(seq);
-    while let Some(row) = next.and_then(|id| history.remove(&id)) {
-        next = previous(&row).or_else(|| {
-            history
-                .values()
-                .find(|k| k.replaced_by == Some(row.seq))
-                .map(|k| k.seq)
-        });
-        result.versions.push(row);
+    let mut versions = view.versions(owner, seq).await?;
+    // `replaced_by` names one successor, but a claim can have several.
+    // Walk the edges themselves to find every predecessor.
+    let ids: Vec<_> = versions.iter().map(|k| k.seq).collect();
+    let mut earlier = BTreeMap::<u64, Vec<u64>>::new();
+    for row in &versions {
+        earlier.entry(row.seq).or_default().extend(previous(row));
     }
-    result.versions.reverse();
+    if ids.len() > 1 {
+        for (_, v) in view.verdicts(owner, &ids).await? {
+            if matches!(v.standing, Standing::Replaces(_))
+                && let (Some(old), Some(new)) = (sequence(&v.earlier), sequence(&v.later))
+            {
+                earlier.entry(new).or_default().push(old);
+            }
+        }
+    }
+    let mut found = BTreeSet::new();
+    let mut pending = vec![seq];
+    while let Some(id) = pending.pop() {
+        if found.insert(id) {
+            pending.extend(earlier.remove(&id).unwrap_or_default());
+        }
+    }
+    versions.retain(|row| found.contains(&row.seq));
+    let result = Trace {
+        versions,
+        ..Trace::default()
+    };
     support(view, owner, result, None).await
 }
 
@@ -158,6 +169,24 @@ impl Evidence {
             }
             _ => None,
         })
+    }
+
+    /// The earliest known end. A replacement can bring it forward, never extend it.
+    pub fn end(&self, row: &Kept) -> Option<Moment> {
+        let inline = match self.outgoing(row) {
+            Some((Why::Changed | Why::Ended, boundary)) => boundary,
+            _ => None,
+        };
+        self.verdicts
+            .values()
+            .filter(|v| {
+                matches!(v.standing, Standing::Replaces(Why::Changed | Why::Ended))
+                    && sequence(&v.earlier) == Some(row.seq)
+            })
+            .filter_map(|v| v.boundary)
+            .chain(inline)
+            .chain(row.claim.held.to)
+            .min()
     }
 
     pub fn incoming(&self, row: &Kept) -> Option<Why> {

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use crate::mind::ports::{Impact, Inspection, Walk};
+use crate::mind::{
+    ports::{Impact, Inspection, Walk},
+    recall::trace,
+};
 mod shared_names;
 
 fn edge(id: u64, a: &str, b: &str) -> Claim {
@@ -54,6 +57,12 @@ pub(super) async fn redrawn(v: &dyn View, o: &Owner) {
     );
     assert_eq!(rows[0].undecided, [1]);
     assert_eq!(rows[0].repeats, [6]);
+    // Record 40 has two successors. Each keeps it as a predecessor.
+    for (seq, expected) in [(8, vec![40, 3, 8]), (2, vec![40, 2]), (40, vec![40])] {
+        let found = trace(v, o, seq).await.unwrap();
+        let versions: Vec<_> = found.versions.iter().map(|k| k.seq).collect();
+        assert_eq!(versions, expected);
+    }
     let peers = v.claims(o, &[6, 1]).await.unwrap();
     assert_eq!(peers[0].repeats, [40]);
     assert_eq!(peers[1].undecided, [40]);

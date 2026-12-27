@@ -293,6 +293,15 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
         .await
         .unwrap();
     assert_eq!(row.get::<_, String>(0), "intact");
+    // A late producer cannot repopulate a withdrawn row after publication.
+    let late = db
+        .batch_execute("INSERT INTO lab.chat VALUES (1,'gone','late copy')")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        late.as_db_error().unwrap().message(),
+        "copy source unavailable"
+    );
     assert_eq!(
         fs::read(dest.join("files").join(hash(b"a letter"))).unwrap(),
         b"a letter"

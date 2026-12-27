@@ -108,6 +108,8 @@ use of a private backup root. Only sealed timestamped sets count toward
 retention. Unknown files inside a set block pruning. Inspect hidden staging
 and retired directories after an interruption before removing them offline.
 Use `Backups::restore` with the same ordered table roles and an empty target.
+Managed restore and upgrade rehearsal install the copy protections in the
+import transaction after checking the surviving rows.
 `Backups::upgrade` publishes the rehearsed set before invoking the installer.
 
 `links::Neo4j` uses the Query API of a dedicated graph database. The caller

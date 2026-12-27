@@ -474,7 +474,8 @@ and Git. The commands never copy the environment or the settings file.
    Include canonical engine settings as product rows. Use `data/git` for
    the Forge and `data` for large files. Stop writers and run
    `psyche backup init` once. Before resuming, attach the tracked ledger
-   to **every** withdrawal writer as described in the storage guide.
+   to **every** withdrawal writer and install the product copy protections
+   as described in the storage guide.
 2. Run `psyche backup watch` in the foreground, or call `psyche backup due`
    from a timer more often than the configured interval to allow for jitter.
    Both capture immediately when no set exists. A missed
@@ -492,6 +493,7 @@ and Git. The commands never copy the environment or the settings file.
    with matching empty product tables. Run `psyche restore SET NEW_FOLDER`.
    Keep the target offline until success. On interruption, keep the old
    installation untouched and use a fresh database and folder for a retry.
+   Restore reinstalls the registered copy protections before committing.
    Switch the product to the recovered database and folder together.
    Rebuild disposable indexes. Even a practice restore pauses delivery for
    the entire installation. Delivery stays paused until the host shows

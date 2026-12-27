@@ -399,7 +399,11 @@ impl Plan {
                 return Err(Error::Mismatch(t.name.clone()));
             }
         }
-        self.check_sources(tx, true).await
+        self.check_sources(tx, true).await?;
+        if self.set_id.is_some() {
+            self.install_copy_guards(tx).await?;
+        }
+        Ok(())
     }
 
     // Fallen sources can still have old product rows at capture. Replay must

@@ -161,8 +161,12 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             }
         }
         Body::Tick(t) => {
-            for d in life.days.values_mut() {
-                d.tries.retain(|a| a.at != t.at);
+            // A step can come back at this very instant after others were judged. It waits for
+            // a tick of its own.
+            for v in &t.verdicts {
+                if let Some(d) = life.days.get_mut(&v.agent) {
+                    d.tries.retain(|a| a.at != t.at);
+                }
             }
         }
         Body::Sleep(s) => {

@@ -55,6 +55,10 @@ overrides `--space`. The CLI groups input in memory until EOF and prints
 one JSON report per space as work finishes. Progress and errors go to
 standard error. `stats` alone counts spaces.
 
+The timestamp's UTC offset sets the speaker's local date for words like
+“tomorrow”. Reuse the same offset when replaying a line. Older ledgers
+that kept only the instant continue to use UTC for those lines.
+
 Set the optional boolean `person` to `true` only when the host has
 confirmed that the space owner spoke that line.
 
@@ -63,9 +67,10 @@ confirmed that the space owner spoke that line.
 ```
 
 All marked lines in a space must have the same nonempty speaker label.
-The CLI keeps that label as space metadata, separate from the permanent
-owner ID, and uses it in claims and notes. A confirmed request can appear
-in the opening after review. A null speaker cannot be marked.
+The CLI keeps this label separate from the permanent owner ID. It uses
+the label in claims and to select readings about the owner for the
+opening. A confirmed request can appear there after review. A null
+speaker cannot be marked.
 
 Omitting `person` means `false`, including for lines in older ledgers.
 An unmarked line never gets the `person` role, even with the same name.
@@ -93,7 +98,8 @@ steps even when `stats.pending` shows no unprocessed source lines.
 Ledgers created before step receipts can be searched but require a fresh
 space and replay of the remaining sources to resume ingestion.
 
-`forget` withdraws a source and records that depend on it. A claim with
+`forget` withdraws a source and records that depend on it. An unknown ID
+withdraws nothing and remains available for new input. A claim with
 independent supporting evidence can remain. Withdrawal does not recall
 text already sent to an endpoint or guarantee physical erasure.
 
@@ -146,6 +152,7 @@ for recall. The default is 4096 tokens with `o200k_base`. It reports
 heard ranges separately. Live sessions retain visible ranges across turns
 and encode ranges in the note. The CLI uses the instant in `--now` or
 the current time without supplying a local calendar offset to recall.
+The opening and ranked results use the same instant, including before 1970.
 
 `--recall-ms` sets a positive deadline per recall pass, defaulting to
 1500 ms. Fitting the token budget can take multiple passes. Loading,

@@ -359,6 +359,11 @@ jobs:
             cargo test --locked -p psyche-recall-pg --test upgrade -- --ignored
           RECALL_ISOLATION_URL="host=127.0.0.1 user=postgres dbname=recall_isolation" \
             cargo test --locked -p psyche-recall-pg --test isolation -- --ignored
+      - name: Preserve conversation order after withdrawal and restart
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE recall_cli"
+          PSYCHE_MIND_DATABASE_URL="host=127.0.0.1 user=postgres dbname=recall_cli" \
+            cargo test --locked -p psyche-mind-cli --features test-embed --bin psyche-mind -- --ignored --exact index::tests::postgres_replay_appends_after_withdrawal
       - name: Withdraw either original on both seats with the PostgreSQL index
         run: |
           psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE recall_joint"

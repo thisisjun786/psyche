@@ -28,6 +28,22 @@ impl Claim {
     pub fn fence(&self) -> u64 {
         self.fence
     }
+
+    /// Finish once through the host's commit operation. A definitive change
+    /// refusal releases this fence and refunds the attempt. An uncertain
+    /// write may have succeeded, so leave its lease and receipt alone.
+    pub async fn commit_with<'a, S: Commit + ?Sized>(
+        self,
+        seat: &'a S,
+        write: impl FnOnce(&'a S, Self) -> BoxFuture<'a, Result<Committed, Unsure>>,
+    ) -> Result<Committed, Unsure> {
+        let cleanup = Self::issue(self.step.clone(), self.generation, self.fence);
+        let result = write(seat, self).await?;
+        if matches!(result, Committed::Refused(Refusal::Changed)) {
+            seat.release(cleanup).await?;
+        }
+        Ok(result)
+    }
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Claimed {
@@ -103,4 +119,56 @@ pub trait Commit: Send + Sync {
     /// Stops an engine and raises its generation, so whatever is still running can no longer commit.
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>>;
     fn start<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>>;
+}
+
+/// A host binds a policy and an authenticated owner to a single seat.
+/// This handle exposes neither the underlying seat nor engine administration.
+pub struct Writer<'a, A> {
+    seat: &'a dyn Commit,
+    owner: &'a Owner,
+    authority: A,
+}
+
+pub trait WriteAuthority {
+    /// Check before a lease can register sources or consume a try.
+    fn permits_step(&self, step: &Step) -> bool;
+    /// Check the complete batch, including an empty completion.
+    fn permits_batch(&self, step: &Step, proposals: &[Proposal]) -> bool;
+}
+
+impl<'a, A: WriteAuthority> Writer<'a, A> {
+    pub fn new(seat: &'a dyn Commit, owner: &'a Owner, authority: A) -> Self {
+        Self {
+            seat,
+            owner,
+            authority,
+        }
+    }
+
+    pub async fn claim(
+        &self,
+        step: Step,
+        now: At,
+        hold_ms: u64,
+        max_tries: u8,
+    ) -> Result<Claimed, Unsure> {
+        if step.owner != *self.owner || !self.authority.permits_step(&step) {
+            return Ok(Claimed::No(Refusal::NotAllowed));
+        }
+        self.seat.claim(step, now, hold_ms, max_tries).await
+    }
+
+    pub async fn commit(&self, claim: Claim, rows: Vec<Proposal>) -> Result<Committed, Unsure> {
+        let step = claim.step();
+        if step.owner != *self.owner || !self.authority.permits_step(step) {
+            return Ok(Committed::Refused(Refusal::NotAllowed));
+        }
+        if !self.authority.permits_batch(step, &rows) {
+            self.seat.release(claim).await?;
+            return Ok(Committed::Refused(Refusal::NotAllowed));
+        }
+        claim
+            .commit_with(self.seat, |seat, claim| seat.commit(claim, rows))
+            .await
+    }
 }

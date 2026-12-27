@@ -175,6 +175,11 @@ fn confined(mut shell: Command) -> Result<ExitStatus, String> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).any(|arg| arg == "--handshake")
+        && io::stderr().write_all(catalog::WORKER_HELLO).is_err()
+    {
+        return ExitCode::FAILURE;
+    }
     let mut bytes = Vec::new();
     if io::stdin()
         .take((MAX_BYTES + 6) as u64)

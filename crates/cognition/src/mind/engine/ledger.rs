@@ -7,7 +7,7 @@ use crate::mind::{
 };
 use psyche_outlets::{
     At, Json, Owner,
-    commit::{Commit, Proposal, Record, StepKey},
+    commit::{Commit, Proposal, Record, Step, StepKey},
     outlets::SourceRef,
     run::WorkerError,
 };
@@ -22,6 +22,7 @@ pub(super) struct RetiredThought {
 
 #[derive(Default)]
 pub(super) struct Ledger {
+    pub retired: std::sync::Arc<HashSet<SourceRef>>,
     pub pages: super::pages::Index,
     // Exclude inaccessible inputs before windowing work. A missing row
     // after selection is still a real change to the worker's snapshot.
@@ -47,9 +48,25 @@ pub(super) fn parts(key: &StepKey) -> Option<(&str, &str)> {
 }
 
 impl Ledger {
+    pub fn through(&self) -> u64 {
+        self.through.last().copied().unwrap_or_default()
+    }
+
+    pub fn step(&self, owner: &Owner, key: String, mut basis: Vec<SourceRef>) -> Step {
+        basis.sort();
+        basis.dedup();
+        Step {
+            engine: NAME.into(),
+            owner: owner.clone(),
+            key: StepKey(key),
+            basis,
+            seen: Some(self.through()),
+        }
+    }
+
     pub async fn load(seat: &dyn Commit, owner: &Owner) -> Result<Self, WorkerError> {
         let mut ledger = Self::default();
-        ledger.refresh(seat, owner, true, &HashSet::new()).await?;
+        ledger.refresh(seat, owner).await?;
         Ok(ledger)
     }
 
@@ -85,16 +102,10 @@ impl Ledger {
         Ok(())
     }
 
-    pub async fn refresh(
-        &mut self,
-        seat: &dyn Commit,
-        owner: &Owner,
-        reflection: bool,
-        retired: &HashSet<SourceRef>,
-    ) -> Result<(), WorkerError> {
+    pub async fn refresh(&mut self, seat: &dyn Commit, owner: &Owner) -> Result<(), WorkerError> {
         // Bound the read by receipts so a concurrent commit cannot leave half
         // a step in the cache. Empty and fully withdrawn steps still advance it.
-        let mut after = self.through.last().copied().unwrap_or_default();
+        let mut after = self.through();
         let mut end = after;
         loop {
             let page = seat
@@ -140,7 +151,7 @@ impl Ledger {
                     break 'records;
                 }
                 after = row.seq;
-                if !retired.is_empty() && retired.contains(&record(row.seq)) {
+                if !self.retired.is_empty() && self.retired.contains(&record(row.seq)) {
                     // Journal edits leave the seat's completion receipts intact.
                     // Count every lost input or result, even if an earlier turn
                     // is invalidated after a later one.
@@ -165,19 +176,7 @@ impl Ledger {
                     }
                     continue;
                 }
-                if reflection
-                    || (row.proposal.kind == super::kind::CLAIM
-                        && (row.key.0.starts_with("form/") || row.key.0.starts_with("check/")))
-                    || matches!(
-                        row.proposal.kind.as_str(),
-                        super::kind::DOUBT
-                            | super::kind::LEFT_OUT
-                            | super::kind::LINK
-                            | super::kind::VERDICT
-                    )
-                {
-                    self.rows.push(row);
-                }
+                self.rows.push(row);
             }
         }
         let mut fallen = HashSet::new();

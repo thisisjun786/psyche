@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#[path = "live_tools/advice.rs"]
+mod advice;
 #[path = "live_tools/after_reuse.rs"]
 mod after_reuse;
 #[path = "live_tools/approval.rs"]

@@ -5,6 +5,10 @@ use std::os::unix::process::CommandExt;
 use std::time::Duration;
 
 fn main() {
+    assert!(std::env::args_os().any(|arg| arg == "--handshake"));
+    std::io::stderr()
+        .write_all(psyche_tools::catalog::WORKER_HELLO)
+        .unwrap();
     let mut request = Vec::new();
     std::io::stdin().read_to_end(&mut request).unwrap();
     if request.windows(7).any(|part| part == b"no-mark") {

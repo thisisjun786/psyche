@@ -110,12 +110,33 @@ fn sources(prefix: &[Item]) -> Vec<SourceRef> {
 }
 
 impl Driver {
+    // Every cut replaces prior notes, including a local extract after a
+    // refused recovery. Ask the host for still-open work at the final frontier.
+    fn preserve_work(&self, summary: &mut Shortened) -> Result<(), Error> {
+        if !self.app.child
+            && let Some(outstanding) = &self.app.parts.unfinished
+        {
+            let (room, mut tasks) = outstanding(self.advice_context()?);
+            for task in &mut tasks {
+                task.obligation = self.session.stored_text(&task.obligation);
+                task.evidence = self.session.stored_text(&task.evidence);
+            }
+            psyche_compact::retain_unfinished(summary, tasks, room, |note| {
+                (note.text.len() as u64).div_ceil(4) + 8
+            })
+            .map_err(|_| {
+                Error::Invalid("invalid unfinished work or insufficient retention budget")
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn shorten(&mut self, words: String) -> Result<(), Error> {
         if self.active {
             return Err(Error::Busy);
         }
         let items = self.session.items()?;
-        let summary = Shortened {
+        let mut summary = Shortened {
             views: vec![],
             cut: items.last().ok_or(Error::Missing)?.seq,
             summary: words,
@@ -124,6 +145,7 @@ impl Driver {
             anchors: anchors(items),
             reason: "requested".into(),
         };
+        self.preserve_work(&mut summary)?;
         self.outlets().shorten(summary).await?;
         Ok(())
     }
@@ -372,6 +394,10 @@ impl Driver {
             shortened
                 .summary
                 .push_str(&extract(&request.messages, &self.app.parts.hidden));
+        }
+        if let Err(error) = self.preserve_work(&mut shortened) {
+            self.receipt(&mut report).await?;
+            return Err(error);
         }
         let batch = report
             .receipt

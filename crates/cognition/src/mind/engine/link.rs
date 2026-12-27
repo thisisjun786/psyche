@@ -154,7 +154,7 @@ impl Pairs {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Link {
+pub(super) struct Link {
     earlier: u64,
     later: u64,
     reason: Why,

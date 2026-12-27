@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,116 @@ def test_this_repository_has_a_row_and_a_notice_for_every_inherited_source():
 
 def test_a_tree_whose_table_and_release_list_match_it_passes(tmp_path):
     assert cpn.check(_tree(tmp_path, {})) == []
+
+
+def test_mit_tests_do_not_reuse_a_deleted_workspace(tmp_path, monkeypatch):
+    root = _tree(tmp_path / "repo", {
+        "Cargo.toml": '[workspace]\nmembers = ["crates/engine"]\n',
+        "rust-toolchain.toml": (REPO / "rust-toolchain.toml").read_bytes(),
+        "crates/engine/Cargo.toml": '[package]\nname = "engine"\nversion = "0.1.0"\nlicense = "MIT"\n',
+        "crates/engine/src/lib.rs": '''
+#[test]
+fn example_is_available() {
+    assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("example").exists());
+}
+''',
+        "crates/engine/example": "A test fixture\n",
+    })
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "shared-build"))
+    assert cpn.check(root, test_mit=True) == []
+    assert cpn.check(root, test_mit=True) == []
+
+
+@pytest.fixture
+def release(tmp_path):
+    directory = tmp_path / "output"
+    directory.mkdir()
+    return directory
+
+
+SERVER_NOTICES = ("LICENSE", "core/LICENSE", "vendor/LICENSE", "LICENSES/extra.txt", "CRATE-NOTICES.txt")
+
+
+@pytest.fixture
+def server(tmp_path):
+    root = _tree(tmp_path, {
+        "LICENSES/extra.txt": "Dependency\n",
+        cpn.RELEASE_LIST: RELEASE + "LICENSES/extra.txt lina-server\n",
+    })
+    (root / "CRATE-NOTICES.txt").write_text("Rust dependencies\n")
+    return root
+
+
+@pytest.mark.parametrize("missing", SERVER_NOTICES)
+def test_finished_archive_needs_every_notice_at_its_own_path(server, release, missing):
+    name = "lina-server-linux-arm64"
+    with tarfile.open(release / f"{name}.tar.gz", "w:gz") as archive:
+        for path in SERVER_NOTICES:
+            folder = "elsewhere" if path == missing else "licenses"
+            archive.add(server / path, f"{name}/{folder}/{path}")
+    errors = cpn.check(server, release_dir=release)
+    assert len(errors) == 1 and f"{name}/licenses/{missing}" in errors[0], errors
+
+
+@pytest.mark.parametrize("source", ["changed", "link", "duplicate", "vendor"])
+def test_server_requires_a_single_regular_copy_of_the_mit_text(server, release, source):
+    name = "lina-server-linux-x64"
+    path = f"{name}/licenses/LICENSE"
+    (server / "changed").write_bytes(MIT_TEXT.replace(b"2026", b"2025"))
+    (server / "link").symlink_to("LICENSE")
+    (server / "duplicate").write_bytes(MIT_TEXT)
+    with tarfile.open(release / f"{name}.tar.gz", "w:gz") as archive:
+        for notice in SERVER_NOTICES:
+            if notice != "LICENSE":
+                archive.add(server / notice, f"{name}/licenses/{notice}")
+        if source == "duplicate":
+            archive.add(server / "LICENSE", path)
+        archive.add(server / source, path, recursive=False)
+    errors = cpn.check(server, release_dir=release)
+    assert len(errors) == 1 and path in errors[0], errors
+
+
+@pytest.mark.parametrize("filename", [None, "other.tar.gz", "lina-server.zip", "lina-server.tar.gz"])
+def test_empty_unrecognized_or_unreadable_release_fails(tmp_path, release, filename):
+    root = _tree(tmp_path, {})
+    if filename:
+        (release / filename).write_bytes(b"broken")
+    errors = cpn.check(root, release_dir=release)
+    assert errors and str(release / (filename or "")) in errors[0], errors
+
+
+def test_truncation_after_the_last_notice_still_fails(server, release):
+    file = release / "lina-server.tar.gz"
+    with tarfile.open(file, "w:gz") as archive:
+        for notice in SERVER_NOTICES:
+            archive.add(server / notice, f"lina-server/licenses/{notice}")
+    assert cpn.check(server, release_dir=release) == []
+    file.write_bytes(file.read_bytes()[:-8])
+    errors = cpn.check(server, release_dir=release)
+    assert errors and file.name in errors[0]
+
+
+def test_release_only_outputs_the_complete_checked_batch(tmp_path):
+    stage, output = tmp_path / "stage", tmp_path / "out"
+    targets = ("lina-server-linux-arm64", "lina-server-linux-x64")
+    for name in targets:
+        folder = stage / name
+        subprocess.run(["bash", REPO / "scripts/release/add_notices.sh", "lina-server", folder], check=True)
+        (folder / "licenses/CRATE-NOTICES.txt").write_text("Rust dependencies\n")
+
+    notice = stage / targets[-1] / "licenses/LICENSES/Hermes-MIT.txt"
+    original = notice.read_bytes()
+    notice.unlink()
+    pack = ["bash", REPO / "scripts/release/pack_archives.sh", stage, output]
+    failed = subprocess.run(pack, capture_output=True, text=True)
+    assert failed.returncode != 0 and not output.exists()
+    assert targets[-1] in failed.stderr and notice.name in failed.stderr
+
+    notice.write_bytes(original)
+    subprocess.run(pack, check=True)
+    assert sorted(p.name for p in output.iterdir()) == [f"{name}.tar.gz" for name in targets]
+    with tarfile.open(output / f"{targets[-1]}.tar.gz") as packed:
+        assert packed.extractfile(notice.relative_to(stage).as_posix()).read() == original
 
 
 @pytest.mark.parametrize(

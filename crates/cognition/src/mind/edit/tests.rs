@@ -14,6 +14,7 @@ use psyche_outlets::{
 };
 use std::{panic, path::PathBuf};
 
+mod authority;
 mod opening;
 mod race;
 mod readers;
@@ -98,6 +99,48 @@ impl Past for Journal {
     }
 }
 
+// Publish a correction to the background worker only after the editor commits it.
+#[derive(Default)]
+struct Published(std::sync::Mutex<Vec<Stretch>>);
+
+impl Published {
+    fn push(&self, journal: &Journal) {
+        self.0.lock().unwrap().push(journal.0.clone());
+    }
+}
+
+impl Past for Published {
+    fn ended<'a>(&'a self, who: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+        Box::pin(async move {
+            assert_eq!(who, &owner());
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|s| (s.source.clone(), At(20)))
+                .collect())
+        })
+    }
+
+    fn stretch<'a>(
+        &'a self,
+        who: &'a Owner,
+        id: &'a SourceRef,
+    ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+        Box::pin(async move {
+            assert_eq!(who, &owner());
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|s| s.source == *id)
+                .cloned())
+        })
+    }
+}
+
 struct Fixture {
     dir: PathBuf,
     seat: Arc<seat::Seat>,
@@ -126,6 +169,23 @@ fn write(seat: &dyn Commit, key: &str, proposals: Vec<Proposal>) {
         block(seat.commit(lease, proposals)).unwrap(),
         Committed::Written(_)
     ));
+}
+
+fn reading(f: &Fixture) -> Proposal {
+    let mut c = f.list().claims.remove(0).claim;
+    c.kind = Kind::Reading;
+    c.always = false;
+    c.about = vec!["Ada".into()];
+    c.text = "Ada enjoys living in Oslo".into();
+    c.holder = owner().agent().into();
+    c.derived_from = vec![Ref::from(&record(1))];
+    c.evidence.clear();
+    Proposal {
+        kind: kind::CLAIM.into(),
+        body: Json(serde_json::to_string(&c).unwrap()),
+        at: At(5),
+        made_from: c.rests_on(),
+    }
 }
 
 fn setup(kind: Kind) -> Fixture {
@@ -169,7 +229,7 @@ fn setup_with(kind: Kind, configure: impl FnOnce(&mut Claim)) -> Fixture {
     configure(&mut original);
     write(
         &*seat,
-        "seed",
+        "form/1/edit%2F%25first/1/0",
         vec![Proposal {
             kind: kind::CLAIM.into(),
             at: At(2),

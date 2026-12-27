@@ -78,6 +78,13 @@ fn invalid_incompatible_and_agentless_products_never_start_a_session() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(3), "{case}: {output:?}");
+        if case == "incompatible" {
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                message.contains("made_for") && message.contains(VERSION),
+                "{message}"
+            );
+        }
         assert!(gateway.requests().is_empty(), "{case}");
         let offline = crate::support::binary()
             .env("PSYCHE_HOME", root)

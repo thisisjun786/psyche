@@ -17,8 +17,35 @@ pub struct FileSeat {
     allows: Box<Policy>,
 }
 
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(try_from = "u64", into = "u64")]
+struct SnapshotVersion;
+
+impl From<SnapshotVersion> for u64 {
+    fn from(_: SnapshotVersion) -> Self {
+        1
+    }
+}
+
+impl TryFrom<u64> for SnapshotVersion {
+    type Error = String;
+
+    fn try_from(version: u64) -> Result<Self, String> {
+        match version {
+            1 => Ok(Self),
+            _ => Err(format!(
+                "unsupported seat snapshot version {version}, expected 1"
+            )),
+        }
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct State {
+    // Snapshots predating the marker use the same layout.
+    #[serde(default)]
+    version: SnapshotVersion,
     engines: BTreeMap<String, Engine>,
     sources: BTreeMap<String, Option<u64>>,
     // Older writers require "fence". Refuse them after the first new

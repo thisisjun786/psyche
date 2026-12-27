@@ -201,7 +201,9 @@ fn legacy_rows_between_new_claims_only_advance_the_cursor() {
     });
     commit(
         &seat,
-        super::super::step(&owner(), "told/legacy/0-6".into(), vec![]),
+        block(worker.ledger(&owner()))
+            .unwrap()
+            .step(&owner(), "told/legacy/0-6".into(), vec![]),
         legacy.into(),
     );
     draw(&worker, &seat, 2);

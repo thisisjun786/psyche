@@ -8,10 +8,10 @@ use psyche_record::{Session, Store};
 use psyche_types::{
     Call, Entry, Item, Kind, MessageId, Opening as Settings, SessionKey, Shortened,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-// Names are unique across the assembly. Each success contributes one
-// contiguous group, separated from the next turn by at least Placed.
+// For unranked answers each plug contributes one contiguous group.
+// Ranked offers can interleave, so also compare individual retained notes.
 fn previous<'a>(items: &'a [Item], name: &str, gone: &Gone) -> Vec<&'a Note> {
     let Some(last) = items
         .iter()
@@ -55,6 +55,100 @@ pub enum Error {
 impl From<StoreError> for Error {
     fn from(value: StoreError) -> Self {
         Self::Record(value)
+    }
+}
+
+/// Only Recorded consumes the pending words. Recheck sources before each send.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Placement {
+    Recorded,
+    NeedsCompaction,
+    /// A retained note or summary no longer suits this audience. Rebuild first.
+    UnavailableHistory,
+}
+
+// Summaries carry lineage but their anonymous notes cannot credit a plug.
+#[derive(Default)]
+struct Retained<'a> {
+    notes: Notes,
+    summary_len: usize,
+    sources: HashSet<&'a SourceRef>,
+}
+
+impl<'a> Retained<'a> {
+    fn read<S: Store>(
+        session: &Session<S>,
+        items: &'a [Item],
+        gone: &Gone,
+        names: &HashMap<String, &str>,
+    ) -> Option<Self> {
+        let mut view = Self::default();
+        let summary = items
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, item)| match &item.event {
+                Entry::Shortened(s) => Some((i, s)),
+                _ => None,
+            });
+        let mut cut = 0;
+        if let Some((index, summary)) = summary {
+            // Older summaries may cite only notes. A word withdrawn after
+            // summarization also forces history::prepare to replace the text.
+            let prior = &items[..index];
+            if !survives(&summary.from, gone)
+                || (!gone.is_empty()
+                    && super::history::word_sources(session, prior, &known(prior))
+                        .iter()
+                        .any(|s| gone.contains(s)))
+            {
+                return None;
+            }
+            cut = summary.cut;
+            view.sources.extend(&summary.from);
+            for note in &summary.notes {
+                if survives(&note.from, gone) {
+                    view.sources.extend(&note.from);
+                    view.notes.push((String::new(), note.clone()));
+                }
+            }
+            view.summary_len = view.notes.len();
+        }
+        for item in items.iter().filter(|i| i.seq > cut) {
+            if let Entry::Note(name, note) = &item.event
+                && survives(&note.from, gone)
+            {
+                view.sources.extend(&note.from);
+                let plug = names.get(name).copied().unwrap_or(name);
+                view.notes.push((plug.to_owned(), note.clone()));
+            }
+        }
+        Some(view)
+    }
+
+    fn allowed(&self, policy: &dyn SelectNotes, input: &HeardIn) -> bool {
+        self.sources.iter().all(|s| policy.allows(input, s))
+    }
+
+    fn deliveries(&self) -> &[(String, Note)] {
+        &self.notes[self.summary_len..]
+    }
+}
+
+type Restore<'a> = dyn Fn(&SessionKey, &[(String, Note)]) + Sync + 'a;
+
+// Some collectors update a scratch view while answering. Replace it even if
+// dispatch is dropped or times out. The journal alone establishes delivery.
+struct Collection<'a> {
+    key: &'a SessionKey,
+    retained: &'a [(String, Note)],
+    restore: &'a Restore<'a>,
+}
+
+impl Drop for Collection<'_> {
+    fn drop(&mut self) {
+        (self.restore)(self.key, self.retained);
     }
 }
 
@@ -129,20 +223,23 @@ pub async fn opening_batch(
     Ok(batch)
 }
 
-impl<S: Store> SessionOutlets<'_, S> {
+impl<'a, S: Store> SessionOutlets<'a, S> {
     /// Check when binding a dispatcher to a writer. Only the writer knows
     /// which names would become indistinguishable after a restart.
     pub fn validate_names(&self) -> Result<(), Error> {
-        let mut names = HashSet::new();
-        if self
-            .plugs
-            .note_names()
-            .all(|name| names.insert(self.session.stored_text(name)))
-        {
-            Ok(())
-        } else {
-            Err(Error::AmbiguousNoteNames)
+        self.note_names().map(drop)
+    }
+
+    // Both selection and delivery use the dispatcher's names. Only the
+    // masked identifiers belong in the journal.
+    fn note_names(&self) -> Result<HashMap<String, &'a str>, Error> {
+        let mut names = HashMap::new();
+        for name in self.plugs.note_names() {
+            if names.insert(self.session.stored_text(name), name).is_some() {
+                return Err(Error::AmbiguousNoteNames);
+            }
         }
+        Ok(names)
     }
 
     fn parent(&self) -> Result<Option<&SessionKey>, Error> {
@@ -177,7 +274,28 @@ impl<S: Store> SessionOutlets<'_, S> {
 
     /// The owner records Words at arrival, even while waiting for tools.
     pub async fn place(&mut self, id: MessageId) -> Result<(), Error> {
-        self.validate_names()?;
+        self.place_inner(id, None, &|_, _| {}).await.map(|_| ())
+    }
+
+    /// Use a turn selector and a host callback that replaces the collector's
+    /// delivery view with the supplied retained, recorded notes. Scope the
+    /// callback to its own plug names. On an uncertain write, reopen first.
+    pub async fn place_with(
+        &mut self,
+        id: MessageId,
+        policy: &dyn SelectNotes,
+        restore: &Restore<'_>,
+    ) -> Result<Placement, Error> {
+        self.place_inner(id, Some(policy), restore).await
+    }
+
+    async fn place_inner(
+        &mut self,
+        id: MessageId,
+        policy: Option<&dyn SelectNotes>,
+        restore: &Restore<'_>,
+    ) -> Result<Placement, Error> {
+        let names = self.note_names()?;
         let mut items = self.session.items()?.to_vec();
         super::history::Withdrawals::project(self.session, &mut items);
         let mut words = None;
@@ -195,22 +313,56 @@ impl<S: Store> SessionOutlets<'_, S> {
             words: words.ok_or(Error::Sequence)?,
         };
         // Do not invoke heard while a provider result slot is still open.
-        psyche_model::replay::replay(self.session.key(), &items).map_err(|_| Error::Sequence)?;
-        if self.parent()?.is_some() {
-            if self.cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            self.session.record(Entry::Placed(id)).await?;
-            return Ok(());
+        if policy.is_some() {
+            // Replay the prospective placement so the meter includes the
+            // new words with the same message boundaries as the real send.
+            let last = items.last().ok_or(Error::Sequence)?;
+            items.push(Item {
+                seq: last.seq.checked_add(1).ok_or(Error::Sequence)?,
+                event: Entry::Placed(id),
+                ..*last
+            });
         }
-        let report = self.plugs.heard_groups(input, self.cancel).await;
+        let (_, request, _) = psyche_model::replay::replay(self.session.key(), &items)
+            .map_err(|_| Error::Sequence)?;
+        let gone = known(&items);
+        let mut retained = if let Some(policy) = policy {
+            let Some(view) = Retained::read(self.session, &items, &gone, &names)
+                .filter(|v| v.allowed(policy, &input))
+            else {
+                return Ok(Placement::UnavailableHistory);
+            };
+            view
+        } else {
+            Retained::default()
+        };
+        let child = self.parent()?.is_some();
+        let report = if child {
+            // Meter the approved task without invoking any parent collectors.
+            Report {
+                value: vec![],
+                failures: vec![],
+            }
+        } else {
+            let key = self.session.key();
+            let _guard = policy.map(|_| {
+                restore(key, retained.deliveries());
+                Collection {
+                    key,
+                    retained: retained.deliveries(),
+                    restore,
+                }
+            });
+            self.plugs.heard_groups(input.clone(), self.cancel).await
+        };
         let mut batch = failures(report.failures);
         if self.cancel.is_cancelled() {
             self.session.record_batch(batch).await?;
             return Err(Error::Cancelled);
         }
         batch.push(Entry::Placed(id));
-        let gone = known(&items);
+        let mut offers = Notes::new();
+        let mut preview = Notes::new();
         for (name, notes) in report.value {
             if notes.is_empty() {
                 continue;
@@ -226,12 +378,99 @@ impl<S: Store> SessionOutlets<'_, S> {
             {
                 continue;
             }
+            let Some(policy) = policy else {
+                batch.extend(
+                    notes
+                        .into_iter()
+                        .map(|note| Entry::Note(name.clone(), note)),
+                );
+                continue;
+            };
+            let mut group = Vec::new();
             for note in notes {
-                batch.push(Entry::Note(name.clone(), note));
+                if !survives(&note.from, &gone)
+                    || !note.from.iter().all(|s| policy.allows(&input, s))
+                {
+                    continue;
+                }
+                // Compare and meter the masked representation. Only the
+                // writer applies that transformation to the original note.
+                let stored = Note {
+                    text: self.session.stored_text(&note.text),
+                    ..note.clone()
+                };
+                group.push((note, stored));
+            }
+            // A ranked answer may span placements and other plugs. An
+            // intervening snapshot outside this answer ends the match, so
+            // a mood can change back to an earlier value.
+            let snapshots: HashSet<_> = group
+                .iter()
+                .filter(|(_, n)| n.from.is_empty())
+                .map(|(_, n)| (n.text.as_str(), n.seen == Seen::Everyone))
+                .collect();
+            let prior = retained
+                .deliveries()
+                .iter()
+                .rev()
+                .filter(|(plug, _)| plug == &name)
+                .map(|(_, n)| n);
+            let repeated: HashSet<_> = prior
+                .clone()
+                .filter(|n| n.from.is_empty())
+                .map(|n| (n.text.as_str(), n.seen == Seen::Everyone))
+                .take_while(|key| snapshots.contains(key))
+                .collect();
+            for (note, stored) in group {
+                let duplicate = if stored.from.is_empty() {
+                    repeated.contains(&(stored.text.as_str(), stored.seen == Seen::Everyone))
+                } else {
+                    prior.clone().any(|old| old == &stored)
+                };
+                if !duplicate {
+                    preview.push((name.clone(), stored));
+                    offers.push((name.clone(), note));
+                }
             }
         }
-        self.session.record_batch(batch).await?;
-        Ok(())
+        if let Some(policy) = policy {
+            // Collection can outlive permission. Do not expose a revoked
+            // summary or quotation to the meter or commit the new placement.
+            if !retained.allowed(policy, &input) {
+                return Ok(Placement::UnavailableHistory);
+            }
+            let Ok(indices) = policy.select(&input, request, &retained.notes, &preview) else {
+                return Ok(Placement::NeedsCompaction);
+            };
+            if !retained.allowed(policy, &input) {
+                return Ok(Placement::UnavailableHistory);
+            }
+            let mut seen = HashSet::new();
+            for index in indices {
+                let (name, note) = offers.get(index).ok_or(Error::Sequence)?;
+                if !seen.insert(index) || !note.from.iter().all(|s| policy.allows(&input, s)) {
+                    return Err(Error::Sequence);
+                }
+                batch.push(Entry::Note(name.clone(), note.clone()));
+            }
+        }
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let recorded = self.session.record_batch(batch).await?;
+        if policy.is_some() && !child {
+            retained
+                .notes
+                .extend(recorded.into_iter().filter_map(|item| match item.event {
+                    Entry::Note(name, note) => {
+                        let plug = names.get(&name).copied().unwrap_or(&name);
+                        Some((plug.to_owned(), note))
+                    }
+                    _ => None,
+                }));
+            restore(self.session.key(), retained.deliveries());
+        }
+        Ok(Placement::Recorded)
     }
 
     /// A successful response still requires the permission gate and begin.
@@ -394,5 +633,521 @@ impl<S: Store> SessionOutlets<'_, S> {
             )
             .await;
         self.recorded(report).await
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use psyche_model::{replay::replay, wire::wire};
+    use psyche_outlets::{BoxFuture, model::Request};
+    use psyche_permission::{Gate, Rules};
+    use psyche_record::FileStore;
+    use psyche_types::{
+        Block, ChildGrant, Delivery, Format, Lane, Limits, Message, Owner, Reset, RunId,
+    };
+    use std::{
+        path::Path,
+        sync::{Arc, Mutex},
+    };
+
+    struct Deny;
+    impl Rules for Deny {
+        fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+            Some(false)
+        }
+    }
+
+    fn key() -> SessionKey {
+        SessionKey {
+            owner: Owner::new("product", "reader", "agent").unwrap(),
+            name: "discussion".into(),
+        }
+    }
+
+    async fn open(path: &Path) -> Session<FileStore> {
+        open_as(path, false).await
+    }
+
+    async fn open_as(path: &Path, child: bool) -> Session<FileStore> {
+        let gate = Gate::new(Box::new(Deny));
+        let mut session = Session::open(key(), RunId(1), &gate, FileStore::open(path).unwrap())
+            .await
+            .unwrap();
+        if session.items().unwrap().is_empty() {
+            let mut opening = Settings {
+                affinity: key(),
+                format: Format::Messages,
+                model: "model".into(),
+                effort: "low".into(),
+                thinking: None,
+                max_output: 100,
+                lane: Lane("chat".into()),
+                fixed: "rules".into(),
+                tail: "session".into(),
+                tools: vec![],
+                shape: None,
+                parent: None,
+                grant: ChildGrant {
+                    tools: vec![],
+                    folder: "/work".into(),
+                    limits: Limits {
+                        turns: 5,
+                        retries: 1,
+                        deaths: 1,
+                        all_deaths: 1,
+                        ms: 1000,
+                    },
+                },
+            };
+            if child {
+                opening.tail.clear();
+                opening.parent = Some(psyche_types::ChildFirst {
+                    parent: SessionKey {
+                        name: "parent".into(),
+                        ..key()
+                    },
+                    call_id: "call".into(),
+                    grant: opening.grant.clone(),
+                });
+            }
+            session
+                .record(Entry::Opened(Box::new(opening)))
+                .await
+                .unwrap();
+        }
+        session
+    }
+
+    fn words(id: u64) -> Entry {
+        Entry::Words(Message {
+            id: MessageId(id),
+            delivery: Delivery::Immediate,
+            text: format!("ask {id}"),
+        })
+    }
+
+    // Like a recalling plug, this collector suppresses ranges in its current view.
+    #[derive(Clone, Default)]
+    struct Memory(Arc<Mutex<Vec<String>>>);
+    impl Memory {
+        fn dispatcher(&self) -> Dispatcher {
+            Dispatcher::new(Plugs {
+                heard: vec![Box::new(self.clone())],
+                ..Default::default()
+            })
+            .unwrap()
+        }
+        fn restore(&self, key: &SessionKey, notes: &[(String, Note)]) {
+            assert_eq!(key.owner.person(), "reader");
+            *self.0.lock().unwrap() = notes
+                .iter()
+                .filter(|(name, _)| name == "memory")
+                .map(|(_, n)| n.text.clone())
+                .collect();
+        }
+    }
+    impl Plug<Heard> for Memory {
+        fn name(&self) -> &str {
+            "memory"
+        }
+        fn at<'a>(
+            &'a self,
+            input: &'a HeardIn,
+            _: &'a Cx,
+        ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+            Box::pin(async move {
+                let mut visible = self.0.lock().unwrap();
+                let mut notes = vec![];
+                for span in ["0..5", "6..9"] {
+                    // A stateless source can offer the whole group again.
+                    if input.words == "ask 2" || !visible.iter().any(|s| s == span) {
+                        visible.push(span.into());
+                        notes.push(Note {
+                            text: span.into(),
+                            seen: Seen::ModelOnly,
+                            from: vec![SourceRef {
+                                id: "line".into(),
+                                revision: 3,
+                            }],
+                        });
+                    }
+                }
+                Ok(notes)
+            })
+        }
+    }
+
+    type Inspect<'a> = dyn Fn(&[(String, Note)]) -> Result<(), NeedsCompaction> + Sync + 'a;
+    struct Pick<'a>(&'a Inspect<'a>, &'a (dyn Fn() -> bool + Sync));
+    impl SelectNotes for Pick<'_> {
+        fn allows(&self, _: &HeardIn, _: &SourceRef) -> bool {
+            (self.1)()
+        }
+        fn select(
+            &self,
+            input: &HeardIn,
+            request: Request,
+            retained: &[(String, Note)],
+            candidates: &[(String, Note)],
+        ) -> Result<Vec<usize>, NeedsCompaction> {
+            assert_eq!(
+                request.messages.last().unwrap().blocks.last(),
+                Some(&Block::Text(input.words.clone()))
+            );
+            (self.0)(retained)?;
+            Ok((0..candidates.len().min(1)).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_sourceless_answers_resume_without_repeating_or_freezing_snapshots() {
+        struct Desk;
+        impl Plug<Heard> for Desk {
+            fn name(&self) -> &str {
+                "desk"
+            }
+            fn at<'a>(
+                &'a self,
+                input: &'a HeardIn,
+                _: &'a Cx,
+            ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+                Box::pin(async move {
+                    let texts = match input.words.as_str() {
+                        "ask 4" => vec!["excited"],
+                        "ask 5" => vec!["calm"],
+                        _ => vec!["report", "calm"],
+                    };
+                    Ok(texts
+                        .into_iter()
+                        .map(|text| Note {
+                            text: text.into(),
+                            seen: Seen::ModelOnly,
+                            from: vec![],
+                        })
+                        .collect())
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal");
+        let dispatcher = Dispatcher::new(Plugs {
+            heard: vec![Box::new(Desk)],
+            ..Default::default()
+        })
+        .unwrap();
+        for (id, expected) in [
+            (1, vec!["report"]),
+            (2, vec!["calm"]),
+            (3, vec![]),
+            (4, vec!["excited"]),
+            (5, vec!["calm"]),
+        ] {
+            let mut session = open(&path).await.with_hidden(vec!["desk".into()]);
+            session.record(words(id)).await.unwrap();
+            let start = session.items().unwrap().len();
+            let mut host = SessionOutlets {
+                session: &mut session,
+                plugs: &dispatcher,
+                cancel: &Cancel::default(),
+            };
+            let result = host
+                .place_with(MessageId(id), &Pick(&|_| Ok(()), &|| true), &|_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(result, Placement::Recorded);
+            let notes: Vec<_> = session.items().unwrap()[start..]
+                .iter()
+                .filter_map(|item| match &item.event {
+                    Entry::Note(_, note) => Some(note.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(notes, expected, "turn {id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_child_is_metered_without_collecting_or_restoring_parent_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = open_as(&dir.path().join("journal"), true).await;
+        let memory = Memory::default();
+        let dispatcher = memory.dispatcher();
+        let mut host = SessionOutlets {
+            session: &mut session,
+            plugs: &dispatcher,
+            cancel: &Cancel::default(),
+        };
+        host.session.record(words(1)).await.unwrap();
+        let restore = |_: &SessionKey, _: &[(String, Note)]| panic!("parent delivery");
+        let compact = Pick(&|_| Err(NeedsCompaction), &|| true);
+        assert_eq!(
+            host.place_with(MessageId(1), &compact, &restore)
+                .await
+                .unwrap(),
+            Placement::NeedsCompaction
+        );
+        let accept = Pick(&|_| Ok(()), &|| true);
+        assert_eq!(
+            host.place_with(MessageId(1), &accept, &restore)
+                .await
+                .unwrap(),
+            Placement::Recorded
+        );
+        assert!(memory.0.lock().unwrap().is_empty());
+        assert!(
+            host.session
+                .items()
+                .unwrap()
+                .iter()
+                .all(|i| !matches!(i.event, Entry::Note(..)))
+        );
+    }
+
+    #[tokio::test]
+    async fn only_recorded_ranges_survive_follow_up_withdrawal_and_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal");
+        let mut session = open(&path).await.with_hidden(vec!["memory".into()]);
+        let memory = Memory::default();
+        let dispatcher = memory.dispatcher();
+        let cancel = Cancel::default();
+        let mut host = SessionOutlets {
+            session: &mut session,
+            plugs: &dispatcher,
+            cancel: &cancel,
+        };
+        let restore = |key: &SessionKey, notes: &[(String, Note)]| {
+            assert!(notes.iter().all(|(name, _)| name == "memory"));
+            memory.restore(key, notes)
+        };
+        let mut requests = vec![];
+        for id in 1..=4 {
+            host.session.record(words(id)).await.unwrap();
+            let old = memory.0.lock().unwrap().clone();
+            let check = |retained: &[(String, Note)]| {
+                let evidence: Vec<_> = retained
+                    .iter()
+                    .map(|(name, n)| (name.as_str(), n.text.as_str()))
+                    .collect();
+                match id {
+                    2 => assert_eq!(evidence, [("memory", "0..5")]),
+                    3 => assert_eq!(evidence, [("", "amount=25")]),
+                    _ => assert!(evidence.is_empty()),
+                }
+                if id <= 2 {
+                    assert_eq!(*memory.0.lock().unwrap(), old)
+                }
+                Ok(())
+            };
+            assert_eq!(
+                host.place_with(MessageId(id), &Pick(&check, &|| true), &restore)
+                    .await
+                    .unwrap(),
+                Placement::Recorded
+            );
+            let (_, request, reset) = replay(&key(), host.session.items().unwrap()).unwrap();
+            match id {
+                1 => assert_eq!(*memory.0.lock().unwrap(), ["0..5"]),
+                2 => {
+                    assert_eq!(*memory.0.lock().unwrap(), ["0..5", "6..9"]);
+                    for format in [Format::Messages, Format::Responses] {
+                        assert!(
+                            wire(&requests[0], format, "test")
+                                .unwrap()
+                                .is_continued_by(&wire(&request, format, "test").unwrap())
+                        );
+                    }
+                    host.shorten(Shortened {
+                        cut: host.session.items().unwrap().last().unwrap().seq,
+                        summary: "summary".into(),
+                        views: vec![],
+                        from: vec![],
+                        notes: vec![Note {
+                            text: "amount=25".into(),
+                            seen: Seen::ModelOnly,
+                            from: vec![SourceRef {
+                                id: "line".into(),
+                                revision: 3,
+                            }],
+                        }],
+                        anchors: Default::default(),
+                        reason: "limit".into(),
+                    })
+                    .await
+                    .unwrap();
+                }
+                3 => {
+                    assert_eq!(reset, Some(Reset::Shortened));
+                    assert_eq!(*memory.0.lock().unwrap(), ["0..5"]);
+                    host.session
+                        .record(Entry::Withdrawn {
+                            source: SourceRef {
+                                id: "line".into(),
+                                revision: 3,
+                            },
+                        })
+                        .await
+                        .unwrap();
+                }
+                _ => {
+                    assert_eq!(reset, Some(Reset::Withdrawn));
+                    assert!(memory.0.lock().unwrap().is_empty());
+                    assert!(
+                        !request
+                            .messages
+                            .iter()
+                            .flat_map(|m| &m.blocks)
+                            .any(|b| matches!(b, Block::Text(s) if s.contains("..")))
+                    );
+                }
+            }
+            requests.push(request);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_and_failed_append_leave_the_same_range_available_on_reopen() {
+        for stop in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("journal");
+            let moved = dir.path().join("moved");
+            let memory = Memory::default();
+            let dispatcher = memory.dispatcher();
+            let restore = |key: &SessionKey, notes: &[(String, Note)]| memory.restore(key, notes);
+            let mut session = open(&path).await;
+            session.record(words(1)).await.unwrap();
+            let cancel = Cancel::default();
+            let interrupt = |_: &[(String, Note)]| {
+                if stop {
+                    cancel.cancel()
+                } else {
+                    std::fs::rename(&path, &moved).unwrap()
+                }
+                Ok(())
+            };
+            let result = SessionOutlets {
+                session: &mut session,
+                plugs: &dispatcher,
+                cancel: &cancel,
+            }
+            .place_with(MessageId(1), &Pick(&interrupt, &|| true), &restore)
+            .await;
+            drop(session);
+            if stop {
+                assert_eq!(result, Err(Error::Cancelled));
+            } else {
+                assert!(matches!(result, Err(Error::Record(StoreError::Unsure(_)))));
+                std::fs::rename(&moved, &path).unwrap();
+            }
+            assert!(memory.0.lock().unwrap().is_empty());
+            let mut session = open(&path).await;
+            let outcome = SessionOutlets {
+                session: &mut session,
+                plugs: &dispatcher,
+                cancel: &Cancel::default(),
+            }
+            .place_with(MessageId(1), &Pick(&|_| Ok(()), &|| true), &restore)
+            .await
+            .unwrap();
+            assert_eq!(outcome, Placement::Recorded);
+            assert_eq!(*memory.0.lock().unwrap(), ["0..5"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn shortening_requests_and_changed_audiences_leave_words_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = open(&dir.path().join("journal")).await;
+        let memory = Memory::default();
+        let dispatcher = memory.dispatcher();
+        let restore = |key: &SessionKey, notes: &[(String, Note)]| memory.restore(key, notes);
+        let mut host = SessionOutlets {
+            session: &mut session,
+            plugs: &dispatcher,
+            cancel: &Cancel::default(),
+        };
+        host.session.record(words(1)).await.unwrap();
+        let compact = Pick(&|_| Err(NeedsCompaction), &|| true);
+        assert_eq!(
+            host.place_with(MessageId(1), &compact, &restore)
+                .await
+                .unwrap(),
+            Placement::NeedsCompaction
+        );
+        assert!(memory.0.lock().unwrap().is_empty());
+        let accept = Pick(&|_| Ok(()), &|| true);
+        assert_eq!(
+            host.place_with(MessageId(1), &accept, &restore)
+                .await
+                .unwrap(),
+            Placement::Recorded
+        );
+        let pending = words(2);
+        host.session.record(pending.clone()).await.unwrap();
+        let allowed = std::sync::atomic::AtomicBool::new(true);
+        use std::sync::atomic::Ordering::SeqCst;
+        let may_read = || allowed.load(SeqCst);
+        let revoke = |_: &[(String, Note)]| {
+            allowed.store(false, SeqCst);
+            Ok(())
+        };
+        for _ in 0..2 {
+            // First lose access during selection, then retry without it.
+            assert_eq!(
+                host.place_with(MessageId(2), &Pick(&revoke, &may_read), &restore)
+                    .await
+                    .unwrap(),
+                Placement::UnavailableHistory
+            );
+        }
+        assert_eq!(host.session.items().unwrap().last().unwrap().event, pending);
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_message_requires_rebuilding_its_summary_before_metering() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = open(&dir.path().join("journal")).await;
+        let dispatcher = Dispatcher::new(Plugs::default()).unwrap();
+        let mut host = SessionOutlets {
+            session: &mut session,
+            plugs: &dispatcher,
+            cancel: &Cancel::default(),
+        };
+        let arrival = host.session.record(words(1)).await.unwrap();
+        let source = host.session.line_source(&arrival, 0);
+        host.place(MessageId(1)).await.unwrap();
+        host.shorten(Shortened {
+            cut: host.session.items().unwrap().last().unwrap().seq,
+            summary: "ask 1".into(),
+            views: vec![],
+            from: vec![],
+            notes: vec![],
+            anchors: Default::default(),
+            reason: "limit".into(),
+        })
+        .await
+        .unwrap();
+        host.session
+            .record(Entry::Withdrawn { source })
+            .await
+            .unwrap();
+        host.session.record(words(2)).await.unwrap();
+        let outcome = host
+            .place_with(MessageId(2), &Pick(&|_| Ok(()), &|| true), &|_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(outcome, Placement::UnavailableHistory);
+        crate::host::history::prepare(host.session, None, |_| async {
+            Ok("Rebuilt summary".into())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            host.place_with(MessageId(2), &Pick(&|_| Ok(()), &|| true), &|_, _| {})
+                .await
+                .unwrap(),
+            Placement::Recorded
+        );
     }
 }

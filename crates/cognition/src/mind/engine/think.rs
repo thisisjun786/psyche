@@ -3,7 +3,6 @@ use super::{
     Engine, VERSION, Work, error,
     ledger::{Ledger, basis, parts, proposals},
     order::Numbers,
-    step,
 };
 use crate::mind::{
     claim::{Moment, Ref, Standing, Verdict},
@@ -58,7 +57,7 @@ impl Epoch {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Frozen {
+pub(super) struct Frozen {
     after: u64,
     #[serde(flatten)]
     epoch: Epoch,
@@ -80,6 +79,12 @@ impl Frozen {
             {
                 let mut frozen: Self = serde_json::from_str(&row.proposal.body.0)
                     .map_err(|_| error("invalid turn input"))?;
+                // A saved question batch deliberately ignores peer decisions.
+                // A direct correction of its inputs must break that snapshot.
+                let changed = crate::mind::edit::invalidated(&ledger.rows, frozen.cutoff);
+                if row.proposal.made_from.iter().any(|r| changed.contains(r)) {
+                    return Ok(None);
+                }
                 // A saved turn can predate enforcement of holder visibility.
                 frozen.fresh.retain(|r| !ledger.hidden.contains(&r.seq));
                 frozen.near.retain(|r| !ledger.hidden.contains(&r.seq));
@@ -373,7 +378,16 @@ impl Engine {
             } else {
                 Numbers::from_ledger(ledger, cutoff)?.project(&mut projected)
             });
-            let settled = format!("{name}/settled/{cursor}");
+            // Rebuilding a corrected window can leave the last claim unchanged.
+            // Keep the turn cursor stable, but never reuse its old answers.
+            let revision = ledger.rows.iter().rev().find(|r| {
+                r.seq <= cutoff
+                    && r.key.0.starts_with("correct/")
+                    && r.proposal.kind == super::kind::VERDICT
+            });
+            let question_cursor =
+                revision.map_or_else(|| cursor.clone(), |r| format!("{cursor}~{}", r.seq));
+            let settled = format!("{name}/settled/{question_cursor}");
             let notices = if name == "page" {
                 super::pages::continuations(&mut projected)
             } else {
@@ -390,7 +404,7 @@ impl Engine {
                     }
                     records.extend(input);
                     work.push(Work::Ready(
-                        step(owner, format!("think/{VERSION}/{settled}"), support),
+                        ledger.step(owner, format!("think/{VERSION}/{settled}"), support),
                         records,
                     ));
                     return Ok(work);
@@ -406,7 +420,7 @@ impl Engine {
                 }
                 // A question key can contain subject names. Receipts outlive
                 // withdrawals, so address questions by their frozen turn.
-                let subject = format!("{name}/question/{cursor}/{index}");
+                let subject = format!("{name}/question/{question_cursor}/{index}");
                 if ledger.finished("think", &subject)
                     || ledger.finished("think", &format!("{name}/{}", q.key))
                 {
@@ -415,7 +429,8 @@ impl Engine {
                 if start > 0 {
                     return Ok(work);
                 }
-                let step = step(owner, format!("think/{VERSION}/{subject}"), support.clone());
+                let step =
+                    ledger.step(owner, format!("think/{VERSION}/{subject}"), support.clone());
                 let run = self.private(owner, name, &q);
                 let reader: Arc<dyn Thought> = Arc::clone(thought);
                 let material = material.clone();
@@ -470,7 +485,7 @@ impl Engine {
                 continue;
             }
             let key = format!("turn/2/{name}/{cursor}+{batch}");
-            work.push(Work::Ready(step(owner, key, support), vec![]));
+            work.push(Work::Ready(ledger.step(owner, key, support), vec![]));
             if work.len() == width {
                 break;
             }

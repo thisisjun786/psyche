@@ -58,6 +58,14 @@ impl Driver {
         let items = self.session.items()?;
         let (request, planned) =
             compact::plan_summary(&self.app, self.run.compacted, items, request)?;
+        if let (Some(compact::Summary::Automatic(reduction)), Some(advisor)) =
+            (&planned, &self.app.parts.advisor)
+        {
+            let context = self.advice_context()?;
+            let scores =
+                reduction.score_retention(|candidate| advisor.retention(context, candidate));
+            advisor.ranked(context, &scores);
+        }
         self.summary = planned;
         self.launch_model(format, request, reset, None)?;
         Ok(())

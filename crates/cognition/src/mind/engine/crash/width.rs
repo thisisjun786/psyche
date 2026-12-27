@@ -112,7 +112,10 @@ fn read(engine: &Engine, lease: &Lease, run: &Private) -> Vec<Proposal> {
 
 fn write(seat: &Seat, lease: Lease, rows: Vec<Proposal>) {
     assert!(matches!(
-        block(seat.commit(lease, rows)).unwrap(),
+        block(crate::mind::authority::publish_past(
+            seat, lease, rows, NOW, HOLD, 3
+        ))
+        .unwrap(),
         Committed::Written(_)
     ));
 }

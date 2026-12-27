@@ -255,12 +255,6 @@ impl Evidence {
                 data.claims.insert(row.seq, row);
             }
         }
-        data.verdicts.retain(|_, v| {
-            [&v.earlier, &v.later]
-                .into_iter()
-                .all(|r| sequence(r).is_some_and(|n| data.claims.contains_key(&n)))
-        });
-        data.changes = Changes::new(data.claims.values(), data.verdicts.values());
         // Follow bases for their original lines without promoting unrelated
         // derived claims into the ranked set.
         let mut frontier: Vec<_> = data
@@ -278,6 +272,7 @@ impl Evidence {
             frontier = parents(&rows, &mut seen);
             bases.extend(rows.into_iter().map(|row| (row.seq, row)));
         }
+        let mut outdated = BTreeSet::new();
         for (&seq, row) in &data.claims {
             if row.claim.derived_from.is_empty() {
                 continue;
@@ -290,6 +285,18 @@ impl Evidence {
                     continue;
                 }
                 if let Some(k) = data.claims.get(&id).or_else(|| bases.get(&id)) {
+                    // Current interpretations lose their footing with the
+                    // observation they interpreted. Historical queries still
+                    // have access to both records and their citations.
+                    if row.claim.kind == Kind::Reading
+                        && k.replaced_by.is_some()
+                        && !matches!(k.claim.kind, Kind::Reading | Kind::Page)
+                        && q.scope.within.is_none()
+                        && q.scope.known_by.is_none()
+                    {
+                        outdated.insert(seq);
+                        break;
+                    }
                     pending.extend(k.claim.derived_from.iter().filter_map(sequence));
                     for quote in &k.claim.evidence {
                         if k.claim.fiction {
@@ -299,9 +306,19 @@ impl Evidence {
                     }
                 }
             }
+            if outdated.contains(&seq) {
+                continue;
+            }
             refs.extend(roots.iter().cloned());
             data.roots.insert(seq, roots.into_iter().collect());
         }
+        data.claims.retain(|seq, _| !outdated.contains(seq));
+        data.verdicts.retain(|_, v| {
+            [&v.earlier, &v.later]
+                .into_iter()
+                .all(|r| sequence(r).is_some_and(|n| data.claims.contains_key(&n)))
+        });
+        data.changes = Changes::new(data.claims.values(), data.verdicts.values());
         if !refs.is_empty() {
             let centers = refs.into_iter().collect::<Vec<_>>();
             let around = usize::from(q.scope.edition.is_none());

@@ -101,8 +101,15 @@ def test_postgres_features_and_live_targets_are_exercised():
     gated = {target["name"] for target in targets if "postgres" in target.get("required-features", [])}
     assert "postgres" in gated
     live = _cargo_commands("postgres-seat-run")
-    assert ["cargo", "test", "--locked", "-p", "psyche-storage", "--features", "postgres-tests",
-            "--test", "recovery", "--", "--test-threads=1"] in live
+    recovery = ["cargo", "test", "--locked", "-p", "psyche-storage", "--features", "postgres-tests",
+                "--test", "recovery", "--", "--test-threads=1"]
+    assert live.count(recovery) == 1
+    steps = _JOBS["postgres-seat-run"]["steps"]
+    [upgrade] = [step for step in steps if step.get("run") == "bash crates/storage/tests/upgrade.sh"]
+    assert "if" not in upgrade and not upgrade.get("continue-on-error")
+    [restore] = [step for step in steps if step.get("run") == " ".join(recovery)]
+    assert restore["env"]["PSYCHE_RECOVERY_TEST_URL"]
+    assert steps.index(upgrade) < steps.index(restore)
     for target in gated:
         assert ["cargo", "test", "--manifest-path", seat, "--locked", "--features", "postgres",
                 "--test", target, "--", "--nocapture", "--test-threads=1"] in live

@@ -352,3 +352,16 @@ async fn every_byte_cut_discards_the_whole_typed_batch() {
         );
     }
 }
+
+#[tokio::test]
+async fn future_item_layout_is_refused_before_reading_its_fields() {
+    let p = Fixture::new("future-item");
+    let store = FileStore::open(&p.0).unwrap();
+    let mut writer = store.open(key()).await.unwrap().writer;
+    let item = Json(r#"{"item":{"v":12,"payload":"future"}}"#.into());
+    store.append(&mut writer, 0, &[item]).await.unwrap();
+    drop(store);
+    let bytes = fs::read(&p.0).unwrap();
+    assert_eq!(p.open().await, Err(StoreError::Newer { version: 12 }));
+    assert_eq!(fs::read(&p.0).unwrap(), bytes);
+}

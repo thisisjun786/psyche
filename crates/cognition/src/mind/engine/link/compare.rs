@@ -4,7 +4,7 @@
 use super::{Ledger, Pairs, Positions, error};
 use crate::mind::{
     claim::{Claim, Kind, Ref, Standing, Verdict, Why},
-    engine::{Engine, Work, kind, record, step},
+    engine::{Engine, Work, kind, record},
     thought::Question,
 };
 use psyche_outlets::{At, Json, Owner, commit::Proposal, run::WorkerError};
@@ -145,7 +145,7 @@ impl Engine {
             let new = claim(b)?;
             let positions = Positions::for_turn(ledger, [a, b].into_iter())?;
             let q = question(&key, &old, &new);
-            let step = step(
+            let step = ledger.step(
                 owner,
                 format!("compare/1/{key}"),
                 vec![record(a), record(b)],

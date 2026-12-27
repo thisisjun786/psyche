@@ -276,3 +276,38 @@ fn exhausted_pair_does_not_block_independent_period_turns() {
     assert_eq!(rows[2].undecided, [corrected]);
     assert!(!turn.basis.contains(&record(rows[2].seq)));
 }
+
+#[test]
+fn advice_waits_for_a_redrawn_pair_to_be_resolved() {
+    let (f, engine, _, corrected) = redraw("I live in Seoul.");
+    let advice = crate::mind::hypothesis::Method::Suggest {
+        text: "Offer local transit".into(),
+        sources: vec![corrected],
+        hypothesis: None,
+    };
+    write(&*f.seat, "method/1/transit", vec![advice.proposal(At(60))]);
+    assert!(
+        block(engine.suggestions(&owner(), At(70)))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_deferred_comparison_leaves_other_work_selectable() {
+    let (f, _, view, _) = redraw("I live in Seoul.");
+    let past = Arc::new(Published::default());
+    let mut surviving = Journal::new("surviving", "I live in Oslo.");
+    surviving.0.source.revision += 1;
+    past.push(&surviving);
+    past.push(&f.journal);
+    past.push(&Journal::new("new", "I also like hiking."));
+    let engine = Engine::new(f.seat.clone(), past, view, "test".into());
+    let (work, _) = block(engine.ready_with_follow(&owner(), 4)).unwrap();
+    let [Todo::Ask(pair, _)] = work.as_slice() else {
+        panic!("expected a single comparison")
+    };
+    assert!(pair.key.0.starts_with("compare/"));
+    let (next, _) = block(engine.ready_excluding(&owner(), 4, &[pair.key.clone()].into())).unwrap();
+    assert!(matches!(next.as_slice(), [Todo::Ask(step, _)] if step.key.0.starts_with("form/")));
+}

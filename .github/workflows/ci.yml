@@ -333,6 +333,8 @@ jobs:
             tests/seat-kit
       - name: Check PostgreSQL migrations and seat contracts
         run: cargo test --locked -p psyche-seat-pg --test migrations --test erase --test conformance --test inputs --test settings --test transactions -- --ignored --test-threads=1
+      - name: Rehearse the store upgrade
+        run: bash crates/storage/tests/upgrade.sh
       - name: Rehearse storage recovery and local Git restoration
         env:
           PSYCHE_RECOVERY_TEST_URL: "host=127.0.0.1 user=postgres dbname=postgres"

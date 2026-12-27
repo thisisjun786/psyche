@@ -332,3 +332,57 @@ fn all_misses_fall_back_to_one_of_the_shuffled_candidates() {
     }
     assert!(winners.len() > 1);
 }
+
+#[test]
+fn explicit_addresses_bypass_advice_and_only_remaining_eligible_seats_are_scored() {
+    let s = setting();
+    let group = [
+        speaker("fern", 0.1),
+        speaker("kite", 0.1),
+        speaker("moss", 1.0),
+        speaker("reed", 1.0),
+        speaker("unknown", 1.0),
+        speaker("moss", 0.5),
+    ];
+    let mut seen = vec![];
+    let turns = s.advise_turns(&group, "Kite, Fern, Reed!", Some("reed"), |turn| {
+        assert_eq!(turn.text, "Kite, Fern, Reed!");
+        assert_eq!(turn.previous, Some("reed"));
+        seen.push(turn.agent);
+        Some(Reaction {
+            relevance: 1.0,
+            warranted: true,
+        })
+    });
+    assert_eq!(seen, ["moss"]);
+    assert_eq!(turns.speakers(), ["kite", "fern", "moss"]);
+    let one = &group[..1];
+    assert!(
+        s.advise_turns(one, "", None, |_| None)
+            .speakers()
+            .is_empty()
+    );
+    assert_eq!(
+        s.advise_turns(one, "Fern!", None, |_| panic!()).speakers(),
+        ["fern"]
+    );
+}
+
+#[test]
+fn free_advice_can_rank_or_stay_silent_without_a_random_fallback() {
+    let s = setting();
+    let group = ["fern", "kite", "moss", "reed"].map(|id| speaker(id, 1.0));
+    for invalid in [f64::NAN, f64::INFINITY, -0.1, 1.1, 0.0] {
+        let turns = s.advise_turns(&group, "Which tide?", None, |turn| {
+            Some(Reaction {
+                warranted: turn.agent != "kite",
+                relevance: match turn.agent {
+                    "reed" => 1.0,
+                    "moss" => invalid,
+                    _ => 0.2,
+                },
+            })
+        });
+        assert_eq!(turns.speakers(), ["reed", "fern"]);
+    }
+}

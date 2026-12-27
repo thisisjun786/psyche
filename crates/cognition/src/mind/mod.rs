@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! Moirai's ledger of claims. `claim` is what is kept, `ports` is what the host supplies,
 //! `thought` is the form of all later understanding.
+pub mod authority;
 pub mod claim;
 pub mod concept;
 pub mod edit;
 pub mod engine;
 pub mod form;
+pub mod hypothesis;
 pub mod page;
 pub mod period;
 pub mod ports;

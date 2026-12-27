@@ -42,3 +42,23 @@ after `+` does not affect the comparison.
 For example, a contract made for `1.4.0` works with `1.5.0`. The reverse
 fails, as do a contract made for `0.4.2` on `0.5.0` and one made for
 `2.0.0` on `1.5.0`.
+
+Use `Contract::for_startup` when the refusal may reach a public pipe.
+It reports the supported format or running version without quoting the
+product's files. Use `Contract::read` for detailed local validation.
+
+## Rehearse a replacement
+
+The product host runs `compatibility::Tested::rehearse` on disposable
+copies with the same ordered work IDs. Compare the previous and proposed
+builds, interrupt the candidate after its first effect, reopen it and
+finally return to the old build for the last job. Report all durable
+effects in order, including repeats. A missing receipt needs reconciliation
+before any retry. Return `None` if the outcome is uncertain.
+
+Keep the resulting `Tested` value for the active app, core and helper
+builds. Call `assign` before giving a helper new work. Serialize each
+`Assignment` with its pending job and remove it on settlement. After
+a restart, restore it only from trusted host storage. When a helper
+reconnects, check its authenticated identity, original versions and job
+with `accepts_report`. The host still controls permission and commits.

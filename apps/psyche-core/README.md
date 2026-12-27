@@ -486,6 +486,23 @@ records the file before exposing its dispatch. It only queries delivery
 records on resume. A pending dispatch never authorizes a send. A damaged
 file associated with a delivery must be restored before work can continue.
 
+### Reviewing a work plan
+
+Call [Goal::advise](src/completion/advice.rs) before `Records::orchestrate`.
+Authorize descriptive step IDs, dependency edges and worker metadata for
+the judgment scope. Recipe text, file contents and destinations stay local.
+Each registered route fixes a worker, role,
+model, tier and upper cost per step. Supply one visibility scope for the goal
+and the full budget across all steps. The recommendation covers target,
+reasoning effort and execution shape together. Check the suggestion for each
+task with `Advice::for_task` in the worker callback. Only the host chooses
+a route. The scheduler still waits for every prerequisite and verifies the files.
+
+A missing, late or uncertain estimate falls back to a sequential plan using
+a permitted standard route and medium effort if it fits. A hold gives no
+assignment. External delivery still requires separate authorization and
+a matching receipt.
+
 ## Library example
 
 Read one command without invoking a model.

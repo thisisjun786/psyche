@@ -60,3 +60,5 @@ skip = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# Both terminal Markdown crates come from one pinned revision.
+allow-git = ["https://github.com/localixai/flowdown"]

@@ -171,9 +171,19 @@ pub enum Event {
     TakenBack {
         id: u64,
     },
+    ForgetQuestion {
+        id: u64,
+        matches: Vec<u64>,
+        proposed: Option<u64>,
+    },
+    ForgetCancelled {
+        id: u64,
+    },
     Forgotten {
         id: u64,
         seq: u64,
+        #[serde(default)]
+        scope: String,
     },
     Replayed {
         id: u64,

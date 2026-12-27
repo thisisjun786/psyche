@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
+    forget: crate::forget::Requests,
     pending_folder: Option<String>,
     background: crate::background::Background,
     interrupted: Option<crate::signals::Interrupted>,
@@ -191,6 +192,11 @@ fn snapshot(live: &Live) -> impl Iterator<Item = psyche_runtime::Event> {
 }
 
 impl Bridge {
+    pub(crate) fn with_files(mut self, files: crate::forget::Files) -> Self {
+        self.forget.files = files;
+        self
+    }
+
     /// Announce the committed opening before starting the independent reader.
     ///
     /// # Errors
@@ -323,6 +329,7 @@ impl Bridge {
             }
         });
         Ok(Self {
+            forget: Default::default(),
             pending_folder,
             background,
             interrupted,
@@ -395,8 +402,17 @@ impl Bridge {
             Request::Forget { seq, .. } => {
                 let key = &self.journal.key;
                 let source = user_source(key, &self.journal.db.entries(key)?, seq)?;
-                self.live.forget(source).await?;
-                Event::Forgotten { id, seq }
+                match self.live.forget(source).await {
+                    Ok(()) => Event::Forgotten {
+                        id, seq, scope: "Withdrawn from this journal and linked memories. Independent records and world events remain. External files, prior deliveries and backup copies are outside this deletion.".into(),
+                    },
+                    Err(_) => Event::Error {
+                        id: Some(id),
+                        run: None,
+                        code: "withdrawal_unconfirmed".into(),
+                        cause: "Withdrawal was not confirmed. Some work may be pending. Reopen this session and check /history before retrying.".into(),
+                    },
+                }
             }
             Request::Shorten { words, .. } => {
                 self.live.shorten(words).await?;
@@ -446,7 +462,11 @@ impl Bridge {
     }
 }
 
-fn user_source(key: &SessionKey, entries: &Entries, seq: u64) -> Result<SourceRef, Error> {
+pub(crate) fn user_source(
+    key: &SessionKey,
+    entries: &Entries,
+    seq: u64,
+) -> Result<SourceRef, Error> {
     let item = entries
         .items
         .iter()
@@ -479,13 +499,12 @@ fn visible(item: Item) -> Option<VisibleMessage> {
     Some(VisibleMessage { seq, role, text })
 }
 
-fn request_cause(error: Error, forgetting: bool) -> &'static str {
+fn request_cause(error: Error) -> &'static str {
     const REJECTED: &str = "Runtime rejected the request.";
     match error {
         Error::Busy => "A run is in progress.",
         Error::Invalid(reason) => reason,
         Error::Store(e) => psyche_record::FileStore::path_message(&e).unwrap_or(REJECTED),
-        Error::Failure(_) if forgetting => "Could not confirm the withdrawal in engine storage.",
         _ => REJECTED,
     }
 }
@@ -496,6 +515,41 @@ impl Connection for Bridge {
     }
 
     fn send(&mut self, request: Request) -> io::Result<Vec<Event>> {
+        use crate::forget::Resolution;
+        let id = request.id();
+        let key = &self.journal.key;
+        let resolution = match &request {
+            Request::Prompt { text, .. } | Request::Words { text, .. }
+                if !self.forget.files.pending() =>
+            {
+                self.forget
+                    .resolve(text, key, || Ok(self.journal.db.entries(key)?))
+            }
+            _ => {
+                self.forget.clear();
+                Ok(Resolution::Ordinary)
+            }
+        };
+        let request = match resolution {
+            Ok(Resolution::Ordinary) => request,
+            Ok(Resolution::Ask { matches, proposed }) => {
+                return Ok(vec![Event::ForgetQuestion {
+                    id,
+                    matches,
+                    proposed,
+                }]);
+            }
+            Ok(Resolution::Cancel) => return Ok(vec![Event::ForgetCancelled { id }]),
+            Ok(Resolution::Withdraw(seq)) => Request::Forget { id, seq },
+            Err(error) => {
+                return Ok(vec![Event::Error {
+                    id: Some(id),
+                    run: None,
+                    code: "invalid".into(),
+                    cause: request_cause(error).into(),
+                }]);
+            }
+        };
         if matches!(request, Request::Prompt { .. })
             && let Some(note) = self.pending_folder.take()
         {
@@ -506,8 +560,7 @@ impl Connection for Bridge {
                 )
                 .map_err(io::Error::other)?;
         }
-        let id = request.id();
-        let forgetting = matches!(request, Request::Forget { .. });
+
         match self.rt.block_on(self.request(request)) {
             Ok(events) => Ok(events),
             Err(Error::Closed) => Err(io::ErrorKind::BrokenPipe.into()),
@@ -515,7 +568,7 @@ impl Connection for Bridge {
                 id: Some(id),
                 run: None,
                 code: "invalid".into(),
-                cause: request_cause(error, forgetting).into(),
+                cause: request_cause(error).into(),
             }]),
         }
     }
@@ -560,10 +613,9 @@ mod tests {
     #[test]
     fn journal_path_errors_reach_the_caller_without_arbitrary_details() {
         let cause = |s: &str| {
-            request_cause(
-                Error::Store(psyche_outlets::store::StoreError::Unsure(s.into())),
-                false,
-            )
+            request_cause(Error::Store(psyche_outlets::store::StoreError::Unsure(
+                s.into(),
+            )))
         };
         for message in [
             "Session file was deleted or moved. Saving stopped.",

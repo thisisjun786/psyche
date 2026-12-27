@@ -60,6 +60,7 @@ pub struct Folder {
     pub instructions: psyche_types::Instructions,
     /// Only this invocation's unattended permissions. Never written to an opening.
     pub child_allow: Vec<String>,
+    pub(crate) files: crate::forget::Files,
 }
 
 impl Folder {
@@ -75,6 +76,7 @@ impl Folder {
             guides,
             instructions,
             child_allow: Vec::new(),
+            files: Default::default(),
         })
     }
 }
@@ -260,7 +262,10 @@ pub fn execute(
         }
     };
     let (tx, rx) = mpsc::sync_channel(64);
-    let start = if matches!(mode, Mode::Run { .. }) {
+    // Only an explicit text instruction may withdraw an earlier message.
+    // Never interpret the contents of a supplied file as an authorization.
+    let local = matches!(parts.as_slice(), [cli::Input::Text(text)] if crate::forget::parse(text).is_some());
+    let start = if matches!(mode, Mode::Run { .. }) && !local {
         Start::Run(
             first
                 .take()
@@ -272,6 +277,7 @@ pub fn execute(
         Start::Either
     };
     let mut folder = Folder::at(cwd, guides.clone(), &options)?;
+    folder.files = crate::forget::Files::new(&parts);
     if let Mode::Run { allow, .. } = &mode {
         folder.child_allow.clone_from(allow);
     }

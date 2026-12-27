@@ -69,7 +69,7 @@ impl Clock for Wall {
 // Reading the opening and passing the same descriptor to Icarus keeps the
 // exclusive lock across selection, validation and revival.
 #[derive(Clone)]
-struct Locked(Arc<FileStore>);
+struct Locked(Arc<FileStore>, crate::forget::Files);
 
 #[cfg(test)]
 mod talks;
@@ -203,7 +203,12 @@ impl Store for Locked {
         after: u64,
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
-        self.0.append(writer, after, lines)
+        Box::pin(async move {
+            let tagged = self.1.attach(after, lines)?;
+            self.0
+                .append(writer, after, tagged.as_deref().unwrap_or(lines))
+                .await
+        })
     }
 }
 
@@ -435,13 +440,14 @@ impl Backend for App {
             }
             Err(e) => return Err(Failure(Exit::Session, e.to_string())),
         };
-        let store = Locked(Arc::new(store));
+        let store = Locked(Arc::new(store), folder.files.clone());
         let gate = hands::live_gate(key.clone(), std::mem::take(&mut folder.child_allow));
         let journal = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
         let journal = journal.with_hidden(hidden.clone());
         let items = journal.items().map_err(storage)?.to_vec();
+        folder.files.restore(journal.read()).map_err(storage)?;
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }
@@ -499,7 +505,7 @@ impl Backend for App {
                 other => other,
             };
             child
-                .map(|file| Locked(Arc::new(file)))
+                .map(|file| Locked(Arc::new(file), Default::default()))
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
         parts.context_window = context_window;
@@ -651,6 +657,7 @@ impl Backend for App {
             (resumed, with_words, background, update),
             interrupted,
         )
+        .map(|bridge| bridge.with_files(folder.files))
     }
 }
 

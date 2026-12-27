@@ -66,7 +66,7 @@ async fn open(db: &Sessions, key: SessionKey, run: u64) -> (Session<Locked>, Jou
     } else {
         db.resume(&key).unwrap()
     };
-    let store = Locked(Arc::new(store));
+    let store = Locked(Arc::new(store), Default::default());
     let talks = JournalTalks {
         db: db.clone(),
         key: key.clone(),

@@ -2,7 +2,6 @@
 use super::{Living, News, check};
 use crate::{
     Memories, Memory,
-    draw::memory,
     life::{
         body,
         book::tests::{Pages, history},
@@ -248,59 +247,6 @@ fn life_goes_on_whichever_record_is_withdrawn() {
     }
 }
 
-#[test]
-fn outside_words_are_never_recorded_word_for_word() {
-    let setting = setting();
-    let letter = Body::In(In {
-        source: "letter".into(),
-        revision: 1,
-        author: "visitor".into(),
-        to: vec!["reed".into()],
-        text: "The ferry is late until the storm is over.".into(),
-        at: setting.begin,
-    });
-    let mut seat = Pages {
-        rows: vec![record(1, "in/letter@1", setting.begin, &letter)],
-        done: vec![1],
-        ..Pages::default()
-    };
-    let mut now = At(setting.begin);
-    let (living, step, runs) = loop {
-        let living = Living::new(setting.clone(), Arc::new(seat.clone())).unwrap();
-        match block(living.next(&setting.owner, now)).unwrap() {
-            Some(Todo::Ask(step, runs)) if step.key.0 == "life/reed/0/wake" => {
-                break (living, step, runs);
-            }
-            Some(_) => go_on(&mut seat, &setting, &mut now, 1),
-            None => now = block(living.wake_at(&setting.owner, now)).unwrap().unwrap(),
-        }
-    };
-    let copy = "The ferry is late until the storm is over.";
-    let one = |what: &str, hour: u32| json!({"at":format!("{hour}:00"),"until":format!("{hour}:30"),"place":"pier","what":what,"with":[]});
-    let read = |tries: serde_json::Value| {
-        let answer = json!({"tries":tries,"plans":[
-            {"move":"new","purpose":copy,"next":null},
-            {"move":"new","purpose":"Learn to row.","next":null}
-        ],"comments":[]});
-        let asked = [Asked {
-            run: &runs.first,
-            answer: &Json(answer.to_string()),
-        }];
-        living.read(&step, &asked)
-    };
-    let tries = json!([
-        one("Watches the water.", 10),
-        one(&format!("Writes: {copy}"), 11)
-    ]);
-    // They are asked once to use their own words.
-    assert_eq!(read(tries.clone()).unwrap_err().0, memory::REASON);
-    let [proposal] = <[_; 1]>::try_from(read(tries).unwrap()).unwrap();
-    assert!(proposal.made_from.is_empty() && !proposal.body.0.contains("ferry"));
-    assert!(
-        proposal.body.0.contains("Watches the water.") && proposal.body.0.contains("Learn to row.")
-    );
-}
-
 /// The next step of a character's first morning, whatever the others do before it.
 fn first_morning(setting: &Setting, seat: &mut Pages) -> (Living, Step, contracts::run::Runs) {
     let mut now = At(setting.begin);
@@ -333,34 +279,11 @@ fn posted(setting: &Setting, text: &str) -> Pages {
 }
 
 #[test]
-fn what_the_world_said_first_is_no_copy() {
-    let mut setting = setting();
-    let line = "Meet Kite at the pier and read the gauge at six.";
-    setting.promises = vec![Promise {
-        agents: vec!["reed".into(), "kite".into()],
-        aim: line.into(),
-        next: Next {
-            at: at(0, 18, 0),
-            place: "pier".into(),
-            what: line.into(),
-        },
-        since: setting.begin,
-    }];
-    let (living, step, runs) = first_morning(&setting, &mut posted(&setting, line));
-    let answer = json!({"tries":[],"plans":[],"comments":[]});
-    let asked = [Asked {
-        run: &runs.first,
-        answer: &Json(answer.to_string()),
-    }];
-    let [proposal] = <[_; 1]>::try_from(living.read(&step, &asked).unwrap()).unwrap();
-    assert!(proposal.body.0.contains(line), "their own promise is kept");
-}
-
-#[test]
-fn without_outside_words_every_answer_is_recorded_as_it_was_given() {
+fn what_a_letter_asks_for_can_be_set_down_in_its_own_words() {
     let setting = setting();
-    let (living, step, runs) = first_morning(&setting, &mut Pages::default());
-    let line = "The ferry is late until the storm is over.";
+    // An appointment has the name the letter gave it.
+    let line = "Count the postcards for after the show.";
+    let (living, step, runs) = first_morning(&setting, &mut posted(&setting, line));
     let answer = json!({"tries":[{"at":"10:00","until":"11:00","place":"pier","what":line,"with":[]}],
         "plans":[{"move":"new","purpose":line,"next":null}],"comments":[]});
     let asked = [Asked {

@@ -101,6 +101,13 @@ pub trait Backend {
         Ok(Default::default())
     }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure>;
+    /// One-shot withdrawal must not restart pending work to resolve its target.
+    fn forget(&self, _dir: &Path, _name: Option<&str>, _text: &str) -> Result<Event, Failure> {
+        Err(Failure::new(
+            Exit::Session,
+            "Local withdrawal is unavailable.",
+        ))
+    }
     /// Queue Ready, then Accepted (ID 1) for Run after settling survivors.
     fn open(
         &self,
@@ -251,6 +258,18 @@ pub fn execute(
             return Err(Failure::new(Exit::Usage, "cannot read first message"));
         }
     };
+    if matches!(mode, Mode::Run { .. })
+        && let [cli::Input::Text(text)] = parts.as_slice()
+        && crate::forget::parse(text).is_some()
+    {
+        let event = backend.forget(&dir, options.session.as_deref(), text)?;
+        mode.emit(&event, out, err)?;
+        return Ok(match event {
+            Event::Forgotten { .. } => Exit::Success,
+            Event::ForgetQuestion { .. } => Exit::NeedsAnswer,
+            _ => Exit::Failed,
+        });
+    }
     let mut guides = match scan_guides(cwd, err) {
         Ok(snapshot) => snapshot,
         Err(error) => {
@@ -262,10 +281,7 @@ pub fn execute(
         }
     };
     let (tx, rx) = mpsc::sync_channel(64);
-    // Only an explicit text instruction may withdraw an earlier message.
-    // Never interpret the contents of a supplied file as an authorization.
-    let local = matches!(parts.as_slice(), [cli::Input::Text(text)] if crate::forget::parse(text).is_some());
-    let start = if matches!(mode, Mode::Run { .. }) && !local {
+    let start = if matches!(mode, Mode::Run { .. }) {
         Start::Run(
             first
                 .take()

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Resolve only a person's instruction against their current journal. Never ask
 //! a model to choose the source or to attest that withdrawal succeeded.
+use crate::protocol::Event;
 use psyche_record::Entries;
 use psyche_types::{Entry, SessionKey, SourceRef};
 
@@ -266,6 +267,31 @@ impl Requests {
             self.proposed = Some((seq, source));
         }
         Ok(Resolution::Ask { matches, proposed })
+    }
+}
+
+pub(crate) fn receipt(id: u64, seq: u64, result: Result<(), psyche_runtime::Error>) -> Event {
+    match result {
+        Ok(()) => Event::Forgotten {
+            id,
+            seq,
+            scope: concat!(
+                "Withdrawn from this journal and linked memories. ",
+                "Independent records and world events remain. ",
+                "External files, prior deliveries and backup copies are outside this deletion."
+            )
+            .into(),
+        },
+        Err(_) => Event::Error {
+            id: Some(id),
+            run: None,
+            code: "withdrawal_unconfirmed".into(),
+            cause: concat!(
+                "Withdrawal was not confirmed. Some work may be pending. ",
+                "Reopen this session and check /history before retrying."
+            )
+            .into(),
+        },
     }
 }
 

@@ -57,7 +57,12 @@ pub enum Mode {
 }
 
 impl Mode {
-    fn emit(&self, event: &Event, out: &mut impl Write, err: &mut impl Write) -> io::Result<()> {
+    pub(crate) fn emit(
+        &self,
+        event: &Event,
+        out: &mut impl Write,
+        err: &mut impl Write,
+    ) -> io::Result<()> {
         match self {
             Mode::Rpc | Mode::Run { jsonl: true, .. } => event.send(out),
             Mode::Chat => lines::display(event, out),

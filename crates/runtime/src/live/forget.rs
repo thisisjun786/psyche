@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{driver::Driver, *};
 use crate::drive::seat::FileSeat;
+use psyche_record::Session;
 use psyche_types::{Entry, SourceRef, Unsure};
 
 /// Withdrawal is a runtime capability. Engines receive only `Commit`.
@@ -50,45 +51,13 @@ impl Driver {
         let Some(seat) = self.app.parts.seat.as_ref() else {
             return Ok(false);
         };
-        let items = self.session.items()?;
-        let known = crate::host::history::known(items);
-        let mut affected = crate::host::history::sources(items, &known);
-        affected.extend(crate::host::history::word_sources(
-            &self.session,
-            items,
-            &known,
-        ));
-        affected.extend(source.iter().cloned());
-        affected.sort();
-        affected.dedup();
-        let mut fallen = crate::host::fallen(seat.as_ref(), &affected)
-            .await
-            .map_err(|e| Error::Failure(e.0))?;
-        // The first arrival in a child is the delegated task. Treat it as
-        // one sourced line, just like a note that cites several sources.
-        if !self.app.task_sources.is_empty()
-            && let Some(task) = items.iter().find(|i| matches!(i.event, Entry::Words(_)))
-            && !crate::host::fallen(seat.as_ref(), &self.app.task_sources)
-                .await
-                .map_err(|e| Error::Failure(e.0))?
-                .is_empty()
-        {
-            let line = self.session.line_source(task, 0);
-            if !fallen.contains(&line) {
-                fallen.push(line);
-            }
-        }
-        if source.as_ref().is_some_and(|s| !fallen.contains(s)) {
-            return Err(Error::Invalid("seat did not confirm withdrawal"));
-        }
-        let entries: Vec<_> = fallen
-            .into_iter()
-            .filter(|s| !known.contains(s))
-            .map(|source| Entry::Withdrawn { source })
-            .collect();
-        let requested = source.is_some() || !entries.is_empty();
-        self.session.record_batch(entries).await?;
-        Ok(requested)
+        record(
+            &mut self.session,
+            seat.as_ref(),
+            source,
+            &self.app.task_sources,
+        )
+        .await
     }
 
     // Reconcile even an existing marker: the previous process may have
@@ -97,33 +66,9 @@ impl Driver {
         let Some(seat) = self.app.parts.seat.as_ref() else {
             return Ok(());
         };
-        let mut erased = crate::host::history::known(self.session.items()?);
-        // A note in a different session can cite a fallen engine record
-        // absent from the current session. Never publish unrelated IDs as
-        // withdrawals in this journal.
-        let mut after = 0;
-        loop {
-            let page = seat
-                .fallen_since(after, 256)
-                .await
-                .map_err(|e| StoreError::Unsure(e.0))?;
-            if page.is_empty() {
-                break;
-            }
-            for (seq, source) in page {
-                if seq <= after {
-                    return Err(StoreError::Unsure("invalid withdrawal cursor".into()).into());
-                }
-                after = seq;
-                erased.insert(source);
-            }
-        }
-        if erased.is_empty() {
+        if !purge(&mut self.session, seat.as_ref()).await? {
             return Ok(());
         }
-        self.session
-            .purge_withdrawals(&erased.into_iter().collect::<Vec<_>>())
-            .await?;
         // Keep subscriber positions and approval decisions intact. Discard
         // transient previews, which can split a quote between deltas.
         let mut log = self.feed.log.lock().expect("event log");
@@ -143,4 +88,99 @@ impl Driver {
         }
         Ok(())
     }
+}
+
+/// Withdraw a specific user arrival under its existing writer lock, without
+/// reviving any outstanding model request, tool, or child session.
+pub async fn forget_message<S: Store>(
+    session: &mut Session<S>,
+    seat: &dyn SessionSeat,
+    seq: u64,
+) -> Result<(), Error> {
+    let item = session
+        .items()?
+        .iter()
+        .find(|i| i.seq == seq && matches!(i.event, Entry::Words(_)))
+        .ok_or(Error::Invalid("User message unavailable."))?;
+    let source = session.line_source(item, 0);
+    seat.withdraw_source(&source.id)
+        .await
+        .map_err(|e| Error::Failure(e.0))?;
+    record(session, seat, Some(source), &[]).await?;
+    purge(session, seat).await?;
+    Ok(())
+}
+
+async fn record<S: Store>(
+    session: &mut Session<S>,
+    seat: &dyn SessionSeat,
+    source: Option<SourceRef>,
+    task_sources: &[SourceRef],
+) -> Result<bool, Error> {
+    let items = session.items()?;
+    let known = crate::host::history::known(items);
+    let mut affected = crate::host::history::sources(items, &known);
+    affected.extend(crate::host::history::word_sources(session, items, &known));
+    affected.extend(source.iter().cloned());
+    affected.sort();
+    affected.dedup();
+    let mut fallen = crate::host::fallen(seat, &affected)
+        .await
+        .map_err(|e| Error::Failure(e.0))?;
+    // The first arrival in a child is the delegated task. Treat it as
+    // one sourced line, just like a note that cites several sources.
+    if !task_sources.is_empty()
+        && let Some(task) = items.iter().find(|i| matches!(i.event, Entry::Words(_)))
+        && !crate::host::fallen(seat, task_sources)
+            .await
+            .map_err(|e| Error::Failure(e.0))?
+            .is_empty()
+    {
+        let line = session.line_source(task, 0);
+        if !fallen.contains(&line) {
+            fallen.push(line);
+        }
+    }
+    if source.as_ref().is_some_and(|s| !fallen.contains(s)) {
+        return Err(Error::Invalid("seat did not confirm withdrawal"));
+    }
+    let entries: Vec<_> = fallen
+        .into_iter()
+        .filter(|s| !known.contains(s))
+        .map(|source| Entry::Withdrawn { source })
+        .collect();
+    let requested = source.is_some() || !entries.is_empty();
+    session.record_batch(entries).await?;
+    Ok(requested)
+}
+
+async fn purge<S: Store>(session: &mut Session<S>, seat: &dyn SessionSeat) -> Result<bool, Error> {
+    let mut erased = crate::host::history::known(session.items()?);
+    // A note in a different session can cite a fallen engine record
+    // absent from the current session. Never publish unrelated IDs as
+    // withdrawals in this journal.
+    let mut after = 0;
+    loop {
+        let page = seat
+            .fallen_since(after, 256)
+            .await
+            .map_err(|e| StoreError::Unsure(e.0))?;
+        if page.is_empty() {
+            break;
+        }
+        for (seq, source) in page {
+            if seq <= after {
+                return Err(StoreError::Unsure("invalid withdrawal cursor".into()).into());
+            }
+            after = seq;
+            erased.insert(source);
+        }
+    }
+    if erased.is_empty() {
+        return Ok(false);
+    }
+    session
+        .purge_withdrawals(&erased.into_iter().collect::<Vec<_>>())
+        .await?;
+    Ok(true)
 }

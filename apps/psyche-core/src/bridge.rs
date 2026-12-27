@@ -409,17 +409,7 @@ impl Bridge {
             Request::Forget { seq, .. } => {
                 let key = &self.journal.key;
                 let source = user_source(key, &self.journal.db.entries(key)?, seq)?;
-                match self.live.forget(source).await {
-                    Ok(()) => Event::Forgotten {
-                        id, seq, scope: "Withdrawn from this journal and linked memories. Independent records and world events remain. External files, prior deliveries and backup copies are outside this deletion.".into(),
-                    },
-                    Err(_) => Event::Error {
-                        id: Some(id),
-                        run: None,
-                        code: "withdrawal_unconfirmed".into(),
-                        cause: "Withdrawal was not confirmed. Some work may be pending. Reopen this session and check /history before retrying.".into(),
-                    },
-                }
+                crate::forget::receipt(id, seq, self.live.forget(source).await)
             }
             Request::Shorten { words, .. } => {
                 let words = self.exclusions.summary(words).map_err(Error::Invalid)?;

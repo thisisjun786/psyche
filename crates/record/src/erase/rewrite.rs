@@ -58,7 +58,7 @@ impl Snapshot {
             };
             let notes = match &item.event {
                 Entry::Words(m) if mark(&line) => {
-                    copies.remember(&m.text, false);
+                    copies.remember_message(&m.text);
                     continue;
                 }
                 Entry::Note(_, n) => {

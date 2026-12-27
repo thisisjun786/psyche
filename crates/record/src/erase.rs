@@ -42,6 +42,18 @@ impl Copies {
         }
     }
 
+    // A quoted sentence can be shorter than the arrival containing it.
+    // Match fragments in replies and tools, never in independent evidence.
+    fn remember_message(&mut self, text: &str) {
+        self.remember(text, false);
+        for sentence in text.split(['.', '!', '?', '\n']) {
+            let part = sentence.trim();
+            if part != text && part.len() >= 8 && part.split_whitespace().nth(1).is_some() {
+                self.remember(part, true);
+            }
+        }
+    }
+
     fn spans(&self, text: &str) -> Vec<(usize, usize)> {
         self.matches(text, false)
     }

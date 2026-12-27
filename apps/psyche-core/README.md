@@ -356,8 +356,8 @@ Core matches words in your available messages in this session, or the
 recorded name of a file you supplied. It never opens the file to forget it.
 An exact match withdraws the entire message. With multiple matches, Core
 lists the message numbers and proposes the latest one. Only an immediate
-“yes” confirms that proposal. A file sent with other input also requires
-confirmation. No match means no deletion. In `run`, a question exits with
+“yes” confirms that proposal. A topic or file selected from a combined message also requires
+confirmation. A one-shot `run` withdrawal works offline without resuming pending work. No match means no deletion. In `run`, a question exits with
 code 5. Resume in chat to select the message. File and pipe contents cannot
 authorize a withdrawal.
 
@@ -374,7 +374,7 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 | --- | --- | --- |
 | Journal, existing forks, history and replay | Icarus removes withdrawn text and keeps sequence numbers. Later requests show `[withdrawn by the user]`. | `withdrawal_reaches_preexisting_forks_and_cached_replay` |
 | Shortened conversation, notes in other sessions | Icarus drops affected summaries and sourced notes, then builds context from surviving lines. | `old_snapshot_cannot_revive_a_withdrawn_message` |
-| Replies and tool arguments and results | Icarus removes direct copies from the affected conversation. Independent statements can remain. | `withdrawal_reaches_preexisting_forks_and_cached_replay` |
+| Replies and tool arguments and results | Icarus removes verbatim copies and matching quoted sentences. Independent statements can remain. | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement` |
 | Engine records | The commit seat clears dependent bodies. A later independent correction survives. | `withdrawal_erases_only_the_root_and_descendants`, `immediate_correction_outlives_its_withdrawn_line` |
 | Search and vectors | Moirai fences stale views and erases their copies on synchronization. Mnemosyne deletes registered product projections in the withdrawal transaction. | `stale_recall_is_blocked_then_every_copy_is_erased`, `old_snapshot_cannot_revive_a_withdrawn_message` |
 | Permissions and original world events | Icarus retains decisions and Cradle keeps independent event history through restore. | `old_snapshot_cannot_revive_a_withdrawn_message` |

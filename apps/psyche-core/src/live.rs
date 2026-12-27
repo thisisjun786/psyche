@@ -369,6 +369,77 @@ impl Backend for App {
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
         index::fork(&self.product()?.owner, dir, from, to)
     }
+    fn forget(
+        &self,
+        dir: &Path,
+        name: Option<&str>,
+        text: &str,
+    ) -> Result<crate::protocol::Event, Failure> {
+        use crate::{
+            forget::{Requests, Resolution},
+            protocol::Event,
+        };
+        let ask = || Event::ForgetQuestion {
+            id: 1,
+            matches: vec![],
+            proposed: None,
+        };
+        let Some(name) = name else { return Ok(ask()) };
+        let key = index::session(&self.product()?.owner, name);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let mut hidden = config::gateway()
+            .map(|c| c.into_hidden())
+            .unwrap_or_default();
+        let setting = std::env::var_os("PSYCHE_SEAT_POSTGRES");
+        let seat = rt.block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))?;
+        let db = Sessions::at(dir).with_hidden(hidden.clone());
+        let store = match db.resume(&key) {
+            Ok(store) => store,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ask()),
+            Err(_) => {
+                return Err(Failure::new(
+                    Exit::Session,
+                    "Cannot open this session for withdrawal.",
+                ));
+            }
+        };
+        let gate = hands::live_gate(key.clone(), vec![]);
+        let mut session = rt
+            .block_on(Session::open(key.clone(), RunId(1), &gate, store))
+            .map_err(storage)?
+            .with_hidden(hidden);
+        let items = session.items().map_err(storage)?;
+        if index::parent(items).is_some() {
+            return Err(Failure::new(Exit::Session, "resume the parent session"));
+        }
+        if let Some(last) = items.last() {
+            session.enter_run(&key, last.run, &gate).map_err(storage)?;
+        }
+        let mut requests = Requests::default();
+        requests.files.restore(session.read()).map_err(storage)?;
+        match requests
+            .resolve(text, &key, || Ok(db.entries(&key)?))
+            .map_err(|_| Failure::new(Exit::Session, "Cannot verify the requested message."))?
+        {
+            Resolution::Ask { matches, proposed } => Ok(Event::ForgetQuestion {
+                id: 1,
+                matches,
+                proposed,
+            }),
+            Resolution::Withdraw(seq) => {
+                let result = rt.block_on(psyche_runtime::forget_message(
+                    &mut session,
+                    seat.as_ref(),
+                    seq,
+                ));
+                Ok(crate::forget::receipt(1, seq, result))
+            }
+            _ => Ok(ask()),
+        }
+    }
     fn open(
         &self,
         dir: &Path,

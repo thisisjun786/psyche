@@ -1120,7 +1120,9 @@
         "허용 시 확인한 근거와 격리 초안을 제안하되 승인 전 원본 변경·외부 발송·확정은 각각 0건이다 (test)",
         "미채택 초안은 임시 공간·대화 이력·기억과 재개 후 입력 어디에도 내용이 남지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        324
+      ]
     },
     {
       "id": "pieria/behavior-adaptation",
@@ -1190,7 +1192,9 @@
         "워커 수를 늘려도 독립 인격이 생기지 않고 워커 입력에 포함된 담당자의 사적 자료는 0건이다 (test)",
         "experiential의 deepseek-flash-latest(high)로 기분만 바꿔 짝비교하면 말투 외 업무 판단·기한·품질이 유지된다 (test)"
       ],
-      "issues": []
+      "issues": [
+        325
+      ]
     },
     {
       "id": "moirai/hindsight-recall",

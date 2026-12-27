@@ -4,5 +4,5 @@
   "kind": "GitHub repository lookup",
   "finding": "KST. GET https://api.github.com/repos/thisisjun786/{name} returned 404 for the same 28 candidates as release-name-registry. Public in:name searches found no exact psyche-system among 11 results, but found https://github.com/KonishchevDmitry/psys and https://github.com/trishi880988/riya.",
   "limit": "Repository names are scoped to an owner. Results do not cover hidden repositories or establish rights to a name.",
-  "url": "https://github.com/search?q=psyche-system+in%3Aname&type=repositories"
+  "url": "https://api.github.com/search/repositories?q=psyche-system+in%3Aname&per_page=100"
 }

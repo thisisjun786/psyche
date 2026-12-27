@@ -103,7 +103,9 @@ pub async fn serve(job: Job) -> String {
         },
     );
     let folder = PathBuf::from(&opening.grant.folder);
-    parts.hands = Some(Arc::new(Hands::new(key.clone(), folder, job.worker)));
+    parts.hands = Some(Arc::new(
+        Hands::new(key.clone(), folder, job.worker).with_confinement(true),
+    ));
     parts.classify = classify;
     parts.hidden = hidden.to_vec();
     parts.plugs = Dispatcher::new(plugs).unwrap();

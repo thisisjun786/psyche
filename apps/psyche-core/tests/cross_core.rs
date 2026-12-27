@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! A product can leave Psyche Core for a core of its own and come back.
 //! Each step is a separate process on the same stored conversation.
-#![cfg(unix)]
+//! Both cores run real shell effects, which require native x86-64 Linux confinement.
+#![cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_pointer_width = "64"
+))]
 
 #[path = "cross_core/harbor.rs"]
 mod harbor;

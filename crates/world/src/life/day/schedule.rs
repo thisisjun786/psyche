@@ -20,8 +20,8 @@ fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
     }
 }
 
-/// What someone does. The notes on written days are for reading only.
-fn step(value: &Value) -> Option<String> {
+/// What someone does or is after. The notes on written days are for reading only.
+fn plain(value: &Value) -> Option<String> {
     text(value)
         .map(|t| ask::undated(&t))
         .filter(|t| !t.trim().is_empty())
@@ -42,7 +42,7 @@ impl Day<'_> {
     fn reworded(&self, answer: &Value, done: &Changes) -> Vec<PlanMove> {
         let new = |id: &PlanId| {
             let mut said = items(answer, "reworded").iter();
-            step(&said.find(|v| v["plan"] == id.as_str())?["what"])
+            plain(&said.find(|v| v["plan"] == id.as_str())?["what"])
         };
         self.leaning()
             .filter(|(id, _)| !done.plans.contains(*id))
@@ -69,7 +69,7 @@ impl Day<'_> {
             at,
             until,
             place: self.setting.place(v["place"].as_str()?)?.id.clone(),
-            what: step(&v["what"])?,
+            what: plain(&v["what"])?,
             with,
             plan: None,
         })
@@ -79,7 +79,7 @@ impl Day<'_> {
         Some(Next {
             at: ask::when(self.setting, self.at, v)?,
             place: self.setting.place(v["place"].as_str()?)?.id.clone(),
-            what: step(&v["what"])?,
+            what: plain(&v["what"])?,
         })
     }
 
@@ -129,7 +129,7 @@ impl Day<'_> {
 
     fn change(&self, v: &Value, done: &mut Changes) -> Option<PlanMove> {
         if v["move"] == "new" {
-            let aim = text(&v["purpose"])?;
+            let aim = plain(&v["purpose"])?;
             let own = std::slice::from_ref(&self.who.id);
             // A first step that cannot be leaves the plan without a date.
             let next = self

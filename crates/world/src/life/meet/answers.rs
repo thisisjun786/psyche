@@ -40,17 +40,20 @@ fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer
         return None;
     }
     let next = &v["next"];
+    let plain = |v: &Value| {
+        let text = ask::undated(&text(v)?);
+        (!text.trim().is_empty()).then_some(text)
+    };
     let (plan, aim) = match shared {
         Some((id, plan)) => (Some(id), plan.told(setting)),
-        None => (None, text(&v["aim"])?),
+        None => (None, plain(&v["aim"])?),
     };
     let step = || {
         let place = setting.place(next["place"].as_str()?)?;
-        let what = ask::undated(&text(&next["what"])?);
-        (!what.trim().is_empty()).then_some(Next {
+        Some(Next {
             at: ask::when(setting, at, next)?,
             place: place.id.clone(),
-            what,
+            what: plain(&next["what"])?,
         })
     };
     let next = if over { None } else { step() };

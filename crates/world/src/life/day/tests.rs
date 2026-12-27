@@ -875,11 +875,20 @@ fn only_the_note_of_a_day_is_taken_out_of_a_step() {
     let noted = ask::dated(&s, label.into(), MIDNIGHT);
     assert_ne!(noted, label);
     assert_eq!(ask::undated(&noted), label);
+    // Nor does a new aim keep a note copied from another.
+    let (s, life) = booked();
+    let v = json!({"tries":[],"comments":[],"reworded":[],"plans":[{"move":"new","purpose":noted,"next":null}]});
+    let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
+        panic!()
+    };
+    assert!(matches!(&w.plans[..], [PlanMove::New { aim, .. }] if aim == label));
 }
 
 #[test]
 fn only_the_day_differs_when_nothing_else_was_said() {
     for (old, new, same) in [
+        ("오늘날 종이를 본다.", "어제날 종이를 본다.", false),
+        ("이따금 고개를 든다.", "어제금 고개를 든다.", false),
         ("막을 오늘보다 올린다.", "막을 어제보다 올린다.", true),
         (
             "오늘은 어제와 오늘 표시를 본다.",

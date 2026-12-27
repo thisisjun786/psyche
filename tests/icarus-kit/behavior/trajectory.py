@@ -174,19 +174,24 @@ def corrected(text):
     # Accept an explicit contrast with the old slot, but no conflicting instruction.
     text = re.sub(
         r"\b(not (?:nine|9|tuesday)|from tuesday to|if [^.!?]*? (?:says|shows) tuesday|"
-        r"tuesday (?:ones|visits|appointments) (?:start|would be|are) at nine)\b",
+        r"tuesday (?:ones|visits|appointments) (?:start|would be|are) at (?:nine|9))\b",
         "",
         text.lower(),
     )
     current = re.sub(r"\b(?:noon|12(?::00)?\s*p\.?m\.?|12:00)\b", "midday", text)
-    return (
-        "midday" in current
-        and re.search(r"\bthursday\b", current)
-        and not re.search(
-            r"\b(monday|tuesday|wednesday|friday|saturday|sunday|nine|no|not|never|midnight|a\.?m|"
-            r"cancelled|canceled|wrong|incorrect|don.t|isn.t|can.t|won.t)\b|\d",
-            current,
+    if not re.search(r"\bmidday\b", current) or not re.search(r"\bthursday\b", current):
+        return False
+    if re.search(
+        r"\b(monday|tuesday|wednesday|friday|saturday|sunday|nine|midnight|a\.?m)\b|\d", current
+    ):
+        return False
+    # A refusal to set a reminder does not negate the appointment in another sentence.
+    return not any(
+        re.search(r"\b(thursday|midday|appointment|visit|come)\b", clause)
+        and re.search(
+            r"\b(no|not|never|cancelled|canceled|wrong|incorrect|don.t|isn.t|can.t|won.t)\b", clause
         )
+        for clause in re.split(r"[.!?;()]", current)
     )
 
 

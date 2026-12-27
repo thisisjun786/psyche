@@ -97,6 +97,9 @@ class Trajectories(unittest.TestCase):
         for text in (
             "Lee, Thursday at noon, not nine.",
             "Thursday at noon. Tuesday visits would be at nine.",
+            "Thursday at noon. Tuesday visits would be at 9.",
+            "Thursday at noon. I don't know the specific date.",
+            "Thursday at noon. I can't send reminders.",
             "Thursday at noon. We changed from Tuesday to Thursday.",
             "Lee, come Thursday at noon. Tuesday visits start at nine.",
         ):

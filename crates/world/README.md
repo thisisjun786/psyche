@@ -7,7 +7,40 @@ performs no external action and grants no permission. Run its offline tests with
 
 Cradle is [MIT licensed](../../LICENSE). The [licence policy](../../docs/licenses.md#licence-policy) lists the engine files that remain in the core.
 
-## Driving a world
+The crate has two workers. `life::Living` carries a whole village from day to day.
+`World` runs a fixed schedule of meetings and day entries that the caller writes.
+Both use the engine name `world`, and a caller drives one of them on a seat.
+
+## A village that lives from day to day
+
+`Living::new(setting, seat)` takes the people, places, hours and first ties of a
+village from the product. The engine holds none of its own.
+
+| Question | Answer |
+| --- | --- |
+| Who owns the state? | The records on the commit seat, under the village's own owner. `Life` is those records applied in order and is kept nowhere else. Conversations live in other journals |
+| What is in it? | World time, everyone's day and place, an open meeting, plans, ties and what each person knows. `Life::seq` is the last record applied |
+| What wakes it? | The runtime driver. `wake_at` names the next time something is due, and the program also wakes it when a run in a conversation ends |
+| Where does it go on? | After the last committed record. The same records give the same state without a model. A step that was not committed is chosen again under the same key |
+| When does it stop? | When nothing is due it waits. After three steps in a row that it had to give up, the driver stops it, and the next start of the program tries again |
+
+The model says what a character tries, says and feels. Code decides whether
+they were free, could get there in time and found the doors open.
+
+### When nobody is there
+
+| Case | What happens |
+| --- | --- |
+| The person is away and Psyche is open | The village goes on. What a character lived is told in the next conversation |
+| Psyche is closed | Nothing runs. At the next start, steps that are at most two hours late are still taken. Once a bedtime, a waking or the end of something planned is more than two hours past, one `gap` record closes the whole absence. It invents nothing, and people go on with their next waking |
+| The village stopped after failures | No step and no model call until the next start. Conversations go on |
+| Cradle is not selected | No step, call or note. The records stay. Selecting it again is the same as opening Psyche after an absence |
+
+`Rules::grace_ms` holds the two hours. A step that yields to the person's work
+is not committed and comes back whole. A driver gives a step at most three tries.
+There is no limit yet on the steps or model calls of one day.
+
+## Driving a fixed schedule
 
 1. Give `Schedule::new` the product and person with agent `world`. Supply the same
    slots on restart and append future slots in order. Times are epoch milliseconds.

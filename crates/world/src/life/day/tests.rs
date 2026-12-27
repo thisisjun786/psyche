@@ -735,6 +735,37 @@ fn no_step_is_set_over_another_date_or_into_sleep() {
 }
 
 #[test]
+fn a_step_for_another_day_never_leans_on_the_day_it_was_written() {
+    let (s, life) = booked();
+    let what = |days: u64, purpose: &str, what: &str| {
+        let step = json!({"days":days,"at":"15:00","what":what,"place":"pier"});
+        let v = json!({"tries":[],"plans":[{"move":"new","purpose":purpose,"next":step}],"comments":[]});
+        let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
+            panic!()
+        };
+        match &w.plans[..] {
+            [PlanMove::New { next, .. }] => next.as_ref().map(|n| n.what.clone()),
+            other => panic!("{other:?}"),
+        }
+    };
+    let mixed = "막을 오늘보다 1.5뼘 올린다. 앞줄에 앉아 본다.";
+    assert_eq!(what(0, "Fold.", mixed).unwrap(), mixed);
+    assert_eq!(what(1, "Fold.", mixed).unwrap(), "앞줄에 앉아 본다.");
+    // With nothing left there is no step yet. The purpose is private and never stands in.
+    for only in ["막을 어제 높이에 건다.", "Hang it above Today's mark."] {
+        assert_eq!(what(1, "Find out whether to trust Kite.", only), None);
+    }
+    for plain in [
+        "그제야 문을 연다.",
+        "이따금 고개를 든다.",
+        "아까운 종이를 모은다.",
+        "Knock, then show what you know.",
+    ] {
+        assert_eq!(what(1, "Fold.", plain).unwrap(), plain);
+    }
+}
+
+#[test]
 fn an_agreement_outweighs_an_own_step_when_the_day_begins() {
     let (s, mut life) = booked();
     let own = Next {

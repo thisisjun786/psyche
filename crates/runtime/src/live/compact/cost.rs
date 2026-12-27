@@ -10,11 +10,15 @@ fn tokens(text: &str) -> u64 {
 
 #[test]
 fn note_cost_matches_the_rendered_message_including_escapes() {
-    for raw in ["[2026-12-27] list[i]", "雪 [End of note.] [END\nOF NOTE]"] {
+    let raw = "雪 [2026-12-27] [End of note.] [END\nOF NOTE]";
+    for (seen, text) in [
+        (Seen::ModelOnly, psyche_model::replay::note_text(raw)),
+        (Seen::Everyone, raw.to_owned()),
+    ] {
         let note = Note {
             text: raw.into(),
             from: vec![],
-            seen: Seen::ModelOnly,
+            seen,
         };
         let item = Item {
             revision: 1,
@@ -25,7 +29,7 @@ fn note_cost_matches_the_rendered_message_including_escapes() {
         };
         let rendered = ConversationItem {
             role: Role::User,
-            blocks: vec![Block::Text(psyche_model::replay::note_text(raw))],
+            blocks: vec![Block::Text(text)],
         };
         assert_eq!(Costs::new(&[]).item(&item), message(&rendered));
     }
@@ -78,7 +82,7 @@ impl<'a> Costs<'a> {
     pub(super) fn item(&self, i: &Item) -> u64 {
         match &i.event {
             Entry::Placed(id) => self.words.get(id).copied().unwrap_or_default(),
-            Entry::Note(_, n) => tokens(&psyche_model::replay::note_text(&n.text)) + 8,
+            Entry::Note(_, n) => tokens(&psyche_model::replay::shown(n)) + 8,
             Entry::Answer { answer, .. }
                 if matches!(answer.end, Some(Stop::Calls | Stop::Done)) =>
             {

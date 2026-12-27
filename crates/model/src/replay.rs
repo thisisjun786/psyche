@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Project a durable journal into the next request without running any outlets.
 use psyche_types::*;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet, VecDeque},
+};
 
 fn invalid(reason: &str) -> ModelError {
     ModelError::Fatal(reason.into())
@@ -62,7 +65,16 @@ fn imitates_marker(after_bracket: &str) -> bool {
     })
 }
 
-/// Render only for the model. Keep ordinary brackets in dates, links and code.
+/// What the model reads for a note. A folder guide is an instruction the person
+/// can read, so it stays as written. Only an engine's private note is background.
+pub fn shown(note: &Note) -> Cow<'_, str> {
+    match note.seen {
+        Seen::Everyone => Cow::Borrowed(&note.text),
+        Seen::ModelOnly => Cow::Owned(note_text(&note.text)),
+    }
+}
+
+/// Mark background for the model. Keep ordinary brackets in dates, links and code.
 pub fn note_text(text: &str) -> String {
     let mut out = String::with_capacity(NOTE_START.len() + text.len() + NOTE_END.len() + 2);
     out.push_str(NOTE_START);
@@ -116,9 +128,17 @@ impl Conversation {
         self.has_words = true;
     }
 
-    fn note(&mut self, note: &Note, fallen: &HashSet<&SourceRef>) {
+    fn note(
+        &mut self,
+        note: &Note,
+        fallen: &HashSet<&SourceRef>,
+        mark: &mut dyn FnMut(usize, usize),
+    ) {
         if !withdrawn(&note.from, fallen) {
-            self.user.push(Block::Text(note_text(&note.text)));
+            if note.seen == Seen::ModelOnly {
+                mark(self.messages.len(), self.user.len());
+            }
+            self.user.push(Block::Text(shown(note).into_owned()));
         }
     }
 }
@@ -260,6 +280,7 @@ fn conversation(
     summary: Option<(&Shortened, usize)>,
     fallen: &HashSet<&SourceRef>,
     changed: Option<u64>,
+    mark: &mut dyn FnMut(usize, usize),
 ) -> Result<Vec<ConversationItem>, ModelError> {
     let mut c = Conversation::default();
     let mut pending = VecDeque::new();
@@ -277,7 +298,7 @@ fn conversation(
         keep = retained(items, s)?;
         c.user.push(Block::Text(s.summary.clone()));
         for note in &s.notes {
-            c.note(note, fallen);
+            c.note(note, fallen, mark);
         }
         c.flush();
     }
@@ -417,7 +438,7 @@ fn conversation(
                     c.words(text);
                 }
             }
-            Entry::Note(_, note) if include => c.note(note, fallen),
+            Entry::Note(_, note) if include => c.note(note, fallen, mark),
             Entry::Used(_) | Entry::Ended { .. } => c.flush(),
             _ => {}
         }
@@ -438,6 +459,16 @@ fn conversation(
 pub fn replay(
     key: &SessionKey,
     items: &[Item],
+) -> Result<(Format, Request, Option<Reset>), ModelError> {
+    replay_with_notes(key, items, |_, _| {})
+}
+
+/// Report the message and block index of each background note so a local
+/// excerpt can keep it intact without guessing authorship from the text.
+pub fn replay_with_notes(
+    key: &SessionKey,
+    items: &[Item],
+    mut mark: impl FnMut(usize, usize),
 ) -> Result<(Format, Request, Option<Reset>), ModelError> {
     let Some((
         Item {
@@ -533,6 +564,12 @@ pub fn replay(
             _ => {}
         }
     }
-    request.messages = conversation(rest, summary.map(|s| (s, summary_index)), &fallen, changed)?;
+    request.messages = conversation(
+        rest,
+        summary.map(|s| (s, summary_index)),
+        &fallen,
+        changed,
+        &mut mark,
+    )?;
     Ok((format, request, reset))
 }

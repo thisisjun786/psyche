@@ -58,7 +58,9 @@ impl Model for Reuse {
                 .filter_map(|block| block["text"].as_str())
                 .filter(|text| text.contains("settled "))
                 .collect::<Vec<_>>();
-            assert_eq!(notes, &["settled read Done", "settled send Done"][..turn]);
+            let expected =
+                ["settled read Done", "settled send Done"].map(psyche_model::replay::note_text);
+            assert_eq!(notes, &expected[..turn]);
             let pieces = if let Some(tool) = ["read", "send"].get(turn) {
                 [
                     Piece::Block(Block::Call {

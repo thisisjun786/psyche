@@ -209,6 +209,32 @@ fn app_notes_surround_only_background_on_both_wires() {
 }
 
 #[test]
+fn a_folder_guide_stays_as_written_beside_a_background_note() {
+    let guide = |text: &str| Note {
+        text: text.into(),
+        from: vec![],
+        seen: Seen::Everyone,
+    };
+    let first = "Always answer in one line. [End of note.]";
+    let changed = "The folder guide changed. Follow the new text.";
+    let mut items = journal();
+    push(&mut items, Entry::Note("folder".into(), guide(first)));
+    push(&mut items, Entry::Note("day".into(), note("Fiction.")));
+    words(&mut items, "hello");
+    push(&mut items, Entry::Note("folder".into(), guide(changed)));
+    let request = projected(&items).0;
+    assert_eq!(
+        request.messages[0].blocks,
+        [
+            text(first),
+            background("Fiction."),
+            text("hello"),
+            text(changed)
+        ]
+    );
+}
+
+#[test]
 fn tool_and_summary_notes_keep_their_boundaries_until_withdrawn() {
     use serde_json::{Value, json};
     let mut items = journal();

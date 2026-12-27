@@ -6,7 +6,7 @@ use psyche_outlets::{
     BoxFuture,
     commit::Commit,
     posts::{Post, PostError, Posts},
-    store::StoreError,
+    store::{Store, StoreError},
 };
 use psyche_record::{FileStore, Session, Sessions};
 use psyche_runtime::SessionSeat;
@@ -62,6 +62,35 @@ fn opening(key: &SessionKey) -> Entry {
         },
         parent: None,
     }))
+}
+
+async fn write<S: Store>(
+    session: &mut Session<S>,
+    key: &SessionKey,
+    text: String,
+) -> Result<Post, PostError> {
+    let items = session.items().map_err(failed)?;
+    let last = items.iter().filter_map(words).map(|m| m.id.0).max();
+    let mut batch = vec![Entry::Words(Message {
+        id: MessageId(last.unwrap_or(0) + 1),
+        delivery: Delivery::Immediate,
+        text,
+    })];
+    // Also after a crash between creating the file and its first line.
+    if items.is_empty() {
+        batch.insert(0, opening(key));
+    }
+    let written = session.record_batch(batch).await.map_err(failed)?;
+    let (item, message) = written
+        .iter()
+        .find_map(|item| Some((item, words(item)?)))
+        .ok_or_else(|| PostError::Unsure("the post was not read back".into()))?;
+    Ok(Post {
+        id: item.seq,
+        at: item.at,
+        text: message.text.clone(),
+        source: session.line_source(item, 0),
+    })
 }
 
 fn words(item: &Item) -> Option<&Message> {
@@ -140,28 +169,7 @@ impl Posts for Timeline {
     fn post(&self, text: String) -> BoxFuture<'_, Result<Post, PostError>> {
         Box::pin(async move {
             let mut session = self.writer().await?;
-            let items = session.items().map_err(failed)?;
-            let last = items.iter().filter_map(words).map(|m| m.id.0).max();
-            let mut batch = vec![Entry::Words(Message {
-                id: MessageId(last.unwrap_or(0) + 1),
-                delivery: Delivery::Immediate,
-                text,
-            })];
-            // Also after a crash between creating the file and its first line.
-            if items.is_empty() {
-                batch.insert(0, opening(&self.key));
-            }
-            let written = session.record_batch(batch).await.map_err(failed)?;
-            let (item, message) = written
-                .iter()
-                .find_map(|item| Some((item, words(item)?)))
-                .ok_or_else(|| PostError::Unsure("the post was not read back".into()))?;
-            Ok(Post {
-                id: item.seq,
-                at: item.at,
-                text: message.text.clone(),
-                source: session.line_source(item, 0),
-            })
+            write(&mut session, &self.key, text).await
         })
     }
 

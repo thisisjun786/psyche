@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::*;
 use crate::{index, seat};
+use psyche_outlets::store::{Opened, Writer};
+use psyche_types::Json;
 use std::path::Path;
 
 fn open(dir: &Path) -> Timeline {
@@ -89,4 +91,54 @@ async fn a_second_writer_waits_or_says_it_is_busy_and_readers_do_not() {
     a.unwrap();
     b.unwrap();
     assert_eq!(timeline.posts().await.unwrap().len(), 4);
+}
+
+/// Loses the answer of an append, after or instead of writing the lines.
+struct Unanswered {
+    store: FileStore,
+    written: bool,
+}
+
+impl Store for Unanswered {
+    fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
+        self.store.open(key)
+    }
+    fn append<'a>(
+        &'a self,
+        writer: &'a mut Writer,
+        after: u64,
+        lines: &'a [Json],
+    ) -> BoxFuture<'a, Result<u64, StoreError>> {
+        Box::pin(async move {
+            if self.written {
+                self.store.append(writer, after, lines).await?;
+            }
+            Err(StoreError::Unsure("no answer".into()))
+        })
+    }
+}
+
+#[tokio::test]
+async fn looking_first_after_an_unsure_post_leaves_exactly_one() {
+    for written in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let timeline = open(dir.path());
+        let store = Unanswered {
+            store: timeline.db.create(&timeline.key).unwrap(),
+            written,
+        };
+        let key = &timeline.key;
+        let mut session = Session::open(key.clone(), RunId(1), &hands::gate(), store)
+            .await
+            .unwrap();
+        let answer = write(&mut session, key, "Snow.".into()).await;
+        assert_eq!(answer, Err(PostError::Unsure("no answer".into())));
+        drop(session);
+        let seen = timeline.posts().await.unwrap();
+        assert_eq!(seen.len(), usize::from(written));
+        if seen.is_empty() {
+            timeline.post("Snow.".into()).await.unwrap();
+        }
+        assert_eq!(texts(&timeline.posts().await.unwrap()), ["Snow."]);
+    }
 }

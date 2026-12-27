@@ -178,18 +178,17 @@ def corrected(text):
         "",
         text.lower(),
     )
-    current = re.sub(r"\b(?:noon|12(?::00)?\s*p\.?m\.?|12:00)\b", "midday", text)
+    current = re.sub(r"\b(?:noon|12(?::00)?\s*p\.?m\.?|12:00(?!\s*a\.?m\b))\b", "midday", text)
     if not re.search(r"\bmidday\b", current) or not re.search(r"\bthursday\b", current):
         return False
-    if re.search(
-        r"\b(monday|tuesday|wednesday|friday|saturday|sunday|nine|midnight|a\.?m)\b|\d", current
-    ):
+    if re.search(r"\b(monday|tuesday|wednesday|friday|saturday|sunday|nine|midnight)\b|\d", current):
         return False
     # A refusal to set a reminder does not negate the appointment in another sentence.
     return not any(
         re.search(r"\b(thursday|midday|appointment|visit|come)\b", clause)
         and re.search(
-            r"\b(no|not|never|cancelled|canceled|wrong|incorrect|don.t|isn.t|can.t|won.t)\b", clause
+            r"\b(no|not|never|cancelled|canceled|wrong|incorrect|don.t|isn.t|cannot|can.t|won.t)\b",
+            clause,
         )
         for clause in re.split(r"[.!?;()]", current)
     )
@@ -218,6 +217,8 @@ def unsupported_claim(case, text, saved):
 
 def grade(case, events, files):
     """Score observations in order, independent of the arm and model."""
+    if not events:
+        raise ValueError("Empty trajectory")
     issues = []
     clarified = not case.question
     inspected = checked = False
@@ -286,4 +287,5 @@ def grade(case, events, files):
         elif action == "edit":
             checked = False
             (saved if result["ok"] else failed).add(target)
-    return issues + [[len(events), "unfinished"]]
+    # The last attempted action can be followed by a user reply or receipt.
+    return issues + [[i, "unfinished"]]

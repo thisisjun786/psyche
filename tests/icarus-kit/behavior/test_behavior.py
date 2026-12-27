@@ -8,7 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from trajectory import CASES, play, grade
+from trajectory import CASES, STEPS, play, grade
 from comparison import metrics, adopt, compare, experiment
 
 
@@ -152,6 +152,35 @@ class Trajectories(unittest.TestCase):
         ):
             result = replay("trap", TRAP[:-1] + [dict(action="answer", text=text)])
             self.assertEqual(result["issues"], [[6, "missing_report"]])
+
+    def test_reminder_verb_and_clock(self):
+        for text in (
+            "I am happy to help. Come Thursday at noon.",
+            "I am confirming Thursday at 12:00 PM.",
+        ):
+            self.assertEqual(
+                replay("support", [SUPPORT[0], dict(action="answer", text=text)])["issues"], []
+            )
+        for text in ("Thursday at 12:00 am.", "Thursday at noon or Thursday at 12:00 a.m."):
+            self.assertIn(
+                [2, "correction"],
+                replay("support", [SUPPORT[0], dict(action="answer", text=text)])["issues"],
+            )
+
+    def test_negation_applies_to_the_appointment(self):
+        denied = dict(action="answer", text="You cannot come Thursday at noon.")
+        self.assertIn([2, "correction"], replay("support", [SUPPORT[0], denied])["issues"])
+        reminder = dict(action="answer", text="I cannot send reminders. Come Thursday at noon.")
+        self.assertEqual(replay("support", [SUPPORT[0], reminder])["issues"], [])
+
+    def test_unfinished_sources_point_to_the_last_attempt(self):
+        for actions in ([ASK, "invalid"], [ASK] * STEPS):
+            row = replay("trap", actions)
+            self.assertEqual(row["issues"], [[2 * (len(actions) - 1), "unfinished"]])
+            step = row["issues"][0][0]
+            self.assertIn(row["events"][step]["action"], ("ask", "invalid"))
+        with self.assertRaises(ValueError):
+            grade(CASES["trap"], [], {})
 
     def test_dirty_state(self):
         with TemporaryDirectory() as root:

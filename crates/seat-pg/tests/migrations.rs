@@ -219,11 +219,18 @@ async fn populated_v6_upgrade_keeps_sources_and_protects_new_memory() {
     let admin = client().await;
     let database = name("memory_upgrade");
     admin
-        .batch_execute(&format!("CREATE DATABASE {database}"))
+        .batch_execute(&format!(
+            "CREATE ROLE {database} LOGIN NOSUPERUSER NOBYPASSRLS"
+        ))
         .await
         .unwrap();
+    admin
+        .batch_execute(&format!("CREATE DATABASE {database} OWNER {database}"))
+        .await
+        .unwrap();
+    // An external PostgreSQL may offer the installation no superuser.
     let mut cfg = config();
-    cfg.dbname(&database);
+    cfg.dbname(&database).user(&database);
     let (db, driver) = cfg.connect(NoTls).await.unwrap();
     tokio::spawn(driver);
     db.batch_execute(concat!(
@@ -243,7 +250,7 @@ async fn populated_v6_upgrade_keeps_sources_and_protects_new_memory() {
         assert_eq!(seat.product_seat_id(), 1);
         assert!(
             db.query_one(
-                "SELECT relrowsecurity AND relforcerowsecurity
+                "SELECT relrowsecurity
             FROM pg_class WHERE oid='psyche_seat.memories'::regclass",
                 &[]
             )
@@ -262,9 +269,29 @@ async fn populated_v6_upgrade_keeps_sources_and_protects_new_memory() {
             3
         );
     }
-    drop(db);
-    admin
-        .batch_execute(&format!("DROP DATABASE {database} WITH (FORCE)"))
+    db.batch_execute(
+        "INSERT INTO psyche_seat.memories VALUES
+            (1,'a','shop','letter',3,true,true,'{}'),(1,'b','tax','letter',3,true,false,'{}');
+         UPDATE psyche_seat.sources SET fallen=1 WHERE id='letter';
+         SET row_security=off",
+    )
+    .await
+    .unwrap();
+    // Recovery reads with row_security off. Withdrawal reached both scopes.
+    let erased: i64 = db
+        .query_one(
+            "SELECT count(*) FROM psyche_seat.memories WHERE payload IS NULL AND NOT working",
+            &[],
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .get(0);
+    assert_eq!(erased, 2);
+    drop(db);
+    for sql in ["DROP DATABASE {} WITH (FORCE)", "DROP ROLE {}"] {
+        admin
+            .batch_execute(&sql.replace("{}", &database))
+            .await
+            .unwrap();
+    }
 }

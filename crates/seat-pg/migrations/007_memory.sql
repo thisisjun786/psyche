@@ -17,7 +17,6 @@ CREATE INDEX working_memories ON psyche_seat.memories(seat,owner,project) WHERE 
 CREATE INDEX memory_source ON psyche_seat.memories(seat,source) WHERE payload IS NOT NULL;
 ALTER TABLE psyche_seat.memories ALTER COLUMN payload SET STATISTICS 0;
 ALTER TABLE psyche_seat.memories ENABLE ROW LEVEL SECURITY;
-ALTER TABLE psyche_seat.memories FORCE ROW LEVEL SECURITY;
 CREATE POLICY memory_scope ON psyche_seat.memories USING (
     seat::text = current_setting('psyche_memory.seat',true)
     AND owner = current_setting('psyche_memory.owner',true)
@@ -26,16 +25,10 @@ CREATE POLICY memory_scope ON psyche_seat.memories USING (
     AND payload IS NOT NULL
 );
 
--- Only the installation owner's withdrawal trigger may span projects.
-CREATE POLICY memory_scrub ON psyche_seat.memories USING (
-    pg_trigger_depth() > 0 AND current_setting('psyche_memory.scrub',true)='yes'
-    AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class
-                        WHERE oid='psyche_seat.memories'::regclass)
-) WITH CHECK (payload IS NULL AND NOT working);
-
+-- Withdrawal spans projects. The trigger runs as the table owner, which
+-- recovery also uses to read every row. Requests filter by scope as well.
 CREATE FUNCTION psyche_seat.erase_memory() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
-SET psyche_memory.scrub = 'yes' AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 BEGIN
     UPDATE psyche_seat.memories SET payload=NULL, working=false
     WHERE seat=NEW.seat AND source=NEW.id AND payload IS NOT NULL;

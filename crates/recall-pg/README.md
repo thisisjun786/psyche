@@ -42,6 +42,30 @@ to the name of the empty destination. Use matching `PGHOST`, `PGPORT` and
 `PGUSER` for the client utilities. The test restores the old projection
 after the seat withdraws a witness and checks the first engine read.
 
+## Durable memories in the seat database
+
+`memory::MemoryBook` stores Moirai's originals in `psyche_seat.memories`, not
+in the disposable projection. Bind it to one authenticated seat, owner and
+project, and pass the live withdrawal authority, also for a restored database.
+
+- `resume` stores the pending buffer, removes due rows from the working set and
+  writes the next record in one transaction. Clear the buffer only on success.
+- `demote` removes one exact record from the working set. It stays readable
+  under the same scope.
+- `record` applies one event confirmed by the host: an exposure, a use, a
+  handoff or a decision event. Call it once per event.
+- `read` and `search` include archived rows. Pass rows with `Stored::due` to
+  Pieria. `Stored::doctor` is a warning and must not fail a health check.
+
+Every statement filters by scope. For enforcement by PostgreSQL too, connect as
+a role without `BYPASSRLS` that does not own the table. Grant it `USAGE` on the
+schema, `SELECT, UPDATE` on `seats`, `SELECT` on `sources` and `SELECT, INSERT,
+UPDATE` on `memories`. Withdrawal and recovery use the table owner.
+
+To rehearse withdrawal across an old dump, run the ignored
+`scoped_usage_decisions` test as above with `HYGIENE_RESTORE_TEST_DATABASE`
+naming the empty destination.
+
 Each search uses a single statement snapshot. `known_by` checks both claims
 and the time of the verdict. `replaced` includes past versions, with the
 effective end clipped by any known Changed or Ended boundary. `Kept` retains

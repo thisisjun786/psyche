@@ -211,8 +211,8 @@ impl<'a> MemoryBook<'a> {
         }
     }
 
-    async fn persist(&self, tx: &Transaction<'_>, m: &Memory, now: Moment) -> Result<()> {
-        if m.text.trim().is_empty() || m.private && !self.private || !m.retention.permits(now) {
+    async fn persist(&self, tx: &Transaction<'_>, m: &Memory) -> Result<()> {
+        if m.text.trim().is_empty() || m.private && !self.private {
             return Err(mismatch());
         }
         let payload = json!(Stored::new(m.clone()));
@@ -243,7 +243,9 @@ impl<'a> MemoryBook<'a> {
     }
 
     /// The next conversation write and idle sweep share one entry point.
-    /// Keep the pending buffer until this returns success.
+    /// Keep the pending buffer until this returns success, except that a
+    /// withdrawn source must leave it. Retention that lapsed while idle hides
+    /// a record from reads and cannot block the flush.
     pub async fn resume(&self, now: Moment, pending: &[Memory], next: &Memory) -> Result<()> {
         let mut db = self.pool.get().await.map_err(unavailable)?;
         let tx = self.begin(&mut db, true).await?;
@@ -253,13 +255,13 @@ impl<'a> MemoryBook<'a> {
             .map(|m| SourceRef::from(&m.source))
             .collect();
         for m in pending {
-            self.persist(&tx, m, now).await?;
+            self.persist(&tx, m).await?;
         }
         let active = self.rows(&tx, None, true, None).await?;
         let mut due = Vec::new();
         for (mut row, _) in active {
             let m = &row.stored.memory;
-            if now >= m.prune_at && m.retention.permits(now) {
+            if now >= m.prune_at || !m.retention.permits(now) {
                 refs.push((&m.source).into());
                 row.working = false;
                 due.push(row);
@@ -269,7 +271,7 @@ impl<'a> MemoryBook<'a> {
         for row in due {
             self.save(&tx, &row).await?;
         }
-        self.persist(&tx, next, now).await?;
+        self.persist(&tx, next).await?;
         tx.commit().await.map_err(unavailable)
     }
 

@@ -169,7 +169,68 @@ async fn exact_demotion_and_idle_resume_rollback_every_partial_write() {
             assert!(rows.iter().any(|row| &row.stored.memory == item));
         }
     }
+    // A promise to keep something only until day 50 lapsed during the absence.
+    admin
+        .batch_execute(
+            "INSERT INTO psyche_seat.sources VALUES (1,'lapsed',1,NULL),(1,'later',1,NULL)",
+        )
+        .await
+        .unwrap();
+    let mut lapsed = memory("lapsed", 1);
+    lapsed.retention = Retention::Until(day(50));
+    lapsed.prune_at = day(500);
+    let later = memory("later", 101);
+    for _ in 0..2 {
+        book.resume(day(101), std::slice::from_ref(&lapsed), &later)
+            .await
+            .unwrap();
+        let rows = book.read(day(101)).await.unwrap();
+        assert_eq!(rows.len(), 5);
+        assert!(
+            rows.iter()
+                .any(|row| row.working && row.stored.memory == later)
+        );
+        assert!(rows.iter().all(|row| row.stored.memory != lapsed));
+        let working: bool = admin
+            .query_one(
+                "SELECT working FROM psyche_seat.memories WHERE source='lapsed'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert!(!working);
+    }
     drop_database(&name).await;
+}
+
+// The same database through a login that row-level security applies to.
+async fn limited(db: &Pool, name: &str) -> Pool {
+    db.get()
+        .await
+        .unwrap()
+        .batch_execute(&format!(
+            "CREATE ROLE {name} NOLOGIN NOSUPERUSER NOBYPASSRLS;
+             GRANT USAGE ON SCHEMA psyche_seat TO {name};
+             GRANT SELECT, UPDATE ON psyche_seat.seats TO {name};
+             GRANT SELECT ON psyche_seat.sources TO {name};
+             GRANT SELECT, INSERT, UPDATE ON psyche_seat.memories TO {name}"
+        ))
+        .await
+        .unwrap();
+    let mut cfg: tokio_postgres::Config = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+    cfg.dbname(name).options(format!("-c role={name}"));
+    let pool = Pool::builder(Manager::new(cfg, NoTls)).build().unwrap();
+    let active: bool = pool
+        .get()
+        .await
+        .unwrap()
+        .query_one("SELECT row_security_active('psyche_seat.memories')", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert!(active);
+    pool
 }
 
 async fn scope_checks(db: &Pool, expected: i64) {
@@ -242,16 +303,17 @@ async fn survives(db: &Pool, live: &Live, owner: &Owner) {
 async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
     let name = format!("decisions_{}", std::process::id());
     let db = setup(&name).await;
+    let guarded = limited(&db, &name).await;
     let live = Live(db.clone());
     let owner = Owner::new("p", "reader", "a").unwrap();
-    let book = MemoryBook::new(&db, &live, 1, &owner, "shop", true);
+    let book = MemoryBook::new(&guarded, &live, 1, &owner, "shop", true);
     let root = memory("root", 0);
     let mut copy = memory("record:1", 1);
     copy.opening = Opening::Candidate;
     let mut other = memory("root", -30);
     other.text = "older secret payment".into();
     for (seat, project) in [(2, "shop"), (1, "tax")] {
-        MemoryBook::new(&db, &live, seat, &owner, project, true)
+        MemoryBook::new(&guarded, &live, seat, &owner, project, true)
             .resume(day(0), &[], &other)
             .await
             .unwrap();
@@ -260,7 +322,7 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
         .await
         .unwrap();
     scope_checks(&db, 2).await;
-    let public = MemoryBook::new(&db, &live, 1, &owner, "shop", false);
+    let public = MemoryBook::new(&guarded, &live, 1, &owner, "shop", false);
     assert!(public.read(day(100)).await.unwrap().is_empty());
     assert!(
         public
@@ -341,7 +403,7 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
         [(day(90), "root".into()), (day(194), "record:1".into())]
     );
     let hits = book.search(day(120), "payment", 1).await.unwrap();
-    assert_eq!(hits.selected, [root.clone()]);
+    assert_eq!(hits.selected, std::slice::from_ref(&root));
     assert_eq!(hits.audit.len(), 3);
     assert_eq!(hits.audit[0].1.selection, Selection::Selected);
     assert_eq!(hits.audit[0].1.reason.decay, 1);
@@ -362,6 +424,7 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
         .unwrap();
     scope_checks(&db, 0).await;
     survives(&db, &live, &owner).await;
+    survives(&guarded, &live, &owner).await;
     if let Some(target) = target {
         let restored = super::peer_replay::restore(&path, &target);
         std::fs::remove_file(path).unwrap();
@@ -369,6 +432,20 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
         // authority knows about the later withdrawal.
         scope_checks(&restored, 2).await;
         survives(&restored, &live, &owner).await;
+        restored
+            .get()
+            .await
+            .unwrap()
+            .batch_execute(&format!("DROP OWNED BY {name}"))
+            .await
+            .unwrap();
     }
     drop_database(&name).await;
+    pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!("DROP ROLE {name}"))
+        .await
+        .unwrap();
 }

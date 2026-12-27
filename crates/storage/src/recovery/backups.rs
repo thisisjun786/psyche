@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! One private directory per installation. A set's timestamp is part of the seal.
-use super::{Error, Ledger, Plan, Result, Review};
+use super::{Error, Ledger, Plan, Result, Review, Scratch};
 use crate::large_files::LargeFiles;
 use std::{
     fs::{self, File},
@@ -142,7 +142,8 @@ impl Backups {
     ) -> Result<Option<String>> {
         let next = self.next(force)?;
         if let Some(id) = &next {
-            let stage = self.root.join(format!(".capture-{}", Uuid::new_v4()));
+            let scratch = Scratch::new(&self.root)?;
+            let stage = scratch.0.join("set");
             let plan = self.named(id);
             plan.capture(source, files, &stage, &self.log).await?;
             plan.verify(&stage, &self.log).await?;
@@ -180,7 +181,8 @@ impl Backups {
         install: impl FnOnce() -> Result<()>,
     ) -> Result<String> {
         let id = self.next(true)?.ok_or(Error::Busy)?;
-        let stage = self.root.join(format!(".capture-{}", Uuid::new_v4()));
+        let scratch = Scratch::new(&self.root)?;
+        let stage = scratch.0.join("set");
         self.named(&id)
             .upgrade(source, trial, files, &stage, &self.log, async |_| {
                 self.publish(&stage, &id)?;

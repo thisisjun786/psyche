@@ -14,7 +14,10 @@ use crate::large_files::{LargeFiles, Sha256};
 use crate::products::identifier;
 pub use ledger::{Checkpoint, Ledger, Review};
 use sha2::Digest;
-use std::{io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 use tokio_postgres::{Client, IsolationLevel, Transaction};
 
 type Result<T> = std::result::Result<T, Error>;
@@ -75,6 +78,26 @@ pub struct Plan {
     set_id: Option<String>,
     tables: Vec<Table>,
     forge: Option<forge::Forge>,
+}
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new(root: &Path) -> Result<Self> {
+        let dir = root.join(format!(".stage-{}", uuid::Uuid::new_v4()));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&dir)?;
+        Ok(Self(dir))
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Plan {
@@ -156,6 +179,7 @@ impl Plan {
         let plan = self.registered(&tx, mode).await?;
         if self.set_id.is_some() {
             plan.check_registration(&tx).await?;
+            plan.check_sources(&tx, false).await?;
         }
         Ok((tx, plan))
     }
@@ -196,9 +220,21 @@ impl Plan {
             .await?
             .load(&tx, set, &manifest, &guard, None)
             .await?;
-        self.restore_files(&tx, set, dest).await?;
-        self.restore_git(&tx, set, dest, &manifest.bundles, &guard)
+        // A failed transfer or interrupted Git rebuild must not publish a
+        // partially populated destination. Keep staging on its filesystem.
+        let dest = std::path::absolute(dest)?;
+        let parent = dest.parent().ok_or(Error::Occupied)?;
+        let scratch = Scratch::new(parent)?;
+        let staged = scratch.0.join("data");
+        self.restore_files(&tx, set, &staged).await?;
+        self.restore_git(&tx, set, &staged, &manifest.bundles, &guard)
             .await?;
+        fs::File::open(&staged)?.sync_all()?;
+        // Reserve the name exclusively, even if another process created an
+        // empty directory while the transfer was running.
+        fs::create_dir(&dest)?;
+        fs::rename(staged, &dest)?;
+        fs::File::open(parent)?.sync_all()?;
         let review = guard.pause()?;
         tx.commit().await?;
         Ok(review)

@@ -384,16 +384,21 @@ impl Plan {
             {
                 return Err(Error::Mismatch(t.name.clone()));
             }
-            if !t.follows_source() {
-                continue;
-            }
+        }
+        self.check_sources(tx, true).await
+    }
+
+    // Fallen sources can still have old product rows at capture. Replay must
+    // remove them. A missing source can never be reconciled with the ledger.
+    pub(super) async fn check_sources(&self, tx: &Transaction<'_>, restored: bool) -> Result<()> {
+        for t in self.tables.iter().filter(|t| t.follows_source()) {
             let name = &t.name;
             let missing = format!(
                 "SELECT FROM {name} t WHERE NOT EXISTS
                 (SELECT FROM psyche_seat.sources s WHERE s.seat=t.seat
-                 AND s.id=t.source AND s.fallen IS NULL) LIMIT 1"
+                 AND s.id=t.source AND (NOT $1 OR s.fallen IS NULL)) LIMIT 1"
             );
-            if tx.query_opt(&*missing, &[]).await?.is_some() {
+            if tx.query_opt(&*missing, &[&restored]).await?.is_some() {
                 return Err(Error::Mismatch(name.clone()));
             }
         }

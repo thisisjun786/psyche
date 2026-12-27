@@ -1402,3 +1402,44 @@ async fn rotation_only_prunes_verified_sets_and_keeps_foreign_directories() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn broken_source_or_file_cannot_displace_the_last_good_set_or_leak_staging() {
+    use psyche_storage::recovery::Backups;
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let root = dir.0.join("sets");
+        fs::create_dir(&root).unwrap();
+        let interval = 1.try_into().unwrap();
+        let keep = 1.try_into().unwrap();
+        let mut backups = Backups::open(&root, plan(), log, interval, keep).unwrap();
+        let good = backups
+            .run(&mut source, &files, true)
+            .await
+            .unwrap()
+            .unwrap();
+        source
+            .batch_execute("INSERT INTO app.chat VALUES (1, 'missing', 'orphan')")
+            .await
+            .unwrap();
+        let broken = backups.run(&mut source, &files, true).await;
+        assert!(matches!(broken, Err(Error::Mismatch(name)) if name.contains("app.chat")));
+        source
+            .batch_execute(
+                "DELETE FROM app.chat WHERE source='missing';
+            UPDATE app.files SET sha256=repeat('0',64)",
+            )
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            assert!(backups.run(&mut source, &files, true).await.is_err());
+            assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        }
+        let dest = dir.0.join("dest");
+        fs::create_dir(&dest).unwrap();
+        assert!(backups.restore(&mut target, &good, &dest).await.is_err());
+        fs::remove_dir(&dest).unwrap();
+        backups.restore(&mut target, &good, &dest).await.unwrap();
+    })
+    .await;
+}

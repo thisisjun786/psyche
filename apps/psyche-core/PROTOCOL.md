@@ -206,3 +206,89 @@ informed request correlation and the two midway choices. The inherited
 LINA frames informed stream boundaries,
 usage and stop confirmation. Psyche Core adds explicit permission decisions.
 No code was copied.
+
+## T3 Code
+
+Run either command as a child of one trusted client in the approved
+working directory. Install both binaries as in the [README](README.md).
+Set the same gateway and model variables as for chat. Use a key of at
+least eight bytes so Core can mask it. Keep the home directory and
+executables outside the project. Use a separate home per trust domain.
+
+Both commands read UTF-8 JSON-RPC 2.0 on stdin and flush one JSON object
+per line on stdout. Keep input lines within 1 MiB including LF. Drain
+stdout while sending requests. Use distinct request IDs. Each process
+holds up to 16 sessions with one turn per session. Closing stdin revokes
+pending permissions and stops active work before exit. Keep the returned
+session IDs private. To resume after exit, use the same working directory,
+home, product and agent. A new directory at the same path has a different
+identity. Bridge journals live under the home directory in a separate
+workspace-specific store. Chat journals, automatic folder guides, memory
+recall and world simulation stay out of the bridge.
+
+### Agent Client Protocol
+
+Launch `psyche t3 acp`. This is a text subset of [ACP v1](https://agentclientprotocol.com/protocol/v1/prompt-turn).
+Send each request after the preceding response. Replace the example
+directory with the canonical launch path and S with the returned session ID.
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/project","mcpServers":[]}}
+{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"S","prompt":[{"type":"text","text":"Read notes.txt."}]}}
+```
+
+Read masked agent_message_chunk updates until the prompt returns
+end_turn. To interrupt, send the notification below during the turn.
+Wait for cancelled on the prompt. An error or a broken pipe leaves
+termination unconfirmed. On restart, use the load request in place of
+new. It replays visible user and assistant text and settles any unfinished
+turn before returning. External MCP server injection is unavailable.
+
+```jsonl
+{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"S"}}
+{"jsonrpc":"2.0","id":4,"method":"session/load","params":{"sessionId":"S","cwd":"/work/project","mcpServers":[]}}
+```
+
+### Model Context Protocol
+
+Launch `psyche t3 mcp`. In the [2025-06-18 protocol](https://modelcontextprotocol.io/specification/2025-06-18),
+advertise elicitation only when a person can answer. To resume, supply
+sessionId in the open arguments. Read the session ID from structuredContent.
+A recovered turn also returns its answer there. The optional progress token
+enables masked text notifications. The final tool result contains the answer.
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"client","version":"1"},"capabilities":{"elicitation":{}}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"psyche_open","arguments":{}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"psyche_prompt","arguments":{"sessionId":"S","text":"Read notes.txt."},"_meta":{"progressToken":4}}}
+```
+
+To interrupt request 4, send
+`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4}}`.
+Discard its result. Core suppresses the cancelled response and keeps
+the session busy until the turn ends. Other sessions remain available.
+
+### Decisions
+
+Core asks for each read, edit or write. The client displays the exact
+tool and arguments from session/request_permission or elicitation/create.
+Answer with the server's fresh request ID in place of Q. The examples
+allow one ACP action and decline one MCP action.
+
+```jsonl
+{"jsonrpc":"2.0","id":"Q","result":{"outcome":{"outcome":"selected","optionId":"allow"}}}
+{"jsonrpc":"2.0","id":"Q","result":{"action":"decline"}}
+```
+
+Use optionId deny to refuse in ACP. In MCP approval requires action
+accept and content `{"allow":true}`. Without elicitation Core refuses
+the action. Unknown outcomes require a separate retry decision. A reply
+cannot replace arguments, grant future permission, invoke a shell or
+delegate further. Revocation and directory identity are checked again
+at release. An interrupted action may already have taken effect.
+Verify it before retrying. The [process tests](tests/t3.rs) exercise
+both protocols against a scripted gateway. Desktop configuration and
+interaction with a live T3 installation require separate verification.

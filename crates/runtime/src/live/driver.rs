@@ -28,8 +28,12 @@ pub(super) struct Driver {
     pub(super) children: child::Group,
     pub(super) timeout: Duration,
     pub(super) cancel: Cancel,
+    // Unlike a model attempt, this signal survives timeouts and ordinary cuts.
+    pub(super) stop: Arc<StopSignal>,
     pub(super) queue: VecDeque<Do>,
     pub(super) flight: Option<JoinHandle<Report>>,
+    // Keep Stop before Used and Gone even if the report wins select.
+    pub(super) cut_receipt: Option<psyche_types::Receipt>,
     pub(super) summary: Option<compact::Summary>,
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
@@ -55,6 +59,15 @@ pub(super) struct Notices {
 }
 impl Driver {
     pub(super) fn outlets(&mut self) -> SessionOutlets<'_, Journal> {
+        SessionOutlets {
+            session: &mut self.session,
+            plugs: &self.app.parts.plugs,
+            cancel: &self.stop.token,
+        }
+    }
+    // A queued stop can reject proposals, but must not suppress notification
+    // of a durable outcome (including a previous, unconfirmed stop).
+    pub(super) fn notifications(&mut self) -> SessionOutlets<'_, Journal> {
         SessionOutlets {
             session: &mut self.session,
             plugs: &self.app.parts.plugs,
@@ -181,15 +194,32 @@ impl Driver {
         };
         self.cancel = Cancel::default();
         if let Some(task) = self.flight.take() {
-            let mut report = task
+            self.cut_receipt = task
                 .await
-                .map_err(|_| Error::Invalid("model worker failed"))?;
-            self.receipt(&mut report).await?;
+                .map_err(|_| Error::Invalid("model worker failed"))?
+                .receipt;
+        }
+        if let Some(receipt) = self.cut_receipt.take() {
+            self.session.record(Entry::Used(Box::new(receipt))).await?;
         }
         Ok(sure)
     }
     pub(super) async fn effects(&mut self) -> Result<(), Error> {
         while let Some(effect) = self.queue.pop_front() {
+            // Leave cuts, reconciliation and already-started writes intact.
+            if self.stop.token.is_cancelled()
+                && matches!(
+                    effect,
+                    Do::Prepare { .. }
+                        | Do::CallModel { .. }
+                        | Do::Compact { .. }
+                        | Do::Judge(_)
+                        | Do::Run(_)
+                        | Do::Spawn(_)
+                )
+            {
+                continue;
+            }
             match effect {
                 Do::Write | Do::TellStopped | Do::ReturnUnread { .. } => {}
                 Do::Prepare { attempt } => self.prepare(attempt).await?,
@@ -289,7 +319,6 @@ impl Driver {
             self.active = false;
             self.wake = None;
             self.unsure = self.run.why == Why::StillRunning;
-            self.publish()?;
             self.notices = Some(Notices {
                 children,
                 stopped: self.stopped().then_some(self.run.why == Why::Stopped),
@@ -346,13 +375,24 @@ impl Driver {
     }
     // Everything told here is already durable. A crash loses the notice only.
     async fn tell(&mut self) -> Result<(), Error> {
+        // Finish stop and end notifications before readers see Ended, even
+        // when the next run follows a previously unconfirmed stop.
+        if self.app.child || self.notices.as_ref().is_none_or(|n| n.ended.is_none()) {
+            self.publish()?;
+        }
+        let result = self.deliver_notices().await;
+        // A failure to record a plug error cannot undo a durable end.
         self.publish()?;
+        result
+    }
+
+    async fn deliver_notices(&mut self) -> Result<(), Error> {
         if self.published == u64::MAX && !self.app.child {
             // Opening is not finished. `run` tells what came up in it.
             return Ok(());
         }
         for (id, call) in self.uncertain_acts()? {
-            self.outlets().uncertain(id, call).await?;
+            self.notifications().uncertain(id, call).await?;
         }
         if self.app.child {
             // The parent tells how its child ended.
@@ -361,29 +401,48 @@ impl Driver {
         }
         if let Some(notices) = self.notices.take() {
             for child in notices.children {
-                self.outlets()
+                self.notifications()
                     .child_ended(child.child.name, psyche_types::How::Unknown, child.carry)
                     .await?;
             }
             if let Some(confirmed) = notices.stopped {
-                self.outlets().stopped(confirmed).await?;
+                self.notifications().stopped(confirmed).await?;
             }
             if let Some(why) = notices.ended {
-                self.outlets().ended(why).await?;
+                self.notifications().ended(why).await?;
             }
         }
-        self.publish()
+        Ok(())
     }
-    pub(super) async fn run(&mut self, mut rx: mpsc::Receiver<Command>) -> Result<(), Error> {
+    pub(super) async fn run(
+        &mut self,
+        mut rx: mpsc::UnboundedReceiver<Queued>,
+    ) -> Result<(), Error> {
         self.tell().await?;
         loop {
-            self.effects().await?;
+            if let Err(error) = self.effects().await {
+                if self.stop.token.is_cancelled()
+                    && error == Error::from(crate::host::session::Error::Cancelled)
+                {
+                    // Drain any remaining effects under the old signal before
+                    // accepting the next one. A failed append is still fatal.
+                    continue;
+                }
+                return Err(error);
+            }
             if self.closing || self.app.child && !self.active {
                 return Ok(());
             }
+            // Drain up to the queued Stop in FIFO order. Its normal cut owns
+            // the in-flight receipt and any outstanding workers.
+            if self.stop.token.is_cancelled() {
+                self.command(rx.recv().await.map_or(Command::Close, |(cmd, _)| cmd))
+                    .await?;
+                continue;
+            }
             tokio::select! {
                 child=self.children.next()=>self.collect_child(child?, false).await?,
-                command=rx.recv()=>self.command(command.unwrap_or(Command::Close)).await?,
+                command=rx.recv()=>self.command(command.map_or(Command::Close, |(cmd, _)| cmd)).await?,
                 report=async{match &mut self.flight{Some(task)=>task.await,None=>pending().await}}=>{
                     self.flight=None;
                     self.returned(report.map_err(|_|Error::Invalid("model worker failed"))?).await?;

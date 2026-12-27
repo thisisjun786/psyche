@@ -182,15 +182,22 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                 Safe(tool)
             )?;
             writeln!(out, "Arguments: {}", Safe(arguments))?;
-            if *reason == QuestionReason::Unknown {
+            if *reason != QuestionReason::Permission {
                 writeln!(
                     out,
                     "The earlier outcome is unknown. This action may have succeeded."
                 )?;
-                writeln!(
-                    out,
-                    "Choosing /yes could repeat its effects. Use /no to skip the retry."
-                )?;
+                if *reason == QuestionReason::Unknown {
+                    writeln!(
+                        out,
+                        "Use /yes to review a retry. You will still need to approve it."
+                    )?;
+                } else {
+                    writeln!(
+                        out,
+                        "Choosing /yes could repeat its effects. Use /no to skip the retry."
+                    )?;
+                }
             }
             for answer in ["/yes", "/no"] {
                 writeln!(
@@ -420,7 +427,13 @@ mod tests {
         display(&question(QuestionReason::Unknown), &mut bytes).unwrap();
         let warning = String::from_utf8(bytes).unwrap();
         assert!(warning.contains("earlier outcome is unknown"));
-        assert!(warning.contains("/yes could repeat its effects"));
+        assert!(warning.contains("still need to approve it"));
+        let mut bytes = Vec::new();
+        display(&question(QuestionReason::RetryPermission), &mut bytes).unwrap();
+        let retry = String::from_utf8(bytes).unwrap();
+        assert!(retry.contains("earlier outcome is unknown"));
+        assert!(retry.contains("/yes could repeat its effects"));
+        assert!(retry.contains(arguments));
         assert!(warning.contains(arguments));
         for (line, allow) in [("/yes r1 2 1 p1", true), ("/no r1 2 1 p1", false)] {
             assert!(rendered.lines().any(|s| s == line));

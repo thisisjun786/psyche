@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 9 · 구현 전 13 · 검증됨 11
+- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 7 · 구현 전 13 · 검증됨 13
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 1 | 5 | 1 | 4 | 11 |
+| P0 | 1 | 3 | 1 | 6 | 11 |
 | P1 | 0 | 4 | 11 | 7 | 22 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
@@ -17,7 +17,7 @@
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 11 / 26 | 15 | Psyche runs by itself |
+| 0.0.1 · First release | 13 / 26 | 13 | Psyche runs by itself |
 | 0.1.0 · Next | 0 / 7 | 7 | The release after 0.0.1 |
 | Later | 0 / 1 | 1 | Wanted, without a version yet |
 | Rolling | 0 / 0 | 0 | Upkeep that never ends |
@@ -32,7 +32,7 @@
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `core-slot/propose-commit-safety` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
+| `core-slot/propose-commit-safety` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
 | `core-slot/product-contract-host-api` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품 연결 규격 (Product Contract & Host API) | 새 앱을 프시케 위에 얹을 때 프시케 내부를 뜯지 않고 제품 계약(contract) 폴더와 고정 호스트 인터페이스만으로 바로 연결한다. |
 | `core-slot/inter-app-handoff` | P2 | 대담 완료 | `planned` | Later | 프시케 앱 간 에이전트 작업 핸드오프 | 한 컴퓨터에서 문서 앱이 표 계산을 다른 앱에 맡긴다. 필요한 표와 작업 목표만 건네고 받는 앱의 사용자가 승인해 코어가 수락하면 결과와 근거를 돌려받는다. |
 
@@ -82,7 +82,7 @@
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `moirai/honcho-peer-reasoning` | P0 | 대담 완료 | `shallow` | 0.0.1 · First release | Honcho 피어카드 · LLM 기억 추론 체계 | 현재 모이라이는 원문 추출·회상 장부 중심이다. 관찰자×대상 피어카드와 2단계 Dreamer LLM 추론 체계가 깊이 있게 구현되지 않았다. |
-| `moirai/hindsight-recall` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다. |
+| `moirai/hindsight-recall` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다. |
 | `moirai/lcm-x-trace` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
 | `moirai/gbrain-time-lineage` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | GBrain · Graphiti 시간 유효기간 · 공동 지식 계보 | 사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다. |
 | `moirai/three-loop-write-authority` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리 | 정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다. |

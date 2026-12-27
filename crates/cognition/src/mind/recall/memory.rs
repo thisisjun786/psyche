@@ -4,8 +4,8 @@ use super::{parallel::compute, record, sequence};
 use crate::mind::{
     claim::{Claim, Moment, Ref, Span, Standing, Verdict, Why},
     ports::{
-        Batch, Difference, EmbeddingSpace, Hit, Impact, Inspection, Item, Kept, Mark, Said, Scope,
-        View, Walk,
+        Batch, Difference, EmbeddingSpace, Hit, Impact, IndexedLine, Inspection, Item,
+        JournalDelta, Kept, Mark, Said, Scope, View, Walk,
     },
 };
 use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
@@ -104,6 +104,11 @@ struct Index {
     private: HashSet<u64>,
     fallen: HashSet<Ref>,
     withdrawn_ids: HashSet<String>,
+    latest: HashMap<String, u64>,
+    stretches: HashMap<Ref, Ref>,
+    // A revision can outlive its last line.
+    stretch_revisions: HashMap<String, u64>,
+    retired: HashSet<Ref>,
 }
 
 struct Document {
@@ -170,12 +175,15 @@ impl Index {
     // Ingest drops the documents. Remove their postings and rebuild comparison
     // edges from surviving records so neither endpoint retains a dead verdict.
     fn erase_copies(&mut self) {
+        self.stretches.retain(|line, _| !self.fallen.contains(line));
         self.words.retain(|_, postings| {
             postings.retain(|&slot| self.docs[slot].is_some());
             !postings.is_empty()
         });
         self.dependents.retain(|_, children| {
-            children.retain(|&id| self.slots.contains_key(&Item::Claim(id)));
+            children.retain(|&id| {
+                self.slots.contains_key(&Item::Claim(id)) || self.verdicts.contains_key(&id)
+            });
             !children.is_empty()
         });
         self.evidence_count
@@ -208,6 +216,61 @@ fn poisoned<T>(_: std::sync::PoisonError<T>) -> Unsure {
 }
 
 impl MemoryView {
+    fn store(
+        &self,
+        owner: &Owner,
+        batch: &Batch,
+        journal: Option<&JournalDelta>,
+    ) -> Result<bool, Unsure> {
+        let mut owners = self.owners.write().map_err(poisoned)?;
+        let index = owners.entry(owner.clone()).or_default();
+        if !batch.can_apply(index.mark, journal)? {
+            return Ok(false);
+        }
+        if let Some(delta) = journal {
+            for (id, revision) in &delta.revisions {
+                if index
+                    .stretch_revisions
+                    .get(id)
+                    .is_some_and(|stored| stored > revision)
+                {
+                    return Err(Unsure("journal behind view".into()));
+                }
+            }
+            let mut retired = Vec::new();
+            for (line, stretch) in &index.stretches {
+                if delta.superseded(line, stretch)? {
+                    retired.push(line.clone());
+                }
+            }
+            if !retired.is_empty() {
+                index.retire(&retired);
+            }
+        }
+        let before = index.fallen.len();
+        index.withdraw_revisions(batch);
+        index.apply(batch);
+        index.restrict(owner.agent(), batch);
+        if before != index.fallen.len()
+            || batch
+                .verdicts
+                .iter()
+                .any(|(_, v)| index.fallen.contains(&v.earlier) || index.fallen.contains(&v.later))
+        {
+            index.erase_copies();
+        }
+        index.mark = batch.upto;
+        if let Some(delta) = journal {
+            index.stretch_revisions.extend(delta.revisions.clone());
+            for (line, stretch) in &delta.origins {
+                if index.slots.contains_key(&Item::Said(line.clone())) {
+                    index.stretches.insert(line.clone(), stretch.clone());
+                }
+            }
+        }
+        Ok(true)
+    }
+
     fn inspect<'a, T: Send + 'a>(
         &'a self,
         owner: &'a Owner,
@@ -318,30 +381,74 @@ impl View for MemoryView {
         Box::pin(async move { self.read(owner, |index| index.mark) })
     }
 
-    fn apply<'a>(&'a self, owner: &'a Owner, batch: &'a Batch) -> Reply<'a, ()> {
+    fn indexed_lines<'a>(&'a self, owner: &'a Owner) -> Reply<'a, Vec<IndexedLine>> {
+        Box::pin(async move {
+            self.read(owner, |index| {
+                index
+                    .slots
+                    .keys()
+                    .filter_map(|item| match item {
+                        Item::Said(line) => {
+                            let Body::Line(said) = &index.doc(item)?.body else {
+                                return None;
+                            };
+                            Some((
+                                line.clone(),
+                                said.session.clone(),
+                                index.stretches.get(line).cloned(),
+                            ))
+                        }
+                        Item::Claim(_) => None,
+                    })
+                    .collect()
+            })
+        })
+    }
+
+    fn has_retired<'a>(&'a self, owner: &'a Owner, sources: &'a [Ref]) -> Reply<'a, bool> {
+        Box::pin(async move {
+            self.read(owner, |index| {
+                sources.iter().any(|r| index.fallen.contains(r))
+            })
+        })
+    }
+
+    fn retired_records<'a>(&'a self, owner: &'a Owner) -> Reply<'a, Vec<u64>> {
+        Box::pin(async move {
+            self.read(owner, |index| {
+                index.retired.iter().filter_map(sequence).collect()
+            })
+        })
+    }
+
+    fn retire<'a>(
+        &'a self,
+        owner: &'a Owner,
+        expected: Mark,
+        sources: &'a [Ref],
+    ) -> Reply<'a, bool> {
         Box::pin(async move {
             let mut owners = self.owners.write().map_err(poisoned)?;
             let index = owners.entry(owner.clone()).or_default();
-            if batch.upto.record < index.mark.record
-                || batch.upto.withdrawal < index.mark.withdrawal
-                || batch.upto == index.mark
-            {
-                return Ok(());
+            if index.mark != expected {
+                return Ok(false);
             }
-            let before = index.fallen.len();
-            index.withdraw_revisions(batch);
-            index.apply(batch);
-            index.restrict(owner.agent(), batch);
-            if before != index.fallen.len()
-                || batch.verdicts.iter().any(|(_, v)| {
-                    index.fallen.contains(&v.earlier) || index.fallen.contains(&v.later)
-                })
-            {
-                index.erase_copies();
-            }
-            index.mark = batch.upto;
-            Ok(())
+            index.retire(sources);
+            Ok(true)
         })
+    }
+
+    fn apply<'a>(&'a self, owner: &'a Owner, batch: &'a Batch) -> Reply<'a, ()> {
+        Box::pin(async move { self.store(owner, batch, None).map(|_| ()) })
+    }
+
+    fn apply_journal<'a>(
+        &'a self,
+        owner: &'a Owner,
+        batch: &'a Batch,
+        delta: &'a JournalDelta,
+    ) -> Reply<'a, bool> {
+        Box::pin(async move { self.store(owner, batch, Some(delta)) })
     }
 
     fn supplement<'a>(

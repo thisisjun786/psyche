@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Public pipe format. No outlet, execution or journal types cross this boundary.
+pub use psyche_runtime::Reason as QuestionReason;
 use psyche_types::{Delivery, Entry, Item, Reset};
-pub use psyche_types::{How as Outcome, QuestionWhy as QuestionReason, Role};
+pub use psyche_types::{How as Outcome, Role};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Read, Write};
 
@@ -126,6 +127,7 @@ impl Request {
 enum QuestionJson {
     Permission,
     Unknown,
+    RetryPermission,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -338,7 +340,7 @@ pub fn permission(
     Ok(Event::Permission {
         seq: item.seq,
         proposed,
-        reason: *why,
+        reason: QuestionReason::for_question(earlier, item.run, *why, call),
         run: item.run.0.to_string(),
         act: call.act.id,
         revision: call.act.rev,

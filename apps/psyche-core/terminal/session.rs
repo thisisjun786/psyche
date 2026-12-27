@@ -2,7 +2,7 @@
 //! One RPC process serves one session. Only the core can accept messages or decisions.
 use crate::{approval::Question, transcript::Transcript};
 use crossterm::event::KeyCode;
-use psyche_core::protocol::{Event, QuestionReason, Request, Role, When};
+use psyche_core::protocol::{Event, Request, Role, When};
 use std::{collections::VecDeque, io};
 
 struct Pending {
@@ -245,11 +245,7 @@ impl Session {
                         revision,
                         permission,
                         sent: None,
-                        question: Question::new(
-                            &tool,
-                            &arguments,
-                            reason == QuestionReason::Unknown,
-                        ),
+                        question: Question::new(&tool, &arguments, reason),
                     };
                     if let Some(old) = self.queue.iter_mut().find(|q| q.act == act) {
                         if revision >= old.revision {
@@ -383,6 +379,39 @@ mod tests {
             "act":act,"revision":revision,"permission":format!("p{revision}"),
             "call":"c","tool":"shell","arguments":"echo safe","reason":"permission"}),
         );
+    }
+
+    #[test]
+    fn a_replayed_retry_warns_about_duplicates_and_defaults_to_refusal() {
+        // Reconnect with only the outstanding question, without the first card.
+        for (reason, choice) in [
+            ("retry_permission", "Allow once"),
+            ("unknown", "Review retry"),
+        ] {
+            let mut s = Session::default();
+            receive(
+                &mut s,
+                json!({"type":"ready","version":1,"session":"old","resumed":true}),
+            );
+            receive(&mut s, json!({"type":"history","id":1,"messages":[]}));
+            receive(
+                &mut s,
+                json!({"type":"permission","run":"r","seq":8,"proposed":2,
+                "act":1,"revision":2,"permission":"p2","call":"c","tool":"send",
+                "arguments":"draft","reason":reason}),
+            );
+            let rows = s.question().unwrap().rows(38, 6);
+            assert!(rows[0].contains("repeat"), "{reason}: {rows:?}");
+            assert!(rows.last().unwrap().contains(choice));
+            assert!(matches!(
+                s.answer(Enter),
+                Some(Request::Decision {
+                    allow: false,
+                    revision: 2,
+                    ..
+                })
+            ));
+        }
     }
 
     #[test]

@@ -201,7 +201,7 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                             continue;
                         }
                         // A revision does not change the original proposal sequence.
-                        let uncertain = *reason == QuestionReason::Unknown;
+                        let uncertain = *reason != QuestionReason::Permission;
                         let granted = !uncertain
                             && *proposed > opened_at
                             && started.as_ref() == Some(run)

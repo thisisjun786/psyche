@@ -12,13 +12,25 @@ WITH RECURSIVE touched(ref) AS (
       (SELECT true FROM psyche_recall.falls f WHERE f.owner=$1 AND f.ref=d.ref)
       OR EXISTS(SELECT FROM unnest(d.parents) p WHERE
         (SELECT true FROM psyche_recall.falls f WHERE f.owner=$1 AND f.ref=p))
+      -- A superseded quote invalidates the whole claim, even with other support.
+      OR EXISTS(SELECT FROM unnest(d.evidence) e JOIN psyche_recall.falls f
+        ON f.owner=$1 AND f.ref=jsonb_build_object('retired',e))
       OR (cardinality(d.evidence)>0 AND NOT EXISTS (
         SELECT FROM unnest(d.evidence) e WHERE (
           SELECT true FROM psyche_recall.falls f WHERE f.owner=$1 AND f.ref=e) IS NULL)))
     UNION
+    -- A verdict may arrive after an endpoint has already fallen.
+    SELECT v.ref FROM psyche_recall.verdicts v
+    WHERE v.owner=$1 AND v.ref=ANY($2) AND EXISTS (
+        SELECT FROM psyche_recall.falls f WHERE f.owner=$1 AND f.ref IN (v.ref,v.earlier,v.later))
+    UNION
     SELECT child FROM down p CROSS JOIN LATERAL (
         SELECT child FROM psyche_recall.dependencies d
-        WHERE d.owner=$1 AND d.required AND d.source=p.ref OFFSET 0
+        WHERE d.owner=$1 AND d.required AND d.source=p.ref
+        UNION ALL
+        SELECT v.ref FROM psyche_recall.verdicts v
+        WHERE v.owner=$1 AND (v.earlier=p.ref OR v.later=p.ref)
+        OFFSET 0
     ) children
 ), saved AS (
     INSERT INTO psyche_recall.falls SELECT $1,ref FROM down ON CONFLICT DO NOTHING

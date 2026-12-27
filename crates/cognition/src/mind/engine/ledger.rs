@@ -15,6 +15,12 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
+pub(super) struct RetiredThought {
+    pub count: u64,
+    pub parents: HashMap<u64, u64>,
+}
+
+#[derive(Default)]
 pub(super) struct Ledger {
     pub pages: super::pages::Index,
     // Exclude inaccessible inputs before windowing work. A missing row
@@ -23,6 +29,7 @@ pub(super) struct Ledger {
     pub rows: Vec<Record>,
     pub done: Vec<StepKey>,
     pub lost: Vec<(u64, String)>,
+    pub retired_thoughts: HashMap<String, RetiredThought>,
     through: Vec<u64>,
     pub withdrawal: u64,
     finished: HashMap<String, HashSet<String>>,
@@ -42,7 +49,7 @@ pub(super) fn parts(key: &StepKey) -> Option<(&str, &str)> {
 impl Ledger {
     pub async fn load(seat: &dyn Commit, owner: &Owner) -> Result<Self, WorkerError> {
         let mut ledger = Self::default();
-        ledger.refresh(seat, owner, true).await?;
+        ledger.refresh(seat, owner, true, &HashSet::new()).await?;
         Ok(ledger)
     }
 
@@ -83,6 +90,7 @@ impl Ledger {
         seat: &dyn Commit,
         owner: &Owner,
         reflection: bool,
+        retired: &HashSet<SourceRef>,
     ) -> Result<(), WorkerError> {
         // Bound the read by receipts so a concurrent commit cannot leave half
         // a step in the cache. Empty and fully withdrawn steps still advance it.
@@ -132,6 +140,31 @@ impl Ledger {
                     break 'records;
                 }
                 after = row.seq;
+                if !retired.is_empty() && retired.contains(&record(row.seq)) {
+                    // Journal edits leave the seat's completion receipts intact.
+                    // Count every lost input or result, even if an earlier turn
+                    // is invalidated after a later one.
+                    if let Some(("think", subject)) = parts(&row.key)
+                        && let Some((name, _)) = subject.split_once('/')
+                    {
+                        let lost = self.retired_thoughts.entry(name.to_owned()).or_default();
+                        lost.count += 1;
+                        // A frozen input spans the entire batch. Only the
+                        // actual outputs identify which parents need replay.
+                        if matches!(
+                            row.proposal.kind.as_str(),
+                            super::kind::CLAIM | super::kind::VERDICT
+                        ) {
+                            for parent in &row.proposal.made_from {
+                                if let Some(seq) = crate::mind::recall::sequence(&Ref::from(parent))
+                                {
+                                    *lost.parents.entry(seq).or_default() += 1;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if reflection
                     || (row.proposal.kind == super::kind::CLAIM
                         && (row.key.0.starts_with("form/") || row.key.0.starts_with("check/")))

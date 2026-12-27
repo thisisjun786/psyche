@@ -1,6 +1,6 @@
 # 0014. A result is done when the core has checked its evidence
 
-**Accepted** · [Decision index](README.md) · [Run verification](../core/goals.md#run-verification-resultmd)
+**Accepted** · [Decision index](README.md)
 
 ## The choice
 
@@ -20,10 +20,10 @@ Three parties share the work. The worker carries it out. The core checks the evi
 
 ## Consequences
 
-Every task has to say in advance what will prove it. That takes effort when planning, and a finished result may wait for its check. Judgments of quality stay with the agent, and the core records them [separately from its own checks](../ARCHITECTURE.md#from-request-to-verification). When a report and the stored record disagree, the record wins. A source that cannot be read leaves the result unconfirmed. It proves neither success nor failure.
+Every task has to say in advance what will prove it. That takes effort when planning, and a finished result may wait for its check. Judgments of quality stay with the agent, and the core records them separately from its own checks. When a report and the stored record disagree, the record wins. A source that cannot be read leaves the result unconfirmed. It proves neither success nor failure.
 
 Making a file and delivering it need separate evidence. A finished stage plan says nothing about whether the venue received it.
 
-Today the core checks uploaded files and named proofs, and it refuses to accept a run whose proof is missing. Outward acts fall short of this choice. The core records a send as done [on the worker's report](../core/goals.md#outward-acts-goalsacts), and it cannot yet read the receiving service or notice a bounce. How long to wait for a bounce is undecided. Nobody has yet run a full delivery with changed dates and compared the messages, files, bookings and forbidden actions one by one.
+Today the core checks uploaded files and named proofs, and it refuses to accept a run whose proof is missing. Outward acts fall short of this choice. The core records a send as done on the worker's report, and it cannot yet read the receiving service or notice a bounce. How long to wait for a bounce is undecided. Nobody has yet run a full delivery with changed dates and compared the messages, files, bookings and forbidden actions one by one.
 
 A later change may add new kinds of evidence. It must keep the worker's own word from closing a goal. [Record 0015](0015-check-before-retry.md) covers a send whose result is unknown.

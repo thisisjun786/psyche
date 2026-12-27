@@ -2,9 +2,9 @@
 
 > [How Icarus fits into Psyche](../README.md#how-it-fits-together)
 
-`agent-runtime/` builds `psyche-agent-runtime`, the headless agent runtime. Each process isolates a session's inputs and cancellation. The host and runtime exchange UTF-8 JSON lines over `stdin` and `stdout`. See the [protocol](../docs/core/engine.md) and the [session lifetimes used by LINA](../docs/core/engine.md#who-runs-a-session).
+`agent-runtime/` builds `psyche-agent-runtime`, the legacy TypeScript headless agent runtime inherited from LINA (superseded in Psyche by [`crates/runtime/`](../crates/runtime/README.md)). Each process isolates a session's inputs and cancellation. The host and runtime exchange UTF-8 JSON lines over `stdin` and `stdout` (frames in [`lina/frames.ts`](lina/frames.ts)).
 
-The `psyche-agent-runtime` workspace uses the `@psyche-agent-runtime` package scope. On first start, the engine moves its previous state directory to `state/lina-agent-runtime` under `LINA_AGENT_RUNTIME_HOME`. [Upgrade and rollback](../docs/core/engine.md#engine-state) cover existing installations.
+The `psyche-agent-runtime` workspace uses the `@psyche-agent-runtime` package scope. On first start, the engine moves its previous state directory to `state/lina-agent-runtime` under `LINA_AGENT_RUNTIME_HOME`.
 
 ## Running a session
 
@@ -52,7 +52,7 @@ bun test lina/test           # protocol, session-line, startup, and no-login tes
 bun run test:rs              # Rust workspace tests
 ```
 
-Development conventions live in [AGENTS.md](AGENTS.md). Protocol frames and environment isolation are in [docs/core/engine.md](../docs/core/engine.md).
+Development conventions live in [AGENTS.md](AGENTS.md). Protocol frames are defined in [`lina/frames.ts`](lina/frames.ts).
 
 ## Attribution and licence
 

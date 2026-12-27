@@ -1,6 +1,6 @@
 # 0038. The core slot is MIT and Psyche Core is source-available
 
-**Accepted** · [Decision index](README.md) · [Licence policy](../licenses.md#licence-policy) · Supersedes the licence terms in [0033](0033-psyche-system.md) and [0035](0035-lina-is-built-on-psyche.md)
+**Accepted** · [Decision index](README.md) · [Licence policy](../licenses.md#licence-policy) · Supersedes the licence terms in [0035](0035-lina-is-built-on-psyche.md)
 
 ## The choice
 

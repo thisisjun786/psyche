@@ -1,6 +1,6 @@
 # @psyche-agent-runtime/coding-agent
 
-This package implements the headless runtime's agent session. See the [runtime README](../../README.md) for the build and [MCP servers](../../../docs/core/mcp.md) for the host configuration.
+This package implements the headless runtime's agent session. See the [runtime README](../../README.md) for the build.
 
 The terminal features and examples below describe upstream `omp`. For installation, setup, provider configuration, model roles, slash commands and the CLI reference, see the [upstream README](https://github.com/can1357/oh-my-pi#readme).
 

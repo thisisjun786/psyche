@@ -1,6 +1,6 @@
 # Runtime entry (`lina`)
 
-This layer over the forked packages contains the program's entry, the frames it exchanges with the core, and the host that runs one session under the core's rules. [engine.md](../../docs/core/engine.md) describes every frame and limit. Rules for all runtime code are in [agent-runtime/AGENTS.md](../AGENTS.md).
+This layer over the forked packages contains the program's entry, the frames it exchanges with the core (`frames.ts`), and the host that runs one session under the core's rules. Rules for all runtime code are in [agent-runtime/AGENTS.md](../AGENTS.md).
 
 ## Where to look
 
@@ -8,7 +8,7 @@ This layer over the forked packages contains the program's entry, the frames it 
 | --- | --- |
 | Commands of the program (`lina`, `--version`) | `bin.ts` |
 | Start order, home folder, frame loop | `entry.ts` |
-| Add or change a frame | `frames.ts`, `core/src/adapters/wire/frame.rs`, `docs/core/engine.md` |
+| Add or change a frame | `frames.ts`, `core/src/adapters/wire/frame.rs` |
 | Keep the frame pipe private | `channel.ts` |
 | Session settings, turns, hold, stop, usage | `host.ts` |
 | Host tools, `ask`, masking, tool limits | `host-tools.ts` |
@@ -31,7 +31,7 @@ This layer over the forked packages contains the program's entry, the frames it 
 - **Prompt size.** `test/prompt-contract.test.ts` limits the length of `subagent-block.md` and `tool-search.md` and refuses old LINA names in them.
 - **The tool list and prompt prefix keep the same bytes** through a session. A discovered tool's schema arrives in a tool result, never in the list. The same test holds this.
 - **Types are not checked here.** `bun run check:ts` lints this folder but does not check its format, and type-checks only `agent-runtime/packages/*`. Run the tests that load your change.
-- **Most tests** start `bin.ts` as a child process and wait for frames with `nextOfType` or `untilSettled`. The model is `psyche-mock-magpie` ([mock.md](../../docs/core/mock.md)).
+- **Most tests** start `bin.ts` as a child process and wait for frames with `nextOfType` or `untilSettled`. The model is `psyche-mock-magpie` ([crates/mock-gateway/README.md](../../crates/mock-gateway/README.md)).
 
 ## Anti-patterns
 

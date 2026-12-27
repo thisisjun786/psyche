@@ -8,7 +8,7 @@
 | --- | --- |
 | Add or change an agent's tool | One file in `tools/`, registered in `tools.rs` |
 | Change how a large tool result is cut | `tools/budget.rs` |
-| Add or change an engine frame | `wire/frame.rs`, then `agent-runtime/lina/frames.ts` and `docs/core/engine.md` |
+| Add or change an engine frame | `wire/frame.rs`, then `agent-runtime/lina/frames.ts` |
 | Change how the engine starts, stops or is read | `wire/pump.rs` |
 | Change which MCP servers a turn gets | `wire/servers.rs` |
 | Change file or network limits of a process on Linux | `wire/landlock.rs` |

@@ -242,12 +242,13 @@ impl Driver {
             {
                 let event = self
                     .feed
-                    .entries
+                    .log
                     .lock()
                     .expect("event log")
+                    .kept
                     .iter()
-                    .find(|e| e.seq == Some(item.seq))
-                    .cloned();
+                    .find(|(_, e)| e.seq == Some(item.seq))
+                    .map(|(_, e)| e.clone());
                 if let Some(e) = event {
                     self.feed.push(e)
                 }

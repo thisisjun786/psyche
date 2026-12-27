@@ -110,8 +110,12 @@ reads the durable history after cursor `n` without repeating reminders.
 Consume `ToolOutput` and `ToolEnded` together before advancing their shared
 cursor. Only journaled, masked tool output is published. Text previews and
 failure notifications have no durable cursor. Use `Ended.answer` for the
-finished answer. Slow readers do not block the writer. The handle keeps its
-event history in memory for its lifetime.
+finished answer. Slow readers do not block the writer. The handle keeps
+every event except text previews in memory for its lifetime, so `events_after`
+can always replay. A preview is released once all current readers have passed
+it. At most 1,024 unread previews are held, and a reader further behind loses
+the oldest of them. With no reader, a run's end also releases the previews of
+earlier runs. Child sessions publish no events of their own.
 
 Set `parts.context_window = Some(tokens)` before assembly to shorten long
 conversations before sending. The driver uses provider totals and estimates

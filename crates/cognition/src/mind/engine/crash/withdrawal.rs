@@ -9,6 +9,7 @@ use psyche_outlets::{
 use serde_json::json;
 
 mod copies;
+mod late_opening;
 mod redraw;
 
 fn setup() -> (Scratch, Arc<Seat>, Engine) {

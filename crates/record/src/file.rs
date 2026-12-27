@@ -10,11 +10,15 @@ use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Mutex,
+    Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
+
+mod pool;
 
 #[derive(Deserialize)]
 struct Version {
@@ -32,11 +36,13 @@ struct Batch {
 }
 
 /// Each handle owns the exclusive OS lock from the first open until drop.
-pub struct FileStore(Mutex<Journal>);
+pub struct FileStore(Arc<Mutex<Journal>>);
 
 struct Journal {
     file: File,
     path: PathBuf,
+    #[cfg(unix)]
+    file_id: (u64, u64),
     locked: bool,
     key: Option<SessionKey>,
     fence: Option<u64>,
@@ -112,26 +118,30 @@ impl FileStore {
         let path = std::path::absolute(path)?;
         let file = options.open(&path)?;
         #[cfg(unix)]
-        {
+        let file_id = {
             use std::os::unix::fs::PermissionsExt;
             // Creation mode does not apply to existing journals. Restrict the
             // descriptor we opened, without granting any additional access.
-            let mode = file.metadata()?.permissions().mode();
+            let metadata = file.metadata()?;
+            let mode = metadata.permissions().mode();
             if mode & 0o077 != 0 {
                 file.set_permissions(std::fs::Permissions::from_mode(mode & 0o600))?;
                 file.sync_all()?;
             }
-        }
+            (metadata.dev(), metadata.ino())
+        };
         // Another opener may have created the entry without syncing it yet.
         sync_parent(&path)?;
-        Ok(Self(Mutex::new(Journal {
+        Ok(Self(Arc::new(Mutex::new(Journal {
             file,
             path,
+            #[cfg(unix)]
+            file_id,
             locked: false,
             key: None,
             fence: None,
             after: 0,
-        })))
+        }))))
     }
 }
 
@@ -146,6 +156,29 @@ impl Drop for Journal {
 }
 
 impl Journal {
+    // A locked descriptor can outlive its directory entry. Check both before
+    // touching the journal and after the sync, before acknowledging success.
+    fn check_path(&mut self) -> Result<(), StoreError> {
+        match std::fs::metadata(&self.path) {
+            #[cfg(unix)]
+            Ok(found) if (found.dev(), found.ino()) != self.file_id => {
+                self.fence = None;
+                Err(unsure("Session file was replaced. Saving stopped."))
+            }
+            Ok(_) => Ok(()),
+            Err(error) => {
+                self.fence = None;
+                if error.kind() == io::ErrorKind::NotFound {
+                    Err(unsure("Session file was deleted or moved. Saving stopped."))
+                } else {
+                    Err(unsure(format!(
+                        "Cannot verify the session file. Saving stopped. {error}"
+                    )))
+                }
+            }
+        }
+    }
+
     // Discover saved tails under the writer lock. A short write during
     // recovery cannot supersede an earlier, possibly confirmed batch.
     fn tails(&self) -> io::Result<Vec<(u64, PathBuf)>> {
@@ -212,6 +245,7 @@ impl Journal {
     }
 
     fn open(&mut self, key: SessionKey) -> Result<Opened, StoreError> {
+        self.check_path()?;
         if self.key.as_ref().is_some_and(|prior| prior != &key) {
             return Err(StoreError::Taken);
         }
@@ -227,6 +261,8 @@ impl Journal {
         let (lines, torn) = scan(&self.file, &key, Some(self))?;
         // Reestablish durability even after a previous sync returned Unsure.
         self.file.sync_all().map_err(unsure)?;
+        let doubtful_tail = self.doubtful_tail().map_err(unsure)?;
+        self.check_path()?;
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let fence = NEXT
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
@@ -235,8 +271,7 @@ impl Journal {
         self.fence = Some(fence);
         self.after = lines.len() as u64;
         Ok(Opened {
-            writer: Writer::issue(key, fence)
-                .with_doubtful_tail(self.doubtful_tail().map_err(unsure)?),
+            writer: Writer::issue(key, fence).with_doubtful_tail(doubtful_tail),
             lines,
             torn,
         })
@@ -326,13 +361,17 @@ fn scan(
 }
 
 impl Journal {
-    fn append(&mut self, writer: &Writer, after: u64, lines: &[Json]) -> Result<u64, StoreError> {
-        if self.fence != Some(writer.fence())
-            || self.key.as_ref() != Some(writer.key())
-            || after != self.after
-        {
+    fn append(
+        &mut self,
+        key: &SessionKey,
+        fence: u64,
+        after: u64,
+        lines: &[Json],
+    ) -> Result<u64, StoreError> {
+        if self.fence != Some(fence) || self.key.as_ref() != Some(key) || after != self.after {
             return Err(StoreError::Taken);
         }
+        self.check_path()?;
         if lines.is_empty() {
             return Ok(after);
         }
@@ -349,7 +388,7 @@ impl Journal {
         let batch = json!({
             "v": 1,
             "seq": after + 1,
-            "session": identity(writer.key()),
+            "session": identity(key),
             "lines": lines.iter().map(|line| line.0.as_str()).collect::<Vec<_>>(),
         });
         let mut bytes = serde_json::to_vec(&batch).map_err(unsure)?;
@@ -360,15 +399,17 @@ impl Journal {
         bytes.extend_from_slice(b"\"}\n");
         self.file.write_all(&bytes).map_err(unsure)?;
         self.file.sync_all().map_err(unsure)?;
+        self.check_path()?;
         self.after = end;
-        self.fence = Some(writer.fence());
+        self.fence = Some(fence);
         Ok(end)
     }
 }
 
 impl Store for FileStore {
     fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
-        Box::pin(async move { self.0.lock().map_err(unsure)?.open(key) })
+        let journal = self.0.clone();
+        Box::pin(pool::run(move || journal.lock().map_err(unsure)?.open(key)))
     }
 
     fn append<'a>(
@@ -377,7 +418,19 @@ impl Store for FileStore {
         after: u64,
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
-        Box::pin(async move { self.0.lock().map_err(unsure)?.append(writer, after, lines) })
+        Box::pin(async move {
+            let journal = self.0.clone();
+            let key = writer.key().clone();
+            let fence = writer.fence();
+            let lines = lines.to_vec();
+            pool::run(move || {
+                journal
+                    .lock()
+                    .map_err(unsure)?
+                    .append(&key, fence, after, &lines)
+            })
+            .await
+        })
     }
 }
 
@@ -448,6 +501,54 @@ mod tests {
         assert_eq!(reopened.read(), before);
         reopened.note("resumed").await.unwrap();
         drop(reopened);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod executor_tests {
+    use super::*;
+    use psyche_types::Owner;
+    use std::{sync::mpsc, thread, time::Duration};
+
+    // Hold the same mutex as a slow scan or sync. Only another task on this
+    // single-threaded executor can release it before the watchdog expires.
+    async fn while_busy<T>(store: &FileStore, operation: impl Future<Output = T>) -> T {
+        let (locked, ready) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let other = store.0.clone();
+        let holder = thread::spawn(move || {
+            let _journal = other.lock().unwrap();
+            locked.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(2))
+        });
+        ready.recv().unwrap();
+        let progress = tokio::spawn(async move { release.send(()) });
+        let result = operation.await;
+        assert_eq!(holder.join().unwrap(), Ok(()), "the executor stalled");
+        progress.await.unwrap().unwrap();
+        result
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn busy_journal_leaves_executor_free_during_open_and_append() {
+        let path = std::env::temp_dir().join(format!("psyche-busy-{}.jsonl", std::process::id()));
+        let store = FileStore::options(&path, true, true).unwrap();
+        let key = SessionKey {
+            owner: Owner::new("app", "p", "a").unwrap(),
+            name: "s".into(),
+        };
+        let mut writer = while_busy(&store, store.open(key.clone()))
+            .await
+            .unwrap()
+            .writer;
+        let lines = [Json("42".into())];
+        assert_eq!(
+            while_busy(&store, store.append(&mut writer, 0, &lines)).await,
+            Ok(1)
+        );
+        assert_eq!(store.open(key).await.unwrap().lines, lines);
+        drop(store);
         std::fs::remove_file(path).unwrap();
     }
 }

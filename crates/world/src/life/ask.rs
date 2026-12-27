@@ -83,8 +83,9 @@ pub(super) fn points_in_time(text: &str) -> bool {
         || words.any(|w| ENGLISH.iter().any(|e| w.eq_ignore_ascii_case(e)))
 }
 
-/// Whether `new` is `old` read `days` later: a word for a day is still there or moved by that
-/// many days, all of them alike, and every other character is the same.
+/// Whether `new` is `old` read `days` later: its one word for a day moved by that many days, and
+/// every other character is the same. A step with two such words, or with a sign that may open a
+/// label, is left as it was.
 pub(super) fn only_the_day_moved(old: &str, new: &str, days: i128) -> bool {
     const DAYS: [(&str, i128); 13] = [
         ("그저께", -2),
@@ -102,73 +103,45 @@ pub(super) fn only_the_day_moved(old: &str, new: &str, days: i128) -> bool {
         ("Tomorrow", 1),
     ];
     // A particle that changes with the word before it.
-    const PARTICLES: [[&str; 2]; 4] = [["은", "는"], ["이", "가"], ["을", "를"], ["과", "와"]];
-    let day = |text: &str| {
-        let (word, n) = *DAYS.iter().find(|(w, _)| text.starts_with(w))?;
-        let longer = OTHERS.iter().any(|w| text.starts_with(w));
-        let on = text[word.len()..].starts_with(|c: char| c.is_ascii_alphanumeric());
-        (!longer && !on).then_some((word, n))
+    const PARTICLES: [(&str, &str); 4] = [("은", "는"), ("이", "가"), ("을", "를"), ("과", "와")];
+    let plain = |c: char| c.is_alphanumeric() || c.is_whitespace() || ",.!?;:-~…·".contains(c);
+    if !old.chars().all(plain) || OTHERS.iter().any(|w| old.contains(w)) {
+        return false;
+    }
+    let capital = |w: &str| w.starts_with(|c: char| c.is_ascii_uppercase());
+    let found = DAYS
+        .iter()
+        .find_map(|&(was, n)| old.split_once(was).map(|(head, tail)| (was, n, head, tail)));
+    let Some((was, n, head, tail)) = found else {
+        return false;
     };
-    fn split(text: &str) -> (&str, &str) {
-        text.split_at(
-            text.find(|c: char| !c.is_alphanumeric())
-                .unwrap_or(text.len()),
-        )
+    if head.ends_with(char::is_alphanumeric)
+        || tail.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || (capital(was) && !head.is_empty())
+        || points_in_time(&format!("{head} {tail}"))
+    {
+        return false;
     }
-    let mark = |c: char| matches!(c, '\'' | '’');
-    // Where one of them opens or closes a quote, any of them might.
-    let quoted = old.match_indices(mark).any(|(i, c)| {
-        let end = split(&old[i + c.len()..]).0;
-        !old[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
-            || !["s", "t", "d", "m", "re", "ve", "ll"].contains(&end)
+    let end = tail
+        .find(|c: char| !c.is_alphanumeric())
+        .unwrap_or(tail.len());
+    let (particle, rest) = tail.split_at(end);
+    let other = PARTICLES.iter().find_map(|&(x, y)| match particle {
+        p if p == x => Some(y),
+        p if p == y => Some(x),
+        _ => None,
     });
-    let (mut a, mut b) = (old, new);
-    let (mut last, mut sentence) = (None::<char>, true);
-    let mut moved = false;
-    // What did not move.
-    let mut still = String::new();
-    while let Some(c) = a.chars().next() {
-        // From the first quote or bracket on it may be a label, and where that ends is anyone's
-        // guess. A capital within a sentence belongs to one too.
-        if !((mark(c) && !quoted)
-            || c.is_alphanumeric()
-            || c.is_whitespace()
-            || ",.!?;:-~…·".contains(c))
-        {
-            break;
-        }
-        let free = !last.is_some_and(|l| l.is_alphanumeric() || matches!(l, '\'' | '’'))
-            && (sentence || !c.is_ascii_uppercase());
-        if let Some((was, n)) = day(a).filter(|_| free)
-            && let Some((is, m)) = day(b)
-            && was != is
-        {
-            if m != n - days
-                || was.is_ascii() != is.is_ascii()
-                || c.is_uppercase() != b.starts_with(char::is_uppercase)
-            {
-                return false;
-            }
-            let ((x, after), (y, rest)) = (split(&a[was.len()..]), split(&b[is.len()..]));
-            if x != y && !PARTICLES.iter().any(|p| p.contains(&x) && p.contains(&y)) {
-                return false;
-            }
-            (a, b) = (after, rest);
-            (last, sentence) = (is.chars().last(), false);
-            moved = true;
-            still.push(' ');
-            continue;
-        }
-        if !b.starts_with(c) {
-            return false;
-        }
-        (a, b) = (&a[c.len_utf8()..], &b[c.len_utf8()..]);
-        sentence = matches!(c, '.' | '!' | '?') || (sentence && c.is_whitespace());
-        last = Some(c);
-        still.push(c);
-    }
-    // With some words moved and others not, nobody can tell which day the others mean.
-    a == b && !(moved && points_in_time(&(still + a)))
+    let moved = |&(is, m): &(&str, i128)| {
+        m == n - days
+            && is != was
+            && is.is_ascii() == was.is_ascii()
+            && capital(is) == capital(was)
+            && [Some(particle), other]
+                .into_iter()
+                .flatten()
+                .any(|p| new == format!("{head}{is}{p}{rest}"))
+    };
+    DAYS.iter().any(moved)
 }
 
 /// Without the note `dated` adds, for words a model copied from what it was shown.

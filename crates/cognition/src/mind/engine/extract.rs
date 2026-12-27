@@ -231,17 +231,6 @@ impl Engine {
             let before = work.len();
             let id = talk.source.id.replace('%', "%25").replace('/', "%2F");
             let prefix = format!("{id}/{}/", talk.source.revision);
-            if ledger.withdrawal != 0 {
-                for (key, draw) in redraw::missing(ledger, &id, &talk.lines)? {
-                    let subject = format!("{prefix}again/{key}");
-                    let chunks = form::chunks(&draw.snapshot, draw.start, false);
-                    let chunk = chunks.first().ok_or_else(|| error("missing redraw"))?;
-                    work.push(self.draw(owner, &talk, &draw, subject, (0, chunk))?);
-                    if work.len() == width {
-                        return Ok(work);
-                    }
-                }
-            }
             let mut covered = HashSet::new();
             for &i in ledger.forms.get(&id).into_iter().flatten() {
                 let row = &ledger.rows[i];
@@ -253,6 +242,19 @@ impl Engine {
                         serde_json::from_value::<Vec<Ref>>(body["ids"].clone())
                             .map_err(|_| error("invalid coverage"))?,
                     );
+                }
+            }
+            // A revision can remove one side of a joint observation even
+            // when the host has not withdrawn any original.
+            if ledger.withdrawal != 0 || !covered.is_empty() {
+                for (key, draw) in redraw::missing(ledger, &id, &talk.lines)? {
+                    let subject = format!("{prefix}again/{key}");
+                    let chunks = form::chunks(&draw.snapshot, draw.start, false);
+                    let chunk = chunks.first().ok_or_else(|| error("missing redraw"))?;
+                    work.push(self.draw(owner, &talk, &draw, subject, (0, chunk))?);
+                    if work.len() == width {
+                        return Ok(work);
+                    }
                 }
             }
             let lines: Arc<[Said]> = std::mem::take(&mut talk.lines)

@@ -558,3 +558,5 @@ fn stale_or_unreadable_answers_cannot_become_claims() {
         .store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(block(worker.next(&owner(), NOW)).is_err());
 }
+
+mod revisions;

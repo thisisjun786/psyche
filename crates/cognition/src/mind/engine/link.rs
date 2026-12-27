@@ -52,7 +52,7 @@ impl Pairs {
     }
 
     pub(super) fn find(ledger: &Ledger) -> Result<Self, WorkerError> {
-        if ledger.withdrawal == 0 || !ledger.has_joint_link {
+        if !ledger.has_joint_link {
             return Ok(Self::default());
         }
         let mut pairs = Self::resolve(&ledger.rows)?;

@@ -12,10 +12,11 @@ from statistics import median
 from time import perf_counter_ns
 
 from gateway import (
-    CANARY, FUNCTION, MASKED, MODEL, SYSTEM, TOOL, WARMUP,
+    CANARY, FUNCTION, MASKED, MESSAGES_LIMIT, MODEL, SAMPLE, SYSTEM, TOOL, WARMUP,
     GateError, Gateway, answer, credential, require,
 )
 
+TURN_SECONDS = 60
 WARM = 4
 TURNS = 104
 RSS_LIMIT_KIB = 32 * 1024
@@ -37,12 +38,12 @@ def receive(child):
 def open_pi(child, gateway):
     require(receive(child)["type"] == "hello", "Missing pi hello")
     model = {"id": MODEL, "api": "anthropic-messages", "base_url": gateway.url,
-             "api_key": gateway.token, "context_window": 32000, "max_output": 2048,
+             "api_key": gateway.token, "context_window": 32000, "max_output": MESSAGES_LIMIT,
              "images": False, "reasoning": True}
     tool = {**FUNCTION, "load_mode": "essential"}
     send(child, {"type": "open", "version": 1, "system_prompt": SYSTEM, "tools": [tool],
                  "models": [model], "model": MODEL, "effort": "high", "session": "gate",
-                 "mcp_servers": [], "result_max": 32000, "agents": [],
+                 "tool_limit": TURN_SECONDS, "mcp_servers": [], "result_max": 32000, "agents": [],
                  "subagents": {"depth": 1, "at_once": 4, "answers": 30, "turn_requests": 120}})
 
 
@@ -58,9 +59,13 @@ def turn(child, prompt, engine, gateway):
         kind = frame["type"]
         if kind == "tool_call":
             calls += 1
-            require(calls == 1 and frame["tool"] == TOOL and frame["arguments"] == {"name": "sample"},
+            require(engine == "pi" and calls == 1 and prompt.startswith("Lookup ")
+                    and not frame.get("subagent") and frame["call"] == f"call_{gateway.count}"
+                    and frame["tool"] == TOOL
+                    and frame["arguments"] == {"name": "sample"},
                     "Unexpected pi tool call")
-            send(child, {"type": "tool_result", "id": frame["id"], "text": "sample data", "is_error": False})
+            send(child, {"type": "tool_result", "id": frame["id"],
+                         "text": read_sample(gateway.workspace), "is_error": False})
         elif kind == "mask":
             send(child, {"type": "masked", "id": frame["id"],
                          "texts": [s.replace(CANARY, MASKED) for s in frame["texts"]]})
@@ -74,13 +79,19 @@ def turn(child, prompt, engine, gateway):
                 first = perf_counter_ns()
         elif kind == "settled":
             elapsed = perf_counter_ns() - start
+            require(elapsed <= TURN_SECONDS * 1_000_000_000, "Turn exceeded time budget")
             require(frame["outcome"] == "completed", "Unsuccessful turn")
             if engine == "pi":
                 require(calls == int(prompt.startswith("Lookup ")), "Wrong pi tool count")
             require(first is not None and start <= gateway.first_delta <= first, "Missing or premature text")
             return {"turn_ns": elapsed, "first_ns": first - start, "text": visible,
                     "delivery_ns": first - gateway.first_delta}
-        elif kind in ("ask", "error", "retry") or (kind == "usage" and frame["failed"]):
+        elif kind == "usage":
+            require(not frame["failed"] and frame["model"] == MODEL
+                    and not frame.get("subagent") and not frame.get("compaction"),
+                    "Unexpected pi usage")
+        elif kind not in ("line", "rewrite"):
+            # In particular, never grant pi's built-in tools an approval.
             raise GateError("Unexpected engine event")
 
 
@@ -89,19 +100,38 @@ def rss(pid, field):
     return int(next(line.split()[1] for line in status.splitlines() if line.startswith(field + ":")))
 
 
+def read_sample(workspace):
+    sample = workspace / "sample"
+    require(not workspace.is_symlink() and list(workspace.iterdir()) == [sample]
+            and not sample.is_symlink() and sample.is_file(), "Changed workspace layout")
+    data = sample.read_bytes()
+    require(data == SAMPLE.encode(), "Changed workspace fixture")
+    return data.decode()
+
+
 def session(exe, engine, prompts, key=None, long=False):
     samples = []
-    with Gateway(prompts, key) as gateway, tempfile.TemporaryDirectory() as home:
-        env = {"PATH": os.environ["PATH"], "HOME": home, "TMPDIR": home}
+    with Gateway(prompts, key, engine) as gateway, tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        # Reject any pre-existing entry, including hidden directories, old
+        # journals and symlinks, before writing even the first fixture byte.
+        require(not root.is_symlink() and not any(root.iterdir()), "Stale run directory")
+        workspace, home, state, tmp = (root / name for name in ("workspace", "home", "state", "tmp"))
+        for folder in (workspace, home, state, tmp):
+            folder.mkdir()
+        (workspace / "sample").write_bytes(SAMPLE.encode())
+        read_sample(workspace)
+        gateway.workspace = workspace
+        env = {"PATH": os.environ["PATH"], "HOME": home, "TMPDIR": tmp, "XDG_STATE_HOME": state}
         if engine == "pi":
             command = [exe, "lina"]
-            env["LINA_AGENT_RUNTIME_HOME"] = home
+            env["LINA_AGENT_RUNTIME_HOME"] = state
         else:
             # Avoid a test-name prefix on the first JSON frame on single-core hosts.
             command = [exe, "benchmark::mock_gateway_session", "--exact", "--nocapture", "--format=terse"]
             env.update(ICARUS_GATE_DRIVER="1", ICARUS_BASE_URL=gateway.url, ICARUS_API_KEY=gateway.token)
         server = threading.Thread(target=gateway.serve_forever, args=(0.01,), daemon=True)
-        with subprocess.Popen(command, env=env, cwd=home, stdin=subprocess.PIPE,
+        with subprocess.Popen(command, env=env, cwd=workspace, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as child:
             server.start()
             timer = threading.Timer(120, child.kill)
@@ -110,7 +140,12 @@ def session(exe, engine, prompts, key=None, long=False):
                 if engine == "pi":
                     open_pi(child, gateway)
                 for pos, prompt in enumerate(prompts, 1):
-                    result = turn(child, prompt, engine, gateway)
+                    deadline = threading.Timer(TURN_SECONDS, child.kill)
+                    deadline.start()
+                    try:
+                        result = turn(child, prompt, engine, gateway)
+                    finally:
+                        deadline.cancel()
                     expected = answer(prompt).replace(CANARY, MASKED)
                     require(result["text"] == expected and 0 < result["first_ns"] <= result["turn_ns"],
                             f"{engine} failed output or timing check at turn {pos}")
@@ -134,13 +169,14 @@ def session(exe, engine, prompts, key=None, long=False):
                 server.join()
                 require(gateway.error is None, gateway.error)
         require(gateway.count == len(gateway.steps), "Missing gateway requests")
-    return samples
+        read_sample(workspace)
+    return samples, gateway.version
 
 
 def local(exe):
     # Linux CI samples the isolated driver's kernel high-water mark. Keep
     # exercising the full conversation on other hosts without procfs.
-    samples = session(exe, "icarus", [f"Lookup {n}" for n in range(TURNS)], long=sys.platform == "linux")
+    samples, _ = session(exe, "icarus", [f"Lookup {n}" for n in range(TURNS)], long=sys.platform == "linux")
     require(len(samples) - WARM >= 100, "Long session too short")
     print("Mock session medians (ns):", {metric: median(row[metric] for row in samples[WARM:])
                                          for metric in ("tool_ns", "first_ns", "turn_ns")})
@@ -208,11 +244,17 @@ def compare(icarus, pi, key=None):
     engines = {"icarus": icarus, "pi": pi}
     values = {engine: [] for engine in engines}
     words = ["BLUE", "RED", "GREEN", "GOLD", "WHITE"]
+    version = None
     for index, word in enumerate(words):
         measured = [f"Lookup {word} with lookup_sample exactly once using name sample. "
                     f"Then reply exactly with {word} followed by a space and the label in the result."] if key else MOCK
         for engine in reversed(engines) if index % 2 else engines:
-            rows = session(engines[engine], engine, WARMUP + measured, key)[len(WARMUP):]
+            samples, observed = session(engines[engine], engine, WARMUP + measured, key)
+            if key:
+                require(observed and (version is None or version == observed),
+                        "Missing or mismatched provider model version")
+                version = observed
+            rows = samples[len(WARMUP):]
             row = {"first_ns": rows[-1]["first_ns"], "delivery_ns": rows[-1]["delivery_ns"],
                    "turn_ns": rows[0]["turn_ns"], "tool_ns": rows[0]["tool_ns"]}
             values[engine].append(row)

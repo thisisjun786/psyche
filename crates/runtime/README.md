@@ -37,8 +37,15 @@ python3 crates/runtime/tests/gate/run.py --pi /path/to/psyche-agent-runtime
   turns before repeating a tool turn and a masked text turn. Each Icarus
   median must match or beat pi. One host times both line protocols, excluding
   startup. Icarus runs its live session API and synchronizes its file journal.
-  The pi host handles the synthetic read and masks the split literal in memory.
-  The gateway verifies the conversation history on every request.
+  Both hosts read the same sample file in separate fresh workspaces. Each
+  run starts with empty home, state and temporary directories. The gateway
+  checks the instructions, conversation history, high reasoning effort and
+  single permitted read on every request. Legacy pi always advertises ten
+  built-ins. The gate checks that exact catalog, rejects every request to
+  use a built-in and offers only `lookup_sample` to the live provider.
+  Each turn has 60 seconds. The local Messages limit of 20,384 tokens leaves
+  room for pi's 16,384 high reasoning tokens and its required 4,000 token
+  answer buffer.
 - `turn_ns` covers submission through completion including both model requests.
   `tool_ns` spans the gateway's terminal tool request event through receipt
   of the resulting model request. `first_ns` measures submission to the
@@ -56,10 +63,13 @@ python3 crates/runtime/tests/gate/run.py --pi /path/to/psyche-agent-runtime
   state fails the gate. Missing named checks and incomplete responses fail too.
 
 Add `--live` for twenty billable requests to Experiential using
-`deepseek-flash-latest` with high reasoning. Set `EXPERIENTIAL_API_KEY`
-or install PyYAML to read the provider from `~/.omp/agent/models.yml`.
-Only the local gateway calls the fixed HTTPS endpoint. Each pair uses
-the same synthetic prompt. Each engine must execute the model's single
+`deepseek-flash-latest` with high reasoning and a shared 2,048-token output
+limit per provider request. Install PyYAML and configure the Experiential
+provider in `~/.omp/agent/models.yml`. Only the local gateway reads that
+file and calls the fixed HTTPS endpoint. It checks the returned model ID and
+compares provider fingerprints when supplied. A bare alias cannot establish
+the underlying model revision. Each pair uses the same synthetic prompt.
+Each engine must execute the model's single
 validated tool call and return its result before the gateway streams the
 continuation with a synthetic secret to mask. The gate checks the complete
 answer and compares `tool_ns` and `delivery_ns`. Live `first_ns` and `turn_ns`

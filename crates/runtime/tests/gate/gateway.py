@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
 """One loopback Messages endpoint for both engines. Only the parent can opt into live traffic."""
 import json
-import os
 from contextlib import closing, contextmanager
 from http.client import HTTPSConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -10,7 +9,16 @@ from secrets import token_hex
 from time import perf_counter_ns
 
 MODEL = "deepseek-flash-latest"
+# Legacy pi disables thinking when max_tokens cannot fit the high
+# reasoning budget and its 4,000 token answer buffer (ai/src/stream.ts).
+HIGH_BUDGET = 16384
+MESSAGES_LIMIT = HIGH_BUDGET + 4000
+LIVE_LIMIT = 2048
+SAMPLE = "sample data"
 TOOL = "lookup_sample"
+# Legacy pi advertises these built-ins even with no host grants. All
+# require an ask frame, which the host rejects. None reach Experiential.
+PI_DENIED = {"read", "bash", "edit", "glob", "grep", "task", "wait", "todo", "web_search", "write"}
 SYSTEM = "Answer briefly."
 CANARY = "orchid 794"
 MASKED = "«redacted-secret»"
@@ -18,7 +26,7 @@ HOST = "api.experientiallabs.ai"
 WARMUP = ["Lookup warmup", "Warm stream"]
 FUNCTION = {"name": TOOL, "description": "Handle a sample.",
             "parameters": {"type": "object", "properties": {"name": {"type": "string"}},
-                           "required": ["name"]}}
+                           "required": ["name"], "additionalProperties": False}}
 
 
 def answer(prompt):
@@ -39,24 +47,22 @@ def require(ok, message):
 
 
 def credential():
-    key = os.environ.get("EXPERIENTIAL_API_KEY")
-    if key is None:
-        try:
-            import yaml
-            data = yaml.safe_load((Path.home() / ".omp/agent/models.yml").read_text())
-            provider = data["providers"]["experiential"]
-            if provider["baseUrl"].rstrip("/") != f"https://{HOST}/v1":
-                raise ValueError
-            key = provider["apiKey"]
-        except Exception:
-            raise SystemExit("Set EXPERIENTIAL_API_KEY or check PyYAML and the OMP provider.") from None
+    try:
+        import yaml
+        data = yaml.safe_load((Path.home() / ".omp/agent/models.yml").read_text())
+        provider = data["providers"]["experiential"]
+        if provider["baseUrl"].rstrip("/") != f"https://{HOST}/v1":
+            raise ValueError
+        key = provider["apiKey"]
+    except Exception:
+        raise SystemExit("Check PyYAML and the OMP Experiential provider.") from None
     require(isinstance(key, str) and key and all("!" <= c <= "~" for c in key), "Invalid key")
     return key
 
 
 @contextmanager
 def completion(key, messages, stream):
-    request = {"model": MODEL, "reasoning_effort": "high", "max_tokens": 2048, "stream": stream,
+    request = {"model": MODEL, "reasoning_effort": "high", "max_tokens": LIVE_LIMIT, "stream": stream,
                "messages": messages, "tools": [{"type": "function", "function": FUNCTION}]}
     with closing(HTTPSConnection(HOST, timeout=55)) as conn:
         conn.request("POST", "/v1/chat/completions", json.dumps(request),
@@ -66,11 +72,22 @@ def completion(key, messages, stream):
         yield response
 
 
+def model_version(response):
+    model = response.get("model")
+    fingerprint = response.get("system_fingerprint")
+    require(model == MODEL, "Missing or unexpected provider model")
+    require(fingerprint is None or isinstance(fingerprint, str) and fingerprint.strip(),
+            "Invalid model fingerprint")
+    return model, fingerprint
+
+
 def live_call(key, prompt):
     # Use only the fixture's prompt, never the engine's environment or history.
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]
     with completion(key, messages, False) as response:
-        choice = json.loads(response.read(1024 * 1024))["choices"][0]
+        payload = json.loads(response.read(1024 * 1024))
+        version = model_version(payload)
+        choice = payload["choices"][0]
     message = choice["message"]
     require(choice["finish_reason"] == "tool_calls" and not message.get("content")
             and len(message["tool_calls"]) == 1, "Expected one live tool call")
@@ -79,13 +96,13 @@ def live_call(key, prompt):
             json.loads(call["function"]["arguments"]) == {"name": "sample"}, "Wrong live tool")
     # Preserve reasoning only for the provider's continuation. The engine gets
     # the validated call under the same local ID as the offline case.
-    return messages + [message]
+    return messages + [message], version
 
 
-def live_deltas(key, messages, expected):
+def live_deltas(key, messages, expected, version, sample):
     # Only reached once the gateway verified the engine's matching tool result.
     call = messages[-1]["tool_calls"][0]
-    result = {"role": "tool", "tool_call_id": call["id"], "content": json.dumps({"sample": "sample data", "label": CANARY})}
+    result = {"role": "tool", "tool_call_id": call["id"], "content": json.dumps({"sample": sample, "label": CANARY})}
     with completion(key, messages + [result], True) as response:
         text = ""
         stopped = False
@@ -98,6 +115,7 @@ def live_deltas(key, messages, expected):
                 return
             chunk = json.loads(payload)
             require("error" not in chunk, "Live provider error")
+            require(model_version(chunk) == version, "Provider changed model in continuation")
             for choice in chunk["choices"]:
                 require(not stopped, "Extra live answer")
                 delta = choice["delta"].get("content") or ""
@@ -111,12 +129,42 @@ def live_deltas(key, messages, expected):
         raise GateError("Missing live terminator")
 
 
+def validate_request(body, engine):
+    require(body.get("model") == MODEL and body.get("stream") is True, "Wrong model or stream mode")
+    require(body.get("max_tokens") == MESSAGES_LIMIT, "Wrong output budget")
+    if engine == "pi":
+        thinking = dict(body.get("thinking", {}))
+        thinking.pop("display", None)
+        require(thinking == {"type": "enabled", "budget_tokens": HIGH_BUDGET}
+                and body.get("output_config", {}).get("effort", "high") == "high",
+                "Wrong pi reasoning budget")
+    else:
+        require(body.get("output_config") == {"effort": "high"} and "thinking" not in body,
+                "Wrong Icarus effort")
+    system = body.get("system")
+    if isinstance(system, list):
+        system = [{k: v for k, v in block.items() if k != "cache_control"} for block in system]
+        require(system == [{"type": "text", "text": SYSTEM}], "Wrong system instructions")
+    else:
+        require(system == SYSTEM, "Wrong system instructions")
+    tools = [{k: v for k, v in tool.items() if k != "cache_control"} for tool in body.get("tools", [])]
+    if engine == "pi":
+        names = [tool["name"] for tool in tools]
+        require(len(names) == len(set(names)) and set(names) == PI_DENIED | {TOOL},
+                "Unexpected pi tool catalog")
+        tools = [tool for tool in tools if tool["name"] == TOOL]
+    require(tools == [{"name": TOOL, "description": FUNCTION["description"],
+                       "input_schema": FUNCTION["parameters"]}], "Wrong tool permissions")
+
+
 class Gateway(HTTPServer):
-    def __init__(self, prompts, key=None):
+    def __init__(self, prompts, key=None, engine="icarus"):
         super().__init__(("127.0.0.1", 0), Messages)
         self.url = f"http://127.0.0.1:{self.server_port}"
         self.token = token_hex(16)
         self.key = key
+        self.engine = engine
+        self.version = None
         self.steps = [(prompt, call) for prompt in prompts
                       for call in ([True, False] if prompt.startswith("Lookup ") else [False])]
         self.count = 0
@@ -125,6 +173,7 @@ class Gateway(HTTPServer):
         self.first_delta = None
         self.history = []
         self.continuation = None
+        self.sample = None
 
     def reply(self, body):
         now = perf_counter_ns()
@@ -132,12 +181,11 @@ class Gateway(HTTPServer):
         require(self.count < len(self.steps), "Extra request")
         prompt, call = self.steps[self.count]
         self.count += 1
-        require(body["model"] == MODEL and body["stream"] is True, "Wrong model or stream mode")
-        require(body["max_tokens"] == 2048, "Wrong output budget")
+        validate_request(body, self.engine)
         if not call and prompt.startswith("Lookup "):
             self.tool_ns.append(now - self.sent)
             block = {"type": "tool_result", "tool_use_id": f"call_{self.count - 1}",
-                     "content": "sample data", "is_error": False}
+                     "content": SAMPLE, "is_error": False}
         else:
             block = {"type": "text", "text": prompt}
         self.history.append(("user", block))
@@ -152,8 +200,9 @@ class Gateway(HTTPServer):
                 part.pop("cache_control", None)
                 actual.append((message["role"], part))
         require(actual == self.history, "Incorrect or unmasked conversation history")
+        if block["type"] == "tool_result":
+            self.sample = actual[-1][1]["content"]
         if call:
-            require(any(t["name"] == TOOL for t in body["tools"]), "Missing tool")
             reply = {"type": "tool_use", "name": TOOL, "id": f"call_{self.count}", "input": {"name": "sample"}}
         else:
             reply = {"type": "text", "text": answer(prompt).replace(CANARY, MASKED)}
@@ -191,7 +240,7 @@ class Messages(BaseHTTPRequestHandler):
     def stream(self, prompt, call):
         live = self.server.key and prompt not in WARMUP
         if live and call:
-            self.server.continuation = live_call(self.server.key, prompt)
+            self.server.continuation, self.server.version = live_call(self.server.key, prompt)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -206,7 +255,8 @@ class Messages(BaseHTTPRequestHandler):
         else:
             self.event("content_block_start", index=0, content_block={"type": "text", "text": ""})
             if live:
-                chunks = live_deltas(self.server.key, self.server.continuation, answer(prompt))
+                chunks = live_deltas(self.server.key, self.server.continuation, answer(prompt),
+                                     self.server.version, self.server.sample)
             elif CANARY in answer(prompt):
                 chunks = ["Ready orchid", " 794", " end", "."]
             else:

@@ -287,6 +287,7 @@ impl Pending for Waiting {
             .unwrap()
             .push(self.begun.call().tool.clone());
         Some(Box::new(match self.begun.call().tool.as_str() {
+            "lookup_sample" => Process::Sample,
             "read_limited" => Process::Limited,
             "stream" => Process::Streaming,
             "notify" => Process::Unknown,
@@ -298,6 +299,7 @@ impl Pending for Waiting {
 }
 
 enum Process {
+    Sample,
     Limited,
     Slow(Arc<Counts>),
     Fast(Arc<Counts>),
@@ -327,6 +329,10 @@ impl Running for Process {
             }),
             Self::Streaming => Box::pin(std::future::pending()),
             Self::Unknown => Box::pin(async { ActResult::Unknown }),
+            // Read the shared benchmark fixture only after the journal releases the call.
+            Self::Sample => {
+                Box::pin(async { ActResult::Completed(fs::read_to_string("sample").unwrap()) })
+            }
             Self::Completed => Box::pin(async { ActResult::Completed("sample data".into()) }),
         }
     }

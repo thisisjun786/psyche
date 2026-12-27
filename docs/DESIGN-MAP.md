@@ -3,14 +3,14 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 28 items — 대담 필요 0 · 겉핥기 1 · 구현 중 13 · 구현 전 12 · 검증됨 2
+- **Totals:** 28 items — 대담 필요 0 · 겉핥기 1 · 구현 중 12 · 구현 전 12 · 검증됨 3
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 1 | 7 | 0 | 2 | 10 |
-| P1 | 0 | 6 | 11 | 0 | 17 |
+| P1 | 0 | 5 | 11 | 1 | 17 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Modules & Pillars
@@ -70,7 +70,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `moirai/honcho-peer-reasoning` | P0 | 대담 완료 | `shallow` | Honcho 피어카드 · LLM 기억 추론 체계 | 현재 모이라이는 원문 추출·회상 장부 중심이다. 관찰자×대상 피어카드와 2단계 Dreamer LLM 추론 체계가 깊이 있게 구현되지 않았다. |
 | `moirai/hindsight-recall` | P0 | 대담 완료 | `in_progress` | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다. |
-| `moirai/lcm-x-trace` | P1 | 대담 완료 | `in_progress` | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
+| `moirai/lcm-x-trace` | P1 | 대담 완료 | `verified` | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
 | `moirai/gbrain-time-lineage` | P1 | 대담 완료 | `planned` | GBrain · Graphiti 시간 유효기간 · 공동 지식 계보 | 사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다. |
 | `moirai/three-loop-write-authority` | P1 | 대담 완료 | `in_progress` | 하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리 | 정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다. |
 

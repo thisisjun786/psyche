@@ -86,20 +86,15 @@ impl<'log> Fold<'log> {
         fallen: &[SourceRef],
         cost: impl Fn(&Item) -> u64 + 'log,
     ) -> Result<Self, FoldError> {
-        let (target, old) = items
-            .iter()
-            .rev()
-            .find_map(|i| match &i.event {
-                Entry::Shortened(s) => Some((i.seq, s)),
-                _ => None,
-            })
+        let (target, old) = crate::replay::latest(items)
+            .map_err(FoldError::Policy)?
             .ok_or(FoldError::Policy(Error::InvalidHistory))?;
         let end = items
             .binary_search_by_key(&old.cut, |i| i.seq)
             .map_err(|_| FoldError::Policy(Error::InvalidHistory))?;
         let original = &items[..=end];
         let anchors = outstanding(original);
-        if old.cut >= target || !old.matches_cut(old.cut, &anchors) {
+        if !old.matches_cut(old.cut, &anchors) {
             return Err(FoldError::Policy(Error::InvalidHistory));
         }
         let gone = withdrawals(items, fallen);

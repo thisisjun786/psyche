@@ -11,8 +11,10 @@ mod past;
 mod pieces;
 mod sessions;
 mod text;
-pub use sessions::{Entries, Launch, SessionInfo, Sessions};
+mod trace;
+pub use sessions::{Entries, Launch, RebuildView, SessionInfo, Sessions};
 pub use text::{MASKED_ARGUMENTS, StreamingMasker, mask_answer};
+pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;
 pub use file::FileStore;
 pub use psyche_outlets::Store;
@@ -190,6 +192,7 @@ impl<S: Store> Session<S> {
 }
 
 struct Validated {
+    summary_omissions: HashMap<u64, [u8; 32]>,
     offsets: Vec<Option<i32>>,
     launches: Vec<Launch>,
     settled_tail: Option<u64>,
@@ -200,6 +203,7 @@ struct Validated {
     origins: Vec<(u64, String)>,
 }
 fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
+    let mut summary_omissions = HashMap::new();
     let mut offsets = Vec::with_capacity(lines.len());
     let mut begun = HashMap::new();
     let mut checked = entries::State::default();
@@ -243,6 +247,15 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
             })?;
             if item.seq != index as u64 + 1 {
                 return Err(damaged());
+            }
+            if let Some(raw) = entry.get("summary_omissions") {
+                if !matches!(item.event, psyche_types::Entry::Shortened(_)) {
+                    return Err(damaged());
+                }
+                summary_omissions.insert(
+                    item.seq,
+                    serde_json::from_value(raw.clone()).map_err(|_| damaged())?,
+                );
             }
             checked.restore_owner(&mut item);
             if checked.check(key, &item, &items, &[], entry["recovery_pending"] == true) {
@@ -311,6 +324,7 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
         }
     }
     Ok(Validated {
+        summary_omissions,
         offsets,
         launches,
         settled_tail,

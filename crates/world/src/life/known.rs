@@ -157,6 +157,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         how: How::Told {
                             by: words.author.clone(),
                         },
+                        learned: words.at.max(before.now),
                         ..Known::direct(seq, words.at, &words.text)
                     },
                 );

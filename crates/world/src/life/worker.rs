@@ -507,3 +507,6 @@ fn check(setting: &Setting) -> Result<(), WorkerError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod arrival;

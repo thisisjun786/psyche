@@ -13,14 +13,15 @@ use std::{
 };
 
 mod rewrite;
+mod token;
 pub(crate) use rewrite::Snapshot;
+use token::Token;
 
 pub const WITHDRAWN: &str = "[withdrawn by the user]";
 
-/// Retain only a length and a digest for matching later verbatim copies.
-/// This is a comparison token, not a guarantee against guessing short inputs.
+/// Comparison tokens for later verbatim copies. Short inputs can be guessed.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct Copies(BTreeSet<(usize, [u8; 32])>);
+pub(crate) struct Copies(BTreeSet<Token>);
 
 impl Copies {
     pub(crate) fn read(lines: &[Json]) -> Result<Self, StoreError> {
@@ -37,7 +38,7 @@ impl Copies {
 
     fn remember(&mut self, text: &str) {
         if !text.is_empty() && text != WITHDRAWN {
-            self.0.insert((text.len(), Sha256::digest(text).into()));
+            self.0.insert(Token::new(text));
         }
     }
 
@@ -54,31 +55,17 @@ impl Copies {
     }
 
     fn spans(&self, text: &str) -> Vec<(usize, usize)> {
-        let word = |c: char| c.is_alphanumeric() || c == '_';
+        self.match_spans(text, |input| Sha256::digest(input).into())
+    }
+
+    fn match_spans(
+        &self,
+        text: &str,
+        mut hash: impl FnMut(&str) -> [u8; 32],
+    ) -> Vec<(usize, usize)> {
         let mut spans = Vec::new();
-        for &(size, digest) in &self.0 {
-            if size == 0 || size > text.len() {
-                continue;
-            }
-            for (start, _) in text
-                .char_indices()
-                .take_while(|(i, _)| *i <= text.len() - size)
-            {
-                let end = start + size;
-                let Some(candidate) = text.get(start..end) else {
-                    continue;
-                };
-                if (candidate.starts_with(word) && text[..start].ends_with(word))
-                    || (candidate.ends_with(word) && text[end..].starts_with(word))
-                    || <[u8; 32]>::from(Sha256::digest(candidate)) != digest
-                    || text[..start].rfind('[').is_some_and(|i| {
-                        start - i < WITHDRAWN.len() && text[i..].starts_with(WITHDRAWN)
-                    })
-                {
-                    continue;
-                }
-                spans.push((start, end));
-            }
+        for token in &self.0 {
+            token.collect(text, &mut hash, &mut spans);
         }
         spans.sort_unstable();
         let mut merged: Vec<(usize, usize)> = Vec::new();
@@ -414,5 +401,57 @@ impl<S: Store> Session<S> {
         }
         self.failed = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_token_formats_preserve_boundaries_and_disjoint_unicode_quotes() {
+        let phrase = "caf\u{e9}".repeat(70);
+        let mut new = Copies::default();
+        new.remember(&phrase);
+        let digest: [u8; 32] = Sha256::digest(&phrase).into();
+        let old = serde_json::json!({"erased": [[phrase.len(), digest]]});
+        let legacy = Copies::read(&[Json(old.to_string())]).unwrap();
+        for copies in [new, legacy] {
+            let mut body = format!("x{phrase} {phrase} {phrase}_ ({phrase})");
+            assert!(copies.redact(&mut body));
+            assert_eq!(
+                body,
+                format!("x{phrase} {WITHDRAWN} {phrase}_ ({WITHDRAWN})")
+            );
+        }
+    }
+
+    #[test]
+    fn long_copies_have_a_bounded_verification_cost_after_reopening() {
+        let original = "x ".repeat(32 * 1024);
+        let mut copies = Copies::default();
+        copies.remember(&original);
+        let opening = serde_json::json!({"erased": copies});
+        let copies = Copies::read(&[Json(opening.to_string())]).unwrap();
+
+        // Every second offset is eligible. Exercise both a near miss and
+        // thousands of overlapping matches, with a non-ASCII byte offset.
+        for (body, expected) in [
+            ("y ".repeat(original.len()), vec![]),
+            (original.repeat(2), vec![(4, 4 + original.len() * 2)]),
+            (
+                format!("{}{original}", "y ".repeat(original.len() / 2)),
+                vec![(4 + original.len(), 4 + original.len() * 2)],
+            ),
+        ] {
+            let text = format!("☀ {body}end");
+            let mut bytes = 0;
+            let spans = copies.match_spans(&text, |candidate| {
+                bytes += candidate.len();
+                assert!(bytes <= text.len(), "rehashed {bytes} bytes");
+                Sha256::digest(candidate).into()
+            });
+            assert_eq!(spans, expected);
+        }
     }
 }

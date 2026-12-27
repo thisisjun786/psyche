@@ -82,8 +82,11 @@ Reopen and retry after resolving the obstruction. A crash can leave a
 partially completed sweep. The seat and durable markers drive the retry.
 
 The opening stores lengths and SHA-256 digests to recognize verbatim copies
-in later replies and results across restarts. Treat these as private because
-short values can be guessed. Matching respects word boundaries and does not
+in later replies and results across restarts. New tokens of at least 256 bytes
+also store a rolling checksum to skip nonmatching windows. A digest must
+confirm the first match. Further occurrences are compared directly with
+that match during the scan. Treat these tokens as private because short
+values can be guessed. Matching respects word boundaries and does not
 identify arbitrary paraphrases. The original and linked notes lose their
 text, and affected summaries must be rebuilt from surviving messages.
 

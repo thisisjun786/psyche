@@ -1302,7 +1302,10 @@ async fn withdrawing_a_source_removes_its_note_from_the_next_send() {
     live.add_note("garden".into(), note.clone()).await.unwrap();
     live.say("first", Delivery::Immediate).await.unwrap();
     through_end(&mut events).await;
-    assert_eq!(common::input(&model.sent.lock().unwrap()[0]), note.text);
+    assert_eq!(
+        common::input(&model.sent.lock().unwrap()[0]),
+        psyche_model::replay::note_text(&note.text)
+    );
 
     seat.withdraw(&source.id).unwrap();
     live.say("second", Delivery::Immediate).await.unwrap();

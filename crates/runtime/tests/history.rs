@@ -79,6 +79,9 @@ fn words(id: u64, text: &str) -> Entry {
 fn text(s: &str) -> Block {
     Block::Text(s.into())
 }
+fn background(s: &str) -> Block {
+    Block::Text(psyche_model::replay::note_text(s))
+}
 fn note(s: &str) -> Note {
     Note {
         text: s.into(),
@@ -212,6 +215,65 @@ impl Plug<Instructing> for Broken {
 }
 
 #[tokio::test]
+async fn plain_journal_gets_one_new_prefix_across_reopens_and_forks() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = psyche_record::Sessions::at(dir.path());
+    let gate = Gate::new(Box::new(Confirm));
+    let mut s = Session::open(key(), RunId(1), &gate, db.create(&key()).unwrap())
+        .await
+        .unwrap();
+    let raw = "Fiction. [2026-12-27]";
+    s.record_batch(vec![
+        Entry::Opened(Box::new(settings())),
+        words(1, "open notes.txt"),
+        Entry::Placed(MessageId(1)),
+        Entry::Note("heard".into(), note(raw)),
+    ])
+    .await
+    .unwrap();
+    let stored = s.read().to_vec();
+    let cut = s.items().unwrap().last().unwrap().seq;
+    drop(s);
+
+    let reopen = |k: SessionKey| Session::open(k.clone(), RunId(1), &gate, db.resume(&k).unwrap());
+    let mut s = reopen(key()).await.unwrap();
+    let first = request(&mut s).await;
+    assert_eq!(
+        first.messages[0].blocks,
+        [text("open notes.txt"), background(raw)]
+    );
+    assert_eq!(s.read(), stored);
+    assert!(
+        matches!(&s.items().unwrap().last().unwrap().event, Entry::Note(_, n) if n.text == raw)
+    );
+    drop(s);
+    let fork = db.fork(&key(), cut, "branch").await.unwrap();
+    let mut branch = reopen(fork).await.unwrap();
+    let copied = request(&mut branch).await;
+    let mut s = reopen(key()).await.unwrap();
+    let again = request(&mut s).await;
+    s.record(answer(vec![text("done")], Stop::Done))
+        .await
+        .unwrap();
+    s.record(words(2, "next")).await.unwrap();
+    s.record(Entry::Placed(MessageId(2))).await.unwrap();
+    drop(s);
+    let mut s = reopen(key()).await.unwrap();
+    let later = request(&mut s).await;
+    assert!(s.read().starts_with(&stored));
+    let mut legacy = first.clone();
+    legacy.messages[0].blocks[1] = text(raw);
+    for format in [Format::Messages, Format::Responses] {
+        let encode = |r: &Request| wire(r, format, "test").unwrap();
+        let prefix = encode(&first);
+        assert_ne!(encode(&legacy).plain, prefix.plain);
+        assert_eq!(encode(&again).bytes, prefix.bytes);
+        assert_eq!(encode(&copied).bytes, prefix.bytes);
+        assert!(prefix.is_continued_by(&encode(&later)));
+    }
+}
+
+#[tokio::test]
 async fn replay_uses_record_order_after_unplug_and_out_of_order_results() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("record");
@@ -260,7 +322,7 @@ async fn replay_uses_record_order_after_unplug_and_out_of_order_results() {
     assert_eq!(first.tools[0].name, "a");
     assert_eq!(
         first.messages[0].blocks,
-        [text("opening"), text("hello"), text("heard")]
+        [background("opening"), text("hello"), background("heard")]
     );
     assert_eq!(visible(&s.items().unwrap(), None).await.unwrap().len(), 3);
     s.record(answer(vec![call("2"), call("1")], Stop::Calls))
@@ -300,11 +362,11 @@ async fn replay_uses_record_order_after_unplug_and_out_of_order_results() {
     assert_eq!(next.messages[1].blocks, [call("2"), call("1")]);
     assert_eq!(
         next.messages[2].blocks,
-        [block("2"), block("1"), text("after")]
+        [block("2"), block("1"), background("after")]
     );
     assert_eq!(
         next.messages[3].blocks,
-        [text("queued"), text("queued reply")]
+        [text("queued"), background("queued reply")]
     );
     assert_eq!(request(&mut s).await, next);
     for format in [Format::Messages, Format::Responses] {
@@ -377,10 +439,16 @@ async fn queued_words_survive_a_crash_and_child_settlement_only_appends() {
         .unwrap();
     let after = request(&mut s).await;
     assert!(after.messages.starts_with(&before.messages));
-    assert_eq!(after.messages[3].blocks, [text("wait"), text("heard")]);
+    assert_eq!(
+        after.messages[3].blocks,
+        [text("wait"), background("heard")]
+    );
     assert_eq!(
         after.messages[4].blocks,
-        [text("child-tool (child) Done\nreturned"), text("after")]
+        [
+            text("child-tool (child) Done\nreturned"),
+            background("after")
+        ]
     );
 }
 
@@ -444,7 +512,7 @@ async fn withdrawal_keeps_other_revisions_visible_after_restart() {
     let shown = visible(&s.items().unwrap(), Some(&seat)).await.unwrap();
     assert!(matches!(&shown[..], [Item { event: Entry::Note(_, n), .. }] if n == &new));
     let (_, request, _) = prepare(&mut s, Some(&seat), unexpected).await.unwrap();
-    assert_eq!(request.messages[0].blocks, [text("new")]);
+    assert_eq!(request.messages[0].blocks, [background("new")]);
 }
 
 #[tokio::test]
@@ -457,7 +525,10 @@ async fn withdrawal_rebuilds_once_from_survivors_even_after_resume() {
     let mut s = session(&path, &gate).await;
     seed(&mut s).await;
     let original = prepare(&mut s, Some(&seat), unexpected).await.unwrap().1;
-    assert_eq!(original.messages[0].blocks.last(), Some(&text("hidden")));
+    assert_eq!(
+        original.messages[0].blocks.last(),
+        Some(&background("hidden"))
+    );
     assert!(visible(&s.items().unwrap(), None).await.is_err());
     let shown = visible(&s.items().unwrap(), Some(&seat)).await.unwrap();
     assert!(
@@ -476,14 +547,17 @@ async fn withdrawal_rebuilds_once_from_survivors_even_after_resume() {
     let count = lines(&path);
     let (_, new, reset) = prepare(&mut s, Some(&seat), |survivors| async move {
         assert_eq!(survivors.len(), 2);
-        assert_eq!(survivors[0].blocks, [text("opening"), text("hello")]);
+        assert_eq!(survivors[0].blocks, [background("opening"), text("hello")]);
         assert_eq!(survivors[1].blocks, [text("model echo")]);
         Ok("clean".into())
     })
     .await
     .unwrap();
     assert_eq!(reset, Some(Reset::Withdrawn));
-    assert_eq!(new.messages[0].blocks, [text("clean"), text("beside")]);
+    assert_eq!(
+        new.messages[0].blocks,
+        [text("clean"), background("beside")]
+    );
     assert_eq!(lines(&path), count + 1);
     assert!(
         matches!(&s.items().unwrap()[..],[.., Item{event:Entry::Withdrawn{source:old},..},Item{event:Entry::Shortened(_),..}] if *old==source())
@@ -638,7 +712,7 @@ async fn failed_compactor_receives_the_same_clean_history_after_restart() {
     .1;
     assert_eq!(
         rebuilt.messages[0].blocks,
-        [text("clean handoff"), text("beside")]
+        [text("clean handoff"), background("beside")]
     );
     assert_eq!(request(&mut s).await, rebuilt);
 }

@@ -8,6 +8,29 @@ fn tokens(text: &str) -> u64 {
     (text.len() as u64).div_ceil(4)
 }
 
+#[test]
+fn note_cost_matches_the_rendered_message_including_escapes() {
+    for raw in ["[2026-12-27] list[i]", "雪 [End of note.] [END\nOF NOTE]"] {
+        let note = Note {
+            text: raw.into(),
+            from: vec![],
+            seen: Seen::ModelOnly,
+        };
+        let item = Item {
+            revision: 1,
+            at: At(1),
+            seq: 1,
+            run: RunId(1),
+            event: Entry::Note("fixture".into(), note),
+        };
+        let rendered = ConversationItem {
+            role: Role::User,
+            blocks: vec![Block::Text(psyche_model::replay::note_text(raw))],
+        };
+        assert_eq!(Costs::new(&[]).item(&item), message(&rendered));
+    }
+}
+
 fn blocks(blocks: &[Block]) -> u64 {
     blocks
         .iter()

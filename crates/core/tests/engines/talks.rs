@@ -150,10 +150,11 @@ async fn village_notes_are_optional_and_never_change_the_work() {
             for (_, note) in saved {
                 assert_eq!(note.seen, Seen::ModelOnly);
                 assert!(!note.from.is_empty());
+                let rendered = psyche_model::replay::note_text(&note.text);
                 assert!(requests[0]["input"].as_array().unwrap().iter().any(|part| {
                     part["content"]
                         .as_array()
-                        .is_some_and(|blocks| blocks.iter().any(|block| block["text"] == note.text))
+                        .is_some_and(|blocks| blocks.iter().any(|block| block["text"] == rendered))
                 }));
             }
         } else {

@@ -3,8 +3,9 @@ use crate::{Client, embedding::Measured, index, report, seat::Seat};
 use anyhow::{Result, anyhow, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use psyche_cognition::mind::{
+    authority::{Role, publish_past},
     concept::Concept,
-    engine::{Engine, kind},
+    engine::{Engine, NAME, kind},
     page::Page,
     period::Period,
     ports::View,
@@ -13,7 +14,7 @@ use psyche_cognition::mind::{
 };
 use psyche_outlets::{
     At,
-    commit::{Claim, Claimed, Commit, Committed, Proposal, Step, Unsure},
+    commit::{Claim, Claimed, Commit, Committed, Proposal, Refusal, Step, Unsure},
     run::{Asked, Todo, Worker},
 };
 use serde_json::{Value, json};
@@ -122,19 +123,25 @@ fn step(todo: &Todo) -> &Step {
     }
 }
 
+// Changed can also mean that a source revision is unavailable. Only
+// reselect automatically if the shared ledger actually advanced.
+async fn advanced(seat: &Seat, seen: Option<u64>) -> Result<bool> {
+    Ok(!seat
+        .done(NAME, &seat.owner, seen.unwrap_or_default(), 1)
+        .await
+        .map_err(storage)?
+        .is_empty())
+}
+
 async fn request(
     seat: &Seat,
     engine: &Engine,
     client: &Client,
     todo: Todo,
     assigned: Instant,
+    claimed: Claimed,
 ) -> Result<(Claim, bool, Option<Vec<Proposal>>)> {
-    let step = step(&todo);
-    let claim = match seat
-        .claim(step.clone(), now(), 900_000, u8::MAX)
-        .await
-        .map_err(storage)?
-    {
+    let claim = match claimed {
         Claimed::Yours(c) => c,
         Claimed::GiveUp(c) => return Ok((c, false, None)),
         _ => anyhow::bail!("engine step unavailable"),
@@ -217,7 +224,7 @@ pub async fn run(
     let missing_vectors = loop {
         let selecting = Instant::now();
         let (batch, followed) = engine
-            .ready_with_follow(&seat.owner, width + active.len() + blocked.len())
+            .ready_excluding(&seat.owner, width + active.len() + blocked.len(), &blocked)
             .await
             .map_err(|_| anyhow!("engine selection failed"))?;
         let selection_us = selecting.elapsed().as_micros();
@@ -242,9 +249,27 @@ pub async fn run(
             "ready_us":selection_us,"active":active.len(),"ready":todo.iter()
                 .filter(|t| matches!(t, Todo::Ask(..))).map(|t|stage(step(t))).collect::<Vec<_>>()})
         );
+        let mut reselect = false;
         for t in todo.into_iter().take(vacant) {
+            // Claim the whole selection before a ready sibling can advance
+            // the shared cursor. Model requests still run concurrently.
+            let claimed = Role::Past
+                .writer(seat.as_ref(), &seat.owner)
+                .claim(step(&t).clone(), now(), 900_000, u8::MAX)
+                .await
+                .map_err(storage)?;
+            if matches!(claimed, Claimed::Already)
+                || (matches!(claimed, Claimed::No(Refusal::Changed))
+                    && advanced(seat, step(&t).seen).await?)
+            {
+                reselect = true;
+                break;
+            }
             ensure!(active.insert(step(&t).key.clone()), "duplicate engine step");
-            answers.push(request(seat, &engine, client, t, Instant::now()));
+            answers.push(request(seat, &engine, client, t, Instant::now(), claimed));
+        }
+        if reselect && answers.is_empty() {
+            continue;
         }
         let Some(answer) = answers.next().await else {
             break followed.missing_vectors;
@@ -260,16 +285,20 @@ pub async fn run(
         };
         let count = records.iter().filter(|p| p.kind == kind::CLAIM).count();
         let phase = stage(step).to_owned();
-        report::thought(&mut progress.thought, step, asked, &records);
+        let seen = step.seen;
+        let mut thought = progress.thought.clone();
+        report::thought(&mut thought, step, asked, &records);
         let committing = Instant::now();
-        ensure!(
-            matches!(
-                seat.commit(claim, records).await.map_err(storage)?,
-                Committed::Written(_)
-            ),
-            "step not committed"
-        );
+        let result = publish_past(seat.as_ref(), claim, records, now(), 900_000, u8::MAX)
+            .await
+            .map_err(storage)?;
         commit_us += committing.elapsed().as_micros();
+        match result {
+            Committed::Written(_) => progress.thought = thought,
+            Committed::Already(_) => continue,
+            Committed::Refused(Refusal::Changed) if advanced(seat, seen).await? => continue,
+            _ => anyhow::bail!("step not committed"),
+        }
         progress.steps += 1;
         progress.claims += u64::try_from(count)?;
         progress.emit(&phase, client);

@@ -10,8 +10,10 @@ Later opens reject a different dimension. To change models, replay the
 journal in a fresh database.
 The pool and database must be trusted. The host authenticates the owner.
 
-An upsert locks the owner's mark through commit. Both counters must be
-nondecreasing and at least one must advance. Gaps are valid. Sequence and
+An upsert locks the owner's mark through commit. Equal marks succeed
+without changes. If either counter regresses, `apply` rolls back and
+returns `Unsure` with `mind::ports::STALE_MARK`. Read both counters again
+and rebuild the delta. Gaps are valid. Sequence and
 mark values must fit signed 64-bit integers. `record:<seq>` at revision 1
 is reserved for records. Supply a complete delta to `apply`. When only lines
 or missing embeddings arrive, use `supplement(owner, expected, lines, vectors)`.
@@ -19,6 +21,11 @@ It takes the same lock and returns `false` on a stale mark. Resync in that
 case. A successful supplement leaves the mark unchanged and never replaces
 text or an embedding. A failed client can read the
 mark and replay. Clearing removes that owner's projection, including tombstones.
+
+Migration 011 checks existing and incoming documents. Search accepts original
+lines and the six claim kinds. Hypotheses and methods stay in the commit seat.
+Withdrawn documents retain only an empty body after scrubbing. Separate
+journal markers retain a numeric revision to prevent stale replays.
 
 Each search uses a single statement snapshot. `known_by` checks both claims
 and the time of the verdict. `replaced` includes past versions, with the

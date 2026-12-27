@@ -2,7 +2,7 @@
 use deadpool_postgres::{Manager, Pool};
 use psyche_cognition::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref, Relation, Span, Standing, Verdict, Why},
-    ports::{Batch, Item, Mark, Said, Scope, View},
+    ports::{Batch, Item, Mark, STALE_MARK, Said, Scope, View},
 };
 use psyche_outlets::Owner;
 use psyche_recall_pg::PgView;
@@ -33,6 +33,74 @@ async fn shared_view_contract() {
         &Owner::new("p", "contract", "b").unwrap(),
     )
     .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn only_lines_and_claim_kinds_can_enter_search() {
+    let pool = pool();
+    let view = PgView::new(pool.clone(), 2).await.unwrap();
+    let owner = &Owner::new("p", "authority", "a").unwrap();
+    view.clear(owner).await.unwrap();
+    let kinds = [
+        Kind::Fact,
+        Kind::Event,
+        Kind::Hearsay,
+        Kind::Opinion,
+        Kind::Reading,
+        Kind::Page,
+    ];
+    let mut batch = Batch::default();
+    batch.said.push((line("source", 1), vec![]));
+    for kind in kinds {
+        let mut claim = fact("Rome", "source");
+        claim.kind = kind;
+        batch.upto.record += 1;
+        batch.claims.push((batch.upto.record, claim, vec![]));
+    }
+    view.apply(owner, &batch).await.unwrap();
+    let stored = view.claims(owner, &[1, 2, 3, 4, 5, 6]).await.unwrap();
+    assert!(stored.iter().map(|row| row.claim.kind).eq(kinds));
+    let db = pool.get().await.unwrap();
+    // A journal marker records a revision without retaining retired words.
+    let invalid = db.execute(
+        r#"INSERT INTO psyche_recall.docs(owner,ref,body,known,names,evidence,parents,words,fallen)
+           VALUES ('["p","authority","a"]','{"journal":"old"}',
+                   '{"revision":2,"kind":"method","text":"private"}',0,'{}','{}','{}','',true)"#,
+        &[],
+    ).await.expect_err("journal marker with retained content");
+    assert_eq!(
+        invalid.as_db_error().unwrap().constraint(),
+        Some("searchable_document_kind")
+    );
+    // Bypass the Rust types. A missing sequence must not disguise a proposal as a line.
+    for seq in [Some(7_i64), None] {
+        for kind in ["hypothesis", "method", "unknown"] {
+            let error = db.execute(
+                r#"INSERT INTO psyche_recall.docs(owner,ref,seq,body,known,names,evidence,parents,words)
+                   VALUES ('["p","authority","a"]','{"id":"extra","revision":1}',$1,
+                           jsonb_build_object('kind',$2::text,'text','extra',
+                                              'source','{"id":"extra","revision":1}'::jsonb),
+                           1,'{}','{}','{}','extra')"#,
+                &[&seq, &kind],
+            ).await.expect_err("non-claim document");
+            assert_eq!(
+                error.as_db_error().unwrap().constraint(),
+                Some("searchable_document_kind")
+            );
+        }
+    }
+    for body in [serde_json::json!({}), serde_json::json!({"kind":null})] {
+        let error = db.execute(
+            r#"UPDATE psyche_recall.docs SET body=$1 WHERE owner='["p","authority","a"]' AND seq=1"#,
+            &[&body],
+        ).await.expect_err("claim without a kind");
+        assert_eq!(
+            error.as_db_error().unwrap().constraint(),
+            Some("searchable_document_kind")
+        );
+    }
+    view.clear(owner).await.unwrap();
 }
 
 fn reference(id: &str) -> Ref {
@@ -179,7 +247,7 @@ async fn replay_restores_history_and_withdrawals_without_crossing_owners() {
             ..Batch::default()
         };
         view.apply(a, &withdrawal).await.unwrap();
-        view.apply(a, &batch).await.unwrap();
+        assert_eq!(view.apply(a, &batch).await.unwrap_err().0, STALE_MARK);
         let kept = view.claims(a, &[2, 5, 6, 7, 8]).await.unwrap();
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[0].undecided, [5]);
@@ -352,7 +420,7 @@ async fn late_parent_carries_fiction_and_invalid_batch_rolls_back() {
         },
         ..Batch::default()
     };
-    assert!(view.apply(a, &batch).await.is_err());
+    assert_ne!(view.apply(a, &batch).await.unwrap_err().0, STALE_MARK);
     assert_eq!(view.mark(a).await.unwrap(), Mark::default());
     batch.claims[1].2.push(0.);
     view.apply(a, &batch).await.unwrap();

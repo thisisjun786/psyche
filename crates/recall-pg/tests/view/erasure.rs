@@ -329,8 +329,13 @@ async fn stale_recall_is_blocked_then_every_copy_is_erased() {
                 "withdrawn during recall"
             );
         }
-        for delta in [&fall, &batch, &delayed] {
-            view.apply(owner, delta).await.unwrap();
+        for (delta, stale) in [(&fall, false), (&batch, true), (&delayed, false)] {
+            let result = view.apply(owner, delta).await;
+            if stale {
+                assert_eq!(result.unwrap_err().0, STALE_MARK);
+            } else {
+                result.unwrap();
+            }
             assert_eq!(copies(&pool).await, [0; 5]);
             let kept = view.claims(owner, &[1, 2, 3, 5, 6]).await.unwrap();
             assert_eq!(kept.len(), 1);

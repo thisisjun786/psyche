@@ -62,7 +62,11 @@ fn opening_keeps_a_reading_about_the_confirmed_person_label() {
     claim.about = vec!["Mira".into()];
     claim.text = "Mira likes cats".into();
     let reading = super::super::ledger::claim_record(&claim);
-    let step = super::super::step(&owner(), "think/1/label/1".into(), claim.rests_on());
+    let step = block(worker.ledger(&owner())).unwrap().step(
+        &owner(),
+        "think/1/label/1".into(),
+        claim.rests_on(),
+    );
     write(&seat, step, vec![reading]);
     let input = OpeningIn {
         owner: owner(),
@@ -87,7 +91,7 @@ fn private_batches_do_not_stall_or_enter_later_thoughts() {
         engine::{
             ledger::{Ledger, claim_record},
             order::Numbers,
-            record, step,
+            record,
             think::FRESH,
         },
     };
@@ -113,7 +117,7 @@ fn private_batches_do_not_stall_or_enter_later_thoughts() {
     let mut claim: Claim = serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
     claim.about = vec!["topic".into()];
     let append = |label: &str, claim: &Claim, count| {
-        let step = step(
+        let step = block(worker.ledger(&owner())).unwrap().step(
             &owner(),
             format!("think/1/import/{label}"),
             claim.rests_on(),
@@ -163,7 +167,11 @@ fn opening_excludes_standing_requests_with_a_private_ancestor() {
     advance(&seat, &worker);
     let original: Claim = serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
     let save = |key: &str, c: &Claim| {
-        let step = super::super::step(&owner(), format!("think/1/{key}/1"), c.rests_on());
+        let step = block(worker.ledger(&owner())).unwrap().step(
+            &owner(),
+            format!("think/1/{key}/1"),
+            c.rests_on(),
+        );
         write(&seat, step, vec![super::super::ledger::claim_record(c)]);
         snapshot(&seat).rows.last().unwrap().seq
     };
@@ -220,7 +228,11 @@ fn opening_counts_whole_unicode_entries_and_only_marks_delivered_ranges() {
     claim.text = "오슬로에 산다".into();
     claim.always = true;
     let always = super::super::ledger::claim_record(&claim);
-    let step = super::super::step(&owner(), "think/1/example/1".into(), claim.rests_on());
+    let step = block(worker.ledger(&owner())).unwrap().step(
+        &owner(),
+        "think/1/example/1".into(),
+        claim.rests_on(),
+    );
     write(&seat, step, vec![reading, always]);
     let input = |session: &str| OpeningIn {
         owner: owner(),

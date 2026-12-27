@@ -32,6 +32,7 @@ async fn earlier_documents_are_traversable_without_replay() {
         include_str!("../migrations/007.sql"),
         include_str!("../migrations/008.sql"),
         include_str!("../migrations/009.sql"),
+        include_str!("../migrations/010_lineage_visibility.sql"),
     ];
     for version in 1..=migrations.len() {
         upgrade(&pool, &migrations[..version]).await;

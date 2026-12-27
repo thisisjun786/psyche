@@ -75,7 +75,11 @@ fn observations(seat: &Seat, worker: &mut Engine) -> Vec<u64> {
         claim_record(&claim)
     };
     let basis = facts.iter().map(|r| record(r.seq)).collect();
-    let step = crate::mind::engine::step(&owner(), "think/1/reading/test".into(), basis);
+    let step = block(worker.ledger(&owner())).unwrap().step(
+        &owner(),
+        "think/1/reading/test".into(),
+        basis,
+    );
     write(
         seat,
         step,

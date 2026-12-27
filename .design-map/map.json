@@ -1434,7 +1434,10 @@
         "crates/cognition/src/mind/",
         "crates/cognition/src/moirai/",
         "crates/outlets/src/commit.rs",
-        "crates/recall-pg/"
+        "crates/recall-pg/",
+        "crates/runtime/src/drive/mod.rs",
+        "crates/runtime/tests/driver.rs",
+        "crates/mind-cli/src/drive.rs"
       ],
       "ignore_paths": [
         "crates/cognition/src/memory/",

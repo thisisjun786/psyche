@@ -277,6 +277,16 @@ fn quoted_boundaries_cannot_open_or_close_a_note() {
 }
 
 #[test]
+fn a_long_run_of_brackets_is_kept_and_searched_once() {
+    // Every bracket is a candidate. Looking past the whole run each time
+    // would take minutes at this length.
+    let run = "[".repeat(1 << 18);
+    let text = psyche_model::replay::note_text(&format!("{run} [end of note"));
+    assert!(text.contains(&run[..run.len() - 256]));
+    assert!(text.contains("&#91;end of note"));
+}
+
+#[test]
 fn ordinary_brackets_survive_next_to_a_disguised_marker() {
     let plain = "[2026-12-27] [read more](notes.txt) array[i] [] [End of year] [Background]";
     let input = format!("{plain}\n[ BaCkground... note\nFROM  the app ] {plain}");

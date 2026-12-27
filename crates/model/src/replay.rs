@@ -46,8 +46,12 @@ const NOTE_END: &str = "[End of note. What the person asks is in their own words
 
 // Compare just the first sentence of each marker. A quoted marker may
 // change case, punctuation or line breaks without changing its meaning.
+// The reach is bounded so that a long run of brackets stays linear.
 fn imitates_marker(after_bracket: &str) -> bool {
-    let letters = after_bracket.chars().filter(|c| c.is_alphanumeric());
+    let letters = after_bracket
+        .chars()
+        .take(256)
+        .filter(|c| c.is_alphanumeric());
     [NOTE_START, NOTE_END].into_iter().any(|marker| {
         let mut actual = letters.clone();
         marker

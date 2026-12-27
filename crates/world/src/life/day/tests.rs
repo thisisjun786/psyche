@@ -993,7 +993,7 @@ fn a_shared_step_only_moves_its_day_words_to_its_day() {
             1,
             "Read today’s sign ‘Visitors’ entrance now’.",
             "Read yesterday’s sign ‘Visitors’ entrance now’.",
-            true,
+            false,
         ),
         (
             1,
@@ -1036,6 +1036,36 @@ fn a_shared_step_only_moves_its_day_words_to_its_day() {
             "Copy today's label'Open tomorrow'.",
             "Copy yesterday's label'Open today'.",
             false,
+        ),
+        (
+            1,
+            "Compare today's Monday chart with tonight's Monday chart.",
+            "Compare yesterday's Monday chart with tonight's Monday chart.",
+            false,
+        ),
+        (
+            1,
+            "오늘 월요일 기록과 어젯밤 일요일 기록을 본다.",
+            "어제 월요일 기록과 어젯밤 일요일 기록을 본다.",
+            false,
+        ),
+        (
+            1,
+            "Copy today's subject're: tomorrow' exactly.",
+            "Copy yesterday's subject're: today' exactly.",
+            false,
+        ),
+        (
+            1,
+            "Copy today's label's tomorrow' exactly.",
+            "Copy yesterday's label's today' exactly.",
+            false,
+        ),
+        (
+            1,
+            "Read today's chart. It's Ada's.",
+            "Read yesterday's chart. It's Ada's.",
+            true,
         ),
         // Anything else.
         (

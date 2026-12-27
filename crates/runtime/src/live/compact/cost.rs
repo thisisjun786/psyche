@@ -55,7 +55,7 @@ impl<'a> Costs<'a> {
     pub(super) fn item(&self, i: &Item) -> u64 {
         match &i.event {
             Entry::Placed(id) => self.words.get(id).copied().unwrap_or_default(),
-            Entry::Note(_, n) => tokens(&n.text) + 8,
+            Entry::Note(_, n) => tokens(&psyche_model::replay::note_text(&n.text)) + 8,
             Entry::Answer { answer, .. }
                 if matches!(answer.end, Some(Stop::Calls | Stop::Done)) =>
             {

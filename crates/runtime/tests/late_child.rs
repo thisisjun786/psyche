@@ -89,6 +89,7 @@ async fn journal(dir: &Path, key: SessionKey) -> Vec<Item> {
     .unwrap()
     .items()
     .unwrap()
+    .to_vec()
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -398,7 +398,7 @@ async fn child_survives_a_torn_or_premature_legacy_end() {
             .unwrap();
         assert_eq!(saved[0].seq, next);
         drop(s);
-        let items = reopen(&path, 2).await.items().unwrap();
+        let items = reopen(&path, 2).await.items().unwrap().to_vec();
         assert_eq!(items.len(), 6);
         assert_eq!(items[4].event, unknown);
         assert_eq!(items[4].run, RunId(1));

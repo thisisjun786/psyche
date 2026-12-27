@@ -40,11 +40,11 @@ impl Driver {
             return Ok(());
         };
         let items = self.session.items()?;
-        let known = crate::host::history::known(&items);
-        let mut affected = crate::host::history::sources(&items, &known);
+        let known = crate::host::history::known(items);
+        let mut affected = crate::host::history::sources(items, &known);
         affected.extend(crate::host::history::word_sources(
             &self.session,
-            &items,
+            items,
             &known,
         ));
         affected.extend(source.iter().cloned());

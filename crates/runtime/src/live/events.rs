@@ -79,26 +79,36 @@ pub enum EventKind {
 }
 
 #[derive(Default)]
-struct Proposals<'a> {
+struct RunState {
     // Answer and Called describe the same acts in order, starting at zero per run.
-    calls: Vec<(u64, &'a Block)>,
+    calls: Vec<(usize, usize)>,
     kinds: Vec<Kind>,
     unread: Vec<(psyche_types::MessageId, psyche_types::Delivery)>,
     placed: std::collections::HashSet<psyche_types::MessageId>,
 }
 
-impl Proposals<'_> {
-    fn started(&self, id: u64, rev: u64) -> Option<EventKind> {
+impl RunState {
+    fn proposed(&self, items: &[Item], id: u64) -> u64 {
+        usize::try_from(id)
+            .ok()
+            .and_then(|index| self.calls.get(index))
+            .and_then(|(item_index, _)| items.get(*item_index))
+            .map_or(0, |item| item.seq)
+    }
+
+    fn started(&self, items: &[Item], id: u64, rev: u64) -> Option<EventKind> {
         let index = usize::try_from(id).ok()?;
-        let (
-            proposed,
-            Block::Call {
-                id: call_id,
-                tool,
-                args,
-                ..
-            },
-        ) = *self.calls.get(index)?
+        let &(item_index, block_index) = self.calls.get(index)?;
+        let item = items.get(item_index)?;
+        let Entry::Answer { answer, .. } = &item.event else {
+            return None;
+        };
+        let Block::Call {
+            id: call_id,
+            tool,
+            args,
+            ..
+        } = answer.blocks.get(block_index)?
         else {
             return None;
         };
@@ -113,130 +123,150 @@ impl Proposals<'_> {
                 tool: tool.clone(),
                 args: args.0.clone(),
             },
-            proposed,
+            proposed: item.seq,
         })
     }
 }
 
-pub(super) fn project(items: &[Item], lines: &[psyche_types::Json]) -> Vec<Event> {
-    let withdrawn: std::collections::HashSet<_> = lines
-        .iter()
-        .filter(|line| line.0.contains("take-back "))
-        .filter_map(|line| {
-            let value: serde_json::Value = serde_json::from_str(&line.0).ok()?;
-            Some((
-                value["run"].as_u64()?,
+#[derive(Default)]
+pub(super) struct Projector {
+    seen_items: usize,
+    seen_lines: usize,
+    withdrawn: std::collections::HashSet<(u64, u64)>,
+    runs: HashMap<RunId, RunState>,
+}
+
+impl Projector {
+    pub(super) fn advance(&mut self, items: &[Item], lines: &[psyche_types::Json]) -> Vec<Event> {
+        for line in lines.iter().skip(self.seen_lines) {
+            if !line.0.contains("take-back ") {
+                continue;
+            }
+            let Some(value) = serde_json::from_str::<serde_json::Value>(&line.0).ok() else {
+                continue;
+            };
+            let (Some(run_id), Some(msg_id)) = (
+                value["run"].as_u64(),
                 value["note"]
-                    .as_str()?
-                    .strip_prefix("take-back ")?
-                    .parse::<u64>()
-                    .ok()?,
-            ))
-        })
-        .collect();
-    let mut runs = HashMap::<RunId, Proposals>::new();
-    let mut events = Vec::new();
-    for item in items {
-        let run = runs.entry(item.run).or_default();
-        let mut emit = |kind| {
-            events.push(Event {
-                run: item.run,
-                seq: Some(item.seq),
-                kind,
-            })
-        };
-        // Only record's complete, masked results are safe to show.
-        let mut result = |id: &str, text: &str, how| {
-            emit(EventKind::ToolOutput {
-                call_id: id.into(),
-                text: text.into(),
-            });
-            emit(EventKind::ToolEnded {
-                call_id: id.into(),
-                how,
-            });
-        };
-        match &item.event {
-            Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
-                for block in &answer.blocks {
-                    if matches!(block, Block::Call { .. }) {
-                        run.calls.push((item.seq, block));
+                    .as_str()
+                    .and_then(|s| s.strip_prefix("take-back "))
+                    .and_then(|s| s.parse::<u64>().ok()),
+            ) else {
+                continue;
+            };
+            self.withdrawn.insert((run_id, msg_id));
+            if let Some(run) = self.runs.get_mut(&RunId(run_id)) {
+                run.unread.retain(|(id, _)| id.0 != msg_id);
+            }
+        }
+        self.seen_lines = lines.len();
+
+        let mut events = Vec::new();
+        for (item_index, item) in items.iter().enumerate().skip(self.seen_items) {
+            let run = self.runs.entry(item.run).or_default();
+            let mut emit = |kind| {
+                events.push(Event {
+                    run: item.run,
+                    seq: Some(item.seq),
+                    kind,
+                })
+            };
+            // Only record's complete, masked results are safe to show.
+            let mut result = |id: &str, text: &str, how| {
+                emit(EventKind::ToolOutput {
+                    call_id: id.into(),
+                    text: text.into(),
+                });
+                emit(EventKind::ToolEnded {
+                    call_id: id.into(),
+                    how,
+                });
+            };
+            match &item.event {
+                Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
+                    for (block_index, block) in answer.blocks.iter().enumerate() {
+                        if matches!(block, Block::Call { .. }) {
+                            run.calls.push((item_index, block_index));
+                        }
                     }
                 }
-            }
-            Entry::Words(m) if !withdrawn.contains(&(item.run.0, m.id.0)) => {
-                run.unread.push((m.id, m.delivery))
-            }
-            Entry::Placed(id) => {
-                run.placed.insert(*id);
-            }
-            Entry::Loop(e @ (Input::Called { .. } | Input::Answered { .. })) => {
-                run.unread.retain(|(id, _)| !run.placed.contains(id));
-                if let Input::Called { kinds, .. } = e {
-                    run.kinds.extend_from_slice(kinds)
+                Entry::Words(m) if !self.withdrawn.contains(&(item.run.0, m.id.0)) => {
+                    run.unread.push((m.id, m.delivery))
                 }
-            }
-            Entry::Loop(Input::Allowed { id, rev }) => {
-                if let Some(start) = run.started(*id, *rev) {
-                    emit(start);
+                Entry::Placed(id) => {
+                    run.placed.insert(*id);
                 }
-            }
-            Entry::Question {
-                why,
-                id,
-                call_id,
-                call,
-            } => {
-                let proposed = usize::try_from(call.act.id)
-                    .ok()
-                    .and_then(|index| run.calls.get(index))
-                    .map_or(0, |(seq, _)| *seq);
-                emit(EventKind::Question {
-                    id: *id,
-                    call_id: call_id.clone(),
-                    call: call.clone(),
-                    proposed,
-                    reason: match why {
-                        QuestionWhy::Unknown => Reason::Unknown,
-                        QuestionWhy::Permission => Reason::Permission,
-                    },
-                });
-            }
-            Entry::QuestionClosed { id, yes } => {
-                emit(EventKind::QuestionClosed { id: *id, yes: *yes })
-            }
-            Entry::ToolResult { id, text, how, .. } | Entry::LateTool { id, text, how, .. } => {
-                result(id, text, *how)
-            }
-            Entry::ChildSettled(child) => {
-                let how = child_outcome(child.how);
-                result(&child.call_id, &child.result, how);
-            }
-            Entry::Retrying { after_ms, reason } => emit(EventKind::Retrying {
-                after_ms: *after_ms,
-                reason: reason.clone(),
-            }),
-            Entry::Shortened(s) => emit(EventKind::Shortened {
-                reason: s.reason.clone(),
-            }),
-            Entry::Used(receipt) => emit(EventKind::Used(receipt.clone())),
-            Entry::Ended { why, answer } => {
-                for (id, delivery) in run.unread.drain(..) {
-                    emit(EventKind::Unread {
-                        id,
-                        delivery,
-                        placed: run.placed.contains(&id),
+                Entry::Loop(e @ (Input::Called { .. } | Input::Answered { .. })) => {
+                    run.unread.retain(|(id, _)| !run.placed.contains(id));
+                    if let Input::Called { kinds, .. } = e {
+                        run.kinds.extend_from_slice(kinds)
+                    }
+                }
+                Entry::Loop(Input::Allowed { id, rev }) => {
+                    if let Some(start) = run.started(items, *id, *rev) {
+                        emit(start);
+                    }
+                }
+                Entry::Question {
+                    why,
+                    id,
+                    call_id,
+                    call,
+                } => {
+                    let proposed = run.proposed(items, call.act.id);
+                    emit(EventKind::Question {
+                        id: *id,
+                        call_id: call_id.clone(),
+                        call: call.clone(),
+                        proposed,
+                        reason: match why {
+                            QuestionWhy::Unknown => Reason::Unknown,
+                            QuestionWhy::Permission => Reason::Permission,
+                        },
                     });
                 }
-                emit(EventKind::Ended {
-                    why: why.clone(),
-                    answer: answer.clone(),
-                });
+                Entry::QuestionClosed { id, yes } => {
+                    emit(EventKind::QuestionClosed { id: *id, yes: *yes })
+                }
+                Entry::ToolResult { id, text, how, .. } | Entry::LateTool { id, text, how, .. } => {
+                    result(id, text, *how)
+                }
+                Entry::ChildSettled(child) => {
+                    let how = child_outcome(child.how);
+                    result(&child.call_id, &child.result, how);
+                }
+                Entry::Retrying { after_ms, reason } => emit(EventKind::Retrying {
+                    after_ms: *after_ms,
+                    reason: reason.clone(),
+                }),
+                Entry::Shortened(s) => emit(EventKind::Shortened {
+                    reason: s.reason.clone(),
+                }),
+                Entry::Used(receipt) => emit(EventKind::Used(receipt.clone())),
+                Entry::Ended { why, answer } => {
+                    for (id, delivery) in run.unread.drain(..) {
+                        emit(EventKind::Unread {
+                            id,
+                            delivery,
+                            placed: run.placed.contains(&id),
+                        });
+                    }
+                    emit(EventKind::Ended {
+                        why: why.clone(),
+                        answer: answer.clone(),
+                    });
+                }
+                _ => {}
             }
-            _ => {}
         }
+        self.seen_items = items.len();
+        events
     }
-    events
+}
+
+#[cfg(test)]
+pub(super) fn project(items: &[Item], lines: &[psyche_types::Json]) -> Vec<Event> {
+    Projector::default().advance(items, lines)
 }
 
 #[cfg(test)]
@@ -368,3 +398,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "events_tests.rs"]
+mod equiv_tests;

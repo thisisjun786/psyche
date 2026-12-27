@@ -121,7 +121,7 @@ impl Driver {
 
     pub(super) async fn after_entries(&mut self) -> Result<Vec<Entry>, Error> {
         let mut entries = Vec::new();
-        for settled in completed_answers(&self.session.items()?, self.session.run()) {
+        for settled in completed_answers(self.session.items()?, self.session.run()) {
             entries.extend(self.outlets().after_entries(settled).await?);
         }
         Ok(entries)
@@ -193,7 +193,7 @@ impl Driver {
                 // Recovery can return a deferred call to Proposed after a later
                 // sibling was approved. Its placeholder already keeps the order.
                 Mark::Started(_) | Mark::Ready(_) | Mark::Proposed
-                    if self.deferred(&items, &id, a)? =>
+                    if self.deferred(items, &id, a)? =>
                 {
                     continue;
                 }
@@ -270,15 +270,22 @@ impl Driver {
             }
         }
         self.settled().await?;
-        let items = self.session.items()?;
-        for (id, c) in self.calls()? {
-            if matches!(
-                self.run.acts[c.act.id as usize].1,
-                Mark::Waiting | Mark::Answered | Mark::Handed
-            ) && !self.deferred(&items, &id, c.act)?
-            {
-                self.session.record(Entry::Pending { id }).await?;
+        let pending = {
+            let items = self.session.items()?;
+            let mut ids = Vec::new();
+            for (id, c) in self.calls()? {
+                if matches!(
+                    self.run.acts[c.act.id as usize].1,
+                    Mark::Waiting | Mark::Answered | Mark::Handed
+                ) && !self.deferred(items, &id, c.act)?
+                {
+                    ids.push(id);
+                }
             }
+            ids
+        };
+        for id in pending {
+            self.session.record(Entry::Pending { id }).await?;
         }
         Ok(())
     }

@@ -127,22 +127,33 @@ impl PeerEntry {
         refs
     }
 
-    pub(super) fn decode(owner: &Owner, p: &Proposal) -> Option<Self> {
-        let entry: Self = serde_json::from_str(&p.body.0).ok()?;
+    /// Structural checks shared by the writer and durable projections.
+    pub fn valid_for(&self, owner: &Owner) -> bool {
         let mut events = HashSet::new();
         let mut lines = HashSet::new();
-        (entry.observer == owner.agent()
-            && [owner.agent(), owner.person()].contains(&entry.target.as_str())
-            && words(&entry.topic)
-            && words(&entry.text)
-            && entry.learned_at == moment(p.at)
-            && (2..=dream::LIMIT).contains(&entry.evidence.len())
-            && entry.evidence.iter().all(|e| {
-                words(&e.reason)
+        let mut records = HashSet::new();
+        self.observer == owner.agent()
+            && [owner.agent(), owner.person()].contains(&self.target.as_str())
+            && words(&self.topic)
+            && words(&self.text)
+            && (2..=dream::LIMIT).contains(&self.evidence.len())
+            && self.evidence.iter().all(|e| {
+                e.claim > 0
+                    && e.claim < e.deduction
+                    && records.insert(e.claim)
+                    && records.insert(e.deduction)
+                    && !e.line.id.starts_with("record:")
+                    && words(&e.reason)
                     && words(&e.experience)
                     && events.insert(&e.experience)
                     && lines.insert(&e.line.id)
             })
+    }
+
+    pub(super) fn decode(owner: &Owner, p: &Proposal) -> Option<Self> {
+        let entry: Self = serde_json::from_str(&p.body.0).ok()?;
+        (entry.valid_for(owner)
+            && entry.learned_at == moment(p.at)
             && entry
                 .sources()
                 .iter()

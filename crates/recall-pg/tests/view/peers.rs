@@ -6,9 +6,11 @@ use serde_json::json;
 fn entry(observer: &str, target: &str, n: u64) -> PeerEntry {
     serde_json::from_value(json!({
         "observer":observer, "target":target, "kind":"taste", "topic":"tea",
-        "text":format!("oolong {observer} {n}"), "confidence":"medium", "learned_at":12,
+        "text":format!("oolong {observer} {n}"), "confidence":"medium", "learned_at":20,
         "evidence":[{"claim":n-2,"deduction":n-1,"line":reference(&format!("line-{n}")),
-                     "session":"s","reason":"asked twice","experience":"shared tea"}]
+                     "session":"s","reason":"asked twice","experience":"shared tea"},
+                    {"claim":n-4,"deduction":n-3,"line":reference(&format!("other-{n}")),
+                     "session":"s","reason":"liked the scent","experience":"earlier tea"}]
     }))
     .unwrap()
 }
@@ -51,17 +53,17 @@ async fn peers_are_private_ordered_and_outside_search() {
     let b = &Owner::new("p", "peers", "b").unwrap();
     let other = &Owner::new("p", "elsewhere", "a").unwrap();
     let mut batch = Batch::default();
-    batch.upto.record = 9;
+    batch.upto.record = 15;
     for o in [a, b, other] {
         v.clear(o).await.unwrap();
         let agent = o.agent();
-        let first = (3, entry(agent, "friend", 3));
-        let last = (9, entry(agent, "friend", 9));
-        let own = (6, entry(agent, agent, 6));
+        let first = (5, entry(agent, o.person(), 5));
+        let last = (15, entry(agent, o.person(), 15));
+        let own = (10, entry(agent, agent, 10));
         let rows = vec![last.clone(), own.clone(), first.clone()];
         assert!(project(&v, o, Mark::default(), &batch, rows.clone()).await);
         assert!(!project(&v, o, Mark::default(), &batch, rows).await);
-        assert_eq!(entries(&v, o, "friend").await, [first, last]);
+        assert_eq!(entries(&v, o, o.person()).await, [first, last]);
         assert_eq!(entries(&v, o, agent).await, [own]);
         assert!(entries(&v, o, "unknown").await.is_empty());
         assert!(
@@ -118,7 +120,7 @@ async fn peers_are_private_ordered_and_outside_search() {
     let denied = tx
         .execute(
             r#"UPDATE psyche_recall.peer_entries
-               SET owner='["p","elsewhere","a"]',seq=20 WHERE seq=3"#,
+               SET owner='["p","elsewhere","a"]',seq=20 WHERE seq=5"#,
             &[],
         )
         .await
@@ -130,18 +132,18 @@ async fn peers_are_private_ordered_and_outside_search() {
     tx.rollback().await.unwrap();
     drop(db);
 
-    batch.upto.record = 12;
+    batch.upto.record = 20;
     let bad = JournalDelta {
         expected: v.mark(a).await.unwrap(),
-        peers: vec![(12, entry("b", "friend", 12))],
+        peers: vec![(20, entry("b", a.person(), 20))],
         ..Default::default()
     };
     assert!(v.apply_journal(a, &batch, &bad).await.is_err());
-    assert_eq!(v.mark(a).await.unwrap().record, 9);
+    assert_eq!(v.mark(a).await.unwrap().record, 15);
     v.clear(a).await.unwrap();
-    assert!(entries(&v, a, "friend").await.is_empty());
-    assert_eq!(entries(&v, b, "friend").await.len(), 2);
-    assert_eq!(entries(&v, other, "friend").await.len(), 2);
+    assert!(entries(&v, a, a.person()).await.is_empty());
+    assert_eq!(entries(&v, b, b.person()).await.len(), 2);
+    assert_eq!(entries(&v, other, other.person()).await.len(), 2);
 }
 
 #[tokio::test]
@@ -150,28 +152,28 @@ async fn peer_losses_survive_late_arrival_and_restore_replay() {
     let v = PgView::new(pool(), 2).await.unwrap();
     let o = &Owner::new("p", "peer-loss", "a").unwrap();
     let mut old = Batch::default();
-    old.upto.record = 18;
-    let mut peers: Vec<_> = (3..=18)
-        .step_by(3)
-        .map(|n| (n, entry("a", "b", n)))
+    old.upto.record = 30;
+    let mut peers: Vec<_> = (5..=30)
+        .step_by(5)
+        .map(|n| (n, entry("a", o.person(), n)))
         .collect();
     peers[4].1.evidence[0].line = Ref {
-        id: "line-12".into(),
+        id: "line-20".into(),
         revision: 2,
     };
     let keep = peers[4].clone();
     let loss = Batch {
         fallen: vec![
-            reference("record:3"),
-            reference("record:4"),
-            reference("record:8"),
+            reference("record:5"),
+            reference("record:6"),
+            reference("record:14"),
             Ref {
-                id: "line-18".into(),
+                id: "line-30".into(),
                 revision: 2,
             },
         ],
         upto: Mark {
-            record: 18,
+            record: 30,
             withdrawal: 1,
         },
         ..Default::default()
@@ -182,19 +184,22 @@ async fn peer_losses_survive_late_arrival_and_restore_replay() {
         v.clear(o).await.unwrap();
         if !late {
             assert!(project(&v, o, Mark::default(), &old, peers.clone()).await);
-            assert_eq!(entries(&v, o, "b").await, peers);
+            assert_eq!(entries(&v, o, o.person()).await, peers);
         }
         v.apply(o, &loss).await.unwrap();
         assert!(
-            v.retire(o, loss.upto, &[reference("line-12")])
+            v.retire(o, loss.upto, &[reference("line-20")])
                 .await
                 .unwrap()
         );
         if !late {
-            assert_eq!(entries(&v, o, "b").await, std::slice::from_ref(&keep));
+            assert_eq!(
+                entries(&v, o, o.person()).await,
+                std::slice::from_ref(&keep)
+            );
         }
         assert!(!project(&v, o, Mark::default(), &old, peers.clone()).await);
-        for record in [19, 20] {
+        for record in [31, 32] {
             let batch = Batch {
                 upto: Mark {
                     record,
@@ -203,7 +208,10 @@ async fn peer_losses_survive_late_arrival_and_restore_replay() {
                 ..Default::default()
             };
             assert!(project(&v, o, v.mark(o).await.unwrap(), &batch, peers.clone()).await);
-            assert_eq!(entries(&v, o, "b").await, std::slice::from_ref(&keep));
+            assert_eq!(
+                entries(&v, o, o.person()).await,
+                std::slice::from_ref(&keep)
+            );
         }
     }
 }
@@ -215,16 +223,16 @@ async fn supplemental_line_revisions_remove_peers_under_the_same_mark() {
     let o = &Owner::new("p", "peer-versions", "a").unwrap();
     v.clear(o).await.unwrap();
     let mut batch = Batch::default();
-    batch.upto.record = 3;
-    let mut original = line("line-3", 1);
+    batch.upto.record = 5;
+    let mut original = line("line-5", 1);
     let mut delta = JournalDelta::default();
     delta.include(reference("stretch"), std::slice::from_ref(&original.source));
-    delta.peers.push((3, entry("a", "b", 3)));
+    delta.peers.push((5, entry("a", o.person(), 5)));
     batch.said.push((original.clone(), vec![]));
     assert!(v.apply_journal(o, &batch, &delta).await.unwrap());
-    assert_eq!(entries(&v, o, "b").await, delta.peers);
+    assert_eq!(entries(&v, o, o.person()).await, delta.peers);
     original.source.revision += 1;
     assert!(v.supplement(o, batch.upto, &[original], &[]).await.unwrap());
-    assert!(entries(&v, o, "b").await.is_empty());
+    assert!(entries(&v, o, o.person()).await.is_empty());
     assert_eq!(v.mark(o).await.unwrap(), batch.upto);
 }

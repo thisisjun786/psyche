@@ -7,13 +7,13 @@ CREATE TABLE psyche_recall.peer_entries (
     owner text REFERENCES psyche_recall.marks,
     seq bigint CHECK (seq > 0),
     observer text NOT NULL CHECK ((owner::jsonb->>2 = observer) IS TRUE),
-    target text NOT NULL CHECK (target <> ''),
+    target text NOT NULL CHECK (target IN (observer,owner::jsonb->>1)),
     kind text NOT NULL CHECK (kind IN ('trait','taste','feeling','relationship')),
     topic text NOT NULL,
     text text NOT NULL,
     confidence text NOT NULL CHECK (confidence IN ('low','medium','high')),
     learned_at bigint NOT NULL,
-    evidence jsonb NOT NULL CHECK (jsonb_array_length(evidence) > 0),
+    evidence jsonb NOT NULL CHECK (jsonb_array_length(evidence) BETWEEN 2 AND 32),
     sources jsonb[] NOT NULL CHECK (cardinality(sources) > 0),
     PRIMARY KEY (owner,seq)
 );

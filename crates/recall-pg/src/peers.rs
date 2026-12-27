@@ -72,11 +72,12 @@ impl PgView {
 pub(super) async fn reconcile(
     tx: &Transaction<'_>,
     owner: &str,
-    observer: &str,
+    identity: &Owner,
     losses: bool,
     incoming: &[(u64, PeerEntry)],
     upto: u64,
 ) -> Result<(), Unsure> {
+    let observer = identity.agent();
     if losses {
         purge(tx, owner, observer).await?;
     }
@@ -88,8 +89,11 @@ pub(super) async fn reconcile(
     }
     let mut rows = Vec::with_capacity(incoming.len());
     for (seq, entry) in incoming {
-        if *seq > upto || entry.observer != observer {
-            return Err(unsure("invalid peer sequence or observer"));
+        if *seq > upto
+            || !entry.valid_for(identity)
+            || entry.evidence.iter().any(|e| e.deduction >= *seq)
+        {
+            return Err(unsure("invalid peer entry or sequence"));
         }
         let mut refs: Vec<_> = entry.sources().into_iter().map(|r| json!(r)).collect();
         refs.push(write::record(*seq));

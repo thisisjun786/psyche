@@ -197,7 +197,7 @@ impl PgView {
         peers::reconcile(
             &tx,
             &owner,
-            identity.agent(),
+            identity,
             falls && row.get(2),
             incoming,
             b.upto.record,

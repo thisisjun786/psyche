@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{Query, hints, parallel::until};
 use crate::mind::{
-    claim::Kind,
+    claim::{Kind, Moment},
     ports::{Hit, Item, View},
 };
 use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
@@ -64,6 +64,7 @@ type Search<'a> = BoxFuture<'a, Result<Vec<Hit>, Unsure>>;
 async fn direct(
     view: &dyn View,
     owner: &Owner,
+    known_by: Option<Moment>,
     pending: Search<'_>,
     limit: usize,
 ) -> Result<Vec<Hit>, Unsure> {
@@ -83,7 +84,7 @@ async fn direct(
         return Ok(hits);
     }
     let pages = view
-        .claims(owner, &ids)
+        .claims_at(owner, &ids, known_by)
         .await?
         .into_iter()
         .filter(|row| row.claim.kind == Kind::Page && row.claim.text.contains('\n'))
@@ -123,7 +124,7 @@ pub(super) async fn search(view: &dyn View, q: &Query<'_>, deadline: Instant) ->
         .map(|(path, pending)| {
             (
                 path,
-                Box::pin(direct(view, o, pending, limit)) as Search<'_>,
+                Box::pin(direct(view, o, s.known_by, pending, limit)) as Search<'_>,
             )
         })
         .collect();

@@ -389,8 +389,13 @@ impl View for MemoryView {
         self.search(owner, move |index| index.time(span, scope, limit))
     }
 
-    fn claims<'a>(&'a self, owner: &'a Owner, seqs: &'a [u64]) -> Reply<'a, Vec<Kept>> {
-        Box::pin(async move { self.read(owner, |index| index.kept(seqs)) })
+    fn claims_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        seqs: &'a [u64],
+        known_by: Option<Moment>,
+    ) -> Reply<'a, Vec<Kept>> {
+        Box::pin(async move { self.read(owner, |index| index.kept(seqs, known_by)) })
     }
 
     fn verdicts<'a>(&'a self, owner: &'a Owner, seqs: &'a [u64]) -> Reply<'a, Vec<(u64, Verdict)>> {

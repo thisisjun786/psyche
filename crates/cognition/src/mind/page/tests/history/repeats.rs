@@ -107,6 +107,59 @@ fn distinct_reports_do_not_multiply_an_event_total() {
     assert_eq!(p.text.matches("5 km").count(), 1);
 }
 
+fn decided(a: u64, b: u64, standing: Standing) -> Verdict {
+    Verdict {
+        earlier: record(a),
+        later: record(b),
+        standing,
+        boundary: None,
+        learned_at: NOW,
+    }
+}
+
+#[test]
+fn a_page_rests_on_decisions_whose_other_side_or_line_it_leaves_out() {
+    // The other side belongs to another subject, but the label depends on it.
+    for standing in [Standing::Undecided, Standing::Replaces(Why::Changed)] {
+        let mut m = relations(&["3 km", "5 km", "7 km"], Kind::Event);
+        match standing {
+            Standing::Undecided => m.fresh[0].undecided.push(20),
+            _ => m.fresh[0].replaced_by = Some(20),
+        }
+        m.verdicts.push((21, decided(1, 20, standing)));
+        m.verdicts.push((22, decided(2, 3, Standing::Together)));
+        let p = Page.settled(&m, NOW).claims.remove(0);
+        assert!(p.derived_from.contains(&record(21)), "{}", p.text);
+        assert!(!p.derived_from.contains(&record(22)));
+    }
+}
+
+#[test]
+fn a_page_rests_on_every_decision_that_merged_its_events() {
+    let repeat = |a, b| decided(a, b, Standing::Repeats);
+    // The same words, other words, and a chain through a folded report.
+    for (words, pairs) in [
+        ("3 km", vec![(1, 2)]),
+        ("3 km by the river", vec![(1, 2)]),
+        ("3 km", vec![(1, 2), (2, 3)]),
+    ] {
+        let mut m = relations(&["3 km", "3 km", "3 km", "5 km"], Kind::Event);
+        m.fresh[1].claim.text = words.into();
+        for (id, (a, b)) in (10..).zip(&pairs) {
+            m.verdicts.push((id, repeat(*a, *b)));
+        }
+        let p = Page.settled(&m, NOW).claims.remove(0);
+        for (id, _) in (10..).zip(&pairs) {
+            assert!(p.derived_from.contains(&record(id)), "{}", p.text);
+        }
+    }
+    // A repeat among events the page does not use adds nothing.
+    let mut m = relations(&["3 km", "5 km"], Kind::Event);
+    m.verdicts.push((10, repeat(8, 9)));
+    let p = Page.settled(&m, NOW).claims.remove(0);
+    assert_eq!(p.derived_from, [record(1), record(2)]);
+}
+
 #[test]
 fn a_new_repeat_link_preserves_different_steps_on_revision() {
     let page = revise_with_repeat(talks());

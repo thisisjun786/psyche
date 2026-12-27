@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Body, HashSet, Index, Item, Kept, Ref, Said, Standing};
+use super::{Body, HashSet, Index, Item, Kept, Moment, Ref, Said, Standing};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Kept {
@@ -53,24 +53,26 @@ impl Index {
                 }
             }
         }
-        let mut rows = self.kept(&seen.into_iter().collect::<Vec<_>>());
+        let mut rows = self.kept(&seen.into_iter().collect::<Vec<_>>(), None);
         Kept::order_versions(&mut rows, edges);
         rows
     }
 
-    pub(super) fn kept(&self, seqs: &[u64]) -> Vec<Kept> {
+    pub(super) fn kept(&self, seqs: &[u64], cutoff: Option<Moment>) -> Vec<Kept> {
         let mut requested = HashSet::new();
         let mut results = Vec::new();
         for &seq in seqs {
             let Some(original) = self.claim(seq) else {
                 continue;
             };
-            if !requested.insert(seq) {
+            if cutoff.is_some_and(|at| original.learned_at > at) || !requested.insert(seq) {
                 continue;
             }
             let mut undecided = BTreeSet::new();
             let mut repeats = BTreeSet::new();
-            for edge in self.standing(seq, None) {
+            let mut inline = false;
+            for edge in self.standing(seq, cutoff) {
+                inline |= edge.later == seq && edge.is_inline();
                 match edge.standing {
                     Standing::Undecided => {
                         undecided.insert(edge.peer(seq));
@@ -82,11 +84,14 @@ impl Index {
                 }
             }
             let mut claim = original.clone();
+            if cutoff.is_some() && !inline {
+                claim.replaces = None;
+            }
             claim.evidence.retain(|q| !self.fallen.contains(&q.line));
             results.push(Kept {
                 seq,
                 claim,
-                replaced_by: self.state(seq, original, None).successor,
+                replaced_by: self.state(seq, original, cutoff).successor,
                 undecided: undecided.into_iter().collect(),
                 repeats: repeats.into_iter().collect(),
             });

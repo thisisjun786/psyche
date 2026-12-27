@@ -11,7 +11,6 @@ mod pages;
 mod parallel;
 mod rank;
 mod render;
-mod snapshot;
 #[cfg(test)]
 mod tests;
 mod window;

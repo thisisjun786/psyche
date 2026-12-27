@@ -295,11 +295,16 @@ impl View for PgView {
     ) -> Reply<'a, bool> {
         Box::pin(self.fill(key(owner), expected, lines, vectors))
     }
-    fn claims<'a>(&'a self, owner: &'a Owner, seqs: &'a [u64]) -> Reply<'a, Vec<Kept>> {
-        Box::pin(self.kept(owner, seqs, false))
+    fn claims_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        seqs: &'a [u64],
+        known_by: Option<Moment>,
+    ) -> Reply<'a, Vec<Kept>> {
+        Box::pin(self.kept(owner, seqs, false, known_by))
     }
     fn versions<'a>(&'a self, owner: &'a Owner, seq: u64) -> Reply<'a, Vec<Kept>> {
-        Box::pin(async move { self.kept(owner, &[seq], true).await })
+        Box::pin(async move { self.kept(owner, &[seq], true, None).await })
     }
     fn verdicts<'a>(&'a self, owner: &'a Owner, seqs: &'a [u64]) -> Reply<'a, Vec<(u64, Verdict)>> {
         Box::pin(self.decisions(owner, seqs))

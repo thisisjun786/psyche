@@ -13,6 +13,10 @@ pub(super) struct Edge {
 }
 
 impl Edge {
+    pub(super) fn is_inline(&self) -> bool {
+        self.verdict.is_none()
+    }
+
     pub(super) fn peer(&self, id: u64) -> u64 {
         if self.earlier == id {
             self.later

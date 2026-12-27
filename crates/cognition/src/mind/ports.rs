@@ -217,6 +217,16 @@ pub trait View: Send + Sync {
         &'a self,
         owner: &'a Owner,
         seqs: &'a [u64],
+    ) -> BoxFuture<'a, Result<Vec<Kept>, Unsure>> {
+        self.claims_at(owner, seqs, None)
+    }
+    /// Claims and standing links known by the inclusive cutoff, or now for None.
+    /// Withdrawals apply at every cutoff. Return each requested row once, in request order.
+    fn claims_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        seqs: &'a [u64],
+        known_by: Option<Moment>,
     ) -> BoxFuture<'a, Result<Vec<Kept>, Unsure>>;
     /// Standing verdicts that touch any of these claims, each once, by record number. Reason, boundary and time are here.
     fn verdicts<'a>(

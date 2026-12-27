@@ -18,7 +18,7 @@ async fn write(seat: &dyn Commit, step: Step, proposals: Vec<Proposal>) -> Commi
     seat.commit(claim, proposals).await.unwrap()
 }
 
-async fn propose(seat: &dyn Commit, engine: &str, kinds: &[&str]) -> Committed {
+pub(super) async fn propose(seat: &dyn Commit, engine: &str, kinds: &[&str]) -> Committed {
     seat.start(engine).await.unwrap();
     let step = Step {
         engine: engine.into(),

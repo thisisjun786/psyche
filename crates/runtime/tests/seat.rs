@@ -6,6 +6,7 @@ use psyche_outlets::{
     seat_test::{Bench, block, broken},
 };
 use psyche_runtime::drive::seat::FileSeat;
+use std::fs;
 use tempfile::TempDir;
 
 struct Proof {
@@ -40,6 +41,76 @@ impl Bench for Proof {
 #[test]
 fn public_kit() {
     assert_eq!(broken(fresh), Vec::<&str>::new());
+}
+
+#[test]
+fn has_state_ignores_stages_and_never_creates_a_seat() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing/seat");
+    assert!(!FileSeat::has_state(&path).unwrap());
+    assert!(!path.parent().unwrap().exists());
+
+    let path = dir.path().join("seat");
+    let stage = path.with_added_extension("pending");
+    fs::write(&stage, b"{").unwrap();
+    assert!(!FileSeat::has_state(&path).unwrap());
+    assert!(!path.exists());
+    let legacy = include_bytes!("legacy-seat.json");
+    fs::write(&path, legacy).unwrap();
+    assert!(FileSeat::has_state(&path).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), legacy.as_slice());
+    assert_eq!(fs::read(stage).unwrap(), b"{");
+}
+
+#[test]
+fn has_state_counts_even_a_stopped_engine() {
+    let p = fresh();
+    let path = p.dir.path().join("seat");
+    assert!(!FileSeat::has_state(&path).unwrap());
+    block(p.seat.start("proof")).unwrap();
+    assert!(FileSeat::has_state(&path).unwrap());
+    block(p.seat.stop("proof")).unwrap();
+    assert!(FileSeat::has_state(&path).unwrap());
+}
+
+#[test]
+fn has_state_counts_each_persisted_field_in_isolation() {
+    use serde_json::{Value, json};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("seat");
+    let legacy: Value = serde_json::from_slice(include_bytes!("legacy-seat.json")).unwrap();
+    let empty = json!({"engines": {}, "sources": {}, "fence": 0, "pending": [], "records": []});
+    fs::write(&path, empty.to_string()).unwrap();
+    assert!(!FileSeat::has_state(&path).unwrap());
+    let work = &legacy["pending"][0]["work"];
+    for (field, value) in [
+        ("sources", json!({"hidden": null})),
+        ("fence", json!(1)),
+        ("pending", legacy["pending"].clone()),
+        ("records", legacy["records"].clone()),
+        (
+            "completed",
+            json!([{"last": 1, "work": work, "records": []}]),
+        ),
+        ("withdrawals", json!([["hidden", 0]])),
+    ] {
+        let mut state = empty.clone();
+        state[field] = value;
+        fs::write(&path, state.to_string()).unwrap();
+        assert!(FileSeat::has_state(&path).unwrap(), "{field}");
+    }
+}
+
+#[test]
+fn has_state_refuses_malformed_snapshots_without_repair() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("seat");
+    for malformed in ["", "{", "{}"] {
+        fs::write(&path, malformed).unwrap();
+        assert!(FileSeat::has_state(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), malformed);
+    }
 }
 
 impl psyche_runtime::drive::seat_test::Bench for Proof {

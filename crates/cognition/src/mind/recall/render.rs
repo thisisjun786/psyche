@@ -145,13 +145,12 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
     if c.fiction {
         value["fiction"] = json!(true);
     }
-    let mut end = c.held.to;
     if let Some(origin) = &c.origin {
         value["origin"] = json!(origin);
     }
-    if let Some((why, boundary)) = data.outgoing(row) {
+    if let Some((why, _)) = data.outgoing(row) {
         match why {
-            Why::Changed | Why::Ended => end = boundary.or(end),
+            Why::Changed | Why::Ended => {}
             Why::Corrected => value["status"] = json!("mistaken belief"),
             Why::Reread => value["status"] = json!("earlier interpretation"),
         }
@@ -165,7 +164,7 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
         }
         return value;
     }
-    for (key, date) in [("since", c.held.from), ("until", end)] {
+    for (key, date) in [("since", c.held.from), ("until", data.end(row))] {
         if let Some(at) = date {
             value[key] = json!(timestamp(at));
         }
@@ -226,6 +225,9 @@ impl Group {
                     let other = &data.claims[seq];
                     let c = &other.claim;
                     let mut peer = json!({"who":c.holder,"kind":c.kind});
+                    if let Some(origin) = &c.origin {
+                        peer["origin"] = json!(origin);
+                    }
                     if let Some(at) = c.said_at {
                         peer["said"] = json!(timestamp(at));
                     }

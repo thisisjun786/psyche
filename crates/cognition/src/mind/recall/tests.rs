@@ -232,6 +232,26 @@ fn trace_follows_indirect_roots_and_only_earlier_versions_across_gaps() {
     );
 }
 
+#[test]
+fn trace_keeps_the_support_of_a_predecessor_with_several_successors() {
+    let view = load(
+        [1, 5, 9, 13].map(|i| line(i, "line")).into(),
+        [(1, 1), (2, 5), (3, 9), (4, 13)]
+            .map(|(id, place)| (id, claim(place, "line")))
+            .into(),
+    );
+    for (old, new) in [(1, 2), (1, 3), (3, 4)] {
+        decide(&view, old, new, Standing::Replaces(Why::Changed), None);
+    }
+    let t = run(trace(&view, &owner("a"), 4)).unwrap();
+    assert_eq!(
+        t.versions.iter().map(|k| k.seq).collect::<Vec<_>>(),
+        [1, 3, 4]
+    );
+    let supported = |place| t.lines.iter().any(|l| l.source == line(place, "").source);
+    assert!([1, 9, 13].into_iter().all(supported));
+}
+
 struct Withdrawn(Ref);
 impl Withdrawals for Withdrawn {
     fn fallen<'a>(

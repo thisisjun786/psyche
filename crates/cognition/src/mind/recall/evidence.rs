@@ -18,29 +18,70 @@ pub struct Trace {
 /// Follow record references, including indirect evidence, without assuming
 /// consecutive sequence numbers. For inspection of the current view only.
 pub async fn trace(view: &dyn View, owner: &Owner, seq: u64) -> Result<Trace, Unsure> {
-    let mut history: BTreeMap<_, _> = view
-        .versions(owner, seq)
-        .await?
-        .into_iter()
-        .map(|k| (k.seq, k))
-        .collect();
-    let mut result = Trace::default();
-    let mut next = Some(seq);
-    let mut seen = BTreeSet::new();
-    while let Some(row) = next.and_then(|id| history.remove(&id)) {
-        next = previous(&row).or_else(|| {
-            history
-                .values()
-                .find(|k| k.replaced_by == Some(row.seq))
-                .map(|k| k.seq)
-        });
-        seen.insert(row.seq);
-        result.versions.push(row);
+    let mut versions = view.versions(owner, seq).await?;
+    // `replaced_by` names one successor, but a claim can have several.
+    // Walk the edges themselves to find every predecessor.
+    let ids: Vec<_> = versions.iter().map(|k| k.seq).collect();
+    let mut earlier = BTreeMap::<u64, Vec<u64>>::new();
+    for row in &versions {
+        earlier.entry(row.seq).or_default().extend(previous(row));
     }
-    result.versions.reverse();
+    if ids.len() > 1 {
+        for (_, v) in view.verdicts(owner, &ids).await? {
+            if matches!(v.standing, Standing::Replaces(_))
+                && let (Some(old), Some(new)) = (sequence(&v.earlier), sequence(&v.later))
+            {
+                earlier.entry(new).or_default().push(old);
+            }
+        }
+    }
+    let mut found = BTreeSet::new();
+    let mut pending = vec![seq];
+    while let Some(id) = pending.pop() {
+        if found.insert(id) {
+            pending.extend(earlier.remove(&id).unwrap_or_default());
+        }
+    }
+    versions.retain(|row| found.contains(&row.seq));
+    let result = Trace {
+        versions,
+        ..Trace::default()
+    };
+    support(view, owner, result, None).await
+}
+
+pub(super) async fn page_support(
+    view: &dyn View,
+    owner: &Owner,
+    row: &Kept,
+    cutoff: Option<Moment>,
+) -> Result<Trace, Unsure> {
+    if cutoff.is_none() {
+        return trace(view, owner, row.seq).await;
+    }
+    // Only the selected version's own citations can support its excerpt.
+    support(
+        view,
+        owner,
+        Trace {
+            versions: vec![row.clone()],
+            ..Trace::default()
+        },
+        cutoff,
+    )
+    .await
+}
+
+async fn support(
+    view: &dyn View,
+    owner: &Owner,
+    mut result: Trace,
+    cutoff: Option<Moment>,
+) -> Result<Trace, Unsure> {
+    let mut seen = result.versions.iter().map(|row| row.seq).collect();
     let mut frontier = parents(&result.versions, &mut seen);
     while !frontier.is_empty() {
-        let rows = view.claims(owner, &frontier).await?;
+        let rows = view.claims_at(owner, &frontier, cutoff).await?;
         frontier = parents(&rows, &mut seen);
         result.bases.extend(rows);
     }
@@ -52,6 +93,9 @@ pub async fn trace(view: &dyn View, owner: &Owner, seq: u64) -> Result<Trace, Un
         .collect();
     if !refs.is_empty() {
         result.lines = view.lines(owner, &refs, 1).await?;
+        if let Some(at) = cutoff {
+            result.lines.retain(|l| l.at <= at);
+        }
     }
     Ok(result)
 }
@@ -127,6 +171,24 @@ impl Evidence {
         })
     }
 
+    /// The earliest known end. A replacement can bring it forward, never extend it.
+    pub fn end(&self, row: &Kept) -> Option<Moment> {
+        let inline = match self.outgoing(row) {
+            Some((Why::Changed | Why::Ended, boundary)) => boundary,
+            _ => None,
+        };
+        self.verdicts
+            .values()
+            .filter(|v| {
+                matches!(v.standing, Standing::Replaces(Why::Changed | Why::Ended))
+                    && sequence(&v.earlier) == Some(row.seq)
+            })
+            .filter_map(|v| v.boundary)
+            .chain(inline)
+            .chain(row.claim.held.to)
+            .min()
+    }
+
     pub fn incoming(&self, row: &Kept) -> Option<Why> {
         previous(row)
             .and_then(|id| self.claims.get(&id))
@@ -174,16 +236,12 @@ impl Evidence {
         let mut seen = ids.clone();
         while !ids.is_empty() {
             let batch: Vec<_> = std::mem::take(&mut ids).into_iter().collect();
-            let mut rows = view.claims(q.owner, &batch).await?;
-            rows.retain(|row| known(row.claim.learned_at));
+            let rows = view.claims_at(q.owner, &batch, q.scope.known_by).await?;
             if rows.is_empty() {
                 continue;
             }
             let active: Vec<_> = rows.iter().map(|row| row.seq).collect();
             let verdicts = view.verdicts(q.owner, &active).await?;
-            if let Some(cutoff) = q.scope.known_by {
-                super::snapshot::as_of(&mut rows, &verdicts, cutoff);
-            }
             for (seq, v) in verdicts {
                 if !known(v.learned_at) || v.standing == Standing::Together {
                     continue;
@@ -237,8 +295,7 @@ impl Evidence {
             .collect();
         let mut bases = BTreeMap::new();
         while !frontier.is_empty() {
-            let mut rows = view.claims(q.owner, &frontier).await?;
-            rows.retain(|row| known(row.claim.learned_at));
+            let rows = view.claims_at(q.owner, &frontier, q.scope.known_by).await?;
             frontier = parents(&rows, &mut seen);
             bases.extend(rows.into_iter().map(|row| (row.seq, row)));
         }

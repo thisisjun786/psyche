@@ -168,6 +168,16 @@ impl Row {
 }
 
 impl State {
+    fn has_state(&self) -> bool {
+        !self.engines.is_empty()
+            || !self.sources.is_empty()
+            || self.fence != 0
+            || !self.pending.is_empty()
+            || !self.records.is_empty()
+            || !self.completed.is_empty()
+            || !self.withdrawals.is_empty()
+    }
+
     fn erase_fallen(&mut self) -> bool {
         let mut changed = false;
         for row in &mut self.records {
@@ -272,6 +282,12 @@ fn increment(n: u64) -> Result<u64, Unsure> {
 }
 
 impl FileSeat {
+    /// Check for persisted state without creating or upgrading the snapshot.
+    /// Only the reserved lock file may be created. The lock is released on return.
+    pub fn has_state(path: impl AsRef<Path>) -> Result<bool, Unsure> {
+        Snapshot::has_state(path.as_ref())
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Unsure> {
         Ok(Self {
             file: Snapshot::open(path.as_ref())?,

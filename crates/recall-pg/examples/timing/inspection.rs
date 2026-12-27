@@ -74,6 +74,14 @@ pub(super) async fn measure(v: &impl View) -> Result<()> {
     let at = Moment(i64::MAX);
     for q in 1..=100 {
         let n = q * 191;
+        let ids: Vec<_> = (0..100).map(|i| u64::from(n) + i * 1700).collect();
+        let cutoff = data::Record::new(0, 190_000)?.span().from;
+        let t = Instant::now();
+        let rows = v.claims_at(&o, &ids, cutoff).await.map_err(|e| e.0)?;
+        stamp("claims_at", t);
+        if !rows.iter().map(|r| r.seq).eq(ids) {
+            return Err("unexpected historical rows".into());
+        }
         let a = format!("place{n}");
         let b = format!("place{}", n * 4);
         for (name, w, steps) in [

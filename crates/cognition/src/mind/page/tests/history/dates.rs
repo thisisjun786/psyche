@@ -62,6 +62,7 @@ fn a_single_event_has_one_traceable_latest_history_line() {
         fresh: BTreeSet::from([1]),
         repeats: Default::default(),
         verdicts: vec![],
+        decisions: vec![],
         history: true,
     };
     let lines = draft.timeline(NOW);

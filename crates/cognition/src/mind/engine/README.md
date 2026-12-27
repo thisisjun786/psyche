@@ -161,6 +161,29 @@ If the sources change or the eight-second limit expires, omit the reaction.
 Run `python3 crates/cognition/src/mind/engine/crash/peer_live.py target/debug/psyche`
 after building both Core and the sibling worker to exercise this path.
 
+## Rank with a dedicated judgment model
+
+Bind `recall::TypedJudge` to one authenticated snapshot and pass it to
+`with_judge`. It asks about relevance, grounding, premise conflict and
+prompt injection separately. Relevance leads the order. Concrete evidence
+and a contradicted premise raise a passage, and a suspected injection
+lowers it. Nothing is removed, so only the note's size limit can leave out
+a lowered passage. Sharing a speaker with the best match only breaks ties.
+If any relevance answer is missing, the original order
+stands. A missing answer on another axis adds no opinion. Read each answer
+from `Ranked::advice`.
+
+For an extracted claim, the grounding question includes the current words
+around its citations. A claim without a citation, or with one that no
+longer resolves, is never sent and ranks behind the other judged passages.
+
+`TypedJudge::claim_advice` compares two claims that the ledger left
+undecided. It returns nothing if a rule already settles the pair or a
+citation is stale. It asks whether the cited words support each paraphrase,
+and only then sends the comparison. The result never writes a verdict.
+Live recall does not call it. A host calls it for the pair it wants to show
+or review, with a query bound to the same snapshot.
+
 ## Recover from an embedding model change
 
 `Heard` and `Opening` still index new text when the configured model name

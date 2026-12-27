@@ -90,6 +90,7 @@ impl JudgmentProvider for Script {
         Box::pin(async move {
             match self.0 {
                 "pending" => std::future::pending().await,
+                "late" => std::thread::sleep(std::time::Duration::from_millis(70)),
                 "racing" | "racing-outage" => tokio::task::yield_now().await,
                 "concurrent" if questions[0].id == 1 => std::future::pending().await,
                 "stale" => self.1.stale.store(true, SeqCst),
@@ -512,5 +513,132 @@ async fn simultaneous_cancellation_discards_advice_but_keeps_billing_and_health(
             host.alerts.load(SeqCst),
             usize::from(mode == "racing-outage")
         );
+    }
+}
+
+#[tokio::test]
+async fn independent_questions_split_on_each_snapshot_field_before_chunking() {
+    for change in 0..6 {
+        let (runner, host) = runner("vision");
+        let mut q = question(2);
+        match change {
+            0 => q.scope.owner = Owner::new("desk", "other", "agent").unwrap(),
+            1 => q.scope.visibility_scope = "shared".into(),
+            2 => q.scope.reference_timestamp = At(43),
+            3 => q.scope.source_revision += 1,
+            4 => q.scope.model_path = "jev".into(),
+            _ => q.scope.deadline = At(u64::MAX - 1),
+        }
+        let out = runner
+            .judge_independent(vec![question(1), q, question(3)], &Cancel::default())
+            .await;
+        let receipts = host.receipts.lock().unwrap();
+        assert_eq!(receipts[0].question_ids, [1, 3]);
+        if change == 3 {
+            assert_eq!(out, Err(JudgmentError::StaleRevision));
+            assert_eq!(receipts.len(), 1);
+        } else if change == 4 {
+            assert_eq!(out.unwrap()[1], Err(FallbackReason::Unconfigured));
+            assert_eq!(receipts.len(), 1);
+        } else {
+            assert!(out.unwrap().iter().all(Result::is_ok));
+            assert_eq!(receipts[1].question_ids, [2]);
+        }
+    }
+    let (runner, host) = runner("vision");
+    let mut dependent = question(4);
+    dependent.depends_on = Some(1);
+    assert_eq!(
+        runner
+            .judge_independent(vec![question(1), dependent], &Cancel::default())
+            .await,
+        Err(JudgmentError::InvalidRequest)
+    );
+    assert!(host.receipts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_already_billed_reply_after_the_deadline_cannot_be_used() {
+    let (runner, host) = runner("late");
+    let mut request = batch(1);
+    use std::time::{SystemTime, UNIX_EPOCH};
+    request.questions[0].scope.deadline = At(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 50);
+    let answers = runner.judge(request, &Cancel::default()).await.unwrap();
+    assert_eq!(answers, [Err(FallbackReason::TimedOut)]);
+    let receipts = host.receipts.lock().unwrap();
+    assert_eq!(receipts[0].usage.as_ref().unwrap().tokens.input, Some(1));
+    assert_eq!(
+        receipts[0].outcomes,
+        Ok(vec![Err(FallbackReason::TimedOut)])
+    );
+}
+
+#[tokio::test]
+async fn one_failed_call_spends_no_more_of_the_same_batch() {
+    for (mode, reason) in [
+        ("billed", FallbackReason::Transient),
+        ("pending", FallbackReason::TimedOut),
+    ] {
+        let (runner, host) = runner(mode);
+        let out = runner.judge(batch(5), &Cancel::default()).await.unwrap();
+        assert_eq!(out, vec![Err(reason); 5]);
+        assert_eq!(host.sends.load(SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_protected_value_in_any_group_stops_before_the_first_charge() {
+    let (runner, host) = runner("vision");
+    let mut later = question(2);
+    later.scope.visibility_scope = "shared".into();
+    later.primitive = Primitive::Choice {
+        options: vec!["password: spring882".into(), "other".into()],
+    };
+    assert_eq!(
+        runner
+            .judge_independent(vec![question(1), later], &Cancel::default())
+            .await,
+        Err(JudgmentError::InvalidRequest)
+    );
+    assert!(host.receipts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_withdrawal_is_checked_before_every_send_and_before_release() {
+    struct Seat(Arc<Host>, usize);
+    impl JudgmentHost for Seat {
+        fn is_current(&self, _: &JudgmentScope) -> bool {
+            true
+        }
+        fn is_standing<'a>(&'a self, _: &'a JudgmentScope) -> BoxFuture<'a, bool> {
+            Box::pin(async { self.0.sends.load(SeqCst) < self.1 })
+        }
+        fn record(&self, _: &JudgmentScope, _: &JudgmentReceipt) {}
+        fn alert_and_stop(&self, _: &JudgmentScope) {}
+    }
+    for sends in 0..=4 {
+        let host = Arc::<Host>::default();
+        let provider = Arc::new(Script("vision", host.clone()));
+        let runner = JudgmentRunner::new(Some(provider), Arc::new(Seat(host.clone(), sends)));
+        let result = runner.judge(batch(5), &Cancel::default()).await;
+        assert_eq!(host.sends.load(SeqCst), sends.min(3));
+        assert_eq!(result.is_ok(), sends == 4);
+        if sends < 4 {
+            assert_eq!(result, Err(JudgmentError::StaleRevision));
+        }
+
+        // The caller's own originals get the same checks.
+        let (runner, host) = self::runner("vision");
+        let standing =
+            || -> BoxFuture<'_, bool> { Box::pin(async { host.sends.load(SeqCst) < sends }) };
+        let result = runner
+            .judge_while(batch(5), &standing, &Cancel::default())
+            .await;
+        assert_eq!(host.sends.load(SeqCst), sends.min(3));
+        assert_eq!(result.is_ok(), sends == 4);
     }
 }

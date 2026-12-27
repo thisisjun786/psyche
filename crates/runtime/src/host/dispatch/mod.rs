@@ -79,7 +79,10 @@ pub struct Report<T> {
 pub type Notes = Vec<(String, Note)>;
 pub type Parts = Vec<(String, Instructions)>;
 
+type DeliveryRestore = dyn Fn(&psyche_types::SessionKey, &[(String, Note)]) + Send + Sync;
+
 pub struct Dispatcher {
+    pub(super) restore: Option<Box<DeliveryRestore>>,
     clock: Arc<dyn Clock>,
     instructing: Vec<Slot<Instructing>>,
     opening: Vec<Slot<Opening>>,
@@ -128,6 +131,7 @@ impl Dispatcher {
         let trials = &plugs.trials;
         Ok(Self {
             clock,
+            restore: None,
             instructing: slots(plugs.instructing, trials, &mut names)?,
             opening: slots(plugs.opening, trials, &mut names)?,
             heard: slots(plugs.heard, trials, &mut names)?,
@@ -139,6 +143,16 @@ impl Dispatcher {
             stopped: slots(plugs.stopped, trials, &mut names)?,
             uncertain: slots(plugs.uncertain, trials, &mut names)?,
         })
+    }
+
+    /// Replace a live collector's scratch index from retained journal notes.
+    /// The host must select only the names belonging to that collector.
+    pub fn with_delivery_restore(
+        mut self,
+        restore: impl Fn(&psyche_types::SessionKey, &[(String, Note)]) + Send + Sync + 'static,
+    ) -> Self {
+        self.restore = Some(Box::new(restore));
+        self
     }
 
     // These outlets share the same Entry::Note namespace. Shortening notes

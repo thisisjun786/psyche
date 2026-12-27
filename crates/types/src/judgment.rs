@@ -3,7 +3,7 @@
 use crate::{At, Owner, Usage};
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JudgmentScope {
     pub owner: Owner,
     pub visibility_scope: String,

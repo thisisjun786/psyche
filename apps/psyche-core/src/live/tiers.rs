@@ -9,7 +9,7 @@ pub(super) struct Tiers {
     pub budget: Arc<Budget>,
     gateway: Gateway,
     receipts: Arc<FileReceipts>,
-    hidden: Vec<String>,
+    pub(super) hidden: Vec<String>,
 }
 
 fn amount(name: &str) -> Result<Option<u64>, Failure> {

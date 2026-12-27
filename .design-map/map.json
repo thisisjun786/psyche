@@ -919,7 +919,7 @@
         "0034",
         "0035"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "An old note contradicts a correction. Moirai flags the conflict and Pieria suggests asking the user before relying on it.",
       "must_keep": [
@@ -933,7 +933,7 @@
         "일반 글쓰기 모델의 TextJudge가 낸 0/1을 전용 판정 확률로 대신 쓰는 방식",
         "선행 답에 의존하는 질문을 한꺼번에 보내거나 저널 기록 전에 전달 완료로 처리하는 방식"
       ],
-      "current_gap": "전용 모델 실연결과 짝지은 평가, 회상 기록 성공 후 전달 위치 갱신, 추출 근거 검사와 피에리아의 근거·스킬·위임·정정 판정이 남아 있다.",
+      "current_gap": "Advisory only. No dedicated model has been called live. Hosts observe turn advice and call claim_advice and Core::generalize themselves.",
       "evidence": [
         "typed-judgment-module-map"
       ],
@@ -981,7 +981,12 @@
       ],
       "issues": [
         305
-      ]
+      ],
+      "proof": {
+        "commit": "0f594dccf1ee7e26e511546712ba0abf20a62206",
+        "checked_at": "2026-12-28",
+        "evidence": "Workspace 2763 passed, 69 skipped. 20 doctests, 74 kit tests. Scope splits, redelivery, withdrawal, outage and flipped advice covered. Live writer pairs: tie and regression refused."
+      }
     },
     {
       "id": "pieria/role-prompt-assembly",

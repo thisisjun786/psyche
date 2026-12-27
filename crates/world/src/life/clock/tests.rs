@@ -1299,3 +1299,58 @@ fn generated_days_never_rewind_repeat_or_stay_open() {
         assert!(awake.is_empty(), "seed {seed}: {awake:?}");
     }
 }
+
+#[test]
+fn what_could_not_be_done_is_thought_about_with_the_rest_of_the_day() {
+    let s = setting();
+    let act = |hour: u64, what: &str| Attempt {
+        at: at(0, hour, 0),
+        until: at(0, hour + 1, 0),
+        place: "cafe".into(),
+        what: what.into(),
+        with: vec![],
+        plan: None,
+    };
+    let wake = Body::Wake(Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+        until: at(0, 23, 30),
+        tries: vec![act(12, "Draw the boat."), act(15, "Show the drawing.")],
+        plans: vec![],
+        read: vec![],
+        comments: vec![],
+        gave_up: false,
+    });
+    for (result, asked) in [
+        (Outcome::Went, false),
+        (Outcome::NotFree, true),
+        (Outcome::TooFar, true),
+        (Outcome::Closed, true),
+    ] {
+        let tick = Body::Tick(Tick {
+            at: at(0, 12, 0),
+            verdicts: vec![Verdict {
+                agent: "reed".into(),
+                attempt: act(12, "Draw the boat."),
+                result: result.clone(),
+                missed: vec![],
+            }],
+            sights: vec![],
+            encounters: vec![],
+        });
+        let life = fold(
+            &s,
+            &[
+                ("life/reed/0/wake".into(), at(0, 7, 30), wake.clone()),
+                ("tick/1".into(), at(0, 12, 0), tick),
+            ],
+        );
+        let news = life.unweighed.get("reed").cloned().unwrap_or_default();
+        assert_eq!(!news.is_empty(), asked, "{result:?}");
+        let told = life.known["reed"]
+            .iter()
+            .any(|k| news.contains(&k.seq) && k.what.ends_with(": Draw the boat."));
+        assert_eq!(told, asked, "{result:?}");
+    }
+}

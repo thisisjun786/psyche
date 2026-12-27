@@ -167,6 +167,10 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             for d in life.days.values_mut() {
                 d.tries.retain(|a| a.at != t.at);
             }
+            // What they still mean to do may lean on what just came to nothing.
+            for v in t.verdicts.iter().filter(|v| v.result != Outcome::Went) {
+                weigh(life, &v.agent, t.at, entry.seq);
+            }
         }
         Body::Sleep(s) => {
             if let Some(d) = life.days.get_mut(&s.agent)
@@ -231,16 +235,25 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 }
                 // What was said may settle what they still meant to do, or fill an empty day.
                 for side in &c.sides {
-                    if life.days.get(&side.agent).is_some_and(|d| {
-                        d.awake && (!d.tries.is_empty() || d.until >= c.until + HOUR)
-                    }) {
-                        let news = life.unweighed.entry(side.agent.clone()).or_default();
-                        news.push(entry.seq);
-                    }
+                    weigh(life, &side.agent, c.until, entry.seq);
                 }
             }
         }
         Body::Open(_) | Body::Turn(_) | Body::Chat(_) => {}
+    }
+}
+
+/// Has them think again about what is left of their day, if anything is.
+fn weigh(life: &mut Life, agent: &str, at: Ms, seq: Seq) {
+    if life
+        .days
+        .get(agent)
+        .is_some_and(|d| d.awake && (!d.tries.is_empty() || d.until >= at + HOUR))
+    {
+        let news = life.unweighed.entry(agent.into()).or_default();
+        if news.last() != Some(&seq) {
+            news.push(seq);
+        }
     }
 }
 

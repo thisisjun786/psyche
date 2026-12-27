@@ -123,6 +123,13 @@ Keep the local ledger and use one embedding model per database. Ingest and
 withdrawal commit locally first. Repeat the command after a database error
 to catch up. Search also catches up before recall.
 
+The CLI checks the projection's embedding model and vector dimension
+before checking its position. If they differ or the stored vectors have
+no known model, rebuild the projection from the ledger with the matching
+encoder before writing vectors. A live conversation can still use text
+matches when a projection needs rebuilding. CLI search reports the
+incompatibility instead of returning a partial ranking.
+
 ## Reading the output
 
 `search` returns `text` exactly as used by `answer`. It joins `opening`

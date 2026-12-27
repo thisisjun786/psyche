@@ -2,7 +2,7 @@
 //! The view is disposable. Vectors are local to a ledger and a named model.
 use crate::ledger::{Ledger, reference};
 use anyhow::{Result, anyhow, ensure};
-use psyche_cognition::mind::ports::{Batch, Embed, Use, View};
+use psyche_cognition::mind::ports::{Batch, Embed, EmbeddingSpace, Use, View};
 use psyche_embed::{LocalEmbed, LocalJudge};
 use psyche_outlets::{Cancel, Owner};
 use rusqlite::{OptionalExtension, params};
@@ -15,6 +15,8 @@ use std::{
 
 #[cfg(feature = "test-embed")]
 mod fixture;
+#[cfg(all(test, feature = "test-embed"))]
+mod tests;
 
 pub struct Models {
     cache: PathBuf,
@@ -131,6 +133,14 @@ pub fn bind(ledger: &Ledger, embed: &dyn Embed) -> Result<()> {
 pub async fn project(ledger: &mut Ledger, embed: &dyn Embed, view: &dyn View) -> Result<Owner> {
     let owner = ledger.owner()?;
     bind(ledger, embed)?;
+    let space = view
+        .bind_embedding(&owner, embed.name(), embed.dims())
+        .await
+        .map_err(|_| anyhow!("cannot bind projection embedding model"))?;
+    ensure!(
+        space == EmbeddingSpace::Compatible,
+        "unknown or incompatible embedding model or dimension; rebuild the projection before writing vectors"
+    );
     let from = view
         .mark(&owner)
         .await

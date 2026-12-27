@@ -209,6 +209,7 @@ impl Bridge {
         host: Arc<dyn psyche_runtime::judgment::JudgmentHost>,
     ) -> psyche_runtime::judgment::JudgmentRunner {
         psyche_runtime::judgment::JudgmentRunner::new(Some(provider), host)
+            .with_hidden(self.exclusions.hidden().to_vec())
             .with_budget(self.budget.clone())
     }
 
@@ -450,14 +451,10 @@ impl Bridge {
             Request::History { .. } => {
                 // Entries includes private records. Use it only to exclude unavailable lines.
                 let history = self.journal.history()?;
-                let withdrawn = self.journal.db.entries(&self.journal.key)?.withdrawn;
+                let entries = self.journal.db.entries(&self.journal.key)?;
                 Event::History {
                     id,
-                    messages: history
-                        .into_iter()
-                        .filter(|item| !withdrawn.contains(&item.seq))
-                        .filter_map(visible)
-                        .collect(),
+                    messages: visible_history(history, &entries),
                 }
             }
             Request::Forget { seq, .. } => {
@@ -546,6 +543,27 @@ pub(crate) fn user_source(
         .filter(|item| matches!(item.event, Entry::Words(_)) && !entries.withdrawn.contains(&seq))
         .ok_or(Error::Invalid("User message unavailable."))?;
     Ok(crate::evidence::source(key, item, &entries.origins))
+}
+
+fn visible_history(history: Vec<Item>, entries: &Entries) -> Vec<VisibleMessage> {
+    // The model response may have been saved before a worker stopped the run.
+    // Only the final record confirms release. Keep text from public history.
+    let released: std::collections::HashSet<_> = entries
+        .items
+        .iter()
+        .filter_map(|item| match &item.event {
+            Entry::Ended {
+                answer: Some(text), ..
+            } if !text.is_empty() => Some(item.run),
+            _ => None,
+        })
+        .collect();
+    history
+        .into_iter()
+        .filter(|item| !entries.withdrawn.contains(&item.seq))
+        .filter(|item| !matches!(item.event, Entry::Answer { .. }) || released.contains(&item.run))
+        .filter_map(visible)
+        .collect()
 }
 
 fn visible(item: Item) -> Option<VisibleMessage> {
@@ -696,6 +714,50 @@ impl Connection for Bridge {
 mod tests {
     use super::*;
     use psyche_types::{Message, Owner};
+
+    #[test]
+    fn history_waits_for_release_and_never_publishes_a_stopped_answer() {
+        let saved = Item {
+            seq: 1,
+            revision: 1,
+            at: At(100),
+            run: RunId(1),
+            event: Entry::Answer {
+                request: 1,
+                attempt: 1,
+                answer: psyche_types::Answer {
+                    blocks: vec![Block::Text("held".into())],
+                    end: Some(psyche_types::Stop::Done),
+                    native_stop: None,
+                },
+            },
+        };
+        let mut entries = Entries {
+            items: vec![saved.clone()],
+            utc_offsets: vec![],
+            origins: vec![],
+            withdrawn: Default::default(),
+            launches: vec![],
+        };
+        let show = |entries: &Entries| visible_history(vec![saved.clone()], entries);
+        assert!(show(&entries).is_empty());
+        entries.items.push(Item {
+            seq: 2,
+            event: Entry::Ended {
+                why: "Stopped".into(),
+                answer: None,
+            },
+            ..saved.clone()
+        });
+        assert!(show(&entries).is_empty());
+        entries.items[1].event = Entry::Ended {
+            why: "Answer".into(),
+            answer: Some("held".into()),
+        };
+        assert_eq!(show(&entries)[0].text, "held");
+        entries.withdrawn.insert(saved.seq);
+        assert!(show(&entries).is_empty());
+    }
 
     #[test]
     fn journal_path_errors_reach_the_caller_without_arbitrary_details() {

@@ -229,7 +229,11 @@ async fn transient_failure_charges_reported_usage_once() {
 #[tokio::test]
 async fn judgment_prompts_are_masked_before_the_provider_sees_them() {
     let (runner, host) = runner("vision");
-    let runner = runner.with_hidden(vec!["restricted term".into()]);
+    let dir = tempfile::tempdir().unwrap();
+    let budget = one_call_budget(&dir);
+    let runner = runner
+        .with_hidden(vec!["restricted term".into()])
+        .with_budget(budget.clone());
     let mut request = batch(2);
     request.questions[0].prompt = [
         "Compare restricted term\npassword: spring882\n4111 1111 ",
@@ -239,6 +243,7 @@ async fn judgment_prompts_are_masked_before_the_provider_sees_them() {
     ]
     .concat();
     runner.judge(request, &Cancel::default()).await.unwrap();
+    assert_eq!(budget.totals(Task::Judgment).tokens, 2);
     let sent = host.sent.lock().unwrap();
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[1], question(2));

@@ -48,6 +48,10 @@ impl Exclusions {
         Ok(this)
     }
 
+    pub(crate) fn hidden(&self) -> &[String] {
+        &self.hidden
+    }
+
     // User-provided summaries are another durable input. Their contents
     // cannot release a rule or authorize a transient model send.
     pub(crate) fn summary(&self, text: String) -> Result<String, &'static str> {

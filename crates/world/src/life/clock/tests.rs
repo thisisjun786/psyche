@@ -978,6 +978,38 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
             ],
             vec![(true, 840, 900), (false, 930, 960), (false, 960, 980)],
         ),
+        // What was put off until another date is still no date.
+        (
+            vec![
+                own("cafe", 835, 870),
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("cafe", 920, 980)
+                },
+            ],
+            vec![(true, 840, 900), (true, 920, 980), (false, 980, 1015)],
+        ),
+        // A date is only cut short by what does follow it.
+        (
+            vec![
+                own("cafe", 860, 900),
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 905, 965)
+                },
+            ],
+            vec![(true, 840, 900), (true, 905, 965), (false, 985, 1025)],
+        ),
+        (
+            vec![
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 1320, 1380)
+                },
+                own("cafe", 1365, 1380),
+            ],
+            vec![(true, 840, 900), (true, 1320, 1380)],
+        ),
         // And time to get away from it.
         (
             vec![own("cafe", 855, 930)],

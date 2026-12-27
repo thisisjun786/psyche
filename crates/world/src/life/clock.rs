@@ -378,7 +378,9 @@ pub(super) fn lay(
     let mut dates = dates.into_iter().peekable();
     let mut day: Vec<Attempt> = vec![];
     'next: for mut a in ordinary {
-        let length = a.until - a.at;
+        let (wanted, length) = (a.at, a.until - a.at);
+        // The date it ends, and when that would have ended.
+        let mut cut: Option<(usize, Ms)> = None;
         // Once the way there has eaten nearly all of it, all of it comes later.
         let begin = |a: &mut Attempt, ready: Ms| {
             a.at = a.at.max(ready.div_ceil(60_000) * 60_000);
@@ -387,6 +389,7 @@ pub(super) fn lay(
             }
         };
         while let Some(date) = dates.peek_mut() {
+            let whole = date.until;
             let after = date
                 .until
                 .saturating_add(setting.travel(&date.place, &a.place));
@@ -407,13 +410,17 @@ pub(super) fn lay(
                 begin(&mut a, after);
             } else if a.at == date.at {
                 // The date itself, listed once more.
-                if a.place == date.place {
+                if a.at == wanted && a.place == date.place {
                     continue 'next;
                 }
                 begin(&mut a, after);
             } else if a.at < date.until {
                 begin(&mut a, date.at.saturating_add(SOON));
                 date.until = date.until.min(a.at);
+            }
+            // It follows this date now, not the one before.
+            if let Some((i, until)) = cut.replace((day.len(), whole)) {
+                day[i].until = until;
             }
             place.clone_from(&date.place);
             free = date.until;
@@ -426,6 +433,9 @@ pub(super) fn lay(
             place.clone_from(&a.place);
             free = a.until;
             day.push(a);
+        } else if let Some((i, until)) = cut {
+            day[i].until = until;
+            free = until;
         }
     }
     day.extend(dates);

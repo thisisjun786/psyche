@@ -61,4 +61,47 @@ For each case, including after resume, rebuild `adaptation::Core` from current d
 
 Call `Phrasing::render` only after deciding the work. Pass the worker only the result of `worker_input` for that worker's grant. Keep the owner's voice, private material and mood outside the worker request.
 
+## Ask about one open decision
+
+`decision::question` picks at most one decision to ask about: the one whose review date is oldest within the reader's owner, seat and project. It is a pure function. It records nothing, sends nothing and never mentions what it left out.
+
+```rust
+use psyche_behavior::decision::{Choice, Entry, Reader, question};
+use psyche_outlets::{Owner, outlets::SourceRef};
+
+let owner = Owner::new("harbor", "account", "agent").unwrap();
+let reader = Reader { owner: &owner, seat: "desk", project: "shop" };
+let entries = [Entry {
+    owner: &owner,
+    seat: "desk",
+    project: "shop",
+    source: SourceRef { id: "line-7".into(), revision: 1 },
+    text: "Which payment provider do we use?",
+    review_due_at: 1_700_000_000_000,
+}];
+let asked = question(reader, &entries, |source| source.id == "line-7").unwrap();
+assert_eq!(asked.options, [Choice::Confirm, Choice::KeepDeferred, Choice::Discard]);
+```
+
+Pieria does not depend on Moirai. A trusted host that links both connects them:
+
+1. Authenticate the session and build `Reader` from it, never from model text or request fields.
+2. Read the stored decisions under the database's row-level security. Drop withdrawn sources.
+3. Keep those where `psyche_cognition::mind::decision::Decision::eligible(now, exempt)` is true. `exempt` marks a pinned or permanent record. Pieria cannot check this again.
+4. Build one `Entry` for each. `review_due_at` is `Decision::review_due_at().0`, in milliseconds since 1970. Copy the owner, seat and project from the stored row, never from the reader.
+5. Call `question`. `allows` must confirm that everyone who will see the question can read that exact, current source revision.
+6. Show `text` and the three options, and keep `source` with the pending question. Treat the text as data. If a note carries it to the model instead, set `Note.from` to that source so that a withdrawal removes it.
+7. Map what happened to an event. Recheck the scope, permission and source, then call `Decision::apply(event, now, exempt)`. Save the decision only if it returns true.
+
+| What happened | `psyche_cognition::mind::decision::Event` |
+| --- | --- |
+| Selected, put in a model request, or delivery failed | None. The decision stays eligible. |
+| Delivery uncertain | None until the host finds the receipt. |
+| A receipt shows that the user got the question | `Delivered { at }` with the receipt's time |
+| `Choice::Confirm` | `Confirm` |
+| `Choice::KeepDeferred` | `KeepDeferred` |
+| `Choice::Discard` | `Discard` |
+
+An answer does not replace the receipt. If both arrive together, apply `Delivered` first, since a settled decision takes no more events. Saving the lifecycle must not change the source's revision, or a pending answer loses the question it belongs to.
+
 Run `cargo test --locked -p psyche-behavior` from the workspace root.

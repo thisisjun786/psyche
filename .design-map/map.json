@@ -1290,6 +1290,7 @@
         ".github/workflows/ci.yml",
         ".github/workflows/auto-revert.yml",
         ".github/workflows/lint-workflows.yml",
+        ".github/workflows/review-gate.yml",
         ".github/workflows/verify-card.yml",
         ".github/workflows/scope-canary.yml",
         "scripts/ci/psyche_lanes.py",

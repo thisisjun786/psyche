@@ -1,0 +1,25 @@
+name: Review Gate
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: review-gate-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Review
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: thisisjun786/design-map/.github/workflows/reusable-review-gate.yml@ab01f036067d838284f35c329e08f266fe86dcb1 # v0.1.0
+    with:
+      design_map_ref: ab01f036067d838284f35c329e08f266fe86dcb1
+      skip_label: skip-review-gate
+      timeout_seconds: 600
+      poll_interval_seconds: 15

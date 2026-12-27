@@ -281,6 +281,51 @@ fn an_existing_quote_leaves_the_last_slot_for_a_new_range() {
 }
 
 #[test]
+fn a_private_delivery_does_not_suppress_a_public_note_from_the_same_source() {
+    for text in ["report", "quote", "25"] {
+        let private = offer("memory", text, &["page"]);
+        let mut public = private.clone();
+        public.1.seen = Seen::Everyone;
+        let offers = [private.clone(), public.clone(), public.clone()];
+        assert_eq!(
+            assembler(100).select(&input(), request(), &[private], &offers),
+            Ok(vec![1]),
+            "{text}"
+        );
+        assert_eq!(
+            assembler(100).select(&input(), request(), &[], &offers),
+            Ok(vec![0, 1]),
+            "{text}"
+        );
+        assert_eq!(
+            assembler(100).select(&input(), request(), &[public], &offers[1..]),
+            Ok(vec![]),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_public_duty_requires_space_but_an_older_public_correction_stays_obsolete() {
+    let private = [
+        offer("desk", "report", &["duty"]),
+        offer("memory", "25", &["new"]),
+    ];
+    let mut public = [private[0].clone(), offer("memory", "20", &["old"])];
+    for (_, note) in &mut public {
+        note.seen = Seen::Everyone;
+    }
+    assert_eq!(
+        assembler(7).select(&input(), request(), &private, &public),
+        Err(NeedsCompaction)
+    );
+    assert_eq!(
+        assembler(8).select(&input(), request(), &private, &public),
+        Ok(vec![0])
+    );
+}
+
+#[test]
 fn a_retained_sourceless_obligation_leaves_room_for_omitted_evidence() {
     let report = offer("desk", "report", &[]);
     let notes = [report.clone(), offer("desk", "day", &[])];

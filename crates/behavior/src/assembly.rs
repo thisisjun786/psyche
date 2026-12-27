@@ -58,6 +58,27 @@ pub struct Assembler<'a> {
 
 type Provenance<'a> = Vec<(&'a SourceRef, Option<(u32, u32)>)>;
 
+#[derive(Default)]
+struct Correction {
+    model_only: Option<u64>,
+    everyone: Option<u64>,
+}
+
+impl Correction {
+    // A newer revision supersedes both audiences. The current revision
+    // can still be offered once to each audience.
+    fn record(&mut self, version: u64, seen: Seen) -> bool {
+        if self.model_only.max(self.everyone) > Some(version) {
+            return false;
+        }
+        let current = match seen {
+            Seen::ModelOnly => &mut self.model_only,
+            Seen::Everyone => &mut self.everyone,
+        };
+        current.replace(version) != Some(version)
+    }
+}
+
 fn snapshot<'a>(plug: &'a str, note: &'a Note) -> (&'a str, &'a str, bool) {
     (plug, &note.text, note.seen == Seen::Everyone)
 }
@@ -123,9 +144,8 @@ impl SelectNotes for Assembler<'_> {
 
         // Replayed notes can outlive the collector that originally offered
         // them. Keep their correction versions and exact quote ranges.
-        let mut corrected = BTreeMap::<String, u64>::new();
-        let mut provenance = BTreeSet::new();
-        let mut texts = BTreeSet::new();
+        let mut corrected = BTreeMap::<String, Correction>::new();
+        let mut texts = BTreeMap::<_, BTreeSet<_>>::new();
         let mut snapshots = BTreeSet::new();
         let mut changed = BTreeSet::new();
         if !ranked.is_empty() {
@@ -143,14 +163,16 @@ impl SelectNotes for Assembler<'_> {
                         snapshots.insert(snapshot(plug, note));
                     }
                 } else {
-                    texts.insert((&note.text, sources.clone()));
-                    provenance.insert(sources);
+                    texts
+                        .entry((note.seen == Seen::Everyone, sources))
+                        .or_default()
+                        .insert(&note.text);
                 }
                 if let Priority::Correction { subject, version } = priority {
                     corrected
                         .entry(subject)
-                        .and_modify(|v| *v = (*v).max(version))
-                        .or_insert(version);
+                        .or_default()
+                        .record(version, note.seen);
                 }
             }
         }
@@ -159,30 +181,29 @@ impl SelectNotes for Assembler<'_> {
         for (i, priority, sources) in ranked {
             let (plug, note) = &candidates[i];
             let optional = matches!(priority, Priority::Optional { .. });
-            if let Priority::Correction { subject, version } = priority {
-                if corrected
-                    .get(&subject)
-                    .is_some_and(|&current| current >= version)
-                {
-                    continue;
-                }
-                corrected.insert(subject, version);
+            if let Priority::Correction { subject, version } = priority
+                && !corrected
+                    .entry(subject)
+                    .or_default()
+                    .record(version, note.seen)
+            {
+                continue;
             }
-            // Distinct duties can share a source. Do not let an ordinary
-            // paraphrase displace a duty or repeat its provenance.
+            // Within one visibility, distinct duties can share a source
+            // but optional paraphrases cannot repeat its provenance.
             if sources.is_empty() {
                 if !snapshots.insert(snapshot(plug, note)) {
                     continue;
                 }
-            } else if !texts.insert((&note.text, sources.clone())) {
-                continue;
-            }
-            let repeated = !sources.is_empty() && !provenance.insert(sources);
-            if optional {
-                if repeated {
+            } else {
+                let prior = texts
+                    .entry((note.seen == Seen::Everyone, sources))
+                    .or_default();
+                if (optional && !prior.is_empty()) || !prior.insert(&note.text) {
                     continue;
                 }
-            } else {
+            }
+            if !optional {
                 required += 1;
             }
             chosen.push(i);

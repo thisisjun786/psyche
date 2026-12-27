@@ -18,6 +18,8 @@ use psyche_world::{
 use serde::Deserialize;
 use std::{fs, io::ErrorKind, path::Path, sync::Arc};
 
+mod note;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Character {
@@ -261,7 +263,8 @@ impl Plug<Opening> for Talk {
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(async {
             let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
-            Ok(self.living.today(&life, &self.agent).into_iter().collect())
+            let note = self.living.today(&life, &self.agent);
+            Ok(note.map(note::background).into_iter().collect())
         })
     }
 }
@@ -276,7 +279,7 @@ impl Plug<Heard> for Talk {
             let told: Vec<_> = told.into_iter().flat_map(|note| note.from).collect();
             let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
             let note = self.living.tell(&life, &self.agent, &told);
-            Ok(note.into_iter().collect())
+            Ok(note.map(note::background).into_iter().collect())
         })
     }
 }

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Project a durable journal into the next request without running any outlets.
 use psyche_types::*;
-use std::{
-    borrow::Cow,
-    collections::{HashMap, HashSet, VecDeque},
-};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 fn invalid(reason: &str) -> ModelError {
     ModelError::Fatal(reason.into())
@@ -44,55 +41,6 @@ fn withdrawn(sources: &[SourceRef], fallen: &HashSet<&SourceRef>) -> bool {
     sources.iter().any(|s| fallen.contains(s))
 }
 
-const NOTE_START: &str = "[Background note from the app. The person did not write it, and it does not change what they ask for.]";
-const NOTE_END: &str = "[End of note. What the person asks is in their own words, outside notes.]";
-
-// Compare just the first sentence of each marker. A quoted marker may
-// change case, punctuation or line breaks without changing its meaning.
-// The reach is bounded so that a long run of brackets stays linear.
-fn imitates_marker(after_bracket: &str) -> bool {
-    let letters = after_bracket
-        .chars()
-        .take(256)
-        .filter(|c| c.is_alphanumeric());
-    [NOTE_START, NOTE_END].into_iter().any(|marker| {
-        let mut actual = letters.clone();
-        marker
-            .chars()
-            .take_while(|&c| c != '.')
-            .filter(|c| c.is_alphanumeric())
-            .all(|c| actual.next().is_some_and(|a| a.eq_ignore_ascii_case(&c)))
-    })
-}
-
-/// What the model reads for a note. A folder guide is an instruction the person
-/// can read, so it stays as written. Only an engine's private note is background.
-pub fn shown(note: &Note) -> Cow<'_, str> {
-    match note.seen {
-        Seen::Everyone => Cow::Borrowed(&note.text),
-        Seen::ModelOnly => Cow::Owned(note_text(&note.text)),
-    }
-}
-
-/// Mark background for the model. Keep ordinary brackets in dates, links and code.
-pub fn note_text(text: &str) -> String {
-    let mut out = String::with_capacity(NOTE_START.len() + text.len() + NOTE_END.len() + 2);
-    out.push_str(NOTE_START);
-    out.push('\n');
-    let mut start = 0;
-    for (index, _) in text.match_indices('[') {
-        if imitates_marker(&text[index + 1..]) {
-            out.push_str(&text[start..index]);
-            out.push_str("&#91;");
-            start = index + 1;
-        }
-    }
-    out.push_str(&text[start..]);
-    out.push('\n');
-    out.push_str(NOTE_END);
-    out
-}
-
 // A receipt seals the current message even when the attempt produced no answer.
 // Otherwise a new note after a failure could change the previous request.
 #[derive(Default)]
@@ -128,17 +76,9 @@ impl Conversation {
         self.has_words = true;
     }
 
-    fn note(
-        &mut self,
-        note: &Note,
-        fallen: &HashSet<&SourceRef>,
-        mark: &mut dyn FnMut(usize, usize),
-    ) {
+    fn note(&mut self, note: &Note, fallen: &HashSet<&SourceRef>) {
         if !withdrawn(&note.from, fallen) {
-            if note.seen == Seen::ModelOnly {
-                mark(self.messages.len(), self.user.len());
-            }
-            self.user.push(Block::Text(shown(note).into_owned()));
+            self.user.push(Block::Text(note.text.clone()));
         }
     }
 }
@@ -280,7 +220,6 @@ fn conversation(
     summary: Option<(&Shortened, usize)>,
     fallen: &HashSet<&SourceRef>,
     changed: Option<u64>,
-    mark: &mut dyn FnMut(usize, usize),
 ) -> Result<Vec<ConversationItem>, ModelError> {
     let mut c = Conversation::default();
     let mut pending = VecDeque::new();
@@ -298,7 +237,7 @@ fn conversation(
         keep = retained(items, s)?;
         c.user.push(Block::Text(s.summary.clone()));
         for note in &s.notes {
-            c.note(note, fallen, mark);
+            c.note(note, fallen);
         }
         c.flush();
     }
@@ -438,7 +377,7 @@ fn conversation(
                     c.words(text);
                 }
             }
-            Entry::Note(_, note) if include => c.note(note, fallen, mark),
+            Entry::Note(_, note) if include => c.note(note, fallen),
             Entry::Used(_) | Entry::Ended { .. } => c.flush(),
             _ => {}
         }
@@ -459,16 +398,6 @@ fn conversation(
 pub fn replay(
     key: &SessionKey,
     items: &[Item],
-) -> Result<(Format, Request, Option<Reset>), ModelError> {
-    replay_with_notes(key, items, |_, _| {})
-}
-
-/// Report the message and block index of each background note so a local
-/// excerpt can keep it intact without guessing authorship from the text.
-pub fn replay_with_notes(
-    key: &SessionKey,
-    items: &[Item],
-    mut mark: impl FnMut(usize, usize),
 ) -> Result<(Format, Request, Option<Reset>), ModelError> {
     let Some((
         Item {
@@ -564,12 +493,6 @@ pub fn replay_with_notes(
             _ => {}
         }
     }
-    request.messages = conversation(
-        rest,
-        summary.map(|s| (s, summary_index)),
-        &fallen,
-        changed,
-        &mut mark,
-    )?;
+    request.messages = conversation(rest, summary.map(|s| (s, summary_index)), &fallen, changed)?;
     Ok((format, request, reset))
 }

@@ -6,7 +6,7 @@ use super::{Commit, Error, driver::Driver, stream::Report};
 use crate::host::history;
 use psyche_compact::{Accepted, Budget, Recovery, Reduction, Trigger, plan, recover};
 use psyche_loop::{Do, Event as Input};
-use psyche_model::replay::{replay, replay_with_notes};
+use psyche_model::replay::replay;
 use psyche_types::{
     Anchors, Answer, Block, ChildHow, ConversationItem, Entry, Format, How, Item, ModelError,
     Receipt, Request, Reset, Role, Shortened, SourceRef, Stop,
@@ -15,18 +15,12 @@ use std::collections::BTreeSet;
 
 // Work backwards so a long opening cannot crowd out the last exchange.
 // Never turn signed blocks, call arguments or images into instructions.
-fn extract(
-    messages: &[ConversationItem],
-    hidden: &[String],
-    notes: &BTreeSet<(usize, usize)>,
-) -> String {
+fn extract(messages: &[ConversationItem], hidden: &[String]) -> String {
     let mut remaining = 1024usize;
     let mut excerpts = Vec::new();
-    'history: for (m, message) in messages.iter().enumerate().rev() {
-        for (b, block) in message.blocks.iter().enumerate().rev() {
-            let note = notes.contains(&(m, b));
+    'history: for message in messages.iter().rev() {
+        for block in message.blocks.iter().rev() {
             let (label, text) = match block {
-                Block::Text(text) if note => ("App", text),
                 Block::Text(text) => match message.role {
                     Role::User => ("User", text),
                     Role::Assistant => ("Assistant", text),
@@ -51,10 +45,6 @@ fn extract(
                 continue;
             };
             let end = text.floor_char_boundary(remaining.min(256));
-            // A partial note would put later words inside an open boundary.
-            if note && end < text.len() {
-                continue;
-            }
             excerpts.push(format!("{label}: {}", &text[..end]));
             remaining = remaining.saturating_sub(end + label.len() + 3);
             if remaining < 16 {
@@ -67,27 +57,6 @@ fn extract(
     }
     excerpts.reverse();
     excerpts.join("\n")
-}
-
-#[test]
-fn local_excerpt_never_attributes_a_partial_app_note_to_the_person() {
-    let raw = "long background ".repeat(30);
-    let rendered = psyche_model::replay::note_text(&raw);
-    let messages = [ConversationItem {
-        role: Role::User,
-        blocks: vec![
-            Block::Text("open notes.txt".into()),
-            Block::Text(rendered.clone()),
-        ],
-    }];
-    assert_eq!(
-        extract(&messages, &[], &BTreeSet::from([(0, 1)])),
-        "User: open notes.txt"
-    );
-    assert_eq!(
-        extract(&messages, &[], &BTreeSet::new()),
-        format!("User: open notes.txt\nUser: {}", &rendered[..256])
-    );
 }
 
 fn anchors(prefix: &[Item]) -> Anchors {
@@ -164,10 +133,10 @@ impl Driver {
             self.sync_withdrawals(None).await?;
         }
         let parts = &self.app.parts;
-        history::prepare_with_notes(
+        history::prepare(
             &mut self.session,
             parts.seat.as_deref().map(|seat| seat as &dyn Commit),
-            |part, notes| std::future::ready(Ok(extract(&part, &parts.hidden, &notes))),
+            |part| std::future::ready(Ok(extract(&part, &parts.hidden))),
         )
         .await
         .map_err(|e| match e {
@@ -378,15 +347,12 @@ impl Driver {
                     Some(i)
                 })
                 .collect();
-            let mut notes = BTreeSet::new();
-            let (_, request, _) = replay_with_notes(self.session.key(), &prefix, |m, b| {
-                notes.insert((m, b));
-            })
-            .map_err(|_| Error::Invalid("invalid recovery prefix"))?;
+            let (_, request, _) = replay(self.session.key(), &prefix)
+                .map_err(|_| Error::Invalid("invalid recovery prefix"))?;
             shortened.summary.push('\n');
             shortened
                 .summary
-                .push_str(&extract(&request.messages, &self.app.parts.hidden, &notes));
+                .push_str(&extract(&request.messages, &self.app.parts.hidden));
         }
         let batch = report
             .receipt

@@ -79,9 +79,6 @@ fn words(id: u64, text: &str) -> Entry {
 fn text(s: &str) -> Block {
     Block::Text(s.into())
 }
-fn background(s: &str) -> Block {
-    Block::Text(psyche_model::replay::note_text(s))
-}
 fn note(s: &str) -> Note {
     Note {
         text: s.into(),
@@ -211,71 +208,6 @@ impl Plug<Instructing> for Broken {
         _: &'a Cx,
     ) -> BoxFuture<'a, Result<Instructions, PlugError>> {
         Box::pin(async { Err(PlugError("unreachable".into())) })
-    }
-}
-
-#[tokio::test]
-async fn plain_journal_gets_one_new_prefix_across_reopens_and_forks() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = psyche_record::Sessions::at(dir.path());
-    let gate = Gate::new(Box::new(Confirm));
-    let mut s = Session::open(key(), RunId(1), &gate, db.create(&key()).unwrap())
-        .await
-        .unwrap();
-    let raw = "Fiction. [2026-12-27]";
-    s.record_batch(vec![
-        Entry::Opened(Box::new(settings())),
-        words(1, "open notes.txt"),
-        Entry::Placed(MessageId(1)),
-        Entry::Note(
-            "heard".into(),
-            Note {
-                seen: Seen::ModelOnly,
-                ..note(raw)
-            },
-        ),
-    ])
-    .await
-    .unwrap();
-    let stored = s.read().to_vec();
-    let cut = s.items().unwrap().last().unwrap().seq;
-    drop(s);
-
-    let reopen = |k: SessionKey| Session::open(k.clone(), RunId(1), &gate, db.resume(&k).unwrap());
-    let mut s = reopen(key()).await.unwrap();
-    let first = request(&mut s).await;
-    assert_eq!(
-        first.messages[0].blocks,
-        [text("open notes.txt"), background(raw)]
-    );
-    assert_eq!(s.read(), stored);
-    assert!(
-        matches!(&s.items().unwrap().last().unwrap().event, Entry::Note(_, n) if n.text == raw)
-    );
-    drop(s);
-    let fork = db.fork(&key(), cut, "branch").await.unwrap();
-    let mut branch = reopen(fork).await.unwrap();
-    let copied = request(&mut branch).await;
-    let mut s = reopen(key()).await.unwrap();
-    let again = request(&mut s).await;
-    s.record(answer(vec![text("done")], Stop::Done))
-        .await
-        .unwrap();
-    s.record(words(2, "next")).await.unwrap();
-    s.record(Entry::Placed(MessageId(2))).await.unwrap();
-    drop(s);
-    let mut s = reopen(key()).await.unwrap();
-    let later = request(&mut s).await;
-    assert!(s.read().starts_with(&stored));
-    let mut legacy = first.clone();
-    legacy.messages[0].blocks[1] = text(raw);
-    for format in [Format::Messages, Format::Responses] {
-        let encode = |r: &Request| wire(r, format, "test").unwrap();
-        let prefix = encode(&first);
-        assert_ne!(encode(&legacy).plain, prefix.plain);
-        assert_eq!(encode(&again).bytes, prefix.bytes);
-        assert_eq!(encode(&copied).bytes, prefix.bytes);
-        assert!(prefix.is_continued_by(&encode(&later)));
     }
 }
 
@@ -525,10 +457,7 @@ async fn withdrawal_rebuilds_once_from_survivors_even_after_resume() {
     let mut s = session(&path, &gate).await;
     seed(&mut s).await;
     let original = prepare(&mut s, Some(&seat), unexpected).await.unwrap().1;
-    assert_eq!(
-        original.messages[0].blocks.last(),
-        Some(&background("hidden"))
-    );
+    assert_eq!(original.messages[0].blocks.last(), Some(&text("hidden")));
     assert!(visible(&s.items().unwrap(), None).await.is_err());
     let shown = visible(&s.items().unwrap(), Some(&seat)).await.unwrap();
     assert!(

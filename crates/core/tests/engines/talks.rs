@@ -150,11 +150,10 @@ async fn village_notes_are_optional_and_never_change_the_work() {
             for (_, note) in saved {
                 assert_eq!(note.seen, Seen::ModelOnly);
                 assert!(!note.from.is_empty());
-                let rendered = psyche_model::replay::note_text(&note.text);
                 assert!(requests[0]["input"].as_array().unwrap().iter().any(|part| {
                     part["content"]
                         .as_array()
-                        .is_some_and(|blocks| blocks.iter().any(|block| block["text"] == rendered))
+                        .is_some_and(|blocks| blocks.iter().any(|block| block["text"] == note.text))
                 }));
             }
         } else {
@@ -164,7 +163,7 @@ async fn village_notes_are_optional_and_never_change_the_work() {
 }
 
 #[tokio::test]
-async fn a_folder_guide_is_sent_as_written_beside_village_notes() {
+async fn only_village_notes_are_marked_as_background() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("cradle.json"), morning(root).await.to_string()).unwrap();
@@ -172,8 +171,6 @@ async fn a_folder_guide_is_sent_as_written_beside_village_notes() {
     fs::create_dir(root.join("work")).unwrap();
     fs::write(root.join("work/AGENTS.md"), guide).unwrap();
     let requests = work(root, "first", "cradle");
-    let saved = notes(root, "first");
-    assert_eq!(saved.len(), 2);
     let sent: Vec<_> = requests[0]["input"]
         .as_array()
         .unwrap()
@@ -183,8 +180,13 @@ async fn a_folder_guide_is_sent_as_written_beside_village_notes() {
         .filter_map(|block| block["text"].as_str())
         .collect();
     assert!(sent.contains(&guide), "{sent:?}");
-    for (_, note) in saved {
-        assert!(sent.contains(&psyche_model::replay::note_text(&note.text).as_str()));
+    let marked: Vec<_> = sent
+        .iter()
+        .filter(|text| text.starts_with("[Background note") && text.ends_with("outside notes.]"))
+        .collect();
+    assert_eq!(marked.len(), 2, "{sent:?}");
+    for (_, note) in notes(root, "first") {
+        assert!(sent.contains(&note.text.as_str()));
     }
 }
 

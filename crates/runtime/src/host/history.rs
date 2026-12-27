@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Source checks around the model crate's journal projection.
 use super::fallen;
-use psyche_model::replay::{replay, replay_with_notes};
+use psyche_model::replay::replay;
 use psyche_outlets::{commit::Commit, store::StoreError};
 use psyche_record::{Session, Store};
 use psyche_types::*;
@@ -242,7 +242,6 @@ fn originals(
     items: &[Item],
     cut: u64,
     gone: &Gone,
-    notes: &mut BTreeSet<(usize, usize)>,
 ) -> Result<(Vec<ConversationItem>, Vec<SourceRef>), Error> {
     let mut lines = Vec::new();
     let mut from = BTreeSet::new();
@@ -272,10 +271,7 @@ fn originals(
             _ => add(item.event.clone()),
         }
     }
-    let (_, request, _) = replay_with_notes(key, &lines, |m, b| {
-        notes.insert((m, b));
-    })?;
-    Ok((request.messages, from.into_iter().collect()))
+    Ok((replay(key, &lines)?.1.messages, from.into_iter().collect()))
 }
 
 /// Before every send, including retries. Pass surviving originals to the
@@ -285,14 +281,6 @@ pub async fn prepare<S: Store, F: Future<Output = Result<String, ModelError>>>(
     session: &mut Session<S>,
     seat: Option<&dyn Commit>,
     summarize: impl FnOnce(Vec<ConversationItem>) -> F,
-) -> Result<(Format, Request, Option<Reset>), Error> {
-    prepare_with_notes(session, seat, |messages, _| summarize(messages)).await
-}
-
-pub(crate) async fn prepare_with_notes<S: Store, F: Future<Output = Result<String, ModelError>>>(
-    session: &mut Session<S>,
-    seat: Option<&dyn Commit>,
-    summarize: impl FnOnce(Vec<ConversationItem>, BTreeSet<(usize, usize)>) -> F,
 ) -> Result<(Format, Request, Option<Reset>), Error> {
     let mut items = session.items()?;
     let mut gone = known(&items);
@@ -315,14 +303,13 @@ pub(crate) async fn prepare_with_notes<S: Store, F: Future<Output = Result<Strin
     if let Some(old) = last
         && (withdrawn.rebuild || !survives(&old.from, &gone))
     {
-        let mut notes = BTreeSet::new();
-        let (messages, from) = originals(session.key(), &items, old.cut, &gone, &mut notes)?;
+        let (messages, from) = originals(session.key(), &items, old.cut, &gone)?;
         let mut replacement = old.clone();
         replacement.from = from;
         replacement.summary = if messages.is_empty() {
             "Earlier notes withdrawn.".into()
         } else {
-            summarize(messages, notes).await?
+            summarize(messages).await?
         };
         if replacement.summary.trim().is_empty() {
             return Err(Error::Empty);

@@ -253,12 +253,11 @@ fn recall(root: &Path, session: &str, expected: &str) -> Value {
     let note = notes.next().expect("missing words.heard recall");
     assert!(notes.next().is_none());
     assert_eq!(note.seen, Seen::ModelOnly);
-    let rendered = psyche_model::replay::note_text(&note.text);
     let [request]: [Value; 1] = gateway.requests().try_into().unwrap();
     assert!(request["input"].as_array().unwrap().iter().any(|item| {
         item["content"]
             .as_array()
-            .is_some_and(|blocks| blocks.iter().any(|block| block["text"] == rendered))
+            .is_some_and(|blocks| blocks.iter().any(|block| block["text"] == note.text))
     }));
     let history = db.history(&key).unwrap();
     assert!(

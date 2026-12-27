@@ -185,7 +185,7 @@ async fn run_with_hidden(inputs: &[&str], hidden: &[&str]) -> Vec<String> {
             if let Entry::Note(_, note) = &item.event {
                 sent.push(note.text.clone());
                 if !inputs[..n].contains(&"withdraw") || note.from.is_empty() {
-                    blocks.push(Block::Text(psyche_model::replay::shown(note).into_owned()));
+                    blocks.push(Block::Text(note.text.clone()));
                 }
             }
         }

@@ -3,42 +3,6 @@ use super::*;
 
 const HIDDEN: &str = "orchid tangerine";
 
-#[tokio::test]
-async fn fallback_keeps_short_notes_whole_and_omits_oversized_notes() {
-    let dir = tempfile::tempdir().unwrap();
-    let model = automatic(|turn| match turn {
-        2 | 3 => vec![Err(ModelError::TooLong)],
-        _ => reply(turn),
-    });
-    let live = runtime(&dir, model.clone())
-        .open(key(), opening(), How::Create, None)
-        .await
-        .unwrap();
-    let mut events = live.events();
-    for text in ["brief".into(), "long background ".repeat(30)] {
-        let note = Note {
-            text,
-            from: vec![],
-            seen: Seen::ModelOnly,
-        };
-        live.add_note("app".into(), note).await.unwrap();
-    }
-    for words in ["open notes.txt", "continue"] {
-        live.say(words, Delivery::Immediate).await.unwrap();
-        through_end(&mut events).await;
-    }
-    live.close().await.unwrap();
-    let sent = model.sent.lock().unwrap();
-    assert_eq!(sent.len(), 4);
-    let summary = common::input(&sent[3]);
-    let brief = psyche_model::replay::note_text("brief");
-    assert!(
-        summary.ends_with(&format!("App: {brief}\nUser: open notes.txt")),
-        "{summary}"
-    );
-    assert!(!summary.contains("long background"));
-}
-
 async fn compact(earlier: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(key().name);

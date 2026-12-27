@@ -186,6 +186,9 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
         if re.search(r"(?m)^error: .* previous errors\b|"
                      r"^(?:test result: | *Summary ).*\b(?:[2-9]|\d{2,}) failed\b", log):
             raise Unproved("Multiple Rust failures.")
+        # nextest counts tests it could not run separately from ordinary failures.
+        if re.search(r"(?m)^ *Summary .*\b[1-9]\d* (?:exec failed|timed out)\b", log):
+            raise Unproved("Incomplete nextest run.")
         errors = re.findall(r"(?m)^error\[(E\d{4})\]: (.+)\n +--> (\S+\.rs:\d+:\d+)$", log)
         if len(errors) != len(re.findall(r"(?m)^error(?:\[|: .+\n +-->)", log)):
             raise Unproved("Incomplete compiler diagnostic.")
@@ -195,7 +198,8 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
             results = re.findall(
                 r"(?m)^ *FAIL +\[ *\d+(?:\.\d+)?s\] +(?:\( *\d+/ *\d+\) +)?((?!\()\S+ +\S+)$", log
             )
-        if len(results) != len(re.findall(r"(?m)^ *(?:FAIL|TIMEOUT|ABORT|EXECFAIL|SIG\w+) +\[", log)):
+        statuses = re.findall(r"(?m)^ *(?:TRY \d+ )?(?:FAIL|XFAIL|TIMEOUT|TMT|ABORT|EXECFAIL|SIG\w+) +\[", log)
+        if len(results) != len(statuses):
             raise Unproved("Incomplete or unexpected nextest result.")
         evidence.extend(set(results))
         if command in ("test", "doctest"):

@@ -158,6 +158,17 @@ def test_named_step_rejects_unproved_failure(actions, lane, step, log):
         named_signature(actions, lane, step, log)
 
 
+@pytest.mark.parametrize("extra", [
+    "       XFAIL [   0.001s] ( 22/155) suite::unit tests::other",
+    " TRY 2 XFAIL [   0.001s] ( 22/155) suite::unit tests::other",
+    "     Summary [ 1.000s] 2 tests run: 0 passed, 1 failed, 1 exec failed, 0 skipped",
+    "     Summary [ 1.000s] 2 tests run: 0 passed, 1 failed, 1 timed out, 0 skipped",
+])
+def test_execution_error_alongside_a_test_failure_blocks_rollback(actions, extra):
+    with pytest.raises(Unproved):
+        named_signature(actions, "rust-workspace", "Test workspace", NEXTEST + "\n" + extra)
+
+
 @pytest.mark.parametrize("extra,result", [("Rust kits (storage)", "failure"), ("Rust", "timed_out")])
 def test_dispatch_rejects_another_failure_alongside_the_selected_lane(actions, extra, result):
     rows = [job("Rust workspace", "Test workspace"), dict(job(extra, result=result), id=32)]

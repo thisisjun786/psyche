@@ -511,7 +511,14 @@ fn of_two_dates_for_one_aim_only_the_one_taken_back_goes() {
     s.rules.turns = 4;
     // Whoever names an hour that is over has agreed on something without a time.
     for hours in [[13, 18], [18, 13], [18, 23]] {
-        let first = start(&s);
+        let mut first = start(&s);
+        let day = DayState {
+            day: 0,
+            awake: true,
+            until: at(0, 23, 30),
+            tries: vec![],
+        };
+        first.days.insert("reed".into(), day);
         let mut l = first.clone();
         for (n, hour) in [(1, hours[0]), (3, hours[1])] {
             let minute = if hour == 23 { 45 } else { 0 };
@@ -531,6 +538,10 @@ fn of_two_dates_for_one_aim_only_the_one_taken_back_goes() {
             left.apply(&s, &end).unwrap();
             let there = |n: usize| left.plans.contains_key(&format!("{key}#{n}"));
             assert_eq!([there(0), there(1)], [gone == 3, gone == 1], "{hours:?}");
+            // Nor does it stay in what they mean to do today.
+            let tries = left.days["reed"].tries.iter();
+            let today = tries.filter_map(|t| t.plan.clone());
+            assert!(today.into_iter().all(|id| left.plans.contains_key(&id)));
         }
     }
 }

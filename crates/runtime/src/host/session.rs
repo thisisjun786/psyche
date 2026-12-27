@@ -181,6 +181,18 @@ pub async fn opening_batch(
     cancel: &Cancel,
     mut settings: Settings,
 ) -> Result<Vec<Entry>, Error> {
+    if settings.affinity.owner != key.owner {
+        return Err(Error::Sequence);
+    }
+    if settings.parent.is_some() {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        // The caller supplies the shared fixed prefix. Session instructions
+        // and all plug contributions belong only to the parent.
+        settings.tail.clear();
+        return Ok(vec![Entry::Opened(Box::new(settings))]);
+    }
     let input = || OpeningIn {
         owner: key.owner.clone(),
         session: key.name.clone(),
@@ -228,6 +240,13 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
             }
         }
         Ok(names)
+    }
+
+    fn parent(&self) -> Result<Option<&SessionKey>, Error> {
+        match self.session.items()?.first().map(|i| &i.event) {
+            Some(Entry::Opened(o)) => Ok(o.parent.as_ref().map(|first| &first.parent)),
+            _ => Err(Error::Sequence),
+        }
     }
 
     fn input(&self) -> OpeningIn {
@@ -307,26 +326,35 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         let (_, request, _) = psyche_model::replay::replay(self.session.key(), &items)
             .map_err(|_| Error::Sequence)?;
         let gone = known(&items);
-        let mut retained = Retained::default();
-        let key = self.session.key();
-        let guard = if let Some(policy) = policy {
+        let mut retained = if let Some(policy) = policy {
             let Some(view) = Retained::read(self.session, &items, &gone, &names)
                 .filter(|v| v.allowed(policy, &input))
             else {
                 return Ok(Placement::UnavailableHistory);
             };
-            retained = view;
-            restore(key, retained.deliveries());
-            Some(Collection {
-                key,
-                retained: retained.deliveries(),
-                restore,
-            })
+            view
         } else {
-            None
+            Retained::default()
         };
-        let report = self.plugs.heard_groups(input.clone(), self.cancel).await;
-        drop(guard);
+        let child = self.parent()?.is_some();
+        let report = if child {
+            // Meter the approved task without invoking any parent collectors.
+            Report {
+                value: vec![],
+                failures: vec![],
+            }
+        } else {
+            let key = self.session.key();
+            let _guard = policy.map(|_| {
+                restore(key, retained.deliveries());
+                Collection {
+                    key,
+                    retained: retained.deliveries(),
+                    restore,
+                }
+            });
+            self.plugs.heard_groups(input.clone(), self.cancel).await
+        };
         let mut batch = failures(report.failures);
         if self.cancel.is_cancelled() {
             self.session.record_batch(batch).await?;
@@ -403,7 +431,7 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
             return Err(Error::Cancelled);
         }
         let recorded = self.session.record_batch(batch).await?;
-        if policy.is_some() {
+        if policy.is_some() && !child {
             retained
                 .notes
                 .extend(recorded.into_iter().filter_map(|item| match item.event {
@@ -420,15 +448,24 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
 
     /// A successful response still requires the permission gate and begin.
     pub async fn before(&mut self, call: &Call) -> Result<Narrow, Error> {
-        let OpeningIn { owner, session } = self.input();
-        let input = ActIn {
-            owner,
-            session,
+        let input = |key: &SessionKey| ActIn {
+            owner: key.owner.clone(),
+            session: key.name.clone(),
             tool: call.tool.clone(),
             args: Json(call.args.clone()),
             outward: call.act.kind == Kind::Outward,
         };
-        let report = self.plugs.act_before(input, self.cancel).await;
+        // A child inherits objections from the delegating session as well
+        // as its own. No plug can turn either objection into permission.
+        let mut report = self
+            .plugs
+            .act_before(input(self.session.key()), self.cancel)
+            .await;
+        if let Some(parent) = self.parent()? {
+            let inherited = self.plugs.act_before(input(parent), self.cancel).await;
+            report.value = report.value.with(inherited.value);
+            report.failures.extend(inherited.failures);
+        }
         let objection = self.recorded(report).await?;
         if self.cancel.is_cancelled() {
             return Err(Error::Cancelled);
@@ -446,6 +483,9 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
     pub(crate) async fn after_entries(&self, settled: Vec<Settled>) -> Result<Vec<Entry>, Error> {
         if settled.is_empty() {
             return Err(Error::Sequence);
+        }
+        if self.parent()?.is_some() {
+            return Ok(vec![]);
         }
         self.validate_names()?;
         let OpeningIn { owner, session } = self.input();
@@ -474,19 +514,23 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         mut summary: Shortened,
         mut batch: Vec<Entry>,
     ) -> Result<(), Error> {
-        let OpeningIn { owner, session } = self.input();
-        let report = self
-            .plugs
-            .shortening(ShorteningIn { owner, session }, self.cancel)
-            .await;
-        batch.extend(failures(report.failures));
+        if self.parent()?.is_some() {
+            summary.notes.clear();
+        } else {
+            let OpeningIn { owner, session } = self.input();
+            let report = self
+                .plugs
+                .shortening(ShorteningIn { owner, session }, self.cancel)
+                .await;
+            batch.extend(failures(report.failures));
+            summary
+                .notes
+                .extend(report.value.into_iter().map(|(_, n)| n));
+        }
         if self.cancel.is_cancelled() {
             self.session.record_batch(batch).await?;
             return Err(Error::Cancelled);
         }
-        summary
-            .notes
-            .extend(report.value.into_iter().map(|(_, n)| n));
         if !super::history::known(self.session.items()?).is_empty() {
             super::history::Withdrawals::project(self.session, &mut self.session.items()?.to_vec())
                 .redact(&mut summary.summary);
@@ -595,37 +639,53 @@ mod selection_tests {
     }
 
     async fn open(path: &Path) -> Session<FileStore> {
+        open_as(path, false).await
+    }
+
+    async fn open_as(path: &Path, child: bool) -> Session<FileStore> {
         let gate = Gate::new(Box::new(Deny));
         let mut session = Session::open(key(), RunId(1), &gate, FileStore::open(path).unwrap())
             .await
             .unwrap();
         if session.items().unwrap().is_empty() {
-            session
-                .record(Entry::Opened(Box::new(Settings {
-                    affinity: key(),
-                    format: Format::Messages,
-                    model: "model".into(),
-                    effort: "low".into(),
-                    thinking: None,
-                    max_output: 100,
-                    lane: Lane("chat".into()),
-                    fixed: "rules".into(),
-                    tail: "session".into(),
+            let mut opening = Settings {
+                affinity: key(),
+                format: Format::Messages,
+                model: "model".into(),
+                effort: "low".into(),
+                thinking: None,
+                max_output: 100,
+                lane: Lane("chat".into()),
+                fixed: "rules".into(),
+                tail: "session".into(),
+                tools: vec![],
+                shape: None,
+                parent: None,
+                grant: ChildGrant {
                     tools: vec![],
-                    shape: None,
-                    parent: None,
-                    grant: ChildGrant {
-                        tools: vec![],
-                        folder: "/work".into(),
-                        limits: Limits {
-                            turns: 5,
-                            retries: 1,
-                            deaths: 1,
-                            all_deaths: 1,
-                            ms: 1000,
-                        },
+                    folder: "/work".into(),
+                    limits: Limits {
+                        turns: 5,
+                        retries: 1,
+                        deaths: 1,
+                        all_deaths: 1,
+                        ms: 1000,
                     },
-                })))
+                },
+            };
+            if child {
+                opening.tail.clear();
+                opening.parent = Some(psyche_types::ChildFirst {
+                    parent: SessionKey {
+                        name: "parent".into(),
+                        ..key()
+                    },
+                    call_id: "call".into(),
+                    grant: opening.grant.clone(),
+                });
+            }
+            session
+                .record(Entry::Opened(Box::new(opening)))
                 .await
                 .unwrap();
         }
@@ -711,6 +771,43 @@ mod selection_tests {
             (self.0)(retained)?;
             Ok((0..candidates.len().min(1)).collect())
         }
+    }
+
+    #[tokio::test]
+    async fn a_child_is_metered_without_collecting_or_restoring_parent_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = open_as(&dir.path().join("journal"), true).await;
+        let memory = Memory::default();
+        let dispatcher = memory.dispatcher();
+        let mut host = SessionOutlets {
+            session: &mut session,
+            plugs: &dispatcher,
+            cancel: &Cancel::default(),
+        };
+        host.session.record(words(1)).await.unwrap();
+        let restore = |_: &SessionKey, _: &[(String, Note)]| panic!("parent delivery");
+        let compact = Pick(&|_| Err(NeedsCompaction), &|| true);
+        assert_eq!(
+            host.place_with(MessageId(1), &compact, &restore)
+                .await
+                .unwrap(),
+            Placement::NeedsCompaction
+        );
+        let accept = Pick(&|_| Ok(()), &|| true);
+        assert_eq!(
+            host.place_with(MessageId(1), &accept, &restore)
+                .await
+                .unwrap(),
+            Placement::Recorded
+        );
+        assert!(memory.0.lock().unwrap().is_empty());
+        assert!(
+            host.session
+                .items()
+                .unwrap()
+                .iter()
+                .all(|i| !matches!(i.event, Entry::Note(..)))
+        );
     }
 
     #[tokio::test]

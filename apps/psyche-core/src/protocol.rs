@@ -314,6 +314,13 @@ pub fn permission(
     let proposed = session
         .proposed(item.run, call.act.id)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing proposal"))?;
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "unavailable permission request");
+    let items = session.items().map_err(|_| invalid())?;
+    let earlier = &items[..items.partition_point(|i| i.seq < item.seq)];
+    let caller = session.caller_bytes().map_err(|_| invalid())?;
+    if psyche_record::copies_private_context(earlier, caller, call_id, call) {
+        return Err(invalid());
+    }
     Ok(Event::Permission {
         seq: item.seq,
         proposed,

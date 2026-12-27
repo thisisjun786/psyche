@@ -28,6 +28,20 @@ canonical parent directory. The child cannot delegate or ask a person.
 Only the parent's remaining turns are available, and the child's deadline
 runs from its recorded start, including time spent offline.
 
+Put only shared instructions in the caller's `Opening::fixed`. The child
+gets that prefix and the approved task. Session text, instruction plugs
+and notes from opening, hearing words, finishing actions or shortening
+stay with the parent. A legacy child with inherited context stops after
+worker reconciliation. Both sessions' action restrictions still apply.
+
+Calls that copy private notes or session instructions are blocked before
+asking for approval or delegating. This checks direct text copies, including
+decoded argument strings and excerpts spanning the session instruction
+boundary. Fragments shorter than eight characters must match a whole
+argument value or call ID, so common headings and status words can occur
+in other text and field names. The check cannot recognize arbitrary
+paraphrases. Permitted questions retain the exact proposed call.
+
 Icarus calls the synchronous store factory on a blocking thread. It must open
 or create a separate journal for each supplied same-owner key.
 Set `parts.child_hands` to a factory that binds a fresh
@@ -36,7 +50,8 @@ The host must verify directory identity on reopen and enforce confinement
 on every access. Without this factory a child can only use the model.
 Set `parts.child_tools` to exclude tools from inherited grants and reject
 delegations that request them explicitly. The default allows all otherwise
-eligible tools, and reopening always uses the recorded grant.
+eligible tools. Reopening can restrict the recorded grant further. It
+cannot expand it.
 
 The parent syncs the child key before launch. Several children can run
 together. Each records its end before the parent delivers the result once.

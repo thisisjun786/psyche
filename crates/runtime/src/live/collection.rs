@@ -33,9 +33,9 @@ impl Driver {
         let task = Task::parse(&call.args).ok_or(Error::Invalid("invalid child arguments"))?;
         // Recompute on revival as well. A child can outlive withdrawal of
         // a line copied into its task. Only pass source IDs across sessions.
-        let sources = items
+        let context = &items[..items.partition_point(|i| i.seq < proposal)];
+        let sources = context
             .iter()
-            .take_while(|i| i.seq < proposal)
             .filter_map(|i| {
                 let Entry::Words(m) = &i.event else {
                     return None;
@@ -46,6 +46,13 @@ impl Driver {
             })
             .collect();
         let mut opening = opening::current(settings(items)?, items);
+        // Only the host's fixed, shared instructions survive delegation.
+        opening.fixed = opening
+            .fixed
+            .get(..self.caller[0])
+            .ok_or(Error::Invalid("invalid instruction boundary"))?
+            .into();
+        opening.tail = String::new();
         opening.parent = Some(start.first(self.session.key()));
         opening.affinity = start.child.clone();
         opening.grant = start.grant.clone();
@@ -59,7 +66,10 @@ impl Driver {
             act,
             start: start.clone(),
             opening,
-            task: task.task,
+            // An old start may already be durable. Reconcile the original
+            // child, but never create or rerun it with a private task.
+            task: (!psyche_record::copies_private_context(context, self.caller, &id, &call))
+                .then_some(task.task),
             sources,
             expires: at.0.saturating_add(start.grant.limits.ms),
             book: self.children_book(items)?,

@@ -2,6 +2,51 @@
 //! A page must reach the screen before the next page or choice is available.
 use crate::editor::{printable, review_lines};
 use crossterm::event::KeyCode;
+use std::time::{Duration, Instant};
+
+// A queued key may arrive after an idle notification but before the screen
+// has actually replaced the waiting message with the permission controls.
+pub enum ReviewKeys {
+    WaitingUntil(Instant),
+    Repainting,
+    ReadySince(Instant),
+}
+
+impl ReviewKeys {
+    const QUIET: Duration = Duration::from_millis(250);
+
+    pub fn painted(&mut self, fresh: bool, now: Instant) {
+        if fresh {
+            *self = Self::WaitingUntil(now + Self::QUIET);
+        } else if matches!(self, Self::Repainting) {
+            *self = Self::ReadySince(now);
+        }
+    }
+
+    pub fn idle(&mut self, since: Instant) -> bool {
+        if matches!(self, Self::WaitingUntil(deadline) if since >= *deadline) {
+            *self = Self::Repainting;
+            return true;
+        }
+        false
+    }
+
+    pub fn accepts(&mut self, read_at: Instant) -> bool {
+        match self {
+            Self::ReadySince(shown) if read_at >= *shown => true,
+            Self::ReadySince(shown) => {
+                // More keys may still be buffered behind this one in the terminal.
+                *self = Self::WaitingUntil(*shown + Self::QUIET);
+                false
+            }
+            Self::Repainting => false,
+            Self::WaitingUntil(deadline) => {
+                *deadline = (*deadline).max(read_at + Self::QUIET);
+                false
+            }
+        }
+    }
+}
 
 pub struct Question {
     text: String,
@@ -46,6 +91,7 @@ impl Question {
 
     pub fn fresh(&self, cols: usize, height: usize) -> bool {
         self.size != (cols, height)
+            || (!self.painted && self.offset == self.last() && cols >= 38 && height >= 4)
     }
 
     fn page(&self) -> usize {
@@ -137,6 +183,25 @@ mod tests {
     use crossterm::event::KeyCode::*;
 
     #[test]
+    fn a_delayed_paint_cannot_turn_queued_keys_into_consent() {
+        let start = Instant::now();
+        let mut keys = ReviewKeys::Repainting;
+        keys.painted(true, start);
+        assert!(!keys.accepts(start + Duration::from_millis(200)));
+        assert!(!keys.idle(start + Duration::from_millis(300)));
+        assert!(keys.idle(start + Duration::from_millis(500)));
+        let shown = start + Duration::from_secs(1);
+        keys.painted(false, shown);
+        assert!(!keys.accepts(start + Duration::from_millis(600)));
+        assert!(!keys.accepts(shown + Duration::from_millis(1)));
+        assert!(keys.idle(shown + Duration::from_millis(300)));
+        keys.painted(false, shown + Duration::from_millis(310));
+        assert!(keys.accepts(shown + Duration::from_millis(320)));
+        keys.painted(true, shown + Duration::from_secs(1));
+        assert!(!keys.accepts(shown + Duration::from_secs(1)));
+    }
+
+    #[test]
     fn a_question_must_be_painted_before_any_key_can_answer_it() {
         let mut q = Question::new("shell", "echo hello", false);
         assert_eq!(q.key(Tab), None);
@@ -151,8 +216,11 @@ mod tests {
         let mut q = Question::new("send", &text, false);
         let first = q.rows(50, 5);
         assert!(first.last().unwrap().contains("locked"));
+        assert!(!q.fresh(50, 5));
         q.key(PageDown);
+        assert!(q.fresh(50, 5));
         assert!(q.rows(50, 5).join("").contains("tail"));
+        assert!(!q.fresh(50, 5));
     }
 
     #[test]

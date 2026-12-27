@@ -10,6 +10,7 @@ mod screen;
 mod session;
 mod transcript;
 
+use approval::ReviewKeys;
 use crossterm::{
     cursor::Show,
     event::{self, DisableBracketedPaste, EnableBracketedPaste, Event as Input, KeyEventKind},
@@ -29,7 +30,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
+        mpsc::{self, Receiver, RecvTimeoutError, TryRecvError, TrySendError},
     },
     thread,
     time::{Duration, Instant},
@@ -124,10 +125,49 @@ fn events(output: impl io::Read + Send + 'static) -> Receiver<io::Result<Event>>
     rx
 }
 
+enum Keyboard {
+    Input(Input, Instant),
+    Idle(Instant),
+}
+
+fn read_keyboard() -> io::Result<Keyboard> {
+    // A slow screen must drain earlier keys before it can observe a quiet interval.
+    let start = Instant::now();
+    if event::poll(Duration::from_millis(12))? {
+        Ok(Keyboard::Input(event::read()?, Instant::now()))
+    } else {
+        Ok(Keyboard::Idle(start))
+    }
+}
+
+// The terminal reader can stay inside read() after a PTY disconnects.
+// Keep one reader across sessions so the main loop can still stop the core.
+fn keyboard() -> Receiver<io::Result<Keyboard>> {
+    let (tx, rx) = mpsc::sync_channel(128);
+    thread::spawn(move || {
+        loop {
+            let key = read_keyboard();
+            // Idle notifications must never stall the reader ahead of real input.
+            if matches!(key, Ok(Keyboard::Idle(_))) {
+                match tx.try_send(key) {
+                    Err(TrySendError::Disconnected(_)) => break,
+                    _ => continue,
+                }
+            }
+            let failed = key.is_err();
+            if tx.send(key).is_err() || failed {
+                break;
+            }
+        }
+    });
+    rx
+}
+
 fn drive(
     app: &mut Screen,
     input: &mut ChildStdin,
     rx: Receiver<io::Result<Event>>,
+    keys: &Receiver<io::Result<Keyboard>>,
     quit: &AtomicBool,
 ) -> io::Result<Option<String>> {
     let (tx, scans) = mpsc::channel();
@@ -135,8 +175,7 @@ fn drive(
     app.session.refresh = true;
     let mut previous = Frame::default();
     let mut dirty = true;
-    const QUIET: Duration = Duration::from_millis(250);
-    let mut guard_until = None;
+    let mut review_keys = ReviewKeys::Repainting;
     let (w, h) = terminal::size()?;
     let (mut cols, mut height) = (usize::from(w), usize::from(h));
     loop {
@@ -159,7 +198,7 @@ fn drive(
             }
             dirty = true;
         }
-        if quit.load(Ordering::Relaxed) {
+        if quit.load(Ordering::Relaxed) || !io::stdin().is_terminal() {
             if let Some(request) = app.session.stop_or_close() {
                 send(input, request)?;
             }
@@ -181,34 +220,43 @@ fn drive(
                 let _ = tx.send(Files::scan(Path::new(".")));
             });
         }
-        if guard_until.is_some_and(|deadline| Instant::now() >= deadline)
-            && !event::poll(Duration::ZERO)?
-        {
-            guard_until = None;
-            dirty = true;
-        }
         if dirty {
             let fresh = app
                 .session
                 .question()
                 .is_some_and(|q| q.fresh(cols, height));
             let mut frame = app.frame(cols, height);
-            if (fresh || guard_until.is_some()) && app.session.question().is_some() {
+            let asking = app.session.question().is_some();
+            if asking && (fresh || matches!(review_keys, ReviewKeys::WaitingUntil(_))) {
                 frame.hold_keys();
             }
             frame.draw(&previous, &mut io::stdout())?;
+            if asking {
+                review_keys.painted(fresh, Instant::now());
+            }
             previous = frame;
             dirty = false;
-            if fresh {
-                // Drain type-ahead and require quiet after the first visible frame.
-                guard_until = Some(Instant::now() + QUIET);
-            }
         }
-        if !event::poll(Duration::from_millis(12))? {
-            continue;
-        }
+        let mut timeout = Duration::from_millis(12);
         for _ in 0..128 {
-            let event = event::read()?;
+            let message = match keys.recv_timeout(timeout) {
+                Ok(message) => message?,
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(io::Error::other("Terminal input disconnected."));
+                }
+            };
+            timeout = Duration::ZERO;
+            let (event, read_at) = match message {
+                Keyboard::Input(event, read_at) => (event, read_at),
+                Keyboard::Idle(start) => {
+                    if review_keys.idle(start) {
+                        dirty = true;
+                        break;
+                    }
+                    continue;
+                }
+            };
             dirty = true;
             let asking = app.session.question().is_some();
             match event {
@@ -226,9 +274,7 @@ fn drive(
                     }
                     break;
                 }
-                _ if asking && guard_until.is_some() => {
-                    guard_until = Some(Instant::now() + QUIET);
-                }
+                _ if asking && !review_keys.accepts(read_at) => (),
                 Input::Paste(text) if !asking && !app.in_files => {
                     app.editor
                         .insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
@@ -246,9 +292,6 @@ fn drive(
                     }
                 }
                 _ => (),
-            }
-            if !event::poll(Duration::ZERO)? {
-                break;
             }
         }
     }
@@ -279,6 +322,7 @@ fn main() -> io::Result<()> {
         signal_hook::flag::register(signal, quit.clone())?;
     }
     let core = env::current_exe()?.with_file_name("psyche");
+    let keys = std::cell::LazyCell::new(keyboard);
     loop {
         let mut app = Screen {
             folder: env::current_dir()?.display().to_string(),
@@ -299,7 +343,7 @@ fn main() -> io::Result<()> {
         let rx = events(child.stdout.take().unwrap());
         let result = {
             let _guard = Terminal::enter()?;
-            drive(&mut app, &mut input, rx, &quit)
+            drive(&mut app, &mut input, rx, &keys, &quit)
         };
         drop(input);
         session = result?;

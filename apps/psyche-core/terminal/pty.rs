@@ -6,16 +6,17 @@
 mod support;
 
 use rustix::{
-    fs::{Mode, OFlags, open},
+    fs::{Mode, OFlags, fcntl_setfl, open},
+    io::{FdFlags, fcntl_setfd},
     pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
-    termios::{Winsize, tcgetattr, tcsetwinsize},
+    termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize},
 };
 use serde_json::json;
 use std::{
     fs::{self, File},
-    io::{Read, Write},
-    process::Command,
-    sync::mpsc,
+    io::{ErrorKind, Read, Write},
+    path::Path,
+    process::{Child, Command},
     thread,
     time::{Duration, Instant},
 };
@@ -25,34 +26,18 @@ fn reply(item: serde_json::Value) -> String {
     format!("data: {event}\n\n")
 }
 
-#[test]
-fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored() {
-    let _core = support::binary(); // Ensure the worker is installed alongside both programs.
-    let root = tempfile::tempdir().unwrap();
-    let work = root.path().join("work");
-    fs::create_dir(&work).unwrap();
-    let write = |name| {
-        reply(json!({"type":"function_call","call_id":name,"name":"write",
-        "arguments":json!({"path":name,"content":"approved"}).to_string()}))
-    };
-    let answer = |text| {
-        reply(json!({"type":"message","role":"assistant",
-        "content":[{"type":"output_text","text":text}]}))
-    };
-    let gateway = support::Gateway::new(vec![
-        write("first.txt"),
-        answer("First result"),
-        write("second.txt"),
-        answer("Second result"),
-    ]);
-
-    let mut master = File::from(openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap());
+fn launch(root: &Path, gateway: &support::Gateway) -> (File, File, LocalModes, Child) {
+    let _core = support::binary(); // Install the worker alongside both programs.
+    fs::create_dir(root.join("work")).unwrap();
+    let master = File::from(openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap());
+    fcntl_setfd(&master, FdFlags::CLOEXEC).unwrap();
+    fcntl_setfl(&master, OFlags::NONBLOCK).unwrap();
     grantpt(&master).unwrap();
     unlockpt(&master).unwrap();
     let slave = File::from(
         open(
             ptsname(&master, vec![]).unwrap(),
-            OFlags::RDWR | OFlags::NOCTTY,
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .unwrap(),
@@ -68,10 +53,10 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     )
     .unwrap();
     let before = tcgetattr(&slave).unwrap().local_modes;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_psyche-terminal"))
+    let child = Command::new(env!("CARGO_BIN_EXE_psyche-terminal"))
         .env_clear()
-        .current_dir(&work)
-        .env("PSYCHE_HOME", root.path())
+        .current_dir(root.join("work"))
+        .env("PSYCHE_HOME", root)
         .env("PSYCHE_FORMAT", "openai-responses")
         .env("PSYCHE_MODEL", "fixture")
         .env("PSYCHE_ENGINES", "none")
@@ -82,36 +67,82 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
         .stdout(slave.try_clone().unwrap())
         .spawn()
         .unwrap();
-    let (tx, rx) = mpsc::channel();
-    let mut input = master.try_clone().unwrap();
-    thread::spawn(move || {
-        let mut buffer = [0; 4096];
-        while let Ok(n) = input.read(&mut buffer) {
-            if n == 0 || tx.send(buffer[..n].to_vec()).is_err() {
-                break;
-            }
-        }
-    });
+    (master, slave, before, child)
+}
+
+fn reader(mut input: File) -> impl FnMut(&str) {
     let mut output = Vec::new();
-    let mut until = |word: &str| {
+    move |word| {
         let deadline = Instant::now() + Duration::from_secs(15);
+        let mut buffer = [0; 4096];
         loop {
             if let Some(i) = output
                 .windows(word.len())
                 .position(|w| w == word.as_bytes())
             {
                 output.drain(..i + word.len());
-                break;
+                return;
             }
-            output.extend(
-                rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .expect(word),
-            );
+            assert!(Instant::now() < deadline, "Waiting for {word}");
+            match input.read(&mut buffer) {
+                Ok(0) => panic!("Terminal closed before {word}"),
+                Ok(n) => output.extend_from_slice(&buffer[..n]),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5))
+                }
+                Err(e) => panic!("Reading terminal before {word}: {e}"),
+            }
         }
+    }
+}
+
+#[test]
+fn losing_the_terminal_exits_even_without_a_hangup_signal() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = support::Gateway::new(vec![]);
+    let (master, _slave, _, mut child) = launch(root.path(), &gateway);
+    reader(master)("terminal-test"); // Dropping the only master disconnects the terminal.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(1));
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("Terminal client kept running after disconnect");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    let write = |name| {
+        reply(json!({"type":"function_call","call_id":name,"name":"write",
+        "arguments":json!({"path":name,"content":"approved"}).to_string()}))
     };
+    let answer = |text| {
+        reply(json!({"type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":text}]}))
+    };
+    let gateway = support::Gateway::new(vec![
+        write("first.txt"),
+        answer("First result"),
+        write("second.txt"),
+        answer("Second result"),
+    ]);
+
+    let (mut master, slave, before, mut child) = launch(root.path(), &gateway);
+    let mut until = reader(master.try_clone().unwrap());
     until("terminal-test");
     master.write_all(b"First\r\t\r").unwrap();
     until("first.txt");
+    until("Waiting for keys to be released");
+    master.write_all(b"\t\r").unwrap();
     until("Tab to choose");
     master.write_all(b"\r").unwrap();
     until("First result");

@@ -24,9 +24,33 @@ use std::{
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 struct MemStore {
     lines: Arc<Mutex<Vec<Json>>>,
+}
+
+impl psyche_outlets::store::Purge for MemStore {
+    fn purge<'a>(
+        &'a self,
+        _: &'a Writer,
+        after: u64,
+        fallen: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<Json>, StoreError>> {
+        Box::pin(async move {
+            // The projection test withdraws a source nobody ever consumed.
+            let lines = self.lines.lock().unwrap();
+            assert_eq!(lines.len() as u64, after);
+            assert!(fallen.iter().all(|s| s.id == "external-note"));
+            assert_eq!(
+                lines
+                    .iter()
+                    .filter(|l| l.0.contains("external-note"))
+                    .count(),
+                1
+            );
+            Ok(lines.clone())
+        })
+    }
 }
 
 impl Store for MemStore {
@@ -34,7 +58,7 @@ impl Store for MemStore {
         let lines = self.lines.lock().unwrap().clone();
         Box::pin(async move {
             Ok(Opened {
-                writer: Writer::issue(k, 1),
+                writer: Writer::issue(k, 1).with_purge(Arc::new(self.clone())),
                 lines,
                 torn: false,
             })

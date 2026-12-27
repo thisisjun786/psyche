@@ -113,6 +113,9 @@ calls in the same session. `At` remains an instant for ordering and deadlines.
   checks the writer's fence and the expected last line, then persists the
   whole batch atomically. After `StoreError::Unsure`, reopen and read the
   session before continuing. [FileStore](../record/README.md) implements this interface.
+  A store that supports physical erasure attaches `Purge` to its issued
+  writer. Wrappers pass the writer through or use `Writer::take_token` to
+  transfer that capability to the staging token.
 * [Worker](src/run.rs) selects a step. The driver claims it before asking
   `Host::private` to run any requests. `Worker::read` turns the answers into
   a batch of proposals. `Todo::Ready` supplies a batch without a model call.

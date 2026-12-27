@@ -19,7 +19,7 @@ pub(super) async fn configure(tx: &Transaction<'_>) -> Result<()> {
         )
         .await?
         .try_get(0)?;
-    const SUPPORTED: [i32; 5] = [1, 2, 3, 4, 5];
+    const SUPPORTED: [i32; 6] = [1, 2, 3, 4, 5, 6];
     if versions != SUPPORTED {
         return Err(Error::Mismatch(format!(
             "unsupported seat schema {versions:?}, expected {SUPPORTED:?}"
@@ -40,7 +40,7 @@ pub(super) async fn check_records(tx: &Transaction<'_>) -> Result<()> {
 }
 
 impl Table {
-    fn follows_source(&self) -> bool {
+    pub(super) fn follows_source(&self) -> bool {
         matches!(
             self.role,
             Some(Role::Conversation | Role::Derived | Role::Files)
@@ -61,6 +61,15 @@ impl Table {
                    q.seqrelid=pg_get_serial_sequence($1::text,a.attname)::regclass
                    WHERE attrelid=$1::text::regclass AND attnum>0 AND NOT attisdropped";
         let shape: String = tx.query_one(sql, &[&self.name]).await?.try_get(0)?;
+        if self.registered {
+            let (schema, table) = self.name.split_once('.').ok_or(Error::Registration)?;
+            let history: String = tx
+                .query_opt(include_str!("product_guard.sql"), &[&schema, &table])
+                .await?
+                .ok_or_else(|| Error::Mismatch(self.name.clone()))?
+                .try_get(0)?;
+            return Ok(digest(format!("{history}\n{shape}").as_bytes()));
+        }
         Ok(digest(shape.as_bytes()))
     }
 
@@ -191,6 +200,46 @@ impl Plan {
         Ok(expected)
     }
 
+    pub(super) async fn lock_tables(&self, tx: &Transaction<'_>, mode: &str) -> Result<()> {
+        // Exclude registration before the snapshot fixes the table list.
+        tx.batch_execute(&format!(
+            "LOCK TABLE psyche_product.history IN SHARE MODE NOWAIT;
+             LOCK TABLE {} IN {mode} MODE NOWAIT",
+            self.names()
+        ))
+        .await?;
+        Ok(())
+    }
+
+    pub(super) async fn restore_target(&self, tx: &Transaction<'_>) -> Result<Self> {
+        // An offline target may predate the registry or even the recovery table.
+        // Report the unsupported version before touching either relation.
+        configure(tx).await?;
+        self.lock_tables(tx, "ACCESS EXCLUSIVE").await?;
+        self.registered(tx, "ACCESS EXCLUSIVE").await
+    }
+
+    pub(super) async fn registered(&self, tx: &Transaction<'_>, mode: &str) -> Result<Self> {
+        let mut plan = self.clone();
+        let sql = r#"SELECT namespace, created_table FROM psyche_product.history
+                     WHERE created_table IS NOT NULL
+                     ORDER BY namespace COLLATE "C", created_table COLLATE "C""#;
+        for row in tx.query(sql, &[]).await? {
+            let name = format!("{}.{}", row.get::<_, &str>(0), row.get::<_, &str>(1));
+            if !crate::products::relation(&name) || self.tables.iter().any(|t| t.name == name) {
+                return Err(Error::Registration);
+            }
+            tx.batch_execute(&format!("LOCK TABLE {name} IN {mode} MODE NOWAIT"))
+                .await?;
+            plan.tables.push(Table {
+                name,
+                role: Some(Role::Derived),
+                registered: true,
+            });
+        }
+        Ok(plan)
+    }
+
     pub(super) async fn load(
         &self,
         tx: &Transaction<'_>,
@@ -199,12 +248,14 @@ impl Plan {
         guard: &super::ledger::Locked,
         live: Option<&Transaction<'_>>,
     ) -> Result<()> {
-        configure(tx).await?;
-        tx.batch_execute(&format!(
-            "LOCK TABLE {} IN ACCESS EXCLUSIVE MODE NOWAIT",
-            self.names()
-        ))
-        .await?;
+        if self
+            .tables
+            .iter()
+            .map(|t| &t.name)
+            .ne(manifest.tables.iter().map(|p| &p.name))
+        {
+            return Err(Error::Registration);
+        }
         for (t, part) in self.tables.iter().zip(&manifest.tables) {
             if t.schema(tx).await? != part.schema {
                 return Err(Error::Mismatch(t.name.clone()));
@@ -242,6 +293,8 @@ impl Plan {
             )
             .await?;
         }
+        tx.batch_execute("SET CONSTRAINTS psyche_seat.erase_product_source DEFERRED")
+            .await?;
         for (name, source) in &guard.withdrawals {
             let seat: i64 = tx
                 .query_one("SELECT id FROM psyche_seat.seats WHERE name=$1", &[name])
@@ -264,7 +317,14 @@ impl Plan {
             .await?;
         }
         let expected = self.survivors(tx, manifest, live).await?;
-        for t in self.tables.iter().rev().filter(|t| t.follows_source()) {
+        tx.batch_execute("SET CONSTRAINTS psyche_seat.erase_product_source IMMEDIATE")
+            .await?;
+        for t in self
+            .tables
+            .iter()
+            .rev()
+            .filter(|t| t.follows_source() && !t.registered)
+        {
             let name = &t.name;
             tx.execute(
                 &*format!(

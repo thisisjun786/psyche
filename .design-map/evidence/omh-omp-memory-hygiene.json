@@ -1,0 +1,10 @@
+{
+  "ref": "omh-omp-memory-hygiene",
+  "kind": "Code review",
+  "date": "2026-12-28",
+  "finding": "OMH v7.0.0 (fd8ddafc) and rlaope/oh-my-hermes at a5254bebd4941f220b0ab48f8fe612ed4e97849d: memory_open_reminders.py picks one overdue decision. memory_provider.py records prompt inclusion. memory_recall_support.py decays capped usage buckets. tools/memory_tool.py verifies a copy before a separate delete. OMP mnemopi state.ts:1016-1045 flushes pending history before the first write can prune it.",
+  "takeaway": "Require confirmed delivery, relevance-first ties and one transaction for verified demotion and eviction.",
+  "avoid": "Never equate exposure with use or let a flush, retry or restore bypass PostgreSQL RLS or revive withdrawals.",
+  "limit": "Static review. Psyche must test delivery receipts, scoped recall, rollback and idle resume separately.",
+  "url": "https://github.com/can1357/oh-my-pi/blob/1a6061ff0ceedfb6602439fddea5730ffb6d8790/packages/coding-agent/src/mnemopi/state.ts#L1016-L1045"
+}

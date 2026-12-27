@@ -57,19 +57,28 @@ pub enum Mode {
 }
 
 impl Mode {
-    fn emit(&self, event: &Event, out: &mut impl Write, err: &mut impl Write) -> io::Result<()> {
+    pub(crate) fn emit(
+        &self,
+        event: &Event,
+        out: &mut impl Write,
+        err: &mut impl Write,
+    ) -> io::Result<()> {
         match self {
             Mode::Rpc | Mode::Run { jsonl: true, .. } => event.send(out),
             Mode::Chat => lines::display(event, out),
             Mode::Run { jsonl: false, .. } => match event {
+                Event::Forgotten { .. } | Event::ForgetQuestion { .. } => {
+                    lines::display(event, out)
+                }
                 Event::Done { answer, .. } => {
                     lines::write_answer(out, answer)?;
                     writeln!(out)?;
                     out.flush()
                 }
-                Event::Ready { .. } | Event::Error { .. } | Event::Stopped { .. } => {
-                    lines::display(event, err)
-                }
+                Event::Ready { .. }
+                | Event::Error { .. }
+                | Event::Stopped { .. }
+                | Event::PrivacyNotice { .. } => lines::display(event, err),
                 _ => Ok(()),
             },
         }
@@ -248,6 +257,8 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                 Exit::Success
             };
             match event {
+                Event::Forgotten { .. } if once => return Ok(completed),
+                Event::ForgetQuestion { .. } if once => return Ok(Exit::NeedsAnswer),
                 Event::Closed { .. } => return Ok(completed),
                 Event::Error { ref run, .. } if once || run.is_some() => {
                     exit = Exit::Failed;

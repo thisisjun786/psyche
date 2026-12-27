@@ -87,7 +87,7 @@ impl Clock for Wall {
 // Reading the opening and passing the same descriptor to Icarus keeps the
 // exclusive lock across selection, validation and revival.
 #[derive(Clone)]
-struct Locked(Arc<FileStore>);
+struct Locked(Arc<FileStore>, crate::forget::Files);
 
 #[cfg(test)]
 mod talks;
@@ -221,7 +221,12 @@ impl Store for Locked {
         after: u64,
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
-        self.0.append(writer, after, lines)
+        Box::pin(async move {
+            let tagged = self.1.attach(after, lines)?;
+            self.0
+                .append(writer, after, tagged.as_deref().unwrap_or(lines))
+                .await
+        })
     }
 }
 
@@ -382,6 +387,99 @@ impl Backend for App {
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
         index::fork(&self.product()?.owner, dir, from, to)
     }
+    fn forget(
+        &self,
+        dir: &Path,
+        name: Option<&str>,
+        text: &str,
+    ) -> Result<crate::protocol::Event, Failure> {
+        use crate::{
+            forget::{Requests, Resolution},
+            protocol::Event,
+        };
+        let ask = || Event::ForgetQuestion {
+            id: 1,
+            matches: vec![],
+            proposed: None,
+        };
+        let Some(name) = name else { return Ok(ask()) };
+        let key = index::session(&self.product()?.owner, name);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let mut hidden = config::gateway()
+            .map(|c| c.into_hidden())
+            .unwrap_or_default();
+        let setting = std::env::var_os("PSYCHE_SEAT_POSTGRES");
+        let seat = rt.block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))?;
+        let db = Sessions::at(dir).with_hidden(hidden.clone());
+        let store = match db.resume(&key) {
+            Ok(store) => store,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ask()),
+            Err(_) => {
+                return Err(Failure::new(
+                    Exit::Session,
+                    "Cannot open this session for withdrawal.",
+                ));
+            }
+        };
+        let gate = hands::live_gate(key.clone(), vec![]);
+        let mut session = rt
+            .block_on(Session::open(key.clone(), RunId(1), &gate, store))
+            .map_err(storage)?
+            .with_hidden(hidden);
+        let items = session.items().map_err(storage)?;
+        if index::parent(items).is_some() {
+            return Err(Failure::new(Exit::Session, "resume the parent session"));
+        }
+        if let Some(last) = items.last() {
+            session.enter_run(&key, last.run, &gate).map_err(storage)?;
+        }
+        let items = session.items().map_err(storage)?;
+        // An interrupted sweep has already hidden the line from normal
+        // selection. Only the exact number and its own durable marker can
+        // authorize retrying that same withdrawal.
+        if let Some(crate::forget::Target::Sequence(seq)) = crate::forget::parse(text)
+            && let Some(item) = items
+                .iter()
+                .find(|i| i.seq == seq && matches!(i.event, Entry::Words(_)))
+        {
+            let source = session.line_source(item, 0);
+            if items
+                .iter()
+                .any(|i| matches!(&i.event, Entry::Withdrawn { source: s } if *s == source))
+            {
+                let result = rt.block_on(psyche_runtime::forget_message(
+                    &mut session,
+                    seat.as_ref(),
+                    seq,
+                ));
+                return Ok(crate::forget::receipt(1, seq, result));
+            }
+        }
+        let mut requests = Requests::default();
+        requests.files.restore(session.read()).map_err(storage)?;
+        match requests
+            .resolve(text, &key, || Ok(db.entries(&key)?))
+            .map_err(|_| Failure::new(Exit::Session, "Cannot verify the requested message."))?
+        {
+            Resolution::Ask { matches, proposed } => Ok(Event::ForgetQuestion {
+                id: 1,
+                matches,
+                proposed,
+            }),
+            Resolution::Withdraw(seq) => {
+                let result = rt.block_on(psyche_runtime::forget_message(
+                    &mut session,
+                    seat.as_ref(),
+                    seq,
+                ));
+                Ok(crate::forget::receipt(1, seq, result))
+            }
+            _ => Ok(ask()),
+        }
+    }
     fn open(
         &self,
         dir: &Path,
@@ -453,16 +551,19 @@ impl Backend for App {
             }
             Err(e) => return Err(Failure(Exit::Session, e.to_string())),
         };
-        let store = Locked(Arc::new(store));
+        let store = Locked(Arc::new(store), folder.files.clone());
         let gate = hands::live_gate(key.clone(), std::mem::take(&mut folder.child_allow));
         let journal = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
         let journal = journal.with_hidden(hidden.clone());
         let items = journal.items().map_err(storage)?.to_vec();
+        folder.files.restore(journal.read()).map_err(storage)?;
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }
+        let exclusions = crate::exclusions::Exclusions::open(dir, &key.owner, &hidden)
+            .map_err(|cause| Failure::new(Exit::Session, cause))?;
         let mut update = if items.is_empty() {
             None
         } else {
@@ -499,6 +600,7 @@ impl Backend for App {
             gateway,
             parent: opening.affinity.clone(),
         };
+        let model = exclusions.wrap(opening.affinity.clone(), model);
         let mut parts = Parts::new(Arc::new(model), gate, move |requested| {
             if requested == &parent {
                 return Ok(store.clone());
@@ -513,7 +615,7 @@ impl Backend for App {
                 other => other,
             };
             child
-                .map(|file| Locked(Arc::new(file)))
+                .map(|file| Locked(Arc::new(file), Default::default()))
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
         parts.summary_model = Some((tiers.background.clone(), tiers.background(Task::Summary)));
@@ -609,10 +711,13 @@ impl Backend for App {
         } else {
             How::Create
         };
-        let first = if let Start::Run(text) = start {
-            Some((text, Delivery::Immediate))
+        let (first, notice) = if let Start::Run(text) = start {
+            let (text, notice) = exclusions
+                .input(text, folder.files.attachment_instructions(), active)
+                .map_err(|cause| Failure::new(Exit::Session, cause))?;
+            (Some((text, Delivery::Immediate)), notice)
         } else {
-            None
+            (None, None)
         };
         let with_words = first.is_some();
         let interrupted = if self.signals {
@@ -675,9 +780,18 @@ impl Backend for App {
             db,
             key,
             events,
-            (resumed, with_words, background, update, tiers.budget),
+            (
+                resumed,
+                with_words,
+                background,
+                update,
+                tiers.budget,
+                exclusions,
+                notice,
+            ),
             interrupted,
         )
+        .map(|bridge| bridge.with_files(folder.files))
     }
 }
 

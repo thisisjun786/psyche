@@ -2,12 +2,14 @@
 //! Installation recovery for the PostgreSQL seat and registered product tables.
 //! Only the trusted registration supplies SQL identifiers. Archive contents are data.
 mod archive;
+mod copies;
 pub mod forge;
 mod ledger;
 mod postgres;
 mod sequences;
 
 use crate::large_files::{LargeFiles, Sha256};
+use crate::products::identifier;
 pub use ledger::{Checkpoint, Ledger, Review};
 use sha2::Digest;
 use std::{io, path::Path};
@@ -58,11 +60,14 @@ pub enum Role {
     Original,
 }
 
+#[derive(Clone)]
 struct Table {
     name: String,
     role: Option<Role>,
+    registered: bool,
 }
 
+#[derive(Clone)]
 pub struct Plan {
     tables: Vec<Table>,
     forge: Option<forge::Forge>,
@@ -87,20 +92,15 @@ impl Plan {
         .map(|t| Table {
             name: format!("psyche_seat.{t}"),
             role: None,
+            registered: false,
         })
         .collect();
         for &(name, role) in product {
             let Some((schema, table)) = name.split_once('.') else {
                 return Err(Error::Registration);
             };
-            let valid = |s: &str| {
-                (1..=63).contains(&s.len())
-                    && s.as_bytes()[0].is_ascii_lowercase()
-                    && s.bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            };
-            if !valid(schema)
-                || !valid(table)
+            if !identifier(schema)
+                || !identifier(table)
                 || schema.starts_with("psyche_")
                 || schema.starts_with("pg_")
                 || tables.iter().any(|t| t.name == name)
@@ -110,6 +110,7 @@ impl Plan {
             tables.push(Table {
                 name: name.to_owned(),
                 role: Some(role),
+                registered: false,
             });
         }
         if [
@@ -129,25 +130,26 @@ impl Plan {
         })
     }
 
-    async fn snapshot<'a>(&self, db: &'a mut Client, freeze: bool) -> Result<Transaction<'a>> {
+    async fn snapshot<'a>(
+        &self,
+        db: &'a mut Client,
+        freeze: bool,
+    ) -> Result<(Transaction<'a>, Self)> {
         let tx = db
             .build_transaction()
             .isolation_level(IsolationLevel::RepeatableRead)
             .start()
             .await?;
-        // TRUNCATE is not MVCC-safe. Protect every relation before taking the
-        // first snapshot, including those copied last. Normal writers may still
-        // proceed during a backup. A rehearsal also excludes those writers.
+        // Lock the host tables and registry before the first snapshot.
+        // Product writers have no TRUNCATE privilege. Registration is frozen
+        // while we discover and lock their relations. Normal writes can continue.
         // EXCLUSIVE also prevents SELECT FOR UPDATE from holding a seat row
         // while it waits for the upgrade to let it write.
         let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
-        tx.batch_execute(&format!(
-            "LOCK TABLE {} IN {mode} MODE NOWAIT",
-            self.names()
-        ))
-        .await?;
+        self.lock_tables(&tx, mode).await?;
         postgres::configure(&tx).await?;
-        Ok(tx)
+        let plan = self.registered(&tx, mode).await?;
+        Ok((tx, plan))
     }
 
     /// A failed capture has no seal in the independent ledger and cannot be restored.
@@ -159,8 +161,8 @@ impl Plan {
         log: &Ledger,
     ) -> Result<()> {
         let _pins = files.using_all([]).await;
-        let tx = self.snapshot(db, false).await?;
-        let seal = self.write(&tx, files, set, log.id()).await?;
+        let (tx, plan) = self.snapshot(db, false).await?;
+        let seal = plan.write(&tx, files, set, log.id()).await?;
         tx.commit().await?;
         log.lock()?.seal(seal)
     }
@@ -182,7 +184,10 @@ impl Plan {
         let mut guard = log.lock()?;
         let manifest = self.inspect(set, &guard).await?;
         let tx = target.transaction().await?;
-        self.load(&tx, set, &manifest, &guard, None).await?;
+        self.restore_target(&tx)
+            .await?
+            .load(&tx, set, &manifest, &guard, None)
+            .await?;
         self.restore_files(&tx, set, dest).await?;
         self.restore_git(&tx, set, dest, &manifest.bundles, &guard)
             .await?;
@@ -203,12 +208,14 @@ impl Plan {
         start: impl AsyncFnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
         let _pins = files.using_all([]).await;
-        let live = self.snapshot(source, true).await?;
+        let (live, plan) = self.snapshot(source, true).await?;
         let mut guard = log.lock()?;
-        guard.seal(self.write(&live, files, set, log.id()).await?)?;
+        guard.seal(plan.write(&live, files, set, log.id()).await?)?;
         let manifest = self.inspect(set, &guard).await?;
         let trial = empty.transaction().await?;
-        self.load(&trial, set, &manifest, &guard, Some(&live))
+        self.restore_target(&trial)
+            .await?
+            .load(&trial, set, &manifest, &guard, Some(&live))
             .await?;
         let trial_files = set.with_file_name(format!("trial-{}", uuid::Uuid::new_v4()));
         self.restore_files(&trial, set, &trial_files).await?;

@@ -296,7 +296,7 @@
         "0034",
         "0035"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다.",
       "must_keep": [
@@ -310,7 +310,6 @@
         "권한 검사나 중단을 선택적 플러그로 빼서 플러그 누락 시 무방비가 되는 구현",
         "엔진이 저장소에 직접 커밋해 코어의 검증·권한 경계를 우회하는 구현"
       ],
-      "current_gap": "crates/permission·record·loop 기초는 동작하나 아웃렛 계약(#52)과 안전 바닥선(#51) 마감이 진행 중이다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -348,7 +347,12 @@
       "issues": [
         51,
         52
-      ]
+      ],
+      "proof": {
+        "commit": "34583c63c291040fc056e652ae6a55c2f414f0de",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 2141 passed, 50 skipped. 17 doctests passed. Exact drafts, revocation, child grants, crash recovery and stop covered. Seven stop tests passed 25 runs."
+      }
     },
     {
       "id": "core-slot/product-contract-host-api",

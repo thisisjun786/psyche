@@ -191,16 +191,18 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
         if let Some(open) = running {
             place = &open.encounter.place;
         }
+        // A promise ends an own activity early, but not before it was made.
+        let leaves = |attempt: &Attempt| {
+            attempt.plan.as_ref().map_or(available, |id| {
+                let set = life.plans.get(id).map_or(0, |p| p.set);
+                available.min(talk).max(set)
+            })
+        };
         let mut free = day.awake && running.is_none() && at >= life.now;
         for attempt in day.tries.iter().filter(|t| t.at == at) {
             let step = clipped(setting, attempt);
             let result = if free {
-                // A promise ends an own activity early, but not before it was made.
-                let leaves = attempt.plan.as_ref().map_or(available, |id| {
-                    let set = life.plans.get(id).map_or(0, |p| p.set);
-                    available.min(talk).max(set)
-                });
-                outcome(setting, (place, leaves), &step)
+                outcome(setting, (place, leaves(attempt)), &step)
             } else {
                 Outcome::NotFree
             };
@@ -222,14 +224,13 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
                 missed: vec![],
             });
         }
-        // Whoever has to be elsewhere by now is on the way, not here to be met.
+        // Whoever has to be elsewhere by now is on the way, not here to be met. Whoever can no
+        // longer make it never left.
         let next = day.tries.iter().filter(|t| t.at >= at).min_by_key(|t| t.at);
         let gone = running.is_none()
-            && available <= at
             && next.is_some_and(|t| {
-                t.at > at
-                    && t.place != *place
-                    && t.at.saturating_sub(setting.travel(place, &t.place)) <= at
+                let departs = t.at.saturating_sub(setting.travel(place, &t.place));
+                t.at > at && t.place != *place && (leaves(t)..=at).contains(&departs)
             });
         if day.awake && !gone {
             present.insert(agent, place);

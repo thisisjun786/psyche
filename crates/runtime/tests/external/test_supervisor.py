@@ -35,6 +35,7 @@ class Supervisor(unittest.TestCase):
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 pass_fds=(private.fileno(),),
             )
+        self.birth = Path(f"/proc/{self.process.pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
         self.addCleanup(self.process.stdout.close)
         self.addCleanup(self.process.wait, timeout=5)
         self.addCleanup(self.process.stdin.close)
@@ -42,7 +43,7 @@ class Supervisor(unittest.TestCase):
 
     def finish(self, success):
         self.assertEqual(self.process.wait(timeout=5) == 0, success)
-        self.assertEqual(self.proof.read_bytes(), self.marker.encode())
+        self.assertEqual(self.proof.read_text(), f"{self.marker} {self.process.pid} {self.birth}")
 
     def test_incomplete_or_oversize_release(self):
         for request in (b"", b"{}", b"x" * 16384 + b"\n"):

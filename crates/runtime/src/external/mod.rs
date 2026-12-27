@@ -100,6 +100,7 @@ impl ExternalWorker {
             start_time,
             launch_id,
         };
+        let launch = identity.clone();
         let event = Progress {
             session: self.session.clone(),
             run: begun.run(),
@@ -122,7 +123,7 @@ impl ExternalWorker {
                 pipe.lock().unwrap().take();
             }
             let success = child.wait().is_ok_and(|s| s.success());
-            let gone = confirmed(&root, &id);
+            let gone = confirmed(&root, &launch);
             let verified = if gone && success {
                 claims.and_then(|c| psyche_children::worker::verify(&work, &request.outputs, c))
             } else {
@@ -149,8 +150,18 @@ impl ExternalWorker {
 fn hex(id: [u8; 16]) -> String {
     format!("{:032x}", u128::from_be_bytes(id))
 }
-fn confirmed(root: &Path, id: &str) -> bool {
-    fs::read(root.join("gone")).is_ok_and(|bytes| bytes == id.as_bytes())
+fn confirmed(root: &Path, launch: &Identity) -> bool {
+    let expected = format!(
+        "{} {} {}",
+        hex(launch.launch_id),
+        launch.pid,
+        launch.start_time
+    );
+    fs::read(root.join("gone")).is_ok_and(|bytes| bytes == expected.as_bytes())
+        && match started(launch.pid) {
+            Ok(start) => start != launch.start_time,
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        }
 }
 fn started(pid: u32) -> io::Result<u64> {
     fs::read_to_string(format!("/proc/{pid}/stat"))?
@@ -173,7 +184,7 @@ impl Tools for ExternalWorker {
             let id = hex(identity.launch_id);
             // Only the trusted supervisor can write this marker. A dead
             // leader or a recycled PID alone says nothing about descendants.
-            if confirmed(&self.state.join(&id), &id) {
+            if confirmed(&self.state.join(&id), identity) {
                 Reopened::Gone
             } else {
                 Reopened::CannotTell

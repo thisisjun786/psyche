@@ -154,7 +154,9 @@ def supervise(worker, request):
 
 def main():
     worker, proof = sys.argv[1:]
-    marker = os.environ["PSYCHE_LAUNCH"].encode("ascii")
+    with open("/proc/self/stat", "rb") as info:
+        birth = info.read().rsplit(b")", 1)[1].split()[19]
+    marker = b" ".join((os.environb[b"PSYCHE_LAUNCH"], str(os.getpid()).encode(), birth))
     os.umask(0o077)
     request = sys.stdin.buffer.readline(LIMIT + 1)
     supported = (sys.platform == "linux" and os.uname().machine == "x86_64"

@@ -59,6 +59,20 @@ fn body(notes: &[Note]) -> Value {
 }
 
 #[test]
+fn a_dated_request_carries_its_offset_only_when_known() {
+    let texts = [None, Some(540)].map(|offset| {
+        let f = requests(1, |_, c| {
+            c.held.from = Some(Moment(500));
+            c.utc_offset_min = offset;
+        });
+        open_at(&f.follow().0, 16000, 1000)[0].text.clone()
+    });
+    assert!(!texts[0].contains("utc_offset_min"));
+    assert!(texts[1].contains(r#""utc_offset_min":540"#), "{}", texts[1]);
+    assert_eq!(texts[1].replace(r#","utc_offset_min":540"#, ""), texts[0]);
+}
+
+#[test]
 fn expired_requests_are_neither_selected_nor_counted() {
     let f = requests(3, |i, c| match i {
         2 => c.held.to = Some(Moment(999)),

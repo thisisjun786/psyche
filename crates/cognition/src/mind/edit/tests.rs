@@ -220,9 +220,10 @@ fn keeps_history_but_only_the_correction_is_current() {
 }
 
 #[test]
-fn an_inherited_interval_keeps_its_calendar() {
-    for (inherit, offset) in [(true, Some(540)), (false, None)] {
-        let f = setup(Kind::Fact);
+fn an_edited_interval_uses_the_calendar_that_set_it() {
+    for (inherit, offset) in [(true, Some(540)), (false, Some(-210))] {
+        let mut f = setup(Kind::Fact);
+        f.journal.0.lines[0].utc_offset_min = Some(-210);
         let mut edit = f.journal.edit(1, 1);
         if inherit {
             edit.held = None;

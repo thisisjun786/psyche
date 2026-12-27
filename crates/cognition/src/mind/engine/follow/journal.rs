@@ -38,7 +38,7 @@ fn convert(owner: &Owner, stretch: Stretch, place: &mut u64) -> Result<Vec<Said>
             place: *place,
             speaker,
             at: moment(line.at),
-            utc_offset_min: None,
+            utc_offset_min: line.utc_offset_min,
             text,
         });
         *place = place
@@ -147,11 +147,14 @@ mod tests {
         };
         let origin = psyche_outlets::past::Of::Relay(stretch.source.clone());
         stretch.lines[0].of = Some(origin.clone());
+        stretch.lines[0].utc_offset_min = Some(345);
         let mut place = 5;
         let lines = convert(&owner, stretch, &mut place).unwrap();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].of, Some(origin));
         assert_eq!(lines[1].of, None);
+        assert_eq!(lines[0].utc_offset_min, Some(345));
+        assert_eq!(lines[1].utc_offset_min, None);
         assert_eq!(lines[0].speaker, "민");
         assert_eq!(lines[1].text, " 없음\n");
         assert_eq!(lines[1].source.revision, 2);

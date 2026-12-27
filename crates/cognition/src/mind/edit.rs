@@ -165,7 +165,7 @@ impl Edits {
                 said_at: Some(moment(line.at)?),
                 // An inherited interval keeps the calendar that set its bounds.
                 utc_offset_min: match edit.held {
-                    Some(_) => None,
+                    Some(_) => line.utc_offset_min,
                     None => old.utc_offset_min,
                 },
                 learned_at,

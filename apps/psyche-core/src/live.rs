@@ -10,7 +10,7 @@ use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
-use psyche_runtime::{How, Icarus, Parts, host::dispatch::Dispatcher};
+use psyche_runtime::{How, Icarus, Module, Parts, host::dispatch::Dispatcher};
 use psyche_types::{
     At, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Note, Opening, RunId, SessionKey,
     SourceRef,
@@ -142,7 +142,7 @@ fn attach_cradle(
     model: String,
     resumed: bool,
     plugs: &mut psyche_outlets::outlets::Plugs,
-) -> Option<(psyche_types::Owner, crate::cradle::Engine)> {
+) -> Result<Option<(psyche_types::Owner, crate::cradle::Engine)>, Failure> {
     use crate::cradle::{Engine, Talk, worker};
     use psyche_outlets::outlets::{Opening, Outlet};
     let key = talks.key.clone();
@@ -184,12 +184,9 @@ fn attach_cradle(
                 }
                 plugs.heard.push(Box::new(ConversationNews { key, talk }));
             }
-            engine
+            Ok(engine)
         }
-        Err(message) => {
-            eprintln!("psyche: Cradle disabled: {message}");
-            None
-        }
+        Err(_) => Err(Failure::new(Exit::Session, Module::Cradle.cause())),
     }
 }
 
@@ -519,7 +516,7 @@ impl Backend for App {
         ));
         if moirai {
             rt.block_on(seat.start("moirai"))
-                .map_err(|_| Failure::new(Exit::Session, "cannot start memory storage"))?;
+                .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
             let recall = psyche_cognition::moirai::Recall::new(seat.clone());
             if resumed {
                 let mut notes = db
@@ -541,7 +538,7 @@ impl Backend for App {
                 let sources: Vec<_> = notes.iter().flat_map(|n| n.from.clone()).collect();
                 let gone = rt
                     .block_on(psyche_runtime::host::fallen(seat.as_ref(), &sources))
-                    .map_err(|_| Failure::new(Exit::Session, "cannot check memory sources"))?;
+                    .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
                 notes.retain(|n| n.from.iter().all(|source| !gone.contains(source)));
                 recall.restore(&key.owner, &key.name, &notes);
             }
@@ -559,10 +556,11 @@ impl Backend for App {
                 opening.model.clone(),
                 resumed,
                 &mut plugs,
-            )
+            )?
         } else {
             None
         };
+        parts.world = cradle.is_some();
         if !resumed && options.instructions.is_none() && engines.iter().any(|name| name == "pieria")
         {
             crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
@@ -615,6 +613,7 @@ impl Backend for App {
         let live = rt
             .block_on(app.open(key.clone(), opening, how, first))
             .map_err(|e| runtime_failure(e, &hidden))?;
+        background.live = Some(live.clone());
         if !active && let Some(note) = update.take() {
             rt.block_on(live.add_note("folder".into(), input::guide_note(note)))
                 .map_err(|e| runtime_failure(e, &hidden))?;

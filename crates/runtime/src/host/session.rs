@@ -46,6 +46,7 @@ fn previous<'a>(items: &'a [Item], name: &str, gone: &Gone) -> Vec<&'a Note> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
+    Unavailable(crate::Module),
     Instructions(Vec<Failure>),
     AmbiguousNoteNames,
     Cancelled,
@@ -93,11 +94,12 @@ pub async fn opening_batch(
     };
     let (required, optional) = tokio::join!(
         plugs.instructing(input(), cancel),
-        plugs.opening(input(), cancel)
+        plugs.opening_notes(input(), cancel)
     );
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
+    let optional = optional?;
     let Some(parts) = required.value else {
         return Err(Error::Instructions(
             required
@@ -177,7 +179,10 @@ impl<S: Store> SessionOutlets<'_, S> {
         };
         // Do not invoke heard while a provider result slot is still open.
         psyche_model::replay::replay(self.session.key(), &items).map_err(|_| Error::Sequence)?;
-        let report = self.plugs.heard_groups(input, self.cancel).await;
+        let report = self
+            .plugs
+            .heard_groups(input, self.cancel, self.session)
+            .await?;
         let mut batch = failures(report.failures);
         if self.cancel.is_cancelled() {
             self.session.record_batch(batch).await?;

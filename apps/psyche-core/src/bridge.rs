@@ -280,6 +280,7 @@ impl Bridge {
         let wake = background.wake.clone();
         let cancel = background.cancel.clone();
         let stop_at_end = first && !background.wait;
+        let health = live.health();
         let pump = rt.spawn(async move {
             loop {
                 let mut input = if let Some(event) = stream.recv().await {
@@ -294,7 +295,17 @@ impl Bridge {
                             let _ = wake.send(());
                         }
                     }
-                    let projected = if matches!(event.kind, EventKind::ToolEnded { .. }) {
+                    let projected = if matches!(event.kind, EventKind::Failure(_))
+                        && let Some(module) = health.cause()
+                    {
+                        cancel.cancel();
+                        Ok(Some(Event::Error {
+                            id: None,
+                            run: Some(event.run.0.to_string()),
+                            code: "module_unavailable".into(),
+                            cause: module.cause().into(),
+                        }))
+                    } else if matches!(event.kind, EventKind::ToolEnded { .. }) {
                         tokio::task::block_in_place(|| projection.project(event))
                     } else {
                         projection.project(event)
@@ -541,14 +552,17 @@ impl Connection for Bridge {
             self.rt
                 .block_on(crate::signals::confirm(|| self.live.stop()))?;
         }
-        let result = self.rt.block_on(self.live.close());
         if let Err(error) = self.rt.block_on(self.pump)
             && !error.is_cancelled()
         {
             return Err(io::Error::other(error));
         }
+        // Keep the writer available until draining workers have recorded their
+        // last failure or recovery. The event pump no longer holds a wake sender.
         self.rt.block_on(self.background.finish(interrupted));
-        result.map_err(io::Error::other)
+        self.rt
+            .block_on(self.live.close())
+            .map_err(io::Error::other)
     }
 }
 

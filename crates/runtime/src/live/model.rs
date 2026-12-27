@@ -106,7 +106,11 @@ impl Driver {
             send.previous = Some(accepted.clone());
             send.breakpoint.clone_from(&send.previous);
         }
+        self.check_health()?;
         let feed = self.feed.clone();
+        let defer_preview = self.app.parts.seat.is_some()
+            || self.app.health.required().contains(&Module::Moirai)
+            || self.app.health.required().contains(&Module::Cradle);
         let hidden = self
             .summary
             .is_none()
@@ -117,9 +121,14 @@ impl Driver {
         self.flight = Some(tokio::spawn(async move {
             let _person = host.person();
             let mut masker = hidden.map(StreamingMasker::new);
-            let mut shown = None;
+            // A preview cannot be retracted if the seat or a required
+            // engine fails while the model is still answering.
+            let mut shown = (defer_preview && masker.is_some()).then(String::new);
             let mut report = send
                 .send(cancel, |piece| {
+                    if defer_preview {
+                        return;
+                    }
                     let Some(masker) = &mut masker else { return };
                     let text = masker.push(&piece);
                     shown.get_or_insert_with(String::new).push_str(&text);
@@ -141,6 +150,21 @@ impl Driver {
     }
     pub(super) async fn returned(&mut self, mut report: Report) -> Result<(), Error> {
         self.cancel = Cancel::default();
+        if let Err(error) = self.check_storage().await {
+            self.receipt(&mut report).await?;
+            return Err(error);
+        }
+        // A transport failure leaves the request pending for repair. Provider
+        // refusals and length errors remain ordinary, explicit run outcomes.
+        if matches!(report.error, Some(ModelError::Fatal(_)))
+            || (matches!(report.error, Some(ModelError::Later { .. }))
+                && report.answer.end.is_none()
+                && self.summary.is_none()
+                && !self.run.can_retry())
+        {
+            self.receipt(&mut report).await?;
+            return Err(Error::Unavailable(Module::Gateway));
+        }
         if let Some(summary) = self.summary.take() {
             return self.finish_summary(summary, report).await;
         }

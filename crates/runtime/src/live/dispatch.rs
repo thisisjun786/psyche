@@ -339,6 +339,7 @@ impl Driver {
                 }
             }
             Do::Run(a) => {
+                self.check_storage().await?;
                 let grant = self
                     .allowed
                     .remove(&a.id)
@@ -350,6 +351,7 @@ impl Driver {
                     .map_err(|_| Error::Invalid("authorization rejected"))?
                     .pop()
                     .ok_or(Error::Invalid("missing begin"))?;
+                self.check_health()?;
                 let w = self
                     .workers
                     .as_mut()

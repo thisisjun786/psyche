@@ -140,7 +140,8 @@ impl Driver {
         )
         .await
         .map_err(|e| match e {
-            history::Error::Source(_) => Error::Failure(Error::SOURCE_CHECK_FAILED.into()),
+            history::Error::Source(_) => Error::Unavailable(crate::Module::Mnemosyne),
+            history::Error::Store(error) => Error::Store(error),
             other => Error::Failure(format!("request preparation failed: {other:?}")),
         })
     }

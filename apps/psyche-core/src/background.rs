@@ -8,6 +8,7 @@ use psyche_outlets::run::{Worker, WorkerError};
 #[cfg(test)]
 use psyche_runtime::drive::seat::FileSeat;
 use psyche_runtime::{
+    Live, Module,
     drive::{Driver, DriverSeat, Outcome, Runner},
     host::private::PrivateHost,
 };
@@ -28,7 +29,7 @@ mod tests;
 mod world;
 
 // Independent of the seat's try limit: an unavailable model refunds its try.
-const DRAIN_FAILURES: u32 = 3;
+const MAX_FAILURES: u32 = 3;
 
 const MODEL_REFUSED: &str = "model refused the request";
 
@@ -92,6 +93,7 @@ pub(crate) struct Background {
     pub wake: watch::Sender<()>,
     pub cancel: Stop,
     pub wait: bool,
+    pub live: Option<Live>,
     jobs: Vec<JoinHandle<()>>,
 }
 
@@ -101,6 +103,7 @@ impl Background {
             wake: watch::channel(()).0,
             cancel: Stop::default(),
             wait,
+            live: None,
             jobs: Vec::new(),
         }
     }
@@ -141,9 +144,21 @@ impl Background {
         let mut wakes = self.wake.subscribe();
         let cancel = self.cancel.clone();
         let report_wait = self.wait;
+        let live = self.live.clone();
         self.jobs.push(rt.spawn(async move {
+            let module = match worker.name() {
+                "moirai" => Module::Moirai,
+                "world" => Module::Cradle,
+                _ => Module::Icarus,
+            };
+            let stop = |cause| {
+                if let Some(live) = &live {
+                    live.health().stop(cause);
+                }
+                cancel.cancel();
+            };
             if seat.start(worker.name()).await.is_err() {
-                eprintln!("psyche: cannot start {} in engine storage", worker.name());
+                stop(Module::Mnemosyne);
                 return;
             }
             if PROCESS_START {
@@ -151,11 +166,11 @@ impl Background {
                 match seat.halted(name, &owner).await {
                     Ok(Some(_)) => {
                         if seat.resume(name, &owner).await.is_err() {
-                            eprintln!("psyche: could not resume {name} at startup");
+                            return stop(Module::Mnemosyne);
                         }
                     }
                     Ok(None) => {}
-                    Err(_) => eprintln!("psyche: could not check whether {name} stopped at startup"),
+                    Err(_) => return stop(Module::Mnemosyne),
                 }
             }
             let driver = Driver {
@@ -168,8 +183,9 @@ impl Background {
             let mut held: Option<(At, Instant)> = None;
             let mut refused_until = None;
             let mut overdue_secs = 1;
+            let mut failures = 0_u32;
+            let mut first = true;
             'wake: loop {
-                let mut failures = 0_u32;
                 while !cancel.token.is_cancelled() {
                     let started = Instant::now();
                     let mut now = clock.now();
@@ -189,10 +205,19 @@ impl Background {
                     }
                     let previous = held.take();
                     let prior_refusal = refused_until.take();
-                    let exhausted = failures >= DRAIN_FAILURES - 1;
+                    let cause = match result.outcome {
+                        Outcome::ModelFailed(_) => Module::Gateway,
+                        Outcome::Unsure(_) => Module::Mnemosyne,
+                        _ => module,
+                    };
                     let (reason, stop_on_close) = match result.outcome {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
                         | Outcome::Already => {
+                            if (first || failures > 0) && let Some(live) = &live
+                                && live.worker_progress(module, true).await.is_err() {
+                                return stop(Module::Mnemosyne);
+                            }
+                            first = false;
                             failures = 0;
                             overdue_secs = 1;
                             tokio::task::yield_now().await;
@@ -212,7 +237,7 @@ impl Background {
                                 },
                                 result = planned_wake(&worker, &owner, now, &clock, &mut overdue_secs) => match result {
                                     Ok(()) => continue 'wake,
-                                    Err(_) => ("worker could not schedule work", exhausted),
+                                    Err(_) => ("worker could not schedule work", false),
                                 },
                             }
                         }
@@ -269,7 +294,7 @@ impl Background {
                                 "psyche: {} stopped after three consecutive give-ups. Open psyche again to retry with new work.",
                                 worker.name()
                             );
-                            return;
+                            return stop(module);
                         }
                         // The seat counts unreadable answers through to give-up.
                         Outcome::Unreadable => ("unreadable answer", false),
@@ -278,20 +303,40 @@ impl Background {
                             refused_until = Some(until);
                             (MODEL_REFUSED, true)
                         }
-                        Outcome::ModelFailed(_) => ("model unavailable", exhausted),
-                        Outcome::Worker(_) => ("worker could not select work", exhausted),
-                        Outcome::Unsure(_) => ("engine storage could not confirm the step", exhausted),
+                        Outcome::ModelFailed(_) => ("model unavailable", false),
+                        Outcome::Worker(_) => ("worker could not select work", false),
+                        Outcome::Unsure(_) => ("engine storage could not confirm the step", false),
                         // Ask for fresh work, never replay a rejected or uncertain write.
                         Outcome::Refused(reason)
                         | Outcome::Committed(Committed::Refused(reason)) => match reason {
-                            Refusal::Stopped => return,
+                            Refusal::Stopped => return stop(module),
                             Refusal::Changed
                             | Refusal::NotHeld
                             | Refusal::Withdrawn
                             | Refusal::NotAllowed
-                            | Refusal::Invalid => ("step refused", exhausted),
+                            | Refusal::Invalid => ("step refused", false),
                         },
                     };
+                    // Unreadable and refused answers retain a counted seat claim.
+                    // Connection and selection failures have no such receipt.
+                    // A withdrawn or superseded proposal also needs a fresh
+                    // selection. It says nothing about engine availability.
+                    if !matches!(result.outcome, Outcome::Unreadable | Outcome::ModelRefused(..)
+                        | Outcome::Refused(Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn)
+                        | Outcome::Committed(Committed::Refused(Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn))) {
+                        let attempts = if let Some(live) = &live {
+                            match live.worker_progress(module, false).await {
+                                Ok(attempts) => attempts,
+                                Err(_) => return stop(Module::Mnemosyne),
+                            }
+                        } else {
+                            failures.saturating_add(1)
+                        };
+                        if attempts >= MAX_FAILURES {
+                            return stop(cause);
+                        }
+                        failures = attempts - 1;
+                    }
                     if failures == 0 {
                         eprintln!(
                             "psyche: {} could not finish its step ({reason}). Will ask again.",

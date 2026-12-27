@@ -73,6 +73,11 @@ impl Driver {
     }
     pub(super) async fn command(&mut self, cmd: Command) -> Result<(), Error> {
         match cmd {
+            Command::Worker(part, success, reply) => {
+                let result = self.worker_progress(part, success).await;
+                let _ = reply.send(result.clone());
+                result?;
+            }
             Command::Say(text, delivery, r) => {
                 let _ = r.send(self.say(text, delivery).await);
             }
@@ -157,6 +162,42 @@ impl Driver {
         }
         Ok(())
     }
+    async fn worker_progress(&mut self, part: Module, success: bool) -> Result<u32, Error> {
+        let prefix = match part {
+            Module::Moirai => "memory failures ",
+            Module::Cradle => "world failures ",
+            _ => return Err(Error::Invalid("not a background worker")),
+        };
+        // A worker can span several turns. Its streak ends at confirmed
+        // progress, never at a new prompt, a wake or a process restart.
+        let prior = self
+            .session
+            .read()
+            .iter()
+            .rev()
+            .find_map(|line| {
+                if !line.0.contains(prefix) {
+                    return None;
+                }
+                let raw = serde_json::from_str::<serde_json::Value>(&line.0).ok()?;
+                raw["note"]
+                    .as_str()?
+                    .strip_prefix(prefix)?
+                    .parse::<u32>()
+                    .ok()
+            })
+            .unwrap_or_default();
+        let count = if success { 0 } else { prior.saturating_add(1) };
+        if prior != count {
+            let marker = format!("{prefix}{count}");
+            if self.session.stored_text(&marker) != marker {
+                return Err(Error::Unavailable(part));
+            }
+            self.session.note(&marker).await?;
+        }
+        Ok(count)
+    }
+
     async fn edit(&mut self, event: Entry) -> Result<(), Error> {
         if self.active {
             return Err(Error::Busy);

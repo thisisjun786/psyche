@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError, Plugs};
+use psyche_runtime::host::dispatch::Dispatcher;
+
+struct Search(&'static str, Arc<AtomicUsize>, usize);
+impl Plug<Heard> for Search {
+    fn name(&self) -> &str {
+        self.0
+    }
+    fn at<'a>(&'a self, _: &'a HeardIn, _: &'a Cx) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async move {
+            if self.1.fetch_add(1, SeqCst) < self.2 {
+                Err(PlugError("private error details".into()))
+            } else {
+                Ok(vec![])
+            }
+        })
+    }
+}
+
+async fn conversation(
+    path: &Path,
+    name: Option<&'static str>,
+    failures: usize,
+    how: How,
+) -> (Vec<EventKind>, usize, usize, usize) {
+    let (mut parts, model, counts) = fixture(path, Script::new("send", How::Create), false);
+    let attempts = Arc::new(AtomicUsize::new(0));
+    if let Some(name) = name {
+        parts.plugs = Dispatcher::new(Plugs {
+            heard: vec![Box::new(Search(name, attempts.clone(), failures))],
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    let first = (how == How::Create).then(|| ("go".into(), Delivery::Immediate));
+    let live = Icarus::new(parts)
+        .open(key(), opening("send"), how, first)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    let mut seen = Vec::new();
+    while let Some(event) = timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+    {
+        let ended = matches!(event.kind, EventKind::Ended { .. });
+        seen.push(event.kind);
+        if ended {
+            break;
+        }
+    }
+    let _ = live.close().await;
+    (
+        seen,
+        attempts.load(SeqCst),
+        model.sends.load(SeqCst),
+        counts.releases.load(SeqCst),
+    )
+}
+
+#[tokio::test]
+async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_until_repair() {
+    for (name, module) in [("moirai.heard", "Moirai"), ("cradle.heard", "Cradle")] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat");
+        let (seen, attempts, sends, acts) = conversation(&path, Some(name), 99, How::Create).await;
+        assert_eq!((sends, acts), (0, 0), "{seen:?}");
+        assert_eq!(attempts, 3);
+        assert!(
+            !seen
+                .iter()
+                .any(|e| matches!(e, EventKind::Text(_) | EventKind::Ended { .. }))
+        );
+        assert!(matches!(seen.last(), Some(EventKind::Failure(cause)) if cause.contains(module)));
+        assert!(
+            !fs::read_to_string(&path)
+                .unwrap()
+                .contains("private error details")
+        );
+        let (seen, attempts, sends, acts) = conversation(&path, Some(name), 99, How::Resume).await;
+        assert_eq!((attempts, sends, acts), (1, 0, 0), "{seen:?}");
+        let (seen, attempts, sends, acts) = conversation(&path, Some(name), 0, How::Resume).await;
+        assert_eq!((attempts, sends, acts), (1, 2, 1), "{seen:?}");
+    }
+}
+
+#[tokio::test]
+async fn disabled_world_and_a_single_failed_search_do_not_stop_the_run() {
+    for name in [None, Some("moirai.heard")] {
+        let dir = tempfile::tempdir().unwrap();
+        let (seen, attempts, sends, acts) =
+            conversation(&dir.path().join("chat"), name, 1, How::Create).await;
+        assert_eq!(attempts, if name.is_none() { 0 } else { 2 });
+        assert_eq!((sends, acts), (2, 1), "{seen:?}");
+        assert!(matches!(
+            seen.last(),
+            Some(EventKind::Ended {
+                answer: Some(_),
+                ..
+            })
+        ));
+    }
+}
+
+struct LostSeat(PathBuf);
+
+impl Model for LostSeat {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        common::render(request)
+    }
+
+    fn send<'a>(
+        &'a self,
+        _: &'a Wire,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        Box::pin(async move {
+            fs::rename(&self.0, self.0.with_extension("offline")).unwrap();
+            let pieces = [
+                Piece::Text("This partial answer must never escape. ".repeat(50)),
+                Piece::Block(Block::Call {
+                    item_id: None,
+                    id: "call_1".into(),
+                    tool: "send".into(),
+                    args: Json(ARGS.into()),
+                }),
+                Piece::End(Stop::Calls),
+            ];
+            Ok(Box::new(Pieces(pieces.into_iter())) as Box<dyn Answering>)
+        })
+    }
+}
+
+#[tokio::test]
+async fn storage_loss_during_a_stream_blocks_both_preview_and_outward_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let seat = dir.path().join("seat");
+    let (mut parts, _, counts) = fixture(&path, LostSeat(seat.clone()), false);
+    parts.seat = Some(Arc::new(
+        psyche_runtime::drive::seat::FileSeat::open(seat).unwrap(),
+    ));
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            opening("send"),
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let mut events = live.events();
+    while let Some(event) = events.recv().await {
+        assert!(!matches!(
+            event.kind,
+            EventKind::Text(_) | EventKind::ToolStarted { .. } | EventKind::Ended { .. }
+        ));
+    }
+    assert!(
+        live.close()
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Mnemosyne")
+    );
+    assert_eq!(counts.releases.load(SeqCst), 0);
+    assert!(!fs::read_to_string(path).unwrap().contains("partial answer"));
+}
+
+#[tokio::test]
+async fn a_world_stop_cuts_an_outward_worker_and_recovery_checks_instead_of_repeating_it() {
+    use psyche_runtime::Module;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let (mut parts, _, counts) = fixture(&path, Script::new("send_slow", How::Create), false);
+    parts.world = true;
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            opening("send_slow"),
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(3), counts.first_started.notified())
+        .await
+        .unwrap();
+    let health = live.health();
+    assert!(health.required().contains(&Module::Cradle));
+    assert!(!health.required().contains(&Module::Moirai));
+    health.stop(Module::Moirai);
+    assert_eq!(health.cause(), None);
+    health.stop(Module::Cradle);
+    let mut events = live.events();
+    while let Some(e) = timeout(Duration::from_secs(3), events.recv())
+        .await
+        .unwrap()
+    {
+        assert!(!matches!(
+            e.kind,
+            EventKind::Ended {
+                answer: Some(_),
+                ..
+            }
+        ));
+    }
+    assert_eq!(
+        live.close().await.unwrap_err().to_string(),
+        Module::Cradle.cause()
+    );
+    assert_eq!(counts.releases.load(SeqCst), 1);
+
+    let (mut parts, _, counts) = fixture(&path, Script::new("send_slow", How::Resume), false);
+    parts.world = true;
+    let live = Icarus::new(parts)
+        .open(key(), opening("send_slow"), How::Resume, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    let mut unknown = false;
+    loop {
+        let event = timeout(Duration::from_secs(3), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match event.kind {
+            EventKind::ToolEnded { how, .. } => {
+                assert_eq!(how, Outcome::Unknown);
+                unknown = true;
+            }
+            EventKind::Ended { .. } => break,
+            other => assert!(!matches!(other, EventKind::ToolStarted { .. })),
+        }
+    }
+    assert!(unknown);
+    assert_eq!(counts.checks.load(SeqCst), 1);
+    assert_eq!(counts.releases.load(SeqCst), 0);
+    live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn one_late_memory_search_is_retried_without_repeating_healthy_contributions() {
+    struct Late(Arc<AtomicUsize>);
+    impl Plug<Heard> for Late {
+        fn name(&self) -> &str {
+            "moirai.heard"
+        }
+        fn at<'a>(
+            &'a self,
+            _: &'a HeardIn,
+            _: &'a Cx,
+        ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+            Box::pin(async move {
+                if self.0.fetch_add(1, SeqCst) == 0 {
+                    std::future::pending::<()>().await;
+                }
+                Ok(vec![])
+            })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let (mut parts, _, counts) = fixture(&path, Script::new("send", How::Create), false);
+    let memory = Arc::new(AtomicUsize::new(0));
+    let other = Arc::new(AtomicUsize::new(0));
+    parts.plugs = Dispatcher::new(Plugs {
+        heard: vec![
+            Box::new(Late(memory.clone())),
+            Box::new(Search("folder", other.clone(), 0)),
+        ],
+        ..Default::default()
+    })
+    .unwrap();
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            opening("send"),
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let mut events = live.events();
+    loop {
+        let event = timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if let EventKind::Ended { answer, .. } = event.kind {
+            assert_eq!(answer.as_deref(), Some("finished"));
+            break;
+        }
+    }
+    live.close().await.unwrap();
+    assert_eq!((memory.load(SeqCst), other.load(SeqCst)), (2, 1));
+    assert_eq!(counts.releases.load(SeqCst), 1);
+}

@@ -33,12 +33,11 @@ impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
         // The live driver returns its terminal error through Connection::close.
         // Only expose this fixed diagnostic, never arbitrary I/O details.
-        if let Some(psyche_runtime::Error::Failure(text)) = error
+        if let Some(psyche_runtime::Error::Unavailable(part)) = error
             .get_ref()
             .and_then(|e| e.downcast_ref::<psyche_runtime::Error>())
-            && text == psyche_runtime::Error::SOURCE_CHECK_FAILED
         {
-            return Self::new(Exit::Failed, psyche_runtime::Error::SOURCE_CHECK_FAILED);
+            return Self::new(Exit::Failed, part.cause());
         }
         Self::new(Exit::Failed, "I/O failed")
     }

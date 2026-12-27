@@ -169,15 +169,14 @@ impl Driver {
         };
         self.cancel = Cancel::default();
         if let Some(task) = self.flight.take() {
-            let mut report = task
-                .await
-                .map_err(|_| Error::Invalid("model worker failed"))?;
+            let mut report = task.await.map_err(|_| Error::Unavailable(Module::Icarus))?;
             self.receipt(&mut report).await?;
         }
         Ok(sure)
     }
     pub(super) async fn effects(&mut self) -> Result<(), Error> {
         while let Some(effect) = self.queue.pop_front() {
+            self.check_health()?;
             match effect {
                 Do::Write | Do::TellStopped | Do::ReturnUnread { .. } => {}
                 Do::Prepare { attempt } => self.prepare(attempt).await?,
@@ -359,7 +358,50 @@ impl Driver {
         }
         self.publish()
     }
-    pub(super) async fn run(&mut self, mut rx: mpsc::Receiver<Command>) -> Result<(), Error> {
+    // Even a request with no memory notes depends on its original seat.
+    // Check again after a long model call or permission wait, before release.
+    pub(super) async fn check_storage(&mut self) -> Result<(), Error> {
+        self.check_health()?;
+        if let Some(seat) = &self.app.parts.seat {
+            seat.fallen_since(0, 1)
+                .await
+                .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
+        }
+        self.check_health()
+    }
+
+    pub(super) fn check_health(&self) -> Result<(), Error> {
+        match self.app.health.cause() {
+            Some(module) => Err(Error::Unavailable(module)),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) async fn run(&mut self, rx: mpsc::Receiver<Command>) -> Result<(), Error> {
+        let result = self.drive(rx).await;
+        let part = match &result {
+            Err(Error::Unavailable(part)) => *part,
+            Err(Error::Store(_)) => Module::Mnemosyne,
+            _ => return result,
+        };
+        self.app.health.stop(part);
+        self.cancel.cancel();
+        if let Some(workers) = &mut self.workers {
+            workers.signal();
+        }
+        // A failed journal write may have committed. Never append to that
+        // writer again. Reopening reconciles all outstanding launch receipts.
+        if matches!(result, Err(Error::Store(_))) {
+            if let Some(task) = self.flight.take() {
+                task.abort();
+            }
+        } else if self.cut().await? && self.active {
+            self.session.note("parked").await?;
+        }
+        result
+    }
+
+    async fn drive(&mut self, mut rx: mpsc::Receiver<Command>) -> Result<(), Error> {
         self.tell().await?;
         loop {
             self.effects().await?;
@@ -367,11 +409,12 @@ impl Driver {
                 return Ok(());
             }
             tokio::select! {
+                module = self.app.health.stopped() => return Err(Error::Unavailable(module)),
                 child=self.children.next()=>self.collect_child(child?, false).await?,
                 command=rx.recv()=>self.command(command.unwrap_or(Command::Close)).await?,
                 report=async{match &mut self.flight{Some(task)=>task.await,None=>pending().await}}=>{
                     self.flight=None;
-                    self.returned(report.map_err(|_|Error::Invalid("model worker failed"))?).await?;
+                    self.returned(report.map_err(|_|Error::Unavailable(Module::Icarus))?).await?;
                 },
                 (act,result)=async{match &mut self.workers{Some(w)=>w.finished().await,None=>pending::<(Act,ActResult)>().await}}=>self.finished(act,result).await?,
                 attempt=async{match self.wake{Some((at,n))=>{sleep_until(at).await;n},None=>pending().await}}=>{

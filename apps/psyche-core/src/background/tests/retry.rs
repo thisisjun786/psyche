@@ -132,9 +132,9 @@ async fn a_planned_moment_wakes_the_world_without_a_conversation() {
 
 #[tokio::test(start_paused = true)]
 async fn wakes_cannot_shorten_backoff_and_a_commit_resets_it() {
-    let journal = Journal::new(|call| if call == 9 { Ok(entry()) } else { away(call) });
+    let journal = Journal::new(|call| if call == 3 { Ok(entry()) } else { away(call) });
     let bg = journal.start(2, false).await;
-    for seconds in [1, 2, 4, 8, 16, 32, 60, 60, 1] {
+    for seconds in [1, 2, 1] {
         let before = journal.calls();
         for _ in 0..10 {
             bg.wake.send(()).unwrap();
@@ -146,7 +146,7 @@ async fn wakes_cannot_shorten_backoff_and_a_commit_resets_it() {
         tokio::time::advance(Duration::from_millis(1)).await;
         settle().await;
         // The first successful entry immediately exposes the second slot.
-        assert_eq!(journal.calls(), before + if before == 8 { 2 } else { 1 });
+        assert_eq!(journal.calls(), before + if before == 2 { 2 } else { 1 });
     }
     bg.finish(false).await;
     assert_eq!(journal.done().await, 1);
@@ -296,4 +296,17 @@ async fn worker_error_wrong_engine_and_stale_commit_allow_fresh_work() {
     let rows = seat.read(ENGINE, &step().owner, 0, 2).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].key, step().key);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreachable_gateway_cannot_spin_with_the_session_still_open() {
+    let journal = Journal::new(away);
+    let bg = journal.start(1, false).await;
+    for seconds in [1, 2, 60, 60] {
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        settle().await;
+    }
+    assert_eq!(journal.calls(), 3);
+    assert!(bg.jobs[0].is_finished());
+    bg.finish(false).await;
 }

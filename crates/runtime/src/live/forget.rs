@@ -27,7 +27,7 @@ impl Driver {
         // the same call completes a missing journal entry without duplicating it.
         seat.withdraw_source(&source.id)
             .await
-            .map_err(|e| Error::Failure(e.0))?;
+            .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
         self.sync_withdrawals(Some(source)).await
     }
 
@@ -52,14 +52,14 @@ impl Driver {
         affected.dedup();
         let mut fallen = crate::host::fallen(seat.as_ref(), &affected)
             .await
-            .map_err(|e| Error::Failure(e.0))?;
+            .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
         // The first arrival in a child is the delegated task. Treat it as
         // one sourced line, just like a note that cites several sources.
         if !self.app.task_sources.is_empty()
             && let Some(task) = items.iter().find(|i| matches!(i.event, Entry::Words(_)))
             && !crate::host::fallen(seat.as_ref(), &self.app.task_sources)
                 .await
-                .map_err(|e| Error::Failure(e.0))?
+                .map_err(|_| Error::Unavailable(Module::Mnemosyne))?
                 .is_empty()
         {
             let line = self.session.line_source(task, 0);

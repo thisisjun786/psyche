@@ -21,6 +21,7 @@ mod stream;
 pub(crate) use stream::visible;
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};
+use crate::{Module, RunHealth};
 pub use events::{Event, EventKind, Reason};
 use psyche_outlets::{
     BoxFuture, Store,
@@ -66,6 +67,7 @@ pub enum Error {
     Missing,
     Setting(&'static str),
     Store(StoreError),
+    Unavailable(Module),
     Closed,
     Busy,
     Invalid(&'static str),
@@ -80,6 +82,7 @@ impl From<crate::host::session::Error> for Error {
     fn from(e: crate::host::session::Error) -> Self {
         use crate::host::session::Error as Host;
         match e {
+            Host::Unavailable(part) => Self::Unavailable(part),
             Host::Record(error) => Self::Store(error),
             Host::AmbiguousNoteNames => Self::Failure("AmbiguousNoteNames".into()),
             Host::Cancelled => Self::Failure("The session operation was cancelled.".into()),
@@ -96,9 +99,6 @@ impl From<crate::host::session::Error> for Error {
     }
 }
 impl Error {
-    /// The next request cannot be sent until its sources can be checked.
-    pub const SOURCE_CHECK_FAILED: &str = "cannot check sources in engine storage";
-
     // The session factory can fail before a Session exists. Use the journal's
     // text policy here too, before an error leaves the runtime.
     fn masked(mut self, hidden: &[String]) -> Self {
@@ -122,6 +122,7 @@ impl Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Unavailable(part) => f.write_str(part.cause()),
             Self::Exists => f.write_str("The session already exists."),
             Self::Missing => f.write_str("The session does not exist."),
             Self::Setting(name) => write!(f, "The saved session has a different value for {name}."),
@@ -164,6 +165,8 @@ pub struct Parts {
     /// `ChildIn::carry`. A delegation whose answer holds a hidden value is blocked, since it could not be kept whole.
     pub child_carry: Option<Arc<ChildCarry>>,
     pub plugs: Dispatcher,
+    /// A scheduled world may have no resident in the conversation.
+    pub world: bool,
     pub seat: Option<Arc<dyn SessionSeat>>,
     pub classify: fn(&str) -> Kind,
     pub hidden: Vec<String>,
@@ -185,6 +188,7 @@ impl Parts {
             child_carry: None,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,
+            world: false,
             classify: |_| Kind::Outward,
             hidden: vec![],
             sessions: Box::new(move |key| sessions(key).map(Journal::new)),
@@ -194,6 +198,7 @@ impl Parts {
 #[derive(Clone)]
 pub struct Icarus {
     parts: Arc<Parts>,
+    health: RunHealth,
     private: Arc<PrivateHost>,
     child: bool,
     task_sources: Vec<psyche_types::SourceRef>,
@@ -202,7 +207,15 @@ pub struct Icarus {
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
         let private = Arc::new(PrivateHost::new(parts.model.clone(), 4096));
+        let has = |part| {
+            parts
+                .plugs
+                .note_names()
+                .any(|name| Module::contribution(name) == Some(part))
+        };
+        let health = RunHealth::new(has(Module::Moirai), parts.world || has(Module::Cradle));
         Self {
+            health,
             child: false,
             task_sources: Vec::new(),
             hands: parts.hands.clone(),
@@ -222,7 +235,12 @@ impl Icarus {
     ) -> Result<Live, Error> {
         let (tx, rx) = mpsc::channel(64);
         let feed = Feed::new();
-        let mut driver = driver::Driver::open(self.clone(), key, opening, how, first, feed.clone())
+        let health = self.health.fresh();
+        let app = Self {
+            health: health.clone(),
+            ..self.clone()
+        };
+        let mut driver = driver::Driver::open(app, key, opening, how, first, feed.clone())
             .await
             .map_err(|e| e.masked(&self.parts.hidden))?;
         let opened = driver.opened;
@@ -242,6 +260,7 @@ impl Icarus {
             done.send_replace(Some(result));
         });
         Ok(Live {
+            health,
             hidden: self.parts.hidden.clone().into(),
             tx,
             feed,
@@ -399,6 +418,7 @@ impl Drop for Events {
 
 type Reply<T> = oneshot::Sender<Result<T, Error>>;
 enum Command {
+    Worker(Module, bool, Reply<u32>),
     Say(String, Delivery, Reply<MessageId>),
     Answer(QuestionId, Decision, Reply<Status>),
     Stop(Reply<Stopped>),
@@ -411,6 +431,7 @@ enum Command {
 }
 #[derive(Clone)]
 pub struct Live {
+    health: RunHealth,
     hidden: Arc<[String]>,
     tx: mpsc::Sender<Command>,
     feed: Feed,
@@ -419,6 +440,16 @@ pub struct Live {
     closed: watch::Receiver<Option<Result<(), Error>>>,
 }
 impl Live {
+    pub fn health(&self) -> RunHealth {
+        self.health.clone()
+    }
+    /// Persist a background worker's failure streak before the next delay.
+    /// Worker reports confer no tool authority or permission to commit facts.
+    pub async fn worker_progress(&self, module: Module, success: bool) -> Result<u32, Error> {
+        self.request(|reply| Command::Worker(module, success, reply))
+            .await
+    }
+
     pub fn opened_at(&self) -> u64 {
         self.opened
     }

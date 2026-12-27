@@ -24,6 +24,8 @@ mod masking;
 mod notices;
 #[path = "live_tools/renew.rs"]
 mod renew;
+#[path = "live_tools/required.rs"]
+mod required;
 #[path = "live_tools/storage.rs"]
 mod storage;
 #[path = "live_tools/survivors.rs"]

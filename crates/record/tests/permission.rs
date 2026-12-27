@@ -531,3 +531,47 @@ async fn enter_run_checks_key_gate_and_failed_state_without_reopening() {
     ));
     assert_eq!(failed.run(), RUN);
 }
+
+#[test]
+fn a_file_or_stale_draft_cannot_approve_a_personal_delivery() {
+    let gate = Gate::new(Box::new(Anything));
+    let who = key("p", "s");
+    let draft = json!({
+        "recipient": "printer", "body": "Print 10", "attachment": "plan-v1", "amount": 25
+    });
+    let send = Call {
+        tool: "deliver".into(),
+        args: draft.to_string(),
+        ..call()
+    };
+    let file = Call {
+        tool: "write".into(),
+        ..send.clone()
+    };
+    let file_approval = Answer::new(&who, RUN, &file);
+    let approved = Answer::new(&who, RUN, &send);
+    let ask = |call, answer| {
+        assert!(matches!(
+            gate.decide(&who, RUN, call, answer),
+            Decision::Ask
+        ));
+    };
+    ask(send.clone(), Some(&file_approval));
+    for (field, value) in [
+        ("recipient", json!("venue")),
+        ("body", json!("Print 20")),
+        ("attachment", json!("plan-v2")),
+        ("amount", json!(50)),
+    ] {
+        let mut changed = draft.clone();
+        changed[field] = value;
+        ask(
+            Call {
+                args: changed.to_string(),
+                ..send.clone()
+            },
+            Some(&approved),
+        );
+    }
+    take(gate.decide(&who, RUN, send, Some(&approved)));
+}

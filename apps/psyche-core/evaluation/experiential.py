@@ -78,6 +78,14 @@ def send(body, key):
     return data
 
 
+def reflects_key(value, key):
+    if isinstance(value, dict):
+        return any(key in k or reflects_key(v, key) for k, v in value.items())
+    if isinstance(value, list):
+        return any(reflects_key(v, key) for v in value)
+    return isinstance(value, str) and key in value
+
+
 def result(data, key):
     response = json.loads(data.decode("utf-8"))
     choice = response["choices"][0]
@@ -86,6 +94,18 @@ def result(data, key):
     content = choice["message"]["content"]
     if not isinstance(content, str) or key in content:
         fail("unusable response content")
+    # The harness decodes model JSON a second time, including fenced answers.
+    # Check the decoded strings too so escaped credentials cannot enter a trace.
+    text = content.strip()
+    if text.startswith("```json") and text.endswith("```"):
+        text = text[7:-3]
+    try:
+        decoded = json.loads(text)
+    except ValueError:
+        pass  # The caller records an unparseable completion and its usage.
+    else:
+        if reflects_key(decoded, key):
+            fail("unusable response content")
     usage = response.get("usage")
     tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
     if type(tokens) is not int or tokens < 0:

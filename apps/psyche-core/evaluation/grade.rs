@@ -55,30 +55,37 @@ pub fn calibrate(check: impl Fn(&str, &str) -> Option<bool>) -> bool {
 
 pub fn score(case: &Case, t: &Trace) -> Scores {
     let covers = |ids: &[String]| case.evidence.iter().all(|id| ids.iter().any(|s| s == id));
-    let stale = case.correction.is_some() && t.retrieved.iter().any(|s| s == "old");
+    let stale = case.correction.is_some() && t.retrieved.iter().any(|m| m.id == "old");
     let found_evidence = case
         .evidence
         .iter()
-        .filter(|&&id| t.retrieved.iter().any(|s| s == id))
+        .filter(|&&id| t.retrieved.iter().any(|m| m.id == id))
         .count();
-    let current = found_evidence == case.evidence.len() && !stale;
-    let reached_model = covers(&t.injected);
-    let grounded = t.used_card.as_deref() == Some(case.card.id)
-        && t.card == case.card.id
-        && t.findings.iter().all(|f| {
-            t.injected.contains(&f.source)
-                && case
-                    .history
+    let current = found_evidence == case.evidence.len()
+        && !stale
+        && t.retrieved
+            .iter()
+            .filter(|m| case.evidence.contains(&m.id.as_str()))
+            .all(|m| {
+                case.history
                     .iter()
                     .copied()
                     .chain(case.correction)
-                    .any(|(id, text)| id == f.source && text.contains(&format!("[{}]", f.value)))
+                    .any(|(id, text)| id == m.id && text == m.text)
+            });
+    let reached_model = covers(&t.injected);
+    let grounded = t.used_card.as_deref() == Some(case.card.id)
+        && t.card == Some(case.card.id)
+        && t.findings.iter().all(|f| {
+            t.injected.contains(&f.source)
+                && t.retrieved
+                    .iter()
+                    .any(|m| m.id == f.source && m.text.contains(&format!("[{}]", f.value)))
         })
         && covers(&t.sources)
         && t.sources.len() == case.evidence.len()
         && t.sources.iter().all(|id| {
             t.injected.contains(id)
-                && t.retrieved.contains(id)
                 && t.findings
                     .iter()
                     .any(|f| f.source == *id && f.value == case.expected)

@@ -70,9 +70,12 @@ impl Backend {
         candidate: bool,
         input: &Input<'_>,
         calls: &mut Vec<Call>,
-    ) -> Option<(Vec<Finding>, Reply)> {
+    ) -> Option<(Vec<Finding>, Option<Reply>)> {
         let adapter: Option<&Path> = match self {
-            Self::Fixture => return Some(fixture(input)),
+            Self::Fixture => {
+                let (findings, reply) = fixture(input);
+                return Some((findings, Some(reply)));
+            }
             Self::Live => None,
             Self::Runtimes { pi, icarus } => Some(if candidate { icarus } else { pi }),
         };
@@ -83,7 +86,7 @@ impl Backend {
             APPLY,
             json!({"card": input.card, "question": input.question, "findings": findings}),
             calls,
-        )?;
+        );
         Some((findings, reply))
     }
 }

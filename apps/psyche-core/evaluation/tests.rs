@@ -35,9 +35,9 @@ async fn paired_report_runs_the_fixed_suite_and_counts_errors() {
 async fn trace_joins_injected_cards_and_memories_to_answer_sources() {
     let report = run(&Fixture, &cases()).await.unwrap();
     let trace = &report.pairs[0].candidate;
-    assert_eq!(trace.card, cases()[0].card.id);
+    assert_eq!(trace.card, Some(cases()[0].card.id));
     assert!(trace.injected.contains(&trace.sources[0]));
-    assert_eq!(trace.used_card.as_deref(), Some(trace.card.as_str()));
+    assert_eq!(trace.used_card.as_deref(), trace.card);
     let mut forged = trace.clone();
     forged.findings.push(Finding {
         source: "missing".into(),
@@ -82,8 +82,11 @@ async fn twins_with_different_corrections_defeat_a_constant_answer() {
 async fn a_stale_hit_is_retrieval_without_validity() {
     let report = run(&Fixture, &cases()).await.unwrap();
     let mut stale = report.pairs[0].candidate.clone();
-    stale.retrieved = vec!["old".into()];
-    stale.injected = stale.retrieved.clone();
+    stale.retrieved = vec![memory::Memory {
+        id: "old".into(),
+        text: cases()[0].history[0].1.into(),
+    }];
+    stale.injected = vec!["old".into()];
     stale.sources = vec!["old".into()];
     let scores = score(&cases()[0], &stale);
     assert!(scores.retrieved);
@@ -229,4 +232,35 @@ print(json.dumps({"content":json.dumps(result),"tokens":23}))
     assert_eq!(first["settings"]["model"], "deepseek-flash-latest");
     assert!(!log.contains("station-a"));
     assert!(!log.contains("expected"));
+}
+
+#[tokio::test]
+async fn a_missing_adapter_has_no_delivery_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = Backend::Runtimes {
+        pi: dir.path().join("missing-pi"),
+        icarus: dir.path().join("missing-icarus"),
+    };
+    let report = run(&backend, &cases()[..1]).await.unwrap();
+    let row = &report.pairs[0];
+    for trace in [&row.baseline, &row.candidate] {
+        assert!(!trace.completed);
+        assert!(!trace.retrieved.is_empty());
+        assert!(trace.injected.is_empty());
+    }
+    assert_eq!(
+        serde_json::to_value(&row.after).unwrap()["reached_model"],
+        false
+    );
+    assert!(!report.passed);
+}
+
+#[tokio::test]
+async fn matching_ids_cannot_make_another_correction_current() {
+    let suite = cases();
+    let trace = observe(&Fixture, &suite[0], true).await.unwrap();
+    assert_eq!(suite[0].evidence, suite[1].evidence);
+    let stale = score(&suite[1], &trace);
+    assert!(stale.retrieved);
+    assert!(!stale.current);
 }

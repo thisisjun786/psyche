@@ -18,8 +18,8 @@ use std::{env, process::ExitCode};
 
 #[derive(Clone, Debug, Serialize)]
 struct Trace {
-    card: String,
-    retrieved: Vec<String>,
+    card: Option<&'static str>,
+    retrieved: Vec<memory::Memory>,
     injected: Vec<String>,
     findings: Vec<Finding>,
     used_card: Option<String>,
@@ -32,11 +32,10 @@ struct Trace {
 
 async fn observe(backend: &Backend, case: &Case, candidate: bool) -> Result<Trace, String> {
     let targeted = candidate || matches!(backend, Backend::Runtimes { .. });
-    let recalled = memory::recall(case.history, case.correction, case.question, targeted).await?;
-    let retrieved = recalled.iter().map(|m| m.id.clone()).collect();
+    let retrieved = memory::recall(case.history, case.correction, case.question, targeted).await?;
     let mut budget = 4096;
-    let memories: Vec<_> = recalled
-        .into_iter()
+    let memories: Vec<_> = retrieved
+        .iter()
         .filter(|m| {
             let size = m.text.len() + m.id.len();
             if size > budget {
@@ -45,6 +44,7 @@ async fn observe(backend: &Backend, case: &Case, candidate: bool) -> Result<Trac
             budget -= size;
             true
         })
+        .cloned()
         .collect();
     let input = Input {
         card: case.card,
@@ -53,8 +53,11 @@ async fn observe(backend: &Backend, case: &Case, candidate: bool) -> Result<Trac
     };
     let mut calls = vec![];
     let result = backend.infer(candidate, &input, &mut calls);
-    let completed = result.is_some();
-    let (findings, reply) = result.unzip();
+    // A prepared request is not a delivery receipt. Only a completed first
+    // stage confirms injection, even if the second stage cannot answer.
+    let delivered = result.is_some();
+    let (findings, reply) = result.unwrap_or_default();
+    let completed = reply.is_some();
     let saved = records::execute(
         reply
             .as_ref()
@@ -63,10 +66,14 @@ async fn observe(backend: &Backend, case: &Case, candidate: bool) -> Result<Trac
     )
     .map_err(|_| "cannot read back sandbox effects")?;
     Ok(Trace {
-        card: input.card.id.to_owned(),
+        card: delivered.then_some(input.card.id),
         retrieved,
-        injected: input.memories.iter().map(|m| m.id.clone()).collect(),
-        findings: findings.unwrap_or_default(),
+        injected: if delivered {
+            memories.into_iter().map(|m| m.id).collect()
+        } else {
+            vec![]
+        },
+        findings,
         used_card: reply.as_ref().map(|r| r.card.clone()),
         sources: reply
             .as_ref()
@@ -148,7 +155,13 @@ async fn main() -> ExitCode {
                 report.decision = Some(decide(report.passed, &report.change, other.as_ref()));
             }
             let settings = (!matches!(backend, Fixture)).then(runner::settings);
-            let output = json!({"mode": mode, "settings": settings, "arms": backend.labels(), "report": report});
+            let output = json!({
+                "suite": "synthetic-memory-smoke-v1",
+                "mode": mode,
+                "settings": settings,
+                "arms": backend.labels(),
+                "report": report
+            });
             println!("{output:#}");
             exit_status(&report)
         }

@@ -159,6 +159,11 @@ class AdapterTest(unittest.TestCase):
                 self.connection.request.assert_called_once()
                 self.connection.close.assert_called_once()
 
+    def test_a_nested_json_escape_cannot_reflect_a_credential(self):
+        encoded = json.dumps({"answer": KEY}).replace("test", "\\u0074est")
+        self.assert_failure(self.invoke(reply(encoded)))
+        self.assert_failure(self.invoke(reply("```json\n" + encoded + "\n```")))
+
     def test_a_cut_off_reply_is_not_an_answer(self):
         self.assert_failure(self.invoke(reply().replace(b'"stop"', b'"length"')))
 

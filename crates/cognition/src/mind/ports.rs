@@ -55,6 +55,20 @@ pub struct Mark {
     pub withdrawal: u64,
 }
 
+/// `View::apply` returns this exact `Unsure` message when a writer fell behind.
+/// Read both cursors again before building another batch.
+pub const STALE_MARK: &str = "stale recall view mark";
+
+impl Mark {
+    /// Compare under the owner's write lock. An equal mark is an idempotent replay.
+    pub fn advances(self, current: Self) -> Result<bool, Unsure> {
+        if self.record < current.record || self.withdrawal < current.withdrawal {
+            return Err(Unsure(STALE_MARK.into()));
+        }
+        Ok(self != current)
+    }
+}
+
 /// What came after a mark, for one owner. The vectors stand in the order of `said` and `claims`.
 #[derive(Clone, Debug, Default)]
 pub struct Batch {
@@ -97,13 +111,14 @@ impl JournalDelta {
 impl Batch {
     /// Both projections check cursors and journal membership under their write lock.
     pub fn can_apply(&self, current: Mark, journal: Option<&JournalDelta>) -> Result<bool, Unsure> {
-        if self.upto.record < current.record || self.upto.withdrawal < current.withdrawal {
-            return Ok(false);
-        }
         let Some(delta) = journal else {
-            return Ok(self.upto != current);
+            return self.upto.advances(current);
         };
-        if delta.expected != current {
+        // Journal followers can retry a stale expectation through their boolean result.
+        if delta.expected != current
+            || self.upto.record < current.record
+            || self.upto.withdrawal < current.withdrawal
+        {
             return Ok(false);
         }
         if self
@@ -329,7 +344,8 @@ pub trait View: Send + Sync {
     ) -> BoxFuture<'a, Result<bool, Unsure>> {
         Box::pin(async { Err(Unsure("read only".into())) })
     }
-    /// All of the batch and the new mark in one transaction. A batch at or before the mark changes nothing.
+    /// Apply the batch and its mark atomically. Equal marks succeed without writes.
+    /// If either cursor regresses, change nothing and return `Unsure` with [`STALE_MARK`].
     fn apply<'a>(&'a self, owner: &'a Owner, batch: &'a Batch)
     -> BoxFuture<'a, Result<(), Unsure>>;
     /// Under the apply lock, add unseen lines and fill missing vectors without advancing the mark.

@@ -118,3 +118,275 @@ fn shared_retirement_during_the_last_seat_check_blocks_the_opening_note() {
     assert_eq!(block(view.mark(&owner())).unwrap(), mark);
     assert!(block(notes).unwrap().is_empty());
 }
+
+fn before_correction() -> (Fixture, Arc<Published>) {
+    let mut f = setup(Kind::Fact);
+    f.journal = Journal::new("second", "Seoul");
+    let past = Arc::new(Published::default());
+    past.push(&Journal::new("first", "Oslo"));
+    (f, past)
+}
+
+#[test]
+fn correction_fences_background_work_and_refreshes_only_the_delta() {
+    use crate::mind::{authority::publish_past, reading::Reading};
+    use psyche_outlets::{
+        outlets::{Cx, OpeningIn},
+        run::Asked,
+    };
+    use std::sync::atomic::Ordering::Relaxed;
+    let _clock = crate::mind::clock::freeze();
+    let (f, past) = before_correction();
+    let view = Arc::new(MemoryView::default());
+    let engine = Engine::new(f.seat.clone(), past.clone(), view.clone(), "test".into())
+        .with_thought(Arc::new(Reading));
+    let Some(Todo::Ask(step, runs)) = block(engine.next(&owner(), At(10))).unwrap() else {
+        panic!("expected an interpretation of the original fact");
+    };
+    assert!(runs.first.input.contains("Oslo"));
+    let Claimed::Yours(lease) = block(f.seat.claim(step, At(10), 100, 3)).unwrap() else {
+        panic!("expected background lease");
+    };
+    assert_eq!(f.correct(), Ok(2));
+    past.push(&f.journal);
+    let answer = Json(
+        serde_json::json!({"readings":[{
+            "about":["Oslo"], "guess":"Ada prefers Oslo", "because":"She chose to live there",
+            "sources":[1], "replaces":null
+        }]})
+        .to_string(),
+    );
+    let late = engine
+        .read(
+            lease.step(),
+            &[Asked {
+                run: &runs.first,
+                answer: &answer,
+            }],
+        )
+        .unwrap();
+    assert!(
+        late.iter()
+            .any(|p| p.kind == kind::CLAIM && p.body.0.contains("prefers Oslo"))
+    );
+    f.seat.earliest_read.store(u64::MAX, Relaxed);
+    assert_eq!(
+        block(publish_past(f.seat.as_ref(), lease, late, At(35), 100, 3)).unwrap(),
+        Committed::Refused(Refusal::Changed)
+    );
+    assert_eq!(f.receipts().len(), 3);
+    let Some(Todo::Ask(fresh, runs)) = block(engine.next(&owner(), At(40))).unwrap() else {
+        panic!("expected a refreshed interpretation");
+    };
+    assert_eq!(fresh.seen, Some(4));
+    assert!(runs.first.input.contains("Seoul"));
+    assert!(!runs.first.input.contains("Oslo"));
+    assert_eq!(block(view.mark(&owner())).unwrap().record, 4);
+    let notes = block(engine.opening(
+        &OpeningIn {
+            owner: owner(),
+            session: "after".into(),
+        },
+        &Cx {
+            now: At(50),
+            utc_offset_min: None,
+            deadline: At(3050),
+            cancel: Cancel::default(),
+        },
+        16000,
+    ))
+    .unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].text.contains("Seoul"));
+    assert!(!notes[0].text.contains("Oslo"));
+    assert_eq!(f.seat.earliest_read.load(Relaxed), 1);
+}
+
+#[test]
+fn a_frozen_turn_cannot_reinstate_a_corrected_fact() {
+    use crate::mind::reading::Reading;
+    use psyche_outlets::run::Asked;
+    let (f, past) = before_correction();
+    let engine = Engine::new(
+        f.seat.clone(),
+        past.clone(),
+        Arc::new(MemoryView::default()),
+        "test".into(),
+    )
+    .with_thought(Arc::new(Reading));
+    let Some(Todo::Ask(step, runs)) = block(engine.next(&owner(), At(10))).unwrap() else {
+        panic!()
+    };
+    let rows = engine
+        .read(
+            &step,
+            &[Asked {
+                run: &runs.first,
+                answer: &Json(r#"{"readings":[]}"#.into()),
+            }],
+        )
+        .unwrap();
+    assert!(rows.iter().any(|row| row.kind == kind::TURN_INPUT));
+    let Claimed::Yours(lease) = block(f.seat.claim(step, At(10), 100, 3)).unwrap() else {
+        panic!()
+    };
+    let Committed::Written(ids) = block(f.seat.commit(lease, rows)).unwrap() else {
+        panic!()
+    };
+    let seen = *ids.last().unwrap();
+    block(
+        f.edits
+            .correct(&owner(), &f.journal, f.journal.edit(1, seen)),
+    )
+    .unwrap();
+    past.push(&f.journal);
+    let Some(Todo::Ask(_, runs)) = block(engine.next(&owner(), At(40))).unwrap() else {
+        panic!("expected a fresh question after correction");
+    };
+    assert!(runs.first.input.contains("Seoul"));
+    assert!(!runs.first.input.contains("Oslo"));
+}
+
+#[test]
+fn correction_reopens_a_question_even_when_the_window_end_stays_fixed() {
+    use crate::mind::reading::Reading;
+    use psyche_outlets::run::Asked;
+    let (f, past) = before_correction();
+    let seed = block(f.seat.read(NAME, &owner(), 0, 1))
+        .unwrap()
+        .remove(0)
+        .proposal;
+    write(&*f.seat, "form/1/queued", vec![seed; 25]);
+    let engine = Engine::new(
+        f.seat.clone(),
+        past.clone(),
+        Arc::new(MemoryView::default()),
+        "test".into(),
+    )
+    .with_thought(Arc::new(Reading));
+    let Some(Todo::Ask(first, runs)) = block(engine.next(&owner(), At(10))).unwrap() else {
+        panic!()
+    };
+    let rows = engine
+        .read(
+            &first,
+            &[Asked {
+                run: &runs.first,
+                answer: &Json(r#"{"readings":[]}"#.into()),
+            }],
+        )
+        .unwrap();
+    write(&*f.seat, &first.key.0, rows);
+    let seen = f.receipts().last().unwrap().0;
+    block(
+        f.edits
+            .correct(&owner(), &f.journal, f.journal.edit(1, seen)),
+    )
+    .unwrap();
+    past.push(&f.journal);
+    let Some(Todo::Ask(revised, _)) = block(engine.next(&owner(), At(40))).unwrap() else {
+        panic!("question skipped")
+    };
+    assert_ne!(revised.key, first.key);
+}
+
+#[test]
+fn a_late_cursor_refusal_releases_the_original_or_renewed_lease() {
+    use crate::mind::authority::{Role, publish_past};
+    for renew in [false, true] {
+        let f = setup(Kind::Fact);
+        let mut slow = seat::Seat::open(&f.dir);
+        slow.pending_commit = true;
+        let who = owner();
+        let writer = Role::Past.writer(&slow, &who);
+        let mut step = Step {
+            owner: who.clone(),
+            engine: NAME.into(),
+            key: StepKey("form/1/slow".into()),
+            basis: vec![source("first")],
+            seen: Some(1),
+        };
+        let Claimed::Yours(lease) = block(writer.claim(step.clone(), At(10), 900_000, 1)).unwrap()
+        else {
+            panic!()
+        };
+        if renew {
+            write(f.seat.as_ref(), "form/1/peer", vec![]);
+        }
+        // Pause the atomic commit after the last receipt check, including
+        // after obtaining a new fence when a sibling already finished.
+        let mut pending = pin!(publish_past(&slow, lease, vec![], At(15), 900_000, 1));
+        assert!(
+            pending
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        let seen = f.receipts().last().unwrap().0;
+        block(f.edits.correct(&who, &f.journal, f.journal.edit(1, seen))).unwrap();
+        assert_eq!(
+            block(pending).unwrap(),
+            Committed::Refused(Refusal::Changed)
+        );
+        step.seen = Some(f.receipts().last().unwrap().0);
+        let retry = block(writer.claim(step, At(31), 900_000, 1)).unwrap();
+        assert!(
+            matches!(retry, Claimed::Yours(_)),
+            "renew={renew} retry={retry:?}"
+        );
+    }
+}
+
+#[test]
+fn a_peer_finishing_between_release_and_reclaim_allows_reselection() {
+    use crate::mind::authority::{Role, publish_past};
+    let f = setup(Kind::Fact);
+    let mut slow = seat::Seat::open(&f.dir);
+    slow.pending_release = true;
+    let who = owner();
+    let step = Step {
+        owner: who.clone(),
+        engine: NAME.into(),
+        key: StepKey("form/1/slow".into()),
+        basis: vec![source("first")],
+        seen: Some(1),
+    };
+    let writer = Role::Past.writer(&slow, &who);
+    let Claimed::Yours(lease) = block(writer.claim(step.clone(), At(10), 100, 1)).unwrap() else {
+        panic!()
+    };
+    write(&*f.seat, "form/1/peer", vec![]);
+    let mut pending = pin!(publish_past(&slow, lease, vec![], At(15), 100, 1));
+    assert!(
+        pending
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    write(&*f.seat, &step.key.0, vec![]);
+    assert!(matches!(
+        block(pending).unwrap(),
+        Committed::Already(_) | Committed::Refused(Refusal::Changed)
+    ));
+    assert_eq!(f.receipts().len(), 3);
+}
+
+#[test]
+fn a_follower_with_no_closed_stretches_reads_only_new_records() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let f = setup(Kind::Fact);
+    let view = Arc::new(MemoryView::default());
+    let engine = Engine::new(
+        f.seat.clone(),
+        Arc::new(Published::default()),
+        view.clone(),
+        "test".into(),
+    );
+    block(engine.follow(&owner(), &Cancel::default())).unwrap();
+    assert_eq!(block(view.mark(&owner())).unwrap().record, 1);
+    assert_eq!(f.correct(), Ok(2));
+    f.seat.earliest_read.store(u64::MAX, Relaxed);
+    block(engine.follow(&owner(), &Cancel::default())).unwrap();
+    assert_eq!(f.seat.earliest_read.load(Relaxed), 1);
+    assert_eq!(block(view.mark(&owner())).unwrap().record, 4);
+}

@@ -231,6 +231,20 @@ impl PgView {
                 write::refresh(&tx, row.get(0), &refs, &[]).await?;
             }
         }
+        if !tx
+            .query_one(
+                "SELECT EXISTS(SELECT FROM pg_catalog.pg_constraint
+                 WHERE conrelid='psyche_recall.docs'::regclass AND conname='searchable_document_kind')",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get::<_, bool>(0)
+        {
+            tx.batch_execute(include_str!("../migrations/011_authority_hypothesis.sql"))
+                .await
+                .map_err(unsure)?;
+        }
         tx.commit().await.map_err(unsure)?;
         Ok(Self {
             pool,

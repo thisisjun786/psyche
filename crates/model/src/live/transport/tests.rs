@@ -8,6 +8,7 @@ mod classification;
 mod limits;
 mod recovery;
 mod retry;
+mod riya;
 mod routing;
 
 struct Ticks(AtomicU64);
@@ -158,5 +159,16 @@ fn request() -> Request {
             blocks: vec![Block::Text("start".into())],
         }],
         shape: None,
+    }
+}
+
+impl Gateway {
+    fn connect(
+        format: Format,
+        affinity: String,
+        credentials: (&str, &str),
+        recorder: Recorder,
+    ) -> Result<Self, ModelError> {
+        Self::open(format, affinity, credentials, recorder, None)
     }
 }

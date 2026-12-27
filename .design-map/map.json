@@ -146,6 +146,7 @@
       "role": "코어가 고른 모델과 계정으로만 호출을 전달하고 사용량 영수증을 돌려준다",
       "live_paths": [
         "model-gateway/",
+        "crates/model/src/live/riya/",
         "crates/mock-gateway/"
       ],
       "ignore_paths": []
@@ -1422,7 +1423,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다.",
       "must_keep": [
@@ -1435,7 +1436,7 @@
         "서로 다른 기억 사본을 두고 늦게 끝난 작업이 사용자의 정정을 덮어쓰는 구현",
         "답변 중 읽은 추측을 확인된 사실로 저장하거나 사용하지 않은 짐작을 무기한 유지하는 구현"
       ],
-      "current_gap": "대화에서 사실을 추출하고 회상하는 경로는 있다. 세 흐름의 쓰기 권한과 동시 정정 처리, 짐작 만료를 함께 검증해야 한다.",
+      "current_gap": "One shared ledger enforces role-specific writes. A corrected source invalidates pending work and dependent advice. Guesses expire outside fact recall.",
       "evidence": [],
       "decision_lines": [
         {
@@ -1446,7 +1447,12 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/cognition/src/mind/",
-        "crates/cognition/src/moirai/"
+        "crates/cognition/src/moirai/",
+        "crates/outlets/src/commit.rs",
+        "crates/recall-pg/",
+        "crates/runtime/src/drive/mod.rs",
+        "crates/runtime/tests/driver.rs",
+        "crates/mind-cli/src/drive.rs"
       ],
       "ignore_paths": [
         "crates/cognition/src/memory/",
@@ -1458,7 +1464,14 @@
         "사용자 정정과 겹친 과거 작업은 새 값을 덮지 않고 다음 답은 정정된 사실을 사용한다 (test)",
         "짐작은 사실 조회에 섞이지 않고 반증되거나 사용 기한이 지나면 더 이상 제안에 쓰이지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        279
+      ],
+      "proof": {
+        "commit": "f22698304e5dc1ed5c39c981ea501036e49100f1",
+        "checked_at": "2026-12-28",
+        "evidence": "Locked workspace 2279 passed, 19 doctests, 22 PostgreSQL checks and 4 repo checks passed. Tested role denial, delta refresh after correction, next answer, separate advice, refutation and idle expiry."
+      }
     },
     {
       "id": "cradle/people-autonomous-life",
@@ -1952,7 +1965,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "게이트웨이는 모델이나 계정을 스스로 고르지 않고 코어가 지정한 경로로만 호출을 전달하며, 응답과 정확한 사용량 영수증을 돌려준다.",
       "must_keep": [
@@ -1964,7 +1977,7 @@
         "엔진이나 런타임 안에 공급자별 API 호출 코드를 직접 심어 게이트웨이를 우회하는 구현",
         "게이트웨이가 코어 몰래 다른 모델로 자동 폴백해버리는 구현"
       ],
-      "current_gap": "현재는 외부 Magpie로 연결하며 model-gateway/는 README만 존재한다(#138).",
+      "current_gap": "RIYA는 키 방식의 OpenAI 호환 경로를 지원한다. 금액은 코어에 별도 영수증으로 반환하며 기본 저널에는 금액 칸이 없다. 공급자별 구독 로그인은 후속 범위다.",
       "evidence": [
         "review-litellm",
         "review-agent-router"
@@ -1992,7 +2005,12 @@
       ],
       "issues": [
         138
-      ]
+      ],
+      "proof": {
+        "commit": "cd09955afd57c9782e80eb47f7bef6637892c756",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 2277 passed, 52 skipped. 문서 예제 19개 통과. 지정 경로·이스케이프된 키 차단·취소·중단·오류·비용을 검증했다. model-gateway/smoke.py로 4회 실패 후 정지·복구 및 저널 영수증 5건 확인."
+      }
     },
     {
       "id": "pillar/safety-isolation",
@@ -2206,7 +2224,7 @@
       "adrs": [
         "0037"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다.",
       "must_keep": [
@@ -2220,7 +2238,6 @@
         "릴리스·계약 버전 규칙 없이 내부 구조체를 바꿔 기존 앱 저장소를 깨뜨리는 운영",
         "로컬 새 DB에서만 시험하고 이전 스키마에서의 업그레이드 경로를 검증하지 않는 변경"
       ],
-      "current_gap": "ADR 0037은 채택됐으나 첫 릴리스 전이라 계약 호환 게이트와 업그레이드 리허설 CI가 아직 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2236,7 +2253,18 @@
       "live_paths": [
         "crates/contract/",
         "crates/storage/postgres/migrations/",
-        "Cargo.toml"
+        "Cargo.toml",
+        "crates/seat-pg/",
+        "crates/storage/src/recovery/",
+        "crates/storage/tests/",
+        "crates/record/",
+        "crates/outlets/",
+        "apps/psyche-core/",
+        "crates/runtime/src/drive/seat/",
+        "crates/runtime/tests/seat.rs",
+        ".github/workflows/ci.yml",
+        "crates/tools/",
+        "tests/icarus-replay/src/bin/cleanup-worker.rs"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -2246,8 +2274,13 @@
         "시험하지 않은 조합은 새 일을 거부하고, 다시 연결된 이전 도우미의 기존 작업 상태 보고는 받는다 (test)"
       ],
       "issues": [
-        187
-      ]
+        299
+      ],
+      "proof": {
+        "commit": "1a44b7b33216274dfb87668313d785545569eae3",
+        "checked_at": "2026-12-28",
+        "evidence": "Workspace: 2269 passed, 53 skipped. 19 doctests. PostgreSQL 18: 42 passed, 004 to 005, 0460 to 0461 and v2 restore. Confined Harbor round trip, helper and future format refusals passed."
+      }
     },
     {
       "id": "pillar/cost-model-tier",

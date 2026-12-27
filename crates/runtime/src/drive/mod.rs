@@ -238,9 +238,10 @@ impl Driver<'_> {
             self.seat.release(claim).await?;
             return Ok(Outcome::Cancelled);
         }
-        // Never replay a write after Unsure. The next wake claims by the same stable key.
-        self.seat
-            .finish_step(claim, proposals, disposition)
+        claim
+            .commit_with(self.seat.as_ref(), |seat, claim| {
+                seat.finish_step(claim, proposals, disposition)
+            })
             .await
             .map(Outcome::Committed)
     }

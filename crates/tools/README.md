@@ -13,6 +13,12 @@ issue the matching release after it syncs the launch. A cancelled `finish`
 leaves the handle available for `stop`. On restart use `Session::recover`.
 An arbitrary shell effect without a receipt stays unknown after termination.
 
+Install the worker and host from the same workspace build. Before sending
+a new request, the host asks the launched process for its protocol and
+package version on the private metadata pipe. A mismatch or missing reply
+within two seconds blocks dispatch. Recovery of a previous launch still
+uses its saved identity and never resends the request.
+
 The host must supply a trusted worker executable and a private session folder.
 Keep the journal and executable outside it. Exclude external hard links,
 nested mounts and concurrent moves out of the folder. The file tools open

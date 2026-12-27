@@ -4,11 +4,16 @@
 This crate rebuilds model requests from a session journal, encodes them for
 Anthropic Messages or OpenAI Responses, collects streamed replies and accounts
 for usage. `Gateway` implements the [model Outlet](../outlets/src/model.rs).
+Set `PSYCHE_GATEWAY=RIYA` to send Responses requests through
+[RIYA](../../model-gateway/README.md) to a Chat Completions provider.
+The default `external` mode sends Messages or Responses to a separate gateway.
 
 ## Gateway security
 
-Use HTTPS for a gateway on another computer. Plain HTTP is allowed and sends
-both the API key and the entire request unencrypted. Loopback addresses and
+Use HTTPS for a gateway on another computer. External mode allows HTTP and sends
+both the API key and the entire request unencrypted. RIYA accepts HTTP only on
+loopback and takes an absolute `RIYA_FILE:` reference in `ICARUS_API_KEY`.
+Only RIYA reads the provider key. Loopback addresses and
 `localhost` bypass proxies. Other hosts follow system proxy settings, including
 `NO_PROXY`. The client never follows redirects.
 
@@ -23,8 +28,10 @@ both the API key and the entire request unencrypted. Loopback addresses and
    to derive account affinity. Pass the resulting value to `Gateway::from_env`
    along with the format, an injected `Clock` and a measurement callback.
    Set `ICARUS_BASE_URL` (with or without a final `/v1`) and `ICARUS_API_KEY`.
-   Messages includes it in request metadata. For Responses the transport
-   carries it in headers.
+   In external mode the Messages encoder puts affinity in request metadata.
+   For Responses the transport carries affinity in headers.
+   For RIYA, set `RIYA_ACCOUNT` to the public label for the selected key.
+   RIYA keeps affinity local and authenticates with the provider key.
 3. Use `wire::previous(items, run, request_number).cloned()` with
    `Gateway::with_previous` before `Model::wire`. Pass `None` on reset.
    The Messages encoder verifies the prior receipt against the unmarked
@@ -53,7 +60,7 @@ successfully. A stream that ends early or reports `CutOff` returns
 The transport should report `Refused` only when the provider would reject
 the same request again. Connection, send and read failures default to `Later`.
 An invalid address, a rejected certificate or a permanent access problem
-returns `Fatal`. Both formats reject malformed tool arguments with `Later`
+returns `Fatal`. The decoders reject malformed tool arguments with `Later`
 before releasing any calls. `collect` preserves errors from the transport.
 Never dispatch calls from the recording callback.
 
@@ -80,7 +87,7 @@ receipt. When the retry budget runs out, show the last attempt's reason.
 These fixed messages distinguish name lookup, connection, gateway and answer
 failures without exposing request data, credentials or the gateway address.
 
-The decoders use [`usage::Observations`](src/usage.rs) for each attempt.
+The Messages and Responses decoders use [`usage::Observations`](src/usage.rs) for each attempt.
 Later counts replace earlier readings. Responses includes
 cached tokens in its input count, so plain input requires both counts.
 Missing counts stay unknown. Use `usage::receipt` with the attempt timings,

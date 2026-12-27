@@ -6,9 +6,9 @@ mod request;
 #[cfg(test)]
 mod tests;
 
-use super::{Engine, follow::NoteBudget, ledger::Ledger, link::Pairs, moment, record};
+use super::{Engine, follow::NoteBudget, link::Pairs, moment, record};
 use crate::mind::{
-    claim::{Moment, Quote, Ref},
+    claim::{Claim, Kind, Moment, Quote, Ref},
     ports::{EmbeddingSpace, Mark, Use},
     recall::{Path, Query, Status, Withdrawals, recall, until},
 };
@@ -154,13 +154,11 @@ impl Engine {
             let result = async {
                 let answer = match input {
                     Request::Opening(_, chars, now) => {
-                        let mut ledger = Ledger::load(self.seat.as_ref(), owner)
-                            .await
-                            .map_err(|e| PlugError(e.0))?;
+                        let ledger = self.ledger(owner).await.map_err(|e| PlugError(e.0))?;
                         if ledger.withdrawal != mark.withdrawal {
+                            self.remember(owner, ledger);
                             return Ok(None);
                         }
-                        let retired = self.retired(owner).map_err(|e| PlugError(e.0))?;
                         let shared: std::collections::HashSet<_> = self
                             .view
                             .retired_records(owner)
@@ -168,14 +166,25 @@ impl Engine {
                             .map_err(|e| PlugError(e.0))?
                             .into_iter()
                             .collect();
-                        ledger.rows.retain(|row| {
-                            row.seq <= mark.record
-                                && !retired.contains(&record(row.seq))
-                                && !shared.contains(&row.seq)
-                        });
                         let talks = self.talks(owner).await.map_err(|e| PlugError(e.0))?;
-                        let ids: Vec<_> = ledger
-                            .rows
+                        // Work from the projected prefix. A later independent
+                        // append need not invalidate this selection.
+                        let prefix =
+                            &ledger.rows[..ledger.rows.partition_point(|r| r.seq <= mark.record)];
+                        // A second follower can retire rows without changing the mark.
+                        // Preserve the cached ledger and its row offsets.
+                        let filtered;
+                        let prefix = if shared.is_empty() {
+                            prefix
+                        } else {
+                            filtered = prefix
+                                .iter()
+                                .filter(|row| !shared.contains(&row.seq))
+                                .cloned()
+                                .collect::<Vec<_>>();
+                            &filtered
+                        };
+                        let ids: Vec<_> = prefix
                             .iter()
                             .filter(|r| r.proposal.kind == super::kind::CLAIM)
                             .map(|r| r.seq)
@@ -187,6 +196,18 @@ impl Engine {
                             .recallable_at(owner, &ids, None)
                             .await
                             .map_err(|e| PlugError(e.0))?;
+                        // Both user edits and background comparisons can
+                        // supersede an observation underlying an interpretation.
+                        let replaced = rows
+                            .iter()
+                            .filter(|row| {
+                                row.replaced_by.is_some()
+                                    && !matches!(row.claim.kind, Kind::Reading | Kind::Page)
+                            })
+                            .map(|row| record(row.seq))
+                            .collect();
+                        let invalid = crate::mind::edit::dependents(prefix, replaced);
+                        rows.retain(|r| !invalid.contains(&record(r.seq)));
                         // Keep the person's standing request even while its redrawn
                         // predecessor awaits comparison.
                         pairs.mark(&mut rows);
@@ -205,11 +226,12 @@ impl Engine {
                             (owner.agent(), self.person_label(owner)),
                             &talks,
                             &rows,
-                            &ledger.rows,
+                            prefix,
                             &given,
                             chars,
                             now,
                         )?;
+                        self.remember(owner, ledger);
                         omitted = selection.omitted;
                         selection.note
                     }
@@ -230,7 +252,7 @@ impl Engine {
                 let Some((note, delivered)) = answer else {
                     return Ok(Some(vec![]));
                 };
-                if self.affected(owner, mark, &pairs, &note).await? {
+                if self.affected(owner, mark, &pairs, &note, deadline).await? {
                     return Ok(None);
                 }
                 if stopped(cx) || crate::mind::now() >= deadline {
@@ -283,12 +305,53 @@ impl Engine {
         mark: Mark,
         pairs: &Pairs,
         note: &Note,
+        deadline: Instant,
     ) -> Result<bool, PlugError> {
         let retired = self.retired(owner).map_err(|e| PlugError(e.0))?;
         if note.from.iter().any(|source| retired.contains(source)) {
             return Ok(true);
         }
         let current = self.view.mark(owner).await.map_err(|e| PlugError(e.0))?;
+        // A direct edit can reach the seat before any follower. Inspect
+        // only records since selection and retry only for affected evidence.
+        let mut after = mark.record;
+        loop {
+            let page = self
+                .seat
+                .read(super::NAME, owner, after, 256)
+                .await
+                .map_err(|e| PlugError(e.0))?;
+            for row in &page {
+                if row.seq <= after {
+                    return Err(PlugError("invalid record stream".into()));
+                }
+                after = row.seq;
+                match row.proposal.kind.as_str() {
+                    super::kind::VERDICT
+                        if row.proposal.made_from.iter().any(|r| note.from.contains(r)) =>
+                    {
+                        return Ok(true);
+                    }
+                    super::kind::CLAIM => {
+                        let claim: Claim = serde_json::from_str(&row.proposal.body.0)
+                            .map_err(|_| PlugError("invalid claim".into()))?;
+                        if claim
+                            .replaces
+                            .is_some_and(|old| note.from.contains(&SourceRef::from(&old.claim)))
+                        {
+                            return Ok(true);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if page.is_empty() {
+                break;
+            }
+            if crate::mind::now() >= deadline {
+                return Ok(true);
+            }
+        }
         if current == mark {
             return Ok(false);
         }

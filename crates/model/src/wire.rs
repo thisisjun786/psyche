@@ -306,6 +306,16 @@ pub fn wire_after(
     affinity: &str,
     prior: Option<&Receipt>,
 ) -> Result<Wire, ModelError> {
+    encode(request, format, affinity, prior, None)
+}
+
+pub(crate) fn encode(
+    request: &Request,
+    format: Format,
+    affinity: &str,
+    prior: Option<&Receipt>,
+    route: Option<&str>,
+) -> Result<Wire, ModelError> {
     let tools = sorted_tools(request);
     let mut marks = Vec::new();
     let mut out = format!(r#"{{"model":{},"stream":true"#, quote(&request.model));
@@ -355,7 +365,8 @@ pub fn wire_after(
                 model,
                 raw,
             } = block
-                && (provider != format.name() || model != &request.model)
+                && (model != &request.model
+                    || (provider != format.name() && Some(provider.as_str()) != route))
             {
                 if provider == Format::Responses.name() {
                     for text in visible_text(raw) {

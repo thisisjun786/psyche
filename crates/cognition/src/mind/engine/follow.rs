@@ -287,7 +287,7 @@ impl Engine {
         }
         let mut revisions = self.revisions(owner, &saved, &stretches).await?;
         let changed = !Arc::ptr_eq(&saved.revisions.originals, &revisions.originals);
-        let replay = saved.stretches.is_empty()
+        let replay = (saved.stretches.is_empty() && !stretches.is_empty())
             || saved.stretches.keys().any(|s| !stretches.contains_key(s));
         let mut batch = Batch {
             upto: mark,
@@ -402,7 +402,10 @@ impl Engine {
                 return Ok(None);
             }
         } else if batch.upto != mark {
-            self.view.apply(owner, &batch).await.map_err(unsure)?;
+            match self.view.apply(owner, &batch).await {
+                Err(e) if e.0 == crate::mind::ports::STALE_MARK => return Ok(None),
+                result => result.map_err(unsure)?,
+            }
         }
         let result = if recover {
             let Some(missing_vectors) = self.recover(owner, batch.upto, cancel).await? else {

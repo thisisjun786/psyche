@@ -112,9 +112,12 @@ impl PgView {
         let tx = client.transaction().await.map_err(unsure)?;
         let row = tx.query_one(LOCK, &[&owner]).await.map_err(unsure)?;
         let old = mark(&row)?;
-        if !b.can_apply(old, journal)? {
-            tx.rollback().await.map_err(unsure)?;
-            return Ok(false);
+        match b.can_apply(old, journal) {
+            Ok(true) => {}
+            outcome => {
+                tx.rollback().await.map_err(unsure)?;
+                return outcome;
+            }
         }
         if let Some(delta) = journal {
             reconcile_stretches(&tx, &owner, delta).await?;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use psyche_storage::{
     large_files::{Bucket, LargeFiles, Sha256},
-    recovery::{Error, Ledger, Plan, Role},
+    recovery::{Checkpoint, Error, Ledger, Plan, Role},
 };
 use sha2::Digest;
 use std::{
@@ -873,3 +873,95 @@ async fn check_sequences(mut source: Client, mut target: Client, dir: Temp) {
 
 #[path = "recovery/forge.rs"]
 mod forge;
+
+#[tokio::test]
+async fn previous_v2_snapshot_round_trips_without_rewriting_the_archive() {
+    databases(|_, mut target, dir| async move {
+        // Captured on PostgreSQL 18 on the pre-upgrade writer, with the ledger retained separately.
+        let set = dir.0.join("previous");
+        fs::create_dir(&set).unwrap();
+        let mut parts = include_str!("common/backup-v2.txt").split("-- ").skip(1);
+        let (_, ledger) = parts.next().unwrap().split_once('\n').unwrap();
+        fs::write(dir.0.join("recovery.log"), ledger).unwrap();
+        for part in parts {
+            let (name, bytes) = part.split_once('\n').unwrap();
+            fs::write(set.join(name), bytes).unwrap();
+        }
+        let checkpoint = Checkpoint {
+            ledger: "25967b5b-ea17-4c35-bf5c-8fef00b232e2".parse().unwrap(),
+            head: "ba618df39d1117a0a6130ac72ebc478f979fa2e22cafab11efa3c1c02536062d"
+                .parse()
+                .unwrap(),
+        };
+        fs::write(dir.0.join("recovery.head"), checkpoint.head.0).unwrap();
+        let log = Ledger::open(&dir.0, checkpoint).unwrap();
+        let plan = Plan::new(&[
+            ("app.chat", Role::Conversation),
+            ("app.permissions", Role::Permission),
+            ("app.work", Role::Unfinished),
+            ("app.dates", Role::Schedule),
+        ])
+        .unwrap();
+        let dest = dir.0.join("restored");
+        plan.restore(&mut target, &set, &dest, &log).await.unwrap();
+        let current = dir.0.join("current");
+        plan.capture(&mut target, &LargeFiles::built_in(dest), &current, &log)
+            .await
+            .unwrap();
+        // Includes every row, the journal binding, receipt and sequence position.
+        assert_eq!(
+            fs::read_to_string(current.join("manifest")).unwrap(),
+            fs::read_to_string(set.join("manifest")).unwrap()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn unsupported_seat_history_stops_restore_before_import() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let set = dir.0.join("set");
+        plan()
+            .capture(&mut source, &files, &set, &log)
+            .await
+            .unwrap();
+        for (sql, history) in [
+            (
+                "DELETE FROM psyche_seat.migrations WHERE version=3",
+                "[1, 2, 4, 5]",
+            ),
+            (
+                "INSERT INTO psyche_seat.migrations VALUES (3),(6)",
+                "[1, 2, 3, 4, 5, 6]",
+            ),
+            (
+                "DELETE FROM psyche_seat.migrations WHERE version>4; DROP TABLE psyche_seat.recovery",
+                "[1, 2, 3, 4]",
+            ),
+            ("TRUNCATE psyche_seat.migrations", "[]"),
+        ] {
+            target.batch_execute(sql).await.unwrap();
+            let err = plan()
+                .restore(&mut target, &set, &dir.0.join("dest"), &log)
+                .await
+                .unwrap_err();
+            let message = err.to_string();
+            assert!(
+                message.contains("unsupported seat schema")
+                    && message.contains(history)
+                    && message.contains("expected [1, 2, 3, 4, 5]"),
+                "{message}"
+            );
+            assert!(
+                target
+                    .query("TABLE psyche_seat.seats", &[])
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(log.pending_review().unwrap(), None);
+        }
+    })
+    .await;
+}

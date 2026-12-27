@@ -405,6 +405,9 @@ fn upgrades_c68cdbc7e_without_losing_claims_records_or_tombstones() {
     )
     .unwrap();
     p.reopen();
+    let upgraded: serde_json::Value =
+        serde_json::from_slice(&fs::read(p.dir.path().join("seat")).unwrap()).unwrap();
+    assert_eq!(upgraded["version"], 1);
     let owner = step("").owner;
     let old = block(p.seat.fallen_since(0, 9)).unwrap();
     assert_eq!(old, [(1, source("hidden", 0)), (2, source("record:2", 1))]);
@@ -516,4 +519,28 @@ fn withdrawal_pages_survive_repeats_and_restart() {
     );
     assert!(block(p.seat.fallen_since(0, 0)).unwrap().is_empty());
     assert!(block(p.seat.fallen_since(u64::MAX, 1)).unwrap().is_empty());
+}
+
+#[test]
+fn newer_snapshots_are_never_rewritten_even_by_an_open_seat() {
+    let p = fresh();
+    let path = p.dir.path().join("seat");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(include_bytes!("legacy-seat.json")).unwrap();
+    state["version"] = 99.into();
+    let bytes = serde_json::to_vec(&state).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    for error in [
+        FileSeat::has_state(&path).unwrap_err(),
+        FileSeat::open(&path)
+            .err()
+            .expect("accepted future snapshot"),
+        block(p.seat.start("proof")).unwrap_err(),
+    ] {
+        assert!(
+            error.0.contains("snapshot") && error.0.contains("99"),
+            "{error:?}"
+        );
+    }
+    assert_eq!(fs::read(path).unwrap(), bytes);
 }

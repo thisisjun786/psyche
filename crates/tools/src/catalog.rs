@@ -4,6 +4,10 @@ use serde::Deserialize;
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde_json::{Value, json};
 
+/// The private launch protocol is tested with the matching workspace build.
+pub const WORKER_HELLO: &[u8] =
+    concat!("psyche-worker/1 ", env!("CARGO_PKG_VERSION"), "\n").as_bytes();
+
 const DEFAULT_LIMIT: usize = 2_000;
 const MAX_LIMIT: usize = 10_000;
 const DEFAULT_TIMEOUT: u64 = 120;

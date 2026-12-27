@@ -380,10 +380,17 @@ pub(super) fn lay(
         let date = dates.iter().any(|d| (d.at, &d.place) == (a.at, &a.place));
         !date && listed.insert((a.at, a.place.clone(), a.what.clone()))
     });
-    // However short an earlier layout left a date, it starts from its hour again.
+    // However short an earlier layout left a date, it starts from its hour again. They leave it in
+    // time for the next one, but stay a while.
     for i in 0..dates.len() {
-        let next = dates.get(i + 1).map_or(until, |d| d.at);
-        dates[i].until = dates[i].at.saturating_add(HOUR).min(next).min(until);
+        let d = &dates[i];
+        let end = dates.get(i + 1).map_or(until, |next| {
+            let leave = next
+                .at
+                .saturating_sub(setting.travel(&d.place, &next.place));
+            leave.max(d.at.saturating_add(SOON)).min(next.at)
+        });
+        dates[i].until = d.at.saturating_add(HOUR).min(end).min(until);
     }
     let mut dates = dates.into_iter().peekable();
     let mut place = place.to_owned();

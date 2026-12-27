@@ -1115,6 +1115,14 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
             ],
             vec![(true, 840, 900), (false, 900, 910), (false, 910, 975)],
         ),
+        // From one date to the next there is a way too.
+        (
+            vec![Attempt {
+                plan: Some("old".into()),
+                ..own("cafe", 900, 960)
+            }],
+            vec![(true, 840, 880), (true, 900, 960)],
+        ),
         // And time to get away from it.
         (
             vec![own("cafe", 855, 930)],

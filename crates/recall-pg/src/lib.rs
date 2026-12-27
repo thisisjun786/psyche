@@ -17,6 +17,7 @@ use tokio_postgres::{Row, types::ToSql};
 
 mod history;
 mod inspection;
+pub mod memory;
 mod peers;
 mod search;
 mod supplement;

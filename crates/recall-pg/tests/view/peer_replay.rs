@@ -60,7 +60,7 @@ impl Past for PastTea {
 
 // Optional dump and restore rehearsal. Use two disposable databases on the same
 // PGHOST/PGPORT as DATABASE_URL. The destination must be empty.
-fn snapshot(path: &Path, source: &str) {
+pub(super) fn snapshot(path: &Path, source: &str) {
     assert!(
         Command::new("pg_dump")
             .args(["--format=custom", "--no-password", "--file"])
@@ -72,7 +72,7 @@ fn snapshot(path: &Path, source: &str) {
     );
 }
 
-fn restore(path: &Path, target: &str) -> Pool {
+pub(super) fn restore(path: &Path, target: &str) -> Pool {
     assert!(
         !target.is_empty()
             && target

@@ -3,7 +3,7 @@ use super::{Evidence, Item, Moment, Query, Ranked};
 
 /// Counts for one item in the authenticated query scope. Only confirmed uses
 /// and handoffs advance last_used_at. Prompt exposure is never a vote.
-#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Usage {
     pub exposures: u64,
     pub confirmed: u64,

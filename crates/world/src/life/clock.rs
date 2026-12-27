@@ -361,13 +361,15 @@ pub(super) fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
 
 /// Lays a day out for someone who is at `place` and free from `free` on. Dates stay where they
 /// are, with time to get there. What has no room before one comes after it. How long a date
-/// takes was never said, so it is over when they mean to go on to the next thing.
+/// takes was never said, so it is over when they have to leave for the next thing. The date at
+/// `new` came up after the rest was planned, so nothing was meant to end it.
 pub(super) fn lay(
     setting: &Setting,
     (place, mut free): (&str, Ms),
     until: Ms,
     mut dates: Vec<Attempt>,
     mut ordinary: Vec<Attempt>,
+    new: Option<Ms>,
 ) -> Vec<Attempt> {
     const SOON: Ms = 10 * 60_000;
     dates.sort_by_key(|a| a.at);
@@ -378,24 +380,12 @@ pub(super) fn lay(
         let date = dates.iter().any(|d| (d.at, &d.place) == (a.at, &a.place));
         !date && listed.insert((a.at, a.place.clone(), a.what.clone()))
     });
-    // Each date with the hour it has when nothing cuts it short. It may have been, on an earlier
-    // layout, and stays so while what cut it still follows.
-    let starts: Vec<_> = dates.iter().skip(1).map(|d| d.at).chain([until]).collect();
-    let mut dates = dates
-        .into_iter()
-        .zip(starts)
-        .map(|(mut d, next)| {
-            let whole = d.at.saturating_add(HOUR).min(next).min(until);
-            let follows =
-                |a: &Attempt| a.at == d.until.saturating_add(setting.travel(&d.place, &a.place));
-            if !ordinary.iter().any(follows) {
-                d.until = whole;
-            }
-            (d, whole)
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .peekable();
+    // However short an earlier layout left a date, it starts from its hour again.
+    for i in 0..dates.len() {
+        let next = dates.get(i + 1).map_or(until, |d| d.at);
+        dates[i].until = dates[i].at.saturating_add(HOUR).min(next).min(until);
+    }
+    let mut dates = dates.into_iter().peekable();
     let mut place = place.to_owned();
     let mut day: Vec<Attempt> = vec![];
     for mut a in ordinary {
@@ -419,9 +409,11 @@ pub(super) fn lay(
                 a.until = a.at.saturating_add(length);
             }
         };
-        while let Some((date, whole)) = dates.peek_mut() {
-            let whole = *whole;
-            if a.at <= date.at || (late && a.at < date.until) {
+        while let Some(date) = dates.peek_mut() {
+            let whole = date.until;
+            let way = setting.travel(&date.place, &a.place);
+            let soon = a.at < whole.saturating_add(way);
+            if a.at <= date.at || ((late || new == Some(date.at)) && soon) {
                 let mut before = a.clone();
                 begin(
                     &mut before,
@@ -437,12 +429,11 @@ pub(super) fn lay(
                 }
                 // All of it comes after the date.
                 late = true;
-                date.until = whole;
-                let ready = whole.saturating_add(setting.travel(&date.place, &a.place));
-                put_off(&mut a, ready);
-            } else if a.at < date.until {
-                begin(&mut a, date.at.saturating_add(SOON));
-                date.until = date.until.min(a.at);
+                put_off(&mut a, whole.saturating_add(way));
+            } else if soon {
+                // They leave in time for it, but stay a while.
+                begin(&mut a, date.at.saturating_add(SOON).saturating_add(way));
+                date.until = whole.min(a.at - way);
             }
             // It follows this date now, not the one before.
             if let Some((i, until)) = cut.replace((day.len(), whole)) {
@@ -450,7 +441,7 @@ pub(super) fn lay(
             }
             place.clone_from(&date.place);
             free = date.until;
-            day.extend(dates.next().map(|(d, _)| d));
+            day.extend(dates.next());
         }
         let ready = free.saturating_add(setting.travel(&place, &a.place));
         begin(&mut a, ready);
@@ -464,7 +455,7 @@ pub(super) fn lay(
             free = until;
         }
     }
-    day.extend(dates.map(|(d, _)| d));
+    day.extend(dates);
     day
 }
 
@@ -481,8 +472,9 @@ fn date(life: &mut Life, setting: &Setting, at: Ms, agent: &str, step: Attempt) 
         .into_iter()
         .partition(|a| a.plan.is_some());
     dates.retain(|a| a.until <= step.at || step.until <= a.at);
+    let new = Some(step.at);
     dates.push(step);
-    d.tries = lay(setting, here, d.until, dates, ordinary);
+    d.tries = lay(setting, here, d.until, dates, ordinary, new);
 }
 
 fn schedule(

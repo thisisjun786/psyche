@@ -942,7 +942,7 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
     for (acts, want) in [
         (
             vec![own("pier", 820, 850), own("pier", 890, 940)],
-            vec![(false, 820, 840), (true, 840, 890), (false, 890, 940)],
+            vec![(false, 820, 840), (true, 840, 900), (false, 900, 950)],
         ),
         // There is time to get there, or they stay where they are.
         (
@@ -1008,7 +1008,7 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
                 },
                 own("cafe", 1365, 1380),
             ],
-            vec![(true, 840, 900), (true, 1320, 1380)],
+            vec![(true, 840, 900), (true, 1320, 1345), (false, 1365, 1380)],
         ),
         // What waits for the end of a date keeps its length, long or short.
         (
@@ -1039,6 +1039,42 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
         (
             vec![own("cafe", 832, 862), own("pier", 838, 1038)],
             vec![(true, 840, 900), (false, 920, 950), (false, 970, 1170)],
+        ),
+        // Nor does what finds no room between two dates cut the first.
+        (
+            vec![
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 780, 840)
+                },
+                own("cafe", 815, 855),
+            ],
+            vec![(true, 780, 840), (true, 840, 900), (false, 920, 960)],
+        ),
+        // What only seems to follow it cuts nothing.
+        (
+            vec![
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 720, 730)
+                },
+                own("pier", 740, 760),
+                Attempt {
+                    what: "Eat.".into(),
+                    ..own("cafe", 750, 790)
+                },
+            ],
+            vec![
+                (true, 720, 740),
+                (false, 740, 760),
+                (false, 780, 790),
+                (true, 840, 900),
+            ],
+        ),
+        // Nothing was meant to end a date that came up later.
+        (
+            vec![own("cafe", 900, 960)],
+            vec![(true, 840, 900), (false, 920, 980)],
         ),
         // A date cut short earlier stays so only while something still follows it.
         (
@@ -1071,7 +1107,7 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
         // And time to get away from it.
         (
             vec![own("cafe", 855, 930)],
-            vec![(true, 840, 855), (false, 875, 930)],
+            vec![(true, 840, 900), (false, 920, 995)],
         ),
         // At the same instant the date comes first. At the same place it is the date itself.
         (
@@ -1081,7 +1117,7 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
         (vec![own("pier", 840, 900)], vec![(true, 840, 900)]),
         (
             vec![own("pier", 844, 849)],
-            vec![(true, 840, 850), (false, 850, 855)],
+            vec![(true, 840, 900), (false, 900, 905)],
         ),
     ] {
         let mut life = Life::start(&s);

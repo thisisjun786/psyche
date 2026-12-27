@@ -31,10 +31,11 @@ concurrency:
 env:
   BUN_VERSION: 1.4.5
 
+# A label on a merged or closed pull request starts this workflow too. Every job skips it: there is nothing left to check.
 jobs:
   checks:
     name: Checks
-    if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'checks'
+    if: github.event.pull_request.state != 'closed' && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'checks')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -111,7 +112,7 @@ jobs:
 
   rust:
     name: Rust
-    if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust'
+    if: github.event.pull_request.state != 'closed' && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -161,7 +162,7 @@ jobs:
 
   postgres-seat:
     name: PostgreSQL seat
-    if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust'
+    if: github.event.pull_request.state != 'closed' && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -219,7 +220,7 @@ jobs:
 
   toolbox:
     name: Toolbox
-    if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'toolbox'
+    if: github.event.pull_request.state != 'closed' && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'toolbox')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

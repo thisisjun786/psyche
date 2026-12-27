@@ -5,8 +5,10 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from ruamel.yaml import YAML
 
 from scripts.ci import main_gate
+from tests.ci._gha_expr import condition
 
 REPO = "owner/project"
 BASE, HEAD = "a" * 40, "b" * 40
@@ -299,3 +301,13 @@ def test_api_error_blocks(responses, monkeypatch):
 
     monkeypatch.setattr(main_gate, "_gh", unavailable)
     assert main_gate.main() == 1
+
+
+@pytest.mark.parametrize(("event", "pull", "runs"), [
+    ("pull_request", {"state": "closed"}, False), ("pull_request", {"state": "open"}, True),
+    ("push", None, True), ("workflow_dispatch", None, True),
+])
+def test_a_label_on_a_closed_pull_request_starts_no_job(event, pull, runs):
+    workflow = YAML(typ="safe").load((Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text())
+    ctx = {"github": {"event_name": event, "event": {"pull_request": pull} if pull else {}}, "inputs": {"only": "all"}}
+    assert {name: condition(job["if"], ctx) for name, job in workflow["jobs"].items()} == dict.fromkeys(workflow["jobs"], runs)

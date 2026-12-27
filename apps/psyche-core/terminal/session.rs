@@ -174,6 +174,34 @@ impl Session {
             Event::Status { run: Some(run), .. } => {
                 self.run.get_or_insert(run);
             }
+            Event::ForgetQuestion {
+                id,
+                matches,
+                proposed,
+            } => {
+                self.sending.take_if(|(n, _)| *n == id);
+                if let Some(seq) = proposed {
+                    self.log.notice(format!(
+                        "Matching messages {matches:?}. Forget the entire message {seq}, including attachments? Reply yes or no, or type 'Forget message NUMBER'."
+                    ));
+                } else {
+                    self.log
+                        .notice("No message selected. Try a more specific description.");
+                }
+            }
+            Event::ForgetCancelled { id } => {
+                self.sending.take_if(|(n, _)| *n == id);
+                self.log.notice("Cancelled. Nothing was removed.");
+            }
+            Event::Forgotten { id, seq, scope } => {
+                self.sending.take_if(|(n, _)| *n == id);
+                // Even a previous answer on screen can contain a quote.
+                self.log = Transcript::default();
+                self.log.notice(format!("Forgot message {seq}. {scope}"));
+                let id = self.id();
+                self.history = Some(id);
+                return Ok(Some(Request::History { id }));
+            }
             Event::Accepted { id, run, .. } => {
                 if let Some((_, text)) = self.sending.take_if(|(n, _)| *n == id) {
                     self.log.message(Role::User, text);
@@ -405,6 +433,31 @@ mod tests {
         assert_eq!(s.run.as_deref(), Some("r"));
         receive(&mut s, json!({"type":"stopped","run":"r","seq":5}));
         assert!(matches!(s.stop_or_close(), Some(Request::Close { id: 3 })));
+    }
+
+    #[test]
+    fn a_forget_question_releases_input_and_success_replaces_the_cached_transcript() {
+        let mut session = started();
+        assert!(session.submit("Forget the greeting", false).is_some());
+        receive(
+            &mut session,
+            json!({"type":"forget_question","id":2,"matches":[2,4],"proposed":4}),
+        );
+        assert!(session.log.view(100, 6).join(" ").contains("[2, 4]"));
+        assert!(session.submit("yes", false).is_some());
+        let request = receive(
+            &mut session,
+            json!({"type":"forgotten","id":3,"seq":4,"scope":"Linked records withdrawn."}),
+        );
+        assert_eq!(request, Some(Request::History { id: 4 }));
+        receive(
+            &mut session,
+            json!({"type":"history","id":4,"messages":[{"role":"user","seq":2,"text":"kept"}]}),
+        );
+        let shown = session.log.view(100, 6).join(" ");
+        assert!(shown.contains("kept") && shown.contains("Forgot message 4"));
+        assert!(!shown.contains("hello"));
+        assert!(session.submit("Continue", false).is_some());
     }
 
     #[test]

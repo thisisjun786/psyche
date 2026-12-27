@@ -1,43 +1,18 @@
-# The stage of every job of .github/workflows/ci.yml and its expected minutes, and each stage's time budget
-# (docs/development/ci.md#stages-and-budgets). tests/ci/test_ci_stages.py fails when a job is missing here, when its
-# stages differ from the events its `if:` starts it on, or when a stage's longest chain of jobs (along `needs`) passes
-# the stage's budget. Add a job here with its stages and its expected minutes in the same change.
-#
-# Stages: pull_request (fast Linux checks), merge_group (the gate before the trunk: every lane the entry's diff needs, macOS
-# included), push (after a merge to the trunk), schedule (nightly except browser self-tests).
-# Expected minutes: the p90 of the job's successful runs, rounded up (100 queue, 60 pull-request and 40 trunk-push runs,
-# 2026-12-17 to 12-18). For the moved lanes use the 14 days ending Dec 18, including the full nightly talk workload.
-
+# Reserve each job's full timeout in minutes. The longest dependency chain
+# must fit the event budget, excluding queue time and runner provisioning.
+# Stages describe a full run. Manual selections can narrow the job set.
 budgets:
   pull_request: 30
-  merge_group: 35
   push: 30
-  schedule: 60
-
-# Observed elapsed time in minutes, independent of the longest job chain.
-merge_group_percentiles: {p50: 6, p90: 12}
+  workflow_dispatch: 30
 
 jobs:
-  detect: {stages: [pull_request, merge_group, push, schedule], minutes: 1}
-  lint: {stages: [pull_request, merge_group, schedule], minutes: 2}
-  rust_shard: {stages: [pull_request, merge_group, schedule], minutes: 10}
-  rust: {stages: [pull_request, merge_group, schedule], minutes: 1}
-  installed_postgres: {stages: [merge_group], minutes: 12}
-  goal_shard: {stages: [pull_request, merge_group, schedule], minutes: 11}
-  rust-cache-linux: {stages: [push], minutes: 15}
-  test-image: {stages: [push, schedule], minutes: 1}
-  rust_arm64_shard: {stages: [merge_group, schedule], minutes: 27}
-  rust-arm64: {stages: [merge_group, schedule], minutes: 1}
-  ci-scripts: {stages: [pull_request, merge_group, schedule], minutes: 1}
-  library: {stages: [pull_request, merge_group, schedule], minutes: 11}
-  browser: {stages: [pull_request, merge_group], minutes: 4}
-  rust_macos_build: {stages: [merge_group, schedule], minutes: 9}
-  rust_macos_shard: {stages: [merge_group, schedule], minutes: 14}
-  rust-macos: {stages: [merge_group, schedule], minutes: 1}
-  helper-macos: {stages: [merge_group, schedule], minutes: 3}
-  app: {stages: [pull_request, merge_group, schedule], minutes: 15}
-  core-talk: {stages: [schedule], minutes: 8}
-  core-talk-smoke: {stages: [pull_request, merge_group], minutes: 8}
-  app-glasses: {stages: [pull_request, merge_group, schedule], minutes: 2}
-  binaries-x64: {stages: [schedule], minutes: 4}
-  binaries-arm64: {stages: [schedule], minutes: 4}
+  changes: {stages: [pull_request, push, workflow_dispatch], minutes: 5}
+  checks: {stages: [pull_request, push, workflow_dispatch], minutes: 10}
+  rust-workspace: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
+  rust-kits-icarus: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
+  rust-kits-storage: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
+  rust: {stages: [pull_request, push, workflow_dispatch], minutes: 5}
+  postgres-seat-run: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
+  postgres-seat: {stages: [pull_request, push, workflow_dispatch], minutes: 5}
+  toolbox: {stages: [pull_request, push, workflow_dispatch], minutes: 15}

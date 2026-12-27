@@ -3,21 +3,21 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 9 · 구현 전 11 · 검증됨 13
+- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 10 · 구현 전 11 · 검증됨 12
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 1 | 4 | 1 | 5 | 11 |
-| P1 | 0 | 5 | 9 | 8 | 22 |
+| P1 | 0 | 6 | 9 | 7 | 22 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 13 / 26 | 13 | Psyche runs by itself |
+| 0.0.1 · First release | 12 / 26 | 14 | Psyche runs by itself |
 | 0.1.0 · Next | 0 / 7 | 7 | The release after 0.0.1 |
 | Later | 0 / 1 | 1 | Wanted, without a version yet |
 | Rolling | 0 / 0 | 0 | Upkeep that never ends |
@@ -69,7 +69,7 @@
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `pieria/role-prompt-assembly` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 턴별 컨텍스트 조립 · 근거 선별과 전달 확인 | 긴 대화에서도 방금 고친 수치와 오늘 약속한 보고를 먼저 챙긴다. 이번 답에 담지 못한 기억은 다음 질문에 필요하면 다시 고를 수 있다. |
+| `pieria/role-prompt-assembly` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 턴별 컨텍스트 조립 · 근거 선별과 전달 확인 | 긴 대화에서도 방금 고친 수치와 오늘 약속한 보고를 먼저 챙긴다. 이번 답에 담지 못한 기억은 다음 질문에 필요하면 다시 고를 수 있다. |
 | `pieria/online-action-selection` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 메인 대화·추론 · 다섯 행동과 3단계 선제 발화 | 여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다. |
 | `pieria/behavior-adaptation` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 정정 학습 · 적용 범위와 담당 인격·실행 워커 분리 | 정산표 양식을 한 번 고치면 그 표만 바뀐다. 다른 정산에서도 같은 수정이 반복되면 승인을 받아 다음 정산에 적용한다. 워커에게는 사적인 대화를 넘기지 않는다. |
 

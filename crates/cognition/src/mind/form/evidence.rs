@@ -195,7 +195,17 @@ impl Chunk<'_> {
         };
         let origin =
             name(&raw["origin"]).filter(|n| quote.contains(n) && kind == Some(Kind::Hearsay));
-        let span = held(raw).and_then(|span| span.into_utc(line.utc_offset_min));
+        let mut span = held(raw).and_then(|span| span.into_utc(line.utc_offset_min));
+        // "Never so far" is known up to the day it was said. That is no end:
+        // a state that ceased is recorded by the date the change began.
+        if let Some(span) = &mut span
+            && span.from.is_none()
+            && matches!(kind, Some(Kind::Fact | Kind::Opinion))
+            && raw["through"].as_str()
+                == calendar::date(line.at.local(line.utc_offset_min)).as_deref()
+        {
+            span.to = None;
+        }
         let oversized = text.chars().count() > 512 || text.contains('\0');
         // Never truncate a sentence into a stronger assertion. Retain the
         // original quoted words when the proposed paraphrase cannot fit.

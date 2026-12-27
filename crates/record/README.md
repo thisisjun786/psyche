@@ -40,6 +40,23 @@ origin is missing, damaged or shorter than the copied sequence.
 This view includes private items. Use `history` for
 display and the writer's original journal for recovery.
 
+For a trusted drill-down, call `entries(&key)?.summary_trace()` and use
+`latest()` or `SummaryId::Recorded(seq)` with the sequence returned by
+`record(Entry::Shortened(...))`. The same durable item contains the inclusive
+cursor. No second write or index repair is needed after a restart.
+`expand(id, offset, limit)` returns one page of child summaries or originals.
+A later handoff links the preceding handoff and a short extract of the newly
+covered messages. Follow each returned ID to read the originals in placement
+order, including full masked results. An equal-cut rebuild starts from the
+surviving originals. IDs are local to the session. Refresh the snapshot and
+check sources again before use after a withdrawal.
+
+A withdrawal in another session or an unavailable original can invalidate
+a copied handoff. Obtain a fresh `view` with `rebuild_view(&key)?`. Rebuild
+from the originals in `view.entries` and call `record_rebuilt(&view, summary).await`.
+The same append records which omissions the rebuild accounted for. A later
+loss invalidates that handoff again. This does not revoke the original.
+
 `fork(&key, seq, name).await` publishes a complete prefix under a new key.
 Choose a settled point. The fork retains the original affinity and sequence
 positions, omits private recovery state and carries later withdrawals forward.

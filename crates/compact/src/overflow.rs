@@ -67,10 +67,7 @@ pub fn recover(
     measure: impl FnOnce(&ConversationItem) -> u64,
 ) -> Result<Recovery, Error> {
     let through = items.last().ok_or(Error::NoProgress)?.seq;
-    let prior = items.iter().rev().find_map(|i| match &i.event {
-        Entry::Shortened(s) => Some((i.seq, s)),
-        _ => None,
-    });
+    let prior = crate::replay::latest(items)?;
     if let Some((seq, s)) = prior
         && s.reason == "request too long"
         && !items.iter().any(|item| {

@@ -21,6 +21,21 @@ pub struct Entries {
     pub launches: Vec<Launch>,
 }
 
+impl Entries {
+    /// What citing one part of a line means, as `Session::line_source` has it,
+    /// for a reader that holds no writer.
+    pub fn line_source(&self, key: &SessionKey, item: &Item, part: usize) -> SourceRef {
+        let origin = self.origins.iter().find(|(end, _)| item.seq <= *end);
+        let key = origin.map_or(key, |(_, key)| key);
+        line_source(
+            &crate::identity(key).to_string(),
+            item.seq,
+            part,
+            item.revision,
+        )
+    }
+}
+
 type Related = (HashSet<SourceRef>, HashMap<String, u64>);
 impl Sessions {
     pub(super) fn related(&self, key: &SessionKey, items: &[Item]) -> Result<Related, StoreError> {

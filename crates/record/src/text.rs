@@ -128,16 +128,7 @@ fn private_text(text: &str, out: &mut Vec<String>) {
         match value {
             Value::String(s) if !s.trim().is_empty() => out.push(s),
             Value::Array(values) => values.into_iter().for_each(|v| fields(v, out)),
-            Value::Object(map) => {
-                for (key, value) in map {
-                    if value.is_object()
-                        || value.is_array()
-                        || matches!(key.as_str(), "text" | "quote")
-                    {
-                        fields(value, out);
-                    }
-                }
-            }
+            Value::Object(map) => map.into_values().for_each(|v| fields(v, out)),
             _ => {}
         }
     }

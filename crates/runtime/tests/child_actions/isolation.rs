@@ -176,6 +176,7 @@ async fn survey(
                 r#"{"facts":[{"text":"private orchard","quote":"garden gate"}]}"#,
             )),
             Box::new(Context("day", "Today\n- Noon: a private outing.")),
+            Box::new(Context("mood", r#"{"state":{"feeling":"private relief"}}"#)),
         ],
         heard: vec![Box::new(Context("feeling", "private feeling"))],
         acts_after: vec![Box::new(Context("world", "private world"))],
@@ -335,6 +336,7 @@ async fn revocation_during_worker_preparation_prevents_release() {
 async fn each_fact_in_a_private_note_is_protected_individually() {
     for value in [
         "private orchard",
+        "private relief",
         "garden gate",
         "a private outing.",
         "private mood",

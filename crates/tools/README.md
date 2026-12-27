@@ -76,6 +76,10 @@ system utilities, runtime libraries and read access to the null device.
 File contents and directory listings outside the session are restricted.
 Some metadata queries can still succeed.
 
+A confined shell needs standalone utilities. On distributions that combine
+core utilities into one program that looks up its own executable, those
+commands fail in a confined shell but work in an ordinary shell.
+
 The foreground command determines success. When it exits, the worker ends
 remaining background jobs and reports that cleanup. Linux uses pidfds and
 a subreaper to track children even when they start a new session.

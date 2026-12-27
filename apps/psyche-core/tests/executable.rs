@@ -37,6 +37,29 @@ fn local_commands_work_without_a_home_or_gateway() {
 }
 
 #[test]
+fn help_names_the_engines_and_explains_which_ones_are_selectable() {
+    let output = binary(&["--help"]).output().unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    for term in [
+        "Icarus",
+        "Pieria",
+        "Moirai",
+        "Cradle",
+        "Mnemosyne",
+        "Larnax",
+        "RIYA",
+        "Core Slot",
+        "Outlet",
+        "Plug",
+    ] {
+        assert!(help.contains(term), "missing {term}");
+    }
+    assert!(help.contains("Select from pieria, moirai and cradle"));
+    assert!(!help.contains("Disable all engines"));
+}
+
+#[test]
 fn opening_a_sensitive_session_reports_the_journal_reason_without_the_key() {
     let home = tempfile::tempdir().unwrap();
     let output = binary(&["rpc", "--session", "private-marker"])

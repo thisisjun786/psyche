@@ -2083,9 +2083,9 @@
         103
       ],
       "proof": {
-        "commit": "3a1a583a903a5968a8094390850bb5a935d85830",
+        "commit": "9c56c2c86230f1b02bd76b0749261eb9a7ff732c",
         "checked_at": "2026-12-28",
-        "evidence": "cargo nextest run --locked --workspace 2187 passed, 52 skipped. 17 doctests and 3 PostgreSQL 18.7 tests passed. Covered restart, action recovery, graph loss, masking and blocked sends."
+        "evidence": "cargo nextest run --locked --workspace 2245 passed, 52 skipped. 18 doctests and 3 PostgreSQL 18.7 tests passed. Covered restart, action recovery, graph loss, schema declarations and blocked sends."
       }
     },
     {

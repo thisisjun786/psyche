@@ -33,6 +33,7 @@ async fn earlier_documents_are_traversable_without_replay() {
         include_str!("../migrations/008.sql"),
         include_str!("../migrations/009.sql"),
         include_str!("../migrations/010_lineage_visibility.sql"),
+        include_str!("../migrations/011_authority_hypothesis.sql"),
     ];
     for version in 1..=migrations.len() {
         upgrade(&pool, &migrations[..version]).await;
@@ -97,6 +98,7 @@ async fn upgrade(pool: &Pool, migrations: &[&str]) {
     };
     for _ in 0..2 {
         let v = PgView::new(pool.clone(), 2).await.unwrap();
+        assert_eq!(v.peer_entries(&o, "a").await.unwrap(), Some(vec![]));
         if migrations.len() == 9 {
             let owner = Owner::new("p", "reversed", "a").unwrap();
             let hits = v

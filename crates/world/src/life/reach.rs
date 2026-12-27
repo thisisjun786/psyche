@@ -209,11 +209,9 @@ pub(crate) fn tell(
     Some(note(text, records))
 }
 
-/// Whether the hour of a dated step has passed. The date stays on the plan until bedtime. At
-/// this very instant it has passed once the instant was judged, which leaves no step there.
-fn over_by_now(life: &Life, agent: &str, at: Ms) -> bool {
-    let judged = |d: &DayState| d.awake && d.tries.iter().all(|a| a.at != at);
-    at < life.now || (at == life.now && life.days.get(agent).is_some_and(judged))
+/// Whether the hour of a dated step has passed. The date stays on the plan until bedtime.
+fn over_by_now(life: &Life, at: Ms) -> bool {
+    at < life.now || life.judged == Some(at)
 }
 
 /// The day they are in, what of it still lies ahead and nothing cut short.
@@ -299,7 +297,7 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
         }
         match &plan.next {
             Some(next) => {
-                let (lead, end) = if over_by_now(life, agent, next.at) {
+                let (lead, end) = if over_by_now(life, next.at) {
                     ("It was set for", " That hour is over.")
                 } else {
                     ("Next,", "")

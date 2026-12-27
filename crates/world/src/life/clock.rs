@@ -162,6 +162,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Tick(t) => {
             // Judged once, the instant is over for everyone.
+            life.judged = Some(t.at);
             for d in life.days.values_mut() {
                 d.tries.retain(|a| a.at != t.at);
             }

@@ -150,7 +150,7 @@ impl Background {
             let module = run.module;
             let cancel = &run.cancel;
             let live = run.live.as_ref();
-            let mut repair = live.filter(|live| live.pending_repair(module));
+            let mut repair = live.is_some_and(|live| live.pending_repair(module));
             if cancel.is_cancelled() {
                 return;
             }
@@ -215,7 +215,7 @@ impl Background {
                             {
                                 return run.stop(Module::Mnemosyne);
                             }
-                            repair = None;
+                            repair = false;
                             first = false;
                             failures = 0;
                             overdue_secs = 1;
@@ -237,14 +237,17 @@ impl Background {
                                 result = worker.wake_at(&owner, now) => result,
                             };
                             if let Ok(at) = schedule {
-                                // A clean scan includes reading the schedule. A wake alone
-                                // cannot clear an exhausted streak, even during startup.
-                                if let Some(live) = repair.take() {
-                                    if live.worker_progress(module, Ok(())).await.is_err() {
-                                        return run.stop(Module::Mnemosyne);
-                                    }
-                                    first = false;
+                                // An idle scan confirms progress only after the schedule
+                                // lookup succeeds. A wake by itself leaves the streak intact.
+                                if (first || failures > 0)
+                                    && let Some(live) = live
+                                    && live.worker_progress(module, Ok(())).await.is_err()
+                                {
+                                    return run.stop(Module::Mnemosyne);
                                 }
+                                repair = false;
+                                first = false;
+                                failures = 0;
                                 let Some(at) = at else { break };
                                 tokio::select! {
                                     _ = cancel.cancelled() => return,
@@ -259,7 +262,7 @@ impl Background {
                             ("worker could not schedule work", false)
                         }
                         Outcome::Yielded | Outcome::Cancelled
-                            if repair.is_some() && !cancel.is_cancelled() =>
+                            if repair && !cancel.is_cancelled() =>
                         {
                             return run.stop(module);
                         }
@@ -333,7 +336,7 @@ impl Background {
                     };
                     // A failed probe leaves the exhausted streak intact, even for
                     // failures that would normally count only against a seat claim.
-                    if repair.is_some() {
+                    if repair {
                         return run.stop(cause);
                     }
                     // Unreadable and refused answers retain a counted seat claim.

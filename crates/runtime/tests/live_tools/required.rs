@@ -74,11 +74,14 @@ async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_u
                 .any(|e| matches!(e, EventKind::Text(_) | EventKind::Ended { .. }))
         );
         assert!(matches!(seen.last(), Some(EventKind::Failure(cause)) if cause.contains(module)));
-        assert!(
-            !fs::read_to_string(&path)
-                .unwrap()
-                .contains("private error details")
-        );
+        let journal = fs::read_to_string(&path).unwrap();
+        assert!(!journal.contains("private error details"));
+        // open(first) must save requirements in the opening batch, before
+        // the first prompt can survive a crash or a change of configuration.
+        let opening_batch = journal.lines().next().unwrap();
+        let marker = opening_batch.find(&format!("requires {module}")).unwrap();
+        let words = opening_batch.find(r#"\"kind\":\"words\""#).unwrap();
+        assert!(marker < words);
         let (parts, model, counts) = fixture(&path, Script::new("send", How::Resume), false);
         let error = Icarus::new(parts)
             .open(key(), opening("send"), How::Resume, None)

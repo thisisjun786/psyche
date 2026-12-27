@@ -254,3 +254,24 @@ async fn even_a_counted_model_refusal_fails_the_only_repair_probe() {
     bg.finish(false).await;
     assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
 }
+
+#[tokio::test]
+async fn a_clean_idle_scan_clears_a_partial_failure_streak_across_restarts() {
+    for failures in [1, 2] {
+        let journal = Journal::new(away);
+        let live = journal.reopen(failures, None).await;
+        let bg = journal.launch(&live, journal.world(0));
+        settle().await;
+        bg.finish(false).await;
+        live.close().await.unwrap();
+
+        let live = journal.open(How::Resume, None).await;
+        assert_eq!(
+            live.worker_progress(Module::Cradle, Err(Module::Cradle))
+                .await,
+            Ok(1)
+        );
+        assert_eq!(journal.calls(), 0);
+        live.close().await.unwrap();
+    }
+}

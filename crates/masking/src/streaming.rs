@@ -163,6 +163,27 @@ pub fn continues_line(text: &str) -> bool {
     line.contains(':') && line.contains(['!', '&'])
 }
 
+/// Bytes a stream can forget after emitting unchanged, decided prose.
+/// Keep the last words for an incomplete label. Even a completed phrase
+/// with a harmless value can consume part of the next label, so dropping
+/// it can change which later matches the writer sees.
+pub fn discardable_prefix(text: &str) -> usize {
+    if text.contains(['"', '\'', '\\', '=', '&', '«', '['])
+        || super::CODE_PHRASE.is_match(text)
+        || KOREAN_LABEL.is_match(text)
+    {
+        return 0;
+    }
+    let Some(word) = text.split_whitespace().rev().nth(4) else {
+        return 0;
+    };
+    let keep = word.as_ptr() as usize - text.as_ptr() as usize;
+    if text[keep..].contains([':', '：']) {
+        return 0;
+    }
+    keep
+}
+
 /// First byte which may still be part of a recognized key in a later piece.
 /// Offsets refer to the input before `file_content` replaces complete keys.
 pub fn undecided_start(text: &str) -> usize {

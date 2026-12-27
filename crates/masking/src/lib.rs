@@ -10,7 +10,7 @@ use serde_json::Value;
 
 mod numbers;
 mod streaming;
-pub use streaming::{continues_line, undecided_start};
+pub use streaming::{continues_line, discardable_prefix, undecided_start};
 
 pub use numbers::luhn;
 

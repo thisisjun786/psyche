@@ -83,24 +83,15 @@ impl StreamingMasker {
             return;
         }
         self.sent = safe;
-        // A plain, unchanged prefix with a word break can be discarded.
-        // Keep the last four words for multiword code labels. Quoted fields
-        // and escape layers can span lines, so never cut through those.
+        // Only unchanged text has the same offsets in both buffers.
         if self.sent.len() >= 128
             && self.sent == configured
             && ready == cut
             && configured == self.raw[..cut]
-            && !configured.contains(['"', '\'', '\\', '=', '&', '«', '['])
-            && let Some(word) = configured.split_whitespace().rev().nth(4)
         {
-            let keep = word.as_ptr() as usize - configured.as_ptr() as usize;
-            if keep > 0
-                && self.raw[..keep].ends_with(char::is_whitespace)
-                && !configured[keep..].contains([':', '：'])
-            {
-                self.raw.drain(..keep);
-                self.sent.drain(..keep);
-            }
+            let keep = psyche_masking::discardable_prefix(&configured);
+            self.raw.drain(..keep);
+            self.sent.drain(..keep);
         }
     }
 

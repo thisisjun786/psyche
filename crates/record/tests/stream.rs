@@ -173,6 +173,22 @@ fn long_decided_lines_keep_streaming_across_short_deltas() {
 }
 
 #[test]
+fn trimming_long_prose_preserves_overlapping_code_labels() {
+    for heading in ["Summary: ", "Summary "] {
+        let prefix = format!(
+            "{heading}{}confirmation code is security code is ",
+            "ordinary prose ".repeat(6)
+        );
+        let suffix = "verification code is 000000!";
+        let input = format!("{prefix}{suffix}");
+        for hidden in [vec![], vec!["violet meadow".into()]] {
+            assert!(stored(&input, &hidden).ends_with("verification code is «redacted-secret»!"));
+            compare(&input, &hidden, &[&prefix, suffix]);
+        }
+    }
+}
+
+#[test]
 fn a_long_masked_value_does_not_delay_decided_text_after_it() {
     let secret = format!("start{}", "violet".repeat(128));
     let mut stream = StreamingMasker::new(vec![secret.clone()]);

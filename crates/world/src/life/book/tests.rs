@@ -20,6 +20,26 @@ pub(in crate::life) struct Pages {
 }
 
 impl Pages {
+    pub(in crate::life) fn append(&mut self, step: Step, proposals: Vec<Proposal>) {
+        assert!(
+            self.keys.values().all(|key| *key != step.key),
+            "{} was finished before",
+            step.key.0
+        );
+        let seq = self.done.len() as Seq + 1;
+        assert_eq!(step.seen, Some(seq - 1));
+        let [proposal] = <[_; 1]>::try_from(proposals).unwrap();
+        self.keys.insert(seq, step.key.clone());
+        self.done.push(seq);
+        self.rows.push(Record {
+            seq,
+            engine: step.engine,
+            owner: step.owner,
+            key: step.key,
+            proposal,
+        });
+    }
+
     fn fell(&self) -> Option<Seq> {
         let (seq, now) = self.falling.as_ref()?;
         now.load(Ordering::SeqCst).then_some(*seq)

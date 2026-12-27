@@ -479,7 +479,8 @@ fn healthy_slot_reuses_its_thread_with_the_current_callers_runtime() {
     })
     .unwrap();
     let mut first = None;
-    for _ in 0..8 {
+    // Warm the slot once, then change the caller 128 times.
+    for _ in 0..=128 {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()

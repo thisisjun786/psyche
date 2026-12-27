@@ -179,7 +179,7 @@ async fn run_with_hidden(inputs: &[&str], hidden: &[&str]) -> Vec<String> {
                 }]
             ));
         }
-        let (_, r, _) = psyche_model::replay::replay(&key, &items).unwrap();
+        let (_, r, _) = psyche_model::replay::replay(&key, items).unwrap();
         let mut blocks = vec![Block::Text(input.to_string())];
         for item in &items[before..] {
             if let Entry::Note(_, note) = &item.event {
@@ -339,7 +339,7 @@ async fn colliding_stored_names_refuse_placement_before_any_notes_are_written() 
         }))
         .await
         .unwrap();
-    let before = session.items().unwrap();
+    let before = session.items().unwrap().to_vec();
     let mut outlets = SessionOutlets {
         session: &mut session,
         plugs: &plugs,

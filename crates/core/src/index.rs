@@ -139,7 +139,7 @@ pub fn fork(dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
         .block_on(Session::open(source, RunId(1), &hands::gate(), store))
         .map_err(source_error)?;
     let items = locked.items().map_err(source_error)?;
-    if parent(&items).is_some() {
+    if parent(items).is_some() {
         return Err(Failure::new(Exit::Session, "fork the parent session"));
     }
     let seq = items

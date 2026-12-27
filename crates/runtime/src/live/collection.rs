@@ -45,7 +45,7 @@ impl Driver {
                     .map(|_| self.session.line_source(i, 0))
             })
             .collect();
-        let mut opening = opening::current(settings(&items)?, &items);
+        let mut opening = opening::current(settings(items)?, items);
         opening.parent = Some(start.first(self.session.key()));
         opening.affinity = start.child.clone();
         opening.grant = start.grant.clone();
@@ -62,7 +62,7 @@ impl Driver {
             task: task.task,
             sources,
             expires: at.0.saturating_add(start.grant.limits.ms),
-            book: self.children_book(&items)?,
+            book: self.children_book(items)?,
         }))
     }
 
@@ -157,9 +157,10 @@ impl Driver {
             .await?;
         self.session
             .items()?
-            .into_iter()
+            .iter()
             .rev()
             .find(|i| matches!(i.event, Entry::ChildSettled(_)))
+            .cloned()
             .ok_or(Error::Invalid("missing child receipt"))
     }
 
@@ -170,7 +171,7 @@ impl Driver {
         items: Vec<Item>,
         stopping: bool,
     ) -> Result<Action, Error> {
-        let mut book = self.children_book(&self.session.items()?)?;
+        let mut book = self.children_book(self.session.items()?)?;
         let start = start.clone();
         // The protocol takes a synchronous writer. Keep the async session
         // on its owner and return the actual masked receipt to the callback.

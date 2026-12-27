@@ -400,7 +400,7 @@ impl Backend for App {
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
         let journal = journal.with_hidden(hidden.clone());
-        let items = journal.items().map_err(storage)?;
+        let items = journal.items().map_err(storage)?.to_vec();
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }

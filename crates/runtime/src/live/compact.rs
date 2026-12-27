@@ -119,9 +119,9 @@ impl Driver {
             views: vec![],
             cut: items.last().ok_or(Error::Missing)?.seq,
             summary: words,
-            from: sources(&items),
+            from: sources(items),
             notes: vec![],
-            anchors: anchors(&items),
+            anchors: anchors(items),
             reason: "requested".into(),
         };
         self.outlets().shorten(summary).await?;
@@ -144,40 +144,42 @@ impl Driver {
             other => Error::Failure(format!("request preparation failed: {other:?}")),
         })
     }
+}
 
-    pub(super) fn plan_summary(
-        &mut self,
-        items: &[Item],
-        request: Request,
-    ) -> Result<Request, Error> {
-        let Some(window) = self.app.parts.context_window.filter(|n| *n > 0) else {
-            return Ok(request);
-        };
-        // A cut is durable before the next send. PowerOn, retries and the
-        // post-cut Ready do not themselves create more conversation work.
-        if self.run.compacted || !new_work(items) {
-            return Ok(request);
-        }
-        let costs = Costs::new(items);
-        let used = costs.used(items, &request);
-        let budget = budget(window, &request);
-        let reduction = match plan(items, (budget, Trigger::Automatic { used }), |i| {
-            costs.item(i)
-        }) {
-            Ok(Some(r)) => r,
-            Ok(None) | Err(psyche_compact::Error::NoProgress) => return Ok(request),
-            Err(e) => return Err(Error::Failure(format!("cannot plan shortening: {e:?}"))),
-        };
-        let prompt = reduction
-            .request(&request)
-            .ok_or(Error::Invalid("missing summary prompt"))?;
-        self.summary = Some(Summary::Automatic(reduction));
-        Ok(prompt)
+pub(super) fn plan_summary(
+    app: &super::Icarus,
+    compacted: bool,
+    items: &[Item],
+    request: Request,
+) -> Result<(Request, Option<Summary>), Error> {
+    let Some(window) = app.parts.context_window.filter(|n| *n > 0) else {
+        return Ok((request, None));
+    };
+    // A cut is durable before the next send. PowerOn, retries and the
+    // post-cut Ready do not themselves create more conversation work.
+    if compacted || !new_work(items) {
+        return Ok((request, None));
     }
+    let costs = Costs::new(items);
+    let used = costs.used(items, &request);
+    let budget = budget(window, &request);
+    let reduction = match plan(items, (budget, Trigger::Automatic { used }), |i| {
+        costs.item(i)
+    }) {
+        Ok(Some(r)) => r,
+        Ok(None) | Err(psyche_compact::Error::NoProgress) => return Ok((request, None)),
+        Err(e) => return Err(Error::Failure(format!("cannot plan shortening: {e:?}"))),
+    };
+    let prompt = reduction
+        .request(&request)
+        .ok_or(Error::Invalid("missing summary prompt"))?;
+    Ok((prompt, Some(Summary::Automatic(reduction))))
+}
 
+impl Driver {
     pub(super) async fn recover_length(&mut self, attempt: u64) -> Result<(), Error> {
         let (format, _, reset) = self.request().await?;
-        let mut items = self.session.items()?;
+        let mut items = self.session.items()?.to_vec();
         history::Withdrawals::project(&self.session, &mut items);
         // The receipt and cut share a batch. A crash can leave the reducer
         // waiting for Compacted even though the writer already synced both.
@@ -206,7 +208,7 @@ impl Driver {
             return self.no_room(attempt).await;
         };
         self.summary = Some(Summary::Overflow(Box::new(recovery), receipt));
-        self.launch_model(format, prompt, reset, &items);
+        self.launch_model(format, prompt, reset, Some(&items))?;
         Ok(())
     }
 
@@ -282,7 +284,7 @@ impl Driver {
                 .collect();
             return self.transition(failed, entries).await;
         }
-        let mut items = self.session.items()?;
+        let mut items = self.session.items()?.to_vec();
         history::Withdrawals::project(&self.session, &mut items);
         let through = match &summary {
             Summary::Automatic(r) => r.through,
@@ -376,7 +378,7 @@ impl Driver {
         self.receipt(&mut report).await?;
         // Bypass planning once. An actual length refusal can still trigger Compact.
         let (format, request, reset) = self.request().await?;
-        self.launch_model(format, request, reset, &self.session.items()?);
+        self.launch_model(format, request, reset, None)?;
         Ok(())
     }
 }

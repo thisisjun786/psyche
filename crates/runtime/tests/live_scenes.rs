@@ -115,6 +115,7 @@ async fn journal(dir: &Path, key: SessionKey) -> Vec<Item> {
         .unwrap()
         .items()
         .unwrap()
+        .to_vec()
 }
 
 async fn run(dir: &Path, scene: Scene, format: Format, kill: Option<usize>) {

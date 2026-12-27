@@ -99,7 +99,7 @@ async fn free_text_round_trips_with_only_the_hidden_span_changed() {
                 let mut s = start_format(&db, format)
                     .await
                     .with_hidden(vec!["violet meadow".into()]);
-                let before = s.items().unwrap();
+                let before = s.items().unwrap().to_vec();
                 let Entry::Opened(opening) = &before[0].event else {
                     panic!("opening")
                 };
@@ -119,7 +119,7 @@ async fn free_text_round_trips_with_only_the_hidden_span_changed() {
                     db.list(&key().owner).unwrap()[0].title.as_ref(),
                     Some(&expected)
                 );
-                let items = resume(&db, &key()).await.items().unwrap();
+                let items = resume(&db, &key()).await.items().unwrap().to_vec();
                 assert_eq!(
                     items[before.len()..]
                         .iter()

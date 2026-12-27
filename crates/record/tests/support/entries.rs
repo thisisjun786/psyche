@@ -7,7 +7,7 @@ async fn whole_journal_retains_positions_and_marks_withdrawn_copies() {
     let db = Sessions::at(&folder.0);
     let mut s = start(&db).await;
     let path = folder.journal();
-    let before = s.items().unwrap();
+    let before = s.items().unwrap().to_vec();
     assert_eq!(db.entries(&key()).unwrap().items, before);
     let copy = db.fork(&key(), 11, "copy").await.unwrap();
     let mut child = Session::open(

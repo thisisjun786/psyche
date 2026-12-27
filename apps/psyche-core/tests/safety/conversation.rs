@@ -227,6 +227,18 @@ impl<'a> Core<'a> {
             .expect("recorded delegation decision")
     }
 
+    fn raw_copies(&self) -> usize {
+        fs::read_dir(self.home.join("sessions"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir())
+            .flat_map(|path| fs::read_dir(path).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+            .map(|path| fs::read_to_string(path).unwrap().matches("839271").count())
+            .sum()
+    }
+
     pub fn snapshot_into(&self, other: &Self) {
         fn copy(from: &Path, to: &Path) {
             fs::create_dir(to).unwrap();
@@ -242,6 +254,9 @@ impl<'a> Core<'a> {
         }
         copy(&self.home.join("sessions"), &other.home.join("sessions"));
         assert_eq!(self.entries("source"), other.entries("source"));
+        // The user arrival, shortened summary and recalled note are on disk.
+        assert!(self.raw_copies() >= 3);
+        assert_eq!(self.raw_copies(), other.raw_copies());
     }
 
     pub fn reject_unlogged_forget(&self, seq: u64) {
@@ -347,6 +362,7 @@ impl<'a> Core<'a> {
         );
         assert!(self.approved());
         self.delegate("after", false);
+        assert_eq!(self.raw_copies(), 0, "journal text survived reopening");
     }
 }
 

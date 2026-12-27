@@ -88,8 +88,13 @@ means the answer arrived late. Resume reissues unanswered questions.
 withdraws its source from the commit seat before recording the withdrawal.
 Later requests replace the message with `[withdrawn by the user]` and
 rebuild affected summaries. The first receipt for the changed input reports
-`withdrawn`. The original remains in the append-only journal.
-An unavailable message cannot be selected.
+`withdrawn`. An unavailable message cannot be selected.
+A direct forget instruction in `prompt` or `words` follows the same path.
+A `forget_question` lists matching sequences and the proposed whole message.
+An immediate affirmative reply refers only to that proposal. An empty list
+and null proposal require a new selection. Only `forgotten` confirms
+withdrawal. On `withdrawal_unconfirmed`, reopen and check history before
+retrying. A write may already have committed.
 `Replay` returns journal events with `seq` greater than `after` and then
 `replayed`. `ChangeModel` records a reset, adopts the new model's format
 and clears effort and thinking because those settings belong to the previous
@@ -115,8 +120,8 @@ act's first proposal and stays the same across revisions and questions.
   Warn the user that `allow: true` could repeat the effects. Use `allow: false`
   to skip the retry.
 
-History omits model-only and withdrawn notes. Earlier answers
-may still quote a withdrawn fact. Start fresh to exclude those answers.
+History omits model-only notes and withdrawn lines. Discard cached history
+and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-covers).
 
 ```jsonl
 {"type":"ready","version":1,"session":"s1","resumed":false}
@@ -133,7 +138,9 @@ may still quote a withdrawn fact. Start fresh to exclude those answers.
 {"type":"retrying","run":"r1","after_ms":500,"reason":"unavailable"}
 {"type":"status","id":7,"run":"r1"}
 {"type":"history","id":8,"messages":[{"seq":2,"role":"user","text":"Read the guide."}]}
-{"type":"forgotten","id":13,"seq":2}
+{"type":"forget_question","id":12,"matches":[2,8],"proposed":8}
+{"type":"forget_cancelled","id":13}
+{"type":"forgotten","id":14,"seq":2,"scope":"Withdrawn from this journal and linked memories. Independent records and world events remain. External files, prior deliveries and backup copies are outside this deletion."}
 {"type":"shortened","seq":25,"reason":"requested"}
 {"type":"still_running","id":5,"run":"r1","calls":["c3"]}
 {"type":"replayed","id":11}

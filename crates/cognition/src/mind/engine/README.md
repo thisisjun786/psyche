@@ -38,7 +38,10 @@ one when the old line is absent from the revised stretch. Register changed
 sources with the seat to fence work already in flight. Call `follow` before
 reading. It retires the old quotations and dependent records from the view,
 including mixed-source pages, while keeping unrelated record numbers.
-Withdrawal still applies to every revision of an ID.
+The index remembers the revision of an empty stretch so that a delayed
+writer cannot restore the deleted lines. After a reading or page loses
+evidence, the next worker can rebuild it from the surviving claims even
+if no new claims arrived. Withdrawal applies to every revision of an ID.
 
 For an older index without stretch identities, the first follow matches
 lines to the complete journal by session and source. It attaches stretch

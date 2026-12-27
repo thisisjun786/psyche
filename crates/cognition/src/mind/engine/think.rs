@@ -37,10 +37,31 @@ impl From<&Kept> for Links {
     }
 }
 
+// Seat withdrawals and journal edits advance independently. Keep the old
+// numeric receipt suffix and saved-input field for pre-journal turns.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Epoch {
+    #[serde(rename = "epoch")]
+    withdrawal: u64,
+    #[serde(default)]
+    retired: u64,
+}
+
+impl Epoch {
+    fn tag(self) -> String {
+        if self.retired == 0 {
+            self.withdrawal.to_string()
+        } else {
+            format!("{}.{}", self.withdrawal, self.retired)
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Frozen {
     after: u64,
-    epoch: u64,
+    #[serde(flatten)]
+    epoch: Epoch,
     cutoff: u64,
     fresh: Vec<Links>,
     near: Vec<Links>,
@@ -51,7 +72,7 @@ impl Frozen {
         ledger: &Ledger,
         name: &str,
         after: u64,
-        epoch: u64,
+        epoch: Epoch,
     ) -> Result<Option<Self>, WorkerError> {
         for row in ledger.rows.iter().rev() {
             if row.proposal.kind == super::kind::TURN_INPUT
@@ -115,13 +136,22 @@ impl Frozen {
 
 pub(super) const FRESH: usize = 16;
 
-fn turn(ledger: &Ledger, name: &str) -> (usize, u64, u64) {
-    let lost = ledger
+fn turn(ledger: &Ledger, name: &str) -> (usize, u64, Epoch) {
+    let withdrawal = ledger
         .lost
         .iter()
         .rev()
         .find(|(_, owner)| owner == name)
         .map_or(0, |(n, _)| *n);
+    let current = Epoch {
+        withdrawal,
+        retired: ledger
+            .retired_thoughts
+            .get(name)
+            .copied()
+            .unwrap_or_default(),
+    };
+    let tag = current.tag();
     let mut turns = ledger.done.iter().rev().filter_map(|key| {
         let ("turn", subject) = parts(key)? else {
             return None;
@@ -129,23 +159,24 @@ fn turn(ledger: &Ledger, name: &str) -> (usize, u64, u64) {
         let (thought, seq) = subject.split_once('/')?;
         let seq = seq.split('+').next()?;
         let (seq, epoch) = seq.split_once('@').unwrap_or((seq, "0"));
-        (thought == name).then_some((seq.parse().ok()?, epoch.parse().ok()?))
+        (thought == name).then_some((seq.parse().ok()?, epoch == tag))
     });
     let latest = turns.next();
     let n = usize::from(latest.is_some()) + turns.count();
-    let (after, epoch) = latest.unwrap_or_default();
-    (n, if lost > epoch { 0 } else { after }, lost)
+    let (after, same) = latest.unwrap_or_default();
+    (n, if same { after } else { 0 }, current)
 }
 
 fn fresh(
     ledger: &Ledger,
     name: &str,
-    epoch: u64,
+    epoch: Epoch,
     numbers: &Numbers,
     deferred: &HashSet<u64>,
 ) -> Vec<u64> {
     let mut seen = HashSet::new();
     let mut through = 0;
+    let tag = epoch.tag();
     for key in &ledger.done {
         let Some(("turn", subject)) = parts(key) else {
             continue;
@@ -159,7 +190,7 @@ fn fresh(
         let mut fields = cursor.split('+');
         let head = fields.next().unwrap_or_default();
         let (last, when) = head.split_once('@').unwrap_or((head, "0"));
-        if when.parse::<u64>() != Ok(epoch) {
+        if when != tag {
             continue;
         }
         if let Some(batch) = fields.next() {
@@ -294,10 +325,10 @@ impl Engine {
                 .chain(material.verdicts.iter().map(|(_, v)| v.learned_at))
                 .max()
                 .unwrap_or(Moment(0));
-            let cursor = if epoch == 0 {
+            let cursor = if epoch == Epoch::default() {
                 upto.to_string()
             } else {
-                format!("{upto}@{epoch}")
+                format!("{upto}@{}", epoch.tag())
             };
             let batch = material
                 .fresh

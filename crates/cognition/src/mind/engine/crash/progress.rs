@@ -100,7 +100,13 @@ impl Past for Talks {
             Ok(self
                 .0
                 .iter()
-                .map(|s| (s.source.clone(), s.lines[0].at))
+                .enumerate()
+                .map(|(i, s)| {
+                    (
+                        s.source.clone(),
+                        s.lines.first().map_or(At(i as u64 + 1), |l| l.at),
+                    )
+                })
                 .collect())
         })
     }
@@ -275,6 +281,56 @@ fn period_asks_selected_pairs_once_even_when_reopened_between_batches() {
             .any(|r| r.proposal.kind == kind::VERDICT)
     );
     assert_eq!(embed.asked.load(Ordering::SeqCst), 16);
+}
+
+#[test]
+fn an_empty_revision_reopens_a_completed_page_once_without_new_claims() {
+    let (_dir, seat) = setup();
+    let open = |past: Arc<Talks>| {
+        Engine::new(
+            seat.clone(),
+            past,
+            Arc::new(MemoryView::default()),
+            "test".into(),
+        )
+        .with_thought(Arc::new(Page))
+    };
+    let finish = |worker: &Engine| {
+        let mut page = None;
+        for _ in 0..2 {
+            let Some(Todo::Ready(step, rows)) = block(worker.next(&owner(), NOW)).unwrap() else {
+                panic!("missing page or completion")
+            };
+            if let Some(row) = rows.iter().find(|r| r.kind == kind::CLAIM) {
+                page = Some(serde_json::from_str::<Claim>(&row.body.0).unwrap());
+            }
+            commit(&seat, step, rows);
+        }
+        assert!(block(worker.next(&owner(), NOW)).unwrap().is_none());
+        page.unwrap()
+    };
+    let mut worker = open(talks(3));
+    for n in 1..=3 {
+        draw(&worker, &seat, n);
+    }
+    assert!(finish(&worker).text.contains("total 6 kg"));
+    let mut updated = Talks(talks(3).0.clone());
+    updated.0[1].source.revision += 1;
+    updated.0[1].lines.clear();
+    let revised = Arc::new(updated);
+    worker.past = revised.clone();
+    let select = |worker: &Engine| {
+        let Some(Todo::Ready(step, rows)) = block(worker.next(&owner(), NOW)).unwrap() else {
+            panic!("no replacement after revision")
+        };
+        (step, rows)
+    };
+    assert_eq!(select(&worker), select(&open(revised.clone())));
+    let repaired = finish(&open(revised.clone()));
+    assert!(repaired.text.contains("total 4 kg"));
+    assert!(!repaired.text.contains("2 kg"));
+    assert_eq!(repaired.rests_on().len(), 2);
+    assert!(block(open(revised).next(&owner(), NOW)).unwrap().is_none());
 }
 
 #[test]

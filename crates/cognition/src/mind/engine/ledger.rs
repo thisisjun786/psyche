@@ -23,6 +23,7 @@ pub(super) struct Ledger {
     pub rows: Vec<Record>,
     pub done: Vec<StepKey>,
     pub lost: Vec<(u64, String)>,
+    pub retired_thoughts: HashMap<String, u64>,
     through: Vec<u64>,
     pub withdrawal: u64,
     finished: HashMap<String, HashSet<String>>,
@@ -134,6 +135,14 @@ impl Ledger {
                 }
                 after = row.seq;
                 if !retired.is_empty() && retired.contains(&record(row.seq)) {
+                    // Journal edits leave the seat's completion receipts intact.
+                    // Count every lost input or result, even if an earlier turn
+                    // is invalidated after a later one.
+                    if let Some(("think", subject)) = parts(&row.key)
+                        && let Some((name, _)) = subject.split_once('/')
+                    {
+                        *self.retired_thoughts.entry(name.to_owned()).or_default() += 1;
+                    }
                     continue;
                 }
                 if reflection

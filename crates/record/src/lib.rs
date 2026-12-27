@@ -199,6 +199,8 @@ impl<S: Store> Session<S> {
 }
 
 struct Validated {
+    // Only the host can opt an arrival into World. A mixed run stays private.
+    world_runs: HashMap<RunId, bool>,
     summary_omissions: HashMap<u64, [u8; 32]>,
     offsets: Vec<Option<i32>>,
     launches: Vec<Launch>,
@@ -210,6 +212,7 @@ struct Validated {
     origins: Vec<(u64, String)>,
 }
 fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
+    let mut world_runs = HashMap::new();
     let mut summary_omissions = HashMap::new();
     let mut offsets = Vec::with_capacity(lines.len());
     let mut begun = HashMap::new();
@@ -266,6 +269,9 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
             }
             checked.restore_owner(&mut item);
             if checked.check(key, &item, &items, &[], entry["recovery_pending"] == true) {
+                if matches!(item.event, psyche_types::Entry::Words(_)) {
+                    *world_runs.entry(item.run).or_insert(true) &= entry["world_exchange"] == true;
+                }
                 items.push(item);
             } else if items.is_empty() || !checked.invalid_child_transition(&item) {
                 return Err(damaged());
@@ -331,6 +337,7 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
         }
     }
     Ok(Validated {
+        world_runs,
         summary_omissions,
         offsets,
         launches,

@@ -166,6 +166,25 @@ impl Driver {
                 active = false;
             }
             if active {
+                // A crash can leave a dependency note without its arrival. A fork
+                // can keep the arrival without the note. Prefer the first accepted
+                // words when the host recorded their dependency atomically.
+                let mut started_without_world = false;
+                if !app.child
+                    && !app.health.required().contains(&Module::Cradle)
+                    && let Some(first) = items
+                        .iter()
+                        .find(|item| item.run == run_id && matches!(item.event, Entry::Words(_)))
+                {
+                    let raw: serde_json::Value =
+                        serde_json::from_str(&session.read()[first.seq as usize - 1].0)
+                            .map_err(|_| Error::Invalid("invalid journal metadata"))?;
+                    match raw.get("world_required") {
+                        None => {} // Older hosts recorded only the dependency note.
+                        Some(serde_json::Value::Bool(false)) => started_without_world = true,
+                        Some(_) => return Err(Error::Unavailable(Module::Cradle)),
+                    }
+                }
                 for line in session
                     .read()
                     .iter()
@@ -176,6 +195,9 @@ impl Driver {
                         .map_err(|_| Error::Invalid("invalid journal metadata"))?;
                     if raw["run"] == run_id.0 {
                         for (part, marker) in WORKERS {
+                            if part == Module::Cradle && started_without_world {
+                                continue;
+                            }
                             if raw["note"] == marker && !app.health.required().contains(&part) {
                                 return Err(Error::Unavailable(part));
                             }

@@ -83,12 +83,17 @@ async fn morning(root: &Path) -> Value {
 }
 
 fn work(root: &Path, session: &str, engines: &str) -> Vec<Value> {
+    work_with_world(root, session, engines, "on")
+}
+
+fn work_with_world(root: &Path, session: &str, engines: &str, world: &str) -> Vec<Value> {
     let call = response(
         json!({"type":"function_call","call_id":"work","name":"shell",
         "arguments":json!({"command":"printf pears"}).to_string()}),
     );
     let gateway = Gateway::new(vec![call, answer()]);
     let output = run(root, &gateway, session)
+        .env("PSYCHE_WORLD", world)
         .args(["--engines", engines, "--allow", "shell", "Count fruit"])
         .output()
         .unwrap();
@@ -138,6 +143,42 @@ fn failures(root: &Path, session: &str) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+#[tokio::test]
+async fn switching_world_off_preserves_work_and_memory_but_skips_the_visit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file = morning(root).await;
+    fs::write(root.join("cradle.json"), file.to_string()).unwrap();
+    let path = root.join("sessions/engines.json");
+    let memory = "Count pears in pairs";
+    seed(&path, &[("line", memory, true)]).await;
+    let world = Owner::new("psyche", "local", "world").unwrap();
+    let seat = FileSeat::open(&path).unwrap();
+    let before = seat.read("world", &world, 0, 20).await.unwrap();
+    let baseline = work(root, "plain", "moirai");
+    let off = work_with_world(root, "visit", "moirai,cradle", "off");
+    assert!(off[0]["input"].to_string().contains(memory));
+    assert_eq!(off.len(), baseline.len());
+    for (expected, actual) in baseline.iter().zip(&off) {
+        for name in ["instructions", "tools", "input"] {
+            assert_eq!(actual[name], expected[name]);
+        }
+    }
+    assert_eq!(seat.read("world", &world, 0, 20).await.unwrap(), before);
+    assert!(notes(root, "visit").is_empty());
+    let db = Sessions::at(root.join("sessions"));
+    let owner = key("visit").owner;
+    assert!(db.world_exchanges(&owner).unwrap().is_empty());
+    let gateway = Gateway::new(vec![answer()]);
+    finish(
+        run(root, &gateway, "visit").args(["--engines", "moirai,cradle"]),
+        "Continue",
+    );
+    let all = db.ended_exchanges(&owner).unwrap();
+    assert_eq!(all.len(), 3);
+    assert_eq!(db.world_exchanges(&owner).unwrap(), [all[2].clone()]);
 }
 
 #[tokio::test]

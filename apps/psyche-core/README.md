@@ -363,14 +363,22 @@ does not add another opening note. A new session without a plan leaves
 Cradle idle. If a run started with an active world, it needs that world
 to resume. A failed or timed-out startup stops the run.
 
-The village receives the time of each exchange's first end and a stable
-identifier, without the words or answer. A fork can finish an exchange
-it inherited, but copied ends do not count again. Exchanges less than 30 minutes
-apart form one conversation. After 30 quiet minutes the worker records
-it on its next wake. This can include earlier exchanges with Cradle off.
-While you are talking, the character stays out of new village meetings.
-Only exchanges in the current process are visible as active. A command
-running in another process cannot signal that you are still talking.
+Each arrival records whether the speaker was an active village resident.
+Only exchanges marked throughout count as visits. Older unmarked exchanges
+and those with Cradle off cannot start or extend a visit or keep someone
+out of a meeting after a restart. Existing events stay on the ledger.
+Work and memory still see the ordinary conversation. The village
+receives only a stable identifier and the first end time.
+Copied ends never count twice. Exchanges less than 30 minutes
+apart form one visit, recorded on the next wake after 30 quiet minutes.
+Only the current process can signal an ongoing conversation.
+
+The world owner keeps confirmed events separately from conversation history.
+With [peer observations](../../crates/cognition/src/mind/engine/README.md)
+enabled, a trusted launcher can pair an original reaction with a meeting
+the agent witnessed. Only the shared account goes to Moirai for private
+interpretation. This still works with Cradle off. It never changes the
+meeting or grants permission to act.
 
 `psyche cache` separates conversation, child and engine usage. When there
 are child journals, the total includes all three. `psyche cache --session first`

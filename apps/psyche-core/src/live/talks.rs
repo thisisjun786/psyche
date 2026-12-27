@@ -66,7 +66,9 @@ async fn open(db: &Sessions, key: SessionKey, run: u64) -> (Session<Locked>, Jou
     } else {
         db.resume(&key).unwrap()
     };
-    let store = Locked::new(store, Default::default());
+    let mut store = Locked::new(store, Default::default());
+    store.world_required = true;
+    store.resident = true;
     let talks = JournalTalks {
         db: db.clone(),
         key: key.clone(),
@@ -182,6 +184,13 @@ async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String
         run::{Todo, Worker},
     };
     use psyche_runtime::drive::seat::FileSeat;
+    let village = serde_json::json!({
+        "begin":0,"utc_offset_min":0,
+        "cast":[{"id":"core","name":"Ari","character":"Gardener","voice":"plain",
+                 "home":"here","wakes":420,"sleeps":1380}],
+        "places":[{"id":"here","name":"Garden"}]
+    });
+    std::fs::write(home.join("cradle.json"), village.to_string()).unwrap();
     let seat = Arc::new(FileSeat::open(home.join("seat")).unwrap());
     seat.start("world").await.unwrap();
     let Some((owner, Engine::Living(world))) = worker(
@@ -219,15 +228,47 @@ async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String
 }
 
 #[tokio::test]
+async fn off_exchanges_neither_create_nor_extend_a_village_visit() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let key = index::key("orchard");
+    let (mut session, talks) = open(&db, key.clone(), 1).await;
+    session
+        .record_batch_at(At(20), vec![words(1), end("Answer")])
+        .await
+        .unwrap();
+    drop(session);
+    let original = talks.ended().unwrap();
+    assert_eq!(original.len(), 1);
+    let mut off = Session::open(
+        key.clone(),
+        RunId(2),
+        &hands::gate(),
+        db.resume(&key).unwrap(),
+    )
+    .await
+    .unwrap();
+    off.note("requires Moirai").await.unwrap();
+    let Entry::Words(mut message) = words(2) else {
+        unreachable!()
+    };
+    message.text = "requires Cradle".into();
+    off.record(Entry::Words(message)).await.unwrap();
+    let last = off.record_at(At(15 * 60_000), end("Answer")).await.unwrap();
+    drop(off);
+    db.fork(&key, last.seq, "copy").await.unwrap();
+    let db = Sessions::at(dir.path());
+    let (_, reopened) = open(&db, key.clone(), 3).await;
+    assert_eq!(db.ended_exchanges(&key.owner).unwrap().len(), 2);
+    assert_eq!(db.ended(&key.owner).await.unwrap().len(), 2);
+    assert_eq!(reopened.ended().unwrap(), original);
+    // At minute 31 only the enabled exchange has been quiet for half an hour.
+    assert_eq!(record_talks(dir.path(), reopened).await, ["life_talked"]);
+}
+
+#[tokio::test]
 async fn first_end_is_stable_after_late_result_withdrawal_and_reopen() {
     let dir = tempfile::tempdir().unwrap();
-    let village = serde_json::json!({
-        "begin":0,"utc_offset_min":0,
-        "cast":[{"id":"core","name":"Ari","character":"Gardener","voice":"plain",
-                 "home":"here","wakes":420,"sleeps":1380}],
-        "places":[{"id":"here","name":"Garden"}]
-    });
-    std::fs::write(dir.path().join("cradle.json"), village.to_string()).unwrap();
     let db = Sessions::at(dir.path());
     let key = index::key("orchard");
     let (mut s, talks) = open(&db, key.clone(), 1).await;
@@ -297,20 +338,77 @@ async fn first_end_is_stable_after_late_result_withdrawal_and_reopen() {
 }
 
 #[tokio::test]
+async fn an_interrupted_worker_marker_cannot_opt_in_the_next_arrival() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let key = index::key("interrupted");
+    // A live request can stop after saving its dependencies but before accepting words.
+    let (mut session, talks) = open(&db, key.clone(), 1).await;
+    session.note("requires Cradle").await.unwrap();
+    drop(session);
+    let store = Locked::new(db.resume(&key).unwrap(), Default::default());
+    let mut off = Session::open(key, RunId(1), &hands::gate(), store)
+        .await
+        .unwrap();
+    off.record_batch(vec![words(1), end("Answer")])
+        .await
+        .unwrap();
+    assert!(talks.ended().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn resuming_off_words_does_not_make_a_resident_busy() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let key = index::key("offline");
+    let mut off = Session::open(
+        key.clone(),
+        RunId(1),
+        &hands::gate(),
+        db.create(&key).unwrap(),
+    )
+    .await
+    .unwrap();
+    off.record_batch(vec![opening(&key), words(1)])
+        .await
+        .unwrap();
+    drop(off);
+    let mut store = Locked::new(db.resume(&key).unwrap(), Default::default());
+    store.world_required = true;
+    store.resident = true;
+    let talks = JournalTalks {
+        db: db.clone(),
+        key: key.clone(),
+        writer: Arc::downgrade(&store.file),
+    };
+    let mut resumed = Session::open(key.clone(), RunId(1), &hands::gate(), store)
+        .await
+        .unwrap();
+    assert!(db.unfinished_exchange(&key).unwrap());
+    assert!(!talks.talking().unwrap());
+    resumed
+        .record_batch(vec![words(2), end("Answer")])
+        .await
+        .unwrap();
+    assert_eq!(db.ended_exchanges(&key.owner).unwrap().len(), 1);
+    assert!(talks.ended().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn talking_requires_a_live_writer_and_unfinished_words() {
     let dir = tempfile::tempdir().unwrap();
     let db = Sessions::at(dir.path());
     for why in ["Answer", "Stopped", "Interrupted", "Failed", "close"] {
         let (mut s, talks) = open(&db, index::key(why), 1).await;
-        assert!(!talks.talking());
+        assert!(!talks.talking().unwrap());
         s.record(words(1)).await.unwrap();
-        assert!(talks.talking(), "{why}");
+        assert!(talks.talking().unwrap(), "{why}");
         if why != "close" {
             s.record(end(why)).await.unwrap();
-            assert!(!talks.talking(), "{why}");
+            assert!(!talks.talking().unwrap(), "{why}");
         }
         drop(s);
-        assert!(!talks.talking(), "{why}");
+        assert!(!talks.talking().unwrap(), "{why}");
     }
 }
 

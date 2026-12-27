@@ -3,7 +3,7 @@ use super::*;
 use std::{sync::mpsc, time::Duration};
 
 // Leave accepted, placed words with no answer or outstanding tools.
-fn pending(root: &Path) {
+fn pending(root: &Path, engines: &str) {
     let (sent, request) = mpsc::channel();
     let (release, wait) = mpsc::channel();
     let limit = Duration::from_secs(15);
@@ -13,7 +13,7 @@ fn pending(root: &Path) {
         None
     });
     let mut app = run(root, &gateway, "source")
-        .args(["--engines", "none", "Review the orchard"])
+        .args(["--engines", engines, "Review the orchard"])
         .spawn()
         .unwrap();
     let arrived = request.recv_timeout(limit);
@@ -82,11 +82,144 @@ async fn delegated_task_leaves_new_village_news_for_the_person() {
     ));
 }
 
+fn village_command(
+    root: &Path,
+    gateway: &Gateway,
+    world: &str,
+    args: &[&str],
+) -> std::process::Output {
+    support::binary()
+        .current_dir(root.join("work"))
+        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_ENGINES", "cradle")
+        .env("PSYCHE_WORLD", world)
+        .env("ICARUS_BASE_URL", gateway.base_url())
+        .env("ICARUS_API_KEY", "local")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_interrupted_run_still_requires_cradle_in_a_fork() {
+    for resident in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut file = morning(root).await;
+        if !resident {
+            file["cast"][0]["id"] = json!("visitor");
+            file["seeds"] = json!([]);
+        }
+        fs::write(root.join("cradle.json"), file.to_string()).unwrap();
+        pending(root, "cradle");
+        let gateway = Gateway::new(vec![answer()]);
+        let command = |world: &str, args: &[&str]| village_command(root, &gateway, world, args);
+        let db = Sessions::at(root.join("sessions"));
+        let branch = key("branch");
+        assert!(
+            command("off", &["fork", "source", "branch"])
+                .status
+                .success()
+        );
+        for name in ["source", "branch"] {
+            assert_eq!(db.unfinished_world_exchange(&key(name)).unwrap(), resident);
+            let stopped = command("off", &["resume", name]);
+            assert!(!stopped.status.success(), "{name} resumed without Cradle");
+            assert!(String::from_utf8_lossy(&stopped.stderr).contains("Cradle"));
+        }
+        assert!(gateway.requests().is_empty());
+        let resumed = command("on", &["resume", "branch"]);
+        assert!(resumed.status.success(), "{resumed:?}");
+        assert!(command("off", &["fork", "branch", "copy"]).status.success());
+        let visits = db.world_exchanges(&branch.owner).unwrap();
+        assert_eq!(visits.len(), usize::from(resident));
+        if resident {
+            assert!(visits[0].0.contains(r#""name":"branch""#));
+        }
+    }
+}
+
+async fn before_arrival(root: &Path) -> psyche_record::Session<psyche_record::FileStore> {
+    let db = Sessions::at(root.join("sessions"));
+    let source = key("source");
+    let first = Gateway::new(vec![answer()]);
+    finish(
+        run(root, &first, "source").args(["--engines", "none"]),
+        "First",
+    );
+    // Leave only the next run's dependency, as a crash before accepting words would.
+    struct Deny;
+    impl psyche_permission::Rules for Deny {
+        fn may(&self, _: &SessionKey, _: &psyche_types::Call, _: bool) -> Option<bool> {
+            Some(false)
+        }
+    }
+    let file = db.resume(&source).unwrap();
+    let mut session = psyche_record::Session::open(
+        source.clone(),
+        psyche_types::RunId(2),
+        &psyche_permission::Gate::new(Box::new(Deny)),
+        file,
+    )
+    .await
+    .unwrap();
+    session.note("requires Cradle").await.unwrap();
+    session
+}
+
+#[tokio::test]
+async fn a_legacy_fork_keeps_the_dependency_without_creating_a_visit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut session = before_arrival(root).await;
+    // Before arrival metadata, the dependency was a separate note.
+    session
+        .record(Entry::Words(psyche_types::Message {
+            id: psyche_types::MessageId(session.read().len() as u64 + 1),
+            delivery: psyche_types::Delivery::Immediate,
+            text: "Review the orchard".into(),
+        }))
+        .await
+        .unwrap();
+    drop(session);
+    let gateway = Gateway::new(vec![answer()]);
+    let command = |args: &[&str]| village_command(root, &gateway, "off", args);
+    let db = Sessions::at(root.join("sessions"));
+    assert!(command(&["fork", "source", "branch"]).status.success());
+    for name in ["source", "branch"] {
+        assert!(!db.unfinished_world_exchange(&key(name)).unwrap());
+        let output = command(&["resume", name]);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Cradle"),
+            "{output:?}"
+        );
+    }
+    assert!(gateway.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_stale_dependency_cannot_block_a_second_restart_with_world_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Sessions::at(root.join("sessions"));
+    let source = key("source");
+    drop(before_arrival(root).await);
+    assert!(!db.unfinished_exchange(&source).unwrap());
+    pending(root, "none");
+    assert!(db.unfinished_exchange(&source).unwrap());
+    let gateway = Gateway::new(vec![answer()]);
+    let output = village_command(root, &gateway, "off", &["resume", "source"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(db.ended_exchanges(&source.owner).unwrap().len(), 2);
+    assert!(db.world_exchanges(&source.owner).unwrap().is_empty());
+}
+
 #[test]
 fn resumed_fork_ends_an_exchange_without_new_words() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    pending(root);
+    pending(root, "none");
     let gateway = Gateway::new(vec![answer()]);
     let command = |args: &[&str]| {
         let output = support::binary()

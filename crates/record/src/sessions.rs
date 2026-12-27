@@ -174,7 +174,7 @@ impl Sessions {
     fn conversations(
         &self,
         owner: &Owner,
-    ) -> Result<impl Iterator<Item = (SessionKey, Vec<Item>, u64)>, StoreError> {
+    ) -> Result<impl Iterator<Item = (SessionKey, crate::Validated, u64)>, StoreError> {
         Ok(self.keys(owner)?.into_iter().filter_map(|key| {
             let journal = self.journal(&key).ok()?;
             if matches!(journal.items.first().map(|i| &i.event), Some(Entry::Opened(o)) if o.parent.is_some())
@@ -182,7 +182,7 @@ impl Sessions {
                 return None;
             }
             let through = journal.origins.last().map_or(0, |(seq, _)| *seq);
-            Some((key, journal.items, through))
+            Some((key, journal, through))
         }))
     }
 
@@ -190,8 +190,8 @@ impl Sessions {
     /// sources. Skip delegated tasks, damaged sessions and inherited copies.
     pub fn delivered_notes(&self, owner: &Owner, plugs: &[&str]) -> Result<Vec<Note>, StoreError> {
         let mut notes = Vec::new();
-        for (_, items, through) in self.conversations(owner)? {
-            for item in items.into_iter().filter(|item| item.seq > through) {
+        for (_, journal, through) in self.conversations(owner)? {
+            for item in journal.items.into_iter().filter(|item| item.seq > through) {
                 if let Entry::Note(name, note) = item.event
                     && plugs.contains(&name.as_str())
                 {
@@ -205,14 +205,26 @@ impl Sessions {
     /// Stable run identities and first end times, independent of later edits
     /// to evidence. Delegated tasks are not exchanges with the person.
     pub fn ended_exchanges(&self, owner: &Owner) -> Result<Vec<(String, At)>, StoreError> {
+        self.exchanges(owner, false)
+    }
+
+    /// Only runs the host shared with World on every arrival. An unmarked
+    /// exchange stays private to the conversation and ordinary memory.
+    pub fn world_exchanges(&self, owner: &Owner) -> Result<Vec<(String, At)>, StoreError> {
+        self.exchanges(owner, true)
+    }
+
+    fn exchanges(&self, owner: &Owner, world_only: bool) -> Result<Vec<(String, At)>, StoreError> {
         let mut ended = Vec::new();
-        for (key, items, through) in self.conversations(owner)? {
+        for (key, journal, through) in self.conversations(owner)? {
             let session = crate::identity(&key);
             let mut words = std::collections::HashSet::new();
             let mut finished = std::collections::HashSet::new();
-            for item in items {
+            for item in journal.items {
                 match item.event {
-                    Entry::Words(_) => {
+                    Entry::Words(_)
+                        if !world_only || journal.world_runs.get(&item.run) == Some(&true) =>
+                    {
                         words.insert(item.run);
                     }
                     // A fork can finish inherited words. Remember copied ends
@@ -234,11 +246,24 @@ impl Sessions {
     /// Whether the last run has accepted words but has no durable end.
     /// This says nothing about whether the writer is still alive.
     pub fn unfinished_exchange(&self, key: &SessionKey) -> Result<bool, StoreError> {
-        let items = self.items(key)?;
-        let Some(last) = items.last() else {
+        self.unfinished(key, false)
+    }
+
+    /// An interrupted exchange started without Cradle cannot block a meeting
+    /// when the host resumes it with Cradle enabled.
+    pub fn unfinished_world_exchange(&self, key: &SessionKey) -> Result<bool, StoreError> {
+        self.unfinished(key, true)
+    }
+
+    fn unfinished(&self, key: &SessionKey, world_only: bool) -> Result<bool, StoreError> {
+        let journal = self.journal(key)?;
+        let Some(last) = journal.items.last() else {
             return Ok(false);
         };
-        let mut run = items.iter().rev().filter(|i| i.run == last.run);
+        if world_only && journal.world_runs.get(&last.run) != Some(&true) {
+            return Ok(false);
+        }
+        let mut run = journal.items.iter().rev().filter(|i| i.run == last.run);
         Ok(!run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
             && run.any(|i| matches!(i.event, Entry::Words(_))))
     }
@@ -349,9 +374,16 @@ impl Sessions {
         if new_name.len() > MAX_NAME {
             return Err(unsure("session name exceeds 111 bytes"));
         }
-        if !all.iter().any(|i| i.seq == seq) {
-            return Err(bad);
-        }
+        let cut = all
+            .iter()
+            .find(|i| i.seq == seq)
+            .ok_or_else(|| bad.clone())?;
+        let unfinished = !all
+            .iter()
+            .take_while(|item| item.seq <= seq)
+            .any(|item| item.run == cut.run && matches!(item.event, Entry::Ended { .. }));
+        let active_run = unfinished.then_some(cut.run);
+        let mut legacy_world = false;
         let key = SessionKey {
             owner: from.owner.clone(),
             name: new_name.into(),
@@ -365,6 +397,13 @@ impl Sessions {
         for mut item in all {
             if item.seq <= seq {
                 while position + 1 < item.seq {
+                    let raw = &lines[position as usize].0;
+                    if Some(item.run) == active_run && raw.contains("requires Cradle") {
+                        let note: serde_json::Value =
+                            serde_json::from_str(raw).map_err(|_| bad.clone())?;
+                        legacy_world |=
+                            note["run"] == item.run.0 && note["note"] == "requires Cradle";
+                    }
                     prefix.push(Json(r#"{"note":""}"#.into()));
                     position += 1;
                 }
@@ -378,6 +417,17 @@ impl Sessions {
                 } else {
                     last_copied = item.seq;
                     let mut line = lines[prefix.len()].clone();
+                    // Keep the legacy dependency on the first inherited arrival.
+                    // This neither opts it into visits nor overrides an explicit off state.
+                    if legacy_world && matches!(item.event, Entry::Words(_)) {
+                        legacy_world = false;
+                        let mut data: serde_json::Value =
+                            serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
+                        if data.get("world_required").is_none() {
+                            data["world_required"] = true.into();
+                            line = Json(data.to_string());
+                        }
+                    }
                     // Forks drop raw recovery notes. Do not turn a pending or
                     // discarded response into an ordinary historical answer.
                     if let Some(decision) = decisions.get(&item.run)

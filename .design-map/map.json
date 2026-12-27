@@ -1689,7 +1689,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "자리를 비운 사이 에이전트가 스스로 일하고 누군가를 만나며, 돌아왔을 때 자연스럽게 이야기하되 월드를 꺼도 업무와 기억은 그대로 돌아간다.",
       "must_keep": [
@@ -1703,7 +1703,7 @@
         "시간이 흐를 때 단순 랜덤 로그만 찍고 복귀 대화나 관계 해석과 연결되지 않는 구현",
         "감정·호감도 상태를 크래들 테이블에 직접 묶어 월드를 끄면 관계까지 사라지는 구현"
       ],
-      "current_gap": "확정된 만남만 복귀 대화에 쓰고 월드를 꺼도 모이라이가 따로 해석할 수 있음을 통합 검사로 확인했다. 실제 앱의 해석 연동(#240), 꺼 둔 동안의 대화 제외와 복구 불가 시 전체 작업 중지(#83·#103)가 남았다.",
+      "current_gap": "Only confirmed meetings inform Moirai. World-off messages stay out of visits. A failed world stops the run until repair.",
       "evidence": [
         "atlas-people-agency",
         "atlas-people-encouragement",
@@ -1719,10 +1719,18 @@
         {
           "name": "사건과 해석 분리",
           "line": "있었던 일은 크래들이 남기고, 그 일로 달라진 감정·관계·취향은 모이라이가 맡는다."
+        },
+        {
+          "name": "World participation",
+          "line": "The first accepted message records the run dependency. Only exchanges shared throughout count as visits. Unmarked history cannot create new visits."
         }
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "apps/psyche-core/",
+        "crates/runtime/src/live/opening.rs",
+        "crates/record/src/sessions.rs",
+        "crates/record/src/lib.rs",
         "crates/world/src/life/",
         "crates/world/src/draw/",
         "crates/outlets/",
@@ -1745,7 +1753,12 @@
         83,
         90,
         240
-      ]
+      ],
+      "proof": {
+        "commit": "9ecbcfabf8d152621c50cbddab94fb20658257ed",
+        "checked_at": "2026-12-28",
+        "evidence": "Workspace 2648 passed, 63 skipped. 20 doctests and 44 world tests passed. Midnight, absence, off turns, legacy forks, Moirai, repair, commit replay, ordered arrivals and resumed choices."
+      }
     },
     {
       "id": "cradle/risuai-turn-order",

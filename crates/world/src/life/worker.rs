@@ -22,6 +22,11 @@ pub trait News: Send + Sync {
     fn talking(&self) -> Vec<AgentId> {
         Vec::new()
     }
+    /// A host reading a journal can fail to confirm availability. Propagate
+    /// that failure before proposing a meeting or asking for any dialogue.
+    fn try_talking(&self) -> Result<Vec<AgentId>, WorkerError> {
+        Ok(self.talking())
+    }
 }
 
 /// The step last chosen, with everything needed to read its answer.
@@ -219,7 +224,12 @@ impl Living {
         let ready = match &due {
             Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, &life, *at))),
             Due::Open { at, encounter } | Due::Chat { at, encounter } => {
-                let talking = self.news.as_ref().map(|n| n.talking()).unwrap_or_default();
+                let talking = self
+                    .news
+                    .as_ref()
+                    .map(|n| n.try_talking())
+                    .transpose()?
+                    .unwrap_or_default();
                 let open = meet::open(&self.setting, &life, *at, encounter, &talking);
                 // A light exchange that can happen is one question, with nothing to open.
                 let light = matches!(due, Due::Chat { .. }) && open.held;

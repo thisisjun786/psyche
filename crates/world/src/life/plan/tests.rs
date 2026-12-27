@@ -68,7 +68,6 @@ fn an_aim_stands_from_its_own_day_and_is_never_planted_twice() {
         went: vec![],
         summary: None,
         post: None,
-        shifts: vec![],
         matters: vec![],
     });
     let life = fold(
@@ -339,10 +338,8 @@ fn hearsay_and_an_outsider_cannot_move_an_agreement() {
     close.agreed.clear();
     close.sides.push(Side {
         agent: "reed".into(),
-        felt: "Unsure.".into(),
         manner: None,
         told: vec![],
-        shifts: vec![],
         matters: vec![],
         heard: vec![Heard {
             from: "fern".into(),
@@ -422,7 +419,6 @@ fn sleep_catches_an_unjudged_step_before_the_next_wake() {
                 went: vec![],
                 summary: None,
                 post: None,
-                shifts: vec![],
                 matters: vec![],
             }),
         ),

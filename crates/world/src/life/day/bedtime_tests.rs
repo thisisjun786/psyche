@@ -11,14 +11,12 @@ fn bedtime() -> Due {
     }
 }
 
-fn side(id: &str, felt: &str, told: &[&str]) -> Side {
+fn side(id: &str, told: &[&str]) -> Side {
     Side {
         agent: id.into(),
-        felt: felt.into(),
         manner: None,
         told: told.iter().map(|s| s.to_string()).collect(),
         heard: vec![],
-        shifts: vec![],
         matters: vec![],
     }
 }
@@ -31,10 +29,7 @@ fn close(hour: u64, told: &[&str]) -> Body {
         ending: Ending::Left,
         what: Some("Compared notes.".into()),
         agreed: vec![],
-        sides: vec![
-            side("kite", "Private worry.", &["Hidden story."]),
-            side("reed", "Hopeful.", told),
-        ],
+        sides: vec![side("kite", &["Hidden story."]), side("reed", told)],
     })
 }
 
@@ -166,7 +161,7 @@ fn whoever_has_an_early_date_gets_up_in_time_to_be_there() {
 }
 
 #[test]
-fn bedtime_preserves_every_self_report_and_only_own_feelings() {
+fn bedtime_preserves_only_what_the_speaker_told_others() {
     let s = setting();
     let run = ask(&s, &events(&s), &bedtime(), &[]).unwrap().first;
     let input: Value = parse(&run.input).unwrap();
@@ -176,8 +171,8 @@ fn bedtime_preserves_every_self_report_and_only_own_feelings() {
     );
     assert_eq!(input["meetings"][0]["what"], "Discussed the fog.");
     assert_eq!(input["meetings"][1]["what"], "Compared notes.");
-    assert_eq!(input["meetings"][1]["felt"], "Hopeful.");
-    assert!(!run.input.contains("Private worry.") && !run.input.contains("Hidden story."));
+    assert!(input["meetings"][1].get("felt").is_none());
+    assert!(!run.input.contains("Hidden story."));
 }
 
 #[test]
@@ -245,7 +240,7 @@ fn only_one_result_per_successful_tick_survives() {
     let sleep = reflect(json!({
         "went":[{"tick":3,"text":"Impossible."},{"tick":4,"text":" "},{"tick":4,"text":"Cold hands."},
             {"tick":4,"text":"Duplicate."},{"tick":5,"text":"Chat."},{"tick":99,"text":"Invented."}],
-        "summary":"Still waiting.","post":"Fog again.","shifts":[],"matters":[]
+        "summary":"Still waiting.","post":"Fog again.","matters":[]
     }));
     assert_eq!(
         sleep.went,
@@ -260,22 +255,14 @@ fn only_one_result_per_successful_tick_survives() {
 }
 
 #[test]
-fn being_stood_up_can_change_a_bond_but_an_unknown_cause_cannot() {
+fn a_missed_visit_can_leave_an_open_question_without_rating_the_relationship() {
     let sleep = reflect(json!({"went":[],"summary":"Long day.","post":null,
         "shifts":[{"toward":"kite","way":"cooler","because":[4],"note":"No sign of Kite."},
             {"toward":"kite","way":"closer","because":[999],"note":"Rumor."}],
         "matters":{"held":[{"matter":"unknown","over":true}],
             "new":[{"toward":"kite","text":"Why the silence?"}]}
     }));
-    assert_eq!(
-        sleep.shifts,
-        [Shift {
-            toward: "kite".into(),
-            way: Way::Cooler,
-            because: vec![Cause::Record(4)],
-            note: "No sign of Kite.".into()
-        }]
-    );
+    assert!(json!(sleep).get("shifts").is_none());
     assert_eq!(
         sleep.matters,
         [MatterMove::Open {
@@ -291,7 +278,7 @@ fn next_waking_sees_recent_activity() {
     let s = setting();
     let mut l = events(&s);
     let sleep = reflect(
-        json!({"went":[{"tick":4,"text":"My hands got cold."}],"summary":"Windy.","post":null,"shifts":[],"matters":[]}),
+        json!({"went":[{"tick":4,"text":"My hands got cold."}],"summary":"Windy.","post":null,"matters":[]}),
     );
     l.apply(
         &s,
@@ -310,4 +297,14 @@ fn next_waking_sees_recent_activity() {
             .any(|v| v["what"] == "My hands got cold.")
     );
     assert!(input["aim"].is_null());
+}
+
+#[test]
+fn a_night_reports_what_happened_without_rating_a_relationship() {
+    let s = setting();
+    let life = events(&s);
+    let run = ask(&s, &life, &bedtime(), &[]).unwrap().first;
+    let shape: Value = parse(&run.shape.schema.0).unwrap();
+    assert!(shape["properties"].get("shifts").is_none());
+    assert!(!run.instructions.contains("If a relationship shifted"));
 }

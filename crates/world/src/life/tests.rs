@@ -30,16 +30,9 @@ fn a_body_reads_back_as_it_was_recorded() {
         }],
         sides: vec![Side {
             agent: "reed".into(),
-            felt: "Relieved.".into(),
             manner: None,
             told: vec![],
             heard: vec![],
-            shifts: vec![Shift {
-                toward: "kite".into(),
-                way: Way::Closer,
-                because: vec![Cause::This, Cause::Record(3)],
-                note: "Said it plainly.".into(),
-            }],
             matters: vec![MatterMove::Settle {
                 matter: "tie/reed+kite".into(),
             }],
@@ -116,4 +109,36 @@ fn a_step_is_named_by_days_and_a_local_time_still_ahead() {
     assert_eq!(when(0, "09:00"), None);
     assert_eq!(when(1, "24:00"), None);
     assert_eq!(when(u64::MAX, "10:00"), None);
+}
+
+#[test]
+fn a_mislabeled_world_record_stops_replay_without_advancing_the_clock() {
+    let mut row = record(1, "gap/1/2", 2, &gap());
+    row.proposal.kind = "life_chat".into();
+    let mut life = Life::start(&setting());
+    let before = life.clone();
+    assert!(life.apply(&setting(), &row).is_err());
+    assert_eq!(life, before);
+}
+
+#[test]
+fn replay_keeps_the_v1_meeting_and_discards_private_interpretations() {
+    let at = at(0, 9, 0);
+    let mut old = record(1, "meet/1/kite+reed/close", at, &gap());
+    old.proposal.kind = "life_close".into();
+    old.proposal.body = Json(json!({
+        "v":1,"kind":"close","meeting":"meet/1/kite+reed","at":at,"until":at+MINUTE,
+        "what":"They compared maps.","agreed":[],"ending":"left",
+        "sides":[
+            {"agent":"kite","felt":"Private worry.","heard":[],"told":[],"matters":[],
+              "shifts":[{"toward":"reed","way":"closer","because":["this"],"note":"Private trust."}]},
+            {"agent":"reed","felt":"Private doubt.","heard":[],"told":[],"matters":[],"shifts":[]}
+        ]
+    }).to_string());
+    let s = setting();
+    let mut life = Life::start(&s);
+    life.apply(&s, &old).unwrap();
+    assert_eq!(life.known["kite"][0].what, "They compared maps.");
+    assert!(!serde_json::to_string(&life).unwrap().contains("Private"));
+    assert!(old.proposal.body.0.contains("Private trust."));
 }

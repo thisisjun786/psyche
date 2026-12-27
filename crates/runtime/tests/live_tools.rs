@@ -3,6 +3,8 @@
 mod after_reuse;
 #[path = "live_tools/approval.rs"]
 mod approval;
+#[path = "live_tools/benchmark.rs"]
+mod benchmark;
 mod common;
 #[path = "live_tools/compaction.rs"]
 mod compaction;

@@ -84,9 +84,8 @@ pub fn act(input: &Value) -> Value {
                 .into_iter()
                 .collect();
             // A manner that shares the line's date would count as a quote and be dropped.
-            return json!({"felt": private("felt"), "manner": format!("between-{you}-{}-manner", input["other"].as_str().unwrap()), "told": [], "heard": [],
-                "matters": {"held": held, "new": new},
-                "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private("note")}]});
+            return json!({"manner": format!("between-{you}-{}-manner", input["other"].as_str().unwrap()), "told": [], "heard": [],
+                "matters": {"held": held, "new": new}});
         };
         let (_, time) = at.rsplit_once(' ').unwrap();
         let next = json!({"days": 1, "at": time, "place": "cafe", "what": "Lays out a chart."});
@@ -110,7 +109,7 @@ pub fn act(input: &Value) -> Value {
             .map(|t| json!({"tick": t["tick"], "text": "The water was high."}))
             .collect();
         return json!({"went": went, "summary": format!("secret-{agent}-{step}"),
-            "post": format!("{agent} posted {step}."), "shifts": [],
+            "post": format!("{agent} posted {step}."),
             "matters": {"held": held(&input["matters"], false), "new": []}});
     }
     let unanswered = input["unanswered"].as_array().unwrap();
@@ -560,13 +559,36 @@ fn sound(records: &[Record], life: &Life) {
             assert!(known.event <= known.seq, "{agent} knew before the record");
         }
     }
-    for bond in &life.bonds {
-        assert!(!bond.because.is_empty());
-        for cause in &bond.because {
-            let known = life.known[&bond.from]
-                .iter()
-                .any(|k| k.seq == *cause || k.event == *cause);
-            assert!(known, "{} cites record {cause} it never knew", bond.from);
+    for (record, body) in records.iter().zip(bodies(records)) {
+        assert!(body.get("shifts").is_none());
+        for side in body["sides"].as_array().into_iter().flatten() {
+            assert!(side.get("felt").is_none() && side.get("shifts").is_none());
+        }
+        if !matches!(record.proposal.kind.as_str(), "life_chat" | "life_close")
+            || !body["what"].is_string()
+        {
+            continue;
+        }
+        let meeting = opened
+            .get(&body["meeting"].to_string())
+            .unwrap_or(&body["encounter"]);
+        for id in VILLAGERS {
+            let actual = life.meetings(id).find(|item| item.seq == record.seq);
+            if meeting["agents"].as_array().unwrap().contains(&json!(id)) {
+                let event = actual.expect("a participant knows the shared account");
+                assert_eq!(event.what, body["what"]);
+                assert_eq!(event.event, record.seq);
+                assert_eq!(event.with.len(), 1);
+                assert_ne!(event.with[0], id);
+                assert!(
+                    meeting["agents"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(event.with[0]))
+                );
+            } else {
+                assert!(actual.is_none(), "a bystander received a private meeting");
+            }
         }
     }
 }
@@ -684,14 +706,163 @@ async fn days_follow_each_other_in_one_sound_world() {
     for id in VILLAGERS {
         for note in [living.tell(&life, id, &[]), living.today(&life, id)] {
             let Some(note) = note else { continue };
-            assert!(!note.text.contains("between-"), "{}", note.text);
+            assert!(
+                !note.text.contains("between-") && !note.text.contains("secret-"),
+                "{}",
+                note.text
+            );
             told += 1;
         }
     }
     assert!(told > 0, "nobody had anything to tell");
-    let bond = &life.bonds[0];
-    let why = living.why(&life, &bond.from, &bond.toward);
-    assert!(why.contains(&bond.because[0]));
+    let meeting = life.meetings("kite").next().unwrap();
+    assert!(
+        living
+            .why(&life, "kite", &meeting.with[0])
+            .contains(&meeting.seq)
+    );
+}
+
+/// Here the kit acts as the host. It gives Moirai one participant's shared
+/// observation, then stops World before asking what that event might mean.
+#[tokio::test]
+async fn a_meeting_can_be_interpreted_privately_while_world_is_off() {
+    use psyche_cognition::mind::{
+        claim::{Claim, Kind, Moment, Quote, Ref, Span, Visibility},
+        engine::{NAME, kind},
+        ports::Kept,
+        reading::Reading,
+        thought::{Material, Thought},
+    };
+    use psyche_outlets::{
+        Json, Owner,
+        commit::{Claimed, Proposal, Step, StepKey},
+    };
+
+    async fn keep(seat: &FileSeat, who: &Owner, key: String, seen: u64, claim: &Claim) -> u64 {
+        let at = At(claim.learned_at.0.try_into().unwrap());
+        let step = Step {
+            engine: NAME.into(),
+            owner: who.clone(),
+            key: StepKey(key),
+            basis: claim.rests_on(),
+            seen: Some(seen),
+        };
+        let Claimed::Yours(ticket) = seat.claim(step, at, 1000, 1).await.unwrap() else {
+            panic!("Moirai should still be running")
+        };
+        let proposal = Proposal {
+            kind: kind::CLAIM.into(),
+            at,
+            made_from: claim.rests_on(),
+            body: Json(serde_json::to_string(claim).unwrap()),
+        };
+        let Committed::Written(ids) = seat.commit(ticket, vec![proposal]).await.unwrap() else {
+            panic!("expected one memory")
+        };
+        let [id] = <[_; 1]>::try_from(ids).unwrap();
+        id
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let town = Town::open(home.path(), Arc::new(Players::default()), vec![]).await;
+    town.live(START, START + DAY).await;
+    let records = town.records().await;
+    let life = town.life().await;
+    let event = life
+        .meetings("kite")
+        .find(|k| k.what == "They compared two charts.")
+        .unwrap();
+    let other = &event.with[0];
+    let who = |agent| Owner::new(owner().product(), owner().person(), agent).unwrap();
+    let kite = who("kite");
+    let seat = town.seat();
+    seat.start(NAME).await.unwrap();
+    let source = records.iter().find(|row| row.seq == event.seq).unwrap();
+    let offset = source.proposal.body.0.find(&event.what).unwrap();
+    let observation = Claim {
+        holder: "kite".into(),
+        kind: Kind::Event,
+        confidence: None,
+        visibility: Visibility::Private,
+        revision_state: None,
+        text: event.what.clone(),
+        about: event.with.clone(),
+        fiction: true,
+        always: false,
+        said_at: Some(Moment(event.occurred.try_into().unwrap())),
+        learned_at: Moment(event.learned.try_into().unwrap()),
+        held: Span::default(),
+        utc_offset_min: Some(0),
+        held_utc_offset_min: None,
+        origin: None,
+        relation: None,
+        replaces: None,
+        derived_from: vec![],
+        evidence: vec![Quote {
+            line: Ref {
+                id: format!("record:{}", event.seq),
+                revision: 1,
+            },
+            start: offset.try_into().unwrap(),
+            end: (offset + event.what.len()).try_into().unwrap(),
+        }],
+    };
+    let seq = keep(
+        &seat,
+        &kite,
+        format!("meeting/1/{}", event.seq),
+        0,
+        &observation,
+    )
+    .await;
+    seat.stop("world").await.unwrap();
+    let material = Material {
+        holder: "kite".into(),
+        fresh: vec![Kept {
+            seq,
+            claim: observation,
+            replaced_by: None,
+            undecided: vec![],
+            repeats: vec![],
+        }],
+        ..Material::default()
+    };
+    let now = Moment((START + DAY).try_into().unwrap());
+    let [question] = <[_; 1]>::try_from(Reading.ask(&material, now)).unwrap();
+    assert!(!question.input.contains("secret-"));
+    let answer = Json(
+        json!({"readings":[{
+            "about":[other], "guess":format!("{other} may enjoy working together."),
+            "because":"They took time to compare their charts.", "sources":[seq], "replaces":null
+        }]})
+        .to_string(),
+    );
+    let offer = Reading.read(&material, &question, &answer, now).unwrap();
+    let [reading] = <[_; 1]>::try_from(offer.claims).unwrap();
+    assert_eq!(reading.kind, Kind::Reading);
+    assert_eq!(reading.holder, "kite");
+    assert!(reading.fiction && !reading.always);
+    assert!(reading.visible_to("kite") && !reading.visible_to(other));
+    assert_eq!(
+        reading.rests_on(),
+        [SourceRef {
+            id: format!("record:{seq}"),
+            revision: 1
+        }]
+    );
+    keep(&seat, &kite, question.key, seq, &reading).await;
+    let stored = town.seat().read(NAME, &kite, 0, 3).await.unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(
+        serde_json::from_str::<Claim>(&stored[1].proposal.body.0).unwrap(),
+        reading
+    );
+    assert!(seat.read(NAME, &who(other), 0, 3).await.unwrap().is_empty());
+    seat.start("world").await.unwrap();
+    assert_eq!(town.seat().read(NAME, &kite, 0, 3).await.unwrap(), stored);
+    assert_eq!(town.records().await, records);
+    assert_eq!(town.life().await, life);
 }
 
 #[tokio::test]

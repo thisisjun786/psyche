@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! A world that carries itself from day to day. `Life` is the committed records
 //! applied in order, and the next step follows from `Life` and the time alone.
-//! Models supply only what a character attempts, says and feels.
+//! The host wakes `Living` at idle priority and commits one step at a time.
+//! A restart resumes the last committed turn. A long absence leaves one gap.
+//! With World off the host schedules no steps and attaches no World notes.
+//! The seat keeps the original events. Only Moirai interprets what they mean.
 //!
 //! Each part owns one or more fields of `Life` and changes them in its `apply`.
 //! A part reads the other fields as they stood before the record.
@@ -34,6 +37,8 @@ use serde::Deserialize;
 /// A record as every part sees it.
 pub(crate) struct Entry<'a> {
     pub seq: Seq,
+    /// World time of receipt, even when an earlier record is later withdrawn.
+    pub at: ledger::Ms,
     /// The step key. Plans and matters are named after it.
     pub key: &'a str,
     pub body: &'a Body,
@@ -53,10 +58,35 @@ pub(crate) fn body(record: &Record) -> Result<Option<Body>, WorkerError> {
         return Ok(None);
     }
     let broken = |why: String| WorkerError(format!("record {}: {why}", record.seq));
-    let read: Recorded =
+    let mut read: Recorded =
         serde_json::from_str(&record.proposal.body.0).map_err(|e| broken(e.to_string()))?;
-    if read.v != VERSION {
+    // v1 also stored private reactions and relationship changes on sides and
+    // at bedtime. Replay reads the event fields only, leaving the original intact.
+    if !matches!(read.v, 1 | VERSION) {
         return Err(broken(format!("unknown version {}", read.v)));
+    }
+    let kind = match &read.body {
+        Body::Wake(_) => "life_wake",
+        Body::Rethink(_) => "life_rethink",
+        Body::Tick(_) => "life_tick",
+        Body::Chat(_) => "life_chat",
+        Body::Open(_) => "life_open",
+        Body::Turn(_) => "life_turn",
+        Body::Close(_) => "life_close",
+        Body::Sleep(_) => "life_sleep",
+        Body::In(_) => "life_in",
+        Body::Talked(_) => "life_talked",
+        Body::Gap(_) => "life_gap",
+    };
+    if record.proposal.kind != kind {
+        return Err(broken("world record kind does not match its body".into()));
+    }
+    // The first version explicitly invited imaginary details about successful
+    // activities. Keep the tick as the account of what happened on replay.
+    if read.v == 1
+        && let Body::Sleep(sleep) = &mut read.body
+    {
+        sleep.went.clear();
     }
     Ok(Some(read.body))
 }
@@ -78,6 +108,7 @@ impl Life {
         if let Some(body) = body(record)? {
             let entry = Entry {
                 seq: record.seq,
+                at: record.proposal.at.0,
                 key: &record.key.0,
                 body: &body,
             };

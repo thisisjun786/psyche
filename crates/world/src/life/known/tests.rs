@@ -11,6 +11,7 @@ fn teach(life: &mut Life, at: Ms, body: Body) {
         &setting(),
         &Entry {
             seq: n,
+            at,
             key: &n.to_string(),
             body: &body,
         },
@@ -84,14 +85,13 @@ fn retelling_keeps_the_original_time_but_only_the_tellers_version() {
     let mut life = Life::default();
     teach(&mut life, 4, words(&["fern"], 2));
     assert!(!knows(&life, "kite", 1));
-    assert_eq!(life.known["fern"][0].learned, 2);
+    assert_eq!(life.known["fern"][0].occurred, 2);
+    assert_eq!(life.known["fern"][0].learned, 4);
     let side = |id: &str, heard| Side {
         agent: id.into(),
-        felt: format!("private {id}"),
         manner: None,
         heard,
         told: vec![],
-        shifts: vec![],
         matters: vec![],
     };
     teach(
@@ -118,7 +118,8 @@ fn retelling_keeps_the_original_time_but_only_the_tellers_version() {
         }),
     );
     let items = &life.known["kite"];
-    assert_eq!(items[0].felt.as_deref(), Some("private kite"));
+    assert_eq!(items[0].how, How::Met);
+    assert_eq!(life.meetings("kite").count(), 1);
     assert_eq!(items[0].what, life.known["fern"][1].what);
     let heard = &items[1];
     assert_eq!(
@@ -169,11 +170,9 @@ fn a_day_keeps_its_own_verdicts_meetings_and_words_until_the_next_waking() {
     );
     let side = |id: &str, told: &str| Side {
         agent: id.into(),
-        felt: format!("private {id}"),
         manner: None,
         told: vec![told.into()],
         heard: vec![],
-        shifts: vec![],
         matters: vec![],
     };
     teach(
@@ -193,7 +192,7 @@ fn a_day_keeps_its_own_verdicts_meetings_and_words_until_the_next_waking() {
     assert_eq!(fern.ticks, [(2, verdict)]);
     assert_eq!(fern.told, ["The spring broke."]);
     assert_eq!(fern.meetings.len(), 1);
-    assert_eq!(fern.meetings[0].felt.as_deref(), Some("private fern"));
+    assert_eq!(fern.meetings[0].what, "They spoke.");
     assert!(
         life.today["kite"].ticks.is_empty(),
         "an onlooker did not do it"
@@ -396,7 +395,6 @@ fn forty_days_keep_two_in_detail_and_older_summaries() {
                 went: vec![],
                 summary: Some(format!("Day {day}")),
                 post: None,
-                shifts: vec![],
                 matters: vec![],
             }),
         );

@@ -200,6 +200,52 @@ fn scanned_lines_are_never_parsed_again() {
 }
 
 #[test]
+fn benchmark_incremental_recovery() {
+    let key = key();
+    let tail = [
+        note("session", RUN.0, "survivor 0"),
+        note("session", RUN.0, "parked"),
+        launched("session", &receipt(RUN.0, 3, 13)),
+        launched("session", &receipt(RUN.0, 4, 14)),
+    ];
+    for prefix in [32, 1_024, 8_192] {
+        let mut lines = vec![note("session", RUN.0, "progress"); prefix];
+        // Parking must keep the first launch and settle the second.
+        lines[0] = launched("session", &receipt(RUN.0, 1, 11));
+        lines[prefix - 1] = launched("session", &receipt(RUN.0, 2, 12));
+        lines.extend_from_slice(&tail);
+        let expected = fresh_open(RUN, &lines).unwrap();
+
+        let measure = |index: &mut LaunchIndex, lines: &[Json]| {
+            let before = index.scanned;
+            let start = std::time::Instant::now();
+            let scan = index.scan(&key, RUN, lines);
+            let elapsed = start.elapsed().as_nanos();
+            assert_eq!(index.recovery(scan).unwrap(), expected, "prefix {prefix}");
+            (index.scanned - before, elapsed)
+        };
+        let (cold_lines, cold) = measure(&mut LaunchIndex::default(), &lines);
+        assert_eq!(cold_lines, lines.len());
+
+        let mut index = LaunchIndex::default();
+        index.scan(&key, RUN, &lines[..prefix]).unwrap();
+        assert_eq!(index.scanned, prefix);
+        // A rescan must fail even if it advances the cursor to the same end.
+        lines[..prefix].fill(Json("not json".into()));
+        assert_eq!(
+            LaunchIndex::default().scan(&key, RUN, &lines),
+            Err(StoreError::Damaged { seq: 1 })
+        );
+        let (new_lines, incremental) = measure(&mut index, &lines);
+        assert_eq!(new_lines, tail.len());
+        eprintln!(
+            "launch_scan prefix={prefix} cold_lines={cold_lines} cold_ns={cold} \
+             incremental_lines={new_lines} incremental_ns={incremental}"
+        );
+    }
+}
+
+#[test]
 fn a_cached_launch_is_never_reused_for_another_owner_or_a_shorter_journal() {
     let lines = [launched("session", &receipt(2, 1, 11))];
     let mut index = LaunchIndex::default();

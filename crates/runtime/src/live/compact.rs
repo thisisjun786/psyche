@@ -130,7 +130,7 @@ impl Driver {
 
     pub(super) async fn request(&mut self) -> Result<(Format, Request, Option<Reset>), Error> {
         if !self.app.task_sources.is_empty() {
-            self.sync_withdrawals(None).await?;
+            self.sync_withdrawals().await?;
         }
         let parts = &self.app.parts;
         history::prepare(
@@ -265,7 +265,7 @@ impl Driver {
     ) -> Result<(), Error> {
         let attempt = self.run.attempt;
         let overflow = matches!(summary, Summary::Overflow(..));
-        self.sync_withdrawals(None).await?;
+        self.sync_withdrawals().await?;
         // A change in history invalidates summary text, never a provider wait.
         if let Some(error) = report.error.take_if(|e| !matches!(e, ModelError::TooLong)) {
             if !overflow && matches!(error, ModelError::Later { .. }) && !self.run.can_retry() {

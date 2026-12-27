@@ -219,7 +219,7 @@ impl Driver {
             d.resume(&items, first, clean).await?;
         }
         if opened > 0 && !finished {
-            d.sync_withdrawals(None).await?;
+            d.sync_withdrawals().await?;
         }
         d.journal.commit_open(opened, caller_bytes).await?;
         Ok(d)

@@ -9,7 +9,7 @@ use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
 impl Driver {
     pub(super) async fn prepare(&mut self, attempt: u64) -> Result<(), Error> {
         if !self.app.task_sources.is_empty() {
-            self.sync_withdrawals(None).await?;
+            self.sync_withdrawals().await?;
         }
         self.pending_slots().await?;
         if let Some(id) = self.run.reading {

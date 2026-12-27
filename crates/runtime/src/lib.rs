@@ -5,7 +5,7 @@ pub mod host;
 mod live;
 pub use live::{
     ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus, Live, Parts, Reason,
-    SessionSeat, Status, Stopped, delegate_tool,
+    SessionSeat, Status, Stopped, delegate_tool, withdraw,
 };
 
 // Both drivers ask before the reducer counts this failure. Five doublings

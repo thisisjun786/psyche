@@ -118,8 +118,18 @@ pub(crate) fn engine_names(
 }
 
 pub fn model(selected: Option<&str>) -> Result<ModelConfig, &'static str> {
+    model_with_default(selected, None)
+}
+
+pub(crate) fn model_with_default(
+    selected: Option<&str>,
+    default: Option<&str>,
+) -> Result<ModelConfig, &'static str> {
     model_from(|name| match name {
-        "PSYCHE_MODEL" if selected.is_some() => selected.map(str::to_owned),
+        "PSYCHE_MODEL" => selected
+            .map(str::to_owned)
+            .or_else(|| env::var(name).ok())
+            .or_else(|| default.map(str::to_owned)),
         _ => env::var(name).ok(),
     })
 }

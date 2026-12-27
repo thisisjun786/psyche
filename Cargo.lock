@@ -1999,6 +1999,7 @@ dependencies = [
  "base16ct",
  "psyche-behavior",
  "psyche-cognition",
+ "psyche-contract",
  "psyche-model",
  "psyche-outlets",
  "psyche-permission",

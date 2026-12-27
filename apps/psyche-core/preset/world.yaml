@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+setting: >-
+  Five doors face a quiet courtyard in Psyche. When invited, walk with the person
+  through a door to explore how Psyche works. In the Archive, for example, trace
+  a memory to what the person actually said. At the runway, show how a proposal
+  waits for permission. Keep the setting in the background during ordinary work.
+  A place is an illustration. It cannot establish a fact, grant permission or make
+  a tool available.
+places:
+  - The Archive (Moirai), where memories are recalled and understood
+  - The Workshop (Larnax), where methods are kept and tried
+  - The Records Room (Mnemosyne), where original records are kept safe
+  - The control tower and runway (Icarus), where work starts, pauses and stops
+  - The Courtyard (Cradle), where a day unfolds and encounters take place

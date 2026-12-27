@@ -26,6 +26,34 @@ cargo test --locked -p psyche-core
 The integration tests use the file journal and both request encoders.
 The scripted tests run without gateway credentials.
 
+## Choose a product
+
+The [bundled product](preset/) starts Moirai, one partner who weighs the
+past, decides what matters now and looks ahead. Ask for a tour of the
+Courtyard to explore the engines. Its setting and the agent's expression
+of feelings are independent options in the opening instructions.
+
+```sh
+PSYCHE_WORLD=off PSYCHE_FEELINGS=off psyche run "Read the meeting notes."
+PSYCHE_PRODUCT=crates/contract/example PSYCHE_AGENT=mara psyche run "Who are you?"
+```
+
+Set `PSYCHE_PRODUCT` to a trusted [contract folder](../../crates/contract/README.md).
+The binary unpacks the built-in files privately and uses the same folder
+reader for both. A malformed product, an incompatible version or a missing
+agent stops startup before a session is created. Choose an agent with
+`PSYCHE_AGENT` or use the first file ID in sorted order. The selected
+agent's model and effort are defaults. Command options and `PSYCHE_MODEL`
+take precedence. The contract cannot grant tools or permission.
+
+Use the same selection for listing, resuming, forking and inspecting usage.
+External products use their declared name and agent file ID for storage.
+Choose different names or session directories for unrelated products.
+The bundled product keeps its original local storage IDs, including `core`.
+A saved conversation keeps its opening instructions. Start a fresh one to
+apply a new voice or setting. `PSYCHE_WORLD=off` also stops the optional
+Cradle simulation on resume.
+
 ## First conversation with the live runtime
 
 Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`
@@ -171,7 +199,7 @@ during a step, this option reports the lease deadline on stderr and waits
 to retry. An open chat also retries without another message. A failed step
 does not change the conversation's exit code.
 
-Cradle is off by default. Select `--engines pieria,moirai,cradle` to
+The optional Cradle simulation is off by default. Select `--engines pieria,moirai,cradle` to
 include it. It stays idle without a plan. For a meeting, put a JSON
 array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
 2030. Before trying them, replace `at` or the first `slots` value with
@@ -229,7 +257,7 @@ optional. Keep the file unchanged once the first day has begun. A name or
 place that does not exist disables Cradle for that start.
 
 To connect the village to a conversation, include the agent you talk to
-in `cast`. The CLI currently talks to `core`. For example, change Ari's
+in `cast`. The built-in agent uses the ID `core`. For example, change Ari's
 `id` and the tie's `from` in the example to `core` before starting the
 village. The original example runs independently of your conversations.
 

@@ -4,7 +4,7 @@
 set -euo pipefail
 store=$(cd "$(dirname "$0")/../postgres" && pwd)
 container=$(docker run --rm -d --network none -v "$store:/store:ro" \
-    -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782)
+    -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector@sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784)
 trap 'docker stop "$container" >/dev/null' EXIT
 
 docker exec -i "$container" bash -seu -o pipefail <<'BASH'

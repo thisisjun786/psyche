@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_contract::compatibility::{Phase, Refusal, Tested, Versions};
+use psyche_contract::compatibility::{Assignment, Phase, Refusal, Tested, Versions};
 use semver::Version;
 
 fn build(patch: u64) -> Versions {
@@ -57,12 +57,28 @@ fn every_failed_rehearsal_blocks_the_replacement() {
 
 #[test]
 fn a_reconnecting_helper_can_only_report_its_own_outstanding_work() {
-    let previous = Tested::rehearse(build(0), build(1), &["a", "b", "c"], |_, _, jobs| {
-        Some(jobs.iter().map(|key| (key.to_string(), ())).collect())
-    })
-    .unwrap();
-    let pending = previous.assign(&build(1), "west", "job").unwrap();
+    let saved = {
+        let previous = Tested::rehearse(build(0), build(1), &["a", "b", "c"], |_, _, jobs| {
+            Some(jobs.iter().map(|key| (key.to_string(), ())).collect())
+        })
+        .unwrap();
+        let pending = previous.assign(&build(1), "west", "job").unwrap();
+        serde_norway::to_string(&pending).unwrap()
+    };
     let current = trial(None).unwrap();
+    let pending: Assignment = serde_norway::from_str(&saved).unwrap();
+    for invalid in [
+        saved.replace("west", "' '"),
+        saved.replace("job: job", "job: ''"),
+        saved.replace("v1:", "v2:"),
+        format!("{saved}extra: value\n"),
+    ] {
+        assert_ne!(saved, invalid);
+        assert!(
+            serde_norway::from_str::<Assignment>(&invalid).is_err(),
+            "{invalid}"
+        );
+    }
     current.assign(&build(2), "west", "next").unwrap();
     for untested in [
         build(1),

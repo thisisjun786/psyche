@@ -79,10 +79,11 @@ impl Contract {
     fn checked(folder: &Path, running: &Version) -> Result<Self, (Unreadable, StartupError)> {
         let mut reader = Reader {
             folder,
+            running,
             faults: Vec::new(),
             startup: StartupError::Invalid,
         };
-        let contract = reader.contract(running);
+        let contract = reader.contract();
         match contract {
             Some(contract) if reader.faults.is_empty() => Ok(contract),
             _ => Err((Unreadable(reader.faults), reader.startup)),
@@ -92,16 +93,17 @@ impl Contract {
 
 struct Reader<'a> {
     folder: &'a Path,
+    running: &'a Version,
     faults: Vec<Fault>,
     startup: StartupError,
 }
 
 impl Reader<'_> {
     /// None only after a fault.
-    fn contract(&mut self, running: &Version) -> Option<Contract> {
+    fn contract(&mut self) -> Option<Contract> {
         let known = [PRODUCT, WORLD, "README.md", "agents/", "texts/", "methods/"];
         let root = self.entries("", &known);
-        let product = self.product(running);
+        let product = self.product();
         let world = if root.contains(WORLD) {
             self.world()
         } else {
@@ -134,24 +136,26 @@ impl Reader<'_> {
         })
     }
 
-    fn product(&mut self, running: &Version) -> Option<Product> {
+    fn product(&mut self) -> Option<Product> {
         let product: Product = self.yaml(PRODUCT)?;
         if product.format != FORMAT {
             self.refuse_format(&product.format);
             return None;
         }
         self.line(PRODUCT, "name", &product.name);
-        if let Some(remedy) = misfit(&product.made_for, running) {
+        self.check_version(&product.made_for);
+        Some(product)
+    }
+
+    fn check_version(&mut self, made_for: &Version) {
+        let running = self.running;
+        if let Some(remedy) = misfit(made_for, running) {
             self.startup = StartupError::Incompatible(running.clone());
             self.fault(
                 PRODUCT,
-                format!(
-                    "made_for is {}, and the running version is {running}: {remedy}",
-                    product.made_for
-                ),
+                format!("made_for is {made_for}, and the running version is {running}: {remedy}"),
             );
         }
-        Some(product)
     }
 
     fn world(&mut self) -> Option<Setting> {
@@ -317,9 +321,10 @@ impl Reader<'_> {
     fn yaml<T: DeserializeOwned>(&mut self, file: &str) -> Option<T> {
         let text = self.text(file)?;
         // Broken YAML gets its error from the second reading, which names the line.
-        if let Ok(value) = serde_norway::from_str::<Value>(&text) {
+        let parsed = serde_norway::from_str::<Value>(&text);
+        if let Ok(value) = &parsed {
             // A duty gets an answer of its own, not only "unknown field".
-            if let Some(named) = duty_named(&value) {
+            if let Some(named) = duty_named(value) {
                 self.fault(
                     file,
                     format!(
@@ -331,19 +336,27 @@ impl Reader<'_> {
                 return None;
             }
             // Check before deserialization collapses a missing value and an empty string.
-            self.check_values(file, &value, "");
+            self.check_values(file, value, "");
         }
         match serde_norway::from_str(&text) {
             Ok(value) => Some(value),
             Err(error) => {
-                // A new product format can replace fields required by this reader.
+                // Newer products can add fields or features the current
+                // reader cannot decode. Still diagnose their version.
                 if file == PRODUCT
-                    && let Ok(value) = serde_norway::from_str::<Value>(&text)
-                    && let Some(format) = value.get("format").and_then(Value::as_str)
-                    && format != FORMAT
+                    && let Ok(value) = parsed
                 {
-                    self.refuse_format(format);
-                    return None;
+                    if let Some(format) = value.get("format").and_then(Value::as_str)
+                        && format != FORMAT
+                    {
+                        self.refuse_format(format);
+                        return None;
+                    }
+                    if let Some(version) = value.get("made_for").and_then(Value::as_str)
+                        && let Ok(made_for) = Version::parse(version)
+                    {
+                        self.check_version(&made_for);
+                    }
                 }
                 self.fault(file, error.to_string());
                 None

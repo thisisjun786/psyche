@@ -57,7 +57,8 @@ effects in order, including repeats. A missing receipt needs reconciliation
 before any retry. Return `None` if the outcome is uncertain.
 
 Keep the resulting `Tested` value for the active app, core and helper
-builds. Call `assign` before giving a helper new work. Retain each
-`Assignment` with its pending job until settlement. When a helper
+builds. Call `assign` before giving a helper new work. Serialize each
+`Assignment` with its pending job and remove it on settlement. After
+a restart, restore it only from trusted host storage. When a helper
 reconnects, check its authenticated identity, original versions and job
 with `accepts_report`. The host still controls permission and commits.

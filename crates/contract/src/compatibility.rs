@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! Product-owned upgrade rehearsals. Engines cannot approve their own replacement.
 use semver::Version;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 
 /// Exact builds, including metadata. A compatible product folder alone is
 /// insufficient evidence that the three programs have worked together.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Versions {
     pub app: Version,
     pub core: Version,
@@ -38,11 +40,24 @@ pub enum Refusal {
 pub struct Tested(Versions);
 
 /// The host stores this with the outstanding job and removes it on settlement.
-#[derive(Debug)]
+/// Restore only from trusted host storage, never from a reconnecting peer.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Assignment {
+    #[serde(rename = "versions_v1")]
     versions: Versions,
+    #[serde(deserialize_with = "identity")]
     helper: String,
+    #[serde(deserialize_with = "identity")]
     job: String,
+}
+
+fn identity<'de, D: Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    let id = String::deserialize(input)?;
+    if id.trim().is_empty() {
+        return Err(serde::de::Error::custom(Refusal::MissingIdentity));
+    }
+    Ok(id)
 }
 
 impl Tested {

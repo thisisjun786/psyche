@@ -3,14 +3,14 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 10 · 구현 전 11 · 검증됨 12
+- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 11 · 구현 전 10 · 검증됨 12
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 1 | 4 | 1 | 5 | 11 |
-| P1 | 0 | 6 | 9 | 7 | 22 |
+| P1 | 0 | 7 | 8 | 7 | 22 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Status by Milestone
@@ -142,7 +142,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `pillar/safety-isolation` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수, 철회 데이터 부활이 구조적으로 불가능해야 한다. |
 | `pillar/failure-mode-policy` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
 | `pillar/eval-and-trace` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트 | 프시케의 모든 실모델 테스트·벤치·평가는 experiential의 deepseek-flash-latest(추론 강도 high)를 기준으로 한다. 엔진을 고칠 때마다 싼 모델 페어 비교와 장기 기억 회귀 벤치로 겉핥기와 품질 후퇴를 자동 감지한다. |
-| `pillar/version-compat` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
+| `pillar/version-compat` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
 | `pillar/cost-model-tier` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
 | `pillar/licence-boundary` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계 | 엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다. |
 | `pillar/naming-positioning` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · 첫 공개 패키지 이름과 상표·용어 점검 | 첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다. |

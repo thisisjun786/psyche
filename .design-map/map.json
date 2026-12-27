@@ -2186,7 +2186,7 @@
       "adrs": [
         "0037"
       ],
-      "status": "verified",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다.",
       "must_keep": [
@@ -2224,7 +2224,8 @@
         "apps/psyche-core/",
         "crates/runtime/src/drive/seat/",
         "crates/runtime/tests/seat.rs",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        "crates/tools/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -2236,11 +2237,7 @@
       "issues": [
         299
       ],
-      "proof": {
-        "commit": "43b76343bc6398856fad553b809a255b32c23b7d",
-        "checked_at": "2026-12-28",
-        "evidence": "Workspace: 2167 passed, 51 skipped. 18 doctests. PostgreSQL 18: 36 passed, 004 to 005, 0460 to 0461 and v2 restore. Harbor round trip, no repeats, helper and future format refusals passed."
-      }
+      "current_gap": "Verify report recovery after a restart, contract diagnostics with unknown fields and worker version negotiation."
     },
     {
       "id": "pillar/cost-model-tier",

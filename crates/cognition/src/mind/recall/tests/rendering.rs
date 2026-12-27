@@ -72,6 +72,27 @@ fn two_known_claims_do_not_reveal_a_later_verdict() {
 }
 
 #[test]
+fn repeats_preserve_each_speakers_revision_and_confidence() {
+    use crate::mind::claim::{Confidence, RevisionState};
+    let mut a = claim(1, "cedar");
+    let mut b = claim(2, "cedar");
+    a.revision_state = Some(RevisionState::Edited);
+    a.confidence = Some(Confidence::Low);
+    b.revision_state = Some(RevisionState::Approved);
+    b.confidence = Some(Confidence::High);
+    let view = load(vec![], vec![(1, a), (2, b)]);
+    decide(&view, 1, 2, Standing::Repeats, None);
+    let note = ask(&view, "cedar").note.unwrap();
+    let body: Value = serde_json::from_str(&note.text).unwrap();
+    let first = &body["memory_data"][0][0]["claim"];
+    let peer = &first["also_said"][0];
+    assert_eq!(first["revision_state"], "edited", "{}", note.text);
+    assert_eq!(first["confidence"], "low");
+    assert_eq!(peer["revision_state"], "approved");
+    assert_eq!(peer["confidence"], "high");
+}
+
+#[test]
 fn repeats_keep_every_source_and_withdrawal_restores_independent_statements() {
     let view = load(
         vec![line(1, "cedar"), line(2, "cedar")],

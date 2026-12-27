@@ -4,6 +4,12 @@ use psyche_cognition::mind::claim::{Moment, Verdict};
 use psyche_outlets::past::Of;
 use serde_json::{Value, json};
 
+pub(super) enum Read {
+    Raw,
+    Recall,
+    Versions,
+}
+
 impl PgView {
     pub(super) async fn decisions(
         &self,
@@ -42,7 +48,7 @@ impl PgView {
         &self,
         owner: &Owner,
         seqs: &[u64],
-        versions: bool,
+        mode: Read,
         cutoff: Option<Moment>,
     ) -> Result<Vec<Kept>, Unsure> {
         let ids = seqs
@@ -50,10 +56,17 @@ impl PgView {
             .copied()
             .map(number)
             .collect::<Result<Vec<_>, _>>()?;
+        let versions = matches!(mode, Read::Versions);
         let rows = self
             .rows(
                 include_str!("history.sql"),
-                &[&key(owner), &ids, &versions, &cutoff.map(|at| at.0)],
+                &[
+                    &key(owner),
+                    &ids,
+                    &versions,
+                    &cutoff.map(|at| at.0),
+                    &matches!(mode, Read::Recall),
+                ],
             )
             .await?;
         let mut edges = Vec::new();

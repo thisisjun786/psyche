@@ -273,6 +273,14 @@ pub trait View: Send + Sync {
         seqs: &'a [u64],
         known_by: Option<Moment>,
     ) -> BoxFuture<'a, Result<Vec<Kept>, Unsure>>;
+    /// Expand recall evidence without crossing a holder or a restricted parent.
+    /// Raw history remains available to the journal and inspection APIs.
+    fn recallable_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        seqs: &'a [u64],
+        known_by: Option<Moment>,
+    ) -> BoxFuture<'a, Result<Vec<Kept>, Unsure>>;
     /// Standing verdicts that touch any of these claims, each once, by record number. Reason, boundary and time are here.
     fn verdicts<'a>(
         &'a self,

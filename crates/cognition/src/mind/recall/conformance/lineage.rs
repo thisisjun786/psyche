@@ -142,7 +142,18 @@ pub(super) async fn aliases(v: &dyn View, o: &Owner) {
         }
         batch.claims.push((id, c, vec![1., 0.]));
     }
-    batch.upto.record = 8;
+    // A verdict can draw an otherwise hidden peer into evidence expansion.
+    batch.verdicts.push((
+        9,
+        Verdict {
+            earlier: record(4),
+            later: record(8),
+            standing: Standing::Undecided,
+            boundary: None,
+            learned_at: Moment(2),
+        },
+    ));
+    batch.upto.record = 9;
     v.apply(o, &batch).await.unwrap();
     let read = Inspection {
         minimum: batch.upto,
@@ -172,6 +183,11 @@ pub(super) async fn aliases(v: &dyn View, o: &Owner) {
         .unwrap()
         .note
         .unwrap();
+    assert!(
+        !note.from.contains(&SourceRef::from(&record(8))),
+        "{}",
+        note.text
+    );
     for name in ["Secret", "Derived", "Foreign"] {
         assert!(!note.text.contains(name), "{}", note.text);
     }
@@ -220,7 +236,7 @@ pub(super) async fn aliases(v: &dyn View, o: &Owner) {
             );
         }
     }
-    let mut other = depot(&line(9, 2, "other"), "archive/Launch.md", 0);
+    let mut other = depot(&line(10, 2, "other"), "archive/Launch.md", 0);
     other.relation = Some(Relation {
         subject: "Other".into(),
         predicate: "document_link".into(),
@@ -229,9 +245,9 @@ pub(super) async fn aliases(v: &dyn View, o: &Owner) {
     v.apply(
         o,
         &Batch {
-            claims: vec![(9, other, vec![])],
+            claims: vec![(10, other, vec![])],
             upto: Mark {
-                record: 9,
+                record: 10,
                 withdrawal: 0,
             },
             ..Batch::default()
@@ -255,6 +271,55 @@ pub(super) async fn aliases(v: &dyn View, o: &Owner) {
     v.clear(o).await.unwrap();
 }
 
+pub(super) async fn replay(v: &dyn View, o: &Owner) {
+    for dated in [false, true] {
+        v.clear(o).await.unwrap();
+        let mut batch = Batch::default();
+        for (id, date, city) in [(1, 6, "Kyoto"), (2, 1, "Oslo")] {
+            let mut c = depot(&line(id, 9 + date, city), city, date);
+            c.learned_at = Moment(20 + id as i64);
+            c.revision_state = Some(RevisionState::Edited);
+            if !dated {
+                c.held = Span::default();
+            }
+            batch.claims.push((id, c, vec![]));
+        }
+        let mut change = replacement([1, 2], Why::Changed, (1, 30));
+        if !dated {
+            change.boundary = None;
+        }
+        batch.verdicts.push((3, change));
+        batch.upto.record = 3;
+        v.apply(o, &batch).await.unwrap();
+        let scope = Scope {
+            edition: Some(crate::mind::ports::Edition::Latest),
+            ..Scope::default()
+        };
+        let before = Scope {
+            known_by: Some(Moment(29)),
+            ..scope
+        };
+        assert_eq!(v.by_words(o, "depot", before, 10).await.unwrap().len(), 2);
+        let hits = v.by_words(o, "depot", scope, 10).await.unwrap();
+        let rows = v.claims(o, &[1, 2]).await.unwrap();
+        let verdict = &v.verdicts(o, &[1]).await.unwrap()[0].1;
+        if dated {
+            assert_eq!(
+                hits.iter().map(|h| &h.item).collect::<Vec<_>>(),
+                [&Item::Claim(1)]
+            );
+            assert_eq!(rows[1].replaced_by, Some(1));
+            assert_eq!(verdict, &replacement([2, 1], Why::Changed, (6, 30)));
+        } else {
+            assert!(hits.is_empty(), "{hits:?}");
+            assert!(rows.iter().all(|r| r.replaced_by.is_none()));
+            assert_eq!(rows[0].undecided, [2]);
+            assert_eq!(verdict.standing, Standing::Undecided);
+        }
+    }
+    v.clear(o).await.unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +327,13 @@ mod tests {
     #[test]
     fn latest_and_delivery_have_separate_sources() {
         run(editions(
+            &MemoryView::default(),
+            &Owner::new("p", "reader", "a").unwrap(),
+        ));
+    }
+    #[test]
+    fn replay_uses_valid_time_not_old_verdict_direction() {
+        run(replay(
             &MemoryView::default(),
             &Owner::new("p", "reader", "a").unwrap(),
         ));

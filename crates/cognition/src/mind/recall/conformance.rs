@@ -97,6 +97,7 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     assert_ne!(owner, other);
     lineage::aliases(view, owner).await;
     lineage::editions(view, owner).await;
+    lineage::replay(view, owner).await;
     branches::check(view, owner).await;
     cutoff::check(view, owner).await;
     origins::check(view, owner, other).await;

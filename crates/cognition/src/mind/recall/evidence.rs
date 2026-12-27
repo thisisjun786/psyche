@@ -179,8 +179,9 @@ impl Evidence {
         let mut inline = BTreeMap::<u64, Vec<u64>>::new();
         while !ids.is_empty() {
             let batch: Vec<_> = std::mem::take(&mut ids).into_iter().collect();
-            let mut rows = view.claims_at(q.owner, &batch, q.scope.known_by).await?;
-            rows.retain(|row| row.claim.visible_to(q.owner.agent()));
+            let rows = view
+                .recallable_at(q.owner, &batch, q.scope.known_by)
+                .await?;
             if rows.is_empty() {
                 continue;
             }
@@ -266,7 +267,9 @@ impl Evidence {
             .collect();
         let mut bases = BTreeMap::new();
         while !frontier.is_empty() {
-            let rows = view.claims_at(q.owner, &frontier, q.scope.known_by).await?;
+            let rows = view
+                .recallable_at(q.owner, &frontier, q.scope.known_by)
+                .await?;
             frontier = parents(&rows, &mut seen);
             bases.extend(rows.into_iter().map(|row| (row.seq, row)));
         }

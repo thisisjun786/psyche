@@ -85,7 +85,13 @@ impl PgView {
                 None => ", visible AS NOT MATERIALIZED (SELECT * FROM scoped) ",
                 Some(Edition::Latest) => {
                     ", visible AS NOT MATERIALIZED (
-                    SELECT * FROM scoped WHERE body->>'revision_state' IS NOT NULL) "
+                    SELECT * FROM scoped d WHERE body->>'revision_state' IS NOT NULL
+                      AND (cardinality(undecided)=0 OR NOT EXISTS (
+                          SELECT FROM psyche_recall.edges e WHERE e.owner=$1 AND e.kind='undecided'
+                            AND d.ref IN (e.old_ref,e.new_ref) AND ($2 IS NULL OR e.known<=$2)
+                            AND CASE WHEN e.old_ref=d.ref THEN e.new_ref ELSE e.old_ref END
+                                NOT IN (SELECT psyche_recall.restricted($1,false))
+                      ))) "
                 }
                 Some(Edition::Approved) => include_str!("approved.sql"),
             };

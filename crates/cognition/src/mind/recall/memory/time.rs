@@ -88,7 +88,7 @@ impl Index {
                 let Standing::Replaces(why) = e.standing else {
                     continue;
                 };
-                if self.hidden.contains(&e.later) {
+                if e.later == id || self.hidden.contains(&e.later) {
                     continue;
                 }
                 if (current == id && matches!(why, Why::Corrected | Why::Ended))
@@ -136,7 +136,12 @@ impl Index {
                         state.held = claim.held;
                     }
                     Some(Edition::Latest)
-                        if claim.revision_state.is_none() || state.successor.is_some() =>
+                        if claim.revision_state.is_none()
+                            || state.successor.is_some()
+                            || self.standing(*seq, scope.known_by).any(|edge| {
+                                edge.standing == Standing::Undecided
+                                    && !self.hidden.contains(&edge.peer(*seq))
+                            }) =>
                     {
                         return None;
                     }

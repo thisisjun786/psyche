@@ -169,6 +169,20 @@ impl View for Combined {
             Ok(rows)
         })
     }
+    fn recallable_at<'a>(
+        &'a self,
+        o: &'a Owner,
+        q: &'a [u64],
+        known_by: Option<Moment>,
+    ) -> Reply<'a, Vec<Kept>> {
+        Box::pin(async move {
+            let mut rows = self.base.recallable_at(o, q, known_by).await?;
+            if known_by.is_none() {
+                self.pairs.mark(&mut rows);
+            }
+            Ok(rows)
+        })
+    }
     fn versions<'a>(&'a self, o: &'a Owner, q: u64) -> Reply<'a, Vec<Kept>> {
         Box::pin(async move {
             let mut rows = self.base.versions(o, q).await?;

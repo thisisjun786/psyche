@@ -105,7 +105,7 @@ pub(super) async fn select(
             .collect();
         if !ids.is_empty()
             && let Ok(rows) = view
-                .claims_at(query.owner, &ids, query.scope.known_by)
+                .recallable_at(query.owner, &ids, query.scope.known_by)
                 .await
         {
             pages.extend(rows.into_iter().filter(|k| k.claim.kind == Kind::Page));

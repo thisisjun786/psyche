@@ -217,6 +217,19 @@ impl PgView {
             tx.batch_execute(include_str!("../migrations/010_lineage_visibility.sql"))
                 .await
                 .map_err(unsure)?;
+            // Existing projections need the same effective order as a fresh replay.
+            for row in tx
+                .query(
+                    "SELECT owner,array_agg(ref) FROM psyche_recall.verdicts
+                 WHERE standing->>'replaces'='changed' GROUP BY owner",
+                    &[],
+                )
+                .await
+                .map_err(unsure)?
+            {
+                let refs: Vec<serde_json::Value> = row.get(1);
+                write::refresh(&tx, row.get(0), &refs, &[]).await?;
+            }
         }
         tx.commit().await.map_err(unsure)?;
         Ok(Self {
@@ -366,10 +379,21 @@ impl View for PgView {
         seqs: &'a [u64],
         known_by: Option<Moment>,
     ) -> Reply<'a, Vec<Kept>> {
-        Box::pin(self.kept(owner, seqs, false, known_by))
+        Box::pin(self.kept(owner, seqs, history::Read::Raw, known_by))
+    }
+    fn recallable_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        seqs: &'a [u64],
+        known_by: Option<Moment>,
+    ) -> Reply<'a, Vec<Kept>> {
+        Box::pin(self.kept(owner, seqs, history::Read::Recall, known_by))
     }
     fn versions<'a>(&'a self, owner: &'a Owner, seq: u64) -> Reply<'a, Vec<Kept>> {
-        Box::pin(async move { self.kept(owner, &[seq], true, None).await })
+        Box::pin(async move {
+            self.kept(owner, &[seq], history::Read::Versions, None)
+                .await
+        })
     }
     fn verdicts<'a>(&'a self, owner: &'a Owner, seqs: &'a [u64]) -> Reply<'a, Vec<(u64, Verdict)>> {
         Box::pin(self.decisions(owner, seqs))

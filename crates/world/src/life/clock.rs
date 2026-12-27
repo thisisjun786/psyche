@@ -395,7 +395,11 @@ pub(super) fn lay(
             a.until = a.at.saturating_add(length);
         };
         // Another thing may have waited for the same date before it.
-        let mut late = day.iter().any(|d| d.plan.is_some() && a.at <= d.at);
+        let waits = |d: &Attempt| {
+            let over = d.until.saturating_add(setting.travel(&d.place, &a.place));
+            a.at <= d.at || (new == Some(d.at) && a.at < over)
+        };
+        let mut late = day.iter().any(|d| d.plan.is_some() && waits(d));
         if late {
             let ready = free.saturating_add(setting.travel(&place, &a.place));
             put_off(&mut a, ready);

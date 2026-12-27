@@ -49,6 +49,119 @@ fn advance(seat: &Seat, worker: &Engine) {
     );
 }
 
+fn save_claim(seat: &Seat, worker: &Engine, key: &str, claim: &crate::mind::claim::Claim) -> u64 {
+    let step = block(worker.ledger(&owner())).unwrap().step(
+        &owner(),
+        format!("think/1/{key}/1"),
+        claim.rests_on(),
+    );
+    write(seat, step, vec![super::super::ledger::claim_record(claim)]);
+    snapshot(seat).rows.last().unwrap().seq
+}
+
+#[test]
+fn corrected_short_fact_retires_paraphrases_and_their_dependents_before_selection() {
+    use crate::{
+        mind::claim::{Claim, Ref},
+        moirai::{FactPlace, Remember},
+    };
+    use psyche_outlets::{
+        outlets::{Opening, OpeningIn, SourceRef},
+        past::{By, Line, What},
+    };
+
+    let (_dir, seat, worker) = setup();
+    let worker = worker.with_short_facts();
+    advance(&seat, &worker);
+    let mut claim: Claim = serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
+    claim.always = true;
+    claim.text = "Use Oslo for local weather".into();
+    let location = save_claim(&seat, &worker, "weather", &claim);
+    let mut derived = claim.clone();
+    derived.text = "Report Nordic forecasts".into();
+    derived.evidence.clear();
+    derived.derived_from = vec![Ref::from(&super::super::record(location))];
+    save_claim(&seat, &worker, "forecast", &derived);
+    // Adjacent evidence on the same line remains valid.
+    claim.evidence[0].end = 10;
+    claim.text = "Keep the home setting".into();
+    save_claim(&seat, &worker, "home", &claim);
+
+    let person = |id: &str, text: &str| Line {
+        source: SourceRef {
+            id: id.into(),
+            revision: 1,
+        },
+        of: None,
+        at: At(5),
+        utc_offset_min: None,
+        what: What::Said {
+            by: By::Person,
+            text: text.into(),
+        },
+    };
+    let facts = Remember::new(seat.clone());
+    let home = person("home", "I live in Oslo.");
+    block(facts.keep(&owner(), &home, "Oslo", NOW)).unwrap();
+    let old = snapshot(&seat).rows.pop().unwrap();
+    let body: serde_json::Value = serde_json::from_str(&old.proposal.body.0).unwrap();
+    let place = FactPlace::from_fact(old.seq, &body["facts"][0]).unwrap();
+    let cx = Cx {
+        now: NOW,
+        utc_offset_min: None,
+        deadline: At(4000),
+        cancel: Cancel::default(),
+    };
+    let opening = |session: &str| {
+        let input = OpeningIn {
+            owner: owner(),
+            session: session.into(),
+        };
+        block(Plug::<Opening>::at(&worker, &input, &cx))
+            .unwrap()
+            .into_iter()
+            .map(|note| note.text)
+            .collect::<String>()
+    };
+    let before = opening("before");
+    assert!(
+        before.contains("Use Oslo for local weather") && before.contains("Nordic forecasts"),
+        "{before}"
+    );
+    block(facts.replace(
+        &owner(),
+        place,
+        &person("move", "I moved to Rome."),
+        "Rome",
+        NOW,
+    ))
+    .unwrap();
+    let after = opening("after");
+    assert!(
+        after.contains("Rome") && after.contains("Keep the home setting"),
+        "{after}"
+    );
+    assert!(
+        !after.contains("Oslo") && !after.contains("Nordic forecasts"),
+        "{after}"
+    );
+    let input = HeardIn {
+        owner: owner(),
+        session: "after".into(),
+        words: "Oslo weather, Nordic forecasts and cats".into(),
+    };
+    let heard = block(Plug::<Heard>::at(&worker, &input, &cx))
+        .unwrap()
+        .into_iter()
+        .map(|note| note.text)
+        .collect::<String>();
+    assert!(heard.contains("cats"), "{heard}");
+    assert!(
+        !heard.contains("Oslo") && !heard.contains("Nordic forecasts"),
+        "{heard}"
+    );
+}
+
 #[test]
 fn opening_keeps_a_reading_about_the_confirmed_person_label() {
     use crate::mind::claim::{Claim, Kind};
@@ -166,31 +279,22 @@ fn opening_excludes_standing_requests_with_a_private_ancestor() {
     let (_dir, seat, worker) = setup();
     advance(&seat, &worker);
     let original: Claim = serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
-    let save = |key: &str, c: &Claim| {
-        let step = block(worker.ledger(&owner())).unwrap().step(
-            &owner(),
-            format!("think/1/{key}/1"),
-            c.rests_on(),
-        );
-        write(&seat, step, vec![super::super::ledger::claim_record(c)]);
-        snapshot(&seat).rows.last().unwrap().seq
-    };
     let mut private = original.clone();
     private.holder = "other".into();
     private.visibility = Visibility::Private;
     private.text = "Private basis".into();
-    let parent = save("basis", &private);
+    let parent = save_claim(&seat, &worker, "basis", &private);
     let mut child = original.clone();
     child.kind = Kind::Fact;
     child.always = true;
     child.text = "Hidden request".into();
     child.evidence.clear();
     child.derived_from = vec![Ref::from(&super::super::record(parent))];
-    let restricted = save("derived", &child);
+    let restricted = save_claim(&seat, &worker, "derived", &child);
     let mut visible = original;
     visible.always = true;
     visible.text = "Public request".into();
-    let shown = save("public", &visible);
+    let shown = save_claim(&seat, &worker, "public", &visible);
     let input = OpeningIn {
         owner: owner(),
         session: "private-parent".into(),

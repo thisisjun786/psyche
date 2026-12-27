@@ -109,8 +109,9 @@ the seat and journal. Leave this unset to keep the short-fact worker.
 Core uses `with_short_facts()` to keep the locations needed by remember and
 correct available across sessions. Editable facts and invalidations take
 priority within the shared note budget. Mind skips their delivered or
-corrected source ranges during recall. A correction receipt also retires
-the overlapping evidence for peer reasoning.
+corrected source ranges during recall. A correction also retires claims
+that cite any part of the corrected range and interpretations based on
+those claims, including paraphrased requests at the start of a session.
 
 The trusted launcher can additionally supply `PSYCHE_PEER_POLICY` as JSON.
 This example authorizes one observation. A pattern needs at least one

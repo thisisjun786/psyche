@@ -353,6 +353,7 @@ impl Recall {
             invalidated,
             notes,
             covered,
+            replaced,
         }))
     }
 }
@@ -366,6 +367,7 @@ pub(crate) struct Delivery {
     invalidated: Vec<FactId>,
     pub notes: Vec<Note>,
     pub covered: Vec<(SourceRef, usize, usize)>,
+    pub replaced: Vec<(String, usize, usize)>,
 }
 
 impl Delivery {

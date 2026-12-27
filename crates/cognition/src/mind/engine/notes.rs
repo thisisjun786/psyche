@@ -21,7 +21,7 @@ use psyche_outlets::{
     },
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -68,6 +68,16 @@ impl Withdrawals for Seat<'_> {
     }
 }
 
+// Delivery suppresses only verbatim repetition. A correction also
+// invalidates paraphrases and every interpretation built on them.
+fn corrected(claim: &Claim, replaced: &[(String, usize, usize)]) -> bool {
+    claim.evidence.iter().any(|q| {
+        replaced.iter().any(|(line, start, end)| {
+            q.line.id == *line && (q.start as usize) < *end && *start < q.end as usize
+        })
+    })
+}
+
 impl Engine {
     /// Select whole opening entries, always claims first. The character
     /// budget includes serialized provenance ranges and cannot raise the cap.
@@ -94,6 +104,7 @@ impl Engine {
             cx,
             max_chars.min(Heard::MAX_CHARS),
             vec![],
+            &[],
         )
         .await
     }
@@ -102,7 +113,7 @@ impl Engine {
     // Select editable facts first so a long search result cannot hide their IDs.
     async fn live_notes(&self, input: Request<'_>, cx: &Cx) -> Result<Vec<Note>, PlugError> {
         let Some(facts) = &self.short_facts else {
-            return self.notes(input, cx, Heard::MAX_CHARS, vec![]).await;
+            return self.notes(input, cx, Heard::MAX_CHARS, vec![], &[]).await;
         };
         let (owner, session, words) = match input {
             Request::Opening(i, _) => (&i.owner, &i.session, None),
@@ -123,7 +134,13 @@ impl Engine {
                 });
             }
             let notes = self
-                .notes(input, cx, Heard::MAX_CHARS - used, covered)
+                .notes(
+                    input,
+                    cx,
+                    Heard::MAX_CHARS - used,
+                    covered,
+                    &delivery.replaced,
+                )
                 .await?;
             delivery.notes.extend(notes);
         }
@@ -136,6 +153,7 @@ impl Engine {
         cx: &Cx,
         chars: usize,
         mut covered: Vec<Quote>,
+        replaced: &[(String, usize, usize)],
     ) -> Result<Vec<Note>, PlugError> {
         if stopped(cx) {
             return Ok(vec![]);
@@ -247,8 +265,9 @@ impl Engine {
                         let replaced = rows
                             .iter()
                             .filter(|row| {
-                                row.replaced_by.is_some()
-                                    && !matches!(row.claim.kind, Kind::Reading | Kind::Page)
+                                corrected(&row.claim, replaced)
+                                    || (row.replaced_by.is_some()
+                                        && !matches!(row.claim.kind, Kind::Reading | Kind::Page))
                             })
                             .map(|row| record(row.seq))
                             .collect();
@@ -290,8 +309,9 @@ impl Engine {
                         query.cancel = cx.cancel.clone();
                         query.seat = Some(&seat);
                         query.judge = self.judge.as_deref();
+                        let invalid = self.corrected_claims(owner, replaced).await?;
                         let view = self
-                            .combined(owner, pairs.clone())
+                            .combined(pairs.clone(), invalid)
                             .map_err(|e| PlugError(e.0))?;
                         self.sessions.recall(view.as_ref(), query, deadline).await?
                     }
@@ -344,6 +364,36 @@ impl Engine {
             }
         }
         Ok(vec![])
+    }
+
+    // Search hits can be derived from claims that did not themselves rank.
+    // Resolve the full dependency chain before hydrating any hit or page.
+    async fn corrected_claims(
+        &self,
+        owner: &Owner,
+        replaced: &[(String, usize, usize)],
+    ) -> Result<HashSet<SourceRef>, PlugError> {
+        if replaced.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let lines: HashSet<_> = replaced.iter().map(|(line, ..)| line).collect();
+        let ledger = self.ledger(owner).await.map_err(|e| PlugError(e.0))?;
+        let mut invalid = HashSet::new();
+        for row in &ledger.rows {
+            if row.proposal.kind != super::kind::CLAIM
+                || !row.proposal.made_from.iter().any(|r| lines.contains(&r.id))
+            {
+                continue;
+            }
+            let claim: Claim = serde_json::from_str(&row.proposal.body.0)
+                .map_err(|_| PlugError("invalid claim".into()))?;
+            if corrected(&claim, replaced) {
+                invalid.insert(record(row.seq));
+            }
+        }
+        let invalid = crate::mind::edit::dependents(&ledger.rows, invalid);
+        self.remember(owner, ledger);
+        Ok(invalid)
     }
 
     async fn affected(

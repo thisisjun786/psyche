@@ -12,7 +12,9 @@ to all `true` when the diff is empty or unavailable.
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -281,6 +283,31 @@ def changed_files_from_git(base: str, head: str) -> list[str] | None:
     return [entry for entry in completed.stdout.split("\0") if entry.strip()]
 
 
+def canary_paths(paths: list[str], manifest: str | os.PathLike[str]) -> tuple[str, ...]:
+    """Recover the PR diff from the pinned Scope Canary merge manifest.
+
+    The collector sends diff-tree -m output, which can include changes from
+    main since the PR branched. Its CLI passes only the path list on stdin.
+    """
+    with open(manifest, encoding="utf-8") as stream:
+        merges = json.load(stream)
+    candidates = [row["sha"] for row in merges if row["paths"] == paths]
+    if not candidates:
+        raise ValueError("Scope Canary input does not match the merge manifest")
+    # Repeated changes to the same files can share a path list.
+    diffs = set()
+    for sha in candidates:
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError("Invalid Scope Canary commit")
+        files = changed_files_from_git(f"{sha}^1", sha)
+        if files is None:
+            raise ValueError(f"Cannot read first-parent diff for {sha}")
+        diffs.add(tuple(files))
+    if len(diffs) != 1:
+        raise ValueError("Ambiguous first-parent diffs for Scope Canary input")
+    return diffs.pop()
+
+
 def render_summary(decision: LaneDecision) -> str:
     lines = [
         "### CI Lanes",
@@ -326,7 +353,9 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     if args.stdin:
-        files: Sequence[str] = [line for line in sys.stdin.read().splitlines() if line.strip()]
+        paths = [line for line in sys.stdin.read().splitlines() if line.strip()]
+        manifest = os.environ.get("MERGES_JSON")
+        files: Sequence[str] = canary_paths(paths, manifest) if manifest else paths
     elif args.event == "pull_request":
         git_files = changed_files_from_git(args.base, args.head)
         if git_files is None:

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import tomllib
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from ruamel.yaml import YAML
 
 from scripts.ci import cargo_test_parallel
 from scripts.ci.cargo_test_parallel import _run, binaries, engine_targets, finished, ignored, schedule
+from tests.ci import _gha_expr as gha
 
 
 def test_engine_targets_include_nested_gates_but_exclude_whole_targets(tmp_path: Path) -> None:
@@ -296,14 +298,45 @@ def test_archive_preserves_the_ci_workspace_and_feature_selection(monkeypatch) -
     assert archive == ["cargo", "nextest", "archive", "--locked", *selection, "--archive-file", "ci.tar.zst"]
 
 
-def test_workspace_checks_all_targets_with_test_embed_and_runs_doctests_once():
-    commands = _cargo_commands("rust-workspace")
+@pytest.mark.parametrize("event", ["pull_request", "push", "workflow_dispatch"])
+def test_workspace_runs_all_partitions_and_checks_once(event):
+    job = _JOBS["rust-workspace"]
+    strategy = job["strategy"]
+    assert strategy["fail-fast"] is False
+    assert not job.get("continue-on-error")
+    assert set(strategy["matrix"]) == {"shard"}
+    context = {"github": {"event_name": event}}
+    shards = gha.render(strategy["matrix"]["shard"], context)
+    names, commands = [], []
+    for shard in shards:
+        ctx = {**context, "matrix": {"shard": shard}, "strategy": {"job-total": len(shards)}}
+        names.append(gha.render(job["name"], ctx))
+        for step in job["steps"]:
+            if "run" not in step or not gha.condition(step.get("if"), ctx):
+                continue
+            command = gha.render(step["run"], ctx)
+            if command.startswith(("cargo ", "python3 ")):
+                assert not step.get("continue-on-error")
+                if '"$PARTITION"' in command:
+                    command = command.replace('"$PARTITION"', gha.render(step["env"]["PARTITION"], ctx))
+                commands.append((step["name"], command))
+
     assert "test-embed" in tomllib.loads((_ROOT / "crates/mind-cli/Cargo.toml").read_text())["features"]
-    selection = ["--locked", "--workspace"]
-    feature = ["--features", "psyche-mind-cli/test-embed"]
-    assert ["cargo", "clippy", *selection, "--all-targets", *feature, "--", "-D", "warnings"] in commands
-    assert ["cargo", "nextest", "run", *selection, *feature] in commands
-    assert [args for args in commands if "--doc" in args] == [["cargo", "test", *selection, "--doc"]]
+    expected = [
+        ("Check formatting", "python3 scripts/ci/check_rust_fmt.py"),
+        ("Check dependencies", "cargo deny check"),
+        ("Lint workspace", "cargo clippy --locked --workspace --all-targets --features psyche-mind-cli/test-embed -- -D warnings"),
+        ("Test workspace doctests", "cargo test --locked --workspace --doc"),
+    ]
+    run = "cargo nextest run --locked --workspace --features psyche-mind-cli/test-embed"
+    if event == "pull_request":
+        assert len(set(names)) == len(names) == 4
+        expected.extend(("Test workspace partition", f"{run} --partition hash:{i}/4 --no-tests fail")
+                        for i in range(1, 5))
+    else:
+        assert names == ["Rust workspace"]
+        expected.append(("Test workspace", run))
+    assert Counter(commands) == Counter(expected)
 
 
 @pytest.mark.parametrize(("partition", "extra"), [(None, []), ("hash:1/2", ["--workspace"])])

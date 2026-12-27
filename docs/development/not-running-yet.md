@@ -9,7 +9,7 @@ When a missing check starts running, update this page and its workflow in the sa
 | What | Why | When it comes back |
 | --- | --- | --- |
 | `core/` | It includes texts and data of LINA, so it is named under `exclude` in `Cargo.toml` | When these places are cut |
-| Live rollback rehearsal | The source-pinned status trial passed. Running the whole repair, including the token merge and second dispatch, still needs a protected trial branch and Actions PR creation enabled | Verify on the trial branch before rollout |
+| Live rollback rehearsal | [The protected trial](https://github.com/thisisjun786/psyche/actions/runs/51929272411) covered three checks. The current four-check recovery path runs against local merge histories and recorded Actions responses | Rehearse the four checks on a protected trial branch |
 | Dependabot | No update configuration is installed. Rust workspace already checks dependency licenses with `cargo deny check` | Configure updates for Psyche's own manifests |
 
 ## Cradle

@@ -176,4 +176,5 @@ def test_script_suite_runs_without_exclusions_in_the_step_used_for_rollback():
     assert "if" not in step and not step.get("continue-on-error")
     commands = [line.strip() for line in step["run"].splitlines()]
     assert "python3 -m pytest scripts/ci/test_public_names.py" in commands
-    assert "python3 -m pytest tests/ci/" in commands
+    assert "python3 -m pytest -n 4 --dist worksteal tests/ci/" in commands
+    assert "python3 -m pytest tests/ci/scope_canary_report.py" in commands

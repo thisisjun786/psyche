@@ -99,12 +99,22 @@ async fn start(
     window: Option<u64>,
     steps: Vec<Step>,
 ) -> (Live, Arc<Scenario>, Arc<Counts>) {
+    start_with_store(path, format, window, steps, std::convert::identity).await
+}
+
+async fn start_with_store<S: Store + 'static>(
+    path: &Path,
+    format: Format,
+    window: Option<u64>,
+    steps: Vec<Step>,
+    wrap: fn(Counted) -> S,
+) -> (Live, Arc<Scenario>, Arc<Counts>) {
     let how = if path.exists() {
         How::Resume
     } else {
         How::Create
     };
-    let (mut parts, script, counts) = fixture(
+    let (mut parts, script, counts) = fixture_with_store(
         path,
         Scenario {
             format,
@@ -114,6 +124,7 @@ async fn start(
             release: Notify::new(),
         },
         path.ends_with("ask"),
+        wrap,
     );
     parts.context_window = window;
     let mut settings = opening("read");

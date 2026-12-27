@@ -4,6 +4,8 @@ mod common;
 mod compact_mask;
 #[path = "live/instructions.rs"]
 mod instructions;
+#[path = "common/paused.rs"]
+mod paused;
 #[path = "live/rebuild_mask.rs"]
 mod rebuild_mask;
 
@@ -221,15 +223,29 @@ async fn through_end(events: &mut Events) -> Vec<Event> {
 }
 
 fn parts(dir: &tempfile::TempDir, model: Arc<Script>) -> Parts {
+    parts_with_store(dir, model, std::convert::identity)
+}
+
+fn parts_with_store<S: psyche_outlets::Store + 'static>(
+    dir: &tempfile::TempDir,
+    model: Arc<Script>,
+    wrap: fn(FileStore) -> S,
+) -> Parts {
     let folder = dir.path().to_owned();
     let store = move |key: &SessionKey| {
-        FileStore::open(folder.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
+        FileStore::open(folder.join(&key.name))
+            .map(wrap)
+            .map_err(|e| StoreError::Unsure(e.to_string()))
     };
     Parts::new(model, Gate::new(Box::new(Deny)), store)
 }
 
 fn runtime(dir: &tempfile::TempDir, model: Arc<Script>) -> Icarus {
     Icarus::new(parts(dir, model))
+}
+
+fn paused_runtime(dir: &tempfile::TempDir, model: Arc<Script>) -> Icarus {
+    Icarus::new(parts_with_store(dir, model, paused::PausedStore))
 }
 
 fn key() -> SessionKey {
@@ -527,7 +543,7 @@ async fn retry_schedule_doubles_caps_and_honors_provider_hints() {
     });
     let mut settings = opening();
     settings.grant.limits.retries = 9;
-    let live = runtime(&dir, model.clone())
+    let live = paused_runtime(&dir, model.clone())
         .open(key(), settings, How::Create, None)
         .await
         .unwrap();
@@ -566,7 +582,7 @@ async fn retry_wait_stops_without_advancing_time() {
             after_ms: Some(300_000),
         })]
     });
-    let live = runtime(&dir, model.clone())
+    let live = paused_runtime(&dir, model.clone())
         .open(key(), opening(), How::Create, None)
         .await
         .unwrap();
@@ -649,7 +665,7 @@ async fn reopen_retry_waits_only_the_remaining_time() {
             }
         });
         let start = tokio::time::Instant::now();
-        let live = runtime(&dir, model.clone())
+        let live = paused_runtime(&dir, model.clone())
             .open(key(), settings, How::Resume, None)
             .await
             .unwrap();
@@ -677,7 +693,7 @@ async fn provider_backoff_survives_a_cut_at_the_failed_reply() {
         })],
         _ => reply(turn),
     });
-    let app = runtime(&dir, model.clone());
+    let app = paused_runtime(&dir, model.clone());
     let live = app.open(key(), opening(), How::Create, None).await.unwrap();
     let mut events = live.events();
     live.say("first", Delivery::Immediate).await.unwrap();

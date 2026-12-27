@@ -4,6 +4,9 @@ use psyche_record::{Begun, tools::*};
 use psyche_types::How as Outcome;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
+#[path = "../common/paused.rs"]
+mod paused;
+
 async fn finish(parts: Parts, settings: Opening) {
     finish_with(parts, settings, How::Create).await;
 }
@@ -101,7 +104,9 @@ async fn child_deadline_covers_retries_and_frees_the_parent() {
     let root = dir.path().to_owned();
     let model = Arc::new(SlowChild::default());
     let parts = Parts::new(model.clone(), Gate::new(Box::new(Policy)), move |key| {
-        FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
+        FileStore::open(root.join(&key.name))
+            .map(paused::PausedStore)
+            .map_err(|e| StoreError::Unsure(e.to_string()))
     });
     let mut settings = opening(dir.path());
     settings.grant.limits.ms = 2000;

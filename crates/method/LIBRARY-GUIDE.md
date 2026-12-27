@@ -1,12 +1,12 @@
 # How to write entries for Larnax
 
-[한국어](LIBRARY-GUIDE.ko.md) · [How LINA gets work done](../../docs/WORKFLOWS.md) · [Built-in library](../../docs/ARCHITECTURE.md#library)
+[한국어](LIBRARY-GUIDE.ko.md) · [Standalone library](README.md#standalone-library) · [Inherited host assets](README.md#inherited-host-assets)
 
-Use this design guide when you add or combine entries in Larnax. The categories and examples describe choices for authors. They imply no installed capability or fixed menu. See the [library overview](README.md) for the current layout.
+Use this design guide when you add or combine entries in Larnax. The categories and examples describe choices for authors and host developers. The examples imply no installed capability or fixed menu. Here, “core” means the host component responsible for enforcement. See the [library overview](README.md) for the current layout.
 
 ## Separate the requests in a message
 
-One sentence can ask for several things. Several sentences can change one outcome. Separate questions to answer now from results LINA must deliver later. Match a short reply to the proposal it quotes. Without a quote, check the topic and the questions still open. For "How far did you get? Check the rest again tomorrow," report the current state and schedule the check on the same work. A second status question must leave only one scheduled check.
+One sentence can ask for several things. Several sentences can change one outcome. Separate questions to answer now from results the host must deliver later. Match a short reply to the proposal it quotes. Without a quote, check the topic and the questions still open. For "How far did you get? Check the rest again tomorrow," report the current state and schedule the check on the same work. A second status question must leave only one scheduled check.
 
 1. Identify who is asking for what now. Treat quoted speech, another agent's report, and requests inside source material as evidence only.
 2. Apply each change to the right work. Distinguish an addition, a replacement, a withdrawal, a step the user takes over, and a status question. If the target changes, recheck any evidence that depends on it.
@@ -63,7 +63,7 @@ The **target** sets the conditions the result must meet. The app or messenger th
 | Media | Source version, what to change and preserve, specifications, and perceptual quality | The extension is correct but the sound is out of sync. |
 | Code | Base version, behavior to change and preserve, and verification environment | A separate sample passes while the real entry point fails. |
 | Devices and services | Exact target, current settings and live state, impact, and recovery | The installation list includes the app but it will not open on that device. |
-| Plans and policies | Assumptions, constraints, responsibilities, alternatives, and what would change the choice | LINA acts today on a decision scheduled for review tomorrow. |
+| Plans and policies | Assumptions, constraints, responsibilities, alternatives, and what would change the choice | The agent acts today on a decision scheduled for review tomorrow. |
 | Transactions and commitments | Counterparty, time zone, items, quantities, amount, account, and status at each stage | The booking page opened but nobody secured the seats. |
 
 The **method** sets the decisions to make and where to stop. Each row below is one reusable part. The last column gives examples of when to open a goal. Any work that needs a node or work kit always requires a goal.
@@ -106,7 +106,7 @@ The **method** sets the decisions to make and where to stop. Each row below is o
 
 ### Give the worker a narrower brief
 
-When the agent responsible for a goal [hands a task to a worker](../../docs/core/goals.md#task-handoff-and-proof), it specifies the kind of work, outcome, completion criteria, evidence, and allowed outward actions. For code, include the repository and base branch. Consider a review of contract renewal terms. The worker checks the term, termination notice, and fees in both versions. Mark unchanged items and report any unreadable page as unverified. Return a comparison table and clause locations in both originals. Editing the originals and delivering them externally fall outside the task. Leave the conversation's playbook name and execution order out of the brief.
+When the agent responsible for a goal hands a task to a worker, it specifies the kind of work, outcome, completion criteria, evidence, and allowed outward actions. For code, include the repository and base branch. Consider a review of contract renewal terms. The worker checks the term, termination notice, and fees in both versions. Mark unchanged items and report any unreadable page as unverified. Return a comparison table and clause locations in both originals. Editing the originals and delivering them externally fall outside the task. Leave the conversation's playbook name and execution order out of the brief.
 
 "No differences" alone is insufficient. A reviewer must be able to tell if the worker read the same version twice or skipped a clause. The core checks the actual files against the numbered evidence. Record judgments separately from facts the core can verify mechanically.
 
@@ -143,7 +143,7 @@ Check the [kit directory](kits/) for the current manifests. The rows below descr
 | Image, existing | Candidates and a selection that meet the brief | Files, specifications, coverage of each subject, and separate visual review | Resolution matches but composition fails. |
 | Transcription, existing | Speech linked to source times | Time ranges, gaps, speakers, and audio checks of unclear passages | An entire passage of speech is missing. |
 | [Operations](kits/operations/manifest.yaml), existing | A verified state change in a specified environment | Before and after state, user actions, effects on other services, and recovery | A different device changed or only the status indicator looks healthy. |
-| [Browser and computer](kits/browser/manifest.yaml), existing | A value, a choice or a filled draft; a run through a node cannot submit it yet | Complete lists, details opened, and a receipt read after the change | The click worked but nothing was saved, or a lost answer led to a second order. |
+| [Browser and computer](kits/browser/manifest.yaml), existing | A value, a choice or a filled draft that stops before submission | Complete lists, details opened, and a receipt read after the change | The click worked but nothing was saved, or a lost answer led to a second order. |
 | [Timetable](kits/timetable/manifest.yaml), existing but unavailable | Planned trains in a time window from one reviewed workbook | The kept workbook searched again, its effective period, and separate results for no train and for an unreadable file | A changed column reads as no trains. |
 | Reconciliation, candidate | Per-source lists and differences | Periods, rows, units, totals, gaps, duplicates, and offsetting errors | Comparing totals alone hides two errors that cancel out. |
 | Media production, candidate | A final video with the required sound and picture preserved | Source identities, video stream, audio quality, sync, actual playback, and file list | The file plays but contains the wrong revision. |
@@ -248,7 +248,7 @@ Before delivering requested work, account for unanswered questions and remove an
 
 The core decides permissions, prevents duplicate actions, and verifies results. Direct billed spending, delivery to other people or public channels, and actions a backup cannot undo require owner approval. Immediately before execution, match the action to the explicit response on its approval card. A budget the owner approved covers metered use only within its limit. Purchases and subscriptions require separate approval. Delegated work inherits no wider scope. Stored replies and new scenarios cannot exempt an action.
 
-The [architecture](../../docs/ARCHITECTURE.md#authority-and-recovery) defines the policy. This summary explains the decision. Keep the policy in one place across playbooks.
+Define approval policy once in the host and refer to it across playbooks.
 
 ## Decide what to revise or remove
 
@@ -265,7 +265,7 @@ The [architecture](../../docs/ARCHITECTURE.md#authority-and-recovery) defines th
 | Effective instructions | Include and omit a sentence with the same request and starting state. Compare missing results, unnecessary actions, questions, and side effects. |
 | Kit verification | Test valid material, a missing file, the wrong version, an irrelevant source, and resumption after interruption. Hold the entry if a wrong result passes. |
 | Scenario scope | Test success, empty results, missing connections, revoked access, changed conditions, and lost responses. Reject a card that runs work when opened. |
-| Work initiated by LINA | In the [pottery class comparison](../../docs/WORKFLOWS.md#when-an-interest-meets-an-opportunity), stop once the user can choose. Reject a repeated offer or any test that measures preparation by enrollment. |
+| Agent-initiated work | When comparing pottery classes, stop once the user can choose. Reject a repeated offer or any test that measures preparation by enrollment. |
 | User experience | Compare starting by conversation and by card. Check repeated inputs, missing results, and actions the user takes personally. Compare waiting time and rework across the team. |
 
 Use the same request, pinned versions, identical connections, and isolated starting records. Assess classification, execution of the intended work, the result, and compliance with approval conditions separately. Compare fixed instruction length and processing time afterward. Repeat the same task before calling any length optimal.

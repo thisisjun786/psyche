@@ -40,23 +40,21 @@ fn products_share_only_the_common_rules() {
 }
 
 #[test]
-fn lina_preserves_the_three_original_sections_and_identity_byte_for_byte() {
-    // #29. The original product places the shared rules at lines 18–23.
-    let how = include_str!("../base/how-lina-works.md").trim();
-    let talk = include_str!("../base/talking-to-the-person.md").trim();
-    let cards = include_str!("../base/cards-and-questions.md").trim();
-    let before = how.lines().take(17).collect::<Vec<_>>().join("\n");
-    let after = how.lines().skip(23).collect::<Vec<_>>().join("\n");
+fn product_rules_preserve_the_three_sections_and_identity_byte_for_byte() {
+    let before = "Report the tide first.";
+    let after = "Check the harbor log.";
+    let talk = "Ask for the destination.";
+    let cards = "List each route separately.";
+    let shared = include_str!("../shared.md").trim();
     let rules = format!("{before}\n{{{{shared}}}}\n{after}\n\n{talk}\n\n{cards}");
     let tools = ["todo_open", "remember", "search", "work_list", "calculate"];
     let agent = Definition {
-        product: "LINA",
         rules: &rules,
         needs: &tools,
         ..HARBOR
     };
     let expected = format!(
-        "{how}\n\n{talk}\n\n{cards}\n\nYou are Buoy, a LINA agent.\nYour domain: Check sailing routes.\n\nAddress the reader as Skipper.\nCompare departures with tide tables."
+        "{before}\n{shared}\n{after}\n\n{talk}\n\n{cards}\n\nYou are Buoy, a Harbor agent.\nYour domain: Check sailing routes.\n\nAddress the reader as Skipper.\nCompare departures with tide tables."
     );
     assert_eq!(
         agent.compile(&tools).unwrap().as_bytes(),

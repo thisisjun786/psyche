@@ -2,7 +2,7 @@
 
 > [Record ownership](../../docs/development/modules.md#record-ownership)
 
-Pure cognition logic owned by the `cognition-engine` product module. This crate has no dependency on `core`, `storage-engine`, `behavior-engine`, or `world-engine` (`contracts/module-graph.json`).
+`psyche-cognition` implements Moirai. It uses the shared types and Outlets and runs independently of Psyche Core, Mnemosyne, Pieria and Cradle.
 
 ## Contents
 
@@ -86,7 +86,7 @@ actually sent. Verification can only select from the draft. A test substitutes
 two scripted calls and runs the same crash and competing-worker cases. Neither
 strategy opens a session. The step keys, receipts and recall format stay fixed.
 
-Clone one `Recall` into the opening, heard and ended outlets. Opening returns
+Clone one `Recall` into the opening, heard and ended Outlets. Opening returns
 standing facts, the newest six within the size limit. Everything saved with
 `remember` is standing, so many later facts can push out an older request.
 Heard ignores common words and matches whole words or the

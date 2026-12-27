@@ -4,17 +4,17 @@
 
 <p align="center">
   <a href="#how-it-fits-together">How it fits together</a> ·
-  <a href="#outlets-and-plugs">Outlets and plugs</a> ·
+  <a href="#outlets-and-plugs">Outlets and Plugs</a> ·
   <a href="#what-exists-today">What exists today</a> ·
   <a href="docs/decisions/README.md">Decisions</a>
 </p>
 
 Psyche is a collection of agent systems. The aim is for each part to work on its own so you can take only the ones you need. Today Icarus runs agents on its own, written in Rust, and Pieria, Moirai and Cradle each plug into it. Each of the three works without the other two. Older parts still depend on the original core.
 
-The built-in example, **Psyche Core**, connects the parts into one working agent: the `psyche` command. You can talk to it line by line, run a single request or drive it from another program. A full-screen terminal app is planned.
+The built-in example, **Psyche Core**, connects the parts into one working agent: the `psyche` command. You can talk to it line by line, run a single request or drive it from another program. For a full-screen session, run `psyche-terminal`.
 
 > [!WARNING]
-> **Under construction.** The code has moved here from [LINA](https://github.com/lina-system/lina), the product it grew up in. There is no release yet, and formats and commands may still change. [What exists today](#what-exists-today) says how far each part is.
+> **Under construction.** There is no release yet, and formats and commands may still change. [What exists today](#what-exists-today) says how far each part is.
 
 ## Try it
 
@@ -24,7 +24,7 @@ You need Rust, the address and key of a model gateway, and a checkout of this re
 cargo install --locked --path crates/tools && cargo install --locked --path apps/psyche-core
 ```
 
-This installs `psyche` and its helper `psyche-worker`. The [guide to Psyche Core](apps/psyche-core/README.md) covers the settings and the first conversation.
+This installs `psyche`, `psyche-terminal` and the helper `psyche-worker`. The [module map](docs/development/modules.md#first-public-release) lists the package names planned for the first public release. The [guide to Psyche Core](apps/psyche-core/README.md) covers the settings and the first conversation.
 
 ## How it fits together
 
@@ -44,18 +44,18 @@ This installs `psyche` and its helper `psyche-worker`. The [guide to Psyche Core
 
 RIYA stands for *Routing Intelligence, Yielding Access*. It never picks a model or an account by itself. That is for the core to decide.
 
-Each product has one core. It decides who the agent is, which engines to use, what to allow, what to keep as fact and what to show on screen. The **core slot** is the contract for connecting those parts. You will be able to replace Psyche Core with your own core without changing the engines.
+Each product has one core. It decides who the agent is, which engines to use, what to allow, what to keep as fact and what to show on screen. The **Core Slot** is the contract for connecting those parts. You will be able to replace Psyche Core with your own core without changing the engines.
 
-## Outlets and plugs
+## Outlets and Plugs
 
-An **outlet** is a place to plug in at one moment of an agent's work, such as before it starts or when it calls a tool. A **plug** is what you put there to make the agent work in your way.
+An **Outlet** is a place to plug in at one moment of an agent's work, such as before it starts or when it calls a tool. A **Plug** is what you put there to make the agent work in your way.
 
-The runtime already has outlets for its own work. We are building the rest: outlets for an agent that has a life, such as the start of its day, a long silence or a change of heart, and one way to register and test every plug.
+For example, Pieria supplies instructions when a session opens. The [Outlet guide](crates/outlets/README.md) shows how to register and test a Plug and what happens when it misses a deadline.
 
-Safety will not be a plug. With every plug taken out, these must still hold.
+The core enforces these rules even when no Plug is installed.
 
 - An act that needs a decision and has none is refused.
-- A stop ends the work a core holds, and no plug can delay it.
+- A stop ends the work a core holds. No Plug can delay it.
 - Every session names its product, its person and its agent. Without a name it does not open.
 - When nobody knows whether an outside act finished, it is checked, and it is not repeated without asking.
 
@@ -63,7 +63,7 @@ Safety will not be a plug. With every plug taken out, these must still hold.
 
 One question decides: would another product need it just as it is? If so, it belongs to Psyche. If not, it belongs to the product.
 
-Psyche keeps a session going. Conversations, goals, workers, accounts, apps and the use of several computers belong to the product. LINA is one such product, and it is not a special case: when it needs something Psyche lacks, Psyche gains it in a form that every product can use.
+Psyche keeps a session going. Conversations, goals, workers, accounts, apps and the use of several computers belong to the product. When a product needs something Psyche lacks, Psyche gains it in a form that every product can use.
 
 ## What exists today
 
@@ -72,14 +72,14 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | Part | Today |
 | --- | --- |
 | **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. |
-| **Pieria** | [`crates/behavior/`](crates/behavior/) compiles agent instructions from product definitions and holds the [three base prompts](crates/behavior/base/) used by LINA. It plugs into Icarus |
-| **Moirai** | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a plug and a worker for Icarus. It also holds the trust ranking, the ontology rules and the packing of memories. The older database-backed interpretation lives beside the crate and still uses core |
+| **Pieria** | [`crates/behavior/`](crates/behavior/README.md) compiles product definitions into instructions and supplies context through Icarus Outlets. |
+| **Moirai** | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the trust ranking, the ontology rules and the packing of memories. The older database-backed interpretation lives beside the crate and still uses core |
 | **Cradle** | [`crates/world/`](crates/world/README.md) moves meetings and days of characters forward, as a worker for Icarus. The older simulation beside it still uses core |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
-| **Larnax** | [`crates/method/`](crates/method/README.md) holds the reviewed workflows, kits and skills. Its `crates/method/src/` folder holds the code that selects them |
+| **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
 | **RIYA** | [`model-gateway/`](model-gateway/README.md) describes the planned gateway. For now Psyche connects to Magpie with an address and a key |
-| **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) is the `psyche` command. It is a first version: the engines do not pass work to each other yet. `core/` holds older parts: memory, World, permission, records, policy, model connections and backup. These parts came from LINA's core. They do not build yet, and some files still mix in what is LINA's |
-| **Terminal** | [`terminal/`](terminal/README.md) describes the planned screen for Psyche Core. The agent can have a life and feelings of its own. You will be able to turn either off |
+| **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) is the `psyche` command. It is a first version: the engines do not pass work to each other yet. `core/` holds older parts: memory, World, permission, records, policy, model connections and backup. They are excluded from the workspace. |
+| **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 
 ## Why it is built this way
 
@@ -92,8 +92,8 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 ## Licence
 
-The [MIT licence](LICENSE) covers all of LINA's work except `core/` and `apps/psyche-core/`, the directory of **Psyche Core**. Both directories fall under the [Sustainable Use License 1.0](core/LICENSE), except for ten MIT-marked engine files in `core/`. Third-party material keeps its own terms.
+The [MIT licence](LICENSE) covers Psyche's own code and text except `core/` and `apps/psyche-core/`, the directory of **Psyche Core**. Both directories fall under the [Sustainable Use License 1.0](core/LICENSE), except for ten MIT-marked engine files in `core/`. Third-party material keeps its own terms.
 
-Icarus, Moirai, Cradle, the published SQL migrations and the slot where you plug in your own core are MIT licensed. Companies may use Psyche Core, the built-in example and terminal app, internally. Nobody may sell it or offer it as a paid service.
+Icarus, Moirai, Cradle, the published SQL migrations and the Core Slot are MIT licensed. Companies may use Psyche Core, the built-in example and terminal app, internally. Nobody may sell it or offer it as a paid service.
 
 See [licences and notices](docs/licenses.md).

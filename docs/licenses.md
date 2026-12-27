@@ -1,22 +1,21 @@
 # Licences and notices of inherited sources
 
-The [MIT licence](../LICENSE) covers all of LINA's work, including the slot where a product plugs
-in its core, except for `core/` and `apps/psyche-core/` (Psyche Core).
+The [MIT licence](../LICENSE) covers Psyche's own code and text, including the Core Slot, except for `core/` and `apps/psyche-core/` (Psyche Core).
 The [Sustainable Use License 1.0](../core/LICENSE) covers both directories except for ten
 MIT-marked engine files in `core/`. Third-party material keeps its own terms and notices.
 
 Some parts of the tree came from another project. This page
-has one row for each such part (a slice): where it is, where it came from, its licence, the notice files LINA keeps
+has one row for each such part (a slice): where it is, where it came from, its licence, the notice files Psyche keeps
 for it, and which release archive must carry them. `scripts/ci/check_ported_notices.py` reads this page and
 [`LICENSES/release-notices.txt`](../LICENSES/release-notices.txt) in the Checks job and fails when they and the tree
 disagree.
 
-This page is a record of what the tree holds and what LINA does about it. It is not legal advice.
+This page is a record of what the tree holds and what Psyche does about it. It is not legal advice.
 
 ## Licence policy
 
-The [MIT licence](../LICENSE) covers LINA's own code and text outside the two directories below, including Moirai,
-Cradle, LINA's changes to Icarus, and the published SQL migrations in `crates/storage/postgres/migrations/`.
+The [MIT licence](../LICENSE) covers Psyche's own code and text outside the two directories below, including Moirai,
+Cradle, Icarus, and the published SQL migrations in `crates/storage/postgres/migrations/`.
 The migration files retain their original bytes and checksums. The LCM-X attribution below still applies.
 Keep the copyright and permission notice with copies or substantial portions of MIT material.
 
@@ -73,11 +72,11 @@ How to read the columns:
 
 - **Paths** are the files of the slice. A path that ends in `/` is a folder and everything below it.
 - **Notice files** are the files that hold the licence text or the credit. Each must exist.
-- **Source offer** says whether the source's licence makes LINA offer source code to those who get a binary. No
-  slice does, and LINA's own licence asks for no source offer either; the public repository holds the source.
-- **Ships in** names the release archives that hold code of the slice: `lina-server` or `repository only`.
+- **Source offer** says whether the source's licence requires Psyche to offer source code to those who get a binary. No
+  slice does. Psyche’s own licence requires no source offer either. The public repository holds the source.
+- **Ships in** records the inherited archive identifier used by the notice checker. A slice marked `repository only` has no entry in that archive.
 
-## LINA's own licence files
+## Psyche's own licence files
 
 | Path | What it is |
 | --- | --- |
@@ -85,17 +84,17 @@ How to read the columns:
 | `core/LICENSE` | The Sustainable Use License 1.0 and the core exceptions. |
 | `apps/psyche-core/LICENSE` | Sustainable Use License 1.0 for Psyche Core. |
 | `LICENSES/` | The licence texts the slices above name, and the release list. |
-| `README.md` | Names the inherited sources for a reader of the repository. |
+| `README.md` | Links to the licence policy and notices. |
 | `docs/licenses.md` | This page. |
 | `scripts/ci/check_ported_notices.py`, `tests/ci/test_release_notices.py` | The check and its tests, which spell the words they look for. |
 
-## What a release archive carries
+## Inherited archive notices
 
 [`LICENSES/release-notices.txt`](../LICENSES/release-notices.txt) lists the files for each
 inherited archive name. [The copy script](../scripts/release/add_notices.sh) keeps their
 repository paths under `licenses/` so files with the same name stay separate.
 
-`lina-server` carries the root MIT licence, `core/LICENSE`, the Hermes and LCM-X notices,
+The inherited server archive carries the root MIT licence, `core/LICENSE`, the Hermes and LCM-X notices,
 the four files in the Work-instruction skills row and the additional dependency and
 interface notices listed for that archive.
 

@@ -864,6 +864,14 @@ fn only_the_note_of_a_day_is_taken_out_of_a_step() {
     let s = setting();
     let label = "Read today's label (Written on paper) aloud.";
     assert_eq!(ask::undated(label), label);
+    for inside in [
+        "2026-03-02 Pier 10:00",
+        "0000000000 shelf 08:00",
+        "2026-13-02 Monday 10:00",
+    ] {
+        let label = format!("Read the label (Written on {inside}) aloud.");
+        assert_eq!(ask::undated(&label), label);
+    }
     let noted = ask::dated(&s, label.into(), MIDNIGHT);
     assert_ne!(noted, label);
     assert_eq!(ask::undated(&noted), label);
@@ -903,6 +911,33 @@ fn only_the_day_differs_when_nothing_else_was_said() {
             "오늘 표시 카드를 든다.",
             "어제 표시이따 카드를 든다.",
             false,
+        ),
+        (
+            "Read today's card marked 'Now'.",
+            "Read yesterday's card marked 'Then'.",
+            false,
+        ),
+        (
+            "Read today's card marked Now.",
+            "Read yesterday's card marked Then.",
+            false,
+        ),
+        (
+            "Now read the boys' card.",
+            "Then read the boys' card.",
+            true,
+        ),
+        ("오늘 ‘금’을 쓴다.", "어제 ‘이따금’을 쓴다.", false),
+        ("오늘 ‘시’를 쓴다.", "어제 ‘아까시’를 쓴다.", false),
+        (
+            "오늘 ‘할 일 오늘’ 쪽지를 든다.",
+            "어제 ‘할 일 어제’ 쪽지를 든다.",
+            false,
+        ),
+        (
+            "오늘 ‘할 일’ 쪽지를 든다.",
+            "어제 ‘할 일’ 쪽지를 든다.",
+            true,
         ),
     ] {
         assert_eq!(ask::only_the_day_differs(old, new), same, "{old} {new}");

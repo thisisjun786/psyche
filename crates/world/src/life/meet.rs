@@ -199,30 +199,38 @@ fn soonest(setting: &Setting, r: &Running, until: Ms, next: &Next) -> Next {
     }
 }
 
-/// What they agreed on in lines that are still there. Without the last word about a plan the
-/// one before it counts.
+/// What they agreed on in lines that are still there, in the order they agreed on it. Without
+/// the last word about a plan the one before it counts.
 pub(super) fn standing(setting: &Setting, before: &Life, close: &Close) -> Vec<(usize, Offer)> {
-    let kept = close.agreed.iter().cloned().enumerate();
-    let mut kept: Vec<_> = kept
-        .filter(|(_, o)| stands(setting, before, close, o))
-        .collect();
-    let running = before.meeting.as_ref();
-    if let Some(r) = running.filter(|r| r.open.meeting == close.meeting) {
-        for offer in agreed(setting, before, r, close.until) {
-            if offer.plan.is_some() && kept.iter().all(|(_, k)| k.plan != offer.plan) {
-                kept.push((close.agreed.len(), offer));
-            }
-        }
-    }
-    kept
-}
-
-/// Whether the lines in which they agreed on it are still there.
-fn stands(setting: &Setting, before: &Life, close: &Close, offer: &Offer) -> bool {
+    let recorded = close.agreed.iter().cloned().enumerate();
     let running = before.meeting.as_ref();
     let Some(r) = running.filter(|r| r.open.meeting == close.meeting) else {
-        return true;
+        return recorded.collect();
     };
+    let said = answers::agreements(&r.turns);
+    let mut kept: Vec<_> = recorded
+        .filter_map(|(n, offer)| Some((stands(setting, r, close, &said, &offer)?, n, offer)))
+        .collect();
+    for offer in agreed(setting, before, r, close.until) {
+        if offer.plan.is_some()
+            && kept.iter().all(|(_, _, k)| k.plan != offer.plan)
+            && let Some(place) = said.iter().position(|o| o.plan == offer.plan)
+        {
+            kept.push((place, close.agreed.len(), offer));
+        }
+    }
+    kept.sort_by_key(|(place, ..)| *place);
+    kept.into_iter().map(|(_, n, offer)| (n, offer)).collect()
+}
+
+/// Where in what they said this agreement still is, if its lines are there.
+fn stands(
+    setting: &Setting,
+    r: &Running,
+    close: &Close,
+    said: &[Offer],
+    offer: &Offer,
+) -> Option<usize> {
     let same = |a: &Offer, b: &Offer| (&a.plan, &a.aim, a.over) == (&b.plan, &b.aim, b.over);
     let dated = |said: &Offer, kept: &Offer| {
         same(said, kept)
@@ -235,9 +243,7 @@ fn stands(setting: &Setting, before: &Life, close: &Close, offer: &Offer) -> boo
     let undated = |said: &Offer| {
         offer.next.is_none() && same(said, offer) && !close.agreed.iter().any(|k| dated(said, k))
     };
-    answers::agreements(&r.turns)
-        .iter()
-        .any(|said| dated(said, offer) || undated(said))
+    said.iter().position(|o| dated(o, offer) || undated(o))
 }
 
 fn close(setting: &Setting, life: &Life, r: &Running) -> Close {

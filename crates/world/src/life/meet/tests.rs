@@ -760,6 +760,46 @@ fn without_the_last_word_the_one_before_it_counts() {
 }
 
 #[test]
+fn what_is_left_of_a_talk_counts_as_if_nothing_else_was_said() {
+    let mut s = setting();
+    s.rules.turns = 6;
+    s.promises = [5, 7]
+        .map(|hours| Promise {
+            agents: vec!["kite".into(), "reed".into()],
+            aim: "Read the gauge.".into(),
+            next: Next {
+                at: AT + hours * HOUR,
+                place: "pier".into(),
+                what: "Reads the gauge.".into(),
+            },
+            since: MIDNIGHT,
+        })
+        .into();
+    let first = start(&s);
+    let mut l = first.clone();
+    // The first two collide, so their order decides which one the day holds.
+    for (n, plan, minutes) in [(1, 0, 120), (3, 1, 150), (5, 0, 240)] {
+        let mut moved = offer(AT + minutes * MINUTE, "pier");
+        moved["offer"]["plan"] = json!(format!("promise#{plan}"));
+        speak(&s, &mut l, moved);
+        speak(&s, &mut l, answer(n, true));
+    }
+    let turns = l.meeting.as_ref().unwrap().turns.clone();
+    let end = finish(&s, &l);
+    for gone in 0..6 {
+        let mut left = first.clone();
+        for (_, t) in turns.iter().enumerate().filter(|(i, _)| *i != gone) {
+            push(&s, &mut left, &Body::Turn(t.clone()));
+        }
+        let kept = standing(&s, &left, &end).into_iter().map(|(_, o)| o);
+        let r = left.meeting.as_ref().unwrap();
+        let afresh = agreed(&s, &left, r, end.until);
+        assert_eq!(kept.collect::<Vec<_>>(), afresh, "without line {gone}");
+        assert_eq!(afresh.len(), 2 - usize::from((2..4).contains(&gone)));
+    }
+}
+
+#[test]
 fn even_the_highest_turn_limit_can_be_counted_down() {
     let mut s = setting();
     s.rules.turns = u32::MAX;

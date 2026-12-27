@@ -118,23 +118,24 @@ impl Engine {
         let owner = &policy.owner;
         let now = policy.now;
         let sources = self.peer_sources(policy, ledger, moment(now)).await?;
-        for (seq, original) in sources.originals {
+        for original in sources.originals.into_values() {
             let mut key = original.key;
-            let feelings = policy.feelings;
-            // A traits-only abstention must not settle a later, broader pass.
-            if !pending(ledger, &key, policy.retry)
-                || sources.deductions.values().any(|d| d.support.claim == seq)
-            {
+            // A traits-only receipt settles just that facet. On opt-in the
+            // same original may support affect, but not a second trait.
+            if !pending(ledger, &key, policy.retry) {
                 continue;
             }
-            let mut kinds = vec!["trait"];
-            if feelings {
-                kinds.extend(["taste", "feeling", "relationship"]);
+            let traits = format!("{key}/traits");
+            let mut kinds = Vec::new();
+            if pending(ledger, &traits, policy.retry) {
+                kinds.push(Facet::Trait);
+            }
+            if policy.feelings {
+                kinds.extend([Facet::Taste, Facet::Feeling, Facet::Relationship]);
+            } else if kinds.is_empty() {
+                continue;
             } else {
-                key.push_str("/traits");
-                if !pending(ledger, &key, policy.retry) {
-                    continue;
-                }
+                key = traits;
             }
             let target = original.target.name(owner).to_owned();
             let support = original.support;
@@ -157,8 +158,8 @@ impl Engine {
                     else {
                         return Ok(vec![no_pattern(now, &basis, vec![])]);
                     };
-                    if !feelings && observation.kind != Facet::Trait {
-                        return Err(error("affective observation disabled"));
+                    if !kinds.contains(&observation.kind) {
+                        return Err(error("observation outside the requested facets"));
                     }
                     let d = Deduction {
                         target: target.clone(),

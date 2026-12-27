@@ -301,6 +301,62 @@ fn disabled_feelings_do_not_write_private_moods_or_consume_the_opt_in_pass() {
     assert!(answer(&engine, "tea", true).is_none());
 }
 
+#[test]
+fn enabling_feelings_after_traits_reuses_the_experiences_once_per_facet() {
+    let mut case = Case::new(2);
+    case.policy.feelings = false;
+    let disabled = case.open();
+    case.draw(&disabled);
+    for _ in 0..2 {
+        case.deduce(&disabled, "trait");
+    }
+    case.induce(&disabled, "Notices aromas.");
+    let traits = case.entries(&disabled);
+    assert_eq!(traits.len(), 1);
+    assert!(block(disabled.next(&owner(), NOW)).unwrap().is_none());
+
+    case.policy.feelings = true;
+    let enabled = case.open();
+    for _ in 0..2 {
+        let (step, run) = case.ask(&enabled);
+        let schema: serde_json::Value = serde_json::from_str(&run.shape.schema.0).unwrap();
+        assert_eq!(
+            schema["properties"]["observations"]["items"]["properties"]["kind"]["enum"],
+            json!(["taste", "feeling", "relationship"])
+        );
+        let duplicate = Json(
+            json!({"observations":[
+                {"kind":"trait","topic":"tea","text":"Notices aromas."}
+            ]})
+            .to_string(),
+        );
+        assert!(
+            enabled
+                .read(
+                    &step,
+                    &[Asked {
+                        run: &run,
+                        answer: &duplicate
+                    }]
+                )
+                .is_err()
+        );
+        case.deduce(&enabled, "taste");
+    }
+    case.induce(&enabled, "Enjoys tea.");
+    let entries = case.entries(&case.open());
+    assert_eq!(entries.len(), 2);
+    assert!(entries.contains(&traits[0]));
+    assert!(entries.iter().any(|(_, entry)| entry.kind == Facet::Taste));
+    assert!(entries.iter().all(|(_, entry)| entry.evidence.len() == 2));
+    for (feelings, expected) in [(false, traits), (true, entries)] {
+        case.policy.feelings = feelings;
+        let replay = case.open();
+        assert!(block(replay.next(&owner(), NOW)).unwrap().is_none());
+        assert_eq!(case.entries(&replay), expected);
+    }
+}
+
 fn induced(case: &Case, engine: &Engine, kind: &str, n: usize) {
     for _ in 0..n {
         case.deduce(engine, kind);

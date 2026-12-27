@@ -3,6 +3,7 @@ pub mod drive;
 mod failure;
 pub use failure::{Module, RunHealth};
 pub mod host;
+pub mod judgment;
 
 mod live;
 pub use live::{

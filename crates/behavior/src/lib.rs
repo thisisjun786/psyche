@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+pub mod advice;
 mod plugs;
 pub use plugs::{Behavior, Context};
 

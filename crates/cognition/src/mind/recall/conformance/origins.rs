@@ -103,6 +103,7 @@ pub(super) async fn check(v: &dyn View, o: &Owner, other: &Owner) {
             ranks: Default::default(),
             score: 1.,
             judged: None,
+            advice: None,
         }],
         ..Ranking::default()
     };

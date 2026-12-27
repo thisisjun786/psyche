@@ -152,3 +152,46 @@ fn a_long_direct_answer_keeps_its_place_ahead_of_the_timeline() {
         assert_eq!(body["memory_data"][1]["page"].is_string(), budget == 900);
     }
 }
+
+#[test]
+fn a_partial_rerank_keeps_page_support_beyond_the_first_twelve_hits() {
+    let view = history("silver arch");
+    let o = owner("a");
+    let q = Query::new(&o, "silver arch", Moment(20));
+    let mut ranking = run(recall(&view, &q)).unwrap().ranking;
+    ranking
+        .hits
+        .retain(|hit| matches!(hit.item, Item::Claim(_)));
+    let mut batch = Batch {
+        upto: Mark {
+            record: 120,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    for n in 101..=112 {
+        batch.said.push((line(n, "unrelated"), vec![0., 1.]));
+        let mut hit = ranking.hits[0].clone();
+        hit.item = Item::Said(line(n, "").source);
+        ranking.hits.insert(0, hit);
+    }
+    run(view.apply(&o, &batch)).unwrap();
+    ranking.judge = Some(Status::Complete);
+    for hit in &mut ranking.hits[..2] {
+        hit.judged = Some(0.9);
+    }
+    let select = |ranking: &Ranking| {
+        let mut evidence = run(Evidence::load(&view, &q, ranking)).unwrap();
+        run(super::super::pages::select(
+            &view,
+            &q,
+            ranking,
+            &mut evidence,
+        ))
+    };
+    assert!(select(&ranking).is_some());
+    for hit in &mut ranking.hits[..12] {
+        hit.judged = Some(0.9);
+    }
+    assert!(select(&ranking).is_none());
+}

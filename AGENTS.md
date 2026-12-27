@@ -32,6 +32,13 @@ Read the nearest `README.md` or `AGENTS.md` before changing a crate.
 - `core/` (excluded from `Cargo.toml`) and `agent-runtime/` (inherited TypeScript runtime) remain only until remaining pieces finish migrating.
 - Inside `crates/cognition/`, `crates/cognition/src/memory/` and `crates/cognition/src/application/` are legacy LINA code outside `lib.rs`. Inside `crates/world/`, `crates/world/src/world/` is legacy simulation code.
 
+## Live model baseline
+
+Whenever Psyche calls a live LLM in a test, benchmark, or evaluation, use `deepseek-flash-latest` with `high` reasoning effort via the `experiential` API (`https://api.experientiallabs.ai/v1`) as the official baseline.
+This includes Moirai memory benchmarks, `pi` vs. Icarus performance and quality comparisons, multi-day world simulations, and low-cost paired evaluations.
+Use each machine's existing `experiential` configuration or environment. Never write or print credentials.
+Agents that write code or tests follow separate model selection rules.
+
 ## Run a focused check
 
 During local iteration, stay fast with crate-scoped builds instead of rebuilding the whole workspace:

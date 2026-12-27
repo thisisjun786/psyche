@@ -426,6 +426,7 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
                         name: "child".into(),
                     },
                     grant: grant(),
+                    carry: None,
                 })
             } else {
                 Entry::Question {
@@ -755,6 +756,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                         ..key.clone()
                     },
                     grant: grant(),
+                    carry: None,
                 }),
             ] {
                 assert_eq!(
@@ -824,6 +826,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                         ..key
                     },
                     grant: grant(),
+                    carry: None,
                 }),
                 Entry::ChildSettled(ChildSettled {
                     call_id: "child".into(),
@@ -1118,6 +1121,7 @@ fn duplicate_child_settlement_never_reaches_disk_even_after_reopen() {
         call_id: call_id.clone(),
         child,
         grant: grant(),
+        carry: None,
     })))
     .unwrap();
     let settled = Entry::ChildSettled(ChildSettled {

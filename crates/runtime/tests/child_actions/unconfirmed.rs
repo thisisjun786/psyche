@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 use super::*;
+use psyche_outlets::outlets::{Cx, Plug, PlugError, Plugs, Stopped as StoppedOutlet, StoppedIn};
 use psyche_record::Sessions;
-use psyche_runtime::{Error, Stopped as Report};
+use psyche_runtime::{Error, Stopped as Report, host::dispatch::Dispatcher};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use tokio::sync::Notify;
 
@@ -17,6 +18,20 @@ struct State {
     expire: Notify,
     requests: std::sync::Mutex<Vec<String>>,
     checks: AtomicUsize,
+    /// What the parent's plug heard after each stop.
+    stops: std::sync::Mutex<Vec<bool>>,
+}
+
+impl Plug<StoppedOutlet> for Worker {
+    fn name(&self) -> &str {
+        "stops"
+    }
+    fn at<'a>(&'a self, input: &'a StoppedIn, _: &'a Cx) -> BoxFuture<'a, Result<(), PlugError>> {
+        if input.session == parent().name {
+            self.0.stops.lock().unwrap().push(input.confirmed);
+        }
+        Box::pin(async { Ok(()) })
+    }
 }
 
 #[derive(Clone)]
@@ -143,6 +158,11 @@ fn parts(dir: &Path, format: Format, state: &Arc<State>) -> Parts {
     );
     parts.classify = |_| Kind::Read;
     let adapter = Arc::new(Worker(state.clone()));
+    parts.plugs = Dispatcher::new(Plugs {
+        stopped: vec![Box::new(Worker(state.clone()))],
+        ..Plugs::default()
+    })
+    .unwrap();
     parts.hands = Some(adapter.clone());
     parts.child_hands = Some(Arc::new(move |_, _| Ok(adapter.clone())));
     parts
@@ -200,6 +220,8 @@ async fn scene(format: Format, interrupt: bool, reopen: bool, expire: bool) {
         Err(Error::Busy)
     );
     assert_eq!(live.stop().await.unwrap(), pending);
+    // No end is recorded, so `run.ended` stays silent. That the stop is not certain is told once.
+    assert_eq!(*state.stops.lock().unwrap(), [false]);
     if reopen {
         live.close().await.unwrap();
         let items = db.entries(&parent()).unwrap().items;
@@ -215,6 +237,8 @@ async fn scene(format: Format, interrupt: bool, reopen: bool, expire: bool) {
     }
     assert!(state.confirmed.load(SeqCst) || !reopen);
     assert_eq!(live.stop().await.unwrap(), Report::Stopped);
+    let stops = std::mem::take(&mut *state.stops.lock().unwrap());
+    assert_eq!(stops, [false, true]);
     assert!(state.confirmed.load(SeqCst));
     live.close().await.unwrap();
     open(Open::Resume, None)

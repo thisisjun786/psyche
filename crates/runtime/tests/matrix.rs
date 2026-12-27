@@ -7,10 +7,11 @@ use psyche_outlets::{
     BoxFuture, Cancel, Json, Owner,
     model::*,
     outlets::*,
+    plug_test,
     run::{Host, Lane, Limits, Private, PrivateEnd, Shape, Urgency},
 };
 use psyche_runtime::host::{
-    dispatch::{Dispatcher, Failure, Reason, plug_test},
+    dispatch::{Dispatcher, Failure, Reason},
     private::PrivateHost,
 };
 use serde_json::json;
@@ -109,29 +110,21 @@ impl Plug<Opening> for Cradle {
     }
 }
 
-#[tokio::test]
-async fn three_scripted_engines_pass_the_public_kit() {
-    plug_test::check::<Instructing>(
-        Box::new(Pieria),
-        opening(),
-        Instructions {
-            fixed: "Role: guide".into(),
-            session: "Workspace: desk".into(),
-        },
-    )
-    .await;
-    plug_test::check::<Heard>(
-        Box::new(Moirai),
-        heard(),
-        vec![note("Recall map".into(), "memory", Seen::ModelOnly)],
-    )
-    .await;
-    plug_test::check::<Opening>(
-        Box::new(Cradle),
-        opening(),
-        vec![note("Welcome to desk".into(), "world", Seen::Everyone)],
-    )
-    .await;
+#[test]
+fn three_scripted_engines_pass_the_public_test() {
+    let sound = Vec::<&str>::new();
+    let pieria = || Box::new(Pieria) as Box<dyn Plug<Instructing>>;
+    let role = Instructions {
+        fixed: "Role: guide".into(),
+        session: "Workspace: desk".into(),
+    };
+    assert_eq!(plug_test::broken((pieria, opening, role)), sound);
+    let moirai = || Box::new(Moirai) as Box<dyn Plug<Heard>>;
+    let recall = vec![note("Recall map".into(), "memory", Seen::ModelOnly)];
+    assert_eq!(plug_test::broken((moirai, heard, recall)), sound);
+    let cradle = || Box::new(Cradle) as Box<dyn Plug<Opening>>;
+    let welcome = vec![note("Welcome to desk".into(), "world", Seen::Everyone)];
+    assert_eq!(plug_test::broken((cradle, opening, welcome)), sound);
 }
 
 struct Broken(String);

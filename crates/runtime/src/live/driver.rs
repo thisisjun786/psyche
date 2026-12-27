@@ -36,7 +36,20 @@ pub(super) struct Driver {
     pub(super) published: u64,
     pub(super) delay: u64,
     pub(super) closing: bool,
-    pub(super) notifications: Option<(Vec<psyche_types::ChildStarted>, String)>,
+    pub(super) notices: Option<Notices>,
+    /// The journal up to here has been searched for uncertain acts.
+    pub(super) told: u64,
+    /// The plugs know that the last stop is not certain. Checking again tells them only once it is.
+    pub(super) unsure: bool,
+}
+
+/// What the plugs still have to hear about the end of a run.
+#[derive(Default)]
+pub(super) struct Notices {
+    children: Vec<psyche_types::ChildStarted>,
+    /// Set after a stop. False while something may still be at work.
+    stopped: Option<bool>,
+    ended: Option<String>,
 }
 impl Driver {
     pub(super) fn outlets(&mut self) -> SessionOutlets<'_, Journal> {
@@ -214,7 +227,13 @@ impl Driver {
             {
                 self.active = false;
                 self.wake = None;
-                return self.publish();
+                let news = self.stopped() && !self.unsure;
+                self.unsure |= news;
+                self.notices = Some(Notices {
+                    stopped: news.then_some(false),
+                    ..Default::default()
+                });
+                return self.tell().await;
             }
             let mut entries = self.complete_slots(vec![])?;
             // A child settlement is itself the parent's result. Keep the
@@ -257,13 +276,31 @@ impl Driver {
             self.session.record_batch(entries).await?;
             self.active = false;
             self.wake = None;
+            self.unsure = self.run.why == Why::StillRunning;
             self.publish()?;
-            self.notifications = Some((children, why));
-            if self.published != u64::MAX {
-                self.notify_end().await?;
-            }
+            self.notices = Some(Notices {
+                children,
+                stopped: self.stopped().then_some(self.run.why == Why::Stopped),
+                ended: Some(why),
+            });
         }
-        self.publish()
+        self.tell().await
+    }
+
+    /// A stop that was not certain has become so without another end of the run.
+    pub(super) async fn tell_confirmed(&mut self) -> Result<(), Error> {
+        if std::mem::take(&mut self.unsure) {
+            self.notices = Some(Notices {
+                stopped: Some(true),
+                ..Default::default()
+            });
+            self.tell().await?;
+        }
+        Ok(())
+    }
+
+    fn stopped(&self) -> bool {
+        matches!(self.run.why, Why::Stopped | Why::StillRunning)
     }
 
     // A stopped tree proves termination, not whether an outward effect
@@ -292,19 +329,38 @@ impl Driver {
         }
         Ok(())
     }
-    async fn notify_end(&mut self) -> Result<(), Error> {
-        if let Some((children, why)) = self.notifications.take() {
-            for child in children {
+    // Everything told here is already durable. A crash loses the notice only.
+    async fn tell(&mut self) -> Result<(), Error> {
+        self.publish()?;
+        if self.published == u64::MAX && !self.app.child {
+            // Opening is not finished. `run` tells what came up in it.
+            return Ok(());
+        }
+        for (id, call) in self.uncertain_acts()? {
+            self.outlets().uncertain(id, call).await?;
+        }
+        if self.app.child {
+            // The parent tells how its child ended.
+            self.notices = None;
+            return Ok(());
+        }
+        if let Some(notices) = self.notices.take() {
+            for child in notices.children {
                 self.outlets()
-                    .child_ended(child.child.name, psyche_types::How::Unknown)
+                    .child_ended(child.child.name, psyche_types::How::Unknown, child.carry)
                     .await?;
             }
-            self.outlets().ended(why).await?;
+            if let Some(confirmed) = notices.stopped {
+                self.outlets().stopped(confirmed).await?;
+            }
+            if let Some(why) = notices.ended {
+                self.outlets().ended(why).await?;
+            }
         }
-        Ok(())
+        self.publish()
     }
     pub(super) async fn run(&mut self, mut rx: mpsc::Receiver<Command>) -> Result<(), Error> {
-        self.notify_end().await?;
+        self.tell().await?;
         loop {
             self.effects().await?;
             if self.closing || self.app.child && !self.active {

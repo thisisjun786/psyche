@@ -359,7 +359,9 @@ fn child_journal(items: &[Item]) -> io::Result<(ChildJournal<'_>, bool)> {
     for item in rest {
         if item.seq <= previous
             || item.run != opening.run
+            // A plug is told only of what is already on record, so its failure can follow the end.
             || matches!(journal, ChildJournal::Ended(..))
+                && !matches!(item.event, Entry::PlugFailed { .. })
         {
             return Err(invalid("unexpected entry in delegated run"));
         }
@@ -408,6 +410,7 @@ impl Action {
                 ChildHow::Cut => How::Cut,
                 ChildHow::Unknown => How::Unknown,
             },
+            carry: start.carry.clone(),
         })
     }
 }

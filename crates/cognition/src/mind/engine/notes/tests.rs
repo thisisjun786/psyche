@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::mind::{
+    claim::{Claim, Kind, Moment},
+    ports::{Batch, Kept, Mark, Said, View},
+    recall::{MemoryView, Ranking},
+};
+use psyche_outlets::{
+    At,
+    commit::{Record, StepKey},
+};
+use std::task::{Context, Poll, Wake, Waker};
+
+fn run<F: Future>(future: F) -> F::Output {
+    struct Signal(std::thread::Thread);
+    impl Wake for Signal {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Waker::from(Arc::new(Signal(std::thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return output;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
+    }
+}
+
+fn owner() -> Owner {
+    Owner::new("desk", "Zev", "Vexa").unwrap()
+}
+
+fn line(place: u64, text: &str) -> Said {
+    Said {
+        of: None,
+        source: Ref {
+            id: format!("line-{place}"),
+            revision: 2,
+        },
+        session: "here".into(),
+        place,
+        speaker: "Zev".into(),
+        at: Moment(5),
+        text: text.into(),
+    }
+}
+
+fn view(lines: Vec<Said>) -> MemoryView {
+    let view = MemoryView::default();
+    let batch = Batch {
+        said: lines.into_iter().map(|l| (l, vec![])).collect(),
+        upto: Mark {
+            record: 1,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    run(view.apply(&owner(), &batch)).unwrap();
+    view
+}
+
+fn search(sessions: &Sessions, view: &MemoryView) -> Option<(Note, Vec<Quote>)> {
+    let owner = owner();
+    let visible = sessions.snapshot(&(owner.clone(), "here".into()));
+    let mut query = Query::new(&owner, "orchid", Moment(6));
+    query.given = &visible;
+    run(sessions.recall(view, query, Instant::now() + Duration::from_millis(1500))).unwrap()
+}
+
+#[test]
+fn replay_excludes_only_retained_bytes_and_compaction_refills_from_the_same_session() {
+    let key = (owner(), "here".to_owned());
+    let first = line(1, "orchid 水");
+    let second = line(2, &first.text);
+    let prefix = Quote {
+        line: first.source.clone(),
+        start: 0,
+        end: 7,
+    };
+    let mut old = Quote {
+        line: second.source.clone(),
+        start: 0,
+        end: 10,
+    };
+    old.line.revision = 1;
+    let view = view(vec![first, second]);
+    let sessions = Sessions::default();
+    sessions.replace(key.clone(), &[], &[prefix.clone(), old]);
+    let (note, delivered) = search(&sessions, &view).unwrap();
+    assert_eq!(note.text.matches("orchid").count(), 1);
+    assert_eq!(note.text.matches('水').count(), 2);
+    assert_eq!(delivered.len(), 2);
+
+    let resumed = Sessions::default();
+    resumed.replace(
+        key.clone(),
+        std::slice::from_ref(&note),
+        std::slice::from_ref(&prefix),
+    );
+    assert!(search(&resumed, &view).is_none());
+    resumed.replace(key.clone(), &[note], &[]);
+    assert_eq!(search(&resumed, &view).unwrap().1, [prefix]);
+    resumed.replace(key, &[], &[]);
+    assert_eq!(
+        search(&resumed, &view)
+            .unwrap()
+            .0
+            .text
+            .matches("orchid 水")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn metadata_fits_with_unicode_and_dropped_entries_are_eligible_next_time() {
+    let text = format!("orchid {}", "花".repeat(120));
+    let view = view((1..=100).map(|n| line(n, &text)).collect());
+    let sessions = Sessions::default();
+    let (note, delivered) = search(&sessions, &view).unwrap();
+    assert!((15_000..=Heard::MAX_CHARS).contains(&note.text.chars().count()));
+    assert_eq!(note.text.matches("orchid").count(), delivered.len());
+    assert_eq!(note.from.len(), delivered.len());
+    sessions.replace((owner(), "here".into()), &[note], &[]);
+    let (_, next) = search(&sessions, &view).unwrap();
+    assert_eq!(next.len() + delivered.len(), 100);
+    assert!(next.iter().all(|q| !delivered.contains(q)));
+}
+
+struct Guard(Result<Vec<SourceRef>, Unsure>);
+impl Withdrawals for Guard {
+    fn fallen<'a>(&'a self, _: &'a [SourceRef]) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        Box::pin(async { self.0.clone() })
+    }
+}
+
+#[test]
+fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_nothing() {
+    let sessions = Sessions::default();
+    let key = (owner(), "here".to_owned());
+    let view = view(vec![line(1, "orchid")]);
+    let answer = search(&sessions, &view).unwrap();
+    let visible = sessions.snapshot(&key);
+    let cx = Cx {
+        now: At(1),
+        utc_offset_min: None,
+        deadline: At(1000),
+        cancel: Default::default(),
+    };
+    let publish = |guard: Guard| {
+        run(sessions.publish(
+            (key.clone(), visible.clone()),
+            answer.clone(),
+            &guard,
+            &cx,
+            Instant::now() + Duration::from_secs(1),
+        ))
+    };
+    assert!(publish(Guard(Ok(answer.0.from.clone()))).is_err());
+    assert!(publish(Guard(Err(Unsure("offline".into())))).is_err());
+    assert_eq!(search(&sessions, &view).unwrap(), answer);
+    assert_eq!(
+        publish(Guard(Ok(vec![]))).unwrap(),
+        std::slice::from_ref(&answer.0)
+    );
+    assert!(search(&sessions, &view).is_none());
+    let visible = sessions.snapshot(&key);
+    sessions.replace(key.clone(), &[], &[]);
+    assert!(
+        run(sessions.publish(
+            (key.clone(), visible),
+            answer.clone(),
+            &Guard(Ok(vec![])),
+            &cx,
+            Instant::now() + Duration::from_secs(1)
+        ))
+        .unwrap()
+        .is_empty()
+    );
+    cx.cancel.cancel();
+    assert!(
+        run(sessions.publish(
+            (key.clone(), sessions.snapshot(&key)),
+            answer.clone(),
+            &Guard(Ok(vec![])),
+            &cx,
+            Instant::now() + Duration::from_secs(1)
+        ))
+        .unwrap()
+        .is_empty()
+    );
+    assert_eq!(search(&sessions, &view).unwrap(), answer);
+}
+
+#[test]
+fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
+    let original = line(1, "orchid");
+    let claim = Claim {
+        kind: Kind::Reading,
+        holder: "Vexa".into(),
+        origin: None,
+        text: "Zev may like flowers".into(),
+        relation: None,
+        about: vec!["Zev".into()],
+        held: Default::default(),
+        said_at: None,
+        learned_at: Moment(6),
+        fiction: false,
+        always: false,
+        evidence: vec![Quote {
+            line: original.source.clone(),
+            start: 0,
+            end: 6,
+        }],
+        derived_from: vec![Ref::from(&record(2))],
+        replaces: None,
+    };
+    let source = Record {
+        seq: 4,
+        owner: owner(),
+        engine: "moirai".into(),
+        key: StepKey("reading".into()),
+        proposal: super::super::ledger::claim_record(&claim),
+    };
+    let row = Kept {
+        seq: 4,
+        claim,
+        replaced_by: None,
+        undecided: vec![],
+        repeats: vec![],
+    };
+    let (note, _) = opening::select(
+        &owner(),
+        &[],
+        &[row],
+        &[source],
+        &[],
+        Heard::MAX_CHARS,
+        Moment(7),
+    )
+    .unwrap()
+    .note
+    .unwrap();
+    assert_eq!(
+        note.from,
+        [SourceRef::from(&original.source), record(2), record(4)]
+    );
+    let sessions = Sessions::default();
+    sessions.replace((owner(), "here".into()), &[note], &[]);
+    assert_eq!(
+        search(&sessions, &view(vec![original]))
+            .unwrap()
+            .0
+            .text
+            .matches("orchid")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn path_failures_and_lateness_accumulate_separately_from_judge() {
+    let mut counts = PathCounts::default();
+    let ranking = Ranking {
+        paths: [
+            (Path::Meaning, Status::Late),
+            (Path::Words, Status::Complete),
+            (Path::Time, Status::Failed("offline".into())),
+        ]
+        .into(),
+        judge: Some(Status::Late),
+        hits: vec![],
+    };
+    counts.observe(&ranking);
+    counts.observe(&ranking);
+    assert_eq!((counts.late, counts.failed, counts.judge_late), (2, 2, 2));
+    assert_eq!(counts.failed_by_path, [(Path::Time, 2)].into());
+    assert_eq!(counts.late_by_path, [(Path::Meaning, 2)].into());
+}

@@ -72,12 +72,14 @@ impl Pair<'_> {
         }
         let identical = a.text.trim() == b.text.trim();
         if identical && (a.kind == Kind::Event || b.kind == Kind::Event) {
-            let same_start = a.held.from.is_some() && a.held.from == b.held.from;
+            if let (Some(old), Some(fresh)) = (a.held.from, b.held.from) {
+                return (old == fresh).then_some(Decision::Repeat);
+            }
             let same_line = a
                 .evidence
                 .iter()
                 .any(|x| b.evidence.iter().any(|y| x.line == y.line));
-            return (same_start || same_line).then_some(Decision::Repeat);
+            return same_line.then_some(Decision::Repeat);
         }
         if !overlaps(a.held, b.held) {
             Some(Decision::Unrelated)

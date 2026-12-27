@@ -115,6 +115,20 @@ fn separate_event_reports_with_the_same_words_need_judgment() {
 }
 
 #[test]
+fn one_line_can_report_two_concerts() {
+    let mut m = events();
+    m.fresh[0].claim.evidence[0].line = m.near[0].claim.evidence[0].line.clone();
+    m.near[0].claim.held.from = Some(Moment(1));
+    assert_eq!(
+        Period.settled(&m, NOW).verdicts[0].standing,
+        Standing::Repeats
+    );
+    m.fresh[0].claim.held.from = Some(Moment(2));
+    assert!(Period.settled(&m, NOW).verdicts.is_empty());
+    assert_eq!(answer(&m, json!([])), Offer::default());
+}
+
+#[test]
 fn identical_event_reports_can_share_a_line_or_a_known_start() {
     let mut m = events();
     m.fresh[0].claim.evidence[0].line = m.near[0].claim.evidence[0].line.clone();

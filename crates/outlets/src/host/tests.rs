@@ -36,13 +36,18 @@ impl Work for Mailbox {
         true
     }
 
-    fn stop(&mut self) {
-        self.stopping = true;
+    fn stop(&mut self) -> bool {
+        self.stopping = !self.closed;
+        self.stopping
     }
 }
 
+fn line(frame: Value) -> Vec<u8> {
+    format!("{frame}\n").into_bytes()
+}
+
 fn send(slot: &mut Slot<Mailbox>, frame: Value) -> Option<Value> {
-    slot.request(&frame, |key, _, text| {
+    slot.request(&line(frame), |key, _, text| {
         assert_eq!(key.owner.product(), "Harbor");
         assert_eq!(key.name, "pier");
         let mut task = Mailbox::default();
@@ -100,25 +105,63 @@ fn only_the_named_live_run_can_receive_words_or_stop() {
     assert!(slot.work().is_none());
 }
 
-#[test]
-fn a_closed_recipient_cannot_turn_words_into_a_new_prompt() {
+fn ending() -> (Slot<Mailbox>, Value) {
     let mut slot = open();
     let accepted = slot
-        .request(&json!({"type":"prompt","id":1,"text":"tide"}), |_, _, _| {
-            Some(Mailbox {
-                closed: true,
-                ..Mailbox::default()
-            })
-        })
+        .request(
+            &line(json!({"type":"prompt","id":1,"text":"tide"})),
+            |_, _, _| {
+                Some(Mailbox {
+                    closed: true,
+                    ..Mailbox::default()
+                })
+            },
+        )
         .unwrap();
-    let run = &accepted["run"];
+    (slot, accepted["run"].clone())
+}
+
+#[test]
+fn a_closed_recipient_cannot_turn_words_into_a_new_prompt() {
+    let (mut slot, run) = ending();
     let late = json!({"type":"words","id":2,"run":run,"when":"follow","text":"late"});
     let response = slot
-        .request(&late, |_, _, _| panic!("started another run"))
+        .request(&line(late), |_, _, _| panic!("started another run"))
         .unwrap();
     assert_eq!(decode(Direction::Event, &response), "rejected");
     assert!(slot.work().unwrap().received.is_empty());
     let end = json!({"type":"error","run":run,"id":null,"code":"runtime","cause":"Closed."});
     assert!(slot.finish(&end));
     assert!(!slot.finish(&end));
+}
+
+#[test]
+fn a_stop_that_loses_to_completion_does_not_swallow_the_only_terminal_event() {
+    let (mut slot, run) = ending();
+    assert!(send(&mut slot, json!({"type":"stop","id":2,"run":run})).is_none());
+    let repeated = send(&mut slot, json!({"type":"stop","id":4,"run":run})).unwrap();
+    assert_eq!(decode(Direction::Event, &repeated), "rejected");
+    assert!(slot.finish(&json!({"type":"done","seq":1,"run":run,"answer":"high"})));
+    let next = send(&mut slot, json!({"type":"prompt","id":3,"text":"berth"})).unwrap();
+    assert_eq!(decode(Direction::Event, &next), "running");
+}
+
+#[test]
+fn refuse_ambiguous_or_incomplete_input_before_dispatch() {
+    let mut slot = open();
+    for line in [
+        r#"{"type":"status","id":1.0}"#.to_owned() + "\n",
+        r#"{"type":"prompt","id":1,"text":"a","te\u0078t":"b"}"#.to_owned() + "\n",
+        "{\"type\":\"status\",\"id\":1}".into(),
+        "{}\n{}\n".into(),
+        format!("{}\n", " ".repeat(max_request_bytes() as usize)),
+    ] {
+        let reply = slot
+            .request(line.as_bytes(), |_, _, _| {
+                panic!("invalid input reached start")
+            })
+            .unwrap();
+        assert_eq!(decode(Direction::Event, &reply), "rejected");
+    }
+    assert!(slot.work().is_none());
 }

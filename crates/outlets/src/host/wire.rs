@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-use serde_json::Value;
+use serde::de::{Deserializer, Error, MapAccess, Visitor};
+use serde_json::{Map, Value};
+use std::fmt;
 use std::sync::LazyLock;
 
 pub(super) static SPEC: LazyLock<Value> = LazyLock::new(|| {
@@ -21,12 +23,36 @@ pub(super) fn token(s: &str) -> bool {
     !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-// JavaScript represents both 1 and 1.0 as the same number. Never round an
-// identifier into range or truncate a fractional value.
-pub(super) fn integer(value: &Value) -> Option<u64> {
-    let n = value.as_f64()?;
-    (n.fract() == 0.0 && (0.0..=SPEC["maxInteger"].as_f64().unwrap()).contains(&n))
-        .then_some(n as u64)
+// Parsing straight into Value would silently replace an earlier run token.
+struct RequestFields;
+
+impl<'de> Visitor<'de> for RequestFields {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a request with distinct fields")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Value, A::Error> {
+        let mut fields = Map::new();
+        while let Some((key, value)) = input.next_entry()? {
+            if fields.insert(key, value).is_some() {
+                return Err(A::Error::custom("duplicate request field"));
+            }
+        }
+        Ok(Value::Object(fields))
+    }
+}
+
+pub(super) fn request(line: &[u8]) -> Option<Value> {
+    let body = line.strip_suffix(b"\n")?;
+    if line.len() as u64 > max_request_bytes() || body.contains(&b'\n') {
+        return None;
+    }
+    let mut reader = serde_json::Deserializer::from_slice(body);
+    let frame = (&mut reader).deserialize_map(RequestFields).ok()?;
+    reader.end().ok()?;
+    Some(frame)
 }
 
 fn matches(rule: &Value, value: &Value) -> bool {
@@ -38,8 +64,9 @@ fn matches(rule: &Value, value: &Value) -> bool {
         return rule.ends_with('?');
     }
     match rule.trim_end_matches('?') {
-        "id" => integer(value).is_some_and(|n| n > 0),
-        "uint" => integer(value).is_some(),
+        "id" | "uint" => value
+            .as_u64()
+            .is_some_and(|n| (n > 0 || rule != "id") && n <= SPEC["maxInteger"].as_u64().unwrap()),
         "bool" => value.is_boolean(),
         "string" => value.is_string(),
         "strings" => value
@@ -69,7 +96,7 @@ pub fn decode(direction: Direction, frame: &Value) -> &str {
     {
         return "invalid";
     }
-    if frame["type"] == "ready" && integer(&frame["version"]) != SPEC["version"].as_u64() {
+    if frame["type"] == "ready" && frame["version"] != SPEC["version"] {
         return "incompatible";
     }
     if let Some(meaning) = shape["nullRun"].as_str()

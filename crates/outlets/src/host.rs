@@ -14,14 +14,22 @@ pub use wire::{Direction, decode, max_request_bytes};
 /// when the run's terminal event is still in transit.
 pub trait Work {
     fn words(&mut self, when: Delivery, text: &str) -> bool;
-    /// Request cancellation. Only a later terminal event releases the slot.
-    fn stop(&mut self);
+    /// Return true if cancellation won. Return false if the run already
+    /// committed its end and that event is still in transit.
+    fn stop(&mut self) -> bool;
+}
+
+#[derive(PartialEq)]
+enum Phase {
+    Live,
+    Cancelling,
+    EndInTransit,
 }
 
 struct Active<W> {
     run: String,
     work: W,
-    stopping: bool,
+    phase: Phase,
 }
 
 /// Drive requests and terminal events serially on the same session.
@@ -53,22 +61,26 @@ impl<W: Work> Slot<W> {
         self.active.as_ref().map(|active| &active.work)
     }
 
-    /// Start is called only for a valid prompt while idle. It receives the
-    /// authenticated session, the new run ID and the initial text. None
-    /// from start refuses the prompt. None from request awaits a stop event.
+    /// Pass one complete JSON line including LF. Only a valid prompt while
+    /// idle can call `start` with the session, new run ID and initial text.
+    /// Returning None from `start` refuses the prompt. A None response to
+    /// stop means the caller must wait for the run's terminal event.
     pub fn request(
         &mut self,
-        frame: &Value,
+        line: &[u8],
         start: impl FnOnce(&SessionKey, &str, &str) -> Option<W>,
     ) -> Option<Value> {
         let reject = |id: Option<u64>, cause: &str| {
             Some(json!({"type":"error","id":id,"run":null,"code":"invalid","cause":cause}))
         };
-        let meaning = decode(Direction::Request, frame);
+        let Some(frame) = wire::request(line) else {
+            return reject(None, "Expected one JSON request.");
+        };
+        let meaning = decode(Direction::Request, &frame);
         if meaning == "invalid" {
             return reject(None, "Invalid request.");
         }
-        let id = wire::integer(&frame["id"]).unwrap();
+        let id = frame["id"].as_u64().unwrap();
         if !self.seen.insert(id) {
             return reject(Some(id), "Duplicate request ID.");
         }
@@ -92,7 +104,7 @@ impl<W: Work> Slot<W> {
                 self.active = Some(Active {
                     run,
                     work,
-                    stopping: false,
+                    phase: Phase::Live,
                 });
                 response
             }
@@ -100,12 +112,15 @@ impl<W: Work> Slot<W> {
                 let Some(active) = &mut self.active else {
                     return reject(Some(id), "No active run.");
                 };
-                if frame["run"] != active.run || active.stopping {
+                if frame["run"] != active.run || active.phase != Phase::Live {
                     return reject(Some(id), "No matching live run.");
                 }
                 if meaning == "cancel" {
-                    active.stopping = true;
-                    active.work.stop();
+                    active.phase = if active.work.stop() {
+                        Phase::Cancelling
+                    } else {
+                        Phase::EndInTransit
+                    };
                     return None;
                 }
                 let when = if meaning == "interrupt" {
@@ -132,7 +147,7 @@ impl<W: Work> Slot<W> {
             return false;
         }
         match decode(Direction::Event, event) {
-            "completed" if !active.stopping => {}
+            "completed" if active.phase != Phase::Cancelling => {}
             "stopped" | "failed" => {}
             _ => return false,
         }

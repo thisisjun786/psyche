@@ -24,8 +24,9 @@ impl Work for Harbor {
         true
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self) -> bool {
         self.stopped = true;
+        true
     }
 }
 
@@ -51,13 +52,10 @@ fn main() -> io::Result<()> {
         {
             break;
         }
-        let frame = if line.ends_with(b"\n") {
-            serde_json::from_slice(&line).unwrap_or(Value::Null)
-        } else {
+        if !line.ends_with(b"\n") {
             input.skip_until(b'\n')?;
-            Value::Null
-        };
-        if let Some(reply) = slot.request(&frame, |_, run, text| {
+        }
+        if let Some(reply) = slot.request(&line, |_, run, text| {
             Some(Harbor {
                 run: run.into(),
                 note: text.into(),

@@ -10,7 +10,8 @@ The host supplies the implementations and drives the asynchronous calls.
 Enable the `host` feature for the [JSONL host pipe](../../contracts/host/README.md).
 Open one `host::Slot` per fresh session with the authenticated owner.
 Return a run-specific `Work` handle when a prompt starts. Deliver words to
-that handle and refuse them if it has closed. A stop asks it to cancel.
+that handle and refuse them if it has closed. Return true from `stop` when
+cancellation wins. Return false if a terminal event is already on its way.
 Keep the slot occupied until `finish` accepts a terminal event from the core.
 
 The [Harbor example](examples/harbor.rs) assembles a note and returns it at EOF.

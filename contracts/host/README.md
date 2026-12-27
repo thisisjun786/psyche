@@ -18,7 +18,7 @@ are closed. An `id` is a positive safe integer and a `uint` also accepts
 zero. Send integers as decimal digits. A `token` contains at least one
 character and has no whitespace or controls. A `nonblank` string must have
 some non-whitespace. A `string` or list of `strings` can be empty. A trailing
-`?` permits explicit null. Every key is required. Reject unknown requests.
+`?` permits explicit null. Each field must occur exactly once. Reject unknown requests.
 Route extension events separately and never infer completion from them.
 
 | Meaning | How to use it |
@@ -31,6 +31,13 @@ Route extension events separately and never infer completion from them.
 | preview | Display the text without committing an answer. |
 | completed / stopped / failed | End only the named run. Discard late input and results. |
 | rejected | An error with a null run rejects the request and leaves other work alone. |
+
+In TypeScript, make one `Connection` per process. Pass each common event to
+`observe` in order and write the line returned by `request`. This closes the
+input window as soon as you send stop, even before confirmation arrives.
+A client writing raw lines must enforce that same rule. In Rust, pass each
+complete line to `Slot::request` so duplicate fields are detected before a
+JSON parser collapses them.
 
 Both [Rust](../../crates/outlets/src/host/wire.rs) and [TypeScript](host.ts)
 read the table and run the [same cases](cases.json). The [pipe probe](probe.ts)

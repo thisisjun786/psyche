@@ -7,9 +7,10 @@ license = "MIT"
 publish = false
 
 [features]
-host = ["dep:serde_json"]
+host = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
+serde = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }
 psyche-types = { path = "../types", features = ["std"] }
 

@@ -36,3 +36,49 @@ export function decode(direction: 'request' | 'event', value: unknown): string {
   if (nullRun && frame.run === null) return nullRun
   return meaning === '$when' ? String(frame.when) : meaning
 }
+
+/** One client per pipe. Call observe in wire order and write only complete request lines. */
+export class Connection {
+  #ready = false
+  #run: string | null = null
+  #stopping = false
+  #ids = new Set<number>()
+
+  observe(event: Frame): string {
+    const meaning = decode('event', event)
+    if (meaning === 'incompatible') {
+      this.#ready = false
+      throw new Error(`Core speaks version ${event.version}, client speaks ${spec.version}.`)
+    }
+    if (meaning === 'ready' && !this.#ready) {
+      this.#ready = true
+    } else if (!this.#ready || meaning === 'invalid' || meaning === 'ready') {
+      throw new Error('Unexpected host event.')
+    } else if (meaning === 'running') {
+      if (this.#run !== null && this.#run !== event.run) throw new Error('Unexpected run change.')
+      this.#run = event.run as string
+    } else if (meaning === 'stopping' && this.#run === event.run) {
+      this.#stopping = true
+    } else if (['completed', 'failed', 'stopped'].includes(meaning) && this.#run === event.run) {
+      this.#run = null
+      this.#stopping = false
+    }
+    return meaning
+  }
+
+  request(frame: Frame): string {
+    const meaning = decode('request', frame)
+    if (!this.#ready || meaning === 'invalid') throw new Error('Invalid request or missing greeting.')
+    if (meaning === 'start' && this.#run !== null) throw new Error('Run in progress.')
+    if ('run' in frame && (this.#run !== frame.run || this.#stopping)) {
+      throw new Error('No matching live run.')
+    }
+    const line = JSON.stringify(frame) + '\n'
+    if (new TextEncoder().encode(line).length > spec.maxRequestBytes) throw new Error('Request too large.')
+    const id = frame.id as number
+    if (this.#ids.has(id)) throw new Error('Duplicate request ID.')
+    this.#ids.add(id)
+    if (meaning === 'cancel') this.#stopping = true
+    return line
+  }
+}

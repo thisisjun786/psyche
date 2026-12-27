@@ -20,6 +20,7 @@ use crossterm::{
 use files::Files;
 use psyche_core::protocol::{Event, Request};
 use screen::{Frame, Screen};
+use session::Close;
 use std::{
     env,
     io::{self, BufRead, BufReader, IsTerminal, Write},
@@ -128,7 +129,7 @@ fn drive(
     input: &mut ChildStdin,
     rx: Receiver<io::Result<Event>>,
     quit: &AtomicBool,
-) -> io::Result<()> {
+) -> io::Result<Option<String>> {
     let (tx, scans) = mpsc::channel();
     let mut scanning = false;
     app.session.refresh = true;
@@ -153,8 +154,8 @@ fn drive(
             if let Some(request) = app.session.receive(event)? {
                 send(input, request)?;
             }
-            if app.session.closed {
-                return Ok(());
+            if let Close::Confirmed(next) = &mut app.session.close {
+                return Ok(next.take());
             }
             dirty = true;
         }
@@ -301,11 +302,10 @@ fn main() -> io::Result<()> {
             drive(&mut app, &mut input, rx, &quit)
         };
         drop(input);
-        result?;
+        session = result?;
         child.wait()?;
-        if app.open.is_none() {
+        if session.is_none() {
             return Ok(());
         }
-        session = app.open;
     }
 }

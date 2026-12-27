@@ -15,14 +15,24 @@ struct Pending {
 }
 
 #[derive(Default)]
+pub enum Close {
+    #[default]
+    Idle,
+    Pending {
+        id: u64,
+        next: Option<String>,
+    },
+    Confirmed(Option<String>),
+}
+
+#[derive(Default)]
 pub struct Session {
     pub log: Transcript,
     pub name: String,
     pub usage: String,
     pub run: Option<String>,
     pub stopping: Option<u64>,
-    pub closing: bool,
-    pub closed: bool,
+    pub close: Close,
     pub refresh: bool,
     history: Option<u64>,
     sending: Option<(u64, String)>,
@@ -37,7 +47,10 @@ impl Session {
     }
 
     pub fn waiting(&self) -> bool {
-        self.name.is_empty() || self.history.is_some() || self.sending.is_some() || self.closing
+        self.name.is_empty()
+            || self.history.is_some()
+            || self.sending.is_some()
+            || !matches!(self.close, Close::Idle)
     }
 
     pub fn question(&mut self) -> Option<&mut Question> {
@@ -62,27 +75,29 @@ impl Session {
         })
     }
 
-    pub fn stop_or_close(&mut self) -> Option<Request> {
-        if self.closing || self.stopping.is_some() || self.name.is_empty() {
+    pub fn request_close(&mut self, next: Option<String>) -> Option<Request> {
+        if self.run.is_some() || self.stopping.is_some() || self.waiting() {
             return None;
         }
         let id = self.id();
-        if let Some(run) = &self.run {
-            // A failed stop can bring the same question back on screen.
-            if let Some(q) = self.queue.front_mut() {
-                q.question.restart();
-            }
-            self.stopping = Some(id);
-            Some(Request::Stop {
-                id,
-                run: run.clone(),
-            })
-        } else if !self.waiting() {
-            self.closing = true;
-            Some(Request::Close { id })
-        } else {
-            None
+        self.close = Close::Pending { id, next };
+        Some(Request::Close { id })
+    }
+
+    pub fn stop_or_close(&mut self) -> Option<Request> {
+        let Some(run) = self.run.clone() else {
+            return self.request_close(None);
+        };
+        if !matches!(self.close, Close::Idle) || self.stopping.is_some() || self.name.is_empty() {
+            return None;
         }
+        // A failed stop can bring the same question back on screen.
+        if let Some(q) = self.queue.front_mut() {
+            q.question.restart();
+        }
+        let id = self.id();
+        self.stopping = Some(id);
+        Some(Request::Stop { id, run })
     }
 
     pub fn submit(&mut self, text: &str, interrupt: bool) -> Option<Request> {
@@ -281,13 +296,19 @@ impl Session {
                     }
                     self.sending.take_if(|(n, _)| *n == id);
                     self.queue.retain(|q| q.sent != Some(id));
-                    if id == self.next {
-                        self.closing = false;
+                    if matches!(self.close, Close::Pending { id: pending, .. } if pending == id) {
+                        self.close = Close::Idle;
                     }
                 }
                 self.log.notice(format!("Error: {cause}"));
             }
-            Event::Closed { .. } => self.closed = true,
+            Event::Closed { id } => {
+                if let Close::Pending { id: pending, next } = &mut self.close
+                    && *pending == id
+                {
+                    self.close = Close::Confirmed(next.take());
+                }
+            }
             _ => (),
         }
         Ok(None)

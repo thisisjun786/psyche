@@ -45,7 +45,6 @@ pub struct Screen {
     pub files: Files,
     pub folder: String,
     pub recent: Vec<(String, String)>,
-    pub open: Option<String>,
     pub in_files: bool,
 }
 
@@ -246,17 +245,13 @@ impl Screen {
     }
 
     fn resume(&mut self, id: String) -> Option<Request> {
-        if self.session.run.is_some() || self.session.waiting() {
-            return None;
-        }
         if !crate::valid_id(&id) {
             self.session
                 .log
                 .notice("Use /open followed by a session ID.");
             return None;
         }
-        self.open = Some(id);
-        self.session.stop_or_close()
+        self.session.request_close(Some(id))
     }
 
     pub fn key(&mut self, key: KeyEvent, cols: usize, height: usize) -> Option<Request> {
@@ -340,7 +335,55 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Close;
     use psyche_core::protocol::{Event, QuestionReason};
+
+    #[test]
+    fn a_rejected_switch_cannot_redirect_a_later_exit() {
+        let mut screen = Screen::default();
+        screen.session.name = "current".into();
+        screen.editor.insert("/open other");
+        let switch = screen.key(KeyCode::Enter.into(), 120, 14).unwrap();
+        assert!(matches!(switch, Request::Close { .. }));
+        screen
+            .session
+            .receive(Event::Error {
+                id: Some(switch.id()),
+                run: None,
+                code: "busy".into(),
+                cause: "Still running".into(),
+            })
+            .unwrap();
+        assert!(matches!(screen.session.close, Close::Idle));
+        let quit = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        let exit = screen.key(quit, 120, 14).unwrap();
+        assert!(matches!(exit, Request::Close { .. }));
+        screen
+            .session
+            .receive(Event::Closed { id: exit.id() })
+            .unwrap();
+        assert!(matches!(screen.session.close, Close::Confirmed(None)));
+    }
+
+    #[test]
+    fn a_recent_session_opens_only_after_its_matching_close() {
+        let mut screen = Screen::default();
+        screen.session.name = "current".into();
+        screen.recent.push(("other".into(), String::new()));
+        let switch = screen.key(KeyCode::F(1).into(), 120, 14).unwrap();
+        screen
+            .session
+            .receive(Event::Closed {
+                id: switch.id() + 1,
+            })
+            .unwrap();
+        assert!(matches!(screen.session.close, Close::Pending { .. }));
+        screen
+            .session
+            .receive(Event::Closed { id: switch.id() })
+            .unwrap();
+        assert!(matches!(screen.session.close, Close::Confirmed(Some(id)) if id == "other"));
+    }
 
     #[test]
     fn the_opening_is_centered_with_three_shortcuts_and_no_permanent_header() {

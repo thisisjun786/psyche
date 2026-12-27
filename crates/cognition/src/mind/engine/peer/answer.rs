@@ -15,23 +15,14 @@ pub struct AnswerCards {
 }
 
 impl AnswerCards {
-    /// Do not repeat a private entry verbatim in the displayed reaction.
-    pub fn quotes_entry(&self, text: &str) -> bool {
-        let words = |s: &str| {
-            s.chars()
-                .filter(|c| c.is_alphanumeric())
-                .flat_map(char::to_lowercase)
-                .collect::<String>()
-        };
-        let text = words(text);
-        ["observer", "person"].iter().any(|key| {
-            self.input[key]["entries"].as_array().is_none_or(|entries| {
-                entries.iter().any(|entry| {
-                    entry["text"]
-                        .as_str()
-                        .is_none_or(|s| text.contains(&words(s)))
-                })
-            })
+    /// Check the proposed public wording against both perspectives.
+    pub fn impressions(&self) -> impl Iterator<Item = &str> {
+        ["observer", "person"].into_iter().flat_map(|key| {
+            self.input[key]["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry["text"].as_str())
         })
     }
 }

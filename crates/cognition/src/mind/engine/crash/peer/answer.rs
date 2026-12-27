@@ -38,8 +38,7 @@ fn answer_separates_perspectives_and_guards_each_revision_without_quoting_reason
         .unwrap()
         .unwrap();
     let material = answer(&engine, "Tea?", false).unwrap();
-    assert!(material.quotes_entry("enjoys tea with snacks!"));
-    assert!(!material.quotes_entry("I might have a cup."));
+    assert_eq!(material.impressions().count(), 2);
     let input = &material.input;
     assert_eq!(input["as_of"], 1000);
     assert_eq!(

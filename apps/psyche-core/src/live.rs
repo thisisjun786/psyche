@@ -188,6 +188,44 @@ struct AnswerDisplay {
     exclusions: crate::exclusions::Exclusions,
 }
 
+// Compare visible letters, ignoring case and punctuation. Treat a compound
+// grapheme as a possible match for a single composed letter. A false match
+// can only suppress the optional phrase.
+fn quotes_impression(phrase: &str, impression: &str) -> bool {
+    use unicode_segmentation::UnicodeSegmentation;
+    let letters = |s: &str| {
+        s.to_lowercase()
+            .graphemes(true)
+            .filter(|g| g.chars().any(char::is_alphanumeric))
+            .map(|g| {
+                let mut chars = g.chars();
+                let first = chars.next();
+                if chars.next().is_some() { None } else { first }
+            })
+            .collect::<Vec<_>>()
+    };
+    let needle = letters(impression);
+    needle.is_empty()
+        || letters(phrase).windows(needle.len()).any(|part| {
+            part.iter()
+                .zip(&needle)
+                .all(|(a, b)| a.is_none() || b.is_none() || a == b)
+        })
+}
+
+#[test]
+fn display_rejects_repunctuated_and_decomposed_private_text() {
+    let composed = "Enjoys caf\u{e9} tea.";
+    let decomposed = "Enjoys cafe\u{301} tea!";
+    assert!(quotes_impression(
+        "enjoys tea with snacks!",
+        "Enjoys tea with snacks."
+    ));
+    assert!(quotes_impression(composed, decomposed));
+    assert!(quotes_impression(decomposed, composed));
+    assert!(!quotes_impression("I might have a cup.", composed));
+}
+
 impl AnswerDisplay {
     fn question(&self, run: &str, seq: u64, answer: &str) -> Option<(String, SourceRef)> {
         let log = self.db.entries(&self.key).ok()?;
@@ -289,7 +327,9 @@ impl AnswerDisplay {
         let choice = serde_json::from_str::<Choice>(&json.0).ok()?.choice;
         let text = self.reactions.get(choice.checked_sub(1)?)?.trim();
         if text.is_empty()
-            || cards.quotes_entry(text)
+            || cards
+                .impressions()
+                .any(|entry| quotes_impression(text, entry))
             || text.chars().any(char::is_control)
             || text.chars().count() > 160
             || select().await.ok()?? != cards

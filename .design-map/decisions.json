@@ -2,6 +2,16 @@
   "version": 1,
   "entries": [
     {
+      "id": "moirai-peer-grounding",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Private interpretations require independent experiences",
+      "now": "The host identifies separate experiences and their reasons. Each observer keeps its own interpretation. A direct correction supersedes earlier evidence.",
+      "item_ids": [
+        "moirai/honcho-peer-reasoning"
+      ]
+    },
+    {
       "id": "external-worker-ownership",
       "kind": "decided",
       "date": "2026-12-28",
@@ -340,6 +350,27 @@
       "now": "0.0.1에서 모이라이는 미결 상태를 관리하고 피에리아는 전달을 확인한다. 실제 사용은 관련성 동점에만 반영한다. 므네모시네와 이관·제거를 한 번에 확정하고 복귀 시 정리와 새 기록보다 미저장 기억을 먼저 보존한다.",
       "item_ids": [
         "moirai/open-decision-and-usage-hygiene"
+      ]
+    },
+    {
+      "id": "harness-instruction-layers",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "첫 출시부터 공통 지시와 제품 역할을 나누고 세션 앞부분을 고정한다",
+      "now": "0.0.1에서 안전은 코드로 강제한다. 공통 지시·라르낙스가 한 번 고른 세션 절차 또는 워커 키트·제품 인격·정렬된 도구를 고정한다. 제품 코어는 자체 프리셋과 키트를 등록한다. 스킬·회상·미결 질문·모드·경로는 뒤에만 붙인다.",
+      "item_ids": [
+        "pieria/harness-instruction-layers"
+      ]
+    },
+    {
+      "id": "harness-behavioral-eval",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "첫 출시부터 행동과 캐시 실측을 함께 보고 하네스 변경을 채택한다",
+      "now": "0.0.1에서 모델과 예산을 고정해 네 지시 구성과 외부 기준을 격리 비교한다. 단계별 행동과 실제 KV 적중률을 확인하고 접두부 변경과 지표 후퇴 없이 짝비교에서 이긴 변경만 채택한다.",
+      "item_ids": [
+        "pillar/harness-behavioral-eval",
+        "pieria/harness-instruction-layers"
       ]
     }
   ]

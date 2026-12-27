@@ -247,6 +247,7 @@ impl<C: Connection> Session<C> {
                         revision: *revision,
                         permission: permission.clone(),
                         allow: false,
+                        refusal_reason: None,
                     },
                 );
                 if wire.mode == Mcp && !wire.elicit {

@@ -48,6 +48,8 @@ pub enum Request {
         revision: u64,
         permission: String,
         allow: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refusal_reason: Option<String>,
     },
     Stop {
         id: u64,
@@ -98,6 +100,11 @@ impl Request {
         }
     }
 
+    /// Include both the JSON envelope and the final newline in the limit.
+    pub fn fits_line(&self) -> bool {
+        serde_json::to_vec(self).is_ok_and(|line| (line.len() as u64) < MAX_LINE)
+    }
+
     fn valid(&self) -> bool {
         let token = |s: &str| {
             !s.is_empty() && !s.contains(char::is_whitespace) && !s.contains(char::is_control)
@@ -110,8 +117,12 @@ impl Request {
                 Self::Forget { seq, .. } => *seq != 0,
                 Self::ChangeModel { model, .. } => token(model),
                 Self::Decision {
-                    run, permission, ..
-                } => token(run) && token(permission),
+                    run,
+                    permission,
+                    allow,
+                    refusal_reason,
+                    ..
+                } => token(run) && token(permission) && (!allow || refusal_reason.is_none()),
                 Self::Stop { run, .. } => token(run),
                 Self::Status { .. }
                 | Self::History { .. }
@@ -239,6 +250,8 @@ pub enum Event {
     Decision {
         id: u64,
         taken: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refusal_reason: Option<String>,
     },
     Retrying {
         run: String,
@@ -307,6 +320,33 @@ pub enum Event {
         code: String,
         cause: String,
     },
+}
+
+/// Exact text lost and restored by an edit, including an inverse edit.
+/// Use the worker's parser on the recorded arguments. Never read the client's
+/// working tree or assume an arbitrary write can be undone.
+pub fn file_edit_preview(tool: &str, arguments: &str) -> Option<String> {
+    use psyche_tools::catalog::{Action, parse};
+    use serde_json::Value::String as Quoted;
+    use std::fmt::Write as _;
+
+    if tool != "edit" {
+        return None;
+    }
+    let Action::Edit { path, edits } = parse(tool, arguments).ok()? else {
+        return None;
+    };
+    let mut preview = format!("File: {}", Quoted(path));
+    for edit in edits {
+        write!(
+            preview,
+            "\nLose: {}\nReplace with: {}",
+            Quoted(edit.old_text),
+            Quoted(edit.new_text)
+        )
+        .unwrap();
+    }
+    Some(preview)
 }
 
 /// Use the proposal's sequence, even when the question was reissued or revised.

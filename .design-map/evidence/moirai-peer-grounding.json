@@ -1,0 +1,9 @@
+{
+  "ref": "honcho",
+  "kind": "Engine and projection tests",
+  "date": "2026-12-28",
+  "finding": "The engine/crash/peer tests exercise two private reasoning stages, observer-specific receipts, correction races, scope loss and restart. The recall-pg tests cover migration 012, restricted-role isolation and replay of a stale projection after withdrawal.",
+  "takeaway": "Recheck original passages, event identities and active corrections before reasoning or delivering a card.",
+  "avoid": "Do not use private interpretations as searchable facts, permissions or user confirmations.",
+  "limit": "Scripted answers test provenance and recovery. The host answer outlet and live conversation comparisons remain open."
+}

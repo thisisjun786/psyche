@@ -12,6 +12,10 @@ use tokio_postgres::NoTls;
 mod erasure;
 #[path = "view/historical.rs"]
 mod historical;
+#[path = "view/peer_replay.rs"]
+mod peer_replay;
+#[path = "view/peers.rs"]
+mod peers;
 #[path = "view/recovery.rs"]
 pub mod recovery;
 

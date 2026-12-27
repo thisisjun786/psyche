@@ -55,6 +55,18 @@ impl Exclusions {
         Ok(words::filter(text, &kinds)?.stored)
     }
 
+    pub(crate) fn receipt(&self, words: String) -> Option<String> {
+        let filtered = self.summary(words).ok()?;
+        Some(self.mask(&filtered))
+    }
+
+    fn mask(&self, text: &str) -> String {
+        let mut mask = psyche_record::StreamingMasker::new(self.hidden.to_vec());
+        let mut safe = mask.push(text);
+        safe.push_str(&mask.finish());
+        safe
+    }
+
     pub(crate) fn input(
         &self,
         text: String,
@@ -126,9 +138,7 @@ impl Exclusions {
         } else {
             // The writer can further mask a label (for example a password
             // field). Bind the send to the exact text the model will see.
-            let mut mask = psyche_record::StreamingMasker::new(self.hidden.to_vec());
-            let mut expected = mask.push(&turn.stored);
-            expected.push_str(&mask.finish());
+            let expected = self.mask(&turn.stored);
             let stored = std::mem::replace(&mut turn.stored, expected);
             *self.pending.lock().map_err(|_| UNAVAILABLE)? = Some(Pending { turn, send: None });
             Ok((stored, Some(PRIVATE)))

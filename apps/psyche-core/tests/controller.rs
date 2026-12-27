@@ -142,6 +142,7 @@ impl Question {
             revision: self.revision,
             permission: self.permission.into(),
             allow,
+            refusal_reason: None,
         }
     }
 }
@@ -181,7 +182,11 @@ fn a_decision_requires_an_exact_open_question() {
     }
 
     controller.check(&FIRST.decision(8, true)).unwrap();
-    controller.observe(&Event::Decision { id: 8, taken: true });
+    controller.observe(&Event::Decision {
+        id: 8,
+        taken: true,
+        refusal_reason: None,
+    });
     controller.observe(&FIRST.close(3));
     assert!(controller.check(&FIRST.decision(9, true)).is_err());
     controller.check(&other.decision(10, false)).unwrap();

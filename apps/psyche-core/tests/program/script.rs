@@ -740,6 +740,7 @@ impl Connection for Live {
             revision,
             permission,
             allow,
+            refusal_reason: None,
         } = request
         {
             assert_eq!(run, self.journal.session.run().0.to_string());
@@ -786,7 +787,11 @@ impl Connection for Live {
                 outcome: Outcome::Unknown,
             });
             self.finish(message.id);
-            return Ok(vec![Event::Decision { id, taken: true }]);
+            return Ok(vec![Event::Decision {
+                id,
+                taken: true,
+                refusal_reason: None,
+            }]);
         }
         let Request::Prompt { id: 1, text } = request else {
             panic!("expected the first prompt, got {request:?}");

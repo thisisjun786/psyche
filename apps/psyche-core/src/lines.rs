@@ -62,6 +62,7 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
                 revision,
                 permission: permission.into(),
                 allow: name == "/yes",
+                refusal_reason: None,
             })
         }
         "/stop" | "/status" | "/history" | "/close" if !args.is_empty() => {
@@ -181,6 +182,11 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                 Safe(call),
                 Safe(tool)
             )?;
+            if let Some(preview) = crate::protocol::file_edit_preview(tool, arguments) {
+                for line in preview.lines() {
+                    writeln!(out, "{}", Safe(line))?;
+                }
+            }
             writeln!(out, "Arguments: {}", Safe(arguments))?;
             if *reason != QuestionReason::Permission {
                 writeln!(
@@ -447,6 +453,7 @@ mod tests {
                     revision: 1,
                     permission: "p1".into(),
                     allow,
+                    refusal_reason: None,
                 })
             );
         }

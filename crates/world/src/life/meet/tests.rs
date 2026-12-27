@@ -398,27 +398,57 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
         },
     );
     assert_eq!(manner(&same, "kite", "reed"), "Polite.");
-    // Both read a passing exchange, so it is not given what only one of them wrote.
-    let later = Tick {
-        at: AT + HOUR,
-        verdicts: vec![],
-        sights: vec![],
-        encounters: vec![encounter(Meaning::Everyday)],
+    let meets = |why| {
+        let later = Body::Tick(Tick {
+            at: AT + HOUR,
+            verdicts: vec![],
+            sights: vec![],
+            encounters: vec![encounter(why)],
+        });
+        let mut l = l.clone();
+        let later = record(l.seq + 1, "tick/2", AT + HOUR, &later);
+        l.apply(&s, &later).unwrap();
+        l
     };
-    let later = record(l.seq + 1, "tick/2", AT + HOUR, &Body::Tick(later));
-    l.apply(&s, &later).unwrap();
-    let run = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
-    assert!(!run.input.contains("Polite."));
-    // It may hold a name. Whoever no longer knows it is not given it.
+    // Both heard it, so in passing they speak to each other the same way.
+    let mut passing = meets(Meaning::Everyday);
+    let sheets = |s: &Setting, l: &Life| {
+        let run = ask(s, l, &due(s, l).unwrap(), &[]).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        [0, 1].map(|i| input["sheets"][i]["manner"].clone())
+    };
+    assert_eq!(sheets(&s, &passing), [json!("Polite."), Value::Null]);
+    // It may hold either name, so it is given only while both know the other's.
     let mut strangers = s.clone();
     strangers.ties.clear();
-    l.met.clear();
-    l.known.clear();
-    let toward =
-        |l: &Life| crate::life::bond::toward(&strangers, l, "kite", "reed")["manner"].clone();
-    assert_eq!(toward(&l), Value::Null);
-    l.met.insert(("kite".into(), "reed".into()));
-    assert_eq!(toward(&l), "Polite.");
+    passing.known.clear();
+    for (heard, given) in [
+        (vec![], false),
+        (vec![("kite", "reed")], false),
+        (vec![("reed", "kite")], false),
+        (vec![("kite", "reed"), ("reed", "kite")], true),
+    ] {
+        let heard = heard.into_iter().map(|(a, b)| (a.into(), b.into()));
+        passing.met = heard.collect();
+        let first = sheets(&strangers, &passing)[0].clone();
+        assert_eq!(first == "Polite.", given);
+        assert_eq!(first.is_null(), !given);
+    }
+    // In a talk nobody is asked with it but the one who spoke that way.
+    let mut talk = meets(Meaning::Sought);
+    let held = open(&s, &talk, AT + HOUR, &encounter(Meaning::Sought), &[]);
+    push(&s, &mut talk, &Body::Open(held));
+    for asked in [1, 1, 3] {
+        let runs = ask(&s, &talk, &due(&s, &talk).unwrap(), &[]).unwrap();
+        assert_eq!(runs.iter().count(), asked);
+        for run in runs.iter() {
+            let input: Value = serde_json::from_str(&run.input).unwrap();
+            assert_eq!(run.input.contains("Polite."), input["you"] == "kite");
+        }
+        if asked == 1 {
+            speak(&s, &mut talk, say("Again."));
+        }
+    }
     // Records from before this field still read.
     let old = json!({"agent":"kite","felt":"Fine.","told":[],"heard":[],"shifts":[],"matters":[]});
     assert_eq!(serde_json::from_value::<Side>(old).unwrap().manner, None);

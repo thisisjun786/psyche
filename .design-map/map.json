@@ -486,7 +486,10 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "apps/psyche-core/",
-        "terminal/"
+        "terminal/",
+        "Cargo.lock",
+        "scripts/ci/check_icarus_layers.py",
+        "tests/ci/test_check_icarus_layers.py"
       ],
       "ignore_paths": [
         "core/"

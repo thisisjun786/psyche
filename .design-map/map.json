@@ -1981,9 +1981,9 @@
         138
       ],
       "proof": {
-        "commit": "93e1d444cc32e24a6676649cb663d1ac0e2559c3",
+        "commit": "cd09955afd57c9782e80eb47f7bef6637892c756",
         "checked_at": "2026-12-28",
-        "evidence": "cargo nextest run --locked --workspace 2276 passed, 52 skipped. 문서 예제 19개 통과. 지정 경로·이스케이프된 키 차단·취소·중단·오류·비용을 검증했다. model-gateway/smoke.py로 4회 실패 후 정지·복구 및 저널 영수증 5건 확인."
+        "evidence": "cargo nextest run --locked --workspace 2277 passed, 52 skipped. 문서 예제 19개 통과. 지정 경로·이스케이프된 키 차단·취소·중단·오류·비용을 검증했다. model-gateway/smoke.py로 4회 실패 후 정지·복구 및 저널 영수증 5건 확인."
       }
     },
     {

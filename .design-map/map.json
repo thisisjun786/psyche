@@ -912,7 +912,10 @@
       "live_paths": [
         "crates/cognition/src/mind/",
         "crates/cognition/src/ontology.rs",
-        "crates/recall-pg/"
+        "crates/recall-pg/",
+        "crates/mind-cli/src/search.rs",
+        "crates/mind-cli/src/search/tests.rs",
+        "crates/mind-cli/src/tests.rs"
       ],
       "ignore_paths": [
         "crates/cognition/src/memory/",

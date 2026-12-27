@@ -63,6 +63,12 @@ def test_seat_pg_can_use_types_outlets_and_runtime(workspace: Path) -> None:
     assert check_icarus_layers.check_repo(workspace) == []
 
 
+def test_core_can_select_the_postgres_seat(workspace: Path) -> None:
+    crate(workspace / "crates/seat-pg", "psyche-seat-pg")
+    crate(workspace / "crates/core", "psyche-core", 'psyche-seat-pg = { path = "../seat-pg" }')
+    assert check_icarus_layers.check_repo(workspace) == []
+
+
 @pytest.mark.parametrize("owner,peer", [
     ("runtime", "seat-pg"),
     ("model", "seat-pg"),

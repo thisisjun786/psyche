@@ -496,6 +496,7 @@ impl Connection for Bridge {
                 .map_err(io::Error::other)?;
         }
         let id = request.id();
+        let forgetting = matches!(request, Request::Forget { .. });
         match self.rt.block_on(self.request(request)) {
             Ok(events) => Ok(events),
             Err(Error::Closed) => Err(io::ErrorKind::BrokenPipe.into()),
@@ -506,6 +507,9 @@ impl Connection for Bridge {
                 cause: match error {
                     Error::Busy => "A run is in progress.",
                     Error::Invalid(reason) => reason,
+                    Error::Failure(_) if forgetting => {
+                        "Could not confirm the withdrawal in engine storage."
+                    }
                     _ => "Runtime rejected the request.",
                 }
                 .into(),

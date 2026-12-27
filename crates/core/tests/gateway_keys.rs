@@ -29,8 +29,12 @@ fn responses(item: Value) -> String {
 }
 
 fn gateway(format: Format) -> Gateway {
+    Gateway::new(replies(format))
+}
+
+fn replies(format: Format) -> Vec<String> {
     let args = json!({"path":"note.txt"});
-    Gateway::new(match format {
+    match format {
         Format::Messages => vec![
             messages(
                 json!({"type":"tool_use","id":"r1","name":"read","input":args}),
@@ -47,7 +51,7 @@ fn gateway(format: Format) -> Gateway {
                 "content":[{"type":"output_text","text":"ALL DONE"}]
             })),
         ],
-    })
+    }
 }
 
 fn run(root: &Path, server: &Gateway, format: Format, key: &str, session: &str) -> Output {
@@ -114,6 +118,43 @@ fn read_then_answer(root: &Path, format: Format, key: &str, note: &str, expected
 }
 
 #[test]
+fn bound_folder_requires_the_setting_even_without_engines() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("work")).unwrap();
+    let sessions = root.path().join("home/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(sessions.join("engines.postgres"), r#"["id","token"]"#).unwrap();
+    let server = Gateway::new(vec![]);
+    let output = run(root.path(), &server, Format::Responses, "local", "bound");
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("set PSYCHE_SEAT_POSTGRES"));
+    assert!(!sessions.join("engines.json").exists());
+    assert!(!sessions.join("bound").exists());
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn losing_engine_storage_stops_the_next_request_and_names_the_failure() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("work")).unwrap();
+    fs::write(root.path().join("work/note.txt"), "ordinary result").unwrap();
+    let path = root.path().join("home/sessions/engines.json");
+    let mut first = true;
+    let server = Gateway::observed(replies(Format::Responses), move |_| {
+        if first {
+            first = false;
+            fs::rename(&path, path.with_extension("offline")).unwrap();
+        }
+        true
+    });
+    let output = run(root.path(), &server, Format::Responses, "local", "offline");
+    assert_eq!(server.requests().len(), 1);
+    assert!(!output.status.success());
+    let cause = String::from_utf8(output.stderr).unwrap();
+    assert!(cause.contains("engine storage"), "{cause}");
+}
+
+#[test]
 fn ordinary_gateway_keys_allow_a_real_read_and_answer() {
     for key in ["local", "none", "x", LONG_KEY] {
         for format in FORMATS {
@@ -163,6 +204,57 @@ fn eight_byte_gateway_key_is_masked_in_the_read_result_and_journal() {
         let root = tempfile::tempdir().unwrap();
         read_then_answer(root.path(), format, key, &note, expected);
         assert_eq!(check_home(&root.path().join("home"), key, expected), 1);
+    }
+}
+
+#[test]
+#[ignore = "requires an isolated local PostgreSQL test database"]
+fn engine_setting_is_hidden_on_creation_and_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    let home = root.path().join("home");
+    fs::create_dir(&work).unwrap();
+    let marker = format!("Z{}Q", std::process::id());
+    let mut setting = ["host", "user", "dbname", "port"]
+        .into_iter()
+        .zip(["PGHOST", "PGUSER", "PGDATABASE", "PGPORT"])
+        .map(|(key, var)| format!("{key}={}", std::env::var(var).expect(var)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    setting.push_str(&format!(" password={marker}"));
+    fs::write(work.join("note.txt"), format!("orchard {setting} visitor")).unwrap();
+    let expected = "orchard «redacted-secret» visitor";
+    for first in [true, false] {
+        let server = if first {
+            gateway(Format::Responses)
+        } else {
+            Gateway::new(vec![responses(json!({
+                "type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":"STILL HERE"}]
+            }))])
+        };
+        let output = support::binary()
+            .current_dir(&work)
+            .env("PSYCHE_HOME", &home)
+            .env("PSYCHE_ENGINES", "none")
+            .env("PSYCHE_FORMAT", Format::Responses.name())
+            .env("ICARUS_BASE_URL", server.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .env("PSYCHE_SEAT_POSTGRES", &setting)
+            .args(["run", "--session", "reading", "--model", "fixture", PROMPT])
+            .output()
+            .unwrap();
+        for bytes in [&output.stdout, &output.stderr] {
+            assert!(!String::from_utf8_lossy(bytes).contains(&marker));
+        }
+        assert!(output.status.success());
+        assert!(home.join("sessions/engines.postgres").is_file());
+        assert!(!home.join("sessions/engines.json").exists());
+        let requests = server.requests();
+        assert_eq!(requests.len(), if first { 2 } else { 1 });
+        assert!(requests.iter().all(|r| !r.to_string().contains(&marker)));
+        assert!(read_result(Format::Responses, requests.last().unwrap()).contains(expected));
+        assert_eq!(check_home(&home, &marker, expected), 1);
     }
 }
 

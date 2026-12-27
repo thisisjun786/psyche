@@ -1384,6 +1384,7 @@ dependencies = [
  "psyche-permission",
  "psyche-record",
  "psyche-runtime",
+ "psyche-seat-pg",
  "psyche-tools",
  "psyche-types",
  "psyche-world",

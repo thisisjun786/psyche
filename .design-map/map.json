@@ -2487,7 +2487,7 @@
         339
       ],
       "proof": {
-        "commit": "3684126ea3af4a17a9bb516125a38dadd3358e4f",
+        "commit": "579fbe1f4af8a54721662424deb1794b6e3b900c",
         "checked_at": "2026-12-28",
         "evidence": "2616 workspace, 20 doc and 51 kit tests passed. Five live pi pairs and 90 sessions with 323 measured requests. No change passed adoption. See .design-map/reports/harness-behavioral-eval.json."
       }

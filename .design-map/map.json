@@ -881,9 +881,9 @@
         308
       ],
       "proof": {
-        "commit": "2a7cb6dd59214551a3ce0cbd0076cde2fa6f439a",
+        "commit": "0fbb84bc5e03953a084e2ccf9f41c4c8371edb6d",
         "checked_at": "2026-12-28",
-        "evidence": "2347 workspace tests and 19 doctests passed, 53 skipped. Linux CLI and threaded JSON-RPC tests cover isolated release, artifact checks, tree reaping, retry warnings and receipts after model failure."
+        "evidence": "2430 workspace tests and 19 doctests passed, 55 skipped. Linux CLI and threaded JSON-RPC tests cover isolated release, artifact checks, tree reaping, retry warnings and receipts after truncation."
       }
     },
     {

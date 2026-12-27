@@ -670,6 +670,7 @@ fn nobody_joins_a_new_talk_before_the_last_one_is_over() {
             busy_until: t + 6 * MINUTE,
             talk_until: t + 6 * MINUTE,
             back_at: 0,
+            heading: None,
             plan: None,
         };
         life.stays.insert(id.into(), stay);

@@ -49,6 +49,7 @@ fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
                 busy_until: AT + 12345,
                 talk_until: 0,
                 back_at: 0,
+                heading: None,
                 plan: None,
             },
         );

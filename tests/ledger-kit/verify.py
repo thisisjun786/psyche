@@ -87,13 +87,36 @@ class Fixture:
         return cases
 
 
+def shared_ranking(row):
+    # SHARED stores hierarchy rows separately. Keep every vote in counts.
+    graph = sorted(row["counts"], key=lambda pair: (-pair[1], pair[0]))
+    scores = {}
+    for order in (row["seeds"], [claim for claim, _ in graph[:20]]):
+        for rank, claim in enumerate(order, 1):
+            scores[claim] = scores.get(claim, 0) + 1 / (60 + rank)
+    return sorted(scores, key=lambda claim: (-scores[claim], claim))[:10]
+
+
 def stage(fixture, folder, phase):
     rebuild, answers_hash, preview_hash = STAGES[phase]
     result = read(folder / f"{phase}.json")
     require(result == read(folder / f"{rebuild}.json"), f"{folder} {phase} rebuild changed")
+    product = result["Q20"].pop("product")
     for log in (phase, rebuild):
         preview = events(folder / f"{log}.log", "PREVIEW")
         require(digest(preview) == preview_hash, f"{folder} {log} preview or redraw changed")
+        shared = events(folder / f"{log}.log", "SHARED")
+        require([r["probe"] for r in shared] == [p["v"] for p in fixture.params["Q20"]],
+                f"{folder} {log} Q20 probe order changed")
+        ranked = [shared_ranking(r) for r in shared]
+        hits = sum(a == b for a, b in zip(ranked, fixture.answers["Q20"], strict=True))
+        require(product == {"answers": ranked, "correct": hits},
+                f"{folder} {log} Q20 product ranking disagrees with shared votes")
+    # Check product order separately so the original h answer digests stay intact.
+    expected = ("f4d1ae38b8c42ce97af291ce2303a3d16c801148dc3dc8c6009d2983d2f1e326"
+                if phase == "initial" else
+                "124bf6f0236ae56d54047c4ed68cb5666977506169848ee222c1573fd78046ef")
+    require(digest(product["answers"]) == expected, f"{folder} {phase} product Q20 changed")
     raw = [sorted(set(v["fall"]) - set(v["redraw"])) for v in preview]
     original = result["Q12"].pop("product")
     correct = sum(a == b for a, b in zip(raw, fixture.answers["Q12"], strict=True))
@@ -102,10 +125,11 @@ def stage(fixture, folder, phase):
     total = sum(r["correct"] for r in result.values())
     translated = result["Q12"]["correct"]
     print(f"{folder.name} {phase} Q12 product {correct}/99 | translated {translated}/99"
-          f" | total product {total-translated+correct}/1611 | total translated {total}/1611")
+          f" | Q20 product {hits}/60 | translated {result['Q20']['correct']}/60"
+          f" | Q12 substitution only {total-translated+correct}/1611 | h rules {total}/1611")
     if phase == "derived":
         for n in range(1, 23):
-            if n != 12:
+            if n not in (12, 20):
                 row = result[f"Q{n}"]
                 print(f"Q{n} {row['correct']}/{row['total']}")
         for q, row in result.items():

@@ -1010,6 +1010,36 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
             ],
             vec![(true, 840, 900), (true, 1320, 1380)],
         ),
+        // What waits for the end of a date keeps its length, long or short.
+        (
+            vec![own("cafe", 840, 930)],
+            vec![(true, 840, 900), (false, 920, 1010)],
+        ),
+        (
+            vec![own("cafe", 815, 960)],
+            vec![(true, 840, 900), (false, 920, 1065)],
+        ),
+        // The date listed again is dropped, whatever else is listed before it.
+        (
+            vec![own("cafe", 835, 870), own("pier", 840, 900)],
+            vec![(true, 840, 900), (false, 920, 955)],
+        ),
+        // What was put off ends no other date either.
+        (
+            vec![
+                own("cafe", 830, 870),
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 910, 970)
+                },
+            ],
+            vec![(true, 840, 900), (true, 910, 970), (false, 990, 1030)],
+        ),
+        // Two that wait for one date both keep their length.
+        (
+            vec![own("cafe", 832, 862), own("pier", 838, 1038)],
+            vec![(true, 840, 900), (false, 920, 950), (false, 970, 1170)],
+        ),
         // And time to get away from it.
         (
             vec![own("cafe", 855, 930)],

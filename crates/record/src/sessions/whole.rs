@@ -13,6 +13,8 @@ pub struct Launch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entries {
     pub items: Vec<Item>,
+    /// Recorded offsets by raw sequence minus one, including any gaps.
+    pub utc_offsets: Vec<Option<i32>>,
     /// Inclusive end and original session of each copied range.
     pub origins: Vec<(u64, SessionKey)>,
     /// Withdrawn or unconfirmable, including copied lines whose original
@@ -122,6 +124,7 @@ impl Sessions {
         }
         Ok(Entries {
             items,
+            utc_offsets: journal.offsets,
             origins,
             withdrawn,
             launches: journal.launches,

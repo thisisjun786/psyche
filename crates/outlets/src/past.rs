@@ -49,6 +49,8 @@ pub struct Line {
     /// does not establish originality. Withdrawing the original leaves its copy intact.
     pub of: Option<Of>,
     pub at: At,
+    /// Minutes ahead of UTC when written. Unknown offsets stay unknown.
+    pub utc_offset_min: Option<i32>,
     pub what: What,
 }
 /// One run that has ended, for any reason. Lines as recorded, never a summary. A withdrawn line is left out, and the

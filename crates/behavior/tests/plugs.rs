@@ -21,6 +21,7 @@ fn owner() -> Owner {
 
 fn moment(now: u64) -> Cx {
     Cx {
+        utc_offset_min: None,
         now: At(now),
         deadline: At(now + 1500),
         cancel: Cancel::default(),

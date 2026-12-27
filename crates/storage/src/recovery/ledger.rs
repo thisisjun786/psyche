@@ -5,10 +5,11 @@ use super::{Error, Result, digest};
 use crate::large_files::Sha256;
 use base16ct::lower::{decode_vec, encode_string};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{File, OpenOptions},
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 use tokio_postgres::Client;
 use uuid::Uuid;
@@ -22,7 +23,8 @@ pub struct Checkpoint {
 #[derive(Clone, Debug)]
 pub struct Ledger {
     file: PathBuf,
-    floor: Checkpoint,
+    id: Uuid,
+    floor: Arc<Mutex<Sha256>>,
 }
 
 /// A review is specific to one restore, even when restoring the same set twice.
@@ -37,12 +39,48 @@ pub(super) struct Seal {
 pub(super) struct Locked {
     file: File,
     witness: PathBuf,
+    floor: Arc<Mutex<Sha256>>,
     head: Sha256,
     pub withdrawals: Vec<(String, String)>,
     pub seals: HashSet<Sha256>,
     pub cursors: BTreeMap<String, i64>,
     starts: HashSet<Sha256>,
-    review: Option<Review>,
+    pub review: Option<Review>,
+    pub blocked: Blocked,
+}
+
+// Retain fingerprints only. Short values (a newline, for example) require
+// explicit provenance for excerpts. They must never match arbitrary substrings.
+const PREFIX: usize = 8;
+#[derive(Default, Clone, PartialEq, Eq)]
+pub(super) struct Blocked(HashMap<Sha256, HashSet<(usize, Sha256)>>);
+
+impl Blocked {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn contains(&self, data: &[u8]) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let matches = |tail: &[u8]| {
+            let prefix = digest(&tail[..tail.len().min(PREFIX)]);
+            self.0.get(&prefix).is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|&(size, hash)| tail.get(..size).is_some_and(|part| digest(part) == hash))
+            })
+        };
+        if data.len() < PREFIX {
+            return matches(data);
+        }
+        (0..=data.len() - PREFIX).any(|at| matches(&data[at..]))
+    }
+
+    pub fn insert(&mut self, prefix: Sha256, size: usize, hash: Sha256) {
+        self.0.entry(prefix).or_default().insert((size, hash));
+    }
 }
 
 fn decode(s: &str) -> Result<String> {
@@ -66,12 +104,44 @@ fn publish(path: &Path, head: Sha256) -> io::Result<()> {
 }
 
 impl Locked {
+    pub fn start(&mut self, key: &str) -> Result<()> {
+        if self.review.is_some() {
+            return Err(Error::ReviewRequired);
+        }
+        let key = digest(key.as_bytes());
+        if self.starts.contains(&key) {
+            return Err(Error::AlreadyStarted);
+        }
+        self.append(&format!("start\t{key}"))?;
+        Ok(())
+    }
+
+    // Provenance survives restoring an older repository, even when a copy
+    // was linked to its source only after that backup was sealed.
+    pub fn bind(&mut self, seat: &str, source: &str, data: &[u8]) -> Result<()> {
+        if self
+            .withdrawals
+            .contains(&(seat.to_owned(), source.to_owned()))
+        {
+            return Err(Error::Ledger);
+        }
+        self.append(&format!(
+            "blob\t{}\t{}\t{}\t{}\t{}",
+            encode_string(seat.as_bytes()),
+            encode_string(source.as_bytes()),
+            digest(&data[..data.len().min(PREFIX)]),
+            data.len(),
+            digest(data)
+        ))
+    }
+
     fn append(&mut self, entry: &str) -> Result<()> {
         let next = chain(self.head, entry);
         self.file
             .write_all(format!("{next}\t{entry}\n").as_bytes())?;
         self.file.sync_all()?;
         publish(&self.witness, next)?;
+        *self.floor.lock().map_err(|_| Error::Ledger)? = next;
         self.head = next;
         Ok(())
     }
@@ -122,24 +192,23 @@ impl Ledger {
         publish(&witness, digest(header.as_bytes()))?;
         Ok(Self {
             file,
-            floor: Checkpoint {
-                ledger,
-                head: digest(header.as_bytes()),
-            },
+            id: ledger,
+            floor: Arc::new(Mutex::new(digest(header.as_bytes()))),
         })
     }
 
     pub fn open(folder: &Path, floor: Checkpoint) -> Result<Self> {
         let log = Self {
             file: folder.join("recovery.log"),
-            floor,
+            id: floor.ledger,
+            floor: Arc::new(Mutex::new(floor.head)),
         };
         log.lock()?;
         Ok(log)
     }
 
     pub fn id(&self) -> Uuid {
-        self.floor.ledger
+        self.id
     }
 
     pub fn checkpoint(&self) -> Result<Checkpoint> {
@@ -163,8 +232,10 @@ impl Ledger {
             return Err(Error::Ledger);
         }
         let mut head = digest(line.as_bytes());
-        let mut matched = head == self.floor.head;
+        let floor = *self.floor.lock().map_err(|_| Error::Ledger)?;
+        let mut matched = head == floor;
         let mut withdrawals = Vec::new();
+        let mut bindings = BTreeMap::<_, Vec<_>>::new();
         let mut seals = HashSet::new();
         let mut cursors = BTreeMap::new();
         let mut starts = HashSet::new();
@@ -182,7 +253,7 @@ impl Ledger {
             if hash != head.to_string() {
                 return Err(Error::Ledger);
             }
-            matched |= head == self.floor.head;
+            matched |= head == floor;
             match event.split('\t').collect::<Vec<_>>().as_slice() {
                 ["backup", value, seats @ ..] => {
                     seals.insert(value.parse().map_err(|_| Error::Ledger)?);
@@ -194,6 +265,16 @@ impl Ledger {
                             cursor.parse().map_err(|_| Error::Ledger)?,
                         );
                     }
+                }
+                ["blob", seat, id, prefix, size, hash] => {
+                    bindings
+                        .entry((decode(seat)?, decode(id)?))
+                        .or_default()
+                        .push((
+                            prefix.parse().map_err(|_| Error::Ledger)?,
+                            size.parse().map_err(|_| Error::Ledger)?,
+                            hash.parse().map_err(|_| Error::Ledger)?,
+                        ));
                 }
                 ["forget", seat, id] => {
                     let (name, source) = (decode(seat)?, decode(id)?);
@@ -218,10 +299,19 @@ impl Ledger {
         if !matched || std::fs::read(&witness)? != head.0 {
             return Err(Error::Ledger);
         }
+        let mut blocked = Blocked::default();
+        for key in &withdrawals {
+            for (prefix, size, hash) in bindings.remove(key).unwrap_or_default() {
+                blocked.insert(prefix, size, hash);
+            }
+        }
+        *self.floor.lock().map_err(|_| Error::Ledger)? = head;
         Ok(Locked {
+            floor: self.floor.clone(),
             file,
             witness,
             head,
+            blocked,
             withdrawals,
             seals,
             cursors,
@@ -287,14 +377,7 @@ impl Ledger {
     /// Reconcile an uncertain result outside this path before authorizing a new act.
     pub fn dispatch<T>(&self, key: &str, send: impl FnOnce() -> io::Result<T>) -> Result<T> {
         let mut log = self.lock()?;
-        if log.review.is_some() {
-            return Err(Error::ReviewRequired);
-        }
-        let key = digest(key.as_bytes());
-        if log.starts.contains(&key) {
-            return Err(Error::AlreadyStarted);
-        }
-        log.append(&format!("start\t{key}"))?;
+        log.start(key)?;
         Ok(send()?)
     }
 }

@@ -136,7 +136,7 @@ struct Survivors {
 
 impl Plan {
     pub(super) fn names(&self) -> String {
-        self.0
+        self.tables
             .iter()
             .map(|t| t.name.as_str())
             .collect::<Vec<_>>()
@@ -152,8 +152,8 @@ impl Plan {
         manifest: &super::archive::Manifest,
         live: Option<&Transaction<'_>>,
     ) -> Result<Vec<Survivors>> {
-        let mut expected = Vec::with_capacity(self.0.len());
-        for (t, part) in self.0.iter().zip(&manifest.tables) {
+        let mut expected = Vec::with_capacity(self.tables.len());
+        for (t, part) in self.tables.iter().zip(&manifest.tables) {
             let hash = if t.follows_source() {
                 if live.is_none() && t.copy(tx, "t.*", "", None).await? != part.rows {
                     return Err(Error::Mismatch(t.name.clone()));
@@ -202,7 +202,7 @@ impl Plan {
             self.names()
         ))
         .await?;
-        for (t, part) in self.0.iter().zip(&manifest.tables) {
+        for (t, part) in self.tables.iter().zip(&manifest.tables) {
             if t.schema(tx).await? != part.schema {
                 return Err(Error::Mismatch(t.name.clone()));
             }
@@ -214,11 +214,11 @@ impl Plan {
                 return Err(Error::Occupied);
             }
         }
-        for t in &self.0 {
+        for t in &self.tables {
             t.import(tx, set).await?;
         }
         tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE").await?;
-        for (t, part) in self.0.iter().zip(&manifest.tables) {
+        for (t, part) in self.tables.iter().zip(&manifest.tables) {
             t.restart_sequences(tx, &part.sequences).await?;
             if t.copy(tx, "t.*", "", None).await? != part.rows {
                 return Err(Error::Mismatch(t.name.clone()));
@@ -261,7 +261,7 @@ impl Plan {
             .await?;
         }
         let expected = self.survivors(tx, manifest, live).await?;
-        for t in self.0.iter().rev().filter(|t| t.follows_source()) {
+        for t in self.tables.iter().rev().filter(|t| t.follows_source()) {
             let name = &t.name;
             tx.execute(
                 &*format!(
@@ -275,7 +275,7 @@ impl Plan {
         // Product history triggers may write to a table already visited.
         // No writes between this final pass and selecting the surviving blobs.
         check_records(tx).await?;
-        for (t, surviving) in self.0.iter().zip(expected) {
+        for (t, surviving) in self.tables.iter().zip(expected) {
             if t.copy(tx, "t.*", "", None).await? != surviving.rows
                 || (!surviving.sequences.is_empty()
                     && t.positions(tx).await? != surviving.sequences)

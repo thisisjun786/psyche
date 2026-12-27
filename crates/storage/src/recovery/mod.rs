@@ -2,6 +2,7 @@
 //! Installation recovery for the PostgreSQL seat and registered product tables.
 //! Only the trusted registration supplies SQL identifiers. Archive contents are data.
 mod archive;
+pub mod forge;
 mod ledger;
 mod postgres;
 mod sequences;
@@ -62,7 +63,10 @@ struct Table {
     role: Option<Role>,
 }
 
-pub struct Plan(Vec<Table>);
+pub struct Plan {
+    tables: Vec<Table>,
+    forge: Option<forge::Forge>,
+}
 
 impl Plan {
     /// Register in foreign-key order. Engine tables cannot be reclassified by a product.
@@ -119,7 +123,10 @@ impl Plan {
         {
             return Err(Error::Registration);
         }
-        Ok(Self(tables))
+        Ok(Self {
+            tables,
+            forge: None,
+        })
     }
 
     async fn snapshot<'a>(&self, db: &'a mut Client, freeze: bool) -> Result<Transaction<'a>> {
@@ -177,6 +184,8 @@ impl Plan {
         let tx = target.transaction().await?;
         self.load(&tx, set, &manifest, &guard, None).await?;
         self.restore_files(&tx, set, dest).await?;
+        self.restore_git(&tx, set, dest, &manifest.bundles, &guard)
+            .await?;
         let review = guard.pause()?;
         tx.commit().await?;
         Ok(review)
@@ -203,6 +212,8 @@ impl Plan {
             .await?;
         let trial_files = set.with_file_name(format!("trial-{}", uuid::Uuid::new_v4()));
         self.restore_files(&trial, set, &trial_files).await?;
+        self.restore_git(&trial, set, &trial_files, &manifest.bundles, &guard)
+            .await?;
         tokio::fs::remove_dir_all(trial_files).await?;
         trial.rollback().await?;
         let result = start(&live).await?;

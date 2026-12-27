@@ -870,3 +870,6 @@ async fn check_sequences(mut source: Client, mut target: Client, dir: Temp) {
         (12, 87, -53)
     );
 }
+
+#[path = "recovery/forge.rs"]
+mod forge;

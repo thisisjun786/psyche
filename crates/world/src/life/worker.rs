@@ -345,7 +345,11 @@ fn omit_ledger_fields(value: &mut Value) {
                 // A moved offer reuses its aim. Dated attempts take their text
                 // from the plan, whose new wording is checked separately.
                 fields.remove("aim");
-                if fields.contains_key("with") {
+                // A Worded move can confirm the old text verbatim. Only
+                // exempt that field when it exactly matches the stored step.
+                let unchanged = fields.get("move").and_then(Value::as_str) == Some("worded")
+                    && fields.get("step").and_then(|step| step.get("what")) == fields.get("what");
+                if fields.contains_key("with") || unchanged {
                     fields.remove("what");
                 }
             }

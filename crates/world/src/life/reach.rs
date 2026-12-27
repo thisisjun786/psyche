@@ -2,7 +2,7 @@
 //! What a character has to tell the person who comes back.
 use super::{ask, judge, known, ledger::*};
 use contracts::outlets::{Note, Seen, SourceRef};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 mod tests;
@@ -210,6 +210,7 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     }
     done.reverse();
 
+    let meetings: BTreeMap<_, _> = life.meetings(agent).map(|m| (m.seq, m)).collect();
     let mine = |p: &&Plan| p.agents.iter().any(|a| a == agent);
     let mut plans: Vec<_> = life.plans.values().filter(mine).collect();
     plans.sort_by_key(|p| p.next.as_ref().map_or(Ms::MAX, |n| n.at));
@@ -222,6 +223,16 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     }) {
         let plan = plans.remove(i);
         records.extend(sources(plan));
+        // A later tick, miss or rewording can follow the last agreement.
+        // Include the meeting that set the date without replaying every move.
+        if let Some(&seq) = plan
+            .trail
+            .iter()
+            .rev()
+            .find(|seq| meetings.contains_key(*seq))
+        {
+            records.insert(seq);
+        }
         if live(plan) {
             ahead.push(plan);
         } else {
@@ -279,8 +290,8 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     );
     // Citing an agreement marks its source as told. Include the conversation
     // even if it was before this waking day or did not fit in the day above.
-    for meeting in life.meetings(agent) {
-        if records.contains(&meeting.seq) && !events.contains(&meeting.seq) {
+    for meeting in records.iter().filter_map(|seq| meetings.get(seq)) {
+        if !events.contains(&meeting.seq) {
             text.push_str(&format!(
                 "\nAbout a plan, {}: {}",
                 setting.stamp(meeting.occurred),

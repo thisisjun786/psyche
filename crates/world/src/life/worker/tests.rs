@@ -811,3 +811,70 @@ fn large_mailboxes_keep_the_originals_but_bound_each_request() {
     assert_eq!(life.known["reed"].len(), 1000);
     assert_eq!(life.posts.len(), 1000);
 }
+
+#[test]
+fn unchanged_plan_wording_survives_a_matching_memory_but_new_quotes_do_not() {
+    let mut s = setting();
+    s.cast.retain(|c| c.id == "reed");
+    s.ties.clear();
+    let mut seat = Pages::default();
+    let (living, first, runs) = first_morning(&s, &mut seat);
+    let old = "File today's tide charts.";
+    let plan = json!({"move":"new","purpose":"Finish the log.",
+        "next":{"days":1,"at":"10:00","place":"pier","what":old}});
+    let answer = Json(json!({"tries":[], "plans":[plan], "comments":[]}).to_string());
+    let proposed = living
+        .read(
+            &first,
+            &[Asked {
+                run: &runs.first,
+                answer: &answer,
+            }],
+        )
+        .unwrap();
+    let id = format!("{}#0", first.key.0);
+    seat.append(first, proposed);
+
+    let bedtime = at(0, 23, 30);
+    let next = at(1, 7, 30);
+    let sleep = Body::Sleep(Sleep {
+        agent: "reed".into(),
+        day: 0,
+        at: bedtime,
+        next_wake: next,
+        went: vec![],
+        summary: None,
+        post: None,
+        matters: vec![],
+    });
+    seat.rows
+        .push(record(2, "life/reed/0/sleep", bedtime, &sleep));
+    seat.done.push(2);
+    let living = Living::new(s.clone(), Arc::new(seat))
+        .unwrap()
+        .with_memories(Arc::new(Recalled(
+            "File today's tide charts. Hide the brass compass.",
+        )));
+    let Some(Todo::Ask(step, runs)) = block(living.next(&s.owner, At(next))).unwrap() else {
+        panic!("expected the second morning");
+    };
+    assert!(runs.first.input.contains("reword"));
+    let propose = |what: &str| {
+        let answer = Json(
+            json!({"tries":[], "plans":[], "comments":[],
+            "reworded":[{"plan":id,"what":what}]})
+            .to_string(),
+        );
+        living.read(
+            &step,
+            &[Asked {
+                run: &runs.first,
+                answer: &answer,
+            }],
+        )
+    };
+    assert!(propose("Hide the brass compass.").is_err());
+    let kept = propose(old).unwrap();
+    assert!(kept[0].body.0.contains("worded"));
+    assert!(propose("File the charts.").is_ok());
+}

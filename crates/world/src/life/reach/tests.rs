@@ -641,10 +641,8 @@ fn the_opening_note_keeps_the_meeting_but_omits_the_private_diary() {
     assert_eq!(numbers(&note), [1].into());
 }
 
-#[test]
-fn a_plan_cannot_mark_an_earlier_conversation_told_without_its_account() {
-    let s = setting();
-    let noon = at(0, 12, 0);
+fn agreed_plan(hour: u64, what: &str, plan: Option<&str>, next: Option<Next>) -> Step {
+    let time = at(0, hour, 0);
     let sides = ["kite", "reed"].map(|id| Side {
         agent: id.into(),
         manner: None,
@@ -653,23 +651,29 @@ fn a_plan_cannot_mark_an_earlier_conversation_told_without_its_account() {
         matters: vec![],
     });
     let close = Body::Close(Close {
-        meeting: "meet/1/kite+reed".into(),
-        at: noon,
-        until: noon + MINUTE,
+        meeting: format!("meet/{time}/kite+reed"),
+        at: time,
+        until: time + MINUTE,
         ending: Ending::Left,
-        what: Some("They discussed a missing chart.".into()),
+        what: Some(what.into()),
         agreed: vec![Offer {
-            plan: None,
+            plan: plan.map(str::to_owned),
             aim: "Find the original.".into(),
-            next: None,
+            next,
             over: false,
         }],
         sides: sides.to_vec(),
     });
+    (format!("meet/{time}/kite+reed/close"), time, close)
+}
+
+#[test]
+fn a_plan_cannot_mark_an_earlier_conversation_told_without_its_account() {
+    let s = setting();
     let life = fold(
         &s,
         &[
-            ("meet/1/kite+reed/close".into(), noon, close),
+            agreed_plan(12, "They discussed a missing chart.", None, None),
             wake(vec![]),
             chat(1, "fern", Some("Waved hello.")),
         ],
@@ -717,4 +721,45 @@ fn an_old_diary_cannot_overwrite_the_action_in_a_return_note() {
     assert!(note.text.contains("Sorted charts."));
     assert!(!note.text.contains("treasure"));
     assert_eq!(numbers(&note), [1].into());
+}
+
+#[test]
+fn a_later_tick_does_not_hide_the_meeting_that_set_the_date() {
+    let s = setting();
+    let first = agreed_plan(12, "They discussed a missing chart.", None, None);
+    let id = format!("{}#0", first.0);
+    let next = Next {
+        at: at(1, 0, 5),
+        place: "pier".into(),
+        what: "Search the pier.".into(),
+    };
+    let moved = agreed_plan(14, "They agreed to search the pier.", Some(&id), Some(next));
+    for result in [Outcome::Went, Outcome::Closed] {
+        let mut step = trip(1, "Search the pier.", result);
+        let Body::Tick(tick) = &mut step.2 else {
+            unreachable!()
+        };
+        tick.verdicts[0].attempt.plan = Some(id.clone());
+        let life = fold(
+            &s,
+            &[
+                first.clone(),
+                moved.clone(),
+                step,
+                wake(vec![]),
+                chat(1, "fern", Some("Waved hello.")),
+            ],
+        );
+        assert_eq!(life.plans[&id].trail, [1, 2, 3]);
+        let opening = today(&s, &life, "reed").unwrap();
+        assert_eq!(
+            opening
+                .text
+                .matches("They agreed to search the pier.")
+                .count(),
+            1
+        );
+        assert!(numbers(&opening).contains(&2));
+        assert!(tell(&s, &life, "reed", &numbers(&opening)).is_none());
+    }
 }

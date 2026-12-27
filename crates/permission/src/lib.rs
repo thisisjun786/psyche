@@ -66,6 +66,7 @@ impl Answer {
 #[derive(Debug)]
 pub struct Allowed {
     gate: u64,
+    said_yes: bool,
     session: SessionKey,
     run: RunId,
     call: Call,
@@ -119,13 +120,29 @@ impl Gate {
         self.rules.may_resume(who, call)
     }
 
-    /// Delegation never transfers an answer. Only the parent's current
-    /// authority over this very call can cover it. A standing grant may
-    /// answer a question, never override a denial.
-    pub fn permits_child(&self, parent: &SessionKey, child: &SessionKey, call: &Call) -> bool {
-        self.child_policy(parent, child, call) == Some(true)
+    /// The adapter consumes the single-use token before it has a worker.
+    /// Keep a read-only check on the original decision until release.
+    pub fn recheck(
+        &self,
+        token: &Allowed,
+        parent: Option<&SessionKey>,
+    ) -> impl Fn() -> bool + use<> {
+        let gate = self.clone();
+        let same_gate = self.id == token.gate;
+        let who = token.session.clone();
+        let call = token.call.clone();
+        let said_yes = token.said_yes;
+        let parent = parent.cloned();
+        move || {
+            same_gate
+                && match &parent {
+                    Some(parent) => gate.child_policy(parent, &who, &call),
+                    None => gate.rules.may(&who, &call, said_yes),
+                } == Some(true)
+        }
     }
 
+    // A child's decision never borrows a prior approval of another act.
     fn child_policy(&self, parent: &SessionKey, child: &SessionKey, call: &Call) -> Option<bool> {
         if parent == child
             || parent.owner != child.owner
@@ -148,7 +165,7 @@ impl Gate {
         call: Call,
     ) -> Decision {
         let decision = self.child_policy(parent, child, &call);
-        self.verdict(child, run, call, decision)
+        self.verdict(child, run, call, false, decision)
     }
 
     pub fn decide(
@@ -166,7 +183,7 @@ impl Gate {
                 && a.print == fingerprint(run, &call)
         });
         let decision = self.rules.may(who, &call, said_yes);
-        self.verdict(who, run, call, decision)
+        self.verdict(who, run, call, said_yes, decision)
     }
 
     fn verdict(
@@ -174,11 +191,13 @@ impl Gate {
         who: &SessionKey,
         run: RunId,
         call: Call,
+        said_yes: bool,
         decision: Option<bool>,
     ) -> Decision {
         match decision {
             Some(true) => Decision::Allowed(Allowed {
                 gate: self.id,
+                said_yes,
                 session: who.clone(),
                 run,
                 call,

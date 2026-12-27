@@ -162,24 +162,17 @@ impl<S: Store> Session<S> {
         }
         let run = begun.run();
         let act = begun.call().act;
-        // Use the authenticated opening, never a parent supplied by the tool.
-        // The adapter consumes Begun. Retain only the exact call for rechecking.
-        let delegated = match self.items.first().map(|item| &item.event) {
-            Some(Entry::Opened(o)) => o.parent.as_ref().map(|first| {
-                (
-                    first.parent.clone(),
-                    begun.call().clone(),
-                    first.grant.tools.contains(&begun.call().tool),
-                )
-            }),
+        // The authenticated opening identifies the delegator.
+        let child = match self.items.first().map(|item| &item.event) {
+            Some(Entry::Opened(o)) => o.parent.as_ref(),
             _ => None,
         };
-        let permitted = |session: &Self| {
-            delegated.as_ref().is_none_or(|(parent, call, listed)| {
-                *listed && session.gate.permits_child(parent, session.key(), call)
-            })
-        };
-        if !permitted(self) {
+        let permitted = self
+            .gate
+            .recheck(&begun.allowed, child.map(|first| &first.parent));
+        if child.is_some_and(|first| !first.grant.tools.contains(&begun.call().tool))
+            || !permitted()
+        {
             return Err(LaunchError::Revoked);
         }
         let pending = tools.launch(begun).await.map_err(LaunchError::Spawn)?;
@@ -195,7 +188,7 @@ impl<S: Store> Session<S> {
             .map_err(|error| LaunchError::Refused(Refused::Store(error)))?;
         // Preparation and the durable write both yield. Dropping Pending
         // leaves the gate shut even if authority disappeared during either.
-        if !permitted(self) {
+        if !permitted() {
             return Err(LaunchError::Revoked);
         }
         match pending.release(Release(&receipt)) {

@@ -140,8 +140,12 @@ impl Driver {
                 self.settled().await?;
                 let (call_id, call) = self.call(a)?;
                 let refusal = if call.args == psyche_record::MASKED_ARGUMENTS
-                    || self.session.copies_private_note(&call_id, &call)?
-                {
+                    || psyche_record::copies_private_context(
+                        self.session.items()?,
+                        self.caller,
+                        &call_id,
+                        &call,
+                    ) {
                     Some(HIDDEN_CALL.to_owned())
                 } else if a.kind == Kind::Outward
                     && let Some(workers) = &mut self.workers
@@ -270,6 +274,8 @@ impl Driver {
                                 && matches!(&x.event,Entry::QuestionClosed{id:q,..} if id==q)
                         })
                 });
+                let private =
+                    psyche_record::copies_private_context(items, self.caller, &call_id, &call);
                 if !open {
                     let id = QuestionId(self.session.read().len() as u64 + 1);
                     self.session
@@ -297,7 +303,7 @@ impl Driver {
                         })
                         .await?;
                 }
-                if self.app.child {
+                if self.app.child || private {
                     self.refuse_question(a).await?;
                 }
                 self.settled().await?;

@@ -94,9 +94,8 @@ pub async fn opening_batch(
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        // Both strings can contain private plug output. A child starts
-        // with the task alone, even through the lower-level host API.
-        settings.fixed.clear();
+        // The caller supplies the shared fixed prefix. Session instructions
+        // and all plug contributions belong only to the parent.
         settings.tail.clear();
         return Ok(vec![Entry::Opened(Box::new(settings))]);
     }

@@ -18,6 +18,8 @@ pub(super) struct Driver {
     pub(super) app: Icarus,
     pub(super) session: Session<Journal>,
     pub(super) journal: Journal,
+    /// Byte boundaries before the instruction plugs contributed.
+    pub(super) caller: [usize; 2],
     pub(super) run: Run,
     pub(super) opened: u64,
     pub(super) feed: Feed,
@@ -67,7 +69,10 @@ impl Driver {
         let items = self.session.items()?;
         let latest = items.last().map_or(0, |i| i.seq);
         if latest > self.published {
-            for event in self.projector.advance(items, self.session.read()) {
+            for event in self
+                .projector
+                .advance(items, self.session.read(), self.caller)
+            {
                 if event.seq.is_some_and(|n| n > self.published) {
                     self.feed.push(event)
                 }

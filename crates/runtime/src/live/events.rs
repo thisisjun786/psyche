@@ -85,6 +85,7 @@ struct RunState {
     kinds: Vec<Kind>,
     unread: Vec<(psyche_types::MessageId, psyche_types::Delivery)>,
     placed: std::collections::HashSet<psyche_types::MessageId>,
+    hidden: std::collections::HashSet<QuestionId>,
 }
 
 impl RunState {
@@ -96,7 +97,7 @@ impl RunState {
             .map_or(0, |item| item.seq)
     }
 
-    fn started(&self, items: &[Item], id: u64, rev: u64) -> Option<EventKind> {
+    fn started(&self, items: &[Item], id: u64, rev: u64, caller: [usize; 2]) -> Option<EventKind> {
         let index = usize::try_from(id).ok()?;
         let &(item_index, block_index) = self.calls.get(index)?;
         let item = items.get(item_index)?;
@@ -112,17 +113,21 @@ impl RunState {
         else {
             return None;
         };
+        let call = Call {
+            act: Act {
+                id,
+                rev,
+                kind: *self.kinds.get(index)?,
+            },
+            tool: tool.clone(),
+            args: args.0.clone(),
+        };
+        if psyche_record::copies_private_context(&items[..item_index], caller, call_id, &call) {
+            return None;
+        }
         Some(EventKind::ToolStarted {
             call_id: call_id.clone(),
-            call: Call {
-                act: Act {
-                    id,
-                    rev,
-                    kind: *self.kinds.get(index)?,
-                },
-                tool: tool.clone(),
-                args: args.0.clone(),
-            },
+            call,
             proposed: item.seq,
         })
     }
@@ -137,7 +142,12 @@ pub(super) struct Projector {
 }
 
 impl Projector {
-    pub(super) fn advance(&mut self, items: &[Item], lines: &[psyche_types::Json]) -> Vec<Event> {
+    pub(super) fn advance(
+        &mut self,
+        items: &[Item],
+        lines: &[psyche_types::Json],
+        caller: [usize; 2],
+    ) -> Vec<Event> {
         for line in lines.iter().skip(self.seen_lines) {
             if !line.0.contains("take-back ") {
                 continue;
@@ -203,7 +213,7 @@ impl Projector {
                     }
                 }
                 Entry::Loop(Input::Allowed { id, rev }) => {
-                    if let Some(start) = run.started(items, *id, *rev) {
+                    if let Some(start) = run.started(items, *id, *rev, caller) {
                         emit(start);
                     }
                 }
@@ -213,6 +223,17 @@ impl Projector {
                     call_id,
                     call,
                 } => {
+                    // A journal can predate the check at judgment. Never
+                    // publish the old question, even to a replay subscriber.
+                    if psyche_record::copies_private_context(
+                        &items[..item_index],
+                        caller,
+                        call_id,
+                        call,
+                    ) {
+                        run.hidden.insert(*id);
+                        continue;
+                    }
                     let proposed = run.proposed(items, call.act.id);
                     emit(EventKind::Question {
                         id: *id,
@@ -225,7 +246,7 @@ impl Projector {
                         },
                     });
                 }
-                Entry::QuestionClosed { id, yes } => {
+                Entry::QuestionClosed { id, yes } if !run.hidden.remove(id) => {
                     emit(EventKind::QuestionClosed { id: *id, yes: *yes })
                 }
                 Entry::ToolResult { id, text, how, .. } | Entry::LateTool { id, text, how, .. } => {
@@ -266,7 +287,7 @@ impl Projector {
 
 #[cfg(test)]
 pub(super) fn project(items: &[Item], lines: &[psyche_types::Json]) -> Vec<Event> {
-    Projector::default().advance(items, lines)
+    Projector::default().advance(items, lines, [0, 0])
 }
 
 #[cfg(test)]

@@ -121,28 +121,76 @@ pub(super) fn check_copy(line: &str, hidden: &[String], seq: u64) -> Result<(), 
         .ok_or(StoreError::Damaged { seq })
 }
 
-impl<S: Store> Session<S> {
-    /// A tool call can become a public question or another session's task.
-    /// Inspect decoded argument strings too. Never rewrite an approval target.
-    pub fn copies_private_note(&self, id: &str, call: &Call) -> Result<bool, StoreError> {
-        let mut private = Vec::new();
-        for item in self.items()? {
-            let notes = match &item.event {
-                Entry::Note(_, note) => std::slice::from_ref(note),
-                Entry::Shortened(s) => &s.notes[..],
-                _ => continue,
-            };
-            private.extend(
-                notes
-                    .iter()
-                    .filter(|n| n.seen == Seen::ModelOnly && !n.text.trim().is_empty())
-                    .map(|n| n.text.clone()),
-            );
+// A note can contain a collection of facts, or several labelled lines of
+// prose. Compare the individual texts as well as the original envelope.
+fn private_text(text: &str, out: &mut Vec<String>) {
+    fn fields(value: Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(s) if !s.trim().is_empty() => out.push(s),
+            Value::Array(values) => values.into_iter().for_each(|v| fields(v, out)),
+            Value::Object(map) => {
+                for (key, value) in map {
+                    if value.is_object()
+                        || value.is_array()
+                        || matches!(key.as_str(), "text" | "quote")
+                    {
+                        fields(value, out);
+                    }
+                }
+            }
+            _ => {}
         }
-        let inspect = Inspect(&private);
-        Ok(!private.is_empty()
-            && (!inspect.clear(id) || !inspect.clear(&call.tool) || !inspect.json(&call.args)))
     }
+    if text.trim().is_empty() {
+        return;
+    }
+    out.push(text.into());
+    if let Ok(value) = serde_json::from_str(text) {
+        fields(value, out);
+    } else {
+        for line in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
+            if line != text {
+                out.push(line.into());
+            }
+            if let Some((_, body)) = line.split_once(": ")
+                && !body.trim().is_empty()
+            {
+                out.push(body.trim().into());
+            }
+        }
+    }
+}
+
+/// Check direct copies before a call leaves its conversation. Only the
+/// shared host instructions are public. Caller boundaries come from the
+/// opening envelope. Inspect decoded strings without changing signed bytes.
+pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call: &Call) -> bool {
+    let mut private = Vec::new();
+    for item in items {
+        let notes = match &item.event {
+            Entry::Opened(o) => {
+                if let (Some(extra), Some((tail, session))) =
+                    (o.fixed.get(caller[0]..), o.tail.split_at_checked(caller[1]))
+                {
+                    for text in [extra, tail, session] {
+                        private_text(text, &mut private);
+                    }
+                } else {
+                    return true;
+                }
+                continue;
+            }
+            Entry::Note(_, note) => std::slice::from_ref(note),
+            Entry::Shortened(s) => &s.notes[..],
+            _ => continue,
+        };
+        for note in notes.iter().filter(|n| n.seen == Seen::ModelOnly) {
+            private_text(&note.text, &mut private);
+        }
+    }
+    let inspect = Inspect(&private);
+    !private.is_empty()
+        && (!inspect.clear(id) || !inspect.clear(&call.tool) || !inspect.json(&call.args))
 }
 
 /// Reserved journal representation of a blocked call. Never dispatch it,

@@ -108,7 +108,7 @@ impl Model for Survey {
 struct Policy(Arc<AtomicBool>);
 impl Rules for Policy {
     fn may(&self, key: &SessionKey, call: &Call, _: bool) -> Option<bool> {
-        Some(key != &parent() || call.tool != "read" || self.0.load(SeqCst))
+        Some(key != &parent() || call.tool == "delegate" || self.0.load(SeqCst))
     }
 }
 
@@ -158,7 +158,7 @@ async fn survey(
             Kind::Outward
         }
     };
-    parts.hands = Some(Arc::new(Hands(dir.into())));
+    parts.hands = Some(Arc::new(Prepare(dir.into(), permit.clone())));
     let root = dir.to_owned();
     parts.child_hands = Some(Arc::new(move |_, _| {
         if revoke {
@@ -169,7 +169,14 @@ async fn survey(
     }));
     parts.plugs = Dispatcher::new(Plugs {
         instructing: vec![Box::new(IdentityPlug)],
-        opening: vec![Box::new(Context("memory", MEMORY))],
+        opening: vec![
+            Box::new(Context("memory", MEMORY)),
+            Box::new(Context(
+                "facts",
+                r#"{"facts":[{"text":"private orchard","quote":"garden gate"}]}"#,
+            )),
+            Box::new(Context("day", "Today\n- Noon: a private outing.")),
+        ],
         heard: vec![Box::new(Context("feeling", "private feeling"))],
         acts_after: vec![Box::new(Context("world", "private world"))],
         act_before: vec![Box::new(Ask)],
@@ -194,7 +201,7 @@ async fn survey(
             match events.recv().await.unwrap().kind {
                 q @ EventKind::Question { id, .. } => {
                     questions.push(q);
-                    let decision = if args == TASK {
+                    let decision = if args == TASK || revoke {
                         Decision::Yes
                     } else {
                         Decision::No
@@ -322,4 +329,109 @@ async fn revocation_during_worker_preparation_prevents_release() {
             ..
         }
     )));
+}
+
+#[tokio::test]
+async fn each_fact_in_a_private_note_is_protected_individually() {
+    for value in [
+        "private orchard",
+        "garden gate",
+        "a private outing.",
+        "private mood",
+        "private peer card",
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let args = serde_json::json!({"name":"east","task":value});
+        let (_, questions, _) = survey(d.path(), "delegate", &args.to_string(), true, false).await;
+        assert!(questions.is_empty(), "{value}");
+    }
+}
+
+#[tokio::test]
+async fn even_an_approved_parent_action_must_still_be_allowed_at_release() {
+    let d = tempfile::tempdir().unwrap();
+    let (_, questions, log) = survey(d.path(), "write", "{}", true, true).await;
+    assert_eq!(questions.len(), 1);
+    assert!(d.path().join("prepared").exists());
+    assert!(!d.path().join("executions").exists());
+    assert!(log.iter().any(|i| matches!(
+        i.event,
+        Entry::ToolResult {
+            how: How::Blocked,
+            ..
+        }
+    )));
+}
+
+#[tokio::test]
+async fn reopening_an_old_private_call_neither_reissues_it_nor_starts_the_child() {
+    let d = tempfile::tempdir().unwrap();
+    survey(d.path(), "delegate", TASK, true, false).await;
+    // Simulate a writer predating the privacy check. Keep the call and
+    // approval fingerprint intact, with the same text in an earlier note.
+    use psyche_outlets::Store;
+    let source = FileStore::open(d.path().join("parent")).unwrap();
+    let mut lines = source.open(parent()).await.unwrap().lines;
+    let note = lines
+        .iter_mut()
+        .find(|l| l.0.contains("private feeling"))
+        .unwrap();
+    note.0 = note.0.replace("private feeling", "inspect bridge");
+    for stage in ["question", "child_started"] {
+        let index = lines
+            .iter()
+            .position(|l| l.0.contains(&format!(r#""kind":"{stage}""#)))
+            .unwrap();
+        // ChildStarted and Allowed were committed in the same batch.
+        let end = index + usize::from(stage == "child_started");
+        let copy = tempfile::tempdir().unwrap();
+        let root = copy.path().to_owned();
+        {
+            let store = FileStore::open(root.join("parent")).unwrap();
+            let mut opened = store.open(parent()).await.unwrap();
+            store
+                .append(&mut opened.writer, 0, &lines[..=end])
+                .await
+                .unwrap();
+        }
+        let model = Arc::new(Survey {
+            requests: Mutex::default(),
+            tool: "delegate",
+            args: TASK.into(),
+        });
+        let mut parts = Parts::new(model.clone(), Gate::new(Box::new(Allow)), move |key| {
+            FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
+        });
+        let root = copy.path().to_owned();
+        parts.child_hands = Some(Arc::new(move |_, _| Ok(Arc::new(Hands(root.clone())))));
+        let mut settings = opening(d.path(), Format::Messages);
+        settings.tail = "private session".into();
+        let live = Icarus::new(parts)
+            .open(parent(), settings, Open::Resume, None)
+            .await
+            .unwrap();
+        let mut events = live.events_after(0);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match events.recv().await.unwrap().kind {
+                    EventKind::Question { .. }
+                    | EventKind::QuestionClosed { .. }
+                    | EventKind::ToolStarted { .. } => panic!("private action reissued"),
+                    EventKind::Failure(e) => panic!("{e}"),
+                    EventKind::Ended { .. } => break,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap();
+        live.close().await.unwrap();
+        let requests = model.requests.lock().unwrap();
+        assert!(!requests.is_empty());
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.affinity == Affinity::Session(parent()))
+        );
+    }
 }

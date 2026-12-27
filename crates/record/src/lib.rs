@@ -13,7 +13,7 @@ mod sessions;
 mod text;
 mod trace;
 pub use sessions::{Entries, Launch, RebuildView, SessionInfo, Sessions};
-pub use text::{MASKED_ARGUMENTS, StreamingMasker, mask_answer};
+pub use text::{MASKED_ARGUMENTS, StreamingMasker, copies_private_context, mask_answer};
 pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;
 pub use file::FileStore;

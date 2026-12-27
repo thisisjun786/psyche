@@ -1060,7 +1060,7 @@
         "0034",
         "0038"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "상담 봇에는 개발 지시가 없다. 개발 도우미가 계획 모드로 바꾸고 새 작업 절차를 읽어도 모델에 보내는 고정 지시와 도구 목록은 한 바이트도 바뀌지 않는다.",
       "must_keep": [
@@ -1075,10 +1075,11 @@
         "별도 프로필 체계를 만들거나 도구만 보고 개발 지시를 켜거나 계획 모드에서 도구 목록을 바꿔 권한을 통제하는 구성",
         "캐시 키만 비교해 실제 요청 앞부분의 변경을 놓치거나 지시문만으로 승인·철회·완료를 보장하는 구성"
       ],
-      "current_gap": "shared.md에 호명·출처 규칙이 섞여 있다. 기존 절차와 키트를 제품별로 등록하고 세션·워커별로 고정한 뒤 모드 전환과 스킬 로드 전후의 요청 바이트를 검증해야 한다.",
+      "current_gap": "The instruction and prefix tests pass. Measuring provider cache reuse belongs to the paired evaluation.",
       "evidence": [
         "review-deepseek-kv-cache",
-        "harness-instruction-and-eval-study"
+        "harness-instruction-and-eval-study",
+        "pieria-harness-verification"
       ],
       "decision_lines": [
         {
@@ -1129,7 +1130,12 @@
       ],
       "issues": [
         338
-      ]
+      ],
+      "proof": {
+        "commit": "421a1e5b5c5d5a6b085bfb823a8e45549607d136",
+        "checked_at": "2026-12-28",
+        "evidence": "2528 workspace and 19 doc tests passed. Both wire formats kept identical prefix bytes and keys. Three live non-coding samples stayed on task. Upgrade replay and 80 workflow combinations passed."
+      }
     },
     {
       "id": "pieria/online-action-selection",

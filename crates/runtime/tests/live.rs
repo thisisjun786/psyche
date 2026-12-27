@@ -4,6 +4,8 @@ mod common;
 mod compact_mask;
 #[path = "live/instructions.rs"]
 mod instructions;
+#[path = "live/interrupt.rs"]
+mod interrupt;
 #[path = "common/paused.rs"]
 mod paused;
 #[path = "live/rebuild_mask.rs"]
@@ -38,6 +40,7 @@ type Responses = fn(usize) -> Vec<Result<Piece, ModelError>>;
 struct Script {
     format: Option<Format>,
     reader: Arc<Notify>,
+    dropped: Option<interrupt::DropTime>,
     wait_for_end: bool,
     sent: Mutex<Vec<Wire>>,
     responses: Option<Responses>,
@@ -45,6 +48,7 @@ struct Script {
 
 struct Pieces {
     reader: Option<Arc<Notify>>,
+    dropped: Option<interrupt::DropTime>,
     wait_for_end: bool,
     pieces: std::vec::IntoIter<Result<Piece, ModelError>>,
 }
@@ -93,6 +97,7 @@ impl Model for Script {
                 reader: (self.responses.is_none() || self.wait_for_end)
                     .then(|| self.reader.clone()),
                 wait_for_end: self.wait_for_end,
+                dropped: self.dropped.clone(),
                 pieces: pieces.into_iter(),
             }) as Box<dyn Answering>)
         })

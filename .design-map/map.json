@@ -1334,7 +1334,7 @@
         "시간이 흐를 때 단순 랜덤 로그만 찍고 복귀 대화나 관계 해석과 연결되지 않는 구현",
         "감정·호감도 상태를 크래들 테이블에 직접 묶어 월드를 끄면 관계까지 사라지는 구현"
       ],
-      "current_gap": "crates/world/src/life에서 자정 경계·시간 진행(#90)이 구현 중이며 모이라이 감정·취향(#240)과의 분리 연결이 남았다.",
+      "current_gap": "확정된 만남만 복귀 대화에 쓰고 월드를 꺼도 모이라이가 따로 해석할 수 있음을 통합 검사로 확인했다. 실제 앱의 해석 연동(#240), 꺼 둔 동안의 대화 제외와 복구 불가 시 전체 작업 중지(#83·#103)가 남았다.",
       "evidence": [
         "atlas-people-agency",
         "atlas-people-encouragement",
@@ -1356,7 +1356,9 @@
       "live_paths": [
         "crates/world/src/life/",
         "crates/world/src/draw/",
-        "crates/outlets/"
+        "crates/outlets/",
+        "tests/icarus-kit/tests/world/living.rs",
+        "tests/icarus-kit/tests/world/plugs.rs"
       ],
       "ignore_paths": [
         "crates/world/src/world/",

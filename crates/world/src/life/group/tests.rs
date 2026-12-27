@@ -68,6 +68,58 @@ fn a_longer_or_ambiguous_name_never_redirects_to_another_speaker() {
 }
 
 #[test]
+fn a_partial_word_cannot_consume_the_start_of_the_next_name() {
+    let mut s = setting();
+    s.cast[0].name = "Will Jo".into();
+    s.cast[1].name = "John Smith".into();
+    s.cast[2].name = "Smith".into();
+    let group = [
+        speaker("fern", 0.1),
+        speaker("kite", 0.1),
+        speaker("moss", 0.1),
+        speaker("reed", 1.0),
+    ];
+    let turns = s.group_turns(&group, free("Will John Smith speak?"), || u32::MAX);
+    assert_eq!(turns.speakers(), ["kite", "reed"]);
+}
+
+#[test]
+fn an_attached_suffix_cannot_redirect_to_a_first_or_middle_name() {
+    let mut s = setting();
+    s.cast[0].name = "Mina".into();
+    s.cast[1].name = "Mina Jo Lee".into();
+    s.cast[2].name = "Jo".into();
+    let group = [
+        speaker("fern", 0.1),
+        speaker("kite", 0.1),
+        speaker("moss", 0.1),
+        speaker("reed", 1.0),
+    ];
+    for text in ["Mina Jo Lee7", "Mina Jo Lee가", "Mina Jo Leeds"] {
+        let turns = s.group_turns(&group, free(text), || u32::MAX);
+        assert_eq!(turns.speakers(), ["reed"], "{text}");
+    }
+}
+
+#[test]
+fn a_leading_symbol_can_be_part_of_the_name() {
+    let mut s = setting();
+    s.cast[0].name = "Mina".into();
+    s.cast[1].name = "★Mina".into();
+    let mut group = [
+        speaker("fern", 0.1),
+        speaker("kite", 0.1),
+        speaker("reed", 1.0),
+    ];
+    let order = free("★Mina, ★Mina!");
+    let turns = s.group_turns(&group, order, || u32::MAX);
+    assert_eq!(turns.speakers(), ["kite", "reed"]);
+    group[1].active = false;
+    let turns = s.group_turns(&group, order, || u32::MAX);
+    assert_eq!(turns.speakers(), ["reed"]);
+}
+
+#[test]
 fn a_particle_on_a_long_name_does_not_address_the_shorter_name() {
     for (short, long) in [
         ("Mina", "Mina Lee"),

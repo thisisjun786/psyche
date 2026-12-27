@@ -95,7 +95,9 @@ pub(crate) async fn select(
             },
         )));
     };
-    hidden.extend(secrets);
+    hidden.extend(secrets.into_iter().filter(|secret| {
+        value == Some(OsStr::new(secret)) || crate::config::mask_credential(secret)
+    }));
     // Only first publication requires exclusivity. A live file handle can
     // start writing at any moment, even if its snapshot is currently empty.
     let mut saved = binding(&marker)?;

@@ -34,6 +34,26 @@ out of arguments, project files and session logs.
 Psyche automatically masks gateway keys of eight bytes or more, treats
 shorter gateway keys as ordinary text, and always masks explicitly hidden values.
 
+### Engine storage
+
+The file seat is the default. To use a running local PostgreSQL server,
+set `PSYCHE_SEAT_POSTGRES` in the process environment and choose a fresh
+sessions folder. If `engines.json` already contains engine state, use a new
+folder. If the setting is present and the server is unreachable, Psyche
+refuses to start the conversation before creating a session. It never
+switches to the file seat on a connection error.
+
+Psyche always masks the full setting. A database password shorter than
+eight bytes is **not masked in conversation text**. A password of eight
+bytes or more is masked wherever it occurs, even if it is a common word
+in a message or tool result. Local socket authentication without a
+password avoids both problems.
+
+Keep `engines.postgres` with the sessions folder when moving or restoring
+it. A copied folder shares the same memory. Use only one copy.
+
+### Model settings
+
 `PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
 the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 `anthropic-messages` for Opus or `openai-responses` for Astra.

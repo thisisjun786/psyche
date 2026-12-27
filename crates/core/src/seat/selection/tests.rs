@@ -36,6 +36,106 @@ async fn invalid_setting_never_opens_a_file_or_echoes_the_value() {
 }
 
 #[tokio::test]
+async fn password_length_never_affects_diagnostics_or_full_setting_mask() {
+    let temp = tempfile::tempdir().unwrap();
+    for length in [1, 3, 7, 8, 9] {
+        let password = "Z".repeat(length);
+        let gateway = crate::config::Gateway {
+            base_url: "endpoint".into(),
+            api_key: password.clone(),
+        };
+        let setting = format!("{} password={password}", missing_socket(temp.path()));
+        let mut hidden = vec![];
+        let Err(error) = select(temp.path(), Some(setting.as_ref()), &mut hidden).await else {
+            panic!("opened an absent socket")
+        };
+        assert!(error.1.contains("engine storage"));
+        assert!(!error.1.contains(&password));
+        assert!(hidden.contains(&setting));
+        assert_eq!(hidden.contains(&password), length >= 8);
+        assert_eq!(
+            hidden.contains(&password),
+            gateway.into_hidden().contains(&password)
+        );
+    }
+    // A complete socket setting can itself be shorter than the threshold.
+    FileSeat::open(temp.path().join("engines.json"))
+        .unwrap()
+        .withdraw("outside")
+        .unwrap();
+    let short = format!("host={}", "/");
+    let mut hidden = vec![];
+    let result = select(temp.path(), Some(short.as_ref()), &mut hidden).await;
+    assert!(result.is_err());
+    assert!(hidden.contains(&short));
+}
+
+#[tokio::test]
+async fn short_password_preserves_words_in_journal_and_request() {
+    use psyche_record::{Session, Sessions};
+    use psyche_types::{
+        Block, ChildGrant, Delivery, Entry, Format, Lane, Limits, Message, MessageId, Opening,
+        RunId,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let words = "The dev box runs the next experiment.";
+    let setting = format!("{} password={}", missing_socket(temp.path()), &words[4..7]);
+    let mut hidden = vec![];
+    let result = select(temp.path(), Some(setting.as_ref()), &mut hidden).await;
+    assert!(result.is_err());
+    let key = crate::index::key("ordinary");
+    let db = Sessions::at(temp.path()).with_hidden(hidden.clone());
+    let gate = crate::hands::gate();
+    let mut session = Session::open(key.clone(), RunId(1), &gate, db.create(&key).unwrap())
+        .await
+        .unwrap()
+        .with_hidden(hidden);
+    let opening = Opening {
+        affinity: key.clone(),
+        format: Format::Responses,
+        model: "test".into(),
+        effort: "low".into(),
+        thinking: None,
+        max_output: 100,
+        lane: Lane("test".into()),
+        fixed: String::new(),
+        tail: String::new(),
+        tools: vec![],
+        shape: None,
+        grant: ChildGrant {
+            tools: vec![],
+            folder: "/work".into(),
+            limits: Limits {
+                turns: 2,
+                retries: 1,
+                deaths: 1,
+                all_deaths: 1,
+                ms: 1000,
+            },
+        },
+        parent: None,
+    };
+    session
+        .record_batch(vec![
+            Entry::Opened(Box::new(opening)),
+            Entry::Words(Message {
+                id: MessageId(1),
+                delivery: Delivery::Immediate,
+                text: words.into(),
+            }),
+            Entry::Placed(MessageId(1)),
+        ])
+        .await
+        .unwrap();
+    drop(session);
+    let items = db.entries(&key).unwrap().items;
+    assert!(matches!(&items[1].event, Entry::Words(m) if m.text == words));
+    let (_, request, _) = psyche_model::replay::replay(&key, &items).unwrap();
+    assert_eq!(request.messages[0].blocks, [Block::Text(words.into())]);
+}
+
+#[tokio::test]
 async fn default_shares_file_and_excludes_switch_until_last_drop() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

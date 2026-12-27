@@ -18,6 +18,24 @@ pub struct Gateway {
     pub api_key: String,
 }
 
+// Short credentials can be ordinary words or even single letters.
+// This limit applies only to automatic credential masks.
+pub(crate) fn mask_credential(value: &str) -> bool {
+    value.len() >= 8
+}
+
+impl Gateway {
+    /// Values to mask in journal text and model requests.
+    #[must_use]
+    pub fn into_hidden(self) -> Vec<String> {
+        let mut hidden = vec![self.base_url];
+        if mask_credential(&self.api_key) {
+            hidden.push(self.api_key);
+        }
+        hidden
+    }
+}
+
 pub fn gateway() -> Result<Gateway, &'static str> {
     gateway_from(|name| env::var(name).ok())
 }

@@ -2,7 +2,12 @@
 
 # Psyche Core
 
-The `psyche-core` crate provides command dispatch, plug assembly and the [JSONL protocol](PROTOCOL.md).
+Psyche Core fills the **Core Slot**. The `psyche-core` crate dispatches commands,
+registers each **Plug** at its **Outlet** and provides the [JSONL protocol](PROTOCOL.md).
+
+Icarus runs the session. The `--engines` option selects Pieria (instructions),
+Moirai (memory) and Cradle (daily life). The [module map](../../docs/development/modules.md)
+also covers Mnemosyne (storage), Larnax (methods) and RIYA (the planned model gateway).
 See the [Psyche Core license](LICENSE).
 From the repository root, use the pinned Rust toolchain to install and
 start the command interface. Put Cargo's install directory on your `PATH`.
@@ -126,8 +131,12 @@ shell tools within its granted directory. It cannot delegate, change
 memory or ask for permission. In `chat` and `rpc`, a child can read and
 answer. Writes and commands require `run` with the corresponding `--allow`
 names, for example `--allow delegate,write` or `--allow delegate,shell`.
-The task must also grant the tool. A child shell
-requires operating system confinement and is refused when unavailable.
+The task must also grant the tool. Parent and child shell commands both
+require operating system confinement, even with `--allow all`. The worker
+refuses the command when confinement is unavailable. The current worker
+supports confined commands on native x86-64 Linux with Landlock ABI 6 and
+seccomp. See [shell execution](../../crates/tools/README.md#shell-execution)
+for the available programs and filesystem limits.
 Existing sessions keep the tools they opened with.
 
 Resume the parent to collect an interrupted child's answer. Child journals
@@ -158,7 +167,7 @@ expire when this invocation ends. They cover new acts and one recovery
 case. An earlier command or write can proceed if it was already approved,
 recovery confirms it never started and this invocation grants it again.
 `run` refuses unanswered questions left by an earlier invocation. Chat
-and RPC ask again. Policy and plug restrictions still hold. `run` tells
+and RPC ask again. Policy and Plug restrictions still hold. `run` tells
 the model about refusals so it can finish its answer.
 
 ## Known limit with Opus through Magpie
@@ -464,9 +473,9 @@ let mut line = &b"{\"type\":\"status\",\"id\":7}\n"[..];
 assert_eq!(receive(&mut line).unwrap(), Some(Ok(Request::Status { id: 7 })));
 ```
 
-To register engine plugs before the caller and folder contributions, pass
+To register engine Plugs before the caller and folder contributions, pass
 the ordered collection to [`assemble`](src/assembly.rs). See the
-[plug examples](tests/assembly.rs) for both opening outlets.
+[Plug examples](tests/assembly.rs) for both opening Outlets.
 
 ## Paired memory evaluation
 

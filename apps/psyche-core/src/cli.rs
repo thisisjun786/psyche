@@ -42,10 +42,15 @@ OPTIONS for chat, run and rpc:
   --instructions TEXT          Replace the default instructions
   --append-instructions TEXT   Append instructions in order (repeatable)
 
-Engine selection for chat and run:
+Psyche Core fills the Core Slot. A Plug adds behavior at a named Outlet.
+Icarus runs sessions. Pieria supplies instructions, Moirai recalls memories
+and Cradle simulates daily life. Mnemosyne handles storage and Larnax selects
+methods. RIYA is the planned model gateway.
+
+Optional engines for chat and run:
   --engines NAME[,NAME...]     Select from pieria, moirai and cradle
                                Overrides PSYCHE_ENGINES (default: pieria,moirai)
-  --engines none               Disable all engines
+  --engines none               Disable all three optional engines
 
 INPUT for chat and run combines these parts in command-line order:
   --file PATH                  Include file contents (repeatable)

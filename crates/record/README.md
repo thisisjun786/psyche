@@ -164,7 +164,7 @@ completed or failed result carries no cut. The journal trusts only the
 offset, masks an interrupted suffix there and stores a normal outcome.
 `record_at` takes the time in Unix milliseconds and `record` uses the clock.
 `Words` identifies the person's text and `Answer` holds the agent's blocks.
-`Note` records the plug name and the note's sources. Match `ToolResult`
+`Note` records the Plug name and the note's sources. Match `ToolResult`
 to its call in the preceding answer by ID to recover the tool and arguments.
 Use `How` for the actual outcome and `Ended` for the time and reason a run
 finished. `events::for_run` selects the inputs for `Run::restore`.

@@ -158,7 +158,7 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
         run(sessions.publish(
             (key.clone(), visible.clone()),
             answer.clone(),
-            &guard,
+            (&guard, &view),
             &cx,
             Instant::now() + Duration::from_secs(1),
         ))
@@ -167,7 +167,7 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
     assert!(publish(Guard(Err(Unsure("offline".into())))).is_err());
     assert_eq!(search(&sessions, &view).unwrap(), answer);
     assert_eq!(
-        publish(Guard(Ok(vec![]))).unwrap(),
+        publish(Guard(Ok(vec![]))).unwrap().unwrap(),
         std::slice::from_ref(&answer.0)
     );
     assert!(search(&sessions, &view).is_none());
@@ -177,10 +177,11 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
         run(sessions.publish(
             (key.clone(), visible),
             answer.clone(),
-            &Guard(Ok(vec![])),
+            (&Guard(Ok(vec![])), &view),
             &cx,
             Instant::now() + Duration::from_secs(1)
         ))
+        .unwrap()
         .unwrap()
         .is_empty()
     );
@@ -189,10 +190,11 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
         run(sessions.publish(
             (key.clone(), sessions.snapshot(&key)),
             answer.clone(),
-            &Guard(Ok(vec![])),
+            (&Guard(Ok(vec![])), &view),
             &cx,
             Instant::now() + Duration::from_secs(1)
         ))
+        .unwrap()
         .unwrap()
         .is_empty()
     );

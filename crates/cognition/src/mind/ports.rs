@@ -65,6 +65,60 @@ pub struct Batch {
     pub upto: Mark,
 }
 
+/// Membership of the changed stretches, including unchanged lines. The
+/// journal can advance independently of both seat cursors.
+#[derive(Default)]
+pub struct JournalDelta {
+    pub expected: Mark,
+    pub revisions: std::collections::HashMap<String, u64>,
+    pub origins: std::collections::HashMap<Ref, Ref>,
+}
+
+impl JournalDelta {
+    pub fn include(&mut self, stretch: Ref, lines: &[Ref]) {
+        self.revisions.insert(stretch.id.clone(), stretch.revision);
+        self.origins
+            .extend(lines.iter().map(|line| (line.clone(), stretch.clone())));
+    }
+
+    /// Recheck both writer orders under the projection lock. A delayed batch
+    /// must not reintroduce an old line, even if its replacement has a new ID.
+    pub fn superseded(&self, line: &Ref, stretch: &Ref) -> Result<bool, Unsure> {
+        let Some(&revision) = self.revisions.get(&stretch.id) else {
+            return Ok(false);
+        };
+        if revision < stretch.revision {
+            return Err(Unsure("journal behind view".into()));
+        }
+        Ok(revision > stretch.revision && !self.origins.contains_key(line))
+    }
+}
+
+impl Batch {
+    /// Both projections check cursors and journal membership under their write lock.
+    pub fn can_apply(&self, current: Mark, journal: Option<&JournalDelta>) -> Result<bool, Unsure> {
+        if self.upto.record < current.record || self.upto.withdrawal < current.withdrawal {
+            return Ok(false);
+        }
+        let Some(delta) = journal else {
+            return Ok(self.upto != current);
+        };
+        if delta.expected != current {
+            return Ok(false);
+        }
+        if self
+            .said
+            .iter()
+            .any(|(line, _)| !delta.origins.contains_key(&line.source))
+            || (self.upto == current
+                && !(self.claims.is_empty() && self.verdicts.is_empty() && self.fallen.is_empty()))
+        {
+            return Err(Unsure("invalid journal batch".into()));
+        }
+        Ok(true)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Item {
     Claim(u64),
@@ -162,6 +216,9 @@ pub enum EmbeddingSpace {
     RebuildRequired,
 }
 
+/// Identity, session and optional stretch. Older indexes stored only the session.
+pub type IndexedLine = (Ref, String, Option<Ref>);
+
 /// Read model over claims and lines. Every call stays within one owner. What has fallen is never returned.
 pub trait View: Send + Sync {
     /// Bind an owner's empty vector space or verify its identity before embedding.
@@ -233,6 +290,45 @@ pub trait View: Send + Sync {
         unavailable()
     }
     fn mark<'a>(&'a self, owner: &'a Owner) -> BoxFuture<'a, Result<Mark, Unsure>>;
+    /// Identities only, for reconciling a persisted view with Past on restart.
+    fn indexed_lines<'a>(
+        &'a self,
+        _owner: &'a Owner,
+    ) -> BoxFuture<'a, Result<Vec<IndexedLine>, Unsure>> {
+        Box::pin(async { Err(Unsure("journal inventory unavailable".into())) })
+    }
+    /// Store one stretch identity per original in the same transaction as the
+    /// lines. Equal marks permit a lines-only supplement. Retry on a moved mark.
+    fn apply_journal<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _batch: &'a Batch,
+        _delta: &'a JournalDelta,
+    ) -> BoxFuture<'a, Result<bool, Unsure>> {
+        Box::pin(async { Err(Unsure("journal indexing unavailable".into())) })
+    }
+    /// Check the exact sources selected for publication in the shared projection.
+    fn has_retired<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _sources: &'a [Ref],
+    ) -> BoxFuture<'a, Result<bool, Unsure>> {
+        Box::pin(async { Err(Unsure("retirement check unavailable".into())) })
+    }
+    /// Record identities hidden by journal edits even if the seat still lists them.
+    fn retired_records<'a>(&'a self, _owner: &'a Owner) -> BoxFuture<'a, Result<Vec<u64>, Unsure>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    /// Retire these exact revisions and every dependent record under the apply lock.
+    /// Leave other revisions eligible. False means the mark changed; resync first.
+    fn retire<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _expected: Mark,
+        _sources: &'a [Ref],
+    ) -> BoxFuture<'a, Result<bool, Unsure>> {
+        Box::pin(async { Err(Unsure("read only".into())) })
+    }
     /// All of the batch and the new mark in one transaction. A batch at or before the mark changes nothing.
     fn apply<'a>(&'a self, owner: &'a Owner, batch: &'a Batch)
     -> BoxFuture<'a, Result<(), Unsure>>;
@@ -334,4 +430,29 @@ pub trait Judge: Send + Sync {
         texts: &'a [String],
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<f32>, PortError>>;
+
+    /// Bound reranking to the highest ranked candidates that fit this call.
+    fn candidate_limit(&self) -> usize {
+        usize::MAX
+    }
+
+    /// Legacy judges receive the same inputs. Scoped judges can verify the
+    /// authenticated query before any recalled text leaves the engine.
+    fn score_recall<'a>(
+        &'a self,
+        query: &'a super::recall::Query<'_>,
+        texts: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<super::recall::RecallScore>, PortError>> {
+        let scores = self.score(query.question, texts, &query.cancel);
+        Box::pin(async move {
+            Ok(scores
+                .await?
+                .into_iter()
+                .map(|score| super::recall::RecallScore {
+                    score: Some(score),
+                    advice: None,
+                })
+                .collect())
+        })
+    }
 }

@@ -135,10 +135,10 @@ impl Sessions {
         &self,
         (key, given): (Key, Arc<Vec<Quote>>),
         (note, delivered): (Note, Vec<Quote>),
-        seat: &dyn Withdrawals,
+        (seat, view): (&dyn Withdrawals, &dyn View),
         cx: &Cx,
         deadline: Instant,
-    ) -> Result<Vec<Note>, PlugError> {
+    ) -> Result<Option<Vec<Note>>, PlugError> {
         if note.from.is_empty()
             || !seat
                 .fallen(&note.from)
@@ -148,18 +148,28 @@ impl Sessions {
         {
             return Err(PlugError("memory source unavailable".into()));
         }
+        // A second follower can retire the selected facts or the raw lines
+        // while the seat check is pending, without advancing its cursors.
+        let sources: Vec<_> = note.from.iter().map(Ref::from).collect();
+        if view
+            .has_retired(&key.0, &sources)
+            .await
+            .map_err(|e| PlugError(e.0))?
+        {
+            return Ok(None);
+        }
         let mut sessions = self.visible.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(current) = sessions.get_mut(&key) else {
-            return Ok(vec![]);
+            return Ok(Some(vec![]));
         };
         // Restoration replaces the Arc even if the shorter request is empty.
         if !Arc::ptr_eq(current, &given) || stopped(cx) || crate::mind::now() >= deadline {
-            return Ok(vec![]);
+            return Ok(Some(vec![]));
         }
         let mut next = given.as_ref().clone();
         next.extend(delivered);
         *current = Arc::new(next);
-        Ok(vec![note])
+        Ok(Some(vec![note]))
     }
 }
 

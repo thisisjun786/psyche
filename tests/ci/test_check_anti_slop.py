@@ -276,9 +276,12 @@ def test_cli_warns_without_failing_unless_strict(tmp_path: Path):
     assert "::warning file=apps/web/src/prod.ts,line=1::[unsafe-any-cast]" in strict.stdout
 
 
-def test_regex_with_backtick_in_real_product_file_does_not_hide_later_code(tmp_path: Path):
-    source = REPO / "apps" / "web" / "src" / "markdown.tsx"
-    text = source.read_text(encoding="utf-8")
+def test_regex_with_backtick_in_markdown_tsx_does_not_hide_later_code(tmp_path: Path):
+    text = r"""export function Markdown({ line }: { line: string }) {
+  const fence = /^\s*`{3,}(\w*)/.exec(line);
+  return fence ? <code>{fence[1]}</code> : <p>{line}</p>;
+}
+"""
     assert "`" in text
     probe = "export const probe = (1 as any);\n"
     _write_files(tmp_path, {"apps/web/src/markdown.tsx": text.rstrip("\n") + "\n" + probe})

@@ -3,6 +3,8 @@ name = "psyche-behavior"
 version.workspace = true
 edition = "2024"
 publish = false
+# Keep the original host prompts out of the standalone library.
+exclude = ["/base/"]
 license = "MIT"
 
 [dependencies]

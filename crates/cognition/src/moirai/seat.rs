@@ -119,6 +119,19 @@ fn holds(d: &State, id: &str, c: &Claim) -> bool {
         })
 }
 
+async fn yield_once() {
+    let mut first = true;
+    std::future::poll_fn(|cx| {
+        if std::mem::take(&mut first) {
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    })
+    .await;
+}
+
 pub struct Seat {
     dir: PathBuf,
     pause: bool,
@@ -126,6 +139,7 @@ pub struct Seat {
     pub fallen_calls: std::sync::atomic::AtomicUsize,
     pub unavailable: std::sync::atomic::AtomicBool,
     pub pending_first: bool,
+    pub pending_done: bool,
 }
 
 impl Seat {
@@ -138,6 +152,7 @@ impl Seat {
             fallen_calls: Default::default(),
             unavailable: Default::default(),
             pending_first: false,
+            pending_done: false,
         }
     }
 
@@ -435,6 +450,9 @@ impl Commit for Seat {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
         Box::pin(async move {
+            if self.pending_done {
+                yield_once().await;
+            }
             self.access(|d| {
                 d.5.iter()
                     .filter(|(seq, k)| *seq > after && in_scope(k, engine, owner))
@@ -453,16 +471,7 @@ impl Commit for Seat {
             use std::sync::atomic::Ordering::Relaxed;
             self.fallen_calls.fetch_add(1, Relaxed);
             if self.pending_first {
-                let mut first = true;
-                std::future::poll_fn(|cx| {
-                    if std::mem::take(&mut first) {
-                        cx.waker().wake_by_ref();
-                        std::task::Poll::Pending
-                    } else {
-                        std::task::Poll::Ready(())
-                    }
-                })
-                .await;
+                yield_once().await;
             }
             if self.unavailable.load(Relaxed) {
                 return Err(Unsure("source check unavailable".into()));

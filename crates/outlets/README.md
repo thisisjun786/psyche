@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # psyche-outlets
 
-This crate defines how a host connects a run to extensions, a model and
+The Core Slot includes interfaces for extensions, model calls and
 storage. The default build depends only on [psyche-types](../types/README.md).
 The host supplies the implementations and drives the asynchronous calls.
 
@@ -20,19 +20,19 @@ records and permission decisions in the core.
 
 ## Extend a run
 
-An [outlet](src/engine.rs) names a point in a run. Implement `Plug<O>` for
-that outlet and register it in `Plugs`. The host asks plugs for the same
-outlet concurrently and uses their answers in registration order.
-Each outlet fixes the answer type, time limit, character limit and fallback.
+An [Outlet](src/engine.rs) names a point in a run. Implement `Plug<O>` for
+that Outlet and register it in `Plugs`. The host asks Plugs for the same
+Outlet concurrently and uses their answers in registration order.
+Each Outlet fixes the answer type, time limit, character limit and fallback.
 Reject an oversized answer in full.
 
-| Outlet | What a plug can return | If it fails or times out |
+| Outlet | What a Plug can return | If it fails or times out |
 | --- | --- | --- |
 | `Instructing` | Fixed and session instructions on first open | Do not start |
 | `Opening`, `Heard`, `ActsAfter`, `Shortening` | Notes at the corresponding point in the conversation | Continue |
 | `ActBefore` | No objection, a request to ask, or a denial | Deny |
 | `Ended` | A hint to check for work | Continue |
-| `ChildEnded`, `Stopped`, `Uncertain` | Nothing. The plug is only told | Continue |
+| `ChildEnded`, `Stopped`, `Uncertain` | Nothing. The Plug is only told | Continue |
 
 `ActBefore` cannot approve or rewrite a call. The host still checks permission.
 On resume, use the recorded instructions and notes.
@@ -47,10 +47,10 @@ the notice, so read the record for a complete list.
 `ChildIn::carry` is whatever the product gave when the child started. Psyche
 records it and hands it back unread.
 
-## Moments that are no outlet here
+## Events outside a run
 
-An outlet belongs to a run that is open. These moments happen without one, so
-they would never reach a plug that waits in a session:
+An Outlet belongs to a run that is open. These moments happen without one, so
+they would never reach a Plug that waits in a session:
 
 | Moment | Where it belongs |
 | --- | --- |
@@ -62,26 +62,26 @@ they would never reach a plug that waits in a session:
 What such work leaves behind reaches the next conversation through `Opening`
 and `Heard`.
 
-## Try an outlet before it is a promise
+## Try an Outlet before it is a promise
 
-An outlet with `TRIAL = true` may change or go in any release. A host refuses
-a plug in it unless the product asked for that outlet by name:
-`plugs.allow_trial("outlet.name")`. No outlet is on trial now.
+An Outlet with `TRIAL = true` may change or go in any release. A host refuses
+a Plug in it unless the product asked for that Outlet by name:
+`plugs.allow_trial("outlet.name")`. No Outlet is on trial now.
 
-## Check a plug
+## Check a Plug
 
-`plug_test::broken` takes a way to make the plug, a way to make its input and
-the expected answer. It returns the rules that the plug breaks, and an empty
+`plug_test::broken` takes a way to make the Plug, a way to make its input and
+the expected answer. It returns the rules that the Plug breaks, and an empty
 list for a sound one. It checks the name, equal answers to equal input, the
 time and character limits, cancellation, an answer dropped half way, and that
-an `ActBefore` plug leaves a standing objection in place. Implement
-`plug_test::Bench` instead of the tuple if the plug needs a runtime of its own.
-[repair_shop](examples/repair_shop.rs) is a whole plug that uses nothing but
+an `ActBefore` Plug leaves a standing objection in place. Implement
+`plug_test::Bench` instead of the tuple if the Plug needs a runtime of its own.
+[repair_shop](examples/repair_shop.rs) is a whole Plug that uses nothing but
 this crate. Test it with `cargo test -p psyche-outlets --example repair_shop`.
 
 ## Compare contracts
 
-[contracts/outlets.json](../../contracts/outlets.json) lists every outlet with
+[contracts/outlets.json](../../contracts/outlets.json) lists every Outlet with
 its fields, limits and fallback. A test fails when the file and the code
 differ. Write it again with
 `cargo run -p psyche-outlets --example contract > contracts/outlets.json`.

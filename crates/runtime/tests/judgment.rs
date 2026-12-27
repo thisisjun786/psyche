@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: MIT
+use psyche_outlets::{At, BoxFuture, Cancel, Owner, judgment::*};
+use psyche_runtime::judgment::*;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering::SeqCst},
+};
+
+fn question(id: u64) -> JudgmentQuestion {
+    JudgmentQuestion {
+        id,
+        scope: JudgmentScope {
+            owner: Owner::new("desk", "reader", "agent").unwrap(),
+            visibility_scope: "private".into(),
+            reference_timestamp: At(42),
+            source_revision: 1,
+            model_path: "clef".into(),
+            deadline: At(u64::MAX),
+        },
+        prompt: "Is this relevant?".into(),
+        primitive: Primitive::Noul,
+        min_confidence: 0.7,
+        depends_on: None,
+    }
+}
+
+#[test]
+fn rejects_mixed_or_dependent_work_before_sending() {
+    for change in 0..8 {
+        let mut q = question(2);
+        match change {
+            0 => q.scope.owner = Owner::new("desk", "other", "agent").unwrap(),
+            1 => q.scope.visibility_scope = "public".into(),
+            2 => q.scope.reference_timestamp = At(43),
+            3 => q.scope.source_revision += 1,
+            4 => q.scope.model_path = "jev".into(),
+            5 => q.scope.deadline = At(1234),
+            6 => q.depends_on = Some(1),
+            _ => q.id = 1,
+        }
+        assert_eq!(
+            JudgmentBatchRequest {
+                questions: vec![question(1), q]
+            }
+            .validate(),
+            Err(JudgmentError::InvalidRequest)
+        );
+    }
+}
+
+#[derive(Default)]
+struct Host {
+    stale: AtomicBool,
+    alerts: std::sync::atomic::AtomicUsize,
+    receipts: Mutex<Vec<JudgmentReceipt>>,
+}
+impl JudgmentHost for Host {
+    fn is_current(&self, scope: &JudgmentScope) -> bool {
+        scope.source_revision == 1 && !self.stale.load(SeqCst)
+    }
+    fn record(&self, _: &JudgmentScope, receipt: &JudgmentReceipt) {
+        self.receipts.lock().unwrap().push(receipt.clone());
+    }
+    fn alert_and_stop(&self, _: &JudgmentScope) {
+        self.alerts.fetch_add(1, SeqCst);
+    }
+}
+
+struct Script(&'static str, Arc<Host>);
+impl JudgmentProvider for Script {
+    fn model_path(&self) -> &str {
+        "clef"
+    }
+    fn batch_cap(&self) -> std::num::NonZeroUsize {
+        2.try_into().unwrap()
+    }
+    fn supports_box(&self) -> bool {
+        self.0 == "vision"
+    }
+    fn send<'a>(
+        &'a self,
+        questions: &'a [JudgmentQuestion],
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, JudgmentResponse> {
+        Box::pin(async move {
+            match self.0 {
+                "pending" => std::future::pending().await,
+                "racing" | "racing-outage" => tokio::task::yield_now().await,
+                "concurrent" if questions[0].id == 1 => std::future::pending().await,
+                "stale" => self.1.stale.store(true, SeqCst),
+                "partial" if questions[0].id == 3 => {
+                    return JudgmentResponse {
+                        answers: Err(ProviderError::Transient),
+                        usage: None,
+                    };
+                }
+                _ => (),
+            }
+            let mut answers = questions
+                .iter()
+                .rev()
+                .map(|q| {
+                    (
+                        q.id,
+                        match q.primitive {
+                            Primitive::Noul => Judgment::Noul {
+                                yes: if self.0 == "unsure" { 0.51 } else { 0.9 },
+                            },
+                            Primitive::Choice { .. } => Judgment::Choice {
+                                probabilities: vec![0.8, 0.2],
+                            },
+                            Primitive::Score { .. } => Judgment::Score {
+                                probabilities: vec![0.2, 0.8],
+                            },
+                            Primitive::Box { .. } => Judgment::Box {
+                                image_index: 0,
+                                bounds: [0.1, 0.1, 0.5, 0.6],
+                                confidence: 0.95,
+                            },
+                        },
+                    )
+                })
+                .collect::<Vec<_>>();
+            match self.0 {
+                "missing" => {
+                    answers.pop();
+                }
+                "duplicate" => answers[0].0 = answers[1].0,
+                "alien" => answers[0].0 = 999,
+                _ => (),
+            }
+            JudgmentResponse {
+                answers: match self.0 {
+                    "down" | "concurrent" | "racing-outage" => Err(ProviderError::GatewayOutage),
+                    "billed" => Err(ProviderError::Transient),
+                    _ => Ok(answers),
+                },
+                usage: Some(JudgmentUsage {
+                    tokens: psyche_types::Usage {
+                        input: Some(questions.len() as u64),
+                        ..Default::default()
+                    },
+                    cost_micros: Some(10),
+                }),
+            }
+        })
+    }
+}
+
+fn runner(mode: &'static str) -> (JudgmentRunner, Arc<Host>) {
+    let host = Arc::<Host>::default();
+    let provider =
+        (mode != "none").then(|| Arc::new(Script(mode, host.clone())) as Arc<dyn JudgmentProvider>);
+    (JudgmentRunner::new(provider, host.clone()), host)
+}
+fn batch(n: u64) -> JudgmentBatchRequest {
+    JudgmentBatchRequest {
+        questions: (1..=n).map(question).collect(),
+    }
+}
+
+#[tokio::test]
+async fn chunks_reconcile_and_restore_question_order() {
+    let (runner, host) = runner("vision");
+    let mut request = batch(5);
+    request.questions[1].primitive = Primitive::Choice {
+        options: vec!["one".into(), "two".into()],
+    };
+    request.questions[2].primitive = Primitive::Score { grades: vec![1, 6] };
+    request.questions[3].primitive = Primitive::Box {
+        images: vec!["frame".into()],
+    };
+    let out = runner.judge(request, &Cancel::default()).await.unwrap();
+    assert!(matches!(out[0], Ok(Judgment::Noul { .. })));
+    assert!(matches!(out[1], Ok(Judgment::Choice { .. })));
+    assert!((out[2].as_ref().unwrap().expected_value(&[1, 6]).unwrap() - 5.0).abs() < 1e-6);
+    assert!(matches!(out[3], Ok(Judgment::Box { .. })));
+    let receipts = host.receipts.lock().unwrap();
+    assert_eq!(
+        receipts
+            .iter()
+            .map(|r| r.question_ids.clone())
+            .collect::<Vec<_>>(),
+        [vec![1, 2], vec![3, 4], vec![5]]
+    );
+    assert_eq!(
+        receipts
+            .iter()
+            .map(|r| r.usage.as_ref().unwrap().cost_micros.unwrap())
+            .sum::<u64>(),
+        30
+    );
+    assert_eq!(
+        receipts
+            .iter()
+            .map(|r| r.usage.as_ref().unwrap().tokens.input.unwrap())
+            .sum::<u64>(),
+        5
+    );
+}
+
+#[tokio::test]
+async fn fallback_is_explicit_and_scoped() {
+    for (mode, reason) in [
+        ("none", FallbackReason::Unconfigured),
+        ("pending", FallbackReason::TimedOut),
+        ("billed", FallbackReason::Transient),
+        ("unsure", FallbackReason::LowConfidence),
+        ("missing", FallbackReason::InvalidResponse),
+        ("duplicate", FallbackReason::InvalidResponse),
+        ("alien", FallbackReason::InvalidResponse),
+    ] {
+        let (runner, host) = runner(mode);
+        assert_eq!(
+            runner.judge(batch(2), &Cancel::default()).await.unwrap(),
+            vec![Err(reason); 2]
+        );
+        if mode == "billed" {
+            assert_eq!(
+                host.receipts.lock().unwrap()[0]
+                    .usage
+                    .as_ref()
+                    .unwrap()
+                    .cost_micros,
+                Some(10)
+            );
+        }
+        assert_eq!(
+            host.receipts.lock().unwrap().len(),
+            usize::from(mode != "none")
+        );
+    }
+    let (runner, host) = runner("partial");
+    let mut request = batch(5);
+    request.questions[3].primitive = Primitive::Box {
+        images: vec!["frame".into()],
+    };
+    let out = runner.judge(request, &Cancel::default()).await.unwrap();
+    assert!(out[0].is_ok());
+    assert_eq!(out[2], Err(FallbackReason::Transient));
+    assert_eq!(out[3], Err(FallbackReason::UnsupportedPrimitive));
+    let receipts = host.receipts.lock().unwrap();
+    assert_eq!(receipts.len(), 2);
+    assert!(receipts[0].usage.is_some() && receipts[1].usage.is_none());
+    assert_eq!(receipts[1].question_ids, vec![3, 5]);
+}
+
+#[tokio::test]
+async fn stale_cancelled_or_outage_never_delivers_answers() {
+    for (mode, err) in [
+        ("stale", JudgmentError::StaleRevision),
+        ("down", JudgmentError::GatewayOutage),
+        ("pending", JudgmentError::Cancelled),
+    ] {
+        let (runner, host) = runner(mode);
+        let cancel = Cancel::default();
+        if mode == "pending" {
+            let token = cancel.clone();
+            tokio::spawn(async move { token.cancel() });
+        }
+        assert_eq!(runner.judge(batch(3), &cancel).await, Err(err));
+        assert_eq!(host.alerts.load(SeqCst), usize::from(mode == "down"));
+        assert_eq!(cancel.is_cancelled(), mode != "stale");
+        let receipts = host.receipts.lock().unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].usage.is_some(), mode != "pending");
+    }
+}
+
+#[tokio::test]
+async fn outage_latches_even_with_a_fresh_token() {
+    let (runner, host) = runner("down");
+    for _ in 0..2 {
+        assert_eq!(
+            runner.judge(batch(1), &Cancel::default()).await,
+            Err(JudgmentError::GatewayOutage)
+        );
+    }
+    assert_eq!(host.receipts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn invalid_expired_or_wrong_path_never_sends() {
+    let (runner, host) = runner("vision");
+    let mut mixed = batch(2);
+    mixed.questions[1].scope.visibility_scope = "other".into();
+    assert_eq!(
+        runner.judge(mixed, &Cancel::default()).await,
+        Err(JudgmentError::InvalidRequest)
+    );
+    let mut expired = batch(1);
+    expired.questions[0].scope.deadline = At(0);
+    assert_eq!(
+        runner.judge(expired, &Cancel::default()).await.unwrap(),
+        [Err(FallbackReason::TimedOut)]
+    );
+    let mut other = batch(1);
+    other.questions[0].scope.model_path = "writing-model".into();
+    assert_eq!(
+        runner.judge(other, &Cancel::default()).await.unwrap(),
+        [Err(FallbackReason::Unconfigured)]
+    );
+    assert!(host.receipts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn dropped_call_still_has_one_private_receipt() {
+    let (runner, host) = runner("pending");
+    let cancel = Cancel::default();
+    let mut call = runner.judge(batch(3), &cancel);
+    tokio::select! {
+        biased;
+        _ = &mut call => panic!("provider should be pending"),
+        _ = std::future::ready(()) => (),
+    }
+    drop(call);
+    let receipts = host.receipts.lock().unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].outcomes, Err(JudgmentError::Cancelled));
+    assert!(receipts[0].usage.is_none());
+}
+
+#[tokio::test]
+async fn outage_wakes_another_in_flight_call_and_alerts_once() {
+    let (runner, host) = runner("concurrent");
+    let first = Cancel::default();
+    let second = Cancel::default();
+    let (a, b) = tokio::join!(biased;
+        runner.judge(batch(1),&first),
+        runner.judge(JudgmentBatchRequest{questions:vec![question(2)]},&second)
+    );
+    assert_eq!(a, Err(JudgmentError::GatewayOutage));
+    assert_eq!(b, Err(JudgmentError::GatewayOutage));
+    assert!(first.is_cancelled() && second.is_cancelled());
+    assert_eq!(host.alerts.load(SeqCst), 1);
+    assert_eq!(host.receipts.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn simultaneous_cancellation_discards_advice_but_keeps_billing_and_health() {
+    for (mode, expected) in [
+        ("racing", JudgmentError::Cancelled),
+        ("racing-outage", JudgmentError::GatewayOutage),
+    ] {
+        let (runner, host) = runner(mode);
+        let token = Cancel::default();
+        let mut call = runner.judge(batch(1), &token);
+        tokio::select! {
+            biased;
+            _ = &mut call => panic!("provider should yield before replying"),
+            _ = std::future::ready(()) => (),
+        }
+        token.cancel();
+        assert_eq!(call.await, Err(expected));
+        let receipts = host.receipts.lock().unwrap();
+        assert_eq!(receipts[0].outcomes, Err(expected));
+        assert_eq!(receipts[0].usage.as_ref().unwrap().cost_micros, Some(10));
+        assert_eq!(
+            host.alerts.load(SeqCst),
+            usize::from(mode == "racing-outage")
+        );
+    }
+}

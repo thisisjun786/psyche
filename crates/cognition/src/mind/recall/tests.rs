@@ -16,6 +16,7 @@ mod pages;
 mod properties;
 mod rendering;
 mod repeats;
+mod typed;
 mod window;
 
 struct Signal(thread::Thread);
@@ -225,6 +226,44 @@ fn temporal_hint_does_not_filter_words_or_links() {
     assert_eq!(answer.ranking.hits[0].ranks.len(), 4);
     assert_eq!(answer, run(recall(&view, &q)).unwrap());
     assert!(answer.note.unwrap().text.contains("orchid"));
+}
+
+#[test]
+fn time_vote_promotes_todays_fact_over_the_three_path_winner() {
+    let today = 86_400_001;
+    let mut earlier = claim(1, "red orchid");
+    let newer = claim(today, "blue orchid");
+    earlier.held.to = newer.held.from;
+    let now = newer.learned_at;
+    let view = load(
+        vec![line(1, &earlier.text), line(today, &newer.text)],
+        vec![(1, earlier), (2, newer)],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "Mira orchid", now);
+    q.vector = &[1., 0.];
+    // Only the newer fact and its source line fit in the two nearest time slots.
+    q.per_path = 2;
+    let baseline = run(recall(&view, &q)).unwrap().ranking;
+    assert_eq!(baseline.hits[0].item, Item::Claim(1));
+    assert_eq!(baseline.hits[1].item, Item::Claim(2));
+    assert!((baseline.hits[0].score - 3.0 / 61.0).abs() < 1e-12);
+    for path in [Path::Meaning, Path::Words, Path::Links] {
+        assert_eq!(baseline.hits[0].ranks[&path], 1);
+        assert_eq!(baseline.hits[1].ranks[&path], 2);
+    }
+
+    q.question = "Mira orchid today";
+    let ranked = run(recall(&view, &q)).unwrap().ranking;
+    assert_eq!(ranked.paths[&Path::Time], Status::Complete);
+    let winner = &ranked.hits[0];
+    assert_eq!(winner.item, Item::Claim(2));
+    let mut expected = baseline.hits[1].ranks.clone();
+    expected.insert(Path::Time, 1);
+    assert_eq!(winner.ranks, expected);
+    assert!((winner.score - (3.0 / 62.0 + 1.0 / 61.0)).abs() < 1e-12);
+    assert_eq!(ranked.hits[1], baseline.hits[0]);
+    assert_eq!(ranked, run(recall(&view, &q)).unwrap().ranking);
 }
 
 struct Score(Vec<f32>);

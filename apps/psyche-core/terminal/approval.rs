@@ -2,6 +2,7 @@
 //! A page must reach the screen before the next page or choice is available.
 use crate::editor::{printable, review_lines};
 use crossterm::event::KeyCode;
+use psyche_core::protocol::QuestionReason;
 use std::time::{Duration, Instant};
 
 // A queued key may arrive after an idle notification but before the screen
@@ -50,7 +51,7 @@ impl ReviewKeys {
 
 pub struct Question {
     text: String,
-    unknown: bool,
+    reason: QuestionReason,
     size: (usize, usize),
     lines: Vec<String>,
     offset: usize,
@@ -59,7 +60,7 @@ pub struct Question {
 }
 
 impl Question {
-    pub fn new(tool: &str, arguments: &str, unknown: bool) -> Self {
+    pub fn new(tool: &str, arguments: &str, reason: QuestionReason) -> Self {
         // Invisible joiners and unusual spaces can distinguish two file names.
         let mut text = String::new();
         for c in printable(&format!("{tool}\n{arguments}")).chars() {
@@ -74,7 +75,7 @@ impl Question {
         }
         Self {
             text,
-            unknown,
+            reason,
             size: (0, 0),
             lines: Vec::new(),
             offset: 0,
@@ -113,10 +114,12 @@ impl Question {
             self.painted = false;
             return vec!["Enlarge to review. Esc to refuse.".into()];
         }
-        let heading = if self.unknown {
-            "Unknown outcome! Allow may repeat it."
-        } else {
-            "Permission for one action"
+        let (heading, choice) = match self.reason {
+            QuestionReason::Permission => ("Permission for one action", "Allow once"),
+            QuestionReason::Unknown => ("Unknown outcome! Retry may repeat it.", "Review retry"),
+            QuestionReason::RetryPermission => {
+                ("Unknown outcome! Allow may repeat it.", "Allow once")
+            }
         };
         let mut rows = vec![heading.to_owned()];
         rows.extend(
@@ -136,16 +139,13 @@ impl Question {
         } else {
             "Tab to choose. Enter to confirm.".into()
         });
-        rows.push(
-            if self.offset < self.last() {
-                "[ Refuse ]   Allow locked"
-            } else if self.allow {
-                "  Refuse   [ Allow once ]"
-            } else {
-                "[ Refuse ]   Allow once"
-            }
-            .into(),
-        );
+        rows.push(if self.offset < self.last() {
+            format!("[ Refuse ]   {choice} locked")
+        } else if self.allow {
+            format!("  Refuse   [ {choice} ]")
+        } else {
+            format!("[ Refuse ]   {choice}")
+        });
         self.painted = true;
         rows
     }
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn a_question_must_be_painted_before_any_key_can_answer_it() {
-        let mut q = Question::new("shell", "echo hello", false);
+        let mut q = Question::new("shell", "echo hello", QuestionReason::Permission);
         assert_eq!(q.key(Tab), None);
         assert_eq!(q.key(Enter), None);
         q.rows(60, 8);
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn wide_terminal_defaults_cannot_hide_the_end_of_an_action() {
         let text = format!("{}tail", "\u{2502}".repeat(44));
-        let mut q = Question::new("send", &text, false);
+        let mut q = Question::new("send", &text, QuestionReason::Permission);
         let first = q.rows(50, 5);
         assert!(first.last().unwrap().contains("locked"));
         assert!(!q.fresh(50, 5));
@@ -227,7 +227,7 @@ mod tests {
     fn ambiguous_letters_can_take_two_cells_even_with_a_narrow_width_table() {
         for symbol in ["\u{03b1}", "\u{e9}"] {
             let text = format!("{}; echo TAIL", symbol.repeat(20));
-            let mut q = Question::new("shell", &text, false);
+            let mut q = Question::new("shell", &text, QuestionReason::Permission);
             assert!(q.rows(50, 5).last().unwrap().contains("locked"));
             q.key(PageDown);
             let rows = q.rows(50, 5);
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn every_page_must_be_visible_and_approval_is_never_automatic() {
-        let mut q = Question::new("write", &"a".repeat(420), true);
+        let mut q = Question::new("write", &"a".repeat(420), QuestionReason::Unknown);
         let rows = q.rows(50, 6);
         assert!(rows.join(" ").contains("repeat"));
         q.key(Tab);
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn invisible_characters_in_paths_are_visible_before_approval() {
-        let mut question = Question::new("write", "no\u{3164}te.txt", false);
+        let mut question = Question::new("write", "no\u{3164}te.txt", QuestionReason::Permission);
         let text = question.rows(60, 8).join("");
         assert!(text.contains(r"no\u{3164}te.txt"));
     }

@@ -3,21 +3,21 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 10 · 구현 전 13 · 검증됨 10
+- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 10 · 구현 전 11 · 검증됨 12
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 1 | 6 | 1 | 3 | 11 |
-| P1 | 0 | 4 | 11 | 7 | 22 |
+| P0 | 1 | 4 | 1 | 5 | 11 |
+| P1 | 0 | 6 | 9 | 7 | 22 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 10 / 26 | 16 | Psyche runs by itself |
+| 0.0.1 · First release | 12 / 26 | 14 | Psyche runs by itself |
 | 0.1.0 · Next | 0 / 7 | 7 | The release after 0.0.1 |
 | Later | 0 / 1 | 1 | Wanted, without a version yet |
 | Rolling | 0 / 0 | 0 | Upkeep that never ends |
@@ -32,7 +32,7 @@
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `core-slot/propose-commit-safety` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
+| `core-slot/propose-commit-safety` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
 | `core-slot/product-contract-host-api` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품 연결 규격 (Product Contract & Host API) | 새 앱을 프시케 위에 얹을 때 프시케 내부를 뜯지 않고 제품 계약(contract) 폴더와 고정 호스트 인터페이스만으로 바로 연결한다. |
 | `core-slot/inter-app-handoff` | P2 | 대담 완료 | `planned` | Later | 프시케 앱 간 에이전트 작업 핸드오프 | 한 컴퓨터에서 문서 앱이 표 계산을 다른 앱에 맡긴다. 필요한 표와 작업 목표만 건네고 받는 앱의 사용자가 승인해 코어가 수락하면 결과와 근거를 돌려받는다. |
 
@@ -59,7 +59,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `icarus/rust-session-loop` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약 | 세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다. |
 | `icarus/external-worker-adapter` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | External workers with child session safeguards | A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop. |
-| `icarus/typed-judgment-core` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | Typed judgments for Moirai and Pieria | An old note contradicts a correction. Moirai flags the conflict and Pieria suggests asking the user before relying on it. |
+| `icarus/typed-judgment-core` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Typed judgments for Moirai and Pieria | An old note contradicts a correction. Moirai flags the conflict and Pieria suggests asking the user before relying on it. |
 
 ### 피에리아 (Behavior) — `module`
 
@@ -82,7 +82,7 @@
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `moirai/honcho-peer-reasoning` | P0 | 대담 완료 | `shallow` | 0.0.1 · First release | Honcho 피어카드 · LLM 기억 추론 체계 | 현재 모이라이는 원문 추출·회상 장부 중심이다. 관찰자×대상 피어카드와 2단계 Dreamer LLM 추론 체계가 깊이 있게 구현되지 않았다. |
-| `moirai/hindsight-recall` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다. |
+| `moirai/hindsight-recall` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다. |
 | `moirai/lcm-x-trace` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
 | `moirai/gbrain-time-lineage` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | GBrain · Graphiti 시간 유효기간 · 공동 지식 계보 | 사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다. |
 | `moirai/three-loop-write-authority` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리 | 정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다. |
@@ -145,7 +145,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `pillar/version-compat` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
 | `pillar/cost-model-tier` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
 | `pillar/licence-boundary` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계 | 엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다. |
-| `pillar/naming-positioning` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 횡단 원칙 · 첫 공개 패키지 이름과 상표·용어 점검 | 첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다. |
+| `pillar/naming-positioning` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · 첫 공개 패키지 이름과 상표·용어 점검 | 첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다. |
 | `pillar/ci-cd-delivery-gate` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · CI/CD 빠른 레인과 전달 게이트 | Merge Queue 없이 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main은 전체 검증·2회 재현 자동 롤백·Scope Canary로 자가 개선하며 공통 CI는 design-map에서 재사용한다. |
 
 ## Decisions & Open Gates

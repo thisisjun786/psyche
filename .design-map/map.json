@@ -294,7 +294,7 @@
         "0034",
         "0035"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다.",
       "must_keep": [
@@ -308,7 +308,6 @@
         "권한 검사나 중단을 선택적 플러그로 빼서 플러그 누락 시 무방비가 되는 구현",
         "엔진이 저장소에 직접 커밋해 코어의 검증·권한 경계를 우회하는 구현"
       ],
-      "current_gap": "crates/permission·record·loop 기초는 동작하나 아웃렛 계약(#52)과 안전 바닥선(#51) 마감이 진행 중이다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -345,7 +344,12 @@
       "issues": [
         51,
         52
-      ]
+      ],
+      "proof": {
+        "commit": "2622255470325b12e6b09167e7c1ceba5c86fd51",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 2219 passed, 50 skipped. 18 doctests and 72 Icarus cases passed. Exact drafts, withdrawal, child grants, stop, recovery and terminal retry warnings covered."
+      }
     },
     {
       "id": "core-slot/product-contract-host-api",
@@ -881,7 +885,7 @@
         "0034",
         "0035"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "An old note contradicts a correction. Moirai flags the conflict and Pieria suggests asking the user before relying on it.",
       "must_keep": [
@@ -895,7 +899,7 @@
         "일반 글쓰기 모델의 TextJudge가 낸 0/1을 전용 판정 확률로 대신 쓰는 방식",
         "선행 답에 의존하는 질문을 한꺼번에 보내거나 저널 기록 전에 전달 완료로 처리하는 방식"
       ],
-      "current_gap": "공통 판정 실행기와 기억·행동별 비교 평가가 필요하다. 실시간 실행을 mind::engine::Engine에 연결하고 저널 기록 성공 후에만 전달 커서를 갱신한다.",
+      "current_gap": "전용 모델 실연결과 짝지은 평가, 회상 기록 성공 후 전달 위치 갱신, 추출 근거 검사와 피에리아의 근거·스킬·위임·정정 판정이 남아 있다.",
       "evidence": [
         "typed-judgment-module-map"
       ],
@@ -920,6 +924,7 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/runtime/",
+        "crates/types/",
         "crates/model/",
         "crates/outlets/",
         "crates/cognition/src/mind/",
@@ -940,7 +945,9 @@
         "모델 누락·지연·저확신에는 안전 기본값을 쓰고 미지원 Box만 비활성화하며 지속 장애에는 알림 후 멈춘다 (test)",
         "판정값을 뒤집어도 0034의 금지 영역은 변하지 않고 비교 평가에서 동점이거나 퇴행한 지점은 자동화되지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        305
+      ]
     },
     {
       "id": "pieria/role-prompt-assembly",
@@ -1186,7 +1193,7 @@
       "adrs": [
         "0003"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다.",
       "must_keep": [
@@ -1200,7 +1207,6 @@
         "철회 시 인용 ID만 제거하고 요약·페이지 본문에 옛 사실을 그대로 남기는 구현",
         "문서 일부 정정 시 전체를 날리거나 반대로 기존 파생 관찰을 전혀 무효화하지 않는 구현"
       ],
-      "current_gap": "임베딩 재시작 복구(#239)까지 진전됐으나 네 채널 결합과 철회 시 본문 잔존 차단 검증을 끝까지 묶어야 한다.",
       "evidence": [
         "atlas-hindsight-channels",
         "atlas-hindsight-cite",
@@ -1244,7 +1250,12 @@
       "issues": [
         89,
         271
-      ]
+      ],
+      "proof": {
+        "commit": "c9556aa341665aa8b0451e6d18c3f7c133de6e98",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 2217 passed (0 retried), 52 skipped. 문서 18건·PostgreSQL 18 32건 통과. 네 경로 순위 역전, 변경 인용만 폐기, 빈 판본의 구판 차단·요약 재작성, 빈 편집 후 철회 문장 0건, 재색인과 성찰 원문 대조 확인."
+      }
     },
     {
       "id": "moirai/lcm-x-trace",
@@ -2334,7 +2345,7 @@
         "0035",
         "0037"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다.",
       "must_keep": [
@@ -2348,7 +2359,7 @@
         "이름만 확보하려고 빈 패키지를 먼저 올리거나 C 라이브러리 연동으로 오해할 수 있는 -sys 접미사를 쓰는 상태",
         "문서마다 구 이름(agent-engine, toolbox)과 새 이름(behavior, method)이 섞여 에이전트를 헷갈리게 하는 상태"
       ],
-      "current_gap": "공개 이름과 RIYA를 확정했다. 현재 작업 공간은 crates/ 아래 21개와 apps/psyche-core/ 한 개다. 실제 이름 변경과 대상국 상표 최종 점검은 공개 직전에, 시각 디자인은 두 번째 앱 이후에 진행한다.",
+      "current_gap": "CI checks public names and workspace packages. Trademark and registry checks, renaming, installation and functional tests remain for the first public release.",
       "evidence": [
         "review-crates-io-policies",
         "review-cargo-sys-packages"
@@ -2434,12 +2445,16 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         ".config/nextest.toml",
+        ".github/ci-stages.yml",
         ".github/workflows/ci.yml",
         ".github/workflows/auto-revert.yml",
         ".github/workflows/lint-workflows.yml",
         ".github/workflows/review-gate.yml",
         ".github/workflows/verify-card.yml",
+        ".github/workflows/sync-design-map-doc.yml",
         ".github/workflows/scope-canary.yml",
+        "scripts/ci/check_design_map.sh",
+        "tests/ci/",
         "scripts/ci/psyche_lanes.py",
         "scripts/ci/revert_status.py",
         "deny.toml"

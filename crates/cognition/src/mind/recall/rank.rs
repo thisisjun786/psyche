@@ -34,6 +34,7 @@ pub struct Ranked {
     pub ranks: BTreeMap<Path, u32>,
     pub score: f64,
     pub judged: Option<f32>,
+    pub advice: Option<super::RecallAdvice>,
 }
 
 impl Ranked {
@@ -45,7 +46,7 @@ impl Ranked {
 
 #[derive(Default, Debug, PartialEq)]
 pub struct Ranking {
-    /// Only attempted paths. Missing vectors and time hints are not failures.
+    /// Attempted paths, omitting successful time searches with no hits.
     pub paths: BTreeMap<Path, Status>,
     pub judge: Option<Status>,
     pub hits: Vec<Ranked>,
@@ -182,6 +183,7 @@ pub(super) async fn expand(
                 ranks: BTreeMap::from([(Path::Links, rank)]),
                 score: Ranked::contribution(rank),
                 judged: None,
+                advice: None,
             });
         }
     }
@@ -205,6 +207,9 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
                     Err(_) => Status::Failed("path panicked".into()),
                     Ok(Poll::Ready(Err(error))) => Status::Failed(error.0),
                     Ok(Poll::Ready(Ok(hits))) => {
+                        if *path == Path::Time && hits.is_empty() {
+                            return false;
+                        }
                         for (rank, hit) in (1_u32..).zip(hits) {
                             votes
                                 .entry(hit.item)
@@ -237,6 +242,7 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
             score: ranks.values().copied().map(Ranked::contribution).sum(),
             ranks,
             judged: None,
+            advice: None,
         })
         .collect();
     ranking.hits.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -251,6 +257,39 @@ mod tests {
         future::{pending, ready},
         time::Duration,
     };
+
+    #[test]
+    fn empty_time_results_leave_the_other_paths_intact() {
+        let hit = Hit {
+            item: Item::Claim(1),
+            score: 1.0,
+        };
+        let paths: Vec<(Path, Search<'_>)> = vec![
+            (Path::Words, Box::pin(ready(Ok(vec![hit])))),
+            (Path::Links, Box::pin(ready(Ok(vec![])))),
+            (Path::Time, Box::pin(ready(Ok(vec![])))),
+        ];
+        let r = run(fuse(paths, Instant::now() + Duration::from_secs(1)));
+        assert_eq!(
+            r.paths,
+            BTreeMap::from([
+                (Path::Words, Status::Complete),
+                (Path::Links, Status::Complete),
+            ])
+        );
+        assert_eq!(r.hits[0].item, Item::Claim(1));
+        assert_eq!(r.hits[0].ranks, BTreeMap::from([(Path::Words, 1)]));
+    }
+
+    #[test]
+    fn a_failed_time_search_is_still_reported() {
+        let failed = ready(Err(Unsure("offline".into())));
+        let r = run(fuse(
+            vec![(Path::Time, Box::pin(failed))],
+            Instant::now() + Duration::from_secs(1),
+        ));
+        assert_eq!(r.paths[&Path::Time], Status::Failed("offline".into()));
+    }
 
     #[test]
     fn failed_and_stalled_paths_preserve_sibling_ranks() {

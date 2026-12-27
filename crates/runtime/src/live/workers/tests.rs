@@ -378,7 +378,7 @@ async fn launch(gate: &Gate, session: &mut Session<Journal>, workers: &mut Worke
     };
     let begun = session.begin(vec![token]).await.unwrap().pop().unwrap();
     assert!(matches!(
-        workers.launch(session, begun).await,
+        workers.launch(session, begun, &Default::default()).await,
         Err(LaunchError::Unknown(_))
     ));
 }

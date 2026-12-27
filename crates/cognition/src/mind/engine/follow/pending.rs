@@ -4,7 +4,7 @@ use super::{Batch, Engine, Mark, Owner, Ref, Said, Unsure, WorkerError, unsure};
 use crate::mind::engine::link::Pairs;
 use crate::mind::{
     claim::{Moment, Span, Verdict},
-    ports::{Difference, Hit, Impact, Inspection, Item, Kept, Scope, View, Walk},
+    ports::{Difference, Hit, Impact, IndexedLine, Inspection, Item, Kept, Scope, View, Walk},
 };
 use psyche_outlets::BoxFuture;
 use std::sync::Arc;
@@ -41,7 +41,6 @@ impl Engine {
             .map(|p| p.pairs.clone());
         let pairs = match pairs {
             Some(pairs) => pairs,
-            None if mark.withdrawal == 0 => Pairs::default(),
             None => Pairs::load(self.seat.as_ref(), owner, mark, self.view.as_ref()).await?,
         };
         Ok(pairs)
@@ -71,6 +70,15 @@ struct Combined {
 type Reply<'a, T> = BoxFuture<'a, Result<T, Unsure>>;
 
 impl View for Combined {
+    fn indexed_lines<'a>(&'a self, o: &'a Owner) -> Reply<'a, Vec<IndexedLine>> {
+        self.base.indexed_lines(o)
+    }
+    fn has_retired<'a>(&'a self, o: &'a Owner, sources: &'a [Ref]) -> Reply<'a, bool> {
+        self.base.has_retired(o, sources)
+    }
+    fn retired_records<'a>(&'a self, o: &'a Owner) -> Reply<'a, Vec<u64>> {
+        self.base.retired_records(o)
+    }
     fn missing<'a>(
         &'a self,
         o: &'a Owner,

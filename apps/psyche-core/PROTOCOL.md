@@ -112,8 +112,11 @@ act's first proposal and stays the same across revisions and questions.
 
 - `reason: "permission"` asks whether the tool may perform the action.
 - `reason: "unknown"` means the earlier attempt may already have succeeded.
-  Warn the user that `allow: true` could repeat the effects. Use `allow: false`
-  to skip the retry.
+  Choosing `allow: true` asks to review a retry. It grants no permission.
+- `reason: "retry_permission"` asks for fresh permission for that exact retry.
+  Warn the user that the action could happen twice, including after a restart.
+  Use `allow: false` at either question to skip the retry. Unattended clients
+  must decline both questions.
 
 History omits model-only and withdrawn notes. Earlier answers
 may still quote a withdrawn fact. Start fresh to exclude those answers.

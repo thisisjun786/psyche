@@ -62,10 +62,17 @@ pub(super) async fn select(
     if query.scope.within.is_some() || query.scope.edition.is_some() {
         return None;
     }
-    // Without reranking, name links can fill the first positions with
-    // unrelated statements by one speaker. Keep the other paths' votes.
-    let depth = if ranking.judge == Some(Status::Complete) {
-        12
+    // A bounded judge may complete a smaller prefix. Keep all paths'
+    // votes unless every hit in the proposed head was actually scored.
+    const HEAD: usize = 12;
+    let depth = if ranking.judge == Some(Status::Complete)
+        && ranking
+            .hits
+            .iter()
+            .take(HEAD)
+            .all(|hit| hit.judged.is_some())
+    {
+        HEAD
     } else {
         ranking.hits.len()
     };

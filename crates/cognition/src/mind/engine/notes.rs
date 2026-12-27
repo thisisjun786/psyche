@@ -160,7 +160,19 @@ impl Engine {
                         if ledger.withdrawal != mark.withdrawal {
                             return Ok(None);
                         }
-                        ledger.rows.retain(|row| row.seq <= mark.record);
+                        let retired = self.retired(owner).map_err(|e| PlugError(e.0))?;
+                        let shared: std::collections::HashSet<_> = self
+                            .view
+                            .retired_records(owner)
+                            .await
+                            .map_err(|e| PlugError(e.0))?
+                            .into_iter()
+                            .collect();
+                        ledger.rows.retain(|row| {
+                            row.seq <= mark.record
+                                && !retired.contains(&record(row.seq))
+                                && !shared.contains(&row.seq)
+                        });
                         let talks = self.talks(owner).await.map_err(|e| PlugError(e.0))?;
                         let ids: Vec<_> = ledger
                             .rows
@@ -228,12 +240,11 @@ impl Engine {
                     .publish(
                         (key.clone(), given.clone()),
                         (note, delivered),
-                        &seat,
+                        (&seat, self.view.as_ref()),
                         cx,
                         deadline,
                     )
                     .await
-                    .map(Some)
             }
             .await;
             match result {
@@ -273,6 +284,10 @@ impl Engine {
         pairs: &Pairs,
         note: &Note,
     ) -> Result<bool, PlugError> {
+        let retired = self.retired(owner).map_err(|e| PlugError(e.0))?;
+        if note.from.iter().any(|source| retired.contains(source)) {
+            return Ok(true);
+        }
         let current = self.view.mark(owner).await.map_err(|e| PlugError(e.0))?;
         if current == mark {
             return Ok(false);

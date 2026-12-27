@@ -276,30 +276,32 @@ fn restored_permission_is_denied_even_when_new_acts_in_the_same_run_are_allowed(
 
 #[test]
 fn even_a_new_unknown_act_never_gets_automatic_approval() {
-    let mut unknown = question();
-    if let Event::Permission { reason, .. } = &mut unknown {
-        *reason = QuestionReason::Unknown;
+    for stage in [QuestionReason::Unknown, QuestionReason::RetryPermission] {
+        let mut unknown = question();
+        if let Event::Permission { reason, .. } = &mut unknown {
+            *reason = stage;
+        }
+        let inputs = commands(PROMPT).take(1).chain([Input::live(unknown)]);
+        let runtime = |request| match request {
+            Request::Prompt { .. } => accept(request),
+            Request::Decision {
+                allow: false, run, ..
+            } => vec![Event::Done {
+                seq: 23,
+                run,
+                answer: "uncertain".into(),
+            }],
+            other => panic!("unexpected request {other:?}"),
+        };
+        let mode = Mode::Run {
+            jsonl: false,
+            allow: vec!["all".into()],
+        };
+        let (out, err) = script(mode, inputs, runtime, Exit::Unknown);
+        assert_eq!(out.bytes, b"uncertain\n");
+        assert!(err.contains("Unknown outcome for tool: write"));
+        assert!(!err.contains("Refused tool"));
     }
-    let inputs = commands(PROMPT).take(1).chain([Input::live(unknown)]);
-    let runtime = |request| match request {
-        Request::Prompt { .. } => accept(request),
-        Request::Decision {
-            allow: false, run, ..
-        } => vec![Event::Done {
-            seq: 23,
-            run,
-            answer: "uncertain".into(),
-        }],
-        other => panic!("unexpected request {other:?}"),
-    };
-    let mode = Mode::Run {
-        jsonl: false,
-        allow: vec!["all".into()],
-    };
-    let (out, err) = script(mode, inputs, runtime, Exit::Unknown);
-    assert_eq!(out.bytes, b"uncertain\n");
-    assert!(err.contains("Unknown outcome for tool: write"));
-    assert!(!err.contains("Refused tool"));
 }
 
 #[test]

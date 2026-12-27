@@ -75,7 +75,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.ci.main_gate
-      - name: Psyche points to nothing of LINA beyond the known crossings
+      - name: Check Psyche public names and known product crossings
         run: python3 scripts/ci/check_psyche_alone.py --base HEAD^1
       - name: Paths in contributor guides exist
         run: python3 scripts/ci/check_doc_paths.py
@@ -116,26 +116,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - name: Design map integrity and generated doc sync
-        run: |
-          git init "$RUNNER_TEMP/design-map"
-          git -C "$RUNNER_TEMP/design-map" fetch --depth 1 https://github.com/thisisjun786/design-map.git 2a935767973ed2a197b73e2ef9b2da1b78d09f30
-          git -C "$RUNNER_TEMP/design-map" checkout --detach FETCH_HEAD
-          node "$RUNNER_TEMP/design-map/bin/design-map.mjs" check --dir . --check-doc
+      - name: Validate the design map and a temporary render
+        run: bash scripts/ci/check_design_map.sh
       - name: Tests of the scripts
-        # The files and tests named here cannot run yet. A new test file runs by itself.
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest==9.1.1 ruamel.yaml==0.18.16
-          "$RUNNER_TEMP/venv/bin/python" -m pytest tests/ci -q \
-            --ignore=tests/ci/test_ci_stages.py \
-            --ignore=tests/ci/test_codex_review_gate.py \
-            --deselect=tests/ci/test_cargo_test_parallel.py::test_engine_jobs_cover_full_targets_and_feature_gated_cases \
-            --deselect=tests/ci/test_cargo_test_parallel.py::test_the_macos_archive_holds_the_whole_workspace \
-            --deselect=tests/ci/test_check_anti_slop.py::test_regex_with_backtick_in_real_product_file_does_not_hide_later_code \
-            --deselect=tests/ci/test_check_module_graph.py::test_real_repository_checkout_passes \
-            --deselect=tests/ci/test_check_release_migrations.py::test_real_repository_checkout_passes \
-            --deselect=tests/ci/test_check_rust_fmt.py::CheckRustFmtTest::test_ci_format_command_rejects_unformatted_talk_files
+          "$RUNNER_TEMP/venv/bin/python" -m pytest tests/ci scripts/ci/test_public_names.py -q
 
   rust-workspace:
     name: Rust workspace

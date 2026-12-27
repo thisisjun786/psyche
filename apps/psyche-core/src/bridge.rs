@@ -209,6 +209,7 @@ impl Bridge {
         host: Arc<dyn psyche_runtime::judgment::JudgmentHost>,
     ) -> psyche_runtime::judgment::JudgmentRunner {
         psyche_runtime::judgment::JudgmentRunner::new(Some(provider), host)
+            .with_hidden(self.exclusions.hidden().to_vec())
             .with_budget(self.budget.clone())
     }
 
@@ -319,6 +320,7 @@ impl Bridge {
         let wake = background.wake.clone();
         let cancel = background.cancel.clone();
         let stop_at_end = first && !background.wait;
+        let health = live.health();
         let pump = rt.spawn(async move {
             loop {
                 let mut input = if let Some(event) = stream.recv().await {
@@ -333,7 +335,17 @@ impl Bridge {
                             let _ = wake.send(());
                         }
                     }
-                    let projected = if matches!(event.kind, EventKind::ToolEnded { .. }) {
+                    let projected = if matches!(event.kind, EventKind::Failure(_))
+                        && let Some(module) = health.cause()
+                    {
+                        cancel.cancel();
+                        Ok(Some(Event::Error {
+                            id: None,
+                            run: Some(event.run.0.to_string()),
+                            code: "module_unavailable".into(),
+                            cause: module.cause().into(),
+                        }))
+                    } else if matches!(event.kind, EventKind::ToolEnded { .. }) {
                         tokio::task::block_in_place(|| projection.project(event))
                     } else {
                         projection.project(event)
@@ -439,14 +451,10 @@ impl Bridge {
             Request::History { .. } => {
                 // Entries includes private records. Use it only to exclude unavailable lines.
                 let history = self.journal.history()?;
-                let withdrawn = self.journal.db.entries(&self.journal.key)?.withdrawn;
+                let entries = self.journal.db.entries(&self.journal.key)?;
                 Event::History {
                     id,
-                    messages: history
-                        .into_iter()
-                        .filter(|item| !withdrawn.contains(&item.seq))
-                        .filter_map(visible)
-                        .collect(),
+                    messages: visible_history(history, &entries, snapshot(&self.live)),
                 }
             }
             Request::Forget { seq, .. } => {
@@ -537,11 +545,34 @@ pub(crate) fn user_source(
     Ok(crate::evidence::source(key, item, &entries.origins))
 }
 
+fn visible_history(
+    history: Vec<Item>,
+    entries: &Entries,
+    events: impl Iterator<Item = psyche_runtime::Event>,
+) -> Vec<VisibleMessage> {
+    // A durable end can still be waiting for a worker. Only the public feed
+    // confirms release. Continue to take text from the withdrawal-filtered view.
+    let released: std::collections::HashSet<_> = events
+        .filter_map(|event| match event.kind {
+            EventKind::Ended {
+                answer: Some(text), ..
+            } if !text.is_empty() => Some(event.run),
+            _ => None,
+        })
+        .collect();
+    history
+        .into_iter()
+        .filter(|item| !entries.withdrawn.contains(&item.seq))
+        .filter(|item| !matches!(item.event, Entry::Answer { .. }) || released.contains(&item.run))
+        .filter_map(visible)
+        .collect()
+}
+
 fn visible(item: Item) -> Option<VisibleMessage> {
     let (seq, role, text) = match item.event {
         Entry::Words(message) => (Some(item.seq), Role::User, message.text),
         Entry::Note(_, note) => (None, Role::User, note.text),
-        Entry::Answer { answer, .. } => {
+        Entry::Answer { answer, .. } if answer.end == Some(psyche_types::Stop::Done) => {
             let text = answer
                 .blocks
                 .into_iter()
@@ -624,6 +655,18 @@ impl Connection for Bridge {
 
         match self.rt.block_on(self.request(request)) {
             Ok(events) => Ok(events),
+            Err(error @ (Error::Unavailable(_) | Error::Store(_))) => {
+                let module = match error {
+                    Error::Unavailable(part) => part,
+                    _ => psyche_runtime::Module::Mnemosyne,
+                };
+                Ok(vec![Event::Error {
+                    id: Some(id),
+                    run: None,
+                    code: "module_unavailable".into(),
+                    cause: module.cause().into(),
+                }])
+            }
             Err(Error::Closed) => Err(io::ErrorKind::BrokenPipe.into()),
             Err(error) => Ok(vec![Event::Error {
                 id: Some(id),
@@ -655,14 +698,17 @@ impl Connection for Bridge {
             self.rt
                 .block_on(crate::signals::confirm(|| self.live.stop()))?;
         }
-        let result = self.rt.block_on(self.live.close());
         if let Err(error) = self.rt.block_on(self.pump)
             && !error.is_cancelled()
         {
             return Err(io::Error::other(error));
         }
+        // Keep the writer available until draining workers have recorded their
+        // last failure or recovery. The event pump no longer holds a wake sender.
         self.rt.block_on(self.background.finish(interrupted));
-        result.map_err(io::Error::other)
+        self.rt.block_on(self.live.close()).map_err(|error| {
+            io::Error::other(self.live.health().cause().map_or(error, Error::Unavailable))
+        })
     }
 }
 
@@ -670,6 +716,59 @@ impl Connection for Bridge {
 mod tests {
     use super::*;
     use psyche_types::{Message, Owner};
+
+    #[test]
+    fn history_waits_for_release_and_never_publishes_a_stopped_answer() {
+        let saved = Item {
+            seq: 1,
+            revision: 1,
+            at: At(100),
+            run: RunId(1),
+            event: Entry::Answer {
+                request: 1,
+                attempt: 1,
+                answer: psyche_types::Answer {
+                    blocks: vec![Block::Text("held".into())],
+                    end: Some(psyche_types::Stop::Done),
+                    native_stop: None,
+                },
+            },
+        };
+        let mut entries = Entries {
+            items: vec![saved.clone()],
+            utc_offsets: vec![],
+            origins: vec![],
+            withdrawn: Default::default(),
+            launches: vec![],
+        };
+        entries.items.push(Item {
+            seq: 2,
+            event: Entry::Ended {
+                why: "Answer".into(),
+                answer: Some("held".into()),
+            },
+            ..saved.clone()
+        });
+        let show = |entries: &Entries, event: Option<psyche_runtime::Event>| {
+            visible_history(vec![saved.clone()], entries, event.into_iter())
+        };
+        let end = |why: &str, answer| {
+            Some(psyche_runtime::Event {
+                run: saved.run,
+                seq: Some(3),
+                kind: EventKind::Ended {
+                    why: why.into(),
+                    answer,
+                },
+            })
+        };
+        assert!(show(&entries, None).is_empty());
+        assert!(show(&entries, end("Stopped", None)).is_empty());
+        let released = end("Answer", Some("held".into()));
+        assert_eq!(show(&entries, released.clone())[0].text, "held");
+        entries.withdrawn.insert(saved.seq);
+        assert!(show(&entries, released).is_empty());
+    }
 
     #[test]
     fn journal_path_errors_reach_the_caller_without_arbitrary_details() {

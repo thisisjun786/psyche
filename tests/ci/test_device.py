@@ -10,6 +10,7 @@ import pytest
 from ruamel.yaml import YAML
 
 from scripts.ci import device, revert_run
+from tests.ci import _gha_expr as gha
 from tests.ci.test_revert_probe import LIBTEST, NEXTEST, POSTGRES_STEP
 from tests.ci.test_revert_search import git, green_repo, merge  # noqa: F401
 
@@ -95,6 +96,8 @@ def test_retry_to_output(green, tmp_path, monkeypatch, case):
 
 
 @pytest.mark.parametrize("lane_id,gate_id,step,log", [
+    ("checks", None, "Tests of the scripts", "FAILED tests/ci/test_example.py::test_goal - AssertionError"),
+    ("toolbox", None, "Tests of the skills", "not ok 9 - goal\n  ---\n  duration_ms: 42\n  location: 'test.mjs:9:1'"),
     ("rust-workspace", "rust", "Test workspace", NEXTEST),
     ("rust-kits-icarus", "rust", "Test Icarus kit", NEXTEST),
     ("rust-kits-storage", "rust", "Test seat kit", NEXTEST),
@@ -105,11 +108,13 @@ def test_retry_to_output(green, tmp_path, monkeypatch, case):
     ("postgres-seat-run", "postgres-seat", "Verify live withdrawal and recovery of a pre-withdrawal snapshot",
      "     Running tests/safety.rs (target/debug/deps/safety-abc123)\n"
      "test old_snapshot_cannot_revive_a_withdrawn_message ... FAILED"),
-], ids=["workspace", "icarus", "storage", "postgres", "recovery", "withdrawal"])
-def test_repeated_lane_failure_with_summary(green, tmp_path, monkeypatch, lane_id, gate_id, step, log):
+], ids=["checks", "toolbox", "workspace", "icarus", "storage", "postgres", "recovery", "withdrawal"])
+@pytest.mark.parametrize("changed", [False, True], ids=["repeated", "different"])
+def test_retry_requires_the_same_failure(green, tmp_path, monkeypatch, lane_id, gate_id, step, log, changed):
     workflow = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]
-    lane, gate = workflow[lane_id], workflow[gate_id]
-    assert lane_id in gate["needs"]
+    lane = workflow[lane_id]
+    if gate_id:
+        assert lane_id in workflow[gate_id]["needs"]
     assert step in {s.get("name") for s in lane["steps"]}
     tip, side = merge(green, "broken")
     api = Actions(green, tip)
@@ -123,9 +128,16 @@ def test_repeated_lane_failure_with_summary(green, tmp_path, monkeypatch, lane_i
         result = "success" if target == green else "failure"
         row = {"id": run * 10 + attempt, "run_id": run, "run_attempt": attempt, "head_sha": tip,
                "status": "completed", "conclusion": result}
-        logs[row["id"]] = f"[command]/usr/bin/git log -1 --format=%H\n{target}\n" + (log if result == "failure" else "")
-        return [dict(row, name=gate["name"], id=row["id"] + 5),
-                dict(row, name=lane["name"], steps=[{"name": step, "conclusion": result}])]
+        failure = log
+        if changed and attempt == 2:
+            failure = log.replace("goal", "other").replace("restore", "other").replace("old_snapshot", "other")
+        logs[row["id"]] = f"[command]/usr/bin/git log -1 --format=%H\n{target}\n" + (failure if result == "failure" else "")
+        event = "push" if run == 19 else "workflow_dispatch"
+        lane_name = gha.render(lane["name"], {"github": {"event_name": event}})
+        rows = [dict(row, name=lane_name, steps=[{"name": step, "conclusion": result}])]
+        if gate_id:
+            rows.append(dict(row, name=workflow[gate_id]["name"], id=row["id"] + 5))
+        return rows
 
     api.jobs = {i: jobs(19, i, tip) for i in (1, 2)}
 
@@ -137,19 +149,24 @@ def test_repeated_lane_failure_with_summary(green, tmp_path, monkeypatch, lane_i
         if "/runs/19/" in path:
             return api(path)
         if path.endswith("/dispatches"):
-            assert body["inputs"]["only"] == "rust"
+            assert body["inputs"]["only"] == ("rust" if gate_id else lane_id)
             targets.append(body["inputs"]["target"])
             return {"workflow_run_id": 20}
         if path.endswith("/runs/20"):
             return dict(api.run, id=20, event="workflow_dispatch", status="completed",
                         conclusion="success" if targets[-1] == green else "failure")
         assert "/runs/20/attempts/1/jobs?" in path
-        return {"jobs": jobs(20, 1, targets[-1]), "total_count": 2}
+        rows = jobs(20, 1, targets[-1])
+        return {"jobs": rows, "total_count": len(rows)}
 
     monkeypatch.setattr(device.revert_probe, "_api", request)
     monkeypatch.setattr(device.revert_probe, "_job_log", lambda repo: logs.__getitem__)
     device.handle(api, "o/r", api.run, "investigate")
     assert api.retries == 1
+    if changed:
+        assert not output.exists() and not targets
+        assert "Different failures" in api.comments[-1]
+        return
     assert output.exists(), api.comments
     assert output.read_text().splitlines() == ["issue=9", f"culprit={tip}"]
     assert green in targets and targets.count(tip) == 2 and side in targets

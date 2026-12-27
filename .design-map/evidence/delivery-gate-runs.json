@@ -1,0 +1,9 @@
+{
+  "ref": "thisisjun786/psyche issue 38",
+  "kind": "GitHub Actions run evidence",
+  "date": "2026-12-28",
+  "finding": "Docs 52169709941 and map 52169356968 passed all four gates in 116s and 134s without heavy builds. Code runs 52164728532 and 52165406610 took 294s and 306s. On #342, Checks took 56s and Rust passed at 235s including cargo deny and four partitions. The workflow change ran all lanes in 278s. Main 52168740157 ran both kits and PostgreSQL.",
+  "takeaway": "Pinned map, lint and card checks passed on #342. Main summary sync 52170169176 passed.",
+  "limit": "One full PR run, no merge queue. The live trial 51929272411 used three gates. Local four-gate trials required identical failures twice and generated Scope Canary alerts without posting them.",
+  "url": "https://github.com/thisisjun786/psyche/actions/runs/52171190169"
+}

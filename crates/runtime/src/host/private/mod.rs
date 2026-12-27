@@ -26,6 +26,7 @@ use psyche_outlets::{
 use tokio::time::{Instant, sleep};
 
 pub struct PrivateHost {
+    hidden: Arc<[String]>,
     model: Arc<dyn Model>,
     max_output: u32,
     priority: Arc<Priority>,
@@ -38,12 +39,19 @@ impl PrivateHost {
     pub fn new(model: Arc<dyn Model>, max_output: u32) -> Self {
         Self {
             model,
+            hidden: Arc::default(),
             max_output,
             priority: Arc::default(),
             sources: None,
             recording: None,
             log: None,
         }
+    }
+
+    /// Apply the product's hidden literals to private requests as well.
+    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
+        self.hidden = hidden.into();
+        self
     }
 
     /// Opt into per-attempt receipts when this host runs under a driver.
@@ -70,6 +78,7 @@ impl PrivateHost {
     pub fn guarded(&self, seat: Arc<dyn Commit>, sources: Vec<SourceRef>) -> Self {
         Self {
             model: self.model.clone(),
+            hidden: self.hidden.clone(),
             max_output: self.max_output,
             priority: self.priority.clone(),
             sources: Some((seat, sources)),
@@ -150,7 +159,7 @@ impl PrivateHost {
                     }
                     let result = stream::answer(
                         self.model.as_ref(),
-                        &request,
+                        &mut request,
                         &mut wire,
                         control,
                         usage,
@@ -242,6 +251,7 @@ fn user(text: String) -> Message {
 }
 
 struct Control<'a> {
+    hidden: &'a [String],
     direct: bool,
     caller: &'a Cancel,
     admission: Admission<'a>,
@@ -320,6 +330,7 @@ impl PrivateHost {
                 };
             };
             let control = Control {
+                hidden: &self.hidden,
                 direct: driver_start.is_none(),
                 caller: cancel,
                 admission,

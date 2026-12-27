@@ -203,6 +203,20 @@ async fn forgetting_unread_words_keeps_the_next_boundary_message() {
     }
 }
 
+#[tokio::test]
+async fn an_unconfirmed_withdrawal_stops_an_active_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, mut sends) = open(&dir, Format::Messages).await;
+    let id = live.say(WORDS, Delivery::Immediate).await.unwrap();
+    let pending = sends.recv().await.unwrap();
+    std::fs::create_dir(dir.path().join("seat.pending")).unwrap();
+    assert!(live.forget(source(id)).await.is_err());
+    let cause = live.close().await.unwrap_err();
+    assert!(cause.to_string().contains("Mnemosyne"));
+    assert!(pending.reply.is_closed());
+    assert!(sends.try_recv().is_err());
+}
+
 async fn in_flight(format: Format, copy: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (live, mut sends) = open(&dir, format).await;

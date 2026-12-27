@@ -121,6 +121,7 @@ impl Driver {
         let limits = opening.grant.limits.clone();
         let mut run_id = RunId(1);
         let mut active = false;
+        let mut held = None;
         let mut caller_bytes = None;
         let caller;
         if let Some(first) = items.first() {
@@ -138,11 +139,24 @@ impl Driver {
                 .rev()
                 .take_while(|i| i.run == run_id)
                 .any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)));
+            let end = items
+                .iter()
+                .rev()
+                .find(|i| i.run == run_id && matches!(i.event, Entry::Ended { .. }));
             if !app.child
-                && items
-                    .iter()
-                    .any(|i| i.run == run_id && matches!(i.event, Entry::Ended { .. }))
+                && end.is_some_and(|i| {
+                    matches!(
+                        i.event,
+                        Entry::Ended {
+                            answer: Some(_),
+                            ..
+                        }
+                    )
+                })
+                && Publication::pending(session.read(), run_id)
             {
+                held = Some(Vec::new());
+            } else if !app.child && end.is_some() {
                 run_id = RunId(
                     run_id
                         .0
@@ -150,6 +164,24 @@ impl Driver {
                         .ok_or(Error::Invalid("run id exhausted"))?,
                 );
                 active = false;
+            }
+            if active {
+                for line in session
+                    .read()
+                    .iter()
+                    .rev()
+                    .filter(|line| line.0.contains("requires "))
+                {
+                    let raw: serde_json::Value = serde_json::from_str(&line.0)
+                        .map_err(|_| Error::Invalid("invalid journal metadata"))?;
+                    if raw["run"] == run_id.0 {
+                        for (part, marker) in WORKERS {
+                            if raw["note"] == marker && !app.health.required().contains(&part) {
+                                return Err(Error::Unavailable(part));
+                            }
+                        }
+                    }
+                }
             }
             if run_id != session.run() {
                 session.enter_run(&key, run_id, &parts.gate)?;
@@ -201,6 +233,7 @@ impl Driver {
             opened,
             feed,
             active,
+            held,
             workers,
             children: Default::default(),
             timeout: std::time::Duration::from_millis(limits.ms),
@@ -242,6 +275,12 @@ impl Driver {
                 })
                 .unwrap_or_default(),
         };
+        // Only a worker that exhausted its retries owes a probe. Some
+        // required engines run inline and have no worker to report progress.
+        // If a crash left no failure count, recheck every possible worker.
+        if d.held.is_some() && !d.needs_repair() {
+            d.held = Some(d.worker_counts().map(|(part, _)| part).collect());
+        }
         let finished = d.app.child && items.iter().any(|i| matches!(i.event, Entry::Ended { .. }));
         if finished {
             d.active = false;
@@ -273,7 +312,7 @@ impl Driver {
         for e in history {
             self.feed.push(e)
         }
-        self.published = items.last().map_or(0, |i| i.seq);
+        self.published = self.session.read().len() as u64;
         for item in items.iter().filter(|i| i.run == self.session.run()) {
             if let Entry::Question { id, .. } = item.event
                 && !items.iter().any(|i| {

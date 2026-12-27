@@ -39,7 +39,7 @@ async fn finish_with(parts: Parts, settings: Opening, how: How) {
 }
 
 #[tokio::test]
-async fn unavailable_child_store_settles_once_as_unknown() {
+async fn unavailable_child_storage_stops_parent_without_inventing_a_result() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("east")).unwrap();
     let root = dir.path().to_owned();
@@ -52,25 +52,40 @@ async fn unavailable_child_store_settles_once_as_unknown() {
     });
     let mut settings = opening(dir.path());
     settings.tools = vec![psyche_runtime::delegate_tool()];
-    finish(parts, settings).await;
-
+    let live = Icarus::new(parts)
+        .open(
+            parent(),
+            settings,
+            How::Create,
+            Some(("review".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let mut events = live.events();
+    while let Some(event) = timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+    {
+        assert!(!matches!(
+            event.kind,
+            EventKind::Ended { .. } | EventKind::Text(_)
+        ));
+    }
+    assert_eq!(
+        live.health().cause(),
+        Some(psyche_runtime::Module::Mnemosyne)
+    );
+    assert!(live.close().await.is_err());
     let log = items(dir.path(), parent()).await;
-    let children: Vec<_> = log
-        .iter()
-        .map(|i| &i.event)
-        .filter(|e| matches!(e, Entry::ChildStarted(_) | Entry::ChildSettled(_)))
-        .collect();
-    assert!(matches!(
-        children.as_slice(),
-        [Entry::ChildStarted(start), Entry::ChildSettled(end)]
-            if start.call_id == "survey" && end.call_id == start.call_id
-                && end.how == ChildHow::Unknown
-    ));
-    let wires = model.0.lock().unwrap();
-    let body: serde_json::Value = serde_json::from_slice(&wires.last().unwrap().bytes).unwrap();
-    let result = &body["messages"][2]["content"][0];
-    assert_eq!(result["tool_use_id"], "survey");
-    assert_eq!(result["is_error"], true);
+    assert!(
+        log.iter()
+            .any(|i| matches!(&i.event, Entry::ChildStarted(start) if start.call_id == "survey"))
+    );
+    assert!(
+        !log.iter()
+            .any(|i| matches!(i.event, Entry::ChildSettled(_)))
+    );
+    assert_eq!(model.0.lock().unwrap().len(), 1);
 }
 
 #[derive(Default)]

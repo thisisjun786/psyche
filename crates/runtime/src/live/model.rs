@@ -8,6 +8,12 @@ use psyche_loop::{Event as Input, ModelError as Failure};
 use psyche_record::StreamingMasker;
 use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
 impl Driver {
+    pub(super) fn defer_preview(&self) -> bool {
+        self.app.parts.seat.is_some()
+            || self.app.health.required().contains(&Module::Moirai)
+            || self.app.health.required().contains(&Module::Cradle)
+    }
+
     pub(super) async fn prepare(&mut self, attempt: u64) -> Result<(), Error> {
         if !self.app.task_sources.is_empty() {
             self.sync_withdrawals(None).await?;
@@ -105,7 +111,9 @@ impl Driver {
             self.app.parts.model.clone()
         };
         let mut send = Attempt {
+            health: self.app.health.clone(),
             model,
+            hidden: self.app.parts.hidden.clone(),
             request,
             format,
             reset,
@@ -131,7 +139,9 @@ impl Driver {
             send.previous = Some(accepted.clone());
             send.breakpoint.clone_from(&send.previous);
         }
+        self.check_health()?;
         let feed = self.feed.clone();
+        let defer_preview = self.defer_preview();
         let withdrawals = self.session.withdrawal_filter();
         let hidden = self
             .summary
@@ -143,9 +153,14 @@ impl Driver {
         self.flight = Some(tokio::spawn(async move {
             let _person = host.person();
             let mut masker = hidden.map(StreamingMasker::new);
+            // A preview cannot be retracted if the seat or a required
+            // engine fails while the model is still answering.
             let mut shown = None;
             let mut report = send
                 .send(cancel, |piece| {
+                    if defer_preview {
+                        return;
+                    }
                     let Some(masker) = &mut masker else { return };
                     // A withdrawal can arrive mid-stream. Wait for the
                     // complete, checked reply before showing another delta.
@@ -177,6 +192,24 @@ impl Driver {
             return Ok(());
         }
         self.cancel = Cancel::default();
+        if let Err(error) = self.check_storage().await {
+            self.receipt(&mut report).await?;
+            return Err(error);
+        }
+        // Only a provider outage on a separate summary route can be deferred.
+        // Failed local protection must never trigger a foreground retry.
+        let summary_outage = report.provider_error
+            && self.summary.is_some()
+            && self.app.parts.summary_model.is_some();
+        if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
+            || (matches!(report.error, Some(ModelError::Later { .. }))
+                && report.answer.end.is_none()
+                && !matches!(self.summary, Some(compact::Summary::Automatic(_)))
+                && !self.run.can_retry())
+        {
+            self.receipt(&mut report).await?;
+            return Err(Error::Unavailable(Module::Gateway));
+        }
         if let Some(summary) = self.summary.take() {
             return self.finish_summary(summary, report).await;
         }
@@ -201,6 +234,10 @@ impl Driver {
                 report.error = Some(ModelError::Later { after_ms: None });
             }
         }
+        if report.answer.end.is_none() && report.error.is_some() {
+            // A failed stream is usage, never conversation history.
+            report.answer.blocks.clear();
+        }
         let kinds: Vec<Kind> = report
             .answer
             .blocks
@@ -216,7 +253,7 @@ impl Driver {
         // suffix the checked answer confirms, never a failed attempt's tail.
         self.session.redact_copies(&mut report.text);
         let tail = match report.shown {
-            _ if report.error.is_some() || report.text.is_empty() => None,
+            _ if self.defer_preview() || report.error.is_some() || report.text.is_empty() => None,
             Some(shown) => self
                 .session
                 .stored_text(&report.text)
@@ -251,6 +288,7 @@ impl Driver {
         } else if end == Some(Stop::Calls) {
             Input::Called { attempt, kinds }
         } else {
+            self.hold_answer().await?;
             self.answer = Some(report.text);
             Input::Answered { attempt }
         };

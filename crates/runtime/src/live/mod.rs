@@ -15,12 +15,15 @@ pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
 mod model;
 mod opening;
+mod publication;
+use psyche_record::publication::Publication;
 mod replay;
 mod risk;
 mod stream;
 pub(crate) use stream::visible;
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};
+use crate::{Module, RunHealth};
 pub(crate) use events::child_outcome;
 pub use events::{Event, EventKind, Reason};
 use psyche_outlets::{
@@ -67,6 +70,7 @@ pub enum Error {
     Missing,
     Setting(&'static str),
     Store(StoreError),
+    Unavailable(Module),
     Closed,
     Busy,
     Invalid(&'static str),
@@ -81,6 +85,7 @@ impl From<crate::host::session::Error> for Error {
     fn from(e: crate::host::session::Error) -> Self {
         use crate::host::session::Error as Host;
         match e {
+            Host::Unavailable(part) => Self::Unavailable(part),
             Host::Record(error) => Self::Store(error),
             Host::AmbiguousNoteNames => Self::Failure("AmbiguousNoteNames".into()),
             Host::Cancelled => Self::Failure("The session operation was cancelled.".into()),
@@ -97,9 +102,6 @@ impl From<crate::host::session::Error> for Error {
     }
 }
 impl Error {
-    /// The next request cannot be sent until its sources can be checked.
-    pub const SOURCE_CHECK_FAILED: &str = "cannot check sources in engine storage";
-
     // The session factory can fail before a Session exists. Use the journal's
     // text policy here too, before an error leaves the runtime.
     fn masked(mut self, hidden: &[String]) -> Self {
@@ -123,6 +125,7 @@ impl Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Unavailable(part) => f.write_str(part.cause()),
             Self::Exists => f.write_str("The session already exists."),
             Self::Missing => f.write_str("The session does not exist."),
             Self::Setting(name) => write!(f, "The saved session has a different value for {name}."),
@@ -173,6 +176,8 @@ pub struct Parts {
     /// `ChildIn::carry`. A delegation whose answer holds a hidden value is blocked, since it could not be kept whole.
     pub child_carry: Option<Arc<ChildCarry>>,
     pub plugs: Dispatcher,
+    /// A scheduled world may have no resident in the conversation.
+    pub world: bool,
     pub seat: Option<Arc<dyn SessionSeat>>,
     pub classify: fn(&str) -> Kind,
     pub hidden: Vec<String>,
@@ -200,6 +205,7 @@ impl Parts {
             child_carry: None,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,
+            world: false,
             classify: |_| Kind::Outward,
             hidden: vec![],
             external_tool: None,
@@ -210,6 +216,7 @@ impl Parts {
 #[derive(Clone)]
 pub struct Icarus {
     parts: Arc<Parts>,
+    health: RunHealth,
     private: Arc<PrivateHost>,
     child: bool,
     task_sources: Vec<psyche_types::SourceRef>,
@@ -217,14 +224,25 @@ pub struct Icarus {
 }
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
-        let private = Arc::new(PrivateHost::new(
+        let private = Arc::new(
+            PrivateHost::new(
+                parts
+                    .private_model
+                    .clone()
+                    .unwrap_or_else(|| parts.model.clone()),
+                4096,
+            )
+            .with_hidden(parts.hidden.clone()),
+        );
+        let has = |part| {
             parts
-                .private_model
-                .clone()
-                .unwrap_or_else(|| parts.model.clone()),
-            4096,
-        ));
+                .plugs
+                .note_names()
+                .any(|name| Module::contribution(name) == Some(part))
+        };
+        let health = RunHealth::new(has(Module::Moirai), parts.world || has(Module::Cradle));
         Self {
+            health,
             child: false,
             task_sources: Vec::new(),
             hands: parts.hands.clone(),
@@ -244,8 +262,13 @@ impl Icarus {
     ) -> Result<Live, Error> {
         let (tx, rx) = mpsc::unbounded_channel();
         let feed = Feed::new();
+        let health = self.health.fresh();
+        let app = Self {
+            health: health.clone(),
+            ..self.clone()
+        };
         let mut driver = driver::Driver::open(
-            self.clone(),
+            app,
             key,
             opening,
             how,
@@ -255,6 +278,10 @@ impl Icarus {
         )
         .await
         .map_err(|e| e.masked(&self.parts.hidden))?;
+        let workers = driver
+            .worker_counts()
+            .map(|(module, n)| (module, std::sync::atomic::AtomicU32::new(n)))
+            .collect();
         let opened = driver.opened;
         let stop = Arc::new(Mutex::new(driver.stop.clone()));
         let start = driver
@@ -267,12 +294,20 @@ impl Icarus {
                 .and(driver.children.park().await)
                 .map_err(|e| e.masked(&driver.app.parts.hidden));
             if let Err(err) = &result {
-                driver.failure(err.to_string());
+                driver.failure(
+                    driver
+                        .app
+                        .health
+                        .cause()
+                        .map_or_else(|| err.to_string(), |part| part.cause().to_owned()),
+                );
             }
             drop(driver);
             done.send_replace(Some(result));
         });
         Ok(Live {
+            workers,
+            health,
             hidden: self.parts.hidden.clone().into(),
             tx,
             slots: Arc::new(tokio::sync::Semaphore::new(64)),
@@ -430,6 +465,11 @@ impl Drop for Events {
     }
 }
 
+const WORKERS: [(Module, &str); 2] = [
+    (Module::Moirai, "requires Moirai"),
+    (Module::Cradle, "requires Cradle"),
+];
+
 type Reply<T> = oneshot::Sender<Result<T, Error>>;
 // Keep normal requests bounded even if their callers drop the reply.
 // Stops share the same FIFO but never wait for a free request slot.
@@ -466,6 +506,7 @@ impl StopSignal {
 }
 
 enum Command {
+    Worker(Module, bool, Reply<u32>),
     Say(String, Delivery, Reply<MessageId>),
     Answer(QuestionId, Decision, Reply<Status>),
     Stop(Arc<StopSignal>, Reply<Stopped>),
@@ -478,6 +519,8 @@ enum Command {
 }
 #[derive(Clone)]
 pub struct Live {
+    workers: Arc<[(Module, std::sync::atomic::AtomicU32)]>,
+    health: RunHealth,
     hidden: Arc<[String]>,
     tx: mpsc::UnboundedSender<Queued>,
     slots: Arc<tokio::sync::Semaphore>,
@@ -488,6 +531,52 @@ pub struct Live {
     closed: watch::Receiver<Option<Result<(), Error>>>,
 }
 impl Live {
+    pub const WORKER_FAILURE_LIMIT: u32 = 3;
+
+    pub fn pending_repair(&self, module: Module) -> bool {
+        self.workers.iter().any(|(part, n)| {
+            *part == module
+                && n.load(std::sync::atomic::Ordering::Acquire) >= Self::WORKER_FAILURE_LIMIT
+        })
+    }
+
+    pub fn health(&self) -> RunHealth {
+        self.health.clone()
+    }
+
+    /// Each active engine has one reporting worker. On exhaustion close the
+    /// release gate immediately, even when the writer is preparing an action.
+    /// The writer then records the terminal count before it parks.
+    pub async fn worker_progress(
+        &self,
+        module: Module,
+        outcome: Result<(), Module>,
+    ) -> Result<u32, Error> {
+        use std::sync::atomic::Ordering;
+        let (_, count) = self
+            .workers
+            .iter()
+            .find(|(part, _)| *part == module)
+            .ok_or(Error::Invalid("inactive background worker"))?;
+        if let Err(cause) = outcome
+            && count.load(Ordering::Acquire) >= Self::WORKER_FAILURE_LIMIT - 1
+        {
+            count.store(Self::WORKER_FAILURE_LIMIT, Ordering::Release);
+            let cause = if self.health.required().contains(&cause) {
+                cause
+            } else {
+                module
+            };
+            self.health.halt(cause, Some(module));
+            return Ok(Self::WORKER_FAILURE_LIMIT);
+        }
+        let n = self
+            .request(|reply| Command::Worker(module, outcome.is_ok(), reply))
+            .await?;
+        count.store(n, Ordering::Release);
+        Ok(n)
+    }
+
     pub fn opened_at(&self) -> u64 {
         self.opened
     }

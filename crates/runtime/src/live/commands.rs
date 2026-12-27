@@ -3,6 +3,15 @@ use super::{driver::Driver, *};
 use psyche_loop::{Event as Input, Run, State, Why};
 use psyche_record::Session;
 use psyche_types::{Entry, Message};
+fn respond<T>(reply: Reply<T>, result: Result<T, Error>) -> Result<(), Error> {
+    let fatal = match &result {
+        Err(error @ (Error::Store(_) | Error::Unavailable(_))) => Err(error.clone()),
+        _ => Ok(()),
+    };
+    let _ = reply.send(result);
+    fatal
+}
+
 impl Driver {
     pub(super) async fn say(
         &mut self,
@@ -14,7 +23,12 @@ impl Driver {
             self.active = true;
             self.effects().await?;
         }
-        if self.run.state == State::Stopping || !self.children.unconfirmed.is_empty() {
+        // The reducer can be done while a worker probe still holds the
+        // previous answer. Starting another run would discard that answer.
+        if self.run.state == State::Stopping
+            || (self.active && self.run.state == State::Ended)
+            || !self.children.unconfirmed.is_empty()
+        {
             return Err(Error::Busy);
         }
         if self.run.why == Why::StillRunning && !self.cut().await? {
@@ -53,6 +67,18 @@ impl Driver {
             self.allowed.clear();
             self.wake = None;
         }
+        if !self.active {
+            // Attach dependencies before accepting words. A resume may change
+            // future runs, but cannot drop an unfinished run's requirements.
+            for (part, marker) in WORKERS {
+                if self.app.health.required().contains(&part) {
+                    if self.session.stored_text(marker) != marker {
+                        return Err(Error::Unavailable(part));
+                    }
+                    self.session.note(marker).await?;
+                }
+            }
+        }
         let id = MessageId(self.session.read().len() as u64 + 1);
         let words = Entry::Words(Message { id, text, delivery });
         if self.active {
@@ -73,15 +99,24 @@ impl Driver {
     }
     pub(super) async fn command(&mut self, cmd: Command) -> Result<(), Error> {
         match cmd {
+            Command::Worker(part, success, reply) => {
+                respond(reply, self.worker_progress(part, success).await)?;
+            }
             Command::Say(text, delivery, r) => {
-                let _ = r.send(self.say(text, delivery).await);
+                respond(r, self.say(text, delivery).await)?;
             }
             Command::Answer(id, d, r) => {
-                let _ = r.send(self.decide(id, d).await);
+                respond(r, self.decide(id, d).await)?;
             }
             Command::Stop(next, r) => {
                 self.stop = next;
                 let confirmed = self.run.why == Why::StillRunning && self.cut().await?;
+                // A terminal reducer ignores Stop. Honor it here if repair
+                // still holds the unpublished answer.
+                if self.active && self.run.state == State::Ended && self.run.why == Why::Answer {
+                    self.run.why = Why::Stopped;
+                    self.answer = None;
+                }
                 if !self.children.unconfirmed.is_empty() {
                     self.children.unconfirmed.clear();
                     self.active = true;
@@ -124,27 +159,20 @@ impl Driver {
                 self.closing = true;
             }
             Command::Forget(source, r) => {
-                let result = self.forget(source).await;
-                let failed = match &result {
-                    Err(Error::Store(e)) => Some(e.clone()),
-                    _ => None,
-                };
-                let _ = r.send(result);
-                if let Some(e) = failed {
-                    return Err(e.into());
-                }
+                respond(r, self.forget(source).await)?;
             }
             Command::TakeBack(id, r) => {
-                let _ = r.send(self.take_back(id).await);
+                respond(r, self.take_back(id).await)?;
             }
             Command::Note(plug, note, r) => {
-                let _ = r.send(self.edit(Entry::Note(plug, note)).await);
+                respond(r, self.edit(Entry::Note(plug, note)).await)?;
             }
             Command::Shorten(words, r) => {
-                let _ = r.send(self.shorten(words).await);
+                respond(r, self.shorten(words).await)?;
             }
             Command::Model(format, model, effort, thinking, r) => {
-                let _ = r.send(
+                respond(
+                    r,
                     self.edit(Entry::ModelChanged {
                         format,
                         model,
@@ -153,11 +181,82 @@ impl Driver {
                         reason: "caller changed model settings".into(),
                     })
                     .await,
-                );
+                )?;
             }
         }
         Ok(())
     }
+    fn streak(&self, part: Module) -> Result<(&'static str, u32), Error> {
+        let prefix = match part {
+            Module::Moirai => "memory failures ",
+            Module::Cradle => "world failures ",
+            _ => return Err(Error::Invalid("not a background worker")),
+        };
+        // A worker can span several turns. Its streak ends at confirmed
+        // progress, never at a new prompt, a wake or a process restart.
+        let prior = self
+            .session
+            .read()
+            .iter()
+            .rev()
+            .find_map(|line| {
+                if !line.0.contains(prefix) {
+                    return None;
+                }
+                let raw = serde_json::from_str::<serde_json::Value>(&line.0).ok()?;
+                raw["note"]
+                    .as_str()?
+                    .strip_prefix(prefix)?
+                    .parse::<u32>()
+                    .ok()
+            })
+            .unwrap_or_default();
+        Ok((prefix, prior))
+    }
+
+    pub(super) fn worker_counts(&self) -> impl Iterator<Item = (Module, u32)> + '_ {
+        WORKERS
+            .into_iter()
+            .filter(|(part, _)| self.app.health.required().contains(part))
+            .map(|(part, _)| {
+                let count = if self
+                    .held
+                    .as_ref()
+                    .is_some_and(|workers| workers.contains(&part))
+                {
+                    Live::WORKER_FAILURE_LIMIT
+                } else {
+                    self.streak(part).expect("known worker").1
+                };
+                (part, count)
+            })
+    }
+
+    pub(super) fn needs_repair(&self) -> bool {
+        self.worker_counts()
+            .any(|(_, count)| count >= Live::WORKER_FAILURE_LIMIT)
+    }
+
+    pub(super) async fn worker_progress(
+        &mut self,
+        part: Module,
+        success: bool,
+    ) -> Result<u32, Error> {
+        let (prefix, prior) = self.streak(part)?;
+        let count = if success { 0 } else { prior.saturating_add(1) };
+        if prior != count {
+            let marker = format!("{prefix}{count}");
+            if self.session.stored_text(&marker) != marker {
+                return Err(Error::Unavailable(part));
+            }
+            self.session.note(&marker).await?;
+        }
+        if success && let Some(workers) = &mut self.held {
+            workers.retain(|&worker| worker != part);
+        }
+        Ok(count)
+    }
+
     async fn edit(&mut self, event: Entry) -> Result<(), Error> {
         if self.active {
             return Err(Error::Busy);

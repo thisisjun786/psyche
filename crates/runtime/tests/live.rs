@@ -325,7 +325,11 @@ async fn a_missing_journal_reports_the_loss_before_sending_any_words() {
     let error = live.say("hello", Delivery::Immediate).await.unwrap_err();
     assert!(matches!(error, Error::Store(StoreError::Unsure(_))));
     assert!(error.to_string().contains("deleted or moved"));
-    live.close().await.unwrap();
+    assert_eq!(live.close().await, Err(error));
+    assert_eq!(
+        live.health().cause(),
+        Some(psyche_runtime::Module::Mnemosyne)
+    );
     assert!(model.sent.lock().unwrap().is_empty());
     assert!(!path.exists());
 }
@@ -464,6 +468,7 @@ async fn a_broken_tool_stream_retries_without_replaying_or_running_the_call() {
     let model = automatic(|turn| {
         if turn == 1 {
             vec![
+                Ok(Piece::Block(Block::Text("incomplete reply".into()))),
                 Ok(Piece::Block(Block::Call {
                     id: "unfinished".into(),
                     item_id: None,
@@ -497,6 +502,8 @@ async fn a_broken_tool_stream_retries_without_replaying_or_running_the_call() {
     }
     assert_eq!(retries, 1);
     assert_eq!(reasons, [Some("first".into()), None]);
+    let saved = std::fs::read_to_string(dir.path().join(key().name)).unwrap();
+    assert!(!saved.contains("incomplete reply") && !saved.contains("unfinished"));
     let sent = model.sent.lock().unwrap();
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0], sent[1]);
@@ -1558,7 +1565,10 @@ async fn a_sourced_note_without_a_seat_fails_before_sending() {
         .unwrap()
         .expect("missing source failure");
     assert!(matches!(event.kind, EventKind::Failure(_)));
-    assert!(matches!(live.close().await, Err(Error::Failure(_))));
+    assert_eq!(
+        live.close().await,
+        Err(Error::Unavailable(psyche_runtime::Module::Mnemosyne))
+    );
     assert!(model.sent.lock().unwrap().is_empty());
 }
 
@@ -1826,6 +1836,167 @@ async fn repeated_clean_parks_do_not_exhaust_the_crash_budget() {
         }
     ));
     live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_lost_gateway_or_crashed_model_worker_stops_until_the_original_request_can_resume() {
+    for (responses, cause) in [
+        (
+            (|_| vec![Err(ModelError::Fatal("private diagnostic".into()))]) as Responses,
+            "model gateway",
+        ),
+        ((|_| panic!("worker failed")) as Responses, "Icarus"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let model = automatic(responses);
+        let live = runtime(&dir, model.clone())
+            .open(
+                key(),
+                opening(),
+                How::Create,
+                Some(("original".into(), Delivery::Immediate)),
+            )
+            .await
+            .unwrap();
+        let mut events = live.events();
+        let mut seen = vec![];
+        while let Some(e) = timeout(Duration::from_secs(3), events.recv())
+            .await
+            .unwrap()
+        {
+            let end = matches!(e.kind, EventKind::Ended { .. });
+            seen.push(e.kind);
+            if end {
+                break;
+            }
+        }
+        assert!(
+            matches!(seen.last(), Some(EventKind::Failure(reason)) if reason.contains(cause)),
+            "{seen:?}"
+        );
+        assert!(!format!("{seen:?}").contains("private diagnostic"));
+        assert!(live.close().await.is_err());
+        assert_eq!(model.sent.lock().unwrap().len(), 1);
+        let fixed = automatic(reply);
+        let mut wrong = opening();
+        wrong.model = "replacement".into();
+        assert!(matches!(
+            runtime(&dir, fixed.clone())
+                .open(key(), wrong, How::Resume, None)
+                .await,
+            Err(Error::Setting("model"))
+        ));
+        assert!(fixed.sent.lock().unwrap().is_empty());
+        let live = runtime(&dir, fixed.clone())
+            .open(key(), opening(), How::Resume, None)
+            .await
+            .unwrap();
+        through_end(&mut live.events()).await;
+        live.close().await.unwrap();
+        let sent = fixed.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(common::input(&sent[0]), "original");
+    }
+}
+
+#[tokio::test]
+async fn an_exhausted_gateway_gets_only_one_repair_probe_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|_| vec![Err(ModelError::Later { after_ms: Some(1) })]);
+    for (how, expected) in [(How::Create, 2), (How::Resume, 3)] {
+        let first = (how == How::Create).then(|| ("original".into(), Delivery::Immediate));
+        let live = runtime(&dir, model.clone())
+            .open(key(), opening(), how, first)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        while let Some(event) = timeout(Duration::from_secs(3), events.recv())
+            .await
+            .unwrap()
+        {
+            assert!(!matches!(
+                event.kind,
+                EventKind::Ended { .. } | EventKind::Text(_)
+            ));
+        }
+        assert_eq!(
+            live.close().await,
+            Err(Error::Unavailable(psyche_runtime::Module::Gateway))
+        );
+        let sent = model.sent.lock().unwrap();
+        assert_eq!(sent.len(), expected);
+        assert!(sent.iter().all(|req| *req == sent[0]));
+    }
+}
+
+#[tokio::test]
+async fn consecutive_background_failures_survive_reopen_and_clear_only_after_success() {
+    use psyche_runtime::Module;
+    let dir = tempfile::tempdir().unwrap();
+    for how in [How::Create, How::Resume] {
+        let mut parts = parts(&dir, automatic(reply));
+        parts.world = true;
+        let live = Icarus::new(parts)
+            .open(key(), opening(), how, None)
+            .await
+            .unwrap();
+        let count = live
+            .worker_progress(Module::Cradle, Err(Module::Cradle))
+            .await
+            .unwrap();
+        if how == How::Create {
+            assert_eq!(count, 1);
+        } else {
+            assert_eq!(count, 2);
+            assert_eq!(live.worker_progress(Module::Cradle, Ok(())).await, Ok(0));
+            assert_eq!(
+                live.worker_progress(Module::Cradle, Err(Module::Cradle))
+                    .await,
+                Ok(1)
+            );
+        }
+        live.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_reopened_run_waits_for_a_successful_worker_probe() {
+    use psyche_runtime::Module;
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let mut parts = parts(&dir, model.clone());
+    parts.world = true;
+    let app = Icarus::new(parts);
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    for i in 1..=3 {
+        assert_eq!(
+            live.worker_progress(Module::Cradle, Err(Module::Cradle))
+                .await,
+            Ok(i)
+        );
+    }
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    let live = app
+        .open(
+            key(),
+            opening(),
+            How::Resume,
+            Some(("probe".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    assert!(live.pending_repair(Module::Cradle));
+    let mut events = live.events();
+    assert!(
+        timeout(Duration::from_millis(100), events.recv())
+            .await
+            .is_err()
+    );
+    assert!(model.sent.lock().unwrap().is_empty());
+    assert_eq!(live.worker_progress(Module::Cradle, Ok(())).await, Ok(0));
+    through_end(&mut events).await;
+    live.close().await.unwrap();
+    assert_eq!(model.sent.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

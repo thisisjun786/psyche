@@ -26,9 +26,14 @@ impl Driver {
             .ok_or(Error::Invalid("forget requires a commit seat"))?;
         // A crash after this await must leave all new claims fenced. Retrying
         // the same call completes a missing journal entry without duplicating it.
-        seat.withdraw_source(&source.id)
-            .await
-            .map_err(|e| Error::Failure(e.0))?;
+        seat.withdraw_source(&source.id).await.map_err(|_| {
+            if self.active {
+                Error::Unavailable(Module::Mnemosyne)
+            } else {
+                // While idle, the owner can retry the same withdrawal in this session.
+                Error::Failure("Withdrawal unconfirmed. Retry the same message.".into())
+            }
+        })?;
         self.sync_withdrawals(Some(source)).await
     }
 
@@ -106,7 +111,7 @@ pub async fn forget_message<S: Store>(
     if !crate::host::history::known(session.items()?).contains(&source) {
         seat.withdraw_source(&source.id)
             .await
-            .map_err(|e| Error::Failure(e.0))?;
+            .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
     }
     record(session, seat, Some(source), &[]).await?;
     purge(session, seat).await?;
@@ -128,14 +133,14 @@ async fn record<S: Store>(
     affected.dedup();
     let mut fallen = crate::host::fallen(seat, &affected)
         .await
-        .map_err(|_| Error::Failure(Error::SOURCE_CHECK_FAILED.into()))?;
+        .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
     // The first arrival in a child is the delegated task. Treat it as
     // one sourced line, just like a note that cites several sources.
     if !task_sources.is_empty()
         && let Some(task) = items.iter().find(|i| matches!(i.event, Entry::Words(_)))
         && !crate::host::fallen(seat, task_sources)
             .await
-            .map_err(|_| Error::Failure(Error::SOURCE_CHECK_FAILED.into()))?
+            .map_err(|_| Error::Unavailable(Module::Mnemosyne))?
             .is_empty()
     {
         let line = session.line_source(task, 0);
@@ -166,7 +171,7 @@ async fn purge<S: Store>(session: &mut Session<S>, seat: &dyn SessionSeat) -> Re
         let page = seat
             .fallen_since(after, 256)
             .await
-            .map_err(|e| StoreError::Unsure(e.0))?;
+            .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
         if page.is_empty() {
             break;
         }

@@ -1076,3 +1076,49 @@ async fn completed_prefix_is_offered_once_through_two_forks() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_saved_answer_needs_release_before_history_recall_or_fork() {
+    let folder = Folder::new("release");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let gate = Gate::new(Box::new(Deny));
+    let mut s = Session::open(key(), RunId(4), &gate, db.resume(&key()).unwrap())
+        .await
+        .unwrap();
+    let visible =
+        |key: &SessionKey| format!("{:?}", db.history(key).unwrap()).contains("held text");
+    s.note("answer pending").await.unwrap();
+    s.record(Entry::Answer {
+        request: 9,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![Block::Text("held text".into())],
+            end: Some(Stop::Done),
+            native_stop: None,
+        },
+    })
+    .await
+    .unwrap();
+    assert!(!visible(&key()));
+    let end = s
+        .record(Entry::Ended {
+            why: "Answer".into(),
+            answer: Some("held text".into()),
+        })
+        .await
+        .unwrap();
+    assert!(!visible(&key()));
+    assert_eq!(db.ended(&key().owner).await.unwrap().len(), 1);
+    assert_eq!(db.list(&key().owner).unwrap()[0].ended, None);
+    assert!(db.fork(&key(), end.seq, "too-early").await.is_err());
+    s.note("answer discarded").await.unwrap();
+    assert!(!visible(&key()));
+    assert_eq!(
+        db.list(&key().owner).unwrap()[0].ended.as_deref(),
+        Some("Stopped")
+    );
+    let copy = db.fork(&key(), end.seq, "stopped").await.unwrap();
+    assert!(!visible(&copy));
+    assert!(!format!("{:?}", db.entries(&copy).unwrap().items).contains("held text"));
+}

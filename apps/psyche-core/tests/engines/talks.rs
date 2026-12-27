@@ -141,14 +141,12 @@ fn failures(root: &Path, session: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn village_notes_are_optional_and_never_change_the_work() {
-    for mode in ["off", "broken", "absent", "on"] {
+async fn only_active_resident_agents_receive_village_notes() {
+    for mode in ["off", "absent", "on"] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let mut file = morning(root).await;
-        if mode == "broken" {
-            file["cast"][0]["home"] = json!("missing");
-        } else if mode == "absent" {
+        if mode == "absent" {
             file["cast"][0]["id"] = json!("visitor");
             file["seeds"] = json!([]);
         }
@@ -288,7 +286,7 @@ async fn reopening_preserves_bytes_and_another_session_knows_what_was_told() {
 }
 
 #[test]
-fn blocked_village_configuration_does_not_block_work() {
+fn blocked_active_village_stops_within_its_startup_deadline() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let path = root.join("cradle.json");
@@ -312,8 +310,14 @@ fn blocked_village_configuration_does_not_block_work() {
         drop(pipe);
         result
     });
-    work(root, "slow", "cradle");
+    let gateway = Gateway::new(vec![]);
+    let output = run(root, &gateway, "slow")
+        .args(["--engines", "cradle", "Hello"])
+        .output()
+        .unwrap();
     release.send(()).unwrap();
     watchdog.join().unwrap().unwrap();
-    assert!(notes(root, "slow").is_empty());
+    assert!(!output.status.success());
+    assert!(gateway.requests().is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Cradle is unavailable"));
 }

@@ -18,12 +18,11 @@ ARGS = ("o/r", "main", TIP, CULPRIT, 7, SHA, 42)
 
 
 class Api:
-    def __init__(self, *, with_auxiliary: bool = False):
+    def __init__(self):
         bot = {"login": "github-actions[bot]", "id": 41898282}
         repo = {"full_name": "o/r"}
         names = ["Toolbox", "Checks", "Rust", "PostgreSQL seat"]
-        if with_auxiliary:
-            names.extend(sorted(AUXILIARY_JOBS))
+        names.extend(sorted(AUXILIARY_JOBS))
         self.jobs = [
             {"name": name, "id": i, "run_id": 42, "run_attempt": 1, "head_sha": SHA,
              "head_branch": REF, "status": "completed", "conclusion": "success"}
@@ -54,37 +53,56 @@ class Api:
 
 class RevertStatusTest(unittest.TestCase):
     def test_real_results(self):
-        for with_auxiliary in (False, True):
-            for rust in ("success", "failure"):
-                with self.subTest(with_auxiliary=with_auxiliary, rust=rust):
-                    api = Api(with_auxiliary=with_auxiliary)
-                    api.responses[RUN]["conclusion"] = api.jobs[2]["conclusion"] = rust
-                    if with_auxiliary and rust == "failure":
-                        next(j for j in api.jobs if j["name"] == "Rust workspace")["conclusion"] = "failure"
-                    results = {
-                        "Checks": "success",
-                        "Rust": rust,
-                        "PostgreSQL seat": "success",
-                        "Toolbox": "success",
-                    }
-                    self.assertEqual(verify(api, "o/r", REF, SHA, 42), results)
-                    self.assertFalse(api.writes)
-                    if rust == "failure":
-                        with self.assertRaises(Unproved):
-                            mirror(api, *ARGS)
-                    else:
-                        self.assertIsNone(mirror(api, *ARGS))
-                    self.assertCountEqual(api.writes, [
-                        (f"{ROOT}/statuses/{SHA}", "POST", {
-                            "state": state, "context": name,
-                            "target_url": "https://github.com/o/r/actions/runs/42/attempts/1",
-                        }) for name, state in results.items()
-                    ])
+        for rust in ("success", "failure"):
+            with self.subTest(rust=rust):
+                api = Api()
+                api.responses[RUN]["conclusion"] = api.jobs[2]["conclusion"] = rust
+                if rust == "failure":
+                    next(j for j in api.jobs if j["name"] == "Rust workspace")["conclusion"] = "failure"
+                results = {
+                    "Checks": "success",
+                    "Rust": rust,
+                    "PostgreSQL seat": "success",
+                    "Toolbox": "success",
+                }
+                self.assertEqual(verify(api, "o/r", REF, SHA, 42), results)
+                self.assertFalse(api.writes)
+                if rust == "failure":
+                    with self.assertRaises(Unproved):
+                        mirror(api, *ARGS)
+                else:
+                    self.assertIsNone(mirror(api, *ARGS))
+                self.assertCountEqual(api.writes, [
+                    (f"{ROOT}/statuses/{SHA}", "POST", {
+                        "state": state, "context": name,
+                        "target_url": "https://github.com/o/r/actions/runs/42/attempts/1",
+                    }) for name, state in results.items()
+                ])
+
+    def test_full_dispatch_requires_every_worker_before_mirroring(self):
+        for missing in AUXILIARY_JOBS:
+            with self.subTest(missing=missing):
+                api = Api()
+                rows = [job for job in api.jobs if job["name"] != missing]
+                api.responses[PAGE] = {"total_count": len(rows), "jobs": rows}
+                with self.assertRaises(Unproved):
+                    mirror(api, *ARGS)
+                self.assertFalse(api.writes)
+
+    def test_unrelated_failure_cannot_hide_a_false_green_summary(self):
+        api = Api()
+        api.responses[RUN]["conclusion"] = "failure"
+        for job in api.jobs:
+            if job["name"] in {"Checks", "PostgreSQL seat run"}:
+                job["conclusion"] = "failure"
+        with self.assertRaises(Unproved):
+            mirror(api, *ARGS)
+        self.assertFalse(api.writes)
 
     def test_auxiliary_fan_out_edge_cases_are_rejected(self):
         for case in ("missing_gate", "duplicate_aux", "skipped_aux", "cancelled_aux", "aux_failure_only"):
             with self.subTest(case=case):
-                api = Api(with_auxiliary=True)
+                api = Api()
                 if case == "missing_gate":
                     api.jobs = [j for j in api.jobs if j["name"] != "PostgreSQL seat"]
                     api.responses[PAGE] = {"total_count": len(api.jobs), "jobs": api.jobs}

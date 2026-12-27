@@ -308,10 +308,23 @@ pub(super) async fn dispatch<O: Outlet>(
 where
     O::Out: Answer,
 {
+    dispatch_if(slots, input, cancel, clock, |_| true).await
+}
+
+pub(super) async fn dispatch_if<O: Outlet>(
+    slots: &[Slot<O>],
+    input: Arc<O::In>,
+    cancel: &Cancel,
+    clock: &Arc<dyn Clock>,
+    include: fn(&str) -> bool,
+) -> Report<Vec<(String, O::Out)>>
+where
+    O::Out: Answer,
+{
+    let selected = || slots.iter().filter(|slot| include(&slot.name));
     let now = clock.now();
     let deadline = At(now.0.saturating_add(O::LIMIT_MS));
-    let calls: Vec<_> = slots
-        .iter()
+    let calls: Vec<_> = selected()
         .map(|slot| {
             if cancel.is_cancelled() {
                 Err(Reason::Cancelled)
@@ -325,7 +338,7 @@ where
     // slot still counts if it arrived before the shared cutoff.
     let mut value = Vec::new();
     let mut failures = Vec::new();
-    for (slot, call) in slots.iter().zip(calls) {
+    for (slot, call) in selected().zip(calls) {
         let result = match call {
             Err(reason) => Err(reason),
             Ok(mut call) => tokio::select! {
@@ -352,8 +365,7 @@ where
     }
     if cancel.is_cancelled() {
         value.clear();
-        failures = slots
-            .iter()
+        failures = selected()
             .map(|slot| Failure {
                 outlet: O::NAME.into(),
                 plug: slot.name.clone(),

@@ -24,6 +24,8 @@ pub(super) struct Driver {
     pub(super) opened: u64,
     pub(super) feed: Feed,
     pub(super) active: bool,
+    /// A previously committed end and the workers still to probe before release.
+    pub(super) held: Option<Vec<Module>>,
     pub(super) workers: Option<Workers>,
     pub(super) children: child::Group,
     pub(super) timeout: Duration,
@@ -88,7 +90,7 @@ impl Driver {
     }
     fn publish(&mut self) -> Result<(), Error> {
         let items = self.session.items()?;
-        let latest = items.last().map_or(0, |i| i.seq);
+        let latest = self.session.read().len() as u64;
         if latest > self.published {
             for event in self
                 .projector
@@ -204,7 +206,7 @@ impl Driver {
         if let Some(task) = self.flight.take() {
             self.cut_receipt = task
                 .await
-                .map_err(|_| Error::Invalid("model worker failed"))?
+                .map_err(|_| Error::Unavailable(Module::Icarus))?
                 .receipt;
         }
         if let Some(receipt) = self.cut_receipt.take() {
@@ -214,6 +216,7 @@ impl Driver {
     }
     pub(super) async fn effects(&mut self) -> Result<(), Error> {
         while let Some(effect) = self.queue.pop_front() {
+            self.check_health()?;
             // Leave cuts, reconciliation and already-started writes intact.
             if self.stop.token.is_cancelled()
                 && matches!(
@@ -362,7 +365,7 @@ impl Driver {
                 why: why.clone(),
                 answer,
             });
-            self.session.record_batch(entries).await?;
+            self.save_end(entries).await?;
             self.active = false;
             self.wake = None;
             self.unsure = self.run.why == Why::StillRunning;
@@ -461,12 +464,78 @@ impl Driver {
         }
         Ok(())
     }
-    pub(super) async fn run(
-        &mut self,
-        mut rx: mpsc::UnboundedReceiver<Queued>,
-    ) -> Result<(), Error> {
+    // Even a request with no memory notes depends on its original seat.
+    // Check again after a long model call or permission wait, before release.
+    pub(super) async fn check_storage(&mut self) -> Result<(), Error> {
+        self.check_health()?;
+        if let Some(seat) = &self.app.parts.seat {
+            tokio::time::timeout(Duration::from_secs(5), seat.fallen_since(0, 1))
+                .await
+                .map_err(|_| Error::Unavailable(Module::Mnemosyne))?
+                .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
+        }
+        self.check_health()
+    }
+
+    pub(super) fn check_health(&self) -> Result<(), Error> {
+        match self.app.health.cause() {
+            Some(module) => Err(Error::Unavailable(module)),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) async fn run(&mut self, rx: mpsc::UnboundedReceiver<Queued>) -> Result<(), Error> {
+        let result = self.drive(rx).await;
+        let part = match &result {
+            Err(Error::Unavailable(part)) => *part,
+            Err(Error::Store(_)) => Module::Mnemosyne,
+            _ => return result,
+        };
+        self.app.health.stop(part);
+        // An interrupted end is still private, even if its last write
+        // succeeded and the store could not confirm the outcome.
+        if !self.active || self.run.state != State::Ended {
+            self.publish().ok();
+        }
+        self.cancel.cancel();
+        if let Some(workers) = &mut self.workers {
+            workers.signal();
+        }
+        // A failed journal write may have committed. Never append to that
+        // writer again. Reopening reconciles all outstanding launch receipts.
+        if matches!(result, Err(Error::Store(_))) {
+            if let Some(task) = self.flight.take() {
+                task.abort();
+            }
+        } else {
+            if !self.app.child
+                && let Some(worker) = self.app.health.exhausted()
+            {
+                self.worker_progress(worker, false).await?;
+            }
+            if self.cut().await? && self.active {
+                self.session.note("parked").await?;
+            }
+        }
+        result
+    }
+
+    async fn drive(&mut self, mut rx: mpsc::UnboundedReceiver<Queued>) -> Result<(), Error> {
+        // On recovery, only a successful probe clears an exhausted streak.
+        // Accept incoming words and stop requests, but hold all queued effects.
+        while self.needs_repair() {
+            tokio::select! {
+                biased;
+                module = self.app.health.stopped() => return Err(Error::Unavailable(module)),
+                command = rx.recv() => self.command(command.map_or(Command::Close, |(cmd, _)| cmd)).await?,
+            }
+            if self.closing {
+                return Ok(());
+            }
+        }
         self.tell().await?;
         loop {
+            self.check_health()?;
             if let Err(error) = self.effects().await {
                 if self.stop.token.is_cancelled()
                     && error == Error::from(crate::host::session::Error::Cancelled)
@@ -488,11 +557,12 @@ impl Driver {
                 continue;
             }
             tokio::select! {
+                module = self.app.health.stopped() => return Err(Error::Unavailable(module)),
                 child=self.children.next()=>self.collect_child(child?, false).await?,
                 command=rx.recv()=>self.command(command.map_or(Command::Close, |(cmd, _)| cmd)).await?,
                 report=async{match &mut self.flight{Some(task)=>task.await,None=>pending().await}}=>{
                     self.flight=None;
-                    self.returned(report.map_err(|_|Error::Invalid("model worker failed"))?).await?;
+                    self.returned(report.map_err(|_|Error::Unavailable(Module::Icarus))?).await?;
                 },
                 (act,result)=async{match &mut self.workers{Some(w)=>w.finished().await,None=>pending::<(Act,ActResult)>().await}}=>self.finished(act,result).await?,
                 attempt=async{match self.wake{Some((at,n))=>{sleep_until(at).await;n},None=>pending().await}}=>{

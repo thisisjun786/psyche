@@ -401,6 +401,7 @@ impl Driver {
                 }
             }
             Do::Run(a) => {
+                self.check_storage().await?;
                 let grant = self
                     .allowed
                     .remove(&a.id)
@@ -409,20 +410,30 @@ impl Driver {
                     .session
                     .begin(vec![grant])
                     .await
-                    .map_err(|_| Error::Invalid("authorization rejected"))?
+                    .map_err(|error| match error {
+                        psyche_record::Refused::Store(e) => Error::Store(e),
+                        _ => Error::Invalid("authorization rejected"),
+                    })?
                     .pop()
                     .ok_or(Error::Invalid("missing begin"))?;
+                self.check_health()?;
                 let w = self
                     .workers
                     .as_mut()
                     .ok_or(Error::Invalid("tools unavailable"))?;
-                match w.launch(&mut self.session, begun, &self.stop.token).await {
+                match w
+                    .launch(&mut self.session, begun, &self.app.health, &self.stop.token)
+                    .await
+                {
                     Ok(()) => {}
                     Err(LaunchError::Revoked) => w.enqueue_failure(a, ActResult::Blocked),
                     Err(LaunchError::Spawn(reason)) => {
                         w.enqueue_failure(a, ActResult::Failed(reason))
                     }
                     Err(LaunchError::Unknown(_)) => w.enqueue_failure(a, ActResult::Unknown),
+                    Err(LaunchError::Refused(psyche_record::Refused::Store(error))) => {
+                        return Err(Error::Store(error));
+                    }
                     Err(LaunchError::Refused(_)) => return Err(Error::Invalid("launch refused")),
                 }
             }

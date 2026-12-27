@@ -31,7 +31,7 @@ static NATIONAL_ID: LazyLock<Regex> = LazyLock::new(|| {
 static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)(?:(?:계좌|카드|주민(?:등록)?|외국인\s?등록)\s?번호",
-        r"|(?-u:\b)(?:(?:account|acct|card|routing)\s?(?:number|no\.?|#)|ssn|social security(?:\s?number)?)",
+        r"|(?-u:\b)(?:(?:account|acct|card|routing)[\s_.-]?(?:number|no\.?|#)|ssn|social security(?:\s?number)?)",
         r"|(?P<bank>계좌|[가-힣]*(?:은행|뱅크)|국민|신한|우리|하나|기업|농협|카카오|토스|(?-u:\b)(?:account|acct)))",
         r"(?:은|는|이|가|로|으로)?[\x22']?\s*(?:[:=：]\s*|is\s+)?[\x22'“‘]?(?P<value>\d+(?:-\d+)+|\d{8,})",
     ))
@@ -44,6 +44,25 @@ static PHONE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+
+// A number's last group and check digit can change the decision for
+// its entire prefix. Do not forget the preceding groups between deltas.
+pub(super) fn pending(text: &str) -> usize {
+    static TAIL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?-u:\b)(?:[A-Z]{1,2}|[A-Z]{2}\d{1,2}[ A-Z0-9]{0,38}|\d[0-9 -]*)\z").unwrap()
+    });
+    static COUNTER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?-u:\b)(?:item|page|part|reply|step|turn|version) +[0-9]\z").unwrap()
+    });
+    let Some(found) = TAIL.find(text) else {
+        return text.len();
+    };
+    // Keep the existing immediate delivery of single-digit counters.
+    if found.len() == 1 && COUNTER.is_match(text) {
+        return text.len();
+    }
+    found.start()
+}
 
 pub(super) fn mask(text: &str) -> String {
     let text = labelled(text);

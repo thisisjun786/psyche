@@ -32,10 +32,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         shell: bash
         run: |
           set -euo pipefail
-          jobs_json="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[]' | jq -s '.')"
+          jobs_json="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[]' | jq -s '.')"
           has_failure() {
             local name="$1"
             jq -e --arg name "$name" 'any(.[]; .name == $name and (.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled"))' <<< "$jobs_json" >/dev/null

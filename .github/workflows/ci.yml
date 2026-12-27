@@ -87,8 +87,13 @@ jobs:
         env:
           PERSONAL_DATA_NAMES: ${{ !inputs.target && secrets.PERSONAL_DATA_NAMES || '' }}
         run: python3 scripts/ci/check_personal_data.py --base HEAD^1
-      - name: Licences and notices
-        run: python3 scripts/ci/check_ported_notices.py
+      - name: Check licences, old names and calls into the core in parallel
+        run: |
+          xargs -n 1 -P 3 python3 <<'SCANS'
+          scripts/ci/check_ported_notices.py
+          scripts/ci/check_old_names.py
+          scripts/ci/check_core_calls.py
+          SCANS
       - name: Store migration numbers
         run: python3 scripts/ci/check_migration_numbers.py --base HEAD^1
       - name: Store migrations remove no data
@@ -99,8 +104,6 @@ jobs:
         run: python3 scripts/ci/check_library_tests.py
       - name: Official scenario IDs and versions keep their meaning
         run: python3 scripts/ci/check_scenarios.py --base HEAD^1
-      - name: No old name comes back
-        run: python3 scripts/ci/check_old_names.py
       - name: Anti-slop lint checks
         run: python3 scripts/ci/check_anti_slop.py
       - name: Blob size check
@@ -113,8 +116,6 @@ jobs:
         run: python3 scripts/ci/check_icarus_layers.py
       - name: Data domains stay apart
         run: python3 scripts/ci/check_domain_boundaries.py
-      - name: Calls into the core
-        run: python3 scripts/ci/check_core_calls.py
       - name: Rust frame names match the decoder
         run: python3 scripts/ci/check_frame_drift.py
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -126,15 +127,21 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           source "$RUNNER_TEMP/venv/bin/activate"
-          python3 -m pip install --quiet pytest==9.1.1 ruamel.yaml==0.18.16 ruff==0.17.8
+          python3 -m pip install --quiet pytest==9.1.1 pytest-xdist==3.8.0 ruamel.yaml==0.18.16 ruff==0.17.8
           ruff check .
           python3 -m pytest scripts/ci/test_public_names.py
-          python3 -m pytest tests/ci/
+          python3 -m pytest -n 4 --dist worksteal tests/ci/
+          python3 -m pytest tests/ci/scope_canary_report.py
 
   rust-workspace:
-    name: Rust workspace
+    # Auto-revert matches the exact job and step names on push and dispatch.
+    name: Rust workspace${{ github.event_name == 'pull_request' && format(' ({0}/{1})', matrix.shard, strategy.job-total) || '' }}
     needs: [changes]
     if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust_workspace == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1,2,3,4]' || '[1]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -157,14 +164,26 @@ jobs:
         with:
           tool: nextest,cargo-deny
       - name: Check formatting
+        if: matrix.shard == 1
         run: python3 scripts/ci/check_rust_fmt.py
       - name: Check dependencies
+        if: matrix.shard == 1
         run: cargo deny check
       - name: Lint workspace
+        if: matrix.shard == strategy.job-total
         run: cargo clippy --locked --workspace --all-targets --features psyche-mind-cli/test-embed -- -D warnings
       - name: Test workspace
+        if: github.event_name != 'pull_request'
         run: cargo nextest run --locked --workspace --features psyche-mind-cli/test-embed
+      - name: Test workspace partition
+        if: github.event_name == 'pull_request'
+        env:
+          PARTITION: hash:${{ matrix.shard }}/${{ strategy.job-total }}
+        run: >-
+          cargo nextest run --locked --workspace --features psyche-mind-cli/test-embed
+          --partition "$PARTITION" --no-tests fail
       - name: Test workspace doctests
+        if: matrix.shard == 1
         run: cargo test --locked --workspace --doc
 
   rust-kits-icarus:

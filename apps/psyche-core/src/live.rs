@@ -11,7 +11,7 @@ use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
-use psyche_runtime::{How, Icarus, Parts, host::dispatch::Dispatcher};
+use psyche_runtime::{How, Icarus, Module, Parts, host::dispatch::Dispatcher};
 use psyche_types::{
     At, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Note, Opening, RunId, SessionKey,
     SourceRef,
@@ -196,7 +196,7 @@ fn attach_cradle(
     model: String,
     resumed: bool,
     plugs: &mut psyche_outlets::outlets::Plugs,
-) -> Option<(psyche_types::Owner, crate::cradle::Engine)> {
+) -> Result<Option<(psyche_types::Owner, crate::cradle::Engine)>, Failure> {
     use crate::cradle::{Engine, Talk, worker};
     use psyche_outlets::outlets::{Opening, Outlet};
     let key = talks.key.clone();
@@ -238,12 +238,9 @@ fn attach_cradle(
                 }
                 plugs.heard.push(Box::new(ConversationNews { key, talk }));
             }
-            engine
+            Ok(engine)
         }
-        Err(message) => {
-            eprintln!("psyche: Cradle disabled: {message}");
-            None
-        }
+        Err(_) => Err(Failure::new(Exit::Session, Module::Cradle.cause())),
     }
 }
 
@@ -722,17 +719,21 @@ impl Backend for App {
         } else {
             crate::guides::on_resume(&items, &folder.guides, |s| journal.stored_text(s))
         };
+        let pending_answer = items.last().is_some_and(|item| {
+            psyche_record::publication::Publication::pending(journal.read(), item.run)
+        });
         drop(journal);
         let resumed = !items.is_empty();
         let (opening, behavior, worker_opening) = match fresh {
             Some(fresh) => fresh,
             None => prepare(&items, addition_bytes)?,
         };
-        let active = items.last().is_some_and(|last| {
-            let mut run = items.iter().rev().take_while(|i| i.run == last.run);
-            !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
-                && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
-        });
+        let active = pending_answer
+            || items.last().is_some_and(|last| {
+                let mut run = items.iter().rev().take_while(|i| i.run == last.run);
+                !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
+                    && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
+            });
         let skills: Vec<_> = options
             .skills
             .into_iter()
@@ -824,7 +825,7 @@ impl Backend for App {
         ));
         if moirai {
             rt.block_on(seat.start("moirai"))
-                .map_err(|_| Failure::new(Exit::Session, "cannot start memory storage"))?;
+                .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
             let recall = psyche_cognition::moirai::Recall::new(seat.clone());
             if resumed {
                 let mut notes = db
@@ -846,7 +847,7 @@ impl Backend for App {
                 let sources: Vec<_> = notes.iter().flat_map(|n| n.from.clone()).collect();
                 let gone = rt
                     .block_on(psyche_runtime::host::fallen(seat.as_ref(), &sources))
-                    .map_err(|_| Failure::new(Exit::Session, "cannot check memory sources"))?;
+                    .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
                 notes.retain(|n| n.from.iter().all(|source| !gone.contains(source)));
                 recall.restore(&key.owner, &key.name, &notes);
             }
@@ -864,10 +865,11 @@ impl Backend for App {
                 tiers.background.clone(),
                 resumed,
                 &mut plugs,
-            )
+            )?
         } else {
             None
         };
+        parts.world = cradle.is_some();
         parts.worker = worker_opening;
         if let Some(behavior) = behavior {
             crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
@@ -924,26 +926,7 @@ impl Backend for App {
         let live = rt
             .block_on(app.open(key.clone(), opening, how, first))
             .map_err(|e| runtime_failure(e, &hidden))?;
-        if !active && let Some(note) = update.take() {
-            rt.block_on(live.add_note("folder".into(), input::guide_note(note)))
-                .map_err(|e| runtime_failure(e, &hidden))?;
-        }
-        for (name, text) in notes {
-            let note = Note {
-                text,
-                from: vec![],
-                seen: psyche_types::Seen::ModelOnly,
-            };
-            rt.block_on(live.add_note(name.into(), note))
-                .map_err(|e| runtime_failure(e, &hidden))?;
-        }
-        if let Some((words, delivery)) = delayed {
-            rt.block_on(live.say(words, delivery))
-                .map_err(|e| runtime_failure(e, &hidden))?;
-        }
-        if let Some(name) = options.name {
-            db.set_title(&key, &name)?;
-        }
+        background.live = Some(live.clone());
         if moirai {
             let memory = psyche_cognition::moirai::Moirai::new(
                 seat.clone(),
@@ -970,6 +953,27 @@ impl Backend for App {
                     background.start(&rt, host, seat, owner, *world);
                 }
             }
+        }
+        // A resumed run can be waiting for a worker to confirm recovery.
+        if !active && let Some(note) = update.take() {
+            rt.block_on(live.add_note("folder".into(), input::guide_note(note)))
+                .map_err(|e| runtime_failure(e, &hidden))?;
+        }
+        for (name, text) in notes {
+            let note = Note {
+                text,
+                from: vec![],
+                seen: psyche_types::Seen::ModelOnly,
+            };
+            rt.block_on(live.add_note(name.into(), note))
+                .map_err(|e| runtime_failure(e, &hidden))?;
+        }
+        if let Some((words, delivery)) = delayed {
+            rt.block_on(live.say(words, delivery))
+                .map_err(|e| runtime_failure(e, &hidden))?;
+        }
+        if let Some(name) = options.name {
+            db.set_title(&key, &name)?;
         }
         Bridge::new(
             rt,

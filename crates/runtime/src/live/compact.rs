@@ -8,8 +8,8 @@ use psyche_compact::{Accepted, Budget, Recovery, Reduction, Trigger, plan, recov
 use psyche_loop::{Do, Event as Input};
 use psyche_model::replay::replay;
 use psyche_types::{
-    Anchors, Answer, Block, ChildHow, ConversationItem, Entry, Format, How, Item, ModelError,
-    Receipt, Request, Reset, Role, Shortened, SourceRef, Stop,
+    Anchors, Block, ChildHow, ConversationItem, Entry, Format, How, Item, ModelError, Receipt,
+    Request, Reset, Role, Shortened, SourceRef, Stop,
 };
 use std::{borrow::Cow, collections::BTreeSet};
 
@@ -19,7 +19,16 @@ fn extract(messages: &[ConversationItem], hidden: &[String]) -> String {
     let mut remaining = 1024usize;
     let mut excerpts = Vec::new();
     'history: for message in messages.iter().rev() {
-        for block in message.blocks.iter().rev() {
+        // Mask adjacent fragments before slicing the excerpt. Signed
+        // fields that cannot safely be reused disqualify the message.
+        let mut blocks = message.blocks.clone();
+        if crate::host::outbound::Privacy(hidden)
+            .protect(&mut blocks)
+            .is_err()
+        {
+            continue;
+        }
+        for block in blocks.iter().rev() {
             let (label, text) = match block {
                 Block::Text(text) => match message.role {
                     Role::User => ("User", text),
@@ -31,19 +40,6 @@ fn extract(messages: &[ConversationItem], hidden: &[String]) -> String {
             if text.trim().is_empty() {
                 continue;
             }
-            // An older exchange can predate today's hidden values. Match the
-            // whole block while both sides of the excerpt boundary are intact.
-            let block = Answer {
-                blocks: vec![Block::Text(text.clone())],
-                end: None,
-                native_stop: None,
-            };
-            let Some((masked, _)) = psyche_record::mask_answer(&block, hidden) else {
-                continue;
-            };
-            let [Block::Text(text)] = masked.blocks.as_slice() else {
-                continue;
-            };
             let end = text.floor_char_boundary(remaining.min(256));
             excerpts.push(format!("{label}: {}", &text[..end]));
             remaining = remaining.saturating_sub(end + label.len() + 3);
@@ -151,6 +147,7 @@ impl Driver {
     }
 
     pub(super) async fn request(&mut self) -> Result<(Format, Request, Option<Reset>), Error> {
+        self.check_storage().await?;
         self.sync_withdrawals(None).await?;
         let parts = &self.app.parts;
         history::prepare(
@@ -160,7 +157,8 @@ impl Driver {
         )
         .await
         .map_err(|e| match e {
-            history::Error::Source(_) => Error::Failure(Error::SOURCE_CHECK_FAILED.into()),
+            history::Error::Source(_) => Error::Unavailable(crate::Module::Mnemosyne),
+            history::Error::Store(error) => Error::Store(error),
             other => Error::Failure(format!("request preparation failed: {other:?}")),
         })
     }

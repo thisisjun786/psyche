@@ -4,6 +4,7 @@
 
 mod call;
 pub mod plug_test;
+mod required;
 
 use call::Slot;
 pub use call::{Clock, SystemClock};
@@ -142,7 +143,7 @@ impl Dispatcher {
 
     // These outlets share the same Entry::Note namespace. Shortening notes
     // are embedded in the summary and have no plug identifier on disk.
-    pub(super) fn note_names(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn note_names(&self) -> impl Iterator<Item = &str> {
         self.opening
             .iter()
             .map(|s| s.name.as_str())
@@ -165,15 +166,6 @@ impl Dispatcher {
 
     pub async fn heard(&self, input: HeardIn, cancel: &Cancel) -> Report<Notes> {
         self.notes(&self.heard, input, cancel).await
-    }
-
-    // Compare a plug's whole answer before flattening it into journal items.
-    pub(super) async fn heard_groups(
-        &self,
-        input: HeardIn,
-        cancel: &Cancel,
-    ) -> Report<Vec<(String, Vec<Note>)>> {
-        self.ask(&self.heard, input, cancel).await
     }
 
     pub async fn acts_after(&self, input: ActsIn, cancel: &Cancel) -> Report<Notes> {

@@ -55,6 +55,7 @@ struct Host {
     stale: AtomicBool,
     alerts: std::sync::atomic::AtomicUsize,
     receipts: Mutex<Vec<JudgmentReceipt>>,
+    sent: Mutex<Vec<JudgmentQuestion>>,
 }
 impl JudgmentHost for Host {
     fn is_current(&self, scope: &JudgmentScope) -> bool {
@@ -84,6 +85,7 @@ impl JudgmentProvider for Script {
         questions: &'a [JudgmentQuestion],
         _: &'a Cancel,
     ) -> BoxFuture<'a, JudgmentResponse> {
+        self.1.sent.lock().unwrap().extend_from_slice(questions);
         self.1.sends.fetch_add(1, SeqCst);
         Box::pin(async move {
             match self.0 {
@@ -222,6 +224,85 @@ async fn transient_failure_charges_reported_usage_once() {
     );
     let totals = budget.totals(Task::Judgment);
     assert_eq!((totals.tokens, totals.cost_micros), (1, 10));
+}
+
+#[tokio::test]
+async fn judgment_prompts_are_masked_before_the_provider_sees_them() {
+    let (runner, host) = runner("vision");
+    let dir = tempfile::tempdir().unwrap();
+    let budget = one_call_budget(&dir);
+    let runner = runner
+        .with_hidden(vec!["restricted term".into()])
+        .with_budget(budget.clone());
+    let mut request = batch(2);
+    request.questions[0].prompt = [
+        "Compare restricted term\npassword: spring882\n4111 1111 ",
+        "1111 1111\naccount number: 98237",
+        "065432\n900101-",
+        "1234567",
+    ]
+    .concat();
+    runner.judge(request, &Cancel::default()).await.unwrap();
+    assert_eq!(budget.totals(Task::Judgment).tokens, 2);
+    let sent = host.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1], question(2));
+    assert!(sent[0].prompt.starts_with("Compare"));
+    assert!(!sent[0].prompt.contains("restricted term"));
+    for fragment in [
+        "spring882",
+        "4111 1111",
+        "98237",
+        "065432",
+        "900101",
+        "1234567",
+    ] {
+        assert!(
+            !sent[0].prompt.contains(fragment),
+            "sensitive judgment prompt"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_protected_judgment_field_blocks_even_the_first_chunk() {
+    for case in 0..5 {
+        let (runner, host) = runner("vision");
+        let mut request = batch(3);
+        match case {
+            0 => {
+                request.questions[2].primitive = Primitive::Choice {
+                    options: vec!["password: spring882".into(), "other".into()],
+                }
+            }
+            1 => {
+                request.questions[2].primitive = Primitive::Box {
+                    images: vec!["https://user:pass@example.com/frame".into()],
+                }
+            }
+            2 => {
+                for q in &mut request.questions {
+                    q.scope.visibility_scope = "account number: 98237065432".into();
+                }
+            }
+            3 => {
+                request.questions[1].prompt = "4111 1111 ".into();
+                request.questions[2].prompt = "1111 1111".into();
+            }
+            _ => {
+                request.questions[2].prompt = "4111 1111 ".into();
+                request.questions[2].primitive = Primitive::Choice {
+                    options: vec!["1111 1111".into(), "other".into()],
+                };
+            }
+        }
+        assert_eq!(
+            runner.judge(request, &Cancel::default()).await,
+            Err(JudgmentError::InvalidRequest)
+        );
+        assert!(host.sent.lock().unwrap().is_empty());
+        assert!(host.receipts.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]

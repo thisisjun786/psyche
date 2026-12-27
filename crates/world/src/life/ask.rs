@@ -109,15 +109,6 @@ pub(super) fn only_the_day_differs(a: &str, b: &str) -> bool {
         "전날",
         "그날",
     ];
-    const QUOTES: [(char, char); 7] = [
-        ('\'', '\''),
-        ('"', '"'),
-        ('‘', '’'),
-        ('“', '”'),
-        ('「', '」'),
-        ('『', '』'),
-        ('《', '》'),
-    ];
     // The particle after a day changes with the word before it.
     const PARTICLES: [&str; 8] = ["은", "는", "이", "가", "을", "를", "과", "와"];
     const ENGLISH: [&str; 12] = [
@@ -153,35 +144,36 @@ pub(super) fn only_the_day_differs(a: &str, b: &str) -> bool {
         let end = word(text);
         ENGLISH.contains(&&text[..end]).then_some((end, false))
     }
-    // What stands in quotes is a name or a label, and so is a capital within a sentence.
+    // A capital within a sentence belongs to a name or a label. So may anything from the first
+    // quote or bracket on, and where that ends is anyone's guess. It has to stay as it is.
     fn rest(text: &str) -> String {
         let (mut plain, mut left) = (String::new(), text);
-        let (mut last, mut closing) = (None::<char>, None::<char>);
+        let mut in_word = false;
         while let Some(c) = left.chars().next() {
             let next = left[c.len_utf8()..].chars().next();
-            let in_word = last.is_some_and(char::is_alphanumeric);
             let apostrophe = matches!(c, '\'' | '’')
-                && last.is_some_and(|l| l.is_ascii_alphanumeric())
+                && in_word
                 && next.is_some_and(|n| n.is_ascii_alphanumeric());
+            if !(apostrophe || c.is_alphanumeric() || c.is_whitespace() || ",.!?;:-~…·".contains(c))
+            {
+                plain.push_str(left);
+                break;
+            }
             let sentence = matches!(
                 plain.trim_end().chars().last(),
                 None | Some('.' | '!' | '?')
             );
-            let free = !in_word && closing.is_none() && (sentence || !c.is_ascii_uppercase());
+            let free = !in_word && (sentence || !c.is_ascii_uppercase());
             let taken = if let Some((end, more)) = day(left).filter(|_| free) {
                 plain.truncate(plain.trim_end().len());
                 plain.extend(more.then_some('\0'));
+                in_word = true;
                 end
             } else {
-                if closing == Some(c) && !apostrophe {
-                    closing = None;
-                } else if closing.is_none() && !in_word {
-                    closing = QUOTES.iter().find(|q| q.0 == c).map(|q| q.1);
-                }
                 plain.push(c);
+                in_word = apostrophe || c.is_alphanumeric();
                 c.len_utf8()
             };
-            last = left[..taken].chars().last();
             left = &left[taken..];
         }
         plain.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -213,12 +205,20 @@ pub(super) fn undated(text: &str) -> String {
         matches!(parts[..], [day, week, time]
             if date(day) && WEEK.contains(&week) && minute(&json!(time)).is_some())
     };
-    let mut parts = text.split(NOTE);
+    let mark = NOTE.trim_start();
+    let mut parts = text.split(mark);
     let mut plain = parts.next().unwrap_or_default().to_owned();
     for part in parts {
         match part.split_once(')').filter(|(note, _)| stamp(note)) {
-            Some((_, rest)) => plain.push_str(rest),
-            None => plain.extend([NOTE, part]),
+            Some((_, rest)) => {
+                plain.truncate(plain.trim_end().len());
+                plain.push_str(if plain.is_empty() {
+                    rest.trim_start()
+                } else {
+                    rest
+                });
+            }
+            None => plain.extend([mark, part]),
         }
     }
     plain

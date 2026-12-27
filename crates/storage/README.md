@@ -22,7 +22,8 @@ A trusted host opens a seat and passes its stable product ID and
 `products::migrate(&mut owner, "harbor", &contract.schemas)`. The owner runs
 the seat migrations and manages the product namespaces. Only the host assigns
 product IDs (lowercase identifiers up to 63 bytes). A product cannot adopt an
-existing schema. Each namespace has an independent history. Append one statement
+existing schema. Every update must include all previously registered namespaces
+for that product. Each namespace has an independent history. Append one statement
 per version and keep the exact text of earlier versions for checksum verification.
 
 The runner compiles two SQL forms, `CREATE TABLE items (body text, due timestamptz)`

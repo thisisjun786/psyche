@@ -908,7 +908,7 @@ async fn check_products(mut db: Client, mut target: Client, dir: Temp) {
     }
     migrate(&mut db, "docs", &docs).await.unwrap();
     migrate(&mut db, "inbox", &inbox).await.unwrap();
-    assert!(migrate(&mut db, "inbox", &docs).await.is_err());
+    assert!(migrate(&mut db, "other", &docs).await.is_err());
     assert!(
         migrate(
             &mut db,
@@ -924,6 +924,15 @@ async fn check_products(mut db: Client, mut target: Client, dir: Temp) {
     )
     .await
     .unwrap();
+    let partial = inbox.clone();
+    inbox.extend(schema("product_archive", create));
+    migrate(&mut db, "inbox", &inbox).await.unwrap();
+    for omitted in [partial, BTreeMap::new()] {
+        assert!(matches!(
+            migrate(&mut db, "inbox", &omitted).await,
+            Err(Error::Registration)
+        ));
+    }
     inbox
         .get_mut("product_inbox")
         .unwrap()

@@ -95,6 +95,16 @@ async fn registration(db: &mut Client) -> Result<Transaction<'_>, Error> {
     Ok(tx)
 }
 
+async fn registered_namespaces(tx: &Transaction<'_>, product: &str) -> Result<Vec<String>, Error> {
+    let rows = tx
+        .query(
+            "SELECT DISTINCT namespace FROM psyche_product.history WHERE product=$1",
+            &[&product],
+        )
+        .await?;
+    Ok(rows.iter().map(|row| row.get(0)).collect())
+}
+
 /// Pass the host's stable product ID and the complete `Contract::schemas`.
 /// Each namespace has an independent, append-only history starting at one.
 pub async fn migrate(
@@ -106,6 +116,11 @@ pub async fn migrate(
         return Err(Error::Registration);
     }
     let tx = registration(db).await?;
+    for name in registered_namespaces(&tx, product).await? {
+        if !schemas.contains_key(&name) {
+            return Err(Error::Registration);
+        }
+    }
     for (schema, scripts) in schemas {
         if !namespace(schema) || scripts.is_empty() {
             return Err(Error::Registration);
@@ -172,12 +187,7 @@ async fn grant(tx: &Transaction<'_>, schema: &str, role: &str) -> Result<(), Err
 /// The host repeats this on a fresh target. Archive data cannot grant access.
 pub async fn bind(db: &mut Client, product: &str, seat: &str, role: &str) -> Result<(), Error> {
     let tx = registration(db).await?;
-    let schemas = tx
-        .query(
-            "SELECT DISTINCT namespace FROM psyche_product.history WHERE product=$1",
-            &[&product],
-        )
-        .await?;
+    let schemas = registered_namespaces(&tx, product).await?;
     let sql = "INSERT INTO psyche_product.access
         SELECT oid,$2,$3 FROM pg_catalog.pg_roles WHERE rolname=$1 AND NOT rolsuper AND NOT rolbypassrls
         AND NOT rolcreaterole AND rolname<>current_user
@@ -187,8 +197,8 @@ pub async fn bind(db: &mut Client, product: &str, seat: &str, role: &str) -> Res
     if schemas.is_empty() || tx.execute(sql, &[&role, &product, &seat]).await? != 1 {
         return Err(Error::Registration);
     }
-    for row in schemas {
-        grant(&tx, row.get(0), role).await?;
+    for schema in schemas {
+        grant(&tx, &schema, role).await?;
     }
     tx.commit().await?;
     Ok(())

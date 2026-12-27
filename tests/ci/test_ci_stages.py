@@ -1,67 +1,97 @@
-"""Every CI job has a declared stage and expected time, and no stage passes its budget (.github/ci-stages.yml).
-
-A job added or moved without its row, or a stage whose longest chain of jobs grows past its budget, fails here, so CI
-cannot slowly grow back (docs/development/ci.md#stages-and-budgets).
-"""
-
-from __future__ import annotations
+"""Exercise Psyche's workflow conditions with real change-classifier outputs."""
 
 from pathlib import Path
 
 import pytest
 from ruamel.yaml import YAML
 
+from scripts.ci import psyche_lanes
 from tests.ci import _gha_expr as gha
 
 _REPO = Path(__file__).resolve().parents[2]
-_JOBS = YAML(typ="safe").load((_REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))["jobs"]
-_DECLARED = YAML(typ="safe").load((_REPO / ".github/ci-stages.yml").read_text(encoding="utf-8"))
-_STAGES = ("pull_request", "merge_group", "push", "schedule")
-_LANES = {lane: "true" for lane in ("core", "macos", "arm64", "helper", "ci_scripts", "app", "library",
-                                     "browser", "talk", "glasses")}
+_WORKFLOW = YAML(typ="safe").load((_REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))
+_JOBS = _WORKFLOW["jobs"]
+_INPUTS = _WORKFLOW["on"]["workflow_dispatch"]["inputs"]
+_REQUIRED = {"checks": "Checks", "rust": "Rust", "postgres-seat": "PostgreSQL seat", "toolbox": "Toolbox"}
+_RUST = {"rust-workspace", "rust-kits-icarus", "rust-kits-storage"}
+_HEAVY = _RUST | {"postgres-seat-run"}
+_FAST = {"changes", *_REQUIRED}
+_FULL = _FAST | _HEAVY
 
 
-def started(event: str) -> set[str]:
-    """The jobs an event starts when every lane is on, the dependencies succeed and nothing passed before."""
-    ctx = {"github": {"event_name": event},
-           "needs": {**{name: {"result": "success"} for name in _JOBS},
-                     "detect": {"result": "success", "outputs": {**_LANES, "dev_red_fix": "false", "tested": "[]"}}},
-           "__status__": {"cancelled": False, "always": True}}
-    return {name for name, job in _JOBS.items() if gha.condition(job.get("if", "true"), ctx)}
+def test_main_triggers_and_dispatch_choices():
+    triggers = _WORKFLOW["on"]
+    assert set(triggers) == {"pull_request", "push", "workflow_dispatch"}
+    assert triggers["push"] == {"branches": ["main"]}
+    assert triggers["pull_request"]["branches"] == ["main"]
+    assert {"opened", "reopened", "synchronize", "ready_for_review"} <= set(triggers["pull_request"]["types"])
+    assert not {"paths", "paths-ignore"} & triggers["pull_request"].keys()
+    assert set(_INPUTS["only"]["options"]) == {"all", "checks", "rust", "toolbox"}
+    assert _INPUTS["only"]["default"] == "all"
+    assert _INPUTS["target"]["default"] == ""
 
 
-def longest_chain(event: str) -> tuple[int, list[str]]:
-    jobs, running, memo = _DECLARED["jobs"], started(event), {}
-
-    def chain(name: str) -> tuple[int, list[str]]:
-        if name not in memo:
-            needs = _JOBS[name].get("needs", [])
-            before = max((chain(n) for n in ([needs] if isinstance(needs, str) else needs) if n in running),
-                         default=(0, []))
-            memo[name] = (before[0] + jobs[name]["minutes"], [*before[1], name])
-        return memo[name]
-
-    return max(chain(name) for name in running)
-
-
-def test_every_job_has_one_row_with_its_stages_and_expected_minutes():
-    assert set(_DECLARED["jobs"]) == set(_JOBS)
-    for name, row in _DECLARED["jobs"].items():
-        assert set(row["stages"]) <= set(_STAGES), name
-        assert 0 < row["minutes"] <= _JOBS[name]["timeout-minutes"], name
+def test_checks_and_classification_start_together_then_each_lane_runs_independently():
+    assert set(_JOBS) == _FULL
+    assert {job: _JOBS[job]["name"] for job in _REQUIRED} == _REQUIRED
+    for job in ("checks", "changes"):
+        assert not _JOBS[job].get("needs")
+    for job in _HEAVY | {"toolbox"}:
+        assert _JOBS[job]["needs"] == ["changes"], job
+    assert set(_JOBS["rust"]["needs"]) == {"changes", *_RUST}
+    assert set(_JOBS["postgres-seat"]["needs"]) == {"changes", "postgres-seat-run"}
+    limits = {"changes": 5, "checks": 10, "rust": 5, "postgres-seat": 5, "toolbox": 15}
+    for name, job in _JOBS.items():
+        assert 0 < job["timeout-minutes"] <= limits.get(name, 20), name
+        assert "macos" not in job["runs-on"], name
 
 
-@pytest.mark.parametrize("event", _STAGES)
-def test_the_declared_stages_are_the_events_that_start_each_job(event):
-    declared = {name for name, row in _DECLARED["jobs"].items() if event in row["stages"]}
-    assert started(event) == declared
-
-
-@pytest.mark.parametrize("event", _STAGES)
-def test_no_stage_passes_its_budget(event):
-    minutes, chain = longest_chain(event)
-    assert minutes <= _DECLARED["budgets"][event], f"{event}: {minutes} min along {' -> '.join(chain)}"
-
-
-def test_a_pull_request_runs_no_macos_job():
-    assert not {name for name in started("pull_request") if "macos" in str(_JOBS[name]["runs-on"])}
+@pytest.mark.parametrize(
+    ("event", "paths", "only", "expected", "toolbox"),
+    [
+        ("pull_request", ["README.md", ".design-map/map.json"], None, _FAST, False),
+        ("pull_request", ["tests/ci/test_ci_stages.py"], None, _FAST, False),
+        ("pull_request", ["crates/loop/src/lib.rs"], None, _FAST | {"rust-workspace"}, False),
+        ("pull_request", ["tests/icarus-kit/Cargo.toml"], None, _FAST | {"rust-kits-icarus"}, False),
+        ("pull_request", ["tests/ledger-kit/Cargo.toml"], None, _FAST | {"rust-kits-storage"}, False),
+        ("pull_request", ["tests/seat-kit/tests/postgres.rs"], None, _FAST | {"rust-kits-storage", "postgres-seat-run"}, False),
+        ("pull_request", ["crates/method/skills/follow-playbook/scripts/watch-pr.ts"], None, _FAST, True),
+        ("pull_request", [], None, _FULL, True),
+        ("push", ["README.md"], None, _FULL, True),
+        ("workflow_dispatch", ["README.md"], None, _FULL, True),
+        ("workflow_dispatch", [], "checks", {"changes", "checks"}, False),
+        ("workflow_dispatch", [], "rust", _FULL - {"checks", "toolbox"}, False),
+        ("workflow_dispatch", [], "toolbox", {"changes", "toolbox"}, True),
+    ],
+)
+def test_jobs_and_toolbox_steps_for_each_event(event, paths, only, expected, toolbox):
+    inputs = {}
+    if event == "workflow_dispatch":
+        inputs = {key: value["default"] for key, value in _INPUTS.items()}
+        if only:
+            inputs["only"] = only
+    [classifier] = [step for step in _JOBS["changes"]["steps"] if step.get("id") == "lanes"]
+    github = {"event_name": event}
+    assert gha.render(classifier["run"], {"github": github}) == (
+        f'python3 scripts/ci/psyche_lanes.py --event "{event}" --base HEAD^1 --head HEAD'
+    )
+    lanes = psyche_lanes.classify(paths, event=event).outputs()
+    steps = {"lanes": {"outputs": lanes}}
+    outputs = {key: gha.render(expr, {"steps": steps}) for key, expr in _JOBS["changes"]["outputs"].items()}
+    assert outputs == lanes
+    ctx = {"github": github, "inputs": inputs, "needs": {"changes": {"outputs": outputs}},
+           "__status__": {"cancelled": False}}
+    started = {name for name, job in _JOBS.items() if gha.condition(job.get("if"), ctx)}
+    assert started == expected
+    # Without a status function GitHub implicitly requires successful dependencies,
+    # so a skipped worker would also suppress its required result.
+    for gate in ("rust", "postgres-seat"):
+        assert "cancelled()" in _JOBS[gate]["if"]
+        assert not gha.condition(_JOBS[gate]["if"], {**ctx, "__status__": {"cancelled": True}})
+    if "toolbox" in started:
+        active = [step for step in _JOBS["toolbox"]["steps"] if gha.condition(step.get("if"), ctx)]
+        if toolbox:
+            assert any("node --test" in step.get("run", "") for step in active)
+            assert any("bun test" in step.get("run", "") for step in active)
+        else:
+            assert [step.get("name") for step in active] == ["Skip notice"]

@@ -18,7 +18,6 @@ from ruamel.yaml import YAML
 
 from scripts.ci import cargo_test_parallel
 from scripts.ci.cargo_test_parallel import _run, binaries, engine_targets, finished, ignored, schedule
-from tests.ci import _gha_expr as gha
 
 
 def test_engine_targets_include_nested_gates_but_exclude_whole_targets(tmp_path: Path) -> None:
@@ -32,32 +31,79 @@ def test_engine_targets_include_nested_gates_but_exclude_whole_targets(tmp_path:
     assert engine_targets(tmp_path) == ["mixed"]
 
 
-def test_engine_jobs_cover_full_targets_and_feature_gated_cases() -> None:
-    root = Path(__file__).resolve().parents[2]
-    core = root / "core"
-    manifest = tomllib.loads((core / "Cargo.toml").read_text())
-    full = {t["name"] for t in manifest["test"] if "engine" in t.get("required-features", [])}
-    jobs = YAML(typ="safe").load((root / ".github/workflows/ci.yml").read_text())["jobs"]
-    whole = set()
-    extra = False
-    for job in ("engine_talk", "engine_only", "goal_shard"):
-        assert jobs[job]["needs"] == "detect"
-        for step in jobs[job]["steps"]:
-            for line in step.get("run", "").splitlines():
-                args = shlex.split(line)
-                if args[:2] != ["python3", "scripts/ci/cargo_test_parallel.py"]:
-                    continue
-                if not gha.condition(step.get("if"), {"github": {"job": job}}):
-                    continue
-                if "--engine-only" in args:
-                    assert job == "engine_only"
-                    extra = True
+_ROOT = Path(__file__).resolve().parents[2]
+_JOBS = YAML(typ="safe").load((_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))["jobs"]
+
+
+def _cargo_commands(job: str) -> list[list[str]]:
+    """Expand the storage kit loop without executing workflow shell code."""
+    commands = []
+    for step in _JOBS[job]["steps"]:
+        kits = []
+        for line in step.get("run", "").splitlines():
+            if not line.strip().startswith(("cargo ", "for kit ", "done")):
+                continue
+            args = shlex.split(line)
+            if args[:3] == ["for", "kit", "in"]:
+                assert args[-1] == "do" and args[-2].endswith(";")
+                kits = [kit.removesuffix(";") for kit in args[3:-1]]
+            elif args == ["done"]:
+                kits = []
+            elif args[:1] == ["cargo"]:
+                assert "if" not in step and not step.get("continue-on-error")
+                if kits:
+                    assert 'manifest="tests/$kit/Cargo.toml"' in step["run"]
+                    for kit in kits:
+                        commands.append([arg.replace("$manifest", f"tests/{kit}/Cargo.toml") for arg in args])
                 else:
-                    assert job == ("engine_talk" if "engine_talk" in args else "goal_shard")
-                    assert args[args.index("--features") + 1] == "engine"
-                    whole.update(args[i + 1] for i, arg in enumerate(args) if arg == "--test")
-    assert whole == full
-    assert extra and engine_targets(core)
+                    commands.append(args)
+    return commands
+
+
+@pytest.mark.parametrize(
+    ("job", "kits"),
+    [
+        ("rust-kits-icarus", ["icarus-replay", "icarus-kit"]),
+        ("rust-kits-storage", ["seat-kit", "moirai-kit", "ledger-kit"]),
+    ],
+)
+def test_kit_jobs_lint_all_targets_and_test_each_manifest(job, kits):
+    commands = _cargo_commands(job)
+    for kit in kits:
+        manifest = f"tests/{kit}/Cargo.toml"
+        assert (_ROOT / manifest).is_file()
+        selection = ["--manifest-path", manifest, "--locked"]
+        if kit != "icarus-replay":
+            selection.append("--workspace")
+        assert ["cargo", "clippy", *selection, "--all-targets", "--", "-D", "warnings"] in commands
+        assert ["cargo", "nextest", "run", *selection] in commands
+
+
+def test_postgres_features_and_live_targets_are_exercised():
+    ledger = "tests/ledger-kit/Cargo.toml"
+    assert "postgres" in tomllib.loads((_ROOT / ledger).read_text())["features"]
+    selection = ["--manifest-path", ledger, "--locked", "--features", "postgres"]
+    storage = _cargo_commands("rust-kits-storage")
+    assert ["cargo", "clippy", *selection, "--all-targets", "--", "-D", "warnings"] in storage
+    assert ["cargo", "nextest", "run", *selection] in storage
+
+    seat = "tests/seat-kit/Cargo.toml"
+    targets = tomllib.loads((_ROOT / seat).read_text())["test"]
+    gated = {target["name"] for target in targets if "postgres" in target.get("required-features", [])}
+    assert "postgres" in gated
+    live = _cargo_commands("postgres-seat-run")
+    for target in gated:
+        assert ["cargo", "test", "--manifest-path", seat, "--locked", "--features", "postgres",
+                "--test", target, "--", "--nocapture", "--test-threads=1"] in live
+    for package in ("seat-pg", "recall-pg"):
+        # The server suite requires postmaster control and runs via live.sh.
+        expected = {path.stem for path in (_ROOT / "crates" / package / "tests").glob("*.rs")} - {"server"}
+        tested = set()
+        for args in live:
+            if args[:5] == ["cargo", "test", "--locked", "-p", f"psyche-{package}"]:
+                assert "--ignored" in args[args.index("--") + 1:]
+                tested.update(args[i + 1] for i, arg in enumerate(args) if arg == "--test")
+        assert tested == expected
 
 
 def _artifact(name: str, *, test: bool, executable: str | None, package: str = "lina-core", manifest_dir: str | None = None) -> str:
@@ -221,13 +267,14 @@ def test_an_archive_is_never_written_for_one_partition(monkeypatch) -> None:
         _calls(monkeypatch, "--write-archive", "a.tar.zst", "--workspace", partition="hash:2/2")
 
 
-def test_the_macos_archive_holds_the_whole_workspace() -> None:
-    workflow = YAML(typ="safe").load((Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))
-    [script] = [step["run"] for step in workflow["jobs"]["rust_macos_build"]["steps"] if "--write-archive" in step.get("run", "")]
-    commands = [line.strip() for line in script.splitlines() if not line.strip().startswith("#")]
-    assert len(commands) == 2
-    assert all(command.endswith(" --workspace --features lina-node/test-tools") or
-               command == "cargo build --locked --workspace --bins --tests --features lina-node/test-tools" for command in commands)
+def test_workspace_checks_all_targets_with_test_embed_and_runs_doctests_once():
+    commands = _cargo_commands("rust-workspace")
+    assert "test-embed" in tomllib.loads((_ROOT / "crates/mind-cli/Cargo.toml").read_text())["features"]
+    selection = ["--locked", "--workspace"]
+    feature = ["--features", "psyche-mind-cli/test-embed"]
+    assert ["cargo", "clippy", *selection, "--all-targets", *feature, "--", "-D", "warnings"] in commands
+    assert ["cargo", "nextest", "run", *selection, *feature] in commands
+    assert [args for args in commands if "--doc" in args] == [["cargo", "test", *selection, "--doc"]]
 
 
 @pytest.mark.parametrize(("partition", "extra"), [(None, []), ("hash:1/2", ["--workspace"])])

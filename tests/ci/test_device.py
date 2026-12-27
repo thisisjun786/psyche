@@ -10,7 +10,10 @@ import pytest
 from ruamel.yaml import YAML
 
 from scripts.ci import device, revert_run
+from tests.ci.test_revert_probe import LIBTEST, NEXTEST, POSTGRES_STEP
 from tests.ci.test_revert_search import git, green, merge  # noqa: F401
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
 
 class Actions:
@@ -23,6 +26,7 @@ class Actions:
         self.outcome = "failure"
         self.retries = 0
         self.comments = []
+        self.jobs = {i: [{"name": "Checks", "conclusion": "failure"}] for i in (1, 2)}
 
     def __call__(self, path, method="GET", body=None):
         route = path.removeprefix("repos/o/r/").split("?")[0]
@@ -37,7 +41,8 @@ class Actions:
             self.current = dict(self.run, run_attempt=2, status="completed", conclusion=self.outcome)
             return
         if route.endswith("/jobs"):
-            return {"jobs": [{"name": "Checks", "conclusion": "failure"}]}
+            jobs = self.jobs[int(route.split("/")[-2])]
+            return {"jobs": jobs, "total_count": len(jobs)}
         if route == "actions/runs/19":
             return self.current
         if route == "git/ref/heads/main":
@@ -89,6 +94,92 @@ def test_retry_to_output(green, tmp_path, monkeypatch, case):
             assert not seen
 
 
+@pytest.mark.parametrize("lane_id,gate_id,step,log", [
+    ("rust-workspace", "rust", "Test workspace", NEXTEST),
+    ("rust-kits-icarus", "rust", "Test Icarus kit", NEXTEST),
+    ("rust-kits-storage", "rust", "Test seat kit", NEXTEST),
+    ("postgres-seat-run", "postgres-seat", POSTGRES_STEP, LIBTEST),
+], ids=["workspace", "icarus", "storage", "postgres"])
+def test_repeated_lane_failure_with_summary(green, tmp_path, monkeypatch, lane_id, gate_id, step, log):
+    workflow = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]
+    lane, gate = workflow[lane_id], workflow[gate_id]
+    assert lane_id in gate["needs"]
+    assert step in {s.get("name") for s in lane["steps"]}
+    tip, side = merge(green, "broken")
+    api = Actions(green, tip)
+    output = tmp_path / "result"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(revert_run.time, "sleep", lambda _: None)
+    logs = {}
+    targets = []
+
+    def jobs(run, attempt, target):
+        result = "success" if target == green else "failure"
+        row = {"id": run * 10 + attempt, "run_id": run, "run_attempt": attempt, "head_sha": tip,
+               "status": "completed", "conclusion": result}
+        logs[row["id"]] = f"[command]/usr/bin/git log -1 --format=%H\n{target}\n" + (log if result == "failure" else "")
+        return [dict(row, name=gate["name"], id=row["id"] + 5),
+                dict(row, name=lane["name"], steps=[{"name": step, "conclusion": result}])]
+
+    api.jobs = {i: jobs(19, i, tip) for i in (1, 2)}
+
+    def request(path, body=None):
+        if path == "repos/o/r":
+            return {"default_branch": "main"}
+        if path.endswith("/git/ref/heads/main"):
+            return {"object": {"type": "commit", "sha": tip}}
+        if "/runs/19/" in path:
+            return api(path)
+        if path.endswith("/dispatches"):
+            assert body["inputs"]["only"] == "rust"
+            targets.append(body["inputs"]["target"])
+            return {"workflow_run_id": 20}
+        if path.endswith("/runs/20"):
+            return dict(api.run, id=20, event="workflow_dispatch", status="completed",
+                        conclusion="success" if targets[-1] == green else "failure")
+        assert "/runs/20/attempts/1/jobs?" in path
+        return {"jobs": jobs(20, 1, targets[-1]), "total_count": 2}
+
+    monkeypatch.setattr(device.revert_probe, "_api", request)
+    monkeypatch.setattr(device.revert_probe, "_job_log", lambda repo: logs.__getitem__)
+    device.handle(api, "o/r", api.run, "investigate")
+    assert api.retries == 1
+    assert output.exists(), api.comments
+    assert output.read_text().splitlines() == ["issue=9", f"culprit={tip}"]
+    assert green in targets and targets.count(tip) == 2 and side in targets
+
+
+@pytest.mark.parametrize("retry,eligible", [
+    (["Rust workspace"], True),
+    (["Rust"], False),
+    (["Rust kits (storage)", "Rust"], False),
+    (["Rust workspace", "Rust", "Changes"], False),
+])
+def test_retry_compares_execution_lanes(monkeypatch, retry, eligible):
+    api = Actions("a" * 40, "b" * 40)
+    for attempt, names in [(1, ["Rust workspace", "Rust"]), (2, retry)]:
+        api.jobs[attempt] = [{"name": name, "conclusion": "failure"} for name in names]
+    monkeypatch.setattr(revert_run.time, "sleep", lambda _: None)
+    assert (revert_run.retry_once(api, "o/r", api.run) is None) is eligible
+
+
+@pytest.mark.parametrize("failed", [
+    ["Rust"], ["PostgreSQL seat"], ["Changes"], ["Changes", "Rust", "PostgreSQL seat"],
+    ["Rust workspace", "Rust kits (storage)", "Rust"], ["Rust workspace", "PostgreSQL seat"],
+    ["Rust workspace", "Rust", "Unknown"],
+])
+def test_summary_infrastructure_or_ambiguous_failures_do_not_revert(tmp_path, monkeypatch, failed):
+    api = Actions("a" * 40, "b" * 40)
+    api.jobs = {i: [{"name": name, "conclusion": "failure"} for name in failed] for i in (1, 2)}
+    output = tmp_path / "result"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(revert_run.time, "sleep", lambda _: None)
+    monkeypatch.setattr(device.revert_probe, "signature", lambda *args: pytest.fail("No unique execution lane"))
+    device.handle(api, "o/r", api.run, "investigate")
+    assert not output.exists()
+    assert api.comments
+
+
 def test_publish_refusal_reaches_issue(monkeypatch):
     api = Actions("a" * 40, "b" * 40)
     monkeypatch.setenv("ISSUE", "9")
@@ -135,9 +226,6 @@ def test_dispatch_cannot_investigate(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     monkeypatch.setattr(device, "handle", lambda *args: pytest.fail("Unexpected investigation"))
     device.main()
-
-
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
 
 def test_device_revision_precedes_the_suspect(green, tmp_path):

@@ -50,7 +50,7 @@ def last_green(api, repo, run):
 def identify(api, repo, run):
     path = f"repos/{repo}/actions/runs/{run['id']}"
     failed = failures(api, path, 1)
-    jobs = [key for key, name in revert_probe.JOBS.items() if name in failed]
+    jobs = [key for key, name in revert_probe.EXECUTION_JOBS.items() if name in failed]
     if len(failed) != 1 or len(jobs) != 1:
         raise Unproved("Expected a single identifiable failed job.")
     job, branch = jobs[0], run["head_branch"]

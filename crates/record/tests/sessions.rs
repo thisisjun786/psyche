@@ -92,6 +92,8 @@ mod free_text;
 mod offset;
 #[path = "support/review.rs"]
 mod review;
+#[path = "support/trace.rs"]
+mod trace;
 
 #[cfg(unix)]
 #[test]

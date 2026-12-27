@@ -488,3 +488,27 @@ fn resume_after_process_death_at_every_piece() {
         }
     }
 }
+
+#[test]
+fn a_missing_summary_cursor_does_not_silently_skip_the_originals() {
+    use psyche_compact::{Budget, Error, Trigger, plan, recover};
+    let mut items = originals();
+    items.retain(|i| i.seq != 24);
+    items.pop(); // No withdrawal. Only the cut is invalid.
+    assert!(matches!(
+        plan(
+            &items,
+            (Budget::new(100_000), Trigger::Manual { focus: "" }),
+            |_| 1
+        ),
+        Err(Error::InvalidHistory)
+    ));
+    assert!(matches!(
+        recover(&items, None, |_| 1),
+        Err(Error::InvalidHistory)
+    ));
+    assert!(matches!(
+        Fold::new(&items, &[], |_| 1),
+        Err(FoldError::Policy(Error::InvalidHistory))
+    ));
+}

@@ -238,6 +238,14 @@ impl State {
         }
     }
 }
+
+#[derive(Clone, Copy)]
+enum Append {
+    Normal,
+    Settle(u64),
+    Rebuilt([u8; 32]),
+}
+
 impl<S: Store> Session<S> {
     pub fn proposed(&self, run: RunId, id: u64) -> Option<u64> {
         self.checked.proposed.get(&(run, id)).copied()
@@ -280,7 +288,28 @@ impl<S: Store> Session<S> {
         at: At,
         events: Vec<Entry>,
     ) -> Result<Vec<Item>, StoreError> {
-        self.write_batch(at, events, None).await
+        self.write_batch(at, events, Append::Normal).await
+    }
+
+    /// Save a fresh handoff made from this session's withdrawal-checked view.
+    /// The host must rebuild from surviving originals. Record the exact set of
+    /// foreign omissions alongside the handoff, never as global withdrawals.
+    pub async fn record_rebuilt(
+        &mut self,
+        view: &crate::RebuildView,
+        summary: Shortened,
+    ) -> Result<Item, StoreError> {
+        if self.key() != &view.key || self.lines.len() != view.through {
+            return Err(StoreError::Taken);
+        }
+        self.write_batch(
+            now()?,
+            vec![Entry::Shortened(summary)],
+            Append::Rebuilt(view.omissions),
+        )
+        .await?
+        .pop()
+        .ok_or(codec::BAD)
     }
 
     /// Supply unknown outcomes for outstanding outward calls, excluding open
@@ -290,7 +319,9 @@ impl<S: Store> Session<S> {
         events: Vec<Entry>,
     ) -> Result<Vec<Item>, StoreError> {
         let number = self.doubtful_tail.ok_or(codec::BAD)?;
-        let batch = self.write_batch(now()?, events, Some(number)).await?;
+        let batch = self
+            .write_batch(now()?, events, Append::Settle(number))
+            .await?;
         self.doubtful_tail = None;
         Ok(batch)
     }
@@ -299,12 +330,12 @@ impl<S: Store> Session<S> {
         &mut self,
         at: At,
         events: Vec<Entry>,
-        tail: Option<u64>,
+        mode: Append,
     ) -> Result<Vec<Item>, StoreError> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
-        if events.is_empty() && tail.is_none() {
+        if events.is_empty() && matches!(mode, Append::Normal) {
             return Ok(Vec::new());
         }
         // Placements and withdrawals with notes need only a small undo log.
@@ -335,9 +366,7 @@ impl<S: Store> Session<S> {
             {
                 added.push(source.clone());
             }
-            if let Err(error) =
-                self.prepare(at, offset, event, &mut batch, &mut lines, tail.is_some())
-            {
+            if let Err(error) = self.prepare(at, offset, event, &mut batch, &mut lines, mode) {
                 if let Some(state) = saved {
                     self.checked = state;
                 } else if simple {
@@ -359,7 +388,7 @@ impl<S: Store> Session<S> {
                 return Err(error);
             }
         }
-        if let Some(number) = tail {
+        if let Append::Settle(number) = mode {
             lines.push(Json(json!({"settled_tail":number}).to_string()));
         }
         self.append_batch(lines).await?;
@@ -386,8 +415,31 @@ impl<S: Store> Session<S> {
         mut event: Entry,
         batch: &mut Vec<Item>,
         lines: &mut Vec<Json>,
-        recovering: bool,
+        mode: Append,
     ) -> Result<(), StoreError> {
+        let recovering = matches!(mode, Append::Settle(_));
+        // New handoffs must name a real item in this journal or batch.
+        // Keep older journals readable even if a fork omitted a checkpoint.
+        if let Entry::Shortened(s) = &event {
+            let previous =
+                self.items
+                    .iter()
+                    .chain(batch.iter())
+                    .rev()
+                    .find_map(|i| match &i.event {
+                        Entry::Shortened(old) => Some(old.cut),
+                        _ => None,
+                    });
+            if previous.is_some_and(|old| old > s.cut)
+                || ![self.items.as_slice(), batch.as_slice()]
+                    .into_iter()
+                    .any(|items| items.binary_search_by_key(&s.cut, |i| i.seq).is_ok())
+            {
+                return Err(StoreError::Damaged {
+                    seq: self.lines.len() as u64 + batch.len() as u64 + 1,
+                });
+            }
+        }
         let mut output_cut = None;
         if let Entry::Truncated {
             id,
@@ -485,6 +537,9 @@ impl<S: Store> Session<S> {
                 return Err(StoreError::Damaged { seq: item.seq });
             }
             let mut line = json!({"item":data});
+            if let Append::Rebuilt(omissions) = mode {
+                line["summary_omissions"] = json!(omissions);
+            }
             if let Some(minutes) = offset {
                 line["utc_offset_min"] = json!(minutes);
             }

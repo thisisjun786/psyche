@@ -93,6 +93,139 @@ def test_exact_opaque_signature(actions, key, step, log):
     assert ci.signature("o/r", 17, 1, key) != original
 
 
+NEXTEST = "        FAIL [   0.042s] ( 21/155) suite::unit tests::goal"
+LIBTEST = "     Running tests/seat.rs (target/debug/deps/seat-abc123)\ntest tests::goal ... FAILED"
+DOCTEST = "   Doc-tests app\ntest src/lib.rs - goal (line 8) ... FAILED"
+POSTGRES_STEP = "Check PostgreSQL migrations and seat contracts"
+
+
+def named_signature(actions, lane, step, log):
+    actions[JOBS]["jobs"] = [job(ci.EXECUTION_JOBS[lane], step)]
+    actions[LOG] = log
+    return ci.signature("o/r", 17, 1, lane)
+
+
+@pytest.mark.parametrize("lane,step,log", [
+    ("rust-workspace", "Lint workspace", ERROR),
+    ("rust-workspace", "Test workspace", NEXTEST),
+    ("rust-workspace", "Test workspace doctests", DOCTEST),
+    ("rust-kits-icarus", "Lint Icarus replay", ERROR),
+    ("rust-kits-icarus", "Test Icarus replay", NEXTEST),
+    ("rust-kits-icarus", "Test Icarus kit", NEXTEST),
+    ("rust-kits-storage", "Test seat kit", NEXTEST),
+    ("rust-kits-storage", "Test memory recovery and build the ledger verifier", NEXTEST),
+    ("postgres-seat-run", POSTGRES_STEP, LIBTEST),
+    ("postgres-seat-run", "Check local engine storage selection", ERROR),
+])
+def test_named_step_identifies_one_failure(actions, lane, step, log):
+    original = named_signature(actions, lane, step, log)
+    assert re.fullmatch("[a-f0-9]{64}", original)
+    assert named_signature(actions, lane, step, log.replace("goal", "other")) != original
+
+
+def test_nextest_summary_repeats_one_failure_in_its_own_lane(actions):
+    summary = NEXTEST.replace("( 21/155) ", "")
+    retry = NEXTEST.replace("0.042", "0.200").replace("21/155", "17/ 99")
+    original = named_signature(actions, "rust-workspace", "Test workspace", NEXTEST + "\n" + summary)
+    assert named_signature(actions, "rust-workspace", "Test workspace", retry) == original
+    passed = "        PASS [   0.013s] ( 12/155) suite::unit tests::other"
+    assert named_signature(actions, "rust-workspace", "Test workspace", passed + "\n" + retry) == original
+    assert named_signature(actions, "rust-kits-storage", "Test seat kit", retry) != original
+
+
+def test_doctest_and_its_compiler_diagnostic_are_one_failure(actions):
+    log = """   Doc-tests trial
+
+running 1 test
+test src/lib.rs - example (line 1) ... FAILED
+
+failures:
+
+---- src/lib.rs - example (line 1) stdout ----
+error[E0425]: cannot find function `missing_example` in this scope
+ --> src/lib.rs:2:1
+  |
+2 | missing_example();
+  | ^^^^^^^^^^^^^^^ not found in this scope
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    src/lib.rs - example (line 1)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+"""
+
+    def signature(text):
+        return named_signature(actions, "rust-workspace", "Test workspace doctests", text)
+
+    original = signature(log)
+    assert signature(log.replace("0.02s", "0.01s")) == original
+    assert signature(log.replace("missing_example", "other")) != original
+    assert signature(log.replace("example (line 1)", "other (line 1)")) != original
+    with pytest.raises(Unproved):
+        signature(log.replace("---- src/lib.rs", "---- src/other.rs"))
+    with pytest.raises(Unproved):
+        signature(log + ERROR)
+
+
+@pytest.mark.parametrize("lane,step,log", [
+    ("rust-workspace", "Install mold linker", ERROR),
+    ("rust-workspace", "Check dependencies", ERROR),
+    ("rust-workspace", "Test Icarus kit", NEXTEST),
+    ("rust-kits-icarus", "Run cargo nextest run --locked", NEXTEST),
+    ("rust-kits-icarus", "Lint Icarus kit", NEXTEST),
+    ("rust-kits-storage", "Test seat kit", LIBTEST),
+    ("rust-kits-storage", "Test seat kit", NEXTEST + "\n" + NEXTEST.replace("goal", "other")),
+    ("rust-workspace", "Test workspace", NEXTEST + "\n    FAIL [   0.020s] suite::unit"),
+    ("rust-workspace", "Test workspace", NEXTEST + "\n    TIMEOUT [  30.001s] suite::unit tests::delayed"),
+    ("rust-workspace", "Test workspace", NEXTEST + "\n" + ERROR),
+    ("rust-workspace", "Test workspace", NEXTEST + "\n" + LIBTEST),
+    ("rust-workspace", "Test workspace", NEXTEST + "\nNo space left on device"),
+    ("rust-workspace", "Lint workspace", ERROR + "\nerror: unknown attribute\n  --> src/lib.rs:9:4"),
+    ("rust-workspace", "Lint workspace", ERROR + "\nerror: could not compile app due to 2 previous errors"),
+    ("rust-workspace", "Test workspace doctests", DOCTEST.splitlines()[1]),
+    ("postgres-seat-run", POSTGRES_STEP, "test tests::goal ... FAILED"),
+    ("postgres-seat-run", POSTGRES_STEP, LIBTEST + "\ntest other ... FAILED"),
+    ("postgres-seat-run", POSTGRES_STEP, LIBTEST + "\ntest result: FAILED. 4 passed; 2 failed;"),
+    ("postgres-seat-run", POSTGRES_STEP, LIBTEST + "\nConnection refused (os error 111)"),
+    ("postgres-seat-run", POSTGRES_STEP, ERROR + "\n" + ERROR.replace(":8:", ":9:")),
+])
+def test_named_step_rejects_unproved_failure(actions, lane, step, log):
+    with pytest.raises(Unproved):
+        named_signature(actions, lane, step, log)
+
+
+@pytest.mark.parametrize("extra", [
+    "       XFAIL [   1.00",
+    " FAIL + LEAK [   1.00",
+    "     TIMEOUT [",
+    "       XFAIL [   0.001s] ( 22/155) suite::unit tests::other",
+    " TRY 2 XFAIL [   0.001s] ( 22/155) suite::unit tests::other",
+    " FAIL + LEAK [   0.001s] ( 22/155) suite::unit tests::other",
+    "   LEAK-FAIL [   0.001s] ( 22/155) suite::unit tests::other",
+    " TRY 2 FL+LK [   0.001s] ( 22/155) suite::unit tests::other",
+    " FLKY-FL 2/2 [   0.001s] ( 22/155) suite::unit tests::other",
+    "     Summary [ 1.000s] 2 tests run: 0 passed, 1 failed, 1 exec failed, 0 skipped",
+    "     Summary [ 1.000s] 2 tests run: 0 passed, 1 failed, 1 timed out, 0 skipped",
+])
+def test_execution_error_alongside_a_test_failure_blocks_rollback(actions, extra):
+    with pytest.raises(Unproved):
+        named_signature(actions, "rust-workspace", "Test workspace", NEXTEST + "\n" + extra)
+
+
+@pytest.mark.parametrize("extra,result", [("Rust kits (storage)", "failure"), ("Rust", "timed_out")])
+def test_dispatch_rejects_another_failure_alongside_the_selected_lane(actions, extra, result):
+    rows = [job("Rust workspace", "Test workspace"), dict(job(extra, result=result), id=32)]
+    actions[JOBS] = {"jobs": rows, "total_count": len(rows)}
+    actions[LOG] = CHECKOUT + NEXTEST
+    with pytest.raises(Unproved):
+        ci.probe("o/r", "main", TARGET, "rust-workspace")
+
+
 @pytest.mark.parametrize("error", [
     OSError("signed address"), RuntimeError("signed address"), IncompleteRead(b"signed address"), ValueError("signed address"),
 ])

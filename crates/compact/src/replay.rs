@@ -1,4 +1,26 @@
 use crate::{Error, Group};
+use psyche_types::{Entry, Item, Shortened};
+
+/// The node ID and its inclusive cursor come from the same durable item.
+/// A raw receipt can leave a gap between typed sequence numbers.
+pub(super) fn latest(items: &[Item]) -> Result<Option<(u64, &Shortened)>, Error> {
+    let mut summaries = items.iter().rev().filter_map(|i| match &i.event {
+        Entry::Shortened(s) => Some((i.seq, s)),
+        _ => None,
+    });
+    let Some((id, summary)) = summaries.next() else {
+        return Ok(None);
+    };
+    if summary.cut >= id
+        || items.binary_search_by_key(&summary.cut, |i| i.seq).is_err()
+        || summaries
+            .next()
+            .is_some_and(|(_, old)| old.cut > summary.cut)
+    {
+        return Err(Error::InvalidHistory);
+    }
+    Ok(Some((id, summary)))
+}
 
 pub(super) fn ordered<Id: Ord>(groups: &[Group<Id>]) -> Result<(), Error> {
     if groups.windows(2).any(|pair| pair[0].id >= pair[1].id) {

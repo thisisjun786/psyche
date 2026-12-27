@@ -8,15 +8,24 @@ from scripts.ci.nightly_issue import Api
 from scripts.ci.revert_search import Unproved
 
 JOBS = ("Checks", "Rust", "PostgreSQL seat", "Toolbox")
-AUXILIARY_JOBS = frozenset({
-    "Changes",
-    "Rust workspace",
-    "Rust kits (icarus)",
-    "Rust kits (storage)",
-    "PostgreSQL seat run",
-})
+# ci.yml dispatches all four jobs with only=rust. Each reports through a required gate.
+RUST_LANES = {
+    "rust-workspace": ("Rust workspace", "Rust"),
+    "rust-kits-icarus": ("Rust kits (icarus)", "Rust"),
+    "rust-kits-storage": ("Rust kits (storage)", "Rust"),
+    "postgres-seat-run": ("PostgreSQL seat run", "PostgreSQL seat"),
+}
+AUXILIARY_JOBS = frozenset({"Changes"} | {name for name, _ in RUST_LANES.values()})
 BOT = {"login": "github-actions[bot]", "id": 41898282}
 SHA = re.compile("[0-9a-f]{40}")
+
+
+def failed_jobs(jobs: list[dict]) -> set[str]:
+    """Count a summary failure only when no failed lane explains it."""
+    failed = {job["name"] for job in jobs if job["conclusion"] == "failure"}
+    summaries = {gate for name, gate in RUST_LANES.values() if name in failed}
+    timeouts = {job["name"] for job in jobs if job["conclusion"] == "timed_out"}
+    return (failed - summaries) | timeouts
 
 
 def _positive(value: object) -> bool:

@@ -968,7 +968,7 @@
         "proxiima"
       ],
       "adrs": [],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다.",
       "must_keep": [
@@ -980,7 +980,6 @@
         "단순 텍스트 요약만 덮어쓰고 원문 메시지 ID로 되돌아갈 계보를 끊어버리는 구현",
         "현재 대화에 이미 있는 발화를 자동 회상으로 중복 주입해 토큰을 낭비하는 구현"
       ],
-      "current_gap": "crates/compact와 recall 예산 팩은 있으나 요약 노드에서 원문으로의 단계적 역추적 계약 통합 검증이 남아 있다.",
       "evidence": [
         "atlas-lcm-x-compare-letta",
         "atlas-lcm-x-compare-methods",
@@ -1017,7 +1016,12 @@
       ],
       "issues": [
         260
-      ]
+      ],
+      "proof": {
+        "commit": "c6b31a7d9f4200d3e792fdfb0984cf5197f1e97d",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace: 2029 passed, 47 skipped (record trace: 11, compact cursor: 1, recall automatic: 6). cargo test --locked --workspace --doc: 16 passed."
+      }
     },
     {
       "id": "moirai/gbrain-time-lineage",

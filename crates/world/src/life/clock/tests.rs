@@ -1040,6 +1040,34 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
             vec![own("cafe", 832, 862), own("pier", 838, 1038)],
             vec![(true, 840, 900), (false, 920, 950), (false, 970, 1170)],
         ),
+        // A date cut short earlier stays so only while something still follows it.
+        (
+            vec![
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 760, 770)
+                },
+                own("cafe", 790, 830),
+            ],
+            vec![(true, 760, 770), (false, 790, 820), (true, 840, 900)],
+        ),
+        (
+            vec![
+                Attempt {
+                    plan: Some("old".into()),
+                    ..own("pier", 800, 810)
+                },
+                own("cafe", 830, 870),
+            ],
+            vec![(true, 800, 840), (true, 840, 900), (false, 920, 960)],
+        ),
+        (
+            vec![Attempt {
+                plan: Some("old".into()),
+                ..own("pier", 700, 710)
+            }],
+            vec![(true, 700, 760), (true, 840, 900)],
+        ),
         // And time to get away from it.
         (
             vec![own("cafe", 855, 930)],

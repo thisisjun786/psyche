@@ -1,4 +1,20 @@
-# cargo-deny for the Rust workspace (docs/development/ci.md, "cargo-deny"). Licenses are not checked.
+# Only the listed license alternatives may satisfy third-party dependencies.
+[licenses]
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# Only the built-in application uses the Sustainable Use License.
+[[licenses.exceptions]]
+crate = "psyche-core"
+allow = ["SUL-1.0"]
 
 [advisories]
 ignore = [

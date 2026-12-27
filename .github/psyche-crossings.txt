@@ -4,7 +4,6 @@
 .github/actions/detect-changes/action.yml services/helper
 .github/actions/linux-rust-tests/action.yml deploy/server/lina-node.apparmor
 .github/domain-boundary-allowlist.txt core/src/main.rs 2
-agent-runtime/packages/coding-agent/src/tools/browser.ts services/browser/src/protocol.ts
 core/src/adapters/tools.rs contracts/openapi/talk.yaml
 core/src/application/upkeep/backup.rs deploy/server/install.sh
 core/src/permissions/policy.rs apps/web/index.html
@@ -36,8 +35,6 @@ scripts/ci/check_old_names.py core/tests/goals_suite/cors.rs
 scripts/ci/check_old_names.py core/tests/node_suite.rs
 scripts/ci/check_old_names.py deploy/server/install.sh
 scripts/ci/check_old_names.py docs/releases/
-scripts/ci/check_old_names.py services/browser/src/agent.ts
-scripts/ci/check_old_names.py services/browser/test/agent.test.ts
 scripts/ci/check_old_names.py services/node/src/main.rs
 scripts/ci/check_old_names.py services/node/src/skills.rs
 scripts/ci/classify_changes.py apps/client/src/activity/lines.ts
@@ -88,7 +85,7 @@ tests/ci/test_check_anti_slop.py apps/web/src/hint.test.tsx
 tests/ci/test_check_anti_slop.py apps/web/src/kit/vendor.ts
 tests/ci/test_check_anti_slop.py apps/web/src/markdown.tsx
 tests/ci/test_check_anti_slop.py apps/web/src/prod.ts 3
-tests/ci/test_check_anti_slop.py apps/web/src/sample.test.ts 2
+tests/ci/test_check_anti_slop.py apps/web/src/sample.test.ts
 tests/ci/test_check_anti_slop.py apps/web/src/sample.test.tsx
 tests/ci/test_check_anti_slop.py apps/web/src/sample.ts
 tests/ci/test_check_anti_slop.py apps/web/tests/e2e.spec.ts
@@ -115,7 +112,6 @@ tests/ci/test_check_domain_boundaries.py core/src/talk/run.rs
 tests/ci/test_check_domain_boundaries.py services/node/src/job.rs
 tests/ci/test_check_domain_boundaries.py services/node/src/main.rs 3
 tests/ci/test_check_domain_boundaries.py services/node/src/worker.rs
-tests/ci/test_check_module_graph.py apps/client/src/words
 tests/ci/test_check_old_names.py contracts/openapi/a.yaml 5
 tests/ci/test_check_old_names.py docs/releases/v0.0.1.md
 tests/ci/test_check_old_names.py services/node/src/main.rs 2
@@ -124,7 +120,7 @@ tests/ci/test_classify_changes.py apps/glasses/src/lens.ts
 tests/ci/test_classify_changes.py apps/glasses/vitest.glasses.config.ts
 tests/ci/test_classify_changes.py apps/native/app/src/macos.rs 3
 tests/ci/test_classify_changes.py apps/scripts/keychain.py
-tests/ci/test_classify_changes.py apps/web/src/app.tsx 2
+tests/ci/test_classify_changes.py apps/web/src/app.tsx
 tests/ci/test_classify_changes.py apps/web/src/screens/talk.tsx
 tests/ci/test_classify_changes.py contracts/openapi/goals.yaml 2
 tests/ci/test_classify_changes.py contracts/openapi/other.json

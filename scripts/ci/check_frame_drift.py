@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when wire frame types or fields drift between lina-core and agent-runtime.
-
-    python3 scripts/ci/check_frame_drift.py [--repo <checkout>]
-
-Compares:
-- core -> engine: Rust ``enum ToEngine`` vs TypeScript ``type CoreFrame``
-- engine -> core: Rust ``enum FromEngine`` vs TypeScript ``type EngineFrame``
-- engine -> core: frame names of Rust ``enum FromEngine`` vs names in ``const KNOWN``
-  inside ``decode()`` in the same Rust file
-
-Covers top-level frame names, top-level fields, and nested object fields defined in
-``core/src/adapters/wire/frame.rs`` and ``agent-runtime/lina/frames.ts``.
-"""
+"""Check Rust wire definitions and ensure FromEngine agrees with the decoder's KNOWN list."""
 
 from __future__ import annotations
 
@@ -23,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 RUST_FRAMES = "core/src/adapters/wire/frame.rs"
-TS_FRAMES = "agent-runtime/lina/frames.ts"
 
 Schema = dict[str, "Schema"]
 
@@ -31,9 +18,7 @@ _IDENT = r"(?:r#)?[A-Za-z_][A-Za-z0-9_]*"
 _CHAR_LIT_RE = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
 _RAW_STR_RE = re.compile(r'b?r(#*)"')
 _CFG_TEST_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
-_TS_PROP_RE = re.compile(r"""^(?:"([^"]+)"|'([^']+)'|([A-Za-z_$][A-Za-z0-9_$]*))\s*\??\s*:\s*(.+)$""", re.DOTALL)
 _STR_LIT_RE = re.compile(r"""^(?:"([^"]+)"|'([^']+)')$""")
-_TYPE_IDENT_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
 
 
 class ParseError(ValueError):
@@ -96,14 +81,14 @@ def _merge_schema(target: Schema, source: Schema) -> None:
         _merge_schema(target[name], child)
 
 
-def _find_matching(text: str, start: int, open_ch: str, close_ch: str, *, allow_backtick: bool = False) -> int:
+def _find_matching(text: str, start: int, open_ch: str, close_ch: str) -> int:
     depth = 0
     i = start
     n = len(text)
     while i < n:
         ch = text[i]
-        if ch == '"' or ch == "'" or (allow_backtick and ch == "`"):
-            if ch == "'" and not allow_backtick:
+        if ch == '"' or ch == "'":
+            if ch == "'":
                 if (m := _CHAR_LIT_RE.match(text, i)):
                     i = m.end()
                     continue
@@ -130,7 +115,7 @@ def _find_matching(text: str, start: int, open_ch: str, close_ch: str, *, allow_
     raise ParseError(f"unmatched {open_ch!r} at offset {start}")
 
 
-def _split_top_level(text: str, sep: str, *, allow_backtick: bool = False) -> list[str]:
+def _split_top_level(text: str, sep: str) -> list[str]:
     parts: list[str] = []
     start = 0
     paren = brace = bracket = angle = 0
@@ -138,8 +123,8 @@ def _split_top_level(text: str, sep: str, *, allow_backtick: bool = False) -> li
     n = len(text)
     while i < n:
         ch = text[i]
-        if ch == '"' or ch == "'" or (allow_backtick and ch == "`"):
-            if ch == "'" and not allow_backtick:
+        if ch == '"' or ch == "'":
+            if ch == "'":
                 if (m := _CHAR_LIT_RE.match(text, i)):
                     i = m.end()
                     continue
@@ -181,7 +166,7 @@ def _split_top_level(text: str, sep: str, *, allow_backtick: bool = False) -> li
     return parts
 
 
-def _strip_comments(src: str, *, rust: bool) -> str:
+def _strip_comments(src: str) -> str:
     out: list[str] = []
     i = 0
     n = len(src)
@@ -192,27 +177,20 @@ def _strip_comments(src: str, *, rust: bool) -> str:
             i = n if end == -1 else end
             continue
         if src.startswith("/*", i):
-            if rust:
-                depth, j = 1, i + 2
-                while j < n and depth:
-                    if src.startswith("/*", j):
-                        depth += 1
-                        j += 2
-                    elif src.startswith("*/", j):
-                        depth -= 1
-                        j += 2
-                    else:
-                        j += 1
-                out.append("\n" * src[i:j].count("\n"))
-                i = j
-            else:
-                end = src.find("*/", i + 2)
-                if end == -1:
-                    raise ParseError("unterminated block comment")
-                out.append("\n" * src[i : end + 2].count("\n"))
-                i = end + 2
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if src.startswith("/*", j):
+                    depth += 1
+                    j += 2
+                elif src.startswith("*/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            out.append("\n" * src[i:j].count("\n"))
+            i = j
             continue
-        if rust and (m := _RAW_STR_RE.match(src, i)) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+        if (m := _RAW_STR_RE.match(src, i)) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
             close = '"' + m[1]
             end = src.find(close, m.end())
             if end == -1:
@@ -220,11 +198,11 @@ def _strip_comments(src: str, *, rust: bool) -> str:
             out.append(src[i : end + len(close)])
             i = end + len(close)
             continue
-        if rust and ch == "'" and (m := _CHAR_LIT_RE.match(src, i)):
+        if ch == "'" and (m := _CHAR_LIT_RE.match(src, i)):
             out.append(m[0])
             i = m.end()
             continue
-        if ch == '"' or (not rust and ch in ("'", "`")):
+        if ch == '"':
             quote = ch
             j = i + 1
             while j < n:
@@ -370,7 +348,7 @@ def _parse_rust_variants(body: str) -> list[RustVariant]:
 
 
 def _parse_rust_items(src: str) -> tuple[dict[str, RustStruct], dict[str, RustEnum]]:
-    cleaned = _strip_rust_cfg_test(_strip_comments(src, rust=True))
+    cleaned = _strip_rust_cfg_test(_strip_comments(src))
     structs: dict[str, RustStruct] = {}
     enums: dict[str, RustEnum] = {}
     i = 0
@@ -548,7 +526,7 @@ def parse_rust_frames(src: str) -> tuple[dict[str, Schema], dict[str, Schema]]:
 
 
 def parse_known_frames(src: str) -> list[str]:
-    cleaned = _strip_rust_cfg_test(_strip_comments(src, rust=True))
+    cleaned = _strip_rust_cfg_test(_strip_comments(src))
     matches = list(re.finditer(r"\bconst\s+KNOWN\b", cleaned))
     if not matches:
         raise ParseError(f"missing const KNOWN in {RUST_FRAMES}")
@@ -578,287 +556,6 @@ def parse_known_frames(src: str) -> list[str]:
     return names
 
 
-def _parse_ts_decls(src: str) -> tuple[dict[str, str], dict[str, str]]:
-    cleaned = _strip_comments(src, rust=False)
-    interfaces: dict[str, str] = {}
-    types: dict[str, str] = {}
-    i = 0
-    n = len(cleaned)
-    while i < n:
-        if cleaned[i].isspace():
-            i += 1
-            continue
-        m = re.match(r"(?:export\s+)?(?P<kind>interface|type)\s+(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)", cleaned[i:])
-        if m:
-            kind = m["kind"]
-            name = m["name"]
-            after = i + m.end()
-            while after < n and cleaned[after].isspace():
-                after += 1
-            if kind == "interface":
-                if cleaned[after : after + 7] == "extends":
-                    raise ParseError(f"unsupported extends on TypeScript interface {name}")
-                if after >= n or cleaned[after] != "{":
-                    raise ParseError(f"expected '{{' for TypeScript interface {name}")
-                end = _find_matching(cleaned, after, "{", "}", allow_backtick=True)
-                interfaces[name] = cleaned[after : end + 1]
-                i = end + 1
-                continue
-            if after >= n or cleaned[after] != "=":
-                i = after + 1
-                continue
-            start = after + 1
-            paren = brace = bracket = angle = 0
-            j = start
-            while j < n:
-                ch = cleaned[j]
-                if ch in ('"', "'", "`"):
-                    quote = ch
-                    j += 1
-                    while j < n:
-                        if cleaned[j] == "\\":
-                            j += 2
-                            continue
-                        if cleaned[j] == quote:
-                            j += 1
-                            break
-                        j += 1
-                    continue
-                if ch == "(":
-                    paren += 1
-                elif ch == ")":
-                    paren -= 1
-                elif ch == "{":
-                    brace += 1
-                elif ch == "}":
-                    brace -= 1
-                elif ch == "[":
-                    bracket += 1
-                elif ch == "]":
-                    bracket -= 1
-                elif ch == "<":
-                    angle += 1
-                elif ch == ">":
-                    if j == 0 or cleaned[j - 1] != "=":
-                        angle = max(0, angle - 1)
-                elif ch == ";" and paren == brace == bracket == angle == 0:
-                    break
-                j += 1
-            types[name] = cleaned[start:j].strip()
-            i = j + 1
-            continue
-        # Advance to next newline or statement boundary outside top-level decls.
-        next_nl = cleaned.find("\n", i)
-        i = n if next_nl == -1 else next_nl + 1
-    return interfaces, types
-
-
-def _split_ts_object_entries(body: str) -> list[str]:
-    entries: list[str] = []
-    buf: list[str] = []
-    paren = brace = bracket = angle = 0
-    i = 0
-    n = len(body)
-    while i < n:
-        ch = body[i]
-        if ch in ('"', "'", "`"):
-            quote = ch
-            j = i + 1
-            while j < n:
-                if body[j] == "\\":
-                    j += 2
-                    continue
-                if body[j] == quote:
-                    j += 1
-                    break
-                j += 1
-            buf.append(body[i:j])
-            i = j
-            continue
-        if ch == "(":
-            paren += 1
-        elif ch == ")":
-            paren -= 1
-        elif ch == "{":
-            brace += 1
-        elif ch == "}":
-            brace -= 1
-        elif ch == "[":
-            bracket += 1
-        elif ch == "]":
-            bracket -= 1
-        elif ch == "<":
-            angle += 1
-        elif ch == ">":
-            if i == 0 or body[i - 1] != "=":
-                angle = max(0, angle - 1)
-        elif ch in (";", ",") and paren == brace == bracket == angle == 0:
-            item = "".join(buf).strip()
-            if item:
-                entries.append(item)
-            buf = []
-            i += 1
-            continue
-        elif ch == "\n" and paren == brace == bracket == angle == 0:
-            item = "".join(buf).strip()
-            if item and not item.endswith((":", "|", "&")):
-                rest = body[i + 1 :].lstrip()
-                if not rest.startswith(("|", "&")):
-                    entries.append(item)
-                    buf = []
-                    i += 1
-                    continue
-        buf.append(ch)
-        i += 1
-    tail = "".join(buf).strip()
-    if tail:
-        entries.append(tail)
-    return entries
-
-
-def _unwrap_ts_type(expr: str) -> str:
-    cur = expr.strip()
-    while True:
-        if cur.startswith("readonly "):
-            cur = cur[len("readonly ") :].strip()
-            continue
-        if cur.startswith("(") and _find_matching(cur, 0, "(", ")", allow_backtick=True) == len(cur) - 1:
-            cur = cur[1:-1].strip()
-            continue
-        if cur.endswith("[]"):
-            cur = cur[:-2].strip()
-            continue
-        m = re.match(r"^Array\s*<(.+)>$", cur, re.DOTALL)
-        if m:
-            cur = m[1].strip()
-            continue
-        return cur
-
-
-def _parse_ts_object(
-    expr: str,
-    interfaces: dict[str, str],
-    types: dict[str, str],
-    seen: frozenset[str],
-) -> tuple[str | None, Schema]:
-    inner = expr[1:-1]
-    tag: str | None = None
-    schema: Schema = {}
-    for entry in _split_ts_object_entries(inner):
-        m = _TS_PROP_RE.match(entry)
-        if not m:
-            raise ParseError(f"cannot parse TypeScript property {entry!r}")
-        key = m[1] if m[1] is not None else (m[2] if m[2] is not None else m[3])
-        val = m[4].strip()
-        if key == "type":
-            lm = _STR_LIT_RE.match(val)
-            if lm:
-                tag = lm[1] if lm[1] is not None else lm[2]
-            continue
-        child = _resolve_ts_nested(val, interfaces, types, seen)
-        if key not in schema:
-            schema[key] = {}
-        _merge_schema(schema[key], child)
-    return tag, schema
-
-
-def _resolve_ts_branches(
-    expr: str,
-    interfaces: dict[str, str],
-    types: dict[str, str],
-    seen: frozenset[str],
-) -> list[tuple[str | None, Schema]]:
-    cur = expr.strip()
-    if not cur:
-        return []
-    union_parts = [p.strip() for p in _split_top_level(cur, "|", allow_backtick=True) if p.strip()]
-    if len(union_parts) > 1:
-        out: list[tuple[str | None, Schema]] = []
-        for part in union_parts:
-            out.extend(_resolve_ts_branches(part, interfaces, types, seen))
-        return out
-    amp_parts = [p.strip() for p in _split_top_level(cur, "&", allow_backtick=True) if p.strip()]
-    if len(amp_parts) > 1:
-        combined: list[tuple[str | None, Schema]] = [(None, {})]
-        for part in amp_parts:
-            part_branches = _resolve_ts_branches(part, interfaces, types, seen)
-            if not part_branches:
-                continue
-            next_combined: list[tuple[str | None, Schema]] = []
-            for base_tag, base_schema in combined:
-                for p_tag, p_schema in part_branches:
-                    merged: Schema = {}
-                    _merge_schema(merged, base_schema)
-                    _merge_schema(merged, p_schema)
-                    if base_tag is not None and p_tag is not None and base_tag != p_tag:
-                        raise ParseError(f"conflicting frame type tags {base_tag!r} and {p_tag!r}")
-                    next_combined.append((base_tag or p_tag, merged))
-            combined = next_combined
-        return combined
-    unwrapped = _unwrap_ts_type(cur)
-    if unwrapped != cur:
-        return _resolve_ts_branches(unwrapped, interfaces, types, seen)
-    if unwrapped.startswith("{") and _find_matching(unwrapped, 0, "{", "}", allow_backtick=True) == len(unwrapped) - 1:
-        return [_parse_ts_object(unwrapped, interfaces, types, seen)]
-    if _TYPE_IDENT_RE.match(unwrapped):
-        if unwrapped in seen:
-            return []
-        if unwrapped in interfaces:
-            return [_parse_ts_object(interfaces[unwrapped], interfaces, types, seen | {unwrapped})]
-        if unwrapped in types:
-            return _resolve_ts_branches(types[unwrapped], interfaces, types, seen | {unwrapped})
-    return []
-
-
-def _resolve_ts_nested(
-    expr: str,
-    interfaces: dict[str, str],
-    types: dict[str, str],
-    seen: frozenset[str],
-) -> Schema:
-    schema: Schema = {}
-    for _, branch_schema in _resolve_ts_branches(expr, interfaces, types, seen):
-        _merge_schema(schema, branch_schema)
-    return schema
-
-
-def parse_ts_frames(src: str) -> tuple[dict[str, Schema], dict[str, Schema]]:
-    interfaces, types = _parse_ts_decls(src)
-
-    def extract(type_name: str) -> dict[str, Schema]:
-        if type_name not in types:
-            raise ParseError(f"missing TypeScript type {type_name} in {TS_FRAMES}")
-        frames: dict[str, Schema] = {}
-        for tag, schema in _resolve_ts_branches(types[type_name], interfaces, types, frozenset({type_name})):
-            if tag is None:
-                raise ParseError(f"TypeScript union {type_name} has a branch without a literal type tag")
-            if tag not in frames:
-                frames[tag] = {}
-            _merge_schema(frames[tag], schema)
-        return frames
-
-    return extract("CoreFrame"), extract("EngineFrame")
-
-
-def _compare_schema(direction: str, path: str, rust: Schema, ts: Schema, errors: list[str]) -> None:
-    for name in sorted(set(rust) - set(ts)):
-        errors.append(f'{direction} frame "{path}": field "{name}" exists only in {RUST_FRAMES}')
-    for name in sorted(set(ts) - set(rust)):
-        errors.append(f'{direction} frame "{path}": field "{name}" exists only in {TS_FRAMES}')
-    for name in sorted(set(rust) & set(ts)):
-        if rust[name] or ts[name]:
-            _compare_schema(direction, f"{path}.{name}", rust[name], ts[name], errors)
-
-
-def _compare_direction(direction: str, rust: dict[str, Schema], ts: dict[str, Schema], errors: list[str]) -> None:
-    for name in sorted(set(rust) - set(ts)):
-        errors.append(f'{direction}: frame "{name}" exists only in {RUST_FRAMES}')
-    for name in sorted(set(ts) - set(rust)):
-        errors.append(f'{direction}: frame "{name}" exists only in {TS_FRAMES}')
-    for name in sorted(set(rust) & set(ts)):
-        _compare_schema(direction, name, rust[name], ts[name], errors)
-
-
 def _compare_known(from_engine: dict[str, Schema], known: list[str], errors: list[str]) -> None:
     known_names = set(known)
     for name in sorted(set(from_engine) - known_names):
@@ -867,26 +564,20 @@ def _compare_known(from_engine: dict[str, Schema], known: list[str], errors: lis
         errors.append(f'engine->core: frame "{name}" exists only in KNOWN')
 
 
-def check_sources(rust_src: str, ts_src: str) -> list[str]:
-    rust_core, rust_engine = parse_rust_frames(rust_src)
+def check_sources(rust_src: str) -> list[str]:
+    _, rust_engine = parse_rust_frames(rust_src)
     known = parse_known_frames(rust_src)
-    ts_core, ts_engine = parse_ts_frames(ts_src)
     errors: list[str] = []
-    _compare_direction("core->engine", rust_core, ts_core, errors)
-    _compare_direction("engine->core", rust_engine, ts_engine, errors)
     _compare_known(rust_engine, known, errors)
     return errors
 
 
 def check_repo(repo: Path) -> list[str]:
     rust_path = repo / RUST_FRAMES
-    ts_path = repo / TS_FRAMES
     if not rust_path.is_file():
         return [f"missing {RUST_FRAMES}"]
-    if not ts_path.is_file():
-        return [f"missing {TS_FRAMES}"]
     try:
-        return check_sources(rust_path.read_text(encoding="utf-8"), ts_path.read_text(encoding="utf-8"))
+        return check_sources(rust_path.read_text(encoding="utf-8"))
     except ParseError as exc:
         return [f"failed to parse frame definitions: {exc}"]
 

@@ -102,6 +102,7 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     lineage::aliases(view, owner).await;
     lineage::editions(view, owner).await;
     lineage::replay(view, owner).await;
+    revised_sources(view, owner).await;
     branches::check(view, owner).await;
     cutoff::check(view, owner).await;
     origins::check(view, owner, other).await;
@@ -522,6 +523,121 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
             items.sort();
             assert_eq!(items, [Item::Claim(3), Item::Said(safe.source.clone())]);
         }
+    }
+    view.clear(owner).await.unwrap();
+}
+
+async fn revised_sources(view: &dyn View, owner: &Owner) {
+    view.clear(owner).await.unwrap();
+    let old = line(1, 10, "The depot is in Rome.");
+    let mut current = line(1, 10, "The depot is in Lima.");
+    current.source.revision = 2;
+    let safe = line(2, 20, "The depot closes at five.");
+    let mut mixed = depot(&old, "Rome", 1);
+    mixed.evidence.extend(depot(&safe, "five", 1).evidence);
+    let mark = Mark::default();
+    // Persist the containing stretch even when extraction has not started.
+    let first = Batch {
+        said: vec![(old.clone(), vec![])],
+        ..Batch::default()
+    };
+    let stretch = Ref {
+        id: "journal".into(),
+        revision: 1,
+    };
+    let journal = |talk: &Ref, line: &Ref| {
+        let mut delta = crate::mind::ports::JournalDelta::default();
+        delta.include(talk.clone(), std::slice::from_ref(line));
+        delta
+    };
+    assert!(
+        view.apply_journal(owner, &first, &journal(&stretch, &old.source))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        view.indexed_lines(owner).await.unwrap(),
+        [(old.source.clone(), Some(stretch))]
+    );
+    // Both writers saw the empty mark before extraction. The new stretch
+    // replaces a line by a different ID. Check both commit orders.
+    let mut replacement = current.clone();
+    replacement.source.id = "new-id".into();
+    let next = Batch {
+        said: vec![(replacement.clone(), vec![])],
+        ..Batch::default()
+    };
+    let earlier = Ref {
+        id: "journal".into(),
+        revision: 1,
+    };
+    let later = Ref {
+        id: "journal".into(),
+        revision: 2,
+    };
+    for old_first in [false, true] {
+        view.clear(owner).await.unwrap();
+        if old_first {
+            assert!(
+                view.apply_journal(owner, &first, &journal(&earlier, &old.source))
+                    .await
+                    .unwrap()
+            );
+        }
+        assert!(
+            view.apply_journal(owner, &next, &journal(&later, &replacement.source))
+                .await
+                .unwrap()
+        );
+        if !old_first {
+            assert!(
+                view.apply_journal(owner, &first, &journal(&earlier, &old.source))
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(
+            view.indexed_lines(owner).await.unwrap(),
+            [(replacement.source.clone(), Some(later.clone()))]
+        );
+        assert!(
+            view.by_words(owner, "Rome", Scope::default(), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    // A slow follower can race a newer supplement without moving the seat mark.
+    for (first, second) in [(&current, &old), (&old, &current)] {
+        view.clear(owner).await.unwrap();
+        for item in [first, second] {
+            assert!(
+                view.supplement(owner, mark, std::slice::from_ref(item), &[])
+                    .await
+                    .unwrap()
+            );
+        }
+        assert_eq!(
+            view.indexed_lines(owner).await.unwrap(),
+            [(current.source.clone(), None)]
+        );
+        let batch = Batch {
+            said: vec![(old.clone(), vec![]), (safe.clone(), vec![])],
+            claims: vec![
+                (1, mixed.clone(), vec![]),
+                (2, depot(&current, "Lima", 1), vec![]),
+            ],
+            upto: Mark {
+                record: 2,
+                withdrawal: 0,
+            },
+            ..Batch::default()
+        };
+        view.apply(owner, &batch).await.unwrap();
+        assert_eq!(
+            view.claims(owner, &[1, 2]).await.unwrap(),
+            [kept(2, depot(&current, "Lima", 1))]
+        );
     }
     view.clear(owner).await.unwrap();
 }

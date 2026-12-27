@@ -305,7 +305,12 @@ impl Engine {
                 .map(|k| k.seq.to_string())
                 .collect::<Vec<_>>()
                 .join(",");
-            let support = basis(&material);
+            let mut support = basis(&material);
+            // Period adjudicates existing records, including host corrections
+            // whose originals may not be in the closed conversation journal.
+            if name != "period" {
+                support.extend(self.recheck(owner, ledger, &material).await?);
+            }
             let positions = Arc::new(super::link::Positions::for_turn(
                 ledger,
                 material

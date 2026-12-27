@@ -160,7 +160,10 @@ impl Engine {
                         if ledger.withdrawal != mark.withdrawal {
                             return Ok(None);
                         }
-                        ledger.rows.retain(|row| row.seq <= mark.record);
+                        let retired = self.retired(owner).map_err(|e| PlugError(e.0))?;
+                        ledger.rows.retain(|row| {
+                            row.seq <= mark.record && !retired.contains(&record(row.seq))
+                        });
                         let talks = self.talks(owner).await.map_err(|e| PlugError(e.0))?;
                         let ids: Vec<_> = ledger
                             .rows
@@ -273,6 +276,10 @@ impl Engine {
         pairs: &Pairs,
         note: &Note,
     ) -> Result<bool, PlugError> {
+        let retired = self.retired(owner).map_err(|e| PlugError(e.0))?;
+        if note.from.iter().any(|source| retired.contains(source)) {
+            return Ok(true);
+        }
         let current = self.view.mark(owner).await.map_err(|e| PlugError(e.0))?;
         if current == mark {
             return Ok(false);

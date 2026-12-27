@@ -42,7 +42,7 @@ pub(super) fn parts(key: &StepKey) -> Option<(&str, &str)> {
 impl Ledger {
     pub async fn load(seat: &dyn Commit, owner: &Owner) -> Result<Self, WorkerError> {
         let mut ledger = Self::default();
-        ledger.refresh(seat, owner, true).await?;
+        ledger.refresh(seat, owner, true, &HashSet::new()).await?;
         Ok(ledger)
     }
 
@@ -83,6 +83,7 @@ impl Ledger {
         seat: &dyn Commit,
         owner: &Owner,
         reflection: bool,
+        retired: &HashSet<SourceRef>,
     ) -> Result<(), WorkerError> {
         // Bound the read by receipts so a concurrent commit cannot leave half
         // a step in the cache. Empty and fully withdrawn steps still advance it.
@@ -132,6 +133,9 @@ impl Ledger {
                     break 'records;
                 }
                 after = row.seq;
+                if !retired.is_empty() && retired.contains(&record(row.seq)) {
+                    continue;
+                }
                 if reflection
                     || (row.proposal.kind == super::kind::CLAIM
                         && (row.key.0.starts_with("form/") || row.key.0.starts_with("check/")))

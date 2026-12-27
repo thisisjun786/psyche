@@ -30,6 +30,20 @@ the surviving records.
 The [Icarus test](../../../../../tests/moirai-kit/tests/support/mod.rs)
 shows the host connections with a file seat and an in-memory index.
 
+## Revise part of a conversation
+
+Advance the stretch revision and the revision of each changed line. Keep
+unchanged line IDs and revisions stable. A new line ID can replace an old
+one when the old line is absent from the revised stretch. Register changed
+sources with the seat to fence work already in flight. Call `follow` before
+reading. It retires the old quotations and dependent records from the view,
+including mixed-source pages, while keeping unrelated record numbers.
+Withdrawal still applies to every revision of an ID.
+
+Before a reading or page is proposed, the worker traces its parents and
+checks quoted ranges against the journal again, including on resumed turns.
+The journal must serve those originals at the requested revisions.
+
 ## Recover from an embedding model change
 
 `Heard` and `Opening` still index new text when the configured model name

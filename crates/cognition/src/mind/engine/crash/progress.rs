@@ -567,3 +567,74 @@ fn reopening_after_a_late_note_recovers_claims_once() {
     let hits = block(store.by_meaning(&owner(), &[1., 0.], Scope::default(), 10)).unwrap();
     assert_eq!(hits.len(), 5);
 }
+
+#[test]
+fn withdrawing_a_fact_erases_the_page_body_even_with_an_empty_model_edit() {
+    let (_dir, seat) = setup();
+    let worker = Engine::new(
+        seat.clone(),
+        talks(3),
+        Arc::new(MemoryView::default()),
+        "test".into(),
+    )
+    .with_thought(Arc::new(Page));
+    for n in 1..=3 {
+        let Some(Todo::Ask(step, runs)) = block(worker.next(&owner(), NOW)).unwrap() else {
+            panic!()
+        };
+        let text = format!("Nia collected {n} kg");
+        let reply = json!({"claims":[{"line":1,"text":text,"quote":text,"kind":"fact","holder":"Nia","about":["Nia"]}]});
+        let rows = worker
+            .read(
+                &step,
+                &[Asked {
+                    run: &runs.first,
+                    answer: &Json(reply.to_string()),
+                }],
+            )
+            .unwrap();
+        commit(&seat, step, rows);
+    }
+    let respond = |groups: Value| {
+        let Some(Todo::Ask(step, runs)) = block(worker.next(&owner(), NOW)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(runs.first.label, "moirai_page");
+        let rows = worker
+            .read(
+                &step,
+                &[Asked {
+                    run: &runs.first,
+                    answer: &Json(json!({"groups":groups}).to_string()),
+                }],
+            )
+            .unwrap();
+        commit(&seat, step, rows);
+    };
+    respond(json!([{"mode":"sequence","ids":[1,3,5]}]));
+    block(worker.follow(&owner(), &Cancel::default())).unwrap();
+    let page = snapshot(&seat)
+        .rows
+        .into_iter()
+        .find(|r| {
+            r.proposal.kind == kind::CLAIM
+                && serde_json::from_str::<Claim>(&r.proposal.body.0)
+                    .unwrap()
+                    .kind
+                    == Kind::Page
+        })
+        .unwrap();
+    assert!(page.proposal.body.0.contains("2 kg"));
+    seat.withdraw("line2");
+    respond(json!([]));
+    block(worker.follow(&owner(), &Cancel::default())).unwrap();
+    let view = block(worker.recall_view(&owner())).unwrap();
+    let left = block(view.claims(&owner(), &[1, 3, 5, page.seq])).unwrap();
+    assert_eq!(left.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 5]);
+    assert!(
+        snapshot(&seat)
+            .rows
+            .iter()
+            .all(|r| !r.proposal.body.0.contains("2 kg"))
+    );
+}

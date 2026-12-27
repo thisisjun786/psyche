@@ -9,9 +9,11 @@ impl Edits {
     pub async fn list(&self, owner: &Owner, view: &dyn View, after: u64) -> Result<Listing, Error> {
         let mark = view.mark(owner).await?;
         let rows = self.0.read(NAME, owner, after, PAGE).await?;
+        let retired: std::collections::HashSet<_> =
+            view.retired_records(owner).await?.into_iter().collect();
         let ids: Vec<_> = rows
             .iter()
-            .filter(|r| r.proposal.kind == kind::CLAIM)
+            .filter(|r| r.proposal.kind == kind::CLAIM && !retired.contains(&r.seq))
             .map(|r| r.seq)
             .collect();
         let mut claims = view.claims(owner, &ids).await?;
@@ -30,7 +32,7 @@ impl Edits {
         {
             return Err(Error::Behind);
         }
-        if mark.withdrawal != 0 {
+        if mark.withdrawal != 0 || !retired.is_empty() {
             crate::mind::engine::link::Pairs::load(self.0.as_ref(), owner, mark, view)
                 .await
                 .map_err(|_| Error::Changed)?

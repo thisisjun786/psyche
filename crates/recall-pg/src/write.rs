@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-use super::{Batch, Mark, PgView, Row, Said, Unsure, number, unsure};
+use super::{Batch, JournalDelta, Mark, PgView, Ref, Row, Said, Unsure, number, unsure};
+use deadpool_postgres::Transaction;
 use psyche_outlets::past::Of;
 use serde_json::{Value, json};
 
@@ -20,7 +21,7 @@ pub(super) fn line(l: &Said) -> Value {
             Of::Copy(s) => ("copy", s),
             Of::Relay(s) => ("relay", s),
         };
-        body["of"] = json!({"kind":kind,"source":super::Ref::from(source)});
+        body["of"] = json!({"kind":kind,"source":Ref::from(source)});
     }
     body
 }
@@ -66,7 +67,11 @@ impl PgView {
         Ok(())
     }
 
-    fn encode(&self, b: &Batch) -> Result<(Value, Vec<f32>), Unsure> {
+    fn encode(
+        &self,
+        b: &Batch,
+        journal: Option<&JournalDelta>,
+    ) -> Result<(Value, Vec<f32>), Unsure> {
         let mut vectors = Vec::new();
         let mut position = |v: &[f32]| -> Result<usize, Unsure> {
             if v.is_empty() {
@@ -82,7 +87,11 @@ impl PgView {
         };
         let mut rows = Vec::with_capacity(b.said.len() + b.claims.len());
         for (l, v) in &b.said {
-            rows.push(json!({"r":l.source,"pos":position(v)?,"b":line(l)}));
+            let mut body = line(l);
+            if let Some(delta) = journal {
+                body["stretch"] = json!(delta.origins[&l.source]);
+            }
+            rows.push(json!({"r":l.source,"pos":position(v)?,"b":body}));
         }
         for (n, c, v) in &b.claims {
             if *n > b.upto.record {
@@ -93,21 +102,31 @@ impl PgView {
         Ok((Value::Array(rows), vectors))
     }
 
-    pub(super) async fn store(&self, owner: String, b: &Batch) -> Result<(), Unsure> {
+    pub(super) async fn store(
+        &self,
+        owner: String,
+        b: &Batch,
+        journal: Option<&JournalDelta>,
+    ) -> Result<bool, Unsure> {
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
         let row = tx.query_one(LOCK, &[&owner]).await.map_err(unsure)?;
         let old = mark(&row)?;
-        if old == b.upto || old.record > b.upto.record || old.withdrawal > b.upto.withdrawal {
-            return tx.rollback().await.map_err(unsure);
+        if !b.can_apply(old, journal)? {
+            tx.rollback().await.map_err(unsure)?;
+            return Ok(false);
         }
-        let (docs, vectors) = self.encode(b)?;
+        if let Some(delta) = journal {
+            reconcile_stretches(&tx, &owner, delta).await?;
+        }
+        let (docs, vectors) = self.encode(b, journal)?;
         tx.execute(
             &*include_str!("insert.sql").replace("@vector@", &self.vector_schema),
             &[&owner, &docs, &vectors, &self.dims],
         )
         .await
         .map_err(unsure)?;
+        retire_older(&tx, &owner, b.said.iter().map(|(line, _)| line)).await?;
         if !b.verdicts.is_empty() {
             let mut decisions = Vec::with_capacity(b.verdicts.len());
             for (seq, v) in &b.verdicts {
@@ -139,8 +158,8 @@ impl PgView {
                 .map_err(unsure)?;
             touched.extend(rows.iter().map(|r| r.get::<_, Value>(0)));
         }
-        let mut predecessors = Vec::new();
-        if falls {
+        touched.extend(b.verdicts.iter().map(|(n, _)| record(*n)));
+        let withdrawn = if falls {
             let requested: Vec<_> = b.fallen.iter().map(|r| json!(r)).collect();
             let originals: Vec<_> = b
                 .said
@@ -162,37 +181,175 @@ impl PgView {
                 .iter()
                 .map(|r| r.get(0))
                 .collect();
-            let mut inserted = touched.clone();
-            inserted.extend(b.said.iter().map(|(line, _)| json!(line.source)));
-            let rows = tx
-                .query(
-                    include_str!("propagate.sql"),
-                    &[&owner, &inserted, &withdrawn],
-                )
-                .await
-                .map_err(unsure)?;
-            touched.extend(withdrawn);
-            touched.extend(rows.iter().map(|r| r.get::<_, Value>(0)));
-            predecessors.extend(rows.iter().filter_map(|r| r.get::<_, Option<Value>>(1)));
-        }
-        if has_edges {
-            touched.extend(b.verdicts.iter().map(|(n, _)| record(*n)));
-            refresh(&tx, &owner, &touched, &predecessors).await?;
-            if falls {
-                tx.execute(
-                    "SELECT psyche_recall.erase_verdicts($1,$2)",
-                    &[&owner, &touched],
-                )
-                .await
-                .map_err(unsure)?;
-            }
-        }
+            touched.extend(b.said.iter().map(|(line, _)| json!(line.source)));
+            Some(withdrawn)
+        } else {
+            None
+        };
+        reconcile(&tx, &owner, touched, withdrawn, has_edges).await?;
         tx.execute(
             "UPDATE psyche_recall.marks SET record=$2,withdrawal=$3 WHERE owner=$1",
             &[&owner, &number(b.upto.record)?, &number(b.upto.withdrawal)?],
         )
         .await
         .map_err(unsure)?;
-        tx.commit().await.map_err(unsure)
+        tx.commit().await.map_err(unsure)?;
+        Ok(true)
     }
+
+    pub(super) async fn retire_sources(
+        &self,
+        owner: String,
+        expected: Mark,
+        sources: &[Ref],
+    ) -> Result<bool, Unsure> {
+        let mut client = self.pool.get().await.map_err(unsure)?;
+        let tx = client.transaction().await.map_err(unsure)?;
+        let row = tx.query_one(LOCK, &[&owner]).await.map_err(unsure)?;
+        if mark(&row)? != expected {
+            tx.rollback().await.map_err(unsure)?;
+            return Ok(false);
+        }
+        let mut originals = Vec::new();
+        let mut records = Vec::new();
+        for source in sources {
+            let r = json!(source);
+            if let Some(n) = source
+                .id
+                .strip_prefix("record:")
+                .and_then(|s| s.parse().ok())
+                && record(n) == r
+            {
+                records.push(r);
+            } else {
+                originals.push(r);
+            }
+        }
+        retire(&tx, &owner, originals, records).await?;
+        tx.commit().await.map_err(unsure)?;
+        Ok(true)
+    }
+}
+
+async fn reconcile_stretches(
+    tx: &Transaction<'_>,
+    owner: &str,
+    delta: &JournalDelta,
+) -> Result<(), Unsure> {
+    let ids: Vec<_> = delta.revisions.keys().collect();
+    let rows = tx
+        .query(
+            "SELECT ref,body->'stretch' FROM psyche_recall.docs
+         WHERE owner=$1 AND seq IS NULL AND NOT fallen AND body#>>'{stretch,id}'=ANY($2)",
+            &[&owner, &ids],
+        )
+        .await
+        .map_err(unsure)?;
+    let mut retired = Vec::new();
+    let mut kept = Vec::new();
+    for row in rows {
+        let line: Ref = serde_json::from_value(row.get(0)).map_err(unsure)?;
+        let stretch: Ref = serde_json::from_value(row.get(1)).map_err(unsure)?;
+        if delta.superseded(&line, &stretch)? {
+            retired.push(json!(line));
+        } else if let Some(current) = delta.origins.get(&line)
+            && current != &stretch
+        {
+            kept.push(json!({"line":line,"stretch":current}));
+        }
+    }
+    if !retired.is_empty() {
+        retire(tx, owner, retired, vec![]).await?;
+    }
+    if !kept.is_empty() {
+        tx.execute(
+            "UPDATE psyche_recall.docs d SET body=jsonb_set(d.body,'{stretch}',s.stretch)
+             FROM jsonb_to_recordset($2) AS s(line jsonb,stretch jsonb)
+             WHERE d.owner=$1 AND d.ref=s.line AND NOT d.fallen",
+            &[&owner, &Value::Array(kept)],
+        )
+        .await
+        .map_err(unsure)?;
+    }
+    Ok(())
+}
+
+// A stale follower may have read the journal before another writer delivered
+// a higher revision. Compare under the owner lock, including equal-mark fills.
+pub(super) async fn retire_older<'a>(
+    tx: &Transaction<'_>,
+    owner: &str,
+    lines: impl Iterator<Item = &'a Said>,
+) -> Result<(), Unsure> {
+    let ids: Vec<_> = lines.map(|line| &line.source.id).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let rows = tx.query(
+        "SELECT ref FROM (
+             SELECT ref, row_number() OVER (PARTITION BY ref->>'id' ORDER BY ref->'revision' DESC) AS rank
+             FROM psyche_recall.docs
+             WHERE owner=$1 AND seq IS NULL AND NOT fallen AND ref->>'id'=ANY($2)
+         ) revisions WHERE rank > 1", &[&owner, &ids]
+    ).await.map_err(unsure)?;
+    if !rows.is_empty() {
+        retire(tx, owner, rows.iter().map(|r| r.get(0)).collect(), vec![]).await?;
+    }
+    Ok(())
+}
+
+async fn retire(
+    tx: &Transaction<'_>,
+    owner: &str,
+    originals: Vec<Value>,
+    mut records: Vec<Value>,
+) -> Result<(), Unsure> {
+    if !originals.is_empty() {
+        let cited = tx
+            .query(include_str!("retire.sql"), &[&owner, &originals])
+            .await
+            .map_err(unsure)?;
+        records.extend(cited.iter().map(|r| r.get::<_, Value>(0)));
+    }
+    if !records.is_empty() {
+        reconcile(tx, owner, Vec::new(), Some(records), true).await?;
+    }
+    Ok(())
+}
+
+// Refresh surviving endpoints before erasing comparisons. Even an empty
+// withdrawal delta must check new rows against earlier losses.
+async fn reconcile(
+    tx: &Transaction<'_>,
+    owner: &str,
+    mut touched: Vec<Value>,
+    withdrawn: Option<Vec<Value>>,
+    has_edges: bool,
+) -> Result<(), Unsure> {
+    let mut predecessors = Vec::new();
+    let falls = withdrawn.is_some();
+    if let Some(withdrawn) = withdrawn {
+        let rows = tx
+            .query(
+                include_str!("propagate.sql"),
+                &[&owner, &touched, &withdrawn],
+            )
+            .await
+            .map_err(unsure)?;
+        touched.extend(withdrawn);
+        touched.extend(rows.iter().map(|r| r.get::<_, Value>(0)));
+        predecessors.extend(rows.iter().filter_map(|r| r.get::<_, Option<Value>>(1)));
+    }
+    if has_edges {
+        refresh(tx, owner, &touched, &predecessors).await?;
+        if falls {
+            tx.execute(
+                "SELECT psyche_recall.erase_verdicts($1,$2)",
+                &[&owner, &touched],
+            )
+            .await
+            .map_err(unsure)?;
+        }
+    }
+    Ok(())
 }

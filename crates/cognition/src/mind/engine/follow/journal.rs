@@ -13,6 +13,7 @@ pub(super) struct Position {
     session: String,
     start: u64,
     end: u64,
+    pub(super) lines: std::sync::Arc<[Ref]>,
 }
 
 /// Past has no cursor. Discard indexed revisions a page at a time while
@@ -52,7 +53,7 @@ fn past_time(epoch: Moment, at: psyche_outlets::At) -> Moment {
     Moment(epoch.0.saturating_add_unsigned(at.0))
 }
 
-fn convert(
+pub(super) fn convert(
     owner: &Owner,
     person_label: &str,
     epoch: Moment,
@@ -134,6 +135,7 @@ impl Engine {
                     session,
                     start,
                     end: *place,
+                    lines: lines.iter().map(|l| l.source.clone()).collect(),
                 },
             );
             if let Some(new) = fresh.as_deref_mut() {

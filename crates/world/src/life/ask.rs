@@ -84,7 +84,7 @@ pub(super) fn points_in_time(text: &str) -> bool {
 }
 
 /// Whether `new` is `old` read `days` later: a word for a day is still there or moved by that
-/// many days, and every other character is the same.
+/// many days, all of them alike, and every other character is the same.
 pub(super) fn only_the_day_moved(old: &str, new: &str, days: i128) -> bool {
     const DAYS: [(&str, i128); 13] = [
         ("그저께", -2),
@@ -117,9 +117,17 @@ pub(super) fn only_the_day_moved(old: &str, new: &str, days: i128) -> bool {
     }
     let (mut a, mut b) = (old, new);
     let (mut last, mut sentence) = (None::<char>, true);
+    // With some words moved and others not, nobody can tell which day the others mean.
+    let (mut moved, mut stays) = (false, false);
     while let Some(c) = a.chars().next() {
         let ascii = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
-        let apostrophe = matches!(c, '\'' | '’') && ascii(last) && ascii(a.chars().nth(1));
+        let end = &a[c.len_utf8()..];
+        let end = &end[..end
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(end.len())];
+        let apostrophe = matches!(c, '\'' | '’')
+            && ascii(last)
+            && ["s", "t", "d", "m", "re", "ve", "ll"].contains(&end);
         // From the first quote or bracket on it may be a label, and where that ends is anyone's
         // guess. A capital within a sentence belongs to one too.
         if !(apostrophe || c.is_alphanumeric() || c.is_whitespace() || ",.!?;:-~…·".contains(c))
@@ -144,8 +152,10 @@ pub(super) fn only_the_day_moved(old: &str, new: &str, days: i128) -> bool {
             }
             (a, b) = (after, rest);
             (last, sentence) = (is.chars().last(), false);
+            moved = true;
             continue;
         }
+        stays |= day(a).is_some() && !last.is_some_and(char::is_alphanumeric);
         if !b.starts_with(c) {
             return false;
         }
@@ -153,23 +163,29 @@ pub(super) fn only_the_day_moved(old: &str, new: &str, days: i128) -> bool {
         sentence = matches!(c, '.' | '!' | '?') || (sentence && c.is_whitespace());
         last = Some(c);
     }
-    a == b
+    for (i, _) in a.char_indices() {
+        let before = a[..i].chars().last().or(last);
+        stays |= day(&a[i..]).is_some() && !before.is_some_and(char::is_alphanumeric);
+    }
+    a == b && !(moved && stays)
 }
 
 /// Without the note `dated` adds, for words a model copied from what it was shown.
 pub(super) fn undated(text: &str) -> String {
-    renoted(text, |_, _| String::new())
+    renoted(text, |_, _, _| String::new())
 }
 
 /// The text as the one it is about tells it at `now`. A note of this very day says nothing new,
 /// and that a thing was written down is no part of their life.
 pub(super) fn as_told(setting: &Setting, text: &str, now: Ms) -> String {
     let today = setting.stamp(now);
-    renoted(text, |before, note| {
+    renoted(text, |before, note, rest| {
         let day = note.rsplit_once(' ').map_or(note, |(day, _)| day);
         if !today.starts_with(day) {
             format!(" (As of {day}.)")
-        } else if before.ends_with(char::is_alphanumeric) {
+        } else if before.ends_with(char::is_alphanumeric)
+            && !rest.starts_with(|c: char| ",.!?;:".contains(c))
+        {
             ".".into()
         } else {
             String::new()
@@ -177,8 +193,9 @@ pub(super) fn as_told(setting: &Setting, text: &str, now: Ms) -> String {
     })
 }
 
-/// Puts what `show` makes of the words before it and its stamp in place of every such note.
-fn renoted(text: &str, show: impl Fn(&str, &str) -> String) -> String {
+/// Puts what `show` makes of the words before it, its stamp and the words after it in place of
+/// every such note.
+fn renoted(text: &str, show: impl Fn(&str, &str, &str) -> String) -> String {
     const WEEK: [&str; 7] = [
         "Monday",
         "Tuesday",
@@ -189,12 +206,11 @@ fn renoted(text: &str, show: impl Fn(&str, &str) -> String) -> String {
         "Sunday",
     ];
     let date = |text: &str| {
-        let shape = text.len() == 10
-            && text.bytes().enumerate().all(|(i, b)| match i {
-                4 | 7 => b == b'-',
-                _ => b.is_ascii_digit(),
-            });
-        shape && ("01"..="12").contains(&&text[5..7]) && ("01"..="31").contains(&&text[8..])
+        let parts: Vec<_> = text.split('-').collect();
+        matches!(parts[..], [y, m, d] if y.len() >= 4
+            && [y, m, d].iter().all(|n| n.bytes().all(|b| b.is_ascii_digit()))
+            && m.len() == 2 && ("01"..="12").contains(&m)
+            && d.len() == 2 && ("01"..="31").contains(&d))
     };
     let stamp = |note: &str| {
         let parts: Vec<_> = note.strip_suffix('.').unwrap_or(note).split(' ').collect();
@@ -209,13 +225,14 @@ fn renoted(text: &str, show: impl Fn(&str, &str) -> String) -> String {
             Some((note, rest)) => {
                 let apart = plain.ends_with(char::is_whitespace);
                 plain.truncate(plain.trim_end().len());
-                let shown = show(&plain, note);
+                let shown = show(&plain, note, rest);
                 plain.push_str(&shown);
                 if plain.is_empty() {
                     plain.push_str(rest.trim_start());
                 } else {
                     // The words on both sides stay two.
-                    let next = rest.chars().next().is_some_and(char::is_alphanumeric);
+                    let next =
+                        rest.starts_with(|c: char| !c.is_whitespace() && !",.!?;:".contains(c));
                     plain.extend((apart && next).then_some(' '));
                     plain.push_str(rest);
                 }

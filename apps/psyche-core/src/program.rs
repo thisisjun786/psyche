@@ -44,6 +44,14 @@ impl From<io::Error> for Failure {
     }
 }
 
+/// Only direct, standalone words can authorize offline withdrawal.
+pub fn local_forget(parts: &[cli::Input]) -> Option<&str> {
+    match parts {
+        [cli::Input::Text(text)] if crate::forget::parse(text).is_some() => Some(text),
+        _ => None,
+    }
+}
+
 pub enum Start {
     Either,
     Resume,
@@ -259,8 +267,7 @@ pub fn execute(
         }
     };
     if matches!(mode, Mode::Run { .. })
-        && let [cli::Input::Text(text)] = parts.as_slice()
-        && crate::forget::parse(text).is_some()
+        && let Some(text) = local_forget(&parts)
     {
         let event = backend.forget(&dir, options.session.as_deref(), text)?;
         mode.emit(&event, out, err)?;

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 mod numbers;
 mod streaming;
-pub use streaming::{continues_line, undecided_start};
+pub use streaming::{continues_line, discardable_prefix, undecided_start};
 
 pub use numbers::luhn;
 
@@ -491,9 +491,21 @@ fn looks_secret(value: &str) -> bool {
 const FIELD_NAME: &str = r"[A-Za-z_][A-Za-z0-9_.\-]*";
 /// A field name in quotes that holds Korean.
 const KOREAN_NAME: &str = r"[A-Za-z0-9_. \-\p{Hangul}]*\p{Hangul}[A-Za-z0-9_.\-]*";
-/// The anchor and the tag YAML allows before a value: `&name`, `!!str`. A value without quotes is not looked for behind
-/// them: `!secret name` and `&str` are no secrets.
+/// Any tag or anchor may introduce a quoted scalar.
 const YAML_MARK: &str = r"(?:[&!][A-Za-z0-9_./!-]*|!<[^\s<>]*>)";
+
+// Without quotes, only a built-in scalar tag identifies a value. An anchor
+// also needs a line ending, since a Rust borrow can look like an anchor.
+const SCALAR_TAG: &str = r"!!(?:str|bool|int|float|null|binary|timestamp)";
+static YAML_SCALAR: LazyLock<Regex> = LazyLock::new(|| {
+    let anchor = r"&[A-Za-z0-9_.-]+";
+    let marks = format!(r"{SCALAR_TAG}(?:[ \t]+{anchor})?|{anchor}(?:[ \t]+{SCALAR_TAG})?");
+    let name = format!(r#"["']?(?P<name>{FIELD_NAME}|{KOREAN_NAME})["']?"#);
+    let word = r#"[^=!&*#\s,;|"'{}\[\]][^\s,;|"'{}\[\]]*"#;
+    Regex::new(&format!(
+        r"(?m)^(?:\d+\|)?[ \t]*(?:-[ \t]+)?{name}[ \t]*:[ \t]+(?P<marks>{marks})[ \t]+(?P<value>{word})(?:[ \t]*\r?$|(?P<more>[ \t,;]))"
+    )).unwrap()
+});
 
 /// A field with its value in quotes: the pattern of a closed value, and of one no quote closes before the text ends.
 struct Quoted {
@@ -560,10 +572,18 @@ fn masked_last(text: String) -> String {
         Cow::Owned(masked) => masked,
         Cow::Borrowed(_) => text,
     };
-    match SENDGRID_REST.replace_all(&text, "$1") {
+    let text = match SENDGRID_REST.replace_all(&text, "$1") {
         Cow::Owned(masked) => masked,
         Cow::Borrowed(_) => text,
+    };
+    // The tagged word may itself introduce a code, bearer token or field.
+    // Mask those values before replacing the word that identifies them.
+    if text.contains(['!', '&'])
+        && let Cow::Owned(masked) = mask_fields(&text, &YAML_SCALAR, true)
+    {
+        return masked;
     }
+    text
 }
 
 /// The second part of a SendGrid key behind the mask of its first.
@@ -659,16 +679,16 @@ fn code_phrases(text: &str) -> Cow<'_, str> {
 // A leading Hangul syllable is allowed before the password words (`임시비밀번호`) but not before the bare `키`, which ends `스키`.
 // 토큰 is a hint: in Korean AI talk it also counts model tokens (`토큰 3000개`).
 const KOREAN_PASSWORD: &str = r"비밀\s?번호|비번|암호|패스워드";
-const KOREAN_SECRET: &str = r"패스코드|(?:핀|pin)\s?(?:번호|코드)|api\s?키";
-const KOREAN_HINT: &str = r"토큰|인증\s?키|비밀\s?키|시크릿(?:\s?키)?|(?:^|[^\p{Hangul}])키";
+const KOREAN_SECRET: &str =
+    r"패스코드|(?:핀|pin)\s?(?:번호|코드)|api\s?키|(?:^|[^\p{Hangul}])(?:개인|액세스|인증)\s?키";
+const KOREAN_HINT: &str = r"토큰|비밀\s?키|시크릿(?:\s?키)?|(?:^|[^\p{Hangul}])(?:키|자격\s?증명)";
 // A sign-in code; a booking's 확인번호 and a card payment's 승인번호 are work text. ASCII bound as in CODE_PHRASE.
-const KOREAN_CODE: &str =
-    r"인증\s?(?:번호|코드)|보안\s?코드|일회용\s?(?:번호|코드)|(?-u:\b)otp(?:\s?(?:번호|코드))?";
+const KOREAN_CODE: &str = r"인증\s?(?:번호|코드)|보안\s?코드|(?:^|[^\p{Hangul}])로그인\s?코드|일회용\s?(?:번호|코드)|(?-u:\b)otp(?:\s?(?:번호|코드))?";
 
 static KOREAN_LABEL: LazyLock<Regex> = LazyLock::new(|| {
     // The value is an ASCII run so a particle after it (`hunter2야`) stays outside.
     Regex::new(&format!(
-        r#"(?i)(?:(?P<secret>{KOREAN_PASSWORD}|{KOREAN_SECRET})|(?P<code>{KOREAN_CODE})|(?P<hint>{KOREAN_HINT}))(?:은|는|이|가)?(?:\s*[:=：]\s*|\s+)["'“‘]?(?P<value>[^\s\p{{Hangul}},;&|"'”’]+)"#
+        r#"(?i)(?P<name>{KOREAN_PASSWORD}|{KOREAN_SECRET}|{KOREAN_CODE}|{KOREAN_HINT})(?:은|는|이|가)?(?:\s*(?P<sep>[:=：])\s*|\s+)(?P<quote>["'“‘])?(?P<value>[^\s\p{{Hangul}},;&|"'”’]+)"#
     ))
     .unwrap()
 });
@@ -679,14 +699,29 @@ fn korean_labels(text: &str) -> Cow<'_, str> {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
         let val = value.as_str().trim_end_matches(['.', '!', '?']);
-        let label = if caps.name("secret").is_some() {
-            Label::Secret
-        } else if caps.name("code").is_some() {
-            Label::Code
-        } else {
-            Label::Hint
+        let name = &caps["name"];
+        let Some(field) = Field::of(name) else {
+            return whole.as_str().to_owned();
         };
-        if !masks(Some(label), val, false) || clock(val) {
+        // A space alone can introduce a parenthesis or a term like "개인 키 PEM 파일".
+        let assigned = caps.name("sep").is_some();
+        let prose = !assigned
+            && name.ends_with('키')
+            && caps.name("quote").is_none()
+            && (val.chars().all(|c| !c.is_alphanumeric())
+                || (val.bytes().all(|b| b.is_ascii_uppercase())
+                    && text[value.end()..]
+                        .trim_start_matches([' ', '\t'])
+                        .starts_with(|c: char| ('가'..='힣').contains(&c))));
+        let identifier = caps.name("quote").is_some()
+            && caps.name("sep").is_some_and(|sep| sep.as_str() == ":")
+            && readable_key(in_english(name).unwrap_or(name), val);
+        if prose
+            || identifier
+            || yaml_tag(text, value)
+            || clock(val)
+            || !masks(Some(field.label), val, assigned && field.password)
+        {
             return whole.as_str().to_owned();
         }
         let (start, end) = (
@@ -978,12 +1013,10 @@ fn closes_pair(text: &str, at: usize) -> bool {
 /// close a text of code, a value also holds no space and is no text between two quoted ones. Only a password can hold
 /// words or letters beyond ASCII: `appToken: "App token"` is a label.
 fn plain_value(text: &str, name: Match, start: usize, end: usize) -> bool {
-    // A word of a field's name, and one that holds Korean, as in `새 이름` or `회원 ID`.
-    const WORD: &str = r"[A-Za-z0-9_.\-\p{Hangul}]+";
     const KOREAN: &str = r"[A-Za-z0-9_.\-]*\p{Hangul}[A-Za-z0-9_.\-\p{Hangul}]*";
     static AFTER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r#"(?i)\A(?:[ \t]*(?:\r?\n|\r?\z|[,;&)\]}}"'`\\]|#|//)|[ \t]+(?:{FIELD_NAME}|(?:{WORD} )?{KOREAN}(?: {WORD})?|(?:one[ -]time|verification|security|login|access|auth)[ -]code)[ \t]*[:=])"#
+            r#"(?i)\A(?:[ \t]*(?:\r?\n|\r?\z|[,;&)\]}}"'`\\]|#|//)|[ \t]+(?:{FIELD_NAME}|{KOREAN}|one[ -]time[ -]code)[ \t]*[:=])"#
         ))
         .unwrap()
     });
@@ -1007,7 +1040,7 @@ fn plain_value(text: &str, name: Match, start: usize, end: usize) -> bool {
     if (spaced || !first.is_ascii()) && !named(called, "PASSWORD PASSWD PASS PW PASSCODE") {
         return false;
     }
-    if readable_key(name.as_str(), value) {
+    if readable_key(called, value) {
         return false;
     }
     let after = text[end..].trim_start_matches(['"', '\'']);
@@ -1017,7 +1050,27 @@ fn plain_value(text: &str, name: Match, start: usize, end: usize) -> bool {
     let password = named(called, "PASSWORD PASSWD PASS PW PASSCODE PIN");
     let ends = after.starts_with(['.', '!', '?', '<', '*'])
         || value.contains(|c: char| c.is_ascii_digit());
-    AFTER.is_match(after) || (!spaced && (looks_secret(value) || (password && ends)))
+    AFTER.is_match(after)
+        || two_word_field(after)
+        || (!spaced && (looks_secret(value) || (password && ends)))
+}
+
+// Two ordinary words before a colon can be prose ("error code: 401").
+// In either language, look for a quoted value, an ID or a known label.
+fn two_word_field(after: &str) -> bool {
+    static TWO_WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        let word = r"[A-Za-z0-9_.\-\p{Hangul}]+";
+        Regex::new(&format!(
+            r"\A[ \t]+(({word})[ \t]+({word}))[ \t]*[:=][ \t]*"
+        ))
+        .unwrap()
+    });
+    TWO_WORDS.captures(after).is_some_and(|c| {
+        after[c[0].len()..].starts_with(['"', '\''])
+            || c[3].eq_ignore_ascii_case("id")
+            || in_english(&c[1]).is_some()
+            || Field::of(&format!("{}_{}", &c[2], &c[3])).is_some()
+    })
 }
 
 /// Whether the quote at `quote` opens the value of the name at `name` on the line before, as in YAML: the name stands alone
@@ -1104,17 +1157,54 @@ fn opens_value(text: &str, at: usize) -> bool {
         && after.is_some_and(|c| !c.is_whitespace())
 }
 
+// A tag is not itself the value, even when the next character is an
+// anchor (normally a field separator) or the stream ends at the tag.
+fn yaml_tag(text: &str, value: Match) -> bool {
+    static BUILTIN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"\A{SCALAR_TAG}\z")).unwrap());
+    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m)\A[ \t]+(?:&[A-Za-z0-9_.-]+[ \t]+)?(?:["']|[A-Za-z0-9_./-]+(?:[ \t]*\r?$|[ \t]+#))"#)
+            .unwrap()
+    });
+    value.as_str().starts_with('!')
+        && text[..value.start()].trim_end().ends_with(':')
+        && (BUILTIN.is_match(value.as_str()) || REFERENCE.is_match(&text[value.end()..]))
+}
+
 fn mask_fields<'a>(text: &'a str, pattern: &Regex, reject_clock: bool) -> Cow<'a, str> {
     pattern.replace_all(text, |caps: &Captures| {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
         let (mut val, mut end) = (value.as_str(), value.end());
+        if yaml_tag(text, value)
+            || caps.name("marks").is_some_and(|m| {
+                matches!(m.as_str(), "&mut" | "&dyn")
+                    || (m.as_str().contains('&') && caps.name("more").is_some())
+            })
+        {
+            return whole.as_str().to_owned();
+        }
+        // A Korean particle stays outside a tagged value, as it does for
+        // an ordinary label. A word entirely in Hangul stays readable.
+        if caps.name("marks").is_some()
+            && let Some(at) = val.find(|c: char| ('가'..='힣').contains(&c))
+            && Field::of(&caps["name"]).is_some_and(|field| field.korean)
+        {
+            val = &val[..at];
+            end = value.start() + at;
+        }
         // Sentence punctuation at the end stays outside the value.
         if reject_clock && matches!(val.as_bytes().last(), Some(b'.' | b'!' | b'?')) {
             val = &val[..val.len() - 1];
             end -= 1;
         }
-        if !conceal(caps.name("name").unwrap().as_str(), val, reject_clock) {
+        // An earlier key rule can already have replaced the first part of
+        // a pair. A leading marker does not make the rest of a scalar safe.
+        let name = &caps["name"];
+        let partial = caps.name("marks").is_some()
+            && (1..val.len()).contains(&marker_len(val))
+            && Field::of(name).is_some();
+        if !partial && !conceal(name, val, reject_clock) {
             return whole.as_str().to_owned();
         }
         let (start, end) = (value.start() - whole.start(), end - whole.start());
@@ -1148,7 +1238,7 @@ fn conceal(name: &str, value: &str, reject_clock: bool) -> bool {
 struct Field {
     label: Label,
     password: bool,
-    /// Named in Korean as in [`KOREAN_LABEL`], which reads values in ASCII only: `"비밀번호": "필수"` stays.
+    /// A Korean label leaves Hangul text such as `"비밀번호": "필수"` readable.
     korean: bool,
 }
 
@@ -1168,6 +1258,8 @@ fn in_english(name: &str) -> Option<&'static str> {
         Some(_) => "PIN",
         None if caps.name("password").is_some() => "PASSWORD",
         None if caps.name("code").is_some() => "OTP",
+        None if name.trim_start_matches(|c: char| !c.is_alphanumeric()) == "키" => "KEY",
+        None if name.ends_with("증명") => "CREDENTIALS",
         None => "SECRET",
     })
 }
@@ -1185,7 +1277,12 @@ impl Field {
     }
 
     fn hides(self, value: &str) -> bool {
-        (!self.korean || value.is_ascii()) && masks(Some(self.label), value, self.password)
+        // Punctuation around an ASCII value does not make it Hangul text.
+        let eligible = !self.korean
+            || value.is_ascii()
+            || (value.contains(|c: char| c.is_ascii_alphanumeric())
+                && !value.contains(|c: char| !c.is_ascii() && c.is_alphanumeric()));
+        eligible && masks(Some(self.label), value, self.password)
     }
 }
 
@@ -1995,6 +2092,109 @@ mod tests {
     }
 
     #[test]
+    fn yaml_plain_scalars_keep_their_tag_and_anchor() {
+        for (input, expected) in [
+            ("password: !!str summer", "password: !!str {S}"),
+            ("'password': !!str summer, user: kim", "'password': !!str {S}, user: kim"),
+            ("  - token: &login abc123   \r\n", "  - token: &login {S}   \r\n"),
+            ("\"password\": &pw summer", "\"password\": &pw {S}"),
+            ("pin: !!int 4821", "pin: !!int {S}"),
+            ("password: &pw !!str summer", "password: &pw !!str {S}"),
+            ("password: !!str &pw summer", "password: !!str &pw {S}"),
+            ("비밀번호: !!str summer", "비밀번호: !!str {S}"),
+            ("비밀번호: !!str summer…", "비밀번호: !!str {S}"),
+            ("비밀번호: &login summer…", "비밀번호: &login {S}"),
+            ("- 개인 키: !!str summer", "- 개인 키: !!str {S}"),
+            ("7|로그인 코드: !!int 483921", "7|로그인 코드: !!int {S}"),
+            ("password: !Passw0rd & user: kim", "password: {S} & user: kim"),
+        ] {
+            assert_eq!(file_content(input, false), expected.replace("{S}", SECRET), "{input}");
+        }
+    }
+
+    #[test]
+    fn scalar_tags_keep_the_value_hidden_before_following_text() {
+        for name in ["password", "비밀번호", "개인 키", "private_key"] {
+            for rest in [" # comment", " in prose", "\t입니다", ". 다음 줄\r\n"] {
+                let input = format!("{name}: !!str summer{rest}");
+                assert_eq!(file_content(&input, false), format!("{name}: !!str {SECRET}{rest}"));
+            }
+        }
+        assert_eq!(file_content("로그인 코드: !!int 483921입니다.", false), format!("로그인 코드: !!int {SECRET}입니다."));
+        for input in [
+            "비밀번호: !!str 필수 항목",
+            "비밀번호: &login summer in prose",
+            "password: !!str &login summer # comment",
+            "password: &login !!str summer, id: 2",
+            "password: !secret name # reference",
+            "비밀번호: !secret name # reference",
+        ] {
+            assert_eq!(file_content(input, false), input, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_tagged_word_can_also_introduce_another_secret() {
+        for name in ["password", "비밀번호"] {
+            for (value, expected) in [
+                ("verification code is 000000!", "{S} code is {S}!"),
+                ("Bearer a1B2c3D4e5F6g7H8i9J0", "{S} {S}"),
+                ("password: summer", "{S} {S}"),
+            ] {
+                let input = format!("{name}: !!str {value}");
+                let expected = format!("{name}: !!str {}", expected.replace("{S}", SECRET));
+                assert_eq!(file_content(&input, false), expected, "{input}");
+                assert_eq!(stored(&input), expected, "{input}");
+            }
+        }
+    }
+
+    #[test]
+    fn yaml_scalars_hide_both_parts_of_a_key_pair() {
+        for name in ["key", "키", "비밀번호"] {
+            for mark in ["!!str", "&login", "!!str &login", "&login !!str"] {
+                let lead = format!("{name}: {mark} ");
+                for prefix in ["ASIA", "AKIA", "ghp_"] {
+                    for body in ["A1".repeat(8), "A".repeat(16)] {
+                        let input = format!("{lead}{prefix}{body}:test-tail");
+                        assert_eq!(file_content(&input, false), format!("{lead}{SECRET}"));
+                        assert_eq!(stored(&input), format!("{lead}{SECRET}"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn yaml_references_and_code_are_not_plain_scalars() {
+        for input in [
+            "password: !secret name",
+            "Password: !Ref Name",
+            "password: !vault value",
+            "password: !!custom value",
+            "password: !!map value",
+            "password: &pw !secret name",
+            "password: !Ref &pw Name",
+            "password: &pw value, user: kim",
+            "password: &pw some prose here",
+            "password: &pw",
+            "password: !!str",
+            "token: &str",
+            "const SELECT_RUN_PIN: &str =",
+            "fn use_it(token: &str) -> Result<()>",
+            "fn use_it(token: &mut String, key: &dyn Name) {}",
+            "fn use_it(\n    token: &mut String\n) {}",
+            "const PIN: &str = \"SELECT 1\";",
+            "title: !!str summer",
+            "비밀번호: !secret name",
+            "비밀번호: !!str 필수",
+            "비밀번호: &login 여름",
+        ] {
+            assert_eq!(file_content(input, false), input, "{input}");
+        }
+    }
+
+    #[test]
     fn an_anchor_or_a_tag_stands_after_a_quoted_name_too() {
         for (text, masked) in [
             ("\"password\": &pw \"hunter2\"", "\"password\": &pw \"{S}\""),
@@ -2159,6 +2359,98 @@ mod tests {
             "비밀번호 규칙: \"two words\"",
         ] {
             assert_eq!(file_content(text, false), text);
+        }
+    }
+
+    #[test]
+    fn korean_labels_preserve_prose_and_mask_values_before_punctuation() {
+        for value in ["summer…", "summer👍", "「summer」"] {
+            assert_eq!(file_content(&format!("비밀번호: {value}"), false), format!("비밀번호: {SECRET}"));
+        }
+        assert_eq!(file_content("비밀번호: !hunter2 입니다", false), format!("비밀번호: {SECRET} 입니다"));
+        for input in [
+            "개인 키 (선택)", "액세스 키 (필수)", "인증 키 [옵션]",
+            "액세스 키 ID를 입력하세요", "개인 키 PEM 파일을 저장하세요",
+        ] {
+            assert_eq!(file_content(input, false), input);
+        }
+    }
+
+    #[test]
+    fn korean_password_paths_need_an_assignment() {
+        for name in ["password", "비밀번호", "비밀 번호", "비번", "암호", "패스워드"] {
+            for separator in [": ", "="] {
+                let field = format!("{name}{separator}");
+                assert_eq!(stored(&format!("{field}/summer")), format!("{field}{SECRET}"));
+            }
+            let prose = format!("{name} /etc/example 경로를 확인하세요");
+            assert_eq!(stored(&prose), prose);
+        }
+    }
+
+    #[test]
+    fn korean_sign_in_and_credential_names_match_english() {
+        for (english, korean, value) in [
+            ("login code", "로그인 코드", "483921"),
+            ("login_code", "로그인코드", "483921"),
+            ("credentials", "자격 증명", "a1BC23delta"),
+            ("credentials", "자격증명", "a1BC23delta"),
+        ] {
+            for name in [english, korean] {
+                assert_eq!(file_content(&format!("{name}: {value}"), false), format!("{name}: {SECRET}"));
+                let ordinary = format!("{name}: enabled");
+                assert_eq!(file_content(&ordinary, false), ordinary);
+            }
+        }
+    }
+
+    #[test]
+    fn korean_owned_keys_match_english_with_or_without_a_space() {
+        for (english, korean) in [
+            ("private_key", "개인 키"),
+            ("access_key", "액세스 키"),
+            ("auth_key", "인증 키"),
+        ] {
+            for name in [english, korean, &korean.replace(' ', "")] {
+                for val in ["summer", "\"summer\""] {
+                    let input = format!("{name}: {val}");
+                    assert_eq!(file_content(&input, false), input.replace("summer", SECRET), "{input}");
+                }
+                assert_eq!(stored_json(&serde_json::json!({name: "summer"})), serde_json::json!({name: SECRET}));
+            }
+        }
+        for input in [
+            "스키: abc123xyz", "쿠키: abc123xyz", "일개인키: summer", "개인 키워드: hello",
+            "확인 코드: 483921", "확인번호: 483921", "토큰: 3000개", "개인 키: 필수",
+        ] {
+            assert_eq!(file_content(input, false), input);
+        }
+    }
+
+    #[test]
+    fn korean_plain_keys_keep_the_same_readable_identifiers_as_english() {
+        for name in ["key", "키"] {
+            let readable = format!("{name}: \"request-12\"");
+            assert_eq!(file_content(&readable, false), readable);
+            assert_eq!(file_content(&format!("({readable})"), false), format!("({readable})"));
+            let random = format!("{name}: \"a1BC23delta\"");
+            assert_eq!(file_content(&random, false), format!("{name}: \"{SECRET}\""));
+        }
+    }
+
+    #[test]
+    fn korean_and_english_two_word_fields_need_the_same_evidence() {
+        for phrase in ["error code: 401", "오류 code: 401", "오류 코드: 401", "country code: KR", "국가 코드: KR"] {
+            let text = format!("token: \"access\" {phrase}");
+            assert_eq!(file_content(&text, false), text);
+        }
+        for field in ["회원 ID: \"kim\"", "member ID: \"kim\"", "회원 ID: kim", "member ID: kim"] {
+            let text = format!("token: \"access\" {field}");
+            assert_eq!(file_content(&text, false), text.replace("access", SECRET));
+        }
+        for name in ["로그인 코드", "login code"] {
+            let text = format!("token: \"access\" {name}: 483921");
+            assert_eq!(file_content(&text, false), format!("token: \"{SECRET}\" {name}: {SECRET}"));
         }
     }
 

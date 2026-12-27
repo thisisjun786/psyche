@@ -60,6 +60,73 @@ fn verification_values_never_appear_before_the_writer_masks_them() {
 }
 
 #[test]
+fn yaml_and_korean_fields_stay_decidable_across_every_split() {
+    for input in [
+        "password: !!str summer\n",
+        "token: &login abc123\r\n",
+        "password: !!str &pw summer\n",
+        "password: &pw\n  \"summer\"\n",
+        "\"password\":\u{a0}!!str &pw\r\n  \"summer\"\n",
+        "password: !<tag:example.org:str>\n  \"summer\"\n",
+        "\"password\":\n  !<tag:yaml.org,2002:str>\n  \"summer\"\n",
+        "\"password\":\n  !!str\n  \"summer\"\n",
+        "\"password\": &K\n  \"summer\"\n",
+        "1|\"password\":\n2|&pw\n  \"summer\"\n",
+        "\"password\": !\n  \"summer\"\n",
+        "\"password\": &pw\n2|!!str\n  \"summer\"\n",
+        "key: !!str a1BC23delta\n",
+        "token: &pw one more word\n",
+        "fn f(token: &mut String, key: &dyn Name) {}\n",
+        "password: !secret name\n",
+        "비밀 번호: !secret name\n",
+        "password: !Ref &pw Name\n",
+        "비밀번호: !hunter2 입니다\n",
+        "비밀번호: /summer\n",
+        "개인 키: summer\n",
+        "로그인 코드: 483921\n",
+        "로그인\n코드: 483921\n",
+        "개인\n키: summer\n",
+        "액세스\n키: summer\n",
+        "자격\n증명: abc123xyz\n",
+        "개인 키 PEM 파일\n",
+        "액세스 키 ID를 입력하세요\n",
+        "비밀번호: summer…\n",
+        "비밀번호: !!str summer…\n",
+        "비밀번호: !!str summer # comment\n",
+        "비밀번호: !!str verification code is 000000!\n",
+        "password: !!str verification code is 000000!\n",
+        "password: !!str summer in prose\n",
+        "로그인 코드: !!int 483921입니다.\n",
+        "비밀번호: &login summer in prose\n",
+        "비밀번호: &login summer…\n",
+        "password=demo,rest&x=1",
+        "token: \"access\" 회원 이름: \"kim\"",
+        "token: \"access\" member name: \"kim\"",
+        "token: \"access\" 오류 code: 401",
+    ] {
+        let mut chars = vec![];
+        for (at, ch) in input.char_indices() {
+            compare(input, &[], &[&input[..at], &input[at..]]);
+            chars.push(&input[at..at + ch.len_utf8()]);
+        }
+        compare(input, &[], &chars);
+    }
+}
+
+#[test]
+fn a_split_key_pair_in_a_tagged_field_has_no_visible_tail() {
+    for lead in ["key: !!str ", "키: &login ", "비밀번호: !!str &login "] {
+        for prefix in ["ASIA", "AKIA", "ghp_"] {
+            let input = format!("{lead}{prefix}{}:test-tail\n", "A1".repeat(8));
+            assert_eq!(stored(&input, &[]), format!("{lead}«redacted-secret»\n"));
+            for (at, _) in input.char_indices() {
+                compare(&input, &[], &[&input[..at], &input[at..]]);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_masked_newline_cannot_separate_touching_hidden_values() {
     let hidden = ["first\n", "second"].map(String::from);
     compare("first\nsecond!", &hidden, &["first\n", "second!"]);
@@ -109,6 +176,84 @@ fn gated_reader_gets_each_decided_delta() {
         stream.push("https://example.org/path/"),
         "https://example.org/path/"
     );
+    assert_eq!(stream.finish(), "");
+}
+
+#[test]
+fn standalone_punctuation_does_not_join_the_next_line() {
+    for heading in ["", "Résumé : "] {
+        let line = format!("{heading}{}Bravo\u{202f}!\n", "Bonjour. ".repeat(60));
+        let mut stream = StreamingMasker::new(vec![]);
+        assert_eq!(stream.push(&line), line);
+        assert_eq!(stream.push("OK.\n"), "OK.\n");
+        assert_eq!(stream.finish(), "");
+    }
+}
+
+#[test]
+fn long_decided_lines_keep_streaming_across_short_deltas() {
+    for hidden in [vec![], vec!["violet meadow".into()]] {
+        let mut stream = StreamingMasker::new(hidden);
+        assert_eq!(stream.push("Summary: "), "Summary: ");
+        for _ in 0..100 {
+            assert_eq!(stream.push("ordinary prose "), "ordinary prose ");
+        }
+        assert_eq!(stream.push("gh"), "");
+        assert_eq!(
+            stream.push("p_12345678901234 done!"),
+            "«redacted:ghp_…» done!"
+        );
+        assert_eq!(stream.finish(), "");
+    }
+}
+
+#[test]
+fn trimming_long_prose_preserves_overlapping_code_labels() {
+    for heading in ["Summary: ", "Summary "] {
+        let prefix = format!(
+            "{heading}{}confirmation code is security code is ",
+            "ordinary prose ".repeat(6)
+        );
+        let suffix = "verification code is 000000!";
+        let input = format!("{prefix}{suffix}");
+        for hidden in [vec![], vec!["violet meadow".into()]] {
+            assert!(stored(&input, &hidden).ends_with("verification code is «redacted-secret»!"));
+            compare(&input, &hidden, &[&prefix, suffix]);
+        }
+    }
+}
+
+#[test]
+fn trimming_prose_does_not_create_a_yaml_field_at_the_start_of_a_line() {
+    for heading in ["Summary: ", "Summary! ", "Summary "] {
+        let prefix = format!("{heading}{}", "ordinary prose ".repeat(8));
+        for suffix in [
+            "비밀번호: !!str verification code is 000000!\n",
+            "비밀번호: !!str summer\n",
+        ] {
+            let input = format!("{prefix}{suffix}");
+            for hidden in [vec![], vec!["violet meadow".into()]] {
+                compare(&input, &hidden, &[&prefix, suffix]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_masked_value_does_not_delay_decided_text_after_it() {
+    let secret = format!("start{}", "violet".repeat(128));
+    let mut stream = StreamingMasker::new(vec![secret.clone()]);
+    assert_eq!(stream.push(&secret[..600]), "");
+    assert_eq!(stream.push(&secret[600..]), "«redacted-secret»");
+    assert_eq!(stream.push(" more words "), " more words ");
+    assert_eq!(stream.finish(), "");
+
+    let mut stream = StreamingMasker::new(vec![]);
+    assert_eq!(stream.push("password=\""), "password=\"");
+    for _ in 0..100 {
+        assert_eq!(stream.push("sample"), "");
+    }
+    assert_eq!(stream.push("\" done!"), "«redacted-secret»\" done!");
     assert_eq!(stream.finish(), "");
 }
 

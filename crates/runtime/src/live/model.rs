@@ -5,6 +5,7 @@ use super::{
     *,
 };
 use psyche_loop::{Event as Input, ModelError as Failure};
+use psyche_record::StreamingMasker;
 use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
 impl Driver {
     pub(super) async fn prepare(&mut self, attempt: u64) -> Result<(), Error> {
@@ -106,19 +107,29 @@ impl Driver {
             send.breakpoint.clone_from(&send.previous);
         }
         let feed = self.feed.clone();
-        // A configured value can span any number of provider deltas.
-        let stream_text = self.summary.is_none() && self.app.parts.hidden.is_empty();
+        let hidden = self
+            .summary
+            .is_none()
+            .then(|| self.app.parts.hidden.clone());
         let id = self.session.run();
         let cancel = self.cancel.clone();
         let host = self.app.private.clone();
         self.flight = Some(tokio::spawn(async move {
             let _person = host.person();
-            send.send(cancel, |s| {
-                if stream_text {
-                    feed.transient(id, EventKind::Text(s));
-                }
-            })
-            .await
+            let mut masker = hidden.map(StreamingMasker::new);
+            let mut shown = None;
+            let mut report = send
+                .send(cancel, |piece| {
+                    let Some(masker) = &mut masker else { return };
+                    let text = masker.push(&piece);
+                    shown.get_or_insert_with(String::new).push_str(&text);
+                    if !text.is_empty() {
+                        feed.transient(id, EventKind::Text(text));
+                    }
+                })
+                .await;
+            report.shown = shown;
+            report
         }));
         Ok(())
     }
@@ -169,10 +180,22 @@ impl Driver {
             })
             .collect();
         let end = report.answer.end.clone();
-        let preview = (!self.app.parts.hidden.is_empty()
-            && report.error.is_none()
-            && !report.text.is_empty())
-        .then(|| self.session.stored_text(&report.text));
+        // A finished block can replace or supply the deltas. Flush only the
+        // suffix the checked answer confirms, never a failed attempt's tail.
+        let tail = match report.shown {
+            _ if report.error.is_some() || report.text.is_empty() => None,
+            Some(shown) => self
+                .session
+                .stored_text(&report.text)
+                .strip_prefix(&shown)
+                .filter(|rest| !rest.is_empty())
+                .map(str::to_owned),
+            // Keep the existing block-only preview policy.
+            None if !self.app.parts.hidden.is_empty() => {
+                Some(self.session.stored_text(&report.text))
+            }
+            None => None,
+        };
         entries.push(Entry::Answer {
             request: number,
             attempt: try_no,
@@ -189,7 +212,7 @@ impl Driver {
             Input::Answered { attempt }
         };
         self.transition(event, entries).await?;
-        if let Some(text) = preview {
+        if let Some(text) = tail {
             self.feed
                 .transient(self.session.run(), EventKind::Text(text));
         }

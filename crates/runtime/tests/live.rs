@@ -38,12 +38,14 @@ type Responses = fn(usize) -> Vec<Result<Piece, ModelError>>;
 struct Script {
     format: Option<Format>,
     reader: Arc<Notify>,
+    wait_for_end: bool,
     sent: Mutex<Vec<Wire>>,
     responses: Option<Responses>,
 }
 
 struct Pieces {
     reader: Option<Arc<Notify>>,
+    wait_for_end: bool,
     pieces: std::vec::IntoIter<Result<Piece, ModelError>>,
 }
 
@@ -51,7 +53,9 @@ impl Answering for Pieces {
     fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
         Box::pin(async move {
             // The reader must see each delta before the model can finish.
-            if let Some(reader) = &self.reader {
+            if let Some(reader) = &self.reader
+                && (!self.wait_for_end || matches!(self.pieces.as_slice(), [Ok(Piece::End(_))]))
+            {
                 reader.notified().await;
             }
             self.pieces.next()
@@ -86,7 +90,9 @@ impl Model for Script {
             };
             let pieces = self.responses.unwrap_or(reply)(turn);
             Ok(Box::new(Pieces {
-                reader: self.responses.is_none().then(|| self.reader.clone()),
+                reader: (self.responses.is_none() || self.wait_for_end)
+                    .then(|| self.reader.clone()),
+                wait_for_end: self.wait_for_end,
                 pieces: pieces.into_iter(),
             }) as Box<dyn Answering>)
         })
@@ -487,6 +493,131 @@ async fn a_broken_tool_stream_retries_without_replaying_or_running_the_call() {
     let sent = model.sent.lock().unwrap();
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0], sent[1]);
+}
+
+#[tokio::test]
+async fn live_masking_releases_decided_text_before_end_and_flushes_once() {
+    for configured in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(Script {
+            wait_for_end: true,
+            responses: Some(|_| {
+                let mut pieces = vec![Ok(Piece::Text("Summary: ".into()))];
+                pieces.extend((0..64).map(|_| Ok(Piece::Text("ordinary prose ".into()))));
+                pieces.extend([
+                    Ok(Piece::Text("safe vio".into())),
+                    Ok(Piece::Text("let \t me".into())),
+                    Ok(Piece::Text("adow and gh".into())),
+                    Ok(Piece::Text("p_1234".into())),
+                    Ok(Piece::Text("5678901234 next! gh".into())),
+                    Ok(Piece::End(Stop::Done)),
+                ]);
+                pieces
+            }),
+            ..Script::default()
+        });
+        let mut parts = parts(&dir, model.clone());
+        let literal = if configured {
+            parts.hidden.push("violet meadow".into());
+            "«redacted-secret»"
+        } else {
+            "violet \t meadow"
+        };
+        let prose = "ordinary prose ".repeat(64);
+        let before_end = format!("Summary: {prose}safe {literal} and «redacted:ghp_…» next! ");
+        let expected = format!("{before_end}gh");
+        let live = Icarus::new(parts)
+            .open(key(), opening(), How::Create, None)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        live.say("first", Delivery::Immediate).await.unwrap();
+        let mut preview = String::new();
+        timeout(Duration::from_secs(3), async {
+            while preview != before_end {
+                let EventKind::Text(piece) = events.recv().await.unwrap().kind else {
+                    panic!("expected live text while End is blocked")
+                };
+                assert!(!piece.is_empty());
+                preview.push_str(&piece);
+                assert!(before_end.starts_with(&preview), "{preview:?}");
+            }
+            model.reader.notify_one();
+            loop {
+                match events.recv().await.unwrap().kind {
+                    EventKind::Text(piece) => preview.push_str(&piece),
+                    EventKind::Used(_) => {}
+                    EventKind::Ended { answer, .. } => {
+                        assert_eq!(preview, expected);
+                        assert_eq!(answer.as_deref(), Some(preview.as_str()));
+                        break;
+                    }
+                    other => panic!("unexpected event {other:?}"),
+                }
+            }
+        })
+        .await
+        .expect("the safe prefix must arrive before End");
+        live.close().await.unwrap();
+        let journal = std::fs::read_to_string(dir.path().join(key().name)).unwrap();
+        assert!(!journal.contains("12345678901234"));
+        if configured {
+            assert!(!journal.contains("violet"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_reply_drops_its_pending_prefix_before_a_block_only_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|turn| {
+        if turn == 1 {
+            vec![
+                Ok(Piece::Text("first vio".into())),
+                Ok(Piece::Block(Block::Call {
+                    id: "violet meadow".into(),
+                    item_id: None,
+                    tool: "lookup".into(),
+                    args: Json("{}".into()),
+                })),
+                Ok(Piece::End(Stop::Calls)),
+            ]
+        } else {
+            vec![
+                Ok(Piece::Block(Block::Text("retry violet meadow".into()))),
+                Ok(Piece::End(Stop::Done)),
+            ]
+        }
+    });
+    let mut parts = parts(&dir, model);
+    parts.hidden.push("violet meadow".into());
+    let live = Icarus::new(parts)
+        .open(key(), opening(), How::Create, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    let mut previews = vec![];
+    let mut rejected = false;
+    timeout(Duration::from_secs(5), async {
+        loop {
+            match events.recv().await.unwrap().kind {
+                EventKind::Text(text) => previews.push(text),
+                EventKind::Failure(reason) => rejected |= reason.contains("protected"),
+                EventKind::Used(_) | EventKind::Retrying { .. } => {}
+                EventKind::Ended { answer, .. } => {
+                    assert_eq!(answer.as_deref(), Some("retry «redacted-secret»"));
+                    break;
+                }
+                other => panic!("unexpected event {other:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(rejected);
+    assert_eq!(previews, ["first ", "retry «redacted-secret»"]);
+    live.close().await.unwrap();
 }
 
 #[tokio::test]

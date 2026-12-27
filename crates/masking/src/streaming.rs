@@ -7,6 +7,24 @@ use std::sync::LazyLock;
 // now can become a credential after the next digit or closing quote.
 fn field_start(text: &str) -> usize {
     let mut start = text.len();
+    let line = text.rsplit('\n').next().unwrap_or_default();
+    // A possible reference can still turn out to be a password starting
+    // with '!'. Its right boundary is the end of the line.
+    if let Some((mark, _)) = line
+        .match_indices('!')
+        .find(|(i, _)| line[..*i].trim_end().ends_with(':'))
+    {
+        start = text.len() - line.len() + mark;
+    }
+    // An anchor needs the line ending, and a short tagged value can still
+    // grow into a key. Keep the same scalar boundary as the final pass.
+    if line.contains('&')
+        && let Some(caps) = super::YAML_SCALAR.captures(line)
+        && caps.get(0).unwrap().end() == line.len()
+        && Field::of(&caps["name"]).is_some()
+    {
+        start = start.min(text.len() - line.len() + caps.name("value").unwrap().start());
+    }
     // A complete-match iterator can consume the next label as the previous
     // value. Look back from the suffix instead. A trailing '-' can still
     // become part of the code even though it is not a word boundary.
@@ -14,7 +32,7 @@ fn field_start(text: &str) -> usize {
         Regex::new(r#"(?i)code(?:\s*[:=：]\s*|\s+is\s+)["'“‘]?([a-z0-9-]+)\z"#).unwrap()
     });
     if let Some(value) = CODE.captures(text).and_then(|c| c.get(1)) {
-        start = value.start();
+        start = start.min(value.start());
     }
     if let Some(value) = KOREAN_LABEL
         .captures_iter(text)
@@ -24,7 +42,7 @@ fn field_start(text: &str) -> usize {
         // A separator can itself look like the value until the first
         // character after the separator arrives.
         let rest = text[value.end()..].trim_start();
-        if value.end() == text.len()
+        if text[value.end()..].trim_matches([' ', '\t']).is_empty()
             || (matches!(value.as_str(), ":" | "=" | "：")
                 && matches!(rest, "" | "\"" | "'" | "“" | "‘"))
         {
@@ -47,9 +65,13 @@ fn field_start(text: &str) -> usize {
                         continue;
                     };
                     let after = &text[value.end() + 1..];
+                    // In a two-word field the first quote after the separator
+                    // can still decide whether the previous value was prose.
                     if (pattern.plain || value.as_str().contains('\n'))
                         && Field::of(&caps["name"]).is_some()
-                        && !after.contains(['\n', '\r', ',', ';', '}', ']', ':', '='])
+                        && !after.contains(['\n', '\r', ',', ';', '}', ']'])
+                        && (!after.contains([':', '='])
+                            || after.trim_end_matches([' ', '\t']).ends_with([':', '=']))
                     {
                         start = start.min(value.start());
                     }
@@ -58,7 +80,9 @@ fn field_start(text: &str) -> usize {
         }
     }
     static VALUE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)([a-z_][a-z0-9_.-]*|[\p{Hangul}]+)\s*[:=：]\s*([^\s,;|"']+)[ \t]*\z"#)
+        // A later '&name=' can make this a form, where commas, bars and
+        // semicolons are part of the value.
+        Regex::new(r#"(?i)([a-z_][a-z0-9_.-]*|[\p{Hangul}]+)\s*[:=：]\s*([^\s"']+)[ \t]*\z"#)
             .unwrap()
     });
     // A non-secret assignment can contain another label in its value.
@@ -116,15 +140,51 @@ pub fn continues_line(text: &str) -> bool {
     if !name.is_empty()
         && (Field::of(name).is_some()
             || name.eq_ignore_ascii_case("code")
-            || matches!(name, "비밀" | "인증" | "핀" | "보안" | "일회용" | "시크릿")
+            || matches!(
+                name,
+                "비밀"
+                    | "인증"
+                    | "핀"
+                    | "보안"
+                    | "일회용"
+                    | "시크릿"
+                    | "로그인"
+                    | "개인"
+                    | "액세스"
+                    | "자격"
+            )
             || name.eq_ignore_ascii_case("api")
             || name.eq_ignore_ascii_case("authorization"))
     {
         return true;
     }
-    // A YAML tag or anchor can precede a quoted field on the next line.
-    let line = tail.rsplit('\n').next().unwrap_or_default();
-    line.contains(':') && line.contains(['!', '&'])
+    // Look back to the colon, even across newlines. The writer accepts
+    // marks on either side of a displayed line number. A trailing "!"
+    // in ordinary prose has no such field context.
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| {
+        let marks = format!(r"(?:\s*{}){{0,2}}", super::YAML_MARK);
+        Regex::new(&format!(r"(?i):{marks}(?:\s*\n\d+\|{marks})?\z")).unwrap()
+    });
+    MARKS.is_match(tail)
+}
+
+/// Bytes a stream can forget after emitting unchanged, decided prose.
+/// Keep the last words for an incomplete label. Even a completed phrase
+/// with a harmless value can consume part of the next label, so dropping
+/// it can change which later matches the writer sees.
+pub fn discardable_prefix(text: &str) -> usize {
+    // Dropping punctuation such as a header's colon can make later text
+    // look like a YAML field starting a new line.
+    if !text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ')
+        || super::CODE_PHRASE.is_match(text)
+        || KOREAN_LABEL.is_match(text)
+    {
+        return 0;
+    }
+    let Some(word) = text.split_whitespace().rev().nth(4) else {
+        return 0;
+    };
+    word.as_ptr() as usize - text.as_ptr() as usize
 }
 
 /// First byte which may still be part of a recognized key in a later piece.

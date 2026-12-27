@@ -64,13 +64,13 @@ fn load(ledger: &Ledger, source: &SourceRef) -> anyhow::Result<Option<Stretch>> 
         return Ok(None);
     }
     let mut query = ledger.db.prepare(
-        "SELECT id, at, coalesce(speaker,''), text, id IN person_lines
+        "SELECT id, at, coalesce(speaker,''), text, id IN person_lines, utc_offset_min
          FROM sources WHERE session=?1 ORDER BY place",
     )?;
     let lines = query
         .query_map([session], |row| {
             Ok(Line {
-                utc_offset_min: None,
+                utc_offset_min: row.get(5)?,
                 of: None,
                 source: SourceRef {
                     id: row.get(0)?,

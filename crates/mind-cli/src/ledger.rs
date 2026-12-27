@@ -83,7 +83,7 @@ impl Ledger {
              CREATE TABLE IF NOT EXISTS entries(seq INTEGER PRIMARY KEY, body TEXT);
              CREATE TABLE IF NOT EXISTS sources(
                  id TEXT PRIMARY KEY, session TEXT, place INTEGER, speaker TEXT,
-                 at INTEGER, text TEXT, added INTEGER, done INTEGER);
+                 at INTEGER, text TEXT, added INTEGER, done INTEGER, utc_offset_min INTEGER);
              CREATE INDEX IF NOT EXISTS positions ON sources(session,place);
              CREATE TABLE IF NOT EXISTS person_lines(id TEXT PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS fallen(n INTEGER PRIMARY KEY, id TEXT UNIQUE);
@@ -101,6 +101,10 @@ impl Ledger {
              CREATE TABLE IF NOT EXISTS identity(k INTEGER PRIMARY KEY, name TEXT);
              INSERT OR IGNORE INTO identity VALUES(1,lower(hex(randomblob(16))));",
         )?;
+        // Earlier ledgers kept only UTC instants. Leave their offsets unknown.
+        if !db.column_exists(None, "sources", "utc_offset_min")? {
+            db.execute("ALTER TABLE sources ADD COLUMN utc_offset_min INTEGER", [])?;
+        }
         Ok(Self { db, _lease: lease })
     }
 
@@ -134,15 +138,17 @@ impl Ledger {
                     && v.speaker.as_ref().is_none_or(|s| !s.trim().is_empty()),
                 "invalid source identity at line {n}"
             );
-            let at = DateTime::parse_from_rfc3339(&v.at)
-                .with_context(|| format!("invalid time at line {n}"))?
-                .timestamp_millis();
+            let time = DateTime::parse_from_rfc3339(&v.at)
+                .with_context(|| format!("invalid time at line {n}"))?;
+            let at = time.timestamp_millis();
+            let offset = time.offset().local_minus_utc() / 60;
             let matches = tx
                 .query_row(
-                    "SELECT session=?2 AND speaker IS ?3 AND at=?4 AND text=?5,
+                    "SELECT session=?2 AND speaker IS ?3 AND at=?4 AND text=?5
+                        AND (utc_offset_min IS NULL OR utc_offset_min=?7),
                         EXISTS(SELECT 1 FROM person_lines WHERE id=?1) FROM sources WHERE id=?1
                      UNION ALL SELECT 1,?6 FROM fallen WHERE id=?1",
-                    params![v.id, v.session, v.speaker, at, v.text, v.person],
+                    params![v.id, v.session, v.speaker, at, v.text, v.person, offset],
                     |r| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?)),
                 )
                 .optional()?;
@@ -167,9 +173,10 @@ impl Ledger {
                 tx.execute("INSERT INTO entries DEFAULT VALUES", [])?;
             }
             tx.execute(
-                "INSERT INTO sources SELECT ?1,?2,coalesce(max(place),0)+1,?3,?4,?5,(SELECT max(seq) FROM entries),NULL
-                    FROM sources WHERE session=?2",
-                params![v.id,v.session,v.speaker,at,v.text],
+                "INSERT INTO sources(id,session,place,speaker,at,text,added,utc_offset_min)
+                 SELECT ?1,?2,coalesce(max(place),0)+1,?3,?4,?5,(SELECT max(seq) FROM entries),?6
+                 FROM sources WHERE session=?2",
+                params![v.id, v.session, v.speaker, at, v.text, offset],
             )?;
             inserted += 1;
         }
@@ -184,7 +191,7 @@ impl Ledger {
     pub fn lines_after(&self, after: u64) -> Result<Vec<(Said, bool)>> {
         let mut query = self.db.prepare(
             "SELECT id,session,place,coalesce(speaker,''),at,text,done IS NOT NULL,
-                    id IN person_lines FROM sources WHERE added>?1 ORDER BY rowid",
+                    id IN person_lines,utc_offset_min FROM sources WHERE added>?1 ORDER BY rowid",
         )?;
         let rows = query.query_map([i64::try_from(after)?], |r| {
             Ok((
@@ -196,7 +203,7 @@ impl Ledger {
                     speaker: r.get(3)?,
                     person: r.get(7)?,
                     at: Moment(r.get(4)?),
-                    utc_offset_min: None,
+                    utc_offset_min: r.get(8)?,
                     text: r.get(5)?,
                 },
                 r.get(6)?,
@@ -330,7 +337,9 @@ impl Ledger {
         );
         let records = self.records()?;
         let tx = self.db.transaction()?;
-        tx.execute("DELETE FROM sources WHERE id=?1", [id])?;
+        if tx.execute("DELETE FROM sources WHERE id=?1", [id])? == 0 {
+            return Ok(0);
+        }
         tx.execute("DELETE FROM person_lines WHERE id=?1", [id])?;
         let mut gone = HashSet::from([reference(id.to_owned())]);
         // Parents must already stand at commit time, so one forward pass suffices.

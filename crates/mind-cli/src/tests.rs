@@ -240,3 +240,69 @@ fn withdrawal_removes_dependents_and_preserves_independent_evidence() -> Result<
     assert_eq!(ledger.lines()?[0].0.source.id, "b");
     Ok(())
 }
+
+#[test]
+fn unknown_withdrawal_does_not_reserve_an_id() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut ledger = Ledger::open(dir.path(), "x")?;
+    let before = ledger.mark()?;
+    assert_eq!(ledger.forget("a")?, 0);
+    assert_eq!(ledger.mark()?, before);
+    drop(ledger);
+    let mut ledger = Ledger::open(dir.path(), "x")?;
+    assert_eq!(ledger.stage(INPUT)?, 2);
+    assert_eq!(ledger.forget("a")?, 1);
+    assert_eq!(ledger.forget("a")?, 0);
+    assert_eq!(ledger.stage(INPUT)?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_calendar_survives_restart_for_projection_and_extraction() -> Result<()> {
+    use psyche_cognition::mind::recall::MemoryView;
+    let dir = tempfile::tempdir()?;
+    let mut ledger = Ledger::open(dir.path(), "calendar")?;
+    let input = r#"{"session":"s","id":"1","speaker":"Mira","at":"2025-01-01T23:30:00-05:00","text":"I leave tomorrow."}"#;
+    ledger.stage(input.as_bytes())?;
+    drop(ledger);
+    let mut ledger = Ledger::open(dir.path(), "calendar")?;
+    let said = ledger.lines_after(0)?.remove(0).0;
+    assert_eq!(said.utc_offset_min, Some(-300));
+    assert_eq!(ledger.stage(input.as_bytes())?, 0);
+    let other = input.replace("01T23:30:00-05:00", "02T04:30:00Z");
+    assert!(ledger.stage(other.as_bytes()).is_err());
+    let seat = Arc::new(seat::Seat::new(ledger)?);
+    let engine = seat.engine(Arc::new(MemoryView::default()), "local".into());
+    let Some(Todo::Ask(_, runs)) = engine.next(&seat.owner, At(0)).await.unwrap() else {
+        panic!("expected extraction")
+    };
+    let request: Value = serde_json::from_str(&runs.first.input)?;
+    assert_eq!(request["new"][0]["date"], "2025-01-01");
+    Ok(())
+}
+
+#[test]
+fn opening_a_legacy_ledger_keeps_unknown_offsets_unknown() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut ledger = Ledger::open(dir.path(), "legacy")?;
+    ledger.stage(INPUT)?;
+    let owner = ledger.owner()?;
+    ledger
+        .db
+        .execute("ALTER TABLE sources DROP COLUMN utc_offset_min", [])?;
+    drop(ledger);
+
+    let mut ledger = Ledger::open(dir.path(), "legacy")?;
+    assert_eq!(ledger.owner()?, owner);
+    assert_eq!(ledger.stage(INPUT)?, 0);
+    assert!(
+        ledger
+            .lines()?
+            .iter()
+            .all(|(line, _)| line.utc_offset_min.is_none())
+    );
+    let new = br#"{"session":"s","id":"c","speaker":"Mira","at":"2025-01-02T01:00:00+05:45","text":"Today"}"#;
+    assert_eq!(ledger.stage(new.as_slice())?, 1);
+    assert_eq!(ledger.lines()?[2].0.utc_offset_min, Some(345));
+    Ok(())
+}

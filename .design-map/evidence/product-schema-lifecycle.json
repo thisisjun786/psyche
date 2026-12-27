@@ -1,0 +1,9 @@
+{
+  "ref": "product-schema-lifecycle",
+  "kind": "Code review",
+  "date": "2026-12-28",
+  "finding": "In crates/storage/src/recovery/mod.rs, Plan::new accepts product tables in foreign-key order and protects engine roles. PostgresSeat::with_withdrawal_log in crates/seat-pg/src/sources.rs connects withdrawals to recovery. These are integration points for product-owned migrations.",
+  "takeaway": "Tie each registered schema to recovery, visibility and withdrawal before exposing its rows.",
+  "avoid": "A table list alone cannot enforce tenant visibility or propagate withdrawals.",
+  "limit": "Static review of recovery hooks. Cross-product migration and restore tests remain acceptance criteria."
+}

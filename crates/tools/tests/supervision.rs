@@ -118,6 +118,8 @@ fn natural_exit_releases_the_lock_even_if_procfs_stays_unavailable() {
 fn check_cleanup(restore: bool) {
     let dir = std::env::temp_dir().join(format!("cleanup-{}-{restore}", std::process::id()));
     fs::create_dir(&dir).unwrap();
+    // The /proc/<pid>/fd links below resolve symlinks in TMPDIR.
+    let dir = dir.canonicalize().unwrap();
     let command = "i=0; (while [ ! -f finish ] && [ $i -lt 1500 ]; do sleep 0.01; i=$((i+1)); done) & echo $! > child; while [ ! -f go ]; do sleep 0.01; done";
     let mut worker = launch(&dir, "shell", json!({"command":command}), false);
     let child = dir.join("child");

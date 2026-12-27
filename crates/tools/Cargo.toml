@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: MIT
 [package]
 name = "psyche-tools"
 description = "Run recorded tools in isolated session workers."
 version.workspace = true
 edition = "2024"
+license.workspace = true
 publish = false
 
 [[bin]]

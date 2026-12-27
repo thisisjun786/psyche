@@ -1,6 +1,7 @@
-//! Modified from `core/src/adapters/wire/landlock.rs` (Copyright (c) 2026 LINA,
-//! Sustainable Use License 1.0). The shell requires signal scoping, a fixed
-//! runtime and a syscall allowlist in addition to the filesystem rules.
+// SPDX-License-Identifier: MIT
+//! Modified from `core/src/adapters/wire/landlock.rs` (Copyright (c) 2026 LINA).
+//! The shell requires signal scoping, a fixed runtime and a syscall allowlist
+//! in addition to the filesystem rules.
 //! Descendants may start new sessions. The worker must remain a child
 //! subreaper until all descendants exit and track them across process groups.
 

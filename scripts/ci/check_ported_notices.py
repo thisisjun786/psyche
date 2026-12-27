@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check project licence boundaries, inherited sources and notices in release archives.
 
-    python3 scripts/ci/check_ported_notices.py [--root <checkout>]
+    python3 scripts/ci/check_ported_notices.py [--root <checkout>] [--test-mit]
 """
 
 from __future__ import annotations
@@ -10,13 +10,16 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
 TABLE = "docs/licenses.md"
 RELEASE_LIST = "LICENSES/release-notices.txt"
+VOCABULARIES = "agent-runtime/crates/natives/data/"
 ARCHIVES = {"lina-server", "lina-agent-runtime"}
 COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer", "Ships in", "Decision"]
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
@@ -121,13 +124,58 @@ def check_source(root: Path, path: str, in_row: bool) -> list[str]:
         if not in_row and name != expected:
             return [f"{path}:{number}: names another licence, and no row of {TABLE} holds the file"]
     if not in_row:
+        engine_source = path.startswith("crates/") and path.endswith(".rs")
         for number, line in enumerate(text.splitlines(), 1):
+            if engine_source and line.startswith("//") and "Sustainable Use License 1.0" in line:
+                return [f"{path}:{number}: keep the original credit but mark the engine copy as MIT"]
             if MARKER.search(line) or ORIGIN.search(line):
                 return [f"{path}:{number}: names another source or licence, and no row of {TABLE} holds the file"]
     return []
 
 
-def check(root: Path) -> list[str]:
+def check_mit_workspace(root: Path, tracked: list[str], run_tests: bool) -> list[str]:
+    """Check the engines and slot with neither core directory on disk."""
+    with tempfile.TemporaryDirectory(prefix="psyche-mit-") as directory:
+        workspace = Path(directory).resolve()
+        for path in tracked:
+            if not path.startswith(("crates/", "contracts/")) and path not in {
+                "Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml", "LICENSE",
+            }:
+                continue
+            target = workspace / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / path, target, follow_symlinks=False)
+
+        manifest = (root / "Cargo.toml").read_text(encoding="utf-8")
+        # Keep workspace inheritance and future members intact. A dependency on the
+        # missing application must still fail, so only remove its membership.
+        members = tomllib.loads(manifest).get("workspace", {}).get("members", [])
+        if "apps/psyche-core" in members:
+            members.remove("apps/psyche-core")
+            manifest = re.sub(r"(?m)^[ \t]*members\s*=\s*\[[^]]*\]", f"members = {json.dumps(members)}", manifest, count=1)
+        (workspace / "Cargo.toml").write_text(manifest, encoding="utf-8")
+        metadata = subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"],
+            cwd=workspace, capture_output=True, text=True,
+        )
+        if metadata.returncode:
+            return [f"Cannot load the workspace without Psyche Core: {metadata.stderr.strip()}"]
+        packages = json.loads(metadata.stdout)["packages"]
+        if not packages:
+            return ["No MIT workspace members found without Psyche Core"]
+        errors = [
+            f"{Path(package['manifest_path']).relative_to(workspace)}: declare the MIT licence for {package['name']}"
+            for package in packages if package["license"] != "MIT"
+        ]
+        if run_tests and not errors:
+            # Removing the application lets Cargo prune its packages from the copy of Cargo.lock.
+            for command in (["check", "--all-targets"], ["test", "--locked"]):
+                if subprocess.run(["cargo", *command, "--workspace"], cwd=workspace).returncode:
+                    return [f"cargo {command[0]} failed without the core directories"]
+        return errors
+
+
+def check(root: Path, *, test_mit: bool = False) -> list[str]:
     table = root / TABLE
     if not table.is_file():
         return [f"{TABLE} is missing: it holds one row for each inherited source"]
@@ -146,8 +194,11 @@ def check(root: Path) -> list[str]:
 
     quoted = lambda cell: re.findall(r"`([^`]+)`", cell)
     errors, covered, named_notices, shipped, slices = [], [], set(), {}, 0
+    vocabularies = set()
     for rows in tables:
         head, body = rows[0], rows[2:]
+        if head[0] == "Data":
+            vocabularies.update(VOCABULARIES + p for row in body for p in quoted(row[0]) if p.endswith(".bin.zst"))
         if head[0] == "Path":
             covered += [p for row in body for p in quoted(row[0])]
         if head != COLUMNS:
@@ -175,6 +226,16 @@ def check(root: Path) -> list[str]:
 
     in_slice = lambda path: any(path == c or (c.endswith("/") and path.startswith(c)) for c in covered)
     errors.extend(check_terms(root, set(tracked)))
+    data = {p for p in tracked if p.startswith(VOCABULARIES) and p.endswith(".bin.zst") and (root / p).is_file()}
+    for path in sorted(data ^ vocabularies):
+        errors.append(f"{path}: keep vocabulary files and the data tables in {TABLE} in sync")
+    if "Cargo.toml" in tracked:
+        try:
+            errors.extend(check_mit_workspace(root, tracked, test_mit))
+        except (OSError, tomllib.TOMLDecodeError) as error:
+            errors.append(f"Cannot check the MIT workspace: {error}")
+    elif test_mit:
+        errors.append("Cargo.toml is missing: cannot test the MIT workspace")
     own = {"lina-server": {"core/LICENSE"}}
 
     carried, all_carried, release = {}, set(), root / RELEASE_LIST
@@ -213,7 +274,9 @@ def check(root: Path) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
-    errors = check(parser.parse_args().root)
+    parser.add_argument("--test-mit", action="store_true", help="also build and test without either core directory")
+    args = parser.parse_args()
+    errors = check(args.root, test_mit=args.test_mit)
     for error in errors:
         print(error, file=sys.stderr)
     if errors:

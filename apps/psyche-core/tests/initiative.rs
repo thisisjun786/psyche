@@ -202,3 +202,25 @@ fn preview_is_local_ephemeral_and_requires_fresh_matching_evidence() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     assert_eq!(book.reports(&a).count(), 0);
 }
+
+#[test]
+fn failed_later_preview_cannot_free_a_slot_after_clock_rollback() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = source(dir.path());
+    let mut book = contacts(1);
+    let owner = who("one", "a");
+    let first = book.queue(&owner).unwrap();
+    assert!(book.check_in(first, At(0)).is_some());
+    let failed = book.queue(&owner).unwrap();
+    assert!(!book.propose(
+        failed,
+        At(100),
+        Some(grant(&owner, &file, 0)),
+        change(),
+        |_, _| panic!()
+    ));
+    let early = book.queue(&owner).unwrap();
+    assert!(book.check_in(early, At(50)).is_none());
+    let later = book.queue(&owner).unwrap();
+    assert!(book.check_in(later, At(100)).is_some());
+}

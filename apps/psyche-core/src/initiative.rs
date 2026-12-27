@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 
+#[derive(Clone, Copy)]
 pub struct Limits {
     pub cap: usize,
     pub window_ms: NonZeroU64,
@@ -47,7 +48,6 @@ struct Room {
     generation: Arc<()>,
     recent: VecDeque<At>,
     gap: u64,
-    last: Option<At>,
     revisions: BTreeMap<String, u64>,
     reports: BTreeMap<String, Report>,
 }
@@ -99,7 +99,7 @@ impl Contacts {
         let room = self.rooms.get_mut(&key(&ticket.owner))?;
         if !Arc::ptr_eq(&room.generation, &ticket.generation)
             || room.preference != Preference::Open
-            || room.last.is_some_and(|last| {
+            || room.recent.back().is_some_and(|last| {
                 now.0
                     .checked_sub(last.0)
                     .is_none_or(|delta| delta < room.gap)
@@ -107,25 +107,26 @@ impl Contacts {
         {
             return None;
         }
-        while room
+        // Keep the last cap successful contacts. A failed preview at a
+        // later timestamp must not evict history if the clock rolls back.
+        let expired = room
             .recent
             .front()
-            .is_some_and(|t| now.0 - t.0 >= self.limits.window_ms.get())
-        {
-            room.recent.pop_front();
-        }
-        (room.recent.len() < self.limits.cap).then_some(room)
+            .is_some_and(|t| now.0 - t.0 >= self.limits.window_ms.get());
+        (room.recent.len() < self.limits.cap || expired).then_some(room)
     }
 
     /// Admit the sender's own check-in, preserving its identity and voice.
     pub fn check_in(&mut self, ticket: Pending, now: At) -> Option<Owner> {
-        let first = self.limits.first_gap_ms.get();
-        self.available(&ticket, now)?.count(now, first);
+        let limits = self.limits;
+        self.available(&ticket, now)?.count(now, limits);
         Some(ticket.owner)
     }
 
     /// No preview is possible without a matching grant and a checked edit.
     /// Retain only the source watermark and timing, never draft contents.
+    /// Supply a trusted, transient local display. A host that copies the
+    /// borrowed text to a logger or an external service breaks isolation.
     pub fn propose(
         &mut self,
         ticket: Pending,
@@ -134,7 +135,7 @@ impl Contacts {
         change: Change<'_>,
         show: impl FnOnce(&Owner, Preview<'_>),
     ) -> bool {
-        let first = self.limits.first_gap_ms.get();
+        let limits = self.limits;
         let Some(grant) = grant else { return false };
         let Some(room) = self.available(&ticket, now) else {
             return false;
@@ -154,7 +155,7 @@ impl Contacts {
             return false;
         };
         room.revisions.insert(source.id, source.revision);
-        room.count(now, first);
+        room.count(now, limits);
         true
     }
 
@@ -183,10 +184,12 @@ impl Contacts {
 }
 
 impl Room {
-    fn count(&mut self, now: At, first: u64) {
+    fn count(&mut self, now: At, limits: Limits) {
+        if self.recent.len() == limits.cap {
+            self.recent.pop_front();
+        }
         self.recent.push_back(now);
-        self.last = Some(now);
-        self.gap = first.max(self.gap.saturating_mul(2));
+        self.gap = limits.first_gap_ms.get().max(self.gap.saturating_mul(2));
     }
 }
 

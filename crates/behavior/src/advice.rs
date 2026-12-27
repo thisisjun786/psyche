@@ -209,6 +209,27 @@ fn select(outcome: &JudgmentOutcome) -> Option<Suggestion> {
         .then_some(OPTIONS[index].0)
 }
 
+/// A proposed substitution in an authorized text snapshot. Require an
+/// unambiguous match, including overlapping occurrences, before allocating.
+pub struct Change<'a> {
+    pub before: &'a str,
+    pub after: &'a str,
+}
+
+impl Change<'_> {
+    pub fn draft(&self, original: &str, remaining: usize) -> Option<String> {
+        let start = original.find(self.before)?;
+        if self.before.trim().is_empty()
+            || self.before == self.after
+            || original.rfind(self.before)? != start
+            || (original.len() - self.before.len()).checked_add(self.after.len())? > remaining
+        {
+            return None;
+        }
+        Some(original.replacen(self.before, self.after, 1))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,25 +251,15 @@ mod tests {
             Some(Suggestion::SuggestDelegation)
         );
     }
-}
 
-/// A proposed substitution in an authorized text snapshot. Require an
-/// unambiguous match, including overlapping occurrences, before allocating.
-pub struct Change<'a> {
-    pub before: &'a str,
-    pub after: &'a str,
-}
-
-impl Change<'_> {
-    pub fn draft(&self, original: &str, remaining: usize) -> Option<String> {
-        let start = original.find(self.before)?;
-        if self.before.trim().is_empty()
-            || self.before == self.after
-            || original.rfind(self.before)? != start
-            || (original.len() - self.before.len()).checked_add(self.after.len())? > remaining
-        {
-            return None;
-        }
-        Some(original.replacen(self.before, self.after, 1))
+    #[test]
+    fn only_an_unambiguous_edit_that_fits_can_be_prepared() {
+        let change = Change {
+            before: "aa",
+            after: "bbb",
+        };
+        assert_eq!(change.draft("aaa", 8), None);
+        assert_eq!(change.draft("aax", 3), None);
+        assert_eq!(change.draft("aax", 4).as_deref(), Some("bbbx"));
     }
 }

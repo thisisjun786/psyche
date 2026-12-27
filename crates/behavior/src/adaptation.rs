@@ -92,17 +92,38 @@ pub struct Evaluation<'a> {
 
 impl<'a> Core<'a> {
     pub fn evaluate(&self, case: Case<'_>, rule: Rule<'_>) -> Evaluation<'a> {
-        if !case.valid() || case.scope != rule.scope || rule.change.trim().is_empty() {
+        let target = Rule {
+            scope: case.scope,
+            ..rule
+        };
+        let local = target == rule;
+        if !case.valid()
+            || case.scope.owner != rule.scope.owner
+            || case.scope.task_class != rule.scope.task_class
+            || rule.scope.recipient.trim().is_empty()
+            || rule.change.trim().is_empty()
+            || (!local && rule.kind != Kind::Method)
+        {
             return Evaluation::default();
         }
         let mut approved = false;
+        let mut target_approved = false;
         for &(candidate, status) in self.decisions {
-            if candidate == rule {
+            if candidate == rule || candidate == target {
                 match status {
-                    Status::Approved => approved = true,
+                    Status::Approved => {
+                        approved |= candidate == rule;
+                        target_approved |= candidate == target;
+                    }
                     Status::Conflict | Status::Withdrawn => return Evaluation::default(),
                 }
             }
+        }
+
+        // Crossing audiences requires independent approval for both scopes.
+        // Revalidate the originals for the destination even after approval.
+        if !local && !(approved && target_approved) {
+            return Evaluation::default();
         }
 
         // Collapse revisions by identity before grouping by original case.
@@ -114,7 +135,7 @@ impl<'a> Core<'a> {
             {
                 continue;
             }
-            if let Some(id) = (self.original_case)(rule, source)
+            if let Some(id) = (self.original_case)(target, source)
                 && !id.trim().is_empty()
             {
                 let entry = sources.entry(&source.id).or_insert((source, id));
@@ -129,7 +150,7 @@ impl<'a> Core<'a> {
         }
         let repeated = cases.len() >= self.repetitions.max(2);
         Evaluation {
-            apply: cases.contains_key(case.id) || (repeated && approved),
+            apply: (local && cases.contains_key(case.id)) || (repeated && approved),
             propose: repeated && !approved,
             basis: cases.into_values().collect(),
         }

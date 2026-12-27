@@ -306,3 +306,48 @@ fn mood_only_changes_owner_phrasing_and_workers_receive_approved_essentials() {
         ]
     );
 }
+
+#[test]
+fn only_a_method_can_reach_another_explicitly_approved_audience() {
+    let owner = owner();
+    for kind in [
+        Kind::Method,
+        Kind::Greeting,
+        Kind::Personal,
+        Kind::Promise,
+        Kind::Ambiguous,
+    ] {
+        let original = Rule {
+            kind,
+            ..rule(&owner)
+        };
+        let target = Rule {
+            scope: Scope {
+                recipient: "r2",
+                ..original.scope
+            },
+            ..original
+        };
+        let case = Case {
+            scope: target.scope,
+            id: "first",
+        };
+        let records = [direct(original, "a"), direct(original, "b")];
+        let core = Core {
+            decisions: &[(original, Status::Approved), (target, Status::Approved)],
+            original_case: &|for_rule, src| {
+                assert_eq!(for_rule, target);
+                Some(if src.id == "a" { "first" } else { "second" })
+            },
+            ..snapshot(&records)
+        };
+        let evaluation = core.evaluate(case, original);
+        assert_eq!(evaluation.apply, kind == Kind::Method);
+        assert!(!evaluation.propose);
+        let denied = Core {
+            original_case: &|_, src| (src.id == "a").then_some("first"),
+            ..core
+        };
+        assert!(!denied.evaluate(case, original).apply);
+    }
+}

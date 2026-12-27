@@ -804,6 +804,10 @@ fn a_partner_who_only_nodded_has_no_name() {
     };
     life.met.insert(("kite".into(), "reed".into()));
     assert_eq!(name(&life), Value::Null);
+    // Having stood together is enough without any plan.
+    life.plans.clear();
+    life.chatted.insert("kite+reed".into(), MIDNIGHT);
+    assert_eq!(name(&life), Value::Null);
     life.met.insert(("reed".into(), "kite".into()));
     assert_eq!(name(&life), "kite");
 }

@@ -639,6 +639,14 @@ fn a_meeting_that_was_felt_reopens_what_is_left_of_the_day() {
         sim.life.days.get_mut(id).unwrap().tries.clear();
     }
     sim.life.days.get_mut("kite").unwrap().tries.push(left);
+    // With nothing left to do, there must be an hour to fill.
+    let late = open.at + 2 * HOUR;
+    sim.life.days.get_mut("fern").unwrap().until = late - 1;
+    let mut early = Sim {
+        life: sim.life.clone(),
+        ..Sim::new(2)
+    };
+    early.life.days.get_mut("fern").unwrap().until = late;
     let due = Due::Close {
         meeting: open.meeting.clone(),
     };
@@ -651,20 +659,21 @@ fn a_meeting_that_was_felt_reopens_what_is_left_of_the_day() {
         shifts: vec![],
         matters: vec![],
     };
-    sim.commit(
-        &due,
-        Body::Close(Close {
-            meeting: open.meeting.clone(),
-            at: open.at,
-            until: open.at + HOUR,
-            ending: Ending::Left,
-            what: Some("They spoke.".into()),
-            agreed: vec![],
-            sides: vec![side("fern"), side("kite")],
-        }),
-    );
+    let close = Body::Close(Close {
+        meeting: open.meeting.clone(),
+        at: open.at,
+        until: open.at + HOUR,
+        ending: Ending::Left,
+        what: Some("They spoke.".into()),
+        agreed: vec![],
+        sides: vec![side("fern"), side("kite")],
+    });
+    early.commit(&due, close.clone());
+    early.life.meeting = None;
+    assert!(matches!(early.due(open.at), Some(Due::Rethink { agent, .. }) if agent == "fern"));
+    sim.commit(&due, close);
     sim.life.meeting = None;
-    // Fern had nothing left to do, so only Kite is asked again.
+    // Fern had nothing left to do and is nearly in bed, so only Kite is asked again.
     assert_eq!(
         sim.due(open.at),
         Some(Due::Rethink {

@@ -424,6 +424,8 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 “My room number is 4417, use it but don't keep it” lets the parent model
 use those digits for one text answer. Core omits them from the journal and
 blocks tool calls for that answer. The provider still receives the digits.
+If the digits match a protected number such as a payment card, Core
+rejects the request before contacting the provider.
 The rule applies to later labeled room numbers, locker numbers or door codes
 of the same kind for this owner in this sessions folder. Use a single group
 of digits immediately after the label. Unlabeled numbers, paraphrases and

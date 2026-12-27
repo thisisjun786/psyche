@@ -163,7 +163,9 @@ async fn answer(
             Piece::Block(Block::Opaque { .. }) => {}
             Piece::End(Stop::Done) => break,
             Piece::Block(_) | Piece::End(_) => {
-                return Err(ModelError::Fatal(
+                // The gateway answered. Reject this turn without leaving
+                // a private prompt pending for replay after a restart.
+                return Err(ModelError::Refused(
                     "Only a text answer is allowed for a detail that is not kept.".into(),
                 ));
             }

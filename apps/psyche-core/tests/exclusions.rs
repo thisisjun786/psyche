@@ -176,6 +176,28 @@ fn failed_private_tool_attempt_never_reaches_history_or_recovery() {
 }
 
 #[test]
+fn one_answer_cannot_reintroduce_a_protected_card_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![reply("OK")]);
+    let number = ["41111111", "11111111"].concat();
+    let output = run(
+        dir.path(),
+        &server,
+        "visit",
+        &format!("My room number is {number}. Use it but don't keep it."),
+    );
+    assert!(
+        server
+            .requests()
+            .iter()
+            .all(|r| !input(r).contains(&number))
+    );
+    assert!(server.requests().is_empty());
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(&number));
+}
+
+#[test]
 fn damaged_or_missing_policy_stops_before_sending_or_recording() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

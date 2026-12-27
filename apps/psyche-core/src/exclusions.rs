@@ -113,6 +113,14 @@ impl Exclusions {
         if configured && !turn.values.is_empty() {
             return Err("Cannot use a hidden setting in a private answer. Nothing sent.");
         }
+        // The one-answer adapter adds these digits after the runtime has
+        // checked the ordinary request. Screen them before staging a send.
+        if !turn.values.is_empty() {
+            let values = turn.values.join(", ");
+            if self.masked(&values) != values {
+                return Err("Cannot use a protected number in a private answer. Nothing sent.");
+            }
+        }
         if kinds != before {
             self.publish(&kinds).map_err(|_| UNAVAILABLE)?;
         }
@@ -126,13 +134,18 @@ impl Exclusions {
         } else {
             // The writer can further mask a label (for example a password
             // field). Bind the send to the exact text the model will see.
-            let mut mask = psyche_record::StreamingMasker::new(self.hidden.to_vec());
-            let mut expected = mask.push(&turn.stored);
-            expected.push_str(&mask.finish());
+            let expected = self.masked(&turn.stored);
             let stored = std::mem::replace(&mut turn.stored, expected);
             *self.pending.lock().map_err(|_| UNAVAILABLE)? = Some(Pending { turn, send: None });
             Ok((stored, Some(PRIVATE)))
         }
+    }
+
+    fn masked(&self, text: &str) -> String {
+        let mut mask = psyche_record::StreamingMasker::new(self.hidden.to_vec());
+        let mut output = mask.push(text);
+        output.push_str(&mask.finish());
+        output
     }
 
     pub(crate) fn clear(&self) {

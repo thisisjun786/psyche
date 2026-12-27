@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! A page must reach the screen before the next page or choice is available.
-use crate::editor::{printable, wrap};
+use crate::editor::{printable, review_lines};
 use crossterm::event::KeyCode;
 
 pub struct Question {
@@ -43,7 +43,7 @@ impl Question {
             self.size = (cols, height);
             self.offset = 0;
             self.allow = false;
-            self.lines = wrap(&self.text, cols.max(1));
+            self.lines = review_lines(&self.text, cols.max(1));
         }
         if height < 4 || cols < 38 {
             self.painted = false;
@@ -125,6 +125,16 @@ mod tests {
         assert_eq!(q.key(Enter), None);
         q.rows(60, 8);
         assert_eq!(q.key(Enter), Some(false));
+    }
+
+    #[test]
+    fn wide_terminal_defaults_cannot_hide_the_end_of_an_action() {
+        let text = format!("{}tail", "\u{2502}".repeat(44));
+        let mut q = Question::new("send", &text, false);
+        let first = q.rows(50, 5);
+        assert!(first.last().unwrap().contains("locked"));
+        q.key(PageDown);
+        assert!(q.rows(50, 5).join("").contains("tail"));
     }
 
     #[test]

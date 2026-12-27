@@ -44,20 +44,30 @@ pub(crate) fn clip(text: &str, cols: usize) -> String {
         .collect()
 }
 
-pub(crate) fn wrap(s: &str, width: usize) -> Vec<String> {
-    wrap_at(s, width, 0).0
+pub(crate) fn wrap(s: &str, columns: usize) -> Vec<String> {
+    wrap_at(s, columns, 0, width).0
+}
+
+/// Leave room for either terminal width convention before enabling Allow.
+pub(crate) fn review_lines(s: &str, columns: usize) -> Vec<String> {
+    wrap_at(s, columns, 0, UnicodeWidthStr::width_cjk).0
 }
 
 /// Track the last row start at or before the cursor, including soft wraps
 /// where a wide grapheme moves to the next row with a cell left over.
-fn wrap_at(s: &str, columns: usize, cursor: usize) -> (Vec<String>, usize, usize) {
+fn wrap_at(
+    s: &str,
+    columns: usize,
+    cursor: usize,
+    measure: fn(&str) -> usize,
+) -> (Vec<String>, usize, usize) {
     let columns = columns.max(1);
     let mut rows = Vec::new();
     let (mut start, mut used) = (0, 0);
     let (mut row, mut cursor_start) = (0, 0);
     for (at, g) in s.grapheme_indices(true) {
         let newline = g.ends_with('\n');
-        let cells = width(g);
+        let cells = measure(g);
         if newline || (at > start && used + cells > columns) {
             rows.push(s[start..at].to_owned());
             start = if newline { at + g.len() } else { at };
@@ -155,7 +165,7 @@ impl Editor {
         let mut shown = printable(&self.text[..self.at]);
         let cursor = shown.len();
         shown.push_str(&printable(&self.text[self.at..]));
-        wrap_at(&shown, width, cursor)
+        wrap_at(&shown, width, cursor, self::width)
     }
 }
 

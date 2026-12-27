@@ -115,12 +115,14 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     until("Tab to choose");
     master.write_all(b"\r").unwrap();
     until("First result");
+    until("terminal-test");
     assert!(!work.join("first.txt").exists());
     master.write_all(b"Second\r").unwrap();
     until("second.txt");
     until("Tab to choose");
     master.write_all(b"\t\r").unwrap();
     until("Second result");
+    until("terminal-test");
     assert_eq!(
         fs::read_to_string(work.join("second.txt")).unwrap(),
         "approved"

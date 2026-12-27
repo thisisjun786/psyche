@@ -248,8 +248,9 @@ the verified contents in the journal result. Cancellation closes the control
 pipe. Missing termination evidence keeps the stop unconfirmed. A missing
 or invalid receipt leaves effects unknown and prevents automatic retry.
 The parent receives verified receipts in journal order, even if the next
-model call fails or the child runs out of turns. A model answer cannot
-replace them. Masking that changes a receipt makes it uncertain.
+model call fails, its response is truncated or the child runs out of turns.
+A model answer cannot replace them. Masking that changes a receipt makes
+it uncertain.
 Re-delegating the same task after uncertainty requires a risk decision,
 even with a new child name.
 

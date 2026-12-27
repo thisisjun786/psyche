@@ -33,7 +33,12 @@ impl Model for Propose {
             let pieces = if (text.contains("tool_result") && !retry)
                 || (!parent && self.0 == "skip")
             {
-                vec![Piece::Text("acknowledged".into()), Piece::End(Stop::Done)]
+                let end = if !parent && self.0 == "truncated" {
+                    Stop::CutOff
+                } else {
+                    Stop::Done
+                };
+                vec![Piece::Text("acknowledged".into()), Piece::End(end)]
             } else {
                 let (tool, args) = if parent {
                     (
@@ -447,6 +452,7 @@ async fn child_prose_or_model_failure_cannot_replace_a_verified_receipt() {
         ("offline", ChildHow::Done),
         ("exhaust", ChildHow::Done),
         ("limit", ChildHow::Done),
+        ("truncated", ChildHow::Done),
     ] {
         let scene = Scene::start(mode, Protocol::JsonLines).await;
         let child = scene.finish().await;

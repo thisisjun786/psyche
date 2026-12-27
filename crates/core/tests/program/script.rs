@@ -155,6 +155,7 @@ impl Journal {
             session: self.session.key().name.clone(),
         };
         let cx = Cx {
+            utc_offset_min: None,
             now: At(0),
             deadline: At(3000),
             cancel: Cancel::default(),

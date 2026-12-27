@@ -351,11 +351,12 @@ impl Sessions {
                     prefix.push(lines[prefix.len()].clone());
                 }
             } else if matches!(item.event, Entry::Withdrawn { .. }) {
-                let mut withdrawal = item;
-                withdrawal.seq = prefix.len() as u64 + 1;
-                prefix.push(Json(
-                    serde_json::json!({"item":crate::codec::encode(&withdrawal)?}).to_string(),
-                ));
+                // Renumber the withdrawal without losing its original metadata.
+                let mut line: serde_json::Value =
+                    serde_json::from_str(&lines[item.seq as usize - 1].0)
+                        .map_err(|_| bad.clone())?;
+                line["item"]["seq"] = serde_json::json!(prefix.len() as u64 + 1);
+                prefix.push(Json(line.to_string()));
             }
         }
         // Keep the copied ranges in the same synced batch as the prefix.

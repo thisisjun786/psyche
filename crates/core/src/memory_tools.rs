@@ -54,6 +54,7 @@ impl MemoryTools {
             .map_err(|_| "memory evidence not available")?;
         let (call, line) = evidence::resolve(
             &snapshot.items,
+            &snapshot.utc_offsets,
             &snapshot.origins,
             &snapshot.withdrawn,
             &self.key,
@@ -289,6 +290,7 @@ mod tests {
                         owner: begun.session().owner.clone(),
                         call: call.clone(),
                         line: Line {
+                            utc_offset_min: None,
                             of: None,
                             source: SourceRef {
                                 id: "test".into(),

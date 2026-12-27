@@ -18,7 +18,7 @@ pub use file::FileStore;
 pub use psyche_outlets::Store;
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_permission::{Allowed, Gate, fingerprint};
-use psyche_types::{Act, Call, Json, Kind, RunId, SessionKey};
+use psyche_types::{Act, At, Call, Json, Kind, RunId, SessionKey};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -50,6 +50,14 @@ pub enum Refused {
 
 type Start = (RunId, u64, u64);
 
+/// Host minutes east of UTC at this instant, including daylight saving.
+/// Only writers and live contexts consult the machine's time zone.
+pub fn utc_offset_min(at: At) -> Option<i32> {
+    let instant = time::OffsetDateTime::from_unix_timestamp((at.0 / 1000) as i64).ok()?;
+    let offset = time::UtcOffset::local_offset_at(instant).ok()?;
+    Some(i32::from(offset.whole_minutes())).filter(|n| (-1440..=1440).contains(n))
+}
+
 pub struct Session<S> {
     writer: Writer,
     run: RunId,
@@ -61,6 +69,7 @@ pub struct Session<S> {
     items: Vec<psyche_types::Item>,
     origins: Vec<(u64, String)>,
     request_through: Option<u64>,
+    offset_at: fn(At) -> Option<i32>,
     torn: bool,
     doubtful_tail: Option<u64>,
     failed: Option<StoreError>,
@@ -153,6 +162,7 @@ impl<S: Store> Session<S> {
             items,
             origins,
             request_through: None,
+            offset_at: utc_offset_min,
             torn,
             failed: None,
             gate: gate.id(),
@@ -180,6 +190,7 @@ impl<S: Store> Session<S> {
 }
 
 struct Validated {
+    offsets: Vec<Option<i32>>,
     launches: Vec<Launch>,
     settled_tail: Option<u64>,
     begun: HashMap<Start, Option<[u8; 32]>>,
@@ -189,6 +200,7 @@ struct Validated {
     origins: Vec<(u64, String)>,
 }
 fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
+    let mut offsets = Vec::with_capacity(lines.len());
     let mut begun = HashMap::new();
     let mut checked = entries::State::default();
     let mut items = Vec::new();
@@ -200,6 +212,17 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
             seq: index as u64 + 1,
         };
         let entry: Value = serde_json::from_str(&line.0).map_err(|_| damaged())?;
+        let offset = entry
+            .get("utc_offset_min")
+            .map(|v| {
+                v.as_i64()
+                    .filter(|n| (-1440..=1440).contains(n))
+                    .map(|n| n as i32)
+                    .ok_or_else(damaged)
+            })
+            .transpose()?;
+        // Preserve raw sequence positions, including gaps between typed items.
+        offsets.push(offset);
         if index == 0
             && let Some(raw) = entry.get("origins")
         {
@@ -288,6 +311,7 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
         }
     }
     Ok(Validated {
+        offsets,
         launches,
         settled_tail,
         begun,
@@ -306,6 +330,11 @@ impl<S: Store> Session<S> {
     }
     pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
         self.hidden = hidden;
+        self
+    }
+    /// Override the host offset lookup for future writes only.
+    pub fn with_offset_lookup(mut self, lookup: fn(At) -> Option<i32>) -> Self {
+        self.offset_at = lookup;
         self
     }
     pub fn torn(&self) -> bool {

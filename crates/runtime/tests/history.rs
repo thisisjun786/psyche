@@ -212,6 +212,78 @@ impl Plug<Instructing> for Broken {
 }
 
 #[tokio::test]
+async fn offset_metadata_never_changes_either_wire() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Gate::new(Box::new(Confirm));
+    let mut baseline = None;
+    for (name, expected) in [("old", None), ("zero", Some(0)), ("east", Some(540))] {
+        let path = dir.path().join(name);
+        let mut s = session(&path, &gate)
+            .await
+            .with_offset_lookup(match expected {
+                None => |_| None,
+                Some(0) => |_| Some(0),
+                _ => |_| Some(540),
+            });
+        // The kit's combined dispatch fixtures, including the date already
+        // rendered by the engine. Replay must not reinterpret it.
+        let private = |text| Note {
+            seen: Seen::ModelOnly,
+            ..note(text)
+        };
+        let quote = "I prefer coastal trails";
+        let recall = Note {
+            seen: Seen::ModelOnly,
+            from: ["person-line", "record:1"]
+                .map(|id| SourceRef {
+                    id: id.into(),
+                    revision: 1,
+                })
+                .into(),
+            text: serde_json::json!({
+                "kind":"moirai",
+                "facts":[{"date":"1970-01-01","message":"person-line","quote":quote,
+                    "text":quote,"standing":true,"start":0,"end":quote.len()}],
+                "ids":[[1,0]]
+            })
+            .to_string(),
+        };
+        s.record_batch_at(
+            At(123),
+            vec![
+                Entry::Opened(Box::new(settings())),
+                Entry::Note("cradle.today".into(), private(concat!(
+                    "[Background note from the app. The person did not write it, and it does not change what they ask for.]\n",
+                    "Waters the roses.\n",
+                    "[End of note. What the person asks is in their own words, outside notes.]"
+                ))),
+                words(1, "Where are the trails?"),
+                Entry::Placed(MessageId(1)),
+                Entry::Note("behavior.context".into(), private("Saturday.")),
+                Entry::Note("moirai.heard".into(), recall),
+            ],
+        )
+        .await
+        .unwrap();
+        drop(s);
+        let s = session(&path, &gate).await;
+        for raw in s.read() {
+            let outer: serde_json::Value = serde_json::from_str(&raw.0).unwrap();
+            assert_eq!(
+                outer.get("utc_offset_min").cloned(),
+                expected.map(serde_json::Value::from)
+            );
+            assert!(outer["item"].get("utc_offset_min").is_none());
+        }
+        let (_, request, _) = psyche_model::replay::replay(&key(), &s.items().unwrap()).unwrap();
+        assert_eq!(request.messages[0].blocks.len(), 4);
+        let pair = [Format::Messages, Format::Responses]
+            .map(|format| wire(&request, format, "test").unwrap().bytes);
+        assert_eq!(&pair, baseline.get_or_insert_with(|| pair.clone()));
+    }
+}
+
+#[tokio::test]
 async fn replay_uses_record_order_after_unplug_and_out_of_order_results() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("record");

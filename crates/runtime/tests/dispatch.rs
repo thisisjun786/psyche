@@ -382,6 +382,9 @@ struct Manual {
     waiting: tokio::sync::mpsc::UnboundedSender<()>,
 }
 impl Clock for Manual {
+    fn utc_offset_min(&self, at: At) -> Option<i32> {
+        Some(if at.0 < 200 { -210 } else { 345 })
+    }
     fn now(&self) -> At {
         *self.time.borrow()
     }
@@ -395,6 +398,45 @@ impl Clock for Manual {
                 .unwrap();
         })
     }
+}
+
+#[tokio::test]
+async fn offset_is_sampled_at_each_dispatch() {
+    struct Local;
+    impl<O: Outlet<Out = Vec<Note>>> Plug<O> for Local {
+        fn name(&self) -> &str {
+            O::NAME
+        }
+        fn at<'a>(
+            &'a self,
+            _: &'a O::In,
+            cx: &'a Cx,
+        ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+            Box::pin(
+                async move { Ok(vec![note(&format!("{} {:?}", cx.now.0, cx.utc_offset_min))]) },
+            )
+        }
+    }
+    let (waiting, _waits) = tokio::sync::mpsc::unbounded_channel();
+    let clock = Arc::new(Manual {
+        time: watch::channel(At(100)).0,
+        waiting,
+    });
+    let host = Dispatcher::with_clock(
+        Plugs {
+            opening: vec![Box::new(Local)],
+            heard: vec![Box::new(Local)],
+            ..Default::default()
+        },
+        clock.clone(),
+    )
+    .unwrap();
+    let cancel = Cancel::default();
+    let first = host.opening(opening(), &cancel).await;
+    clock.time.send_replace(At(200));
+    let next = host.heard(heard(), &cancel).await;
+    assert_eq!(first.value[0].1.text, "100 Some(-210)");
+    assert_eq!(next.value[0].1.text, "200 Some(345)");
 }
 
 struct Blocked {

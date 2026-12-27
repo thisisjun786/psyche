@@ -60,6 +60,9 @@ raises the same stretch's revision. Its end time and earlier line IDs stay
 unchanged. Both history and `Past` include visible Responses refusals.
 `Past` assigns results to the run that proposed the call, even when
 another run records them. `history` keeps the flat journal order.
+Each `past::Line` carries the offset recorded with its original item,
+including after a fork or shortening. `Entries::utc_offsets` uses the
+raw sequence minus one as its index, so gaps do not shift later values.
 
 `Past` and `history` collect withdrawals from the owner's readable journals.
 `Past` skips damaged files individually. Check `list` for those files.
@@ -74,6 +77,15 @@ A reader that needs certainty must ask the seat, which is told first.
 Each physical line is a v1 JSON object with `v`, `session`, the first
 logical sequence number `seq` (starting at 1), and `lines`, an array of
 JSON texts preserved byte for byte. A newline completes the whole batch.
+Each logical item line can carry `utc_offset_min` beside `item`. The
+writer records the host's minutes ahead of UTC at the item's instant,
+including daylight saving, and omits the key if lookup fails. A present
+value must be an integer in `-1440..=1440` or the line is damaged.
+Missing values, including those in older journals, read as `None`.
+Readers never consult the current time zone to fill them in. Use zero
+for date calculations when unknown. The item codec and model bytes
+are unchanged.
+
 The final `sha256` member checks the original object before the member was
 added. Opening syncs a damaged or unterminated final batch to a new
 `.torn.N` file before truncating and reporting `torn`. Damage before the

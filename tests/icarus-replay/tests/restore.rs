@@ -90,7 +90,7 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
     let mut session = open(run);
     let arrived = session.items().unwrap();
     assert_eq!(arrived.last().unwrap().event, Entry::Words(message.clone()));
-    let (queued, _) = Run::restore(limits, psyche_types::events::for_run(run, &arrived));
+    let (queued, _) = Run::restore(limits, psyche_types::events::for_run(run, arrived));
     assert_eq!(queued.unread, [(message.id, message.delivery)]);
     let mut live = Run::new(limits);
     let mut last = vec![];
@@ -117,7 +117,7 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
     drop(session);
 
     let reopened = open(run);
-    let items = reopened.items().unwrap();
+    let items = reopened.items().unwrap().to_vec();
     drop(reopened);
     let (mut restored, decisions) =
         Run::restore(limits, psyche_types::events::for_run(run, &items));
@@ -151,7 +151,7 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
         block(session.record(Entry::Loop(event))).unwrap();
     }
     drop(session);
-    let items = open(run).items().unwrap();
+    let items = open(run).items().unwrap().to_vec();
     let (mut again, stop) = Run::restore(limits, psyche_types::events::for_run(run, &items));
     assert_eq!(stop, [Do::Cut(2), Do::Write]);
     assert_eq!(restored.on(Event::Stop), stop);

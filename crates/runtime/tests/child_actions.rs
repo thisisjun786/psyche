@@ -276,6 +276,7 @@ async fn journal(dir: &Path, key: SessionKey) -> Vec<Item> {
         .unwrap()
         .items()
         .unwrap()
+        .to_vec()
 }
 
 async fn verify(dir: &Path, finished: bool) -> SessionKey {

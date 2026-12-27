@@ -245,8 +245,8 @@ async fn session(
     let entries = saved
         .items()
         .unwrap()
-        .into_iter()
-        .map(|i| i.event)
+        .iter()
+        .map(|i| i.event.clone())
         .filter(|e| {
             matches!(
                 e,

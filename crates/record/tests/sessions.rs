@@ -339,7 +339,7 @@ async fn hidden_arguments_stay_blocked_after_reopen() {
     s.record(entry(safe.clone())).await.unwrap();
     drop(s);
     assert!(!fs::read_to_string(&path).unwrap().contains("violet"));
-    let items = resume(&db, &key()).await.items().unwrap();
+    let items = resume(&db, &key()).await.items().unwrap().to_vec();
     let Entry::Answer {
         answer: recovered, ..
     } = &items.last().unwrap().event

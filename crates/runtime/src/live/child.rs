@@ -136,7 +136,7 @@ impl Job {
             Feed::new(),
         )
         .await?;
-        let items = driver.session.items()?;
+        let items = driver.session.items()?.to_vec();
         // Opening has already checked the original launch. Do not run
         // the child again if that check left a worker outstanding.
         let unresolved = self.reopening
@@ -171,7 +171,7 @@ impl Job {
             driver.input(Input::Stop).await?;
         } else if initial == Control::Park {
             driver.command(Command::Close).await?;
-            return Ok(Some(driver.session.items()?));
+            return Ok(Some(driver.session.items()?.to_vec()));
         }
         let (tx, rx) = mpsc::channel(1);
         let result = {
@@ -199,7 +199,7 @@ impl Job {
             driver.cut().await?;
             return Err(error);
         }
-        Ok(Some(driver.session.items()?))
+        Ok(Some(driver.session.items()?.to_vec()))
     }
 }
 

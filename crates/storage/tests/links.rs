@@ -14,7 +14,6 @@ async fn connect(config: &Config) -> Client {
 }
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL with CREATEDB and an isolated PSYCHE_TEST_NEO4J_QUERY_URL"]
 async fn offline_rebuild_and_withdrawal() {
     let mut cfg = Config::new();
     cfg.host(env::var("PGHOST").unwrap())

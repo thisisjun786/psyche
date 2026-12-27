@@ -56,8 +56,18 @@ impl Table {
             Some(dir) => Some(File::create_new(self.path(dir)).await?),
             None => None,
         };
+        // COPY FROM recomputes generated columns. Exclude them on output too.
+        let columns: String = tx
+            .query_one(
+                "SELECT string_agg(quote_ident(attname),',' ORDER BY attnum)
+             FROM pg_attribute WHERE attrelid=$1::text::regclass AND attnum>0
+               AND NOT attisdropped AND attgenerated=''",
+                &[&self.name],
+            )
+            .await?
+            .try_get(0)?;
         let sql = format!(
-            "COPY (SELECT t.* FROM {} AS t ORDER BY t::text COLLATE \"C\") TO STDOUT",
+            "COPY (SELECT {columns} FROM {} AS t ORDER BY t::text COLLATE \"C\") TO STDOUT",
             self.name
         );
         let rows = tx.copy_out(&*sql).await?;
@@ -75,6 +85,37 @@ impl Table {
             f.sync_all().await?;
         }
         Ok(Sha256(hash.finalize().into()))
+    }
+
+    // COPY preserves explicit IDs but does not advance owned sequences.
+    // RESTART is transactional, including when a rehearsal is rolled back.
+    async fn restart_sequences(&self, tx: &Transaction<'_>) -> Result<()> {
+        let rows = tx
+            .query(
+                "SELECT quote_ident(a.attname), q.seqrelid::regclass::text,
+                    q.seqincrement, q.seqstart
+             FROM pg_attribute a JOIN pg_sequence q ON
+                q.seqrelid=pg_get_serial_sequence($1::text,a.attname)::regclass
+             WHERE a.attrelid=$1::text::regclass AND a.attnum>0 AND NOT a.attisdropped",
+                &[&self.name],
+            )
+            .await?;
+        for row in rows {
+            let (column, sequence, step, start): (&str, &str, i64, i64) =
+                (row.get(0), row.get(1), row.get(2), row.get(3));
+            let aggregate = if step > 0 { "max" } else { "min" };
+            let sql = format!("SELECT {aggregate}({column})::bigint FROM {}", self.name);
+            let last: Option<i64> = tx.query_one(&*sql, &[]).await?.get(0);
+            let next = match last {
+                None => start,
+                Some(value) => value
+                    .checked_add(step)
+                    .ok_or_else(|| Error::Mismatch(self.name.clone()))?,
+            };
+            tx.batch_execute(&format!("ALTER SEQUENCE {sequence} RESTART WITH {next}"))
+                .await?;
+        }
+        Ok(())
     }
 
     async fn import(&self, tx: &Transaction<'_>, set: &Path) -> Result<()> {
@@ -148,6 +189,9 @@ impl Plan {
             t.import(tx, set).await?;
         }
         tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE").await?;
+        for t in &self.0 {
+            t.restart_sequences(tx).await?;
+        }
         self.compare(tx, manifest).await?;
         if self.objects(tx).await? != manifest.objects {
             return Err(Error::Mismatch("object references".into()));
@@ -160,7 +204,15 @@ impl Plan {
                 continue;
             };
             let seat: i64 = row.get(0);
-            if !source.starts_with("record:") {
+            if let Some(number) = source.strip_prefix("record:") {
+                // Never reissue a withdrawn ID allocated after this snapshot.
+                let seq: i64 = number.parse().map_err(|_| Error::Ledger)?;
+                tx.execute(
+                    "UPDATE psyche_seat.seats SET last_record=$2 WHERE id=$1 AND last_record<$2",
+                    &[&seat, &seq],
+                )
+                .await?;
+            } else {
                 tx.execute(
                     "INSERT INTO psyche_seat.sources(seat,id,revision)
                      SELECT $1::bigint,$2::text,0 WHERE NOT EXISTS
@@ -201,14 +253,6 @@ impl Plan {
                 return Err(Error::Mismatch(name.clone()));
             }
         }
-        let next: i64 = tx
-            .query_one("SELECT coalesce(max(id),0)+1 FROM psyche_seat.seats", &[])
-            .await?
-            .get(0);
-        tx.batch_execute(&format!(
-            "ALTER TABLE psyche_seat.seats ALTER COLUMN id RESTART WITH {next}"
-        ))
-        .await?;
         Ok(())
     }
 }

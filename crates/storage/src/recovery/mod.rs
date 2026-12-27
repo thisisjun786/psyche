@@ -183,7 +183,7 @@ impl Plan {
         files: &LargeFiles,
         set: &Path,
         log: &Ledger,
-        start: impl FnOnce() -> io::Result<T>,
+        start: impl AsyncFnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
         let _pins = files.using_all([]).await;
         let live = self.snapshot(source, true).await?;
@@ -194,8 +194,12 @@ impl Plan {
         self.load(&trial, set, &manifest, &guard.withdrawals)
             .await?;
         self.compare(&trial, &manifest).await?;
+        let trial_files = set.with_file_name(format!("trial-{}", uuid::Uuid::new_v4()));
+        self.restore_files(&trial, set, &trial_files).await?;
+        tokio::fs::remove_dir_all(trial_files).await?;
         trial.rollback().await?;
+        let result = start(&live).await?;
         live.commit().await?;
-        Ok(start()?)
+        Ok(result)
     }
 }

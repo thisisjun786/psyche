@@ -6,78 +6,13 @@ use psyche_storage::{
 use sha2::Digest;
 use std::{
     env, fs,
-    path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
 };
 use tokio_postgres::{Client, Config, NoTls};
 use uuid::Uuid;
 
-struct Temp(PathBuf);
-impl Temp {
-    fn new() -> Self {
-        let root = env::temp_dir().join(format!("psyche-recovery-{}", Uuid::new_v4()));
-        fs::create_dir(&root).unwrap();
-        Self(root)
-    }
-}
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-#[test]
-fn uncertain_deliveries_are_not_retried_even_after_reopen() {
-    let dir = Temp::new();
-    let log = Ledger::create(&dir.0).unwrap();
-    let sent = AtomicUsize::new(0);
-    let send = || {
-        sent.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    };
-    log.dispatch("mail-7", send).unwrap();
-    assert!(
-        log.dispatch::<()>("mail-8", || Err(std::io::Error::other("no reply")))
-            .is_err()
-    );
-    let mark = log.checkpoint().unwrap();
-    let reopened = Ledger::open(&dir.0, mark).unwrap();
-    for key in ["mail-7", "mail-8"] {
-        assert!(matches!(
-            reopened.dispatch(key, send),
-            Err(Error::AlreadyStarted)
-        ));
-    }
-    assert_eq!(sent.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn missing_wrong_truncated_and_rolled_back_ledger_fail_closed() {
-    let dir = Temp::new();
-    let other = Temp::new();
-    let log = Ledger::create(&dir.0).unwrap();
-    let path = dir.0.join("recovery.log");
-    let old = fs::read(&path).unwrap();
-    let id = log.id().to_string();
-    log.withdraw(&id, "seat A", "word\nquote").unwrap();
-    let mark = log.checkpoint().unwrap();
-    let mut torn = fs::read(&path).unwrap();
-    let another = Ledger::create(&other.0).unwrap();
-    assert!(another.withdraw(&id, "seat A", "word").is_err());
-    assert!(Ledger::open(&other.0, mark).is_err());
-    assert!(Ledger::create(&dir.0).is_err());
-    fs::write(&path, old).unwrap();
-    assert!(log.pending_review().is_err());
-    assert!(Ledger::open(&dir.0, mark).is_err());
-    torn.pop();
-    fs::write(&path, torn).unwrap();
-    assert!(Ledger::open(&dir.0, mark).is_err());
-    fs::remove_file(&path).unwrap();
-    assert!(
-        log.dispatch::<()>("blocked", || panic!("sent with missing ledger"))
-            .is_err()
-    );
-}
+mod common;
+use common::Temp;
 
 fn plan() -> Plan {
     Plan::new(&[
@@ -130,7 +65,8 @@ async fn databases<F: Future<Output = ()> + Send + 'static>(
              CREATE TABLE app.dates(id text, due date);
              CREATE TABLE app.memories(seat bigint,source text,words text,embedding vector(2));
              CREATE TABLE app.files(seat bigint,source text,bucket text,sha256 text,size bigint);
-             CREATE TABLE app.world(event text);"
+             CREATE TABLE app.world(event text, id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                event_len int GENERATED ALWAYS AS (length(event)) STORED);"
         )).await.unwrap();
         clients.push(db);
     }
@@ -159,7 +95,7 @@ async fn seed(db: &mut Client, dir: &Temp) -> (Ledger, LargeFiles, [Sha256; 2]) 
          INSERT INTO app.permissions VALUES ('call',true);
          INSERT INTO app.work VALUES ('unfinished',35);
          INSERT INTO app.dates VALUES ('call','2030-01-01');
-         INSERT INTO app.world VALUES ('met at the cafe');"
+         INSERT INTO app.world(event) VALUES ('met at the cafe');"
     ).await.unwrap();
     let files = LargeFiles::built_in(dir.0.join("source"));
     let mut hashes = vec![];
@@ -191,57 +127,93 @@ async fn seed(db: &mut Client, dir: &Temp) -> (Ledger, LargeFiles, [Sha256; 2]) 
 }
 
 #[tokio::test]
-#[ignore = "requires PSYCHE_RECOVERY_TEST_URL and pgvector"]
 async fn old_snapshot_replays_withdrawals_before_publication_and_holds_both_kinds_of_delivery() {
-    databases(|mut source, mut target, dir| async move {
-        let (log,files,hashes)=seed(&mut source,&dir).await;
-        let archive=dir.0.join("set");
-        let dest=dir.0.join("restored");
-        plan().capture(&mut source,&files,&archive,&log).await.unwrap();
-        log.withdraw(&log.id().to_string(),"one","message").unwrap();
-        source.execute(include_str!("../../seat-pg/src/withdraw.sql"), &[&1i64,&"message"]).await.unwrap();
-        source.batch_execute("UPDATE app.permissions SET allowed=false; UPDATE app.dates SET due='2030-02-01';
+    databases(check_replay).await;
+}
+
+async fn check_replay(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, hashes) = seed(&mut source, &dir).await;
+    let archive = dir.0.join("set");
+    let dest = dir.0.join("restored");
+    plan()
+        .capture(&mut source, &files, &archive, &log)
+        .await
+        .unwrap();
+    log.withdraw(&log.id().to_string(), "one", "message")
+        .unwrap();
+    source
+        .execute(
+            include_str!("../../seat-pg/src/withdraw.sql"),
+            &[&1i64, &"message"],
+        )
+        .await
+        .unwrap();
+    source.batch_execute("UPDATE app.permissions SET allowed=false; UPDATE app.dates SET due='2030-02-01';
              UPDATE app.work SET progress=95; UPDATE app.memories SET embedding='[1,1]'; DELETE FROM app.files").await.unwrap();
-        log.dispatch("sent-after-backup",||Ok(())).unwrap();
-        let review=plan().restore(&mut target,&archive,&dest,&log).await.unwrap();
-        let sql = "SELECT (SELECT array_agg(body) FROM app.chat),
+    log.dispatch("sent-after-backup", || Ok(())).unwrap();
+    let review = plan()
+        .restore(&mut target, &archive, &dest, &log)
+        .await
+        .unwrap();
+    let sql = "SELECT (SELECT array_agg(body) FROM app.chat),
                     (SELECT array_agg(words ORDER BY embedding <-> '[0,1]') FROM app.memories),
                     (SELECT count(*) FROM psyche_seat.records WHERE body LIKE 'withdrawn%'),
                     (SELECT event FROM app.world),(SELECT progress FROM app.work),
                     (SELECT embedding::text FROM app.memories),(SELECT count(*) FROM app.files),
                     (SELECT body FROM psyche_seat.records WHERE seq=3),
                     (SELECT last_fall FROM psyche_seat.seats WHERE name='one')";
-        let row = target.query_one(sql,&[]).await.unwrap();
-        assert_eq!(row.get::<_,Vec<String>>(0),["other seat"]);
-        assert_eq!(row.get::<_,Vec<String>>(1),["kept"]);
-        assert_eq!(row.get::<_,i64>(2),0);
-        assert_eq!(row.get::<_,String>(3),"met at the cafe");
-        assert_eq!(row.get::<_,i32>(4),35);
-        assert_eq!(row.get::<_,String>(5),"[1,0]");
-        assert_eq!(row.get::<_,i64>(6),1);
-        assert_eq!(row.get::<_,String>(7),"met at the cafe");
-        assert_eq!(row.get::<_,i64>(8),3);
-        assert!(!dest.join("files").join(hashes[0].to_string()).exists());
-        assert_eq!(fs::read(dest.join("files").join(hashes[1].to_string())).unwrap(),b"kept file");
-        let sent=AtomicUsize::new(0);
-        let send=||{sent.fetch_add(1,Ordering::SeqCst);Ok(())};
-        for key in ["notify","send"] {
-            assert!(matches!(log.dispatch(key,send),Err(Error::ReviewRequired)));
-        }
-        assert_eq!(sent.load(Ordering::SeqCst),0);
-        let log=Ledger::open(&dir.0,log.checkpoint().unwrap()).unwrap();
-        assert_eq!(log.pending_review().unwrap(),Some(review));
-        log.confirm(review).unwrap();
-        assert!(matches!(log.dispatch("sent-after-backup",send),Err(Error::AlreadyStarted)));
-        log.dispatch("send",send).unwrap();
-        assert_eq!(sent.load(Ordering::SeqCst),1);
-        assert!(plan().restore(&mut target,&archive,&dir.0.join("other"),&log).await.is_err());
-        target.batch_execute("INSERT INTO psyche_seat.seats(name) VALUES ('fresh')").await.unwrap();
-    }).await;
+    let row = target.query_one(sql, &[]).await.unwrap();
+    assert_eq!(row.get::<_, Vec<String>>(0), ["other seat"]);
+    assert_eq!(row.get::<_, Vec<String>>(1), ["kept"]);
+    assert_eq!(row.get::<_, i64>(2), 0);
+    assert_eq!(row.get::<_, String>(3), "met at the cafe");
+    assert_eq!(row.get::<_, i32>(4), 35);
+    assert_eq!(row.get::<_, String>(5), "[1,0]");
+    assert_eq!(row.get::<_, i64>(6), 1);
+    assert_eq!(row.get::<_, String>(7), "met at the cafe");
+    assert_eq!(row.get::<_, i64>(8), 3);
+    assert!(!dest.join("files").join(hashes[0].to_string()).exists());
+    assert_eq!(
+        fs::read(dest.join("files").join(hashes[1].to_string())).unwrap(),
+        b"kept file"
+    );
+    let sent = AtomicUsize::new(0);
+    let send = || {
+        sent.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
+    for key in ["notify", "send"] {
+        assert!(matches!(
+            log.dispatch(key, send),
+            Err(Error::ReviewRequired)
+        ));
+    }
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+    let log = Ledger::open(&dir.0, log.checkpoint().unwrap()).unwrap();
+    assert_eq!(log.pending_review().unwrap(), Some(review));
+    log.confirm(review).unwrap();
+    assert!(matches!(
+        log.dispatch("sent-after-backup", send),
+        Err(Error::AlreadyStarted)
+    ));
+    log.dispatch("send", send).unwrap();
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+    assert!(
+        plan()
+            .restore(&mut target, &archive, &dir.0.join("other"), &log)
+            .await
+            .is_err()
+    );
+    target
+        .batch_execute(
+            "INSERT INTO psyche_seat.seats(name) VALUES ('fresh');
+            INSERT INTO app.world(event) VALUES ('new day')",
+        )
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
-#[ignore = "requires PSYCHE_RECOVERY_TEST_URL and pgvector"]
 async fn corruption_or_missing_database_vector_or_file_is_rejected_before_restore() {
     databases(|mut source, mut target, dir| async move {
         let (log, files, hashes) = seed(&mut source, &dir).await;
@@ -296,29 +268,65 @@ async fn corruption_or_missing_database_vector_or_file_is_rejected_before_restor
 }
 
 #[tokio::test]
-#[ignore = "requires PSYCHE_RECOVERY_TEST_URL and pgvector"]
 async fn upgrade_never_starts_on_equal_counts_but_different_chat_permission_or_work() {
-    databases(|mut source, mut target, dir| async move {
-        let (log,files,_)=seed(&mut source,&dir).await;
-        let runs=AtomicUsize::new(0);
-        let changes = [("chat","body='changed'"),("permissions","allowed=false"),("work","progress=1")];
-        for (i,(table,change)) in changes.iter().enumerate(){
-            target.batch_execute(&format!(
+    databases(check_upgrade).await;
+}
+
+async fn check_upgrade(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    let runs = AtomicUsize::new(0);
+    let changes = [
+        ("chat", "body='changed'"),
+        ("permissions", "allowed=false"),
+        ("work", "progress=1"),
+    ];
+    for (i, (table, change)) in changes.iter().enumerate() {
+        target.batch_execute(&format!(
                "CREATE FUNCTION app.change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.{change}; RETURN NEW; END $$;
                 CREATE TRIGGER drift BEFORE INSERT ON app.{table} FOR EACH ROW EXECUTE FUNCTION app.change()")).await.unwrap();
-            let result=plan().upgrade(&mut source,&mut target,&files,&dir.0.join(format!("trial-{i}")),&log,||{runs.fetch_add(1,Ordering::SeqCst);Ok(())}).await;
-            assert!(matches!(result,Err(Error::Mismatch(_))),"{result:?}");
-            target.batch_execute(&format!("DROP TRIGGER drift ON app.{table}; DROP FUNCTION app.change()")).await.unwrap();
-        }
-        assert_eq!(runs.load(Ordering::SeqCst),0);
-        plan().upgrade(&mut source,&mut target,&files,&dir.0.join("trial-good"),&log,||{runs.fetch_add(1,Ordering::SeqCst);Ok(())}).await.unwrap();
-        assert_eq!(runs.load(Ordering::SeqCst),1);
-        assert!(log.pending_review().unwrap().is_none());
-    }).await;
+        let result = plan()
+            .upgrade(
+                &mut source,
+                &mut target,
+                &files,
+                &dir.0.join(format!("trial-{i}")),
+                &log,
+                async |tx| {
+                    tx.batch_execute("UPDATE app.work SET progress=90").await?;
+                    runs.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+            .await;
+        assert!(matches!(result, Err(Error::Mismatch(_))), "{result:?}");
+        target
+            .batch_execute(&format!(
+                "DROP TRIGGER drift ON app.{table}; DROP FUNCTION app.change()"
+            ))
+            .await
+            .unwrap();
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+    plan()
+        .upgrade(
+            &mut source,
+            &mut target,
+            &files,
+            &dir.0.join("trial-good"),
+            &log,
+            async |tx| {
+                tx.batch_execute("UPDATE app.work SET progress=90").await?;
+                runs.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    assert!(log.pending_review().unwrap().is_none());
 }
 
 #[tokio::test]
-#[ignore = "requires PSYCHE_RECOVERY_TEST_URL and pgvector"]
 async fn one_snapshot_even_if_rows_and_references_change_mid_copy() {
     databases(|mut source, mut target, dir| async move {
         let (log, files, hashes) = seed(&mut source, &dir).await;
@@ -376,7 +384,6 @@ async fn one_snapshot_even_if_rows_and_references_change_mid_copy() {
 }
 
 #[tokio::test]
-#[ignore = "requires PSYCHE_RECOVERY_TEST_URL and pgvector"]
 async fn broken_erasure_or_missing_provenance_never_publishes_originals() {
     databases(|mut source, mut target, dir| async move {
         let (log, files, _) = seed(&mut source, &dir).await;

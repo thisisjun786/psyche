@@ -2,7 +2,7 @@
 //! One round of a group conversation. The host supplies the scene and the draws,
 //! and decides how to take each turn. Scheduling writes no records.
 
-use super::ledger::Setting;
+use super::ledger::{Character, Setting};
 use std::collections::BTreeSet;
 
 mod mentions;
@@ -48,6 +48,41 @@ pub struct TurnFailure<'a, E> {
     pub error: E,
 }
 
+/// The host scores the relevance of a response to this message.
+#[derive(Clone, Copy, Debug)]
+pub struct FreeTurn<'a> {
+    pub agent: &'a str,
+    pub text: &'a str,
+    pub previous: Option<&'a str>,
+}
+
+/// Independent relevance score and reaction judgment for a free speaker.
+#[derive(Clone, Copy, Debug)]
+pub struct Reaction {
+    pub relevance: f64,
+    pub warranted: bool,
+}
+
+struct Roster<'a> {
+    people: Vec<&'a Character>,
+    pool: Vec<(&'a str, f64)>,
+}
+
+impl<'a> Roster<'a> {
+    fn take_named(&mut self, text: &str, previous: Option<&str>) -> Vec<&'a str> {
+        if self.pool.len() > 1 {
+            self.pool.retain(|&(id, _)| Some(id) != previous);
+        }
+        let mut named = Vec::new();
+        for id in mentions::resolve(text, &self.people) {
+            if let Some(i) = self.pool.iter().position(|&(agent, _)| agent == id) {
+                named.push(self.pool.remove(i).0);
+            }
+        }
+        named
+    }
+}
+
 impl Setting {
     /// Plan a round against the cast. Unknown IDs are ignored. The first seat
     /// for an ID determines its availability and chance throughout the round.
@@ -58,34 +93,14 @@ impl Setting {
         order: Order<'_>,
         mut draw: impl FnMut() -> u32,
     ) -> GroupTurns<'_> {
-        let mut seen = BTreeSet::new();
-        let mut people = Vec::new();
-        let mut pool = Vec::new();
-        for seat in group {
-            if !seen.insert(seat.agent) {
-                continue;
+        let mut roster = self.roster(group);
+        let mut selected = match order {
+            Order::Free { text, previous } if roster.pool.len() > 1 => {
+                roster.take_named(text, previous)
             }
-            let Some(person) = self.person(seat.agent) else {
-                continue;
-            };
-            // A name belonging to an unavailable person must not be
-            // reinterpreted as a shorter name belonging to someone else.
-            people.push(person);
-            if seat.active && seat.probability > 0.0 && seat.probability <= 1.0 {
-                pool.push((person.id.as_str(), seat.probability));
-            }
-        }
-        let (text, previous) = match order {
-            Order::Free { text, previous } if pool.len() > 1 => (text, previous),
-            _ => return GroupTurns(pool.into_iter().map(|(id, _)| id).collect()),
+            _ => return GroupTurns(roster.pool.into_iter().map(|(id, _)| id).collect()),
         };
-        pool.retain(|&(id, _)| Some(id) != previous);
-        let mut selected = Vec::new();
-        for id in mentions::resolve(text, &people) {
-            if let Some(i) = pool.iter().position(|&(agent, _)| agent == id) {
-                selected.push(pool.remove(i).0);
-            }
-        }
+        let mut pool = roster.pool;
 
         // Shuffle once. The first in the shuffle is also a random fallback
         // if every probability draw misses, without any retry loop.
@@ -104,6 +119,53 @@ impl Setting {
             selected.push(id);
         }
         GroupTurns(selected)
+    }
+
+    /// Keep direct addresses first. For the rest, rank warranted reactions
+    /// by relevance in (0, 1]. Abstentions and invalid scores are
+    /// omitted, even when that leaves the whole group silent.
+    pub fn advise_turns<'a>(
+        &'a self,
+        group: &[Speaker<'_>],
+        text: &'a str,
+        previous: Option<&'a str>,
+        mut score: impl FnMut(FreeTurn<'a>) -> Option<Reaction>,
+    ) -> GroupTurns<'a> {
+        let mut roster = self.roster(group);
+        let mut named = roster.take_named(text, previous);
+        named.extend(super::rank(
+            roster.pool.into_iter().map(|(id, _)| id),
+            |&agent| {
+                let reaction = score(FreeTurn {
+                    agent,
+                    text,
+                    previous,
+                })?;
+                reaction.warranted.then_some(reaction.relevance)
+            },
+        ));
+        GroupTurns(named)
+    }
+
+    fn roster(&self, group: &[Speaker<'_>]) -> Roster<'_> {
+        let mut seen = BTreeSet::new();
+        let mut people = Vec::new();
+        let mut pool = Vec::new();
+        for seat in group {
+            if !seen.insert(seat.agent) {
+                continue;
+            }
+            let Some(person) = self.person(seat.agent) else {
+                continue;
+            };
+            // A name belonging to an unavailable person must not be
+            // reinterpreted as a shorter name belonging to someone else.
+            people.push(person);
+            if seat.active && seat.probability > 0.0 && seat.probability <= 1.0 {
+                pool.push((person.id.as_str(), seat.probability));
+            }
+        }
+        Roster { people, pool }
     }
 }
 

@@ -15,7 +15,7 @@ use psyche_outlets::{
     run::{Asked, Todo, Worker},
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::{path::Path, process::Command, sync::Arc};
 
 struct PastTea;
 const WORDS: [&str; 2] = ["I enjoy tea for the scent.", "I love tea for the warmth."];
@@ -56,6 +56,49 @@ impl Past for PastTea {
             }))
         })
     }
+}
+
+// Optional physical rehearsal. Use two disposable databases on the same
+// PGHOST/PGPORT as DATABASE_URL. The destination must be empty.
+fn snapshot(path: &Path, source: &str) {
+    assert!(
+        Command::new("pg_dump")
+            .args(["--format=custom", "--no-password", "--file"])
+            .arg(path)
+            .env("PGDATABASE", source)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+fn restore(path: &Path, target: &str) -> Pool {
+    assert!(
+        !target.is_empty()
+            && target
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    );
+    assert!(
+        Command::new("pg_restore")
+            .args([
+                "--no-owner",
+                "--no-password",
+                "--single-transaction",
+                "--dbname",
+                target
+            ])
+            .arg(path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut cfg: tokio_postgres::Config = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+    cfg.dbname(target);
+    Pool::builder(Manager::new(cfg, NoTls))
+        .max_size(4)
+        .build()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -144,8 +187,24 @@ async fn private_patterns_recheck_the_live_seat_before_serving_an_old_projection
             .is_empty()
     );
     // Leave the PostgreSQL snapshot at the old position while the seat advances.
+    let target = std::env::var("RECALL_RESTORE_TEST_DATABASE").ok();
+    let path = dir.join("projection.pgdump");
+    if target.is_some() {
+        let source: String = pool()
+            .get()
+            .await
+            .unwrap()
+            .query_one("SELECT current_database()", &[])
+            .await
+            .unwrap()
+            .get(0);
+        snapshot(&path, &source);
+    }
     seat.withdraw("cup0");
-    let restored = Arc::new(PgView::new(pool(), 2).await.unwrap());
+    let db = target
+        .as_deref()
+        .map_or_else(pool, |name| restore(&path, name));
+    let restored = Arc::new(PgView::new(db, 2).await.unwrap());
     assert_eq!(
         restored
             .peer_entries(&owner, "guest")

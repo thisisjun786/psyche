@@ -66,11 +66,11 @@ async fn open(db: &Sessions, key: SessionKey, run: u64) -> (Session<Locked>, Jou
     } else {
         db.resume(&key).unwrap()
     };
-    let store = Locked(Arc::new(store), Default::default());
+    let store = Locked::new(store, Default::default());
     let talks = JournalTalks {
         db: db.clone(),
         key: key.clone(),
-        writer: Arc::downgrade(&store.0),
+        writer: Arc::downgrade(&store.file),
     };
     let mut session = Session::open(key.clone(), RunId(run), &hands::gate(), store)
         .await

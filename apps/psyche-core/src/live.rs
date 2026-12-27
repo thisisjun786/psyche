@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Assemble the installed command around one exclusive session writer.
-use crate::cli::{Exit, Options};
+use crate::cli::{Exit, Options, WorkMode};
 use crate::pieria::Product;
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
@@ -95,7 +95,35 @@ impl Clock for Wall {
 // Reading the opening and passing the same descriptor to Icarus keeps the
 // exclusive lock across selection, validation and revival.
 #[derive(Clone)]
-struct Locked(Arc<FileStore>, crate::forget::Files);
+struct Locked {
+    file: Arc<FileStore>,
+    files: crate::forget::Files,
+    // Stored on the opening envelope. Markdown within either part is arbitrary.
+    addition_bytes: Option<usize>,
+}
+
+impl Locked {
+    fn new(file: FileStore, files: crate::forget::Files) -> Self {
+        Self {
+            file: Arc::new(file),
+            files,
+            addition_bytes: None,
+        }
+    }
+}
+
+fn recorded_addition_bytes(lines: &[Json]) -> Result<Option<usize>, Failure> {
+    let Some(first) = lines.first() else {
+        return Ok(None);
+    };
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        addition_bytes: Option<usize>,
+    }
+    serde_json::from_str::<Envelope>(&first.0)
+        .map(|line| line.addition_bytes)
+        .map_err(|_| storage(StoreError::Damaged { seq: 1 }))
+}
 
 #[cfg(test)]
 mod talks;
@@ -218,7 +246,7 @@ fn attach_cradle(
 
 impl Store for Locked {
     fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
-        self.0.open(key)
+        self.file.open(key)
     }
     fn append<'a>(
         &'a self,
@@ -227,8 +255,18 @@ impl Store for Locked {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
-            let tagged = self.1.attach(after, lines)?;
-            self.0
+            let mut tagged = self.files.attach(after, lines)?;
+            if after == 0
+                && let Some(bytes) = self.addition_bytes
+            {
+                let batch = tagged.get_or_insert_with(|| lines.to_vec());
+                let first = batch.first_mut().ok_or(StoreError::Damaged { seq: 1 })?;
+                let mut line: serde_json::Value =
+                    serde_json::from_str(&first.0).map_err(|_| StoreError::Damaged { seq: 1 })?;
+                line["addition_bytes"] = serde_json::json!(bytes);
+                first.0 = line.to_string();
+            }
+            self.file
                 .append(writer, after, tagged.as_deref().unwrap_or(lines))
                 .await
         })
@@ -262,12 +300,36 @@ fn runtime_failure(mut error: psyche_runtime::Error, hidden: &[String]) -> Failu
     }
 }
 
+// Before layer 3, explicit skills and additions were one ordered block.
+fn legacy_skills(options: &Options) -> Option<String> {
+    if options.skills.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<_> = options
+        .append_instructions
+        .iter()
+        .map(String::as_str)
+        .collect();
+    for (position, skill) in options.skills.iter().rev() {
+        if *position > parts.len() {
+            return None;
+        }
+        parts.insert(*position, skill);
+    }
+    if let Some(text) = &options.instructions {
+        parts.insert(0, text);
+    }
+    Some(parts.join("\n"))
+}
+
 fn settings(
     product: &Product,
     key: &SessionKey,
     options: &Options,
     folder: &Folder,
     items: &[Item],
+    addition_bytes: Option<usize>,
+    moirai: bool,
 ) -> Result<Opening, Failure> {
     if let Some(item) = items.first() {
         let Entry::Opened(saved) = &item.event else {
@@ -308,14 +370,19 @@ fn settings(
                 "effort differs from the recorded session",
             ));
         }
+        let matches = |fixed: &str| {
+            if let Some(bytes) = addition_bytes {
+                return options.instructions.is_none()
+                    && fixed.len() == bytes
+                    && saved.fixed.ends_with(fixed);
+            }
+            fixed == saved.fixed
+                || (options.instructions.is_none()
+                    && product.matches_legacy_additions(&saved.fixed, fixed))
+        };
         if (options.instructions.is_some() || !options.append_instructions.is_empty())
-            && folder.instructions.fixed != saved.fixed
-            && !(options.instructions.is_none()
-                && product.matches_additions(
-                    &saved.fixed,
-                    &saved.tools,
-                    &folder.instructions.fixed,
-                ))
+            && !matches(&folder.instructions.fixed)
+            && !legacy_skills(options).is_some_and(|fixed| matches(&fixed))
         {
             return Err(Failure::new(
                 Exit::Session,
@@ -327,7 +394,13 @@ fn settings(
     let model =
         config::model_with_default(options.model.as_deref(), product.agent.model.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
-    let tools = hands::tools();
+    let mut tools = hands::tools();
+    if moirai {
+        tools.extend(crate::memory::tools());
+    }
+    if let Some(names) = &product.agent.tools {
+        tools.retain(|tool| names.contains(&tool.name));
+    }
     Ok(Opening {
         affinity: key.clone(),
         format: model.format,
@@ -429,7 +502,7 @@ impl Backend for App {
                 ));
             }
         };
-        let gate = hands::live_gate(key.clone(), vec![]);
+        let gate = hands::gate();
         let mut session = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store))
             .map_err(storage)?
@@ -494,8 +567,6 @@ impl Backend for App {
         events: SyncSender<session::Input>,
     ) -> Result<Bridge, Failure> {
         let product = self.product()?;
-        // Refuse an unusable definition before opening a seat or a journal.
-        let behavior = product.behavior(&hands::tools())?;
         let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
@@ -541,26 +612,76 @@ impl Backend for App {
                 "sensitive session key: the session name or owner contains a hidden value",
             ));
         }
+        // A masked policy key would silently drop the selected mode on replay.
+        let mode_note = options.mode.map(|mode| match mode {
+            WorkMode::Plan => (
+                "mode-plan",
+                "Mode: plan. Inspect and propose a plan. Only reads are available.",
+            ),
+            WorkMode::Default => (
+                "mode-default",
+                "Mode: default. Resume work under the current permissions.",
+            ),
+        });
+        if let Some((name, _)) = mode_note
+            && hidden.iter().any(|value| name.contains(value))
+        {
+            return Err(Failure::new(
+                Exit::Session,
+                "cannot persist the selected mode",
+            ));
+        }
+        let pieria = engines.iter().any(|name| name == "pieria");
+        let moirai = engines.iter().any(|name| name == "moirai");
+        let prepare = |items: &[Item], addition_bytes| {
+            let mut opening = settings(
+                product,
+                &key,
+                &options,
+                &folder,
+                items,
+                addition_bytes,
+                moirai,
+            )?;
+            if self.bridge_scope.is_some() {
+                if opening.grant.folder != folder.path || !engines.is_empty() {
+                    return Err(Failure::new(Exit::Session, "incompatible bridge session"));
+                }
+                opening.tools.retain(|t| crate::t3::Scope::allows(&t.name));
+                opening.grant.tools.retain(|t| crate::t3::Scope::allows(t));
+            }
+            let behavior = if items.is_empty() && pieria && options.instructions.is_none() {
+                Some(product.behavior(&opening.tools, matches!(start, Start::Run(_)))?)
+            } else {
+                None
+            };
+            // The kit's tool ceiling applies even when instructions are disabled.
+            let worker = if pieria || product.agent.worker.is_some() {
+                let mut worker = product.worker(&opening.tools)?;
+                if !pieria {
+                    worker.fixed.clear();
+                }
+                Some(worker)
+            } else {
+                None
+            };
+            Ok::<_, Failure>((opening, behavior, worker))
+        };
+        let mut fresh = None;
         let store = match db.resume(&key) {
             Ok(store) => store,
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound && !matches!(start, Start::Resume) =>
             {
-                config::model_with_default(
-                    options.model.as_deref(),
-                    product.agent.model.as_deref(),
-                )
-                .map_err(|e| Failure::new(Exit::Config, e))?;
+                // Validate before reserving a durable name for a new session.
+                fresh = Some(prepare(&[], None)?);
                 db.create(&key)
                     .map_err(|e| Failure(Exit::Session, e.to_string()))?
             }
             Err(e) => return Err(Failure(Exit::Session, e.to_string())),
         };
-        let store = Locked(Arc::new(store), folder.files.clone());
-        let gate = match &self.bridge_scope {
-            Some(scope) => scope.gate(&key),
-            None => hands::live_gate(key.clone(), std::mem::take(&mut folder.child_allow)),
-        };
+        let mut store = Locked::new(store, folder.files.clone());
+        let gate = hands::gate();
         let journal = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
@@ -579,6 +700,14 @@ impl Backend for App {
             ));
         }
         let items = journal.items().map_err(storage)?.to_vec();
+        let addition_bytes = recorded_addition_bytes(journal.read())?;
+        if items.is_empty()
+            && pieria
+            && options.instructions.is_none()
+            && !folder.instructions.fixed.is_empty()
+        {
+            store.addition_bytes = Some(journal.stored_text(&folder.instructions.fixed).len());
+        }
         folder.files.restore(journal.read()).map_err(storage)?;
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
@@ -595,21 +724,47 @@ impl Backend for App {
         });
         drop(journal);
         let resumed = !items.is_empty();
-        let mut opening = settings(product, &key, &options, &folder, &items)?;
-        if self.bridge_scope.is_some() {
-            if opening.grant.folder != folder.path || !engines.is_empty() {
-                return Err(Failure::new(Exit::Session, "incompatible bridge session"));
-            }
-            opening.tools.retain(|t| crate::t3::Scope::allows(&t.name));
-            opening.grant.tools.retain(|t| crate::t3::Scope::allows(t));
+        let (opening, behavior, worker_opening) = match fresh {
+            Some(fresh) => fresh,
+            None => prepare(&items, addition_bytes)?,
+        };
+        let active = pending_answer
+            || items.last().is_some_and(|last| {
+                let mut run = items.iter().rev().take_while(|i| i.run == last.run);
+                !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
+                    && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
+            });
+        let skills: Vec<_> = options
+            .skills
+            .into_iter()
+            .map(|(_, skill)| skill)
+            .filter(|skill| !opening.fixed.contains(skill))
+            .collect();
+        if active && (options.mode.is_some() || !skills.is_empty()) {
+            return Err(Failure::new(
+                Exit::Session,
+                "finish the active turn before changing mode or requesting skills",
+            ));
         }
-        let moirai = engines.iter().any(|name| name == "moirai");
-        if moirai && !resumed {
-            for tool in crate::memory::tools() {
-                opening.grant.tools.push(tool.name.clone());
-                opening.tools.push(tool);
-            }
-        }
+        // Only host note names select policy. No model or note text can grant access.
+        let mode = options.mode.or_else(|| {
+            items.iter().rev().find_map(|item| match &item.event {
+                Entry::Note(name, _) if name == "mode-plan" => Some(WorkMode::Plan),
+                Entry::Note(name, _) if name == "mode-default" => Some(WorkMode::Default),
+                _ => None,
+            })
+        });
+        let plan = mode == Some(WorkMode::Plan);
+        let allowed = product.agent.tools.clone();
+        let gate = match &self.bridge_scope {
+            Some(scope) => scope.gate(&key, plan, allowed),
+            None => hands::live_gate(
+                key.clone(),
+                std::mem::take(&mut folder.child_allow),
+                plan,
+                allowed,
+            ),
+        };
         let affinity = Sha256::new()
             .chain_update(dir.canonicalize()?.as_os_str().as_encoded_bytes())
             .chain_update([0])
@@ -625,7 +780,7 @@ impl Backend for App {
         let tiers = tiers::Tiers::open(dir, &key, gateway, &hidden)?;
         let gateway = tiers.foreground(&opening.model);
         let parent = key.clone();
-        let writer = Arc::downgrade(&store.0);
+        let writer = Arc::downgrade(&store.file);
         let sessions = db.clone();
         let model = crate::children::ChildGuidance {
             gateway,
@@ -646,7 +801,7 @@ impl Backend for App {
                 other => other,
             };
             child
-                .map(|file| Locked(Arc::new(file), Default::default()))
+                .map(|file| Locked::new(file, Default::default()))
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
         parts.summary_model = Some((tiers.background.clone(), tiers.background(Task::Summary)));
@@ -715,16 +870,10 @@ impl Backend for App {
             None
         };
         parts.world = cradle.is_some();
-        if !resumed && options.instructions.is_none() && engines.iter().any(|name| name == "pieria")
-        {
+        parts.worker = worker_opening;
+        if let Some(behavior) = behavior {
             crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
         }
-        let active = pending_answer
-            || items.last().is_some_and(|last| {
-                let mut run = items.iter().rev().take_while(|i| i.run == last.run);
-                !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
-                    && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
-            });
         if active && matches!(start, Start::Run(_)) && update.is_some() {
             let pending = std::sync::Mutex::new(update.take());
             plugs
@@ -762,7 +911,14 @@ impl Backend for App {
         let mut background = crate::background::Background::new(options.wait_engines);
         background.window_seconds = tiers.budget.window_seconds();
         let mut first = first;
-        let delayed = if !active && update.is_some() {
+        let mut notes = Vec::new();
+        if let Some((name, text)) = mode_note {
+            notes.push((name, text.to_owned()));
+        }
+        for skill in skills {
+            notes.push(("skill", skill));
+        }
+        let delayed = if !active && (update.is_some() || !notes.is_empty()) {
             first.take()
         } else {
             None
@@ -802,10 +958,19 @@ impl Backend for App {
         if !active && let Some(note) = update.take() {
             rt.block_on(live.add_note("folder".into(), input::guide_note(note)))
                 .map_err(|e| runtime_failure(e, &hidden))?;
-            if let Some((words, delivery)) = delayed {
-                rt.block_on(live.say(words, delivery))
-                    .map_err(|e| runtime_failure(e, &hidden))?;
-            }
+        }
+        for (name, text) in notes {
+            let note = Note {
+                text,
+                from: vec![],
+                seen: psyche_types::Seen::ModelOnly,
+            };
+            rt.block_on(live.add_note(name.into(), note))
+                .map_err(|e| runtime_failure(e, &hidden))?;
+        }
+        if let Some((words, delivery)) = delayed {
+            rt.block_on(live.say(words, delivery))
+                .map_err(|e| runtime_failure(e, &hidden))?;
         }
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;

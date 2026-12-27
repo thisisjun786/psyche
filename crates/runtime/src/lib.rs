@@ -13,6 +13,7 @@ pub use live::{
     ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus, Live, Parts,
     Reason, SessionSeat, Status, Stopped, delegate_tool, forget_message,
 };
+pub use psyche_children::worker::Worker;
 
 // Both drivers ask before the reducer counts this failure. Five doublings
 // already exceed the one-minute default ceiling. Provider hints may be zero.

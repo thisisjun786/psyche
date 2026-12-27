@@ -12,7 +12,7 @@ when the product reads the folder again. The host applies those changes.
 | File | Contents |
 | --- | --- |
 | `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`) and `schemas` |
-| `agents/<id>.yaml` | One `AgentEntry` with a `name` and optional `specialty`, `voice`, `model`, `effort`, `timezone`, `color` and `domains` |
+| `agents/<id>.yaml` | One `AgentEntry` with a `name` and optional `specialty`, `voice`, `model`, `effort`, `timezone`, `color` `domains` and the procedure fields below |
 | `world.yaml` | A `Setting` with `setting` and optional `places` |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
 | [texts/app-words.md](example/texts/app-words.md) | One line of names the product uses on screen |
@@ -32,6 +32,25 @@ It skips the example's leading MIT notice in each Markdown text file.
 - Each domain has an `area` and a `label`, with optional `keywords` and
   `default`. Several agents can share an area, but only one can be its
   default. The reader checks these entries without assigning work.
+
+## Optional procedures for an agent
+
+```yaml
+name: Reviewer
+capabilities: [writing, coding]
+tools: [read, edit, shell, delegate]
+conversation: {how: review, what: draft, capability: writing, tools: [read]}
+goal: {how: work-on, what: code, capability: coding, tools: [read, edit, shell]}
+worker: {kind: proofreader, capability: writing, tools: [read], instructions: Check the cited passages.}
+```
+
+The agent's `tools` limits the host inventory. Omit it to keep the inventory
+or use `[]` to offer no tools. Each procedure needs a declared capability and
+all its listed tools. [Larnax](../method/README.md) checks these at startup.
+For example, a code procedure requires `coding`, `read`, `edit` and `shell`.
+A product may add `instructions` to a workflow or define a worker kit with
+its own kind and instructions. A worker receives only its kit's tools.
+If the kit cannot run, delegation stops.
 
 ## Product schemas
 

@@ -167,12 +167,18 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
         "Workshop (Larnax)",
         "Records Room (Mnemosyne)",
         "runway (Icarus)",
-        "Larnax skill aim (Official,",
-        "Read the data and propose the intent",
         "Studio (Pieria)",
         "Switchboard (RIYA)",
     ] {
         assert!(opening.contains(part), "missing {part}");
+    }
+    for part in [
+        "Larnax skill aim (Official,",
+        "Read the data and propose the intent",
+    ] {
+        assert!(!opening.contains(part));
+        assert!(requests[0].body["input"].to_string().contains(part));
+        assert!(requests[2].body["input"].to_string().contains(part));
     }
     assert_eq!(requests[2].body["instructions"], opening);
     assert!(

@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 pub mod kit;
 mod package;
+pub mod start;
 use package::normalize;
 pub use package::{Asset, Draft, Package, Summary};
 
@@ -244,6 +245,35 @@ impl Library {
             layer,
             folder: &package.folder,
             document: package.document,
+        })
+    }
+
+    /// The host received a name directly from the person. Never use this
+    /// entry point for model-proposed calls or text found in a document.
+    pub fn on_request(&self, domain: &str, name: &str) -> Result<Pinned, Error> {
+        let name = normalize(name);
+        let bytes: &[u8] = match name.as_str() {
+            "arena" => include_bytes!("../skills/arena/SKILL.md"),
+            "swarm" => include_bytes!("../skills/swarm/SKILL.md"),
+            "interrogate" => include_bytes!("../skills/interrogate/SKILL.md"),
+            _ => return self.select(domain, &name),
+        };
+        let manifest: serde_norway::Value =
+            serde_norway::from_str(include_str!("../kits/code/manifest.yaml"))
+                .map_err(|_| Error::Invalid("code kit"))?;
+        let listed = |key: &str| {
+            manifest["skills"][key]
+                .as_sequence()
+                .is_some_and(|list| list.iter().any(|v| v.as_str() == Some(&name)))
+        };
+        if domain.trim().is_empty() || !listed("on_request") || listed("never") {
+            return Err(Error::Missing);
+        }
+        Ok(Pinned {
+            domain: domain.into(),
+            revision: Package::requested(&name, bytes)?,
+            layer: Layer::Official,
+            shadowed: Vec::new(),
         })
     }
 

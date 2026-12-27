@@ -395,3 +395,82 @@ fn child_write_requires_its_own_allowance_and_launches_once() {
         }
     }
 }
+
+#[test]
+fn worker_receives_just_its_kit_and_authorized_tools() {
+    for engine in ["pieria", "none"] {
+        let root = tempfile::tempdir().unwrap();
+        let product = root.path().join("product");
+        fs::create_dir_all(product.join("agents")).unwrap();
+        fs::write(
+            product.join("product.yaml"),
+            format!(
+                "format: unstable-1\nname: Desk\nmade_for: {}\n",
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .unwrap();
+        fs::write(product.join("agents/desk.yaml"), "name: Dana\ncapabilities: [research, coding]\ngoal: {how: work-on, what: code, capability: coding, tools: [read, edit, shell]}\nworker: {kind: archive, capability: research, tools: [read], instructions: Consult the original log.}\n").unwrap();
+        let format = Format::Responses;
+        let gateway = Gateway::new(vec![
+            call(
+                format,
+                "delegate",
+                json!({"name":"reader","task":"Check the log."}),
+            ),
+            call(format, "read", json!({"path":"log.txt"})),
+            answer(format, "worker done"),
+            answer(format, "parent done"),
+        ]);
+        let work = root.path().join("work");
+        fs::create_dir(&work).unwrap();
+        fs::write(work.join("log.txt"), "archived").unwrap();
+        let output = binary()
+            .current_dir(&work)
+            .env("PSYCHE_PRODUCT", product)
+            .env("PSYCHE_HOME", root.path())
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", KEY)
+            .env("PSYCHE_FORMAT", format.name())
+            .args([
+                "run",
+                "--engines",
+                engine,
+                "--model",
+                "fixture",
+                "--allow",
+                "delegate",
+                "parent-only words",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let requests = gateway.requests();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(
+            engine == "pieria",
+            requests[0]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("# Target: code")
+        );
+        for child in &requests[1..3] {
+            assert_eq!(catalog(child), ["read"]);
+            let fixed = child["instructions"].as_str().unwrap();
+            assert_eq!(
+                fixed.matches("Consult the original log.").count(),
+                usize::from(engine == "pieria")
+            );
+            assert_eq!(
+                fixed.starts_with("- Distinguish verified facts"),
+                engine == "pieria"
+            );
+            assert!(
+                !child.to_string().contains("parent-only words")
+                    && !fixed.contains("# Target: code")
+            );
+            assert_eq!(child["prompt_cache_key"], requests[1]["prompt_cache_key"]);
+        }
+        assert!(requests[2]["input"].to_string().contains("archived"));
+    }
+}

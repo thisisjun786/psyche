@@ -53,7 +53,8 @@ OPTIONS for chat, run and rpc:
   --name NAME                  Set the session name
   --instructions TEXT          Replace the default instructions
   --append-instructions TEXT   Append instructions in order (repeatable)
-  --skill NAME                 Append a Larnax skill (aim or tdd, repeatable)
+  --skill NAME                 Request a Larnax skill by name (repeatable)
+  --mode default|plan          Set the session mode between turns (plan is read-only)
 
 Psyche Core fills the Core Slot. A Plug adds behavior at a named Outlet.
 Icarus runs sessions. Pieria supplies instructions, Moirai recalls memories
@@ -164,6 +165,16 @@ pub struct Options {
     pub name: Option<String>,
     pub instructions: Option<String>,
     pub append_instructions: Vec<String>,
+    /// Number of preceding fixed additions, then the requested revision.
+    /// Older journals interleaved these two kinds of instruction.
+    pub skills: Vec<(usize, String)>,
+    pub mode: Option<WorkMode>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkMode {
+    Default,
+    Plan,
 }
 
 /// Parts of the first user message, in command-line order.
@@ -308,7 +319,7 @@ fn option_value(value: Option<String>) -> Result<String, &'static str> {
 
 fn skill_instructions(name: &str) -> Result<String, &'static str> {
     let skill = psyche_method::Library::default()
-        .select("conversation", name)
+        .on_request("conversation", name)
         .map_err(|_| "unknown or unavailable Larnax skill")?;
     let name = &skill.summary().name;
     let layer = skill.layer();
@@ -378,7 +389,17 @@ fn conversation(
             "--append-instructions" => options.append_instructions.push(nonblank(args.next())?),
             "--skill" => {
                 let name = option_value(args.next())?;
-                options.append_instructions.push(skill_instructions(&name)?);
+                options.skills.push((
+                    options.append_instructions.len(),
+                    skill_instructions(&name)?,
+                ));
+            }
+            "--mode" if options.mode.is_none() => {
+                options.mode = Some(match option_value(args.next())?.as_str() {
+                    "plan" => WorkMode::Plan,
+                    "default" => WorkMode::Default,
+                    _ => return Err("expected default or plan"),
+                });
             }
             "--file" if mode != Mode::Rpc => {
                 input.push(Input::File(nonblank(args.next())?.into()));
@@ -746,7 +767,8 @@ mod tests {
             ]),
             Ok(Command::Run {
                 options: Options {
-                    append_instructions: vec![expected("aim"), "between".into(), expected("tdd")],
+                    append_instructions: vec!["between".into()],
+                    skills: vec![(0, expected("aim")), (1, expected("tdd"))],
                     ..Options::default()
                 },
                 input: vec![Input::Text("go".into())],
@@ -847,6 +869,8 @@ mod tests {
             &["chat", "--name", "a", "--name", "b"],
             &["chat", "--instructions", "a", "--instructions", "b"],
             &["chat", "--append-instructions"],
+            &["chat", "--mode", "unknown"],
+            &["run", "--mode", "plan", "--mode", "default", "go"],
             &["chat", "--skill"],
             &["rpc", "--skill", " "],
             &["run", "--skill", "--allow", "all", "go"],

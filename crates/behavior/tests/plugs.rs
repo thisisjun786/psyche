@@ -148,3 +148,24 @@ fn the_combined_note_limit_refuses_the_whole_answer_without_truncation() {
     });
     assert!(block(context.at(&heard(), &moment(1))).is_err());
 }
+
+#[test]
+fn specialist_is_fixed_between_common_and_product_rules() {
+    let definition = Definition {
+        rules: "Sort by ripeness.\n{{shared}}",
+        ..AGENT
+    };
+    let specialist = "Inspect the skin for bruises.";
+    let behavior = Behavior::with_specialist(owner(), definition, &[], specialist).unwrap();
+    let input = OpeningIn {
+        owner: owner(),
+        session: "basket".into(),
+    };
+    let answer = block(behavior.at(&input, &moment(0))).unwrap();
+    let floor = include_str!("../shared.md").trim();
+    assert!(answer.fixed.starts_with(&format!(
+        "{floor}\n\n{specialist}\n\nSort by ripeness.\n\nYou are Pip"
+    )));
+    assert!(answer.session.is_empty());
+    assert_eq!(answer.fixed.matches(floor).count(), 1);
+}

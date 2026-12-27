@@ -56,13 +56,24 @@ a compatible T3 Code process. The two interfaces run independently.
 
 ## Use a reviewed skill
 
-Start a session with `psyche chat --skill aim` to clarify a goal or
-`psyche chat --skill tdd` to work from a failing test. Core reads the
-selected Larnax release from the binary. Each `--skill` appends its name,
-layer, revision hash and instructions in order alongside any
-`--append-instructions`. It grants no tool permissions. Resume without
-repeating the option to keep the recorded revision. Start a new session
-to change skills.
+Request a skill when you need it. For example, start in read-only planning
+mode and ask for test-driven development on the next turn.
+
+```sh
+psyche run --session review --mode plan --skill aim "Clarify the failing case."
+psyche run --session review --mode default --skill tdd "Reproduce the failure."
+```
+
+The host records the name, layer, revision hash and body of each requested
+skill after the fixed instructions and tools. Only an explicit request loads
+`arena`, `interrogate` or `swarm`. Finish an interrupted turn before adding a
+skill or changing mode. Planning persists across restarts and blocks writes
+and delegation even with `--allow all`. Returning to default restores ordinary
+permission checks. Skills grant no permissions.
+
+A new `run` selects the product's goal workflow. A new `chat` or `rpc`
+selects its conversation workflow. Reopening a session keeps its original
+choice and fixed additions, even when the product folder changes.
 
 ## Choose a product
 

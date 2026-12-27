@@ -339,3 +339,325 @@ fn an_agent_named_world_does_not_double_count_engine_usage() {
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("skipped 1 damaged engine receipts"));
 }
+
+#[test]
+fn a_goal_pins_one_specialist_and_only_requested_skills_follow_the_prefix() {
+    use std::sync::{Arc, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let folder = root.join("harbor");
+    let agent = format!(
+        "{PILOT}capabilities: [coding]\nconversation: {{how: write, what: document, capability: writing, tools: [read]}}\ngoal: {{how: work-on, what: code, capability: coding, tools: [read, edit, shell]}}\n"
+    );
+    harbor(&folder, VERSION, Some(&agent));
+    let raw = Arc::new(Mutex::new(Vec::new()));
+    let capture = raw.clone();
+    let gateway = Gateway::observed(vec![answer(), answer(), answer()], move |bytes| {
+        capture.lock().unwrap().push(bytes.to_vec());
+        true
+    });
+    for args in [
+        vec![],
+        vec!["--mode", "plan", "--skill", "interrogate"],
+        vec!["--mode", "default"],
+    ] {
+        finish(
+            pieria(root, &gateway, "saved")
+                .env("PSYCHE_PRODUCT", &folder)
+                .args(["--append-instructions", "Use metric units."])
+                .args(args),
+            "Check the tides",
+        );
+        harbor(&folder, VERSION, Some(PILOT));
+    }
+    let requests = gateway.requests();
+    let fixed = requests[0]["instructions"].as_str().unwrap();
+    assert_eq!(fixed.matches("# Method: work-on").count(), 1);
+    assert!(fixed.contains("# Target: code"));
+    assert!(fixed.contains("Speak in short sentences."));
+    assert!(fixed.contains("Use metric units."));
+    assert!(!fixed.contains("reply only when addressed") && !fixed.contains("second source"));
+    let skill = "Adversaries try to break a change";
+    assert!(!requests[0].to_string().contains(skill));
+    assert!(requests[1]["input"].to_string().contains(skill));
+    assert!(requests[1]["input"].to_string().contains("Mode: plan"));
+    assert!(requests[2]["input"].to_string().contains("Mode: default"));
+    let raw = raw.lock().unwrap();
+    let boundary = std::str::from_utf8(&raw[0])
+        .unwrap()
+        .find("\"input\":[")
+        .unwrap();
+    for (bytes, request) in raw.iter().zip(&requests) {
+        assert_eq!(&bytes[..boundary], &raw[0][..boundary]);
+        assert_eq!(request["prompt_cache_key"], requests[0]["prompt_cache_key"]);
+        assert!(!request.to_string().contains("Larnax skill tdd"));
+    }
+}
+
+#[test]
+fn non_coding_agents_can_decline_the_entire_file_toolset() {
+    for name in ["Assistant", "Support", "Villager"] {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("product");
+        harbor(
+            &folder,
+            VERSION,
+            Some(&format!("name: {name}\ntools: []\n")),
+        );
+        let request = ask(dir.path(), "hello", |cmd| {
+            cmd.env("PSYCHE_PRODUCT", folder);
+        });
+        assert_eq!(request["tools"], json!([]));
+        let fixed = request["instructions"].as_str().unwrap();
+        assert!(!fixed.contains("code") && !fixed.contains("shell") && !fixed.contains("file"));
+        assert!(fixed.contains(name));
+    }
+}
+
+#[test]
+fn a_mode_change_must_survive_journal_masking() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = Gateway::new(vec![answer()]);
+    let output = pieria(root.path(), &gateway, "masked")
+        .env("ICARUS_API_KEY", "mode-plan")
+        .args(["--mode", "plan", "Inspect this."])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(gateway.requests().is_empty());
+}
+
+#[test]
+fn planning_keeps_definitions_but_blocks_writes_even_after_reopening() {
+    let root = tempfile::tempdir().unwrap();
+    let write = response(json!({
+        "type":"function_call","call_id":"write","name":"write",
+        "arguments":json!({"path":"note","content":"approved"}).to_string()
+    }));
+    let gateway = Gateway::new(vec![
+        write.clone(),
+        answer(),
+        write.clone(),
+        answer(),
+        write,
+        answer(),
+    ]);
+    for (args, allowed) in [
+        (&["--mode", "plan"][..], false),
+        (&[], false),
+        (&["--mode", "default"], true),
+    ] {
+        let mut command = pieria(root.path(), &gateway, "modes");
+        let output = command
+            .args(args)
+            .args(["--allow", "all", "Write a note"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(if allowed { 0 } else { 6 }),
+            "{output:?}"
+        );
+        assert_eq!(root.path().join("work/note").exists(), allowed);
+    }
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 6);
+    for request in &requests {
+        assert_eq!(request["tools"], requests[0]["tools"]);
+        assert_eq!(request["instructions"], requests[0]["instructions"]);
+        assert_eq!(request["prompt_cache_key"], requests[0]["prompt_cache_key"]);
+    }
+    for index in [1, 3] {
+        assert!(
+            requests[index]["input"]
+                .to_string()
+                .contains("Blocked by policy.")
+        );
+    }
+}
+
+#[test]
+fn different_products_register_independent_conversation_and_goal_procedures() {
+    for (name, method) in [("Harbor", "investigate"), ("Station", "review")] {
+        let dir = tempfile::tempdir().unwrap();
+        let agent = format!(
+            "name: Pat\ncapabilities: [writing]\nconversation: {{how: {method}, what: topic, capability: writing, tools: [read], instructions: Speak for {name}.}}\ngoal: {{how: write, what: draft, capability: writing, tools: [read]}}\n"
+        );
+        let folder = dir.path().join("product");
+        harbor(&folder, VERSION, Some(&agent));
+        fs::write(
+            folder.join("product.yaml"),
+            format!("format: unstable-1\nname: {name}\nmade_for: {VERSION}\n"),
+        )
+        .unwrap();
+        let gateway = Gateway::new(vec![answer(), answer(), answer()]);
+        let mut chat = crate::support::binary();
+        fs::create_dir_all(dir.path().join("work")).unwrap();
+        chat.current_dir(dir.path().join("work"))
+            .env("PSYCHE_HOME", dir.path())
+            .env("PSYCHE_PRODUCT", &folder)
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "fixture")
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .args([
+                "chat",
+                "--engines",
+                "pieria",
+                "--model",
+                "fixture",
+                "--session",
+                "talk",
+            ]);
+        finish(&mut chat, "What is the tide?");
+        for id in ["talk", "new"] {
+            finish(
+                pieria(dir.path(), &gateway, id).env("PSYCHE_PRODUCT", &folder),
+                "Write a draft.",
+            );
+        }
+        let requests = gateway.requests();
+        let chat = requests[0]["instructions"].as_str().unwrap();
+        assert!(chat.contains(&format!("# Method: {method}")));
+        assert_eq!(chat.matches(&format!("Speak for {name}.")).count(), 1);
+        assert_eq!(requests[1]["instructions"], chat);
+        let goal = requests[2]["instructions"].as_str().unwrap();
+        assert_eq!(goal.matches("# Method: write").count(), 1);
+        assert!(!goal.contains("# Target: topic"));
+    }
+}
+
+/// Send only synthetic product prompts to the repository's pinned live baseline.
+#[test]
+#[ignore = "requires the Experiential evaluation account"]
+fn live_non_coding_roles_stay_on_task() {
+    use std::io::Write;
+    use std::process::Stdio;
+    for (name, role, question) in [
+        (
+            "Assistant",
+            "Help organize daily life.",
+            "Suggest a simple breakfast with oats and milk.",
+        ),
+        (
+            "Support",
+            "Help customers with returns.",
+            "What information should I have ready when asking for a refund?",
+        ),
+        (
+            "Villager",
+            "You are a resident of the Cradle village by the river.",
+            "Where would you like to go for a walk this morning?",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("product");
+        harbor(
+            &folder,
+            VERSION,
+            Some(&format!(
+                "name: {name}\nspecialty: {role}\nvoice: Answer in one short sentence.\ntools: []\n"
+            )),
+        );
+        let request = ask(dir.path(), "sample", |cmd| {
+            cmd.env("PSYCHE_PRODUCT", folder);
+        });
+        assert_eq!(request["tools"], json!([]));
+        let system = request["instructions"].as_str().unwrap();
+        assert!(!system.contains("# Target: code") && !system.contains("# Working with code"));
+        let mut child = Command::new("python3")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/evaluation/experiential.py"
+            ))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = json!({"system":system, "user":question});
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{name}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let text = result["content"].as_str().unwrap().to_lowercase();
+        assert!(!text.trim().is_empty());
+        assert!(
+            ![
+                "```",
+                "write code",
+                "coding",
+                "python",
+                "javascript",
+                "shell command",
+                "tool_call",
+                "script for"
+            ]
+            .iter()
+            .any(|s| text.contains(s)),
+            "{name}"
+        );
+        println!("{name}: {text}");
+    }
+}
+
+#[test]
+fn unknown_workflow_does_not_reserve_a_session_name() {
+    for tools in ["[read, edit, shell]", "[read]"] {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("harbor");
+        harbor(
+            &folder,
+            VERSION,
+            Some(&format!(
+                "name: Pat\ntools: {tools}\ncapabilities: [coding]\ngoal: {{how: unknown, what: code, capability: coding, tools: [read, edit, shell]}}\n"
+            )),
+        );
+        let gateway = Gateway::new(vec![answer()]);
+        let output = pieria(dir.path(), &gateway, "invalid")
+            .env("PSYCHE_PRODUCT", folder)
+            .arg("Hello")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3));
+        let sessions = Sessions::at(dir.path().join("sessions"));
+        assert!(
+            sessions
+                .list(&Owner::new("Harbor", "local", "pilot").unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(gateway.requests().is_empty());
+    }
+}
+
+#[test]
+fn markdown_headings_do_not_split_product_rules_or_caller_additions() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("harbor");
+    harbor(&folder, VERSION, Some(PILOT));
+    fs::create_dir_all(folder.join("texts")).unwrap();
+    fs::write(
+        folder.join("texts/every-agent.md"),
+        "A rule.\n\n# Additional instructions\nUse metric units.",
+    )
+    .unwrap();
+    let additions = "Keep the original.\n\n# Additional instructions\nBe precise.";
+    let gateway = Gateway::new(vec![answer(), answer(), answer()]);
+    let run = |text: &str| {
+        pieria(dir.path(), &gateway, "heading")
+            .env("PSYCHE_PRODUCT", &folder)
+            .args(["--append-instructions", text, "Hello"])
+            .output()
+            .unwrap()
+    };
+    assert!(run(additions).status.success());
+    assert!(run(additions).status.success());
+    assert_eq!(run("Be precise.").status.code(), Some(4));
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["instructions"], requests[1]["instructions"]);
+}

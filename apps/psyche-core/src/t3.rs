@@ -15,7 +15,7 @@ use psyche_types::{Call, SessionKey};
 use serde_json::Value;
 use session::{Registration, Session};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
@@ -56,15 +56,19 @@ impl Scope {
     fn enable(&self) {
         self.revoked.store(false, Ordering::Release)
     }
-    pub fn gate(&self, key: &SessionKey) -> Gate {
+    pub fn gate(&self, key: &SessionKey, plan: bool, tools: Option<BTreeSet<String>>) -> Gate {
         Gate::new(Box::new(Access {
             key: key.clone(),
             scope: self.clone(),
+            plan,
+            tools,
         }))
     }
 }
 
 struct Access {
+    plan: bool,
+    tools: Option<BTreeSet<String>>,
     key: SessionKey,
     scope: Scope,
 }
@@ -73,6 +77,11 @@ impl Rules for Access {
         if key != &self.key
             || self.scope.revoked.load(Ordering::Acquire)
             || !Scope::allows(&call.tool)
+            || (self.plan && call.act.kind != psyche_types::Kind::Read)
+            || self
+                .tools
+                .as_ref()
+                .is_some_and(|tools| !tools.contains(&call.tool))
             || call.act.kind != crate::hands::classify(&call.tool)
             || identity(&self.scope.folder).ok() != Some(self.scope.identity)
         {

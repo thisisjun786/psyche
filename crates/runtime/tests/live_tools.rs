@@ -26,6 +26,8 @@ mod interruptions;
 mod known_cut;
 #[path = "live_tools/masking.rs"]
 mod masking;
+#[path = "live_tools/no_instructions.rs"]
+mod no_instructions;
 #[path = "live_tools/notices.rs"]
 mod notices;
 #[path = "live_tools/renew.rs"]

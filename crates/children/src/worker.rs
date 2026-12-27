@@ -4,6 +4,29 @@
 use psyche_outlets::worker::Artifact;
 use std::{fs, path::Path};
 
+/// Trusted instructions for a fresh worker. A kit can narrow a grant,
+/// never enlarge it. None retains the host's normal child restrictions.
+pub struct Worker {
+    pub fixed: String,
+    pub kit_tools: Option<Vec<String>>,
+}
+
+impl Worker {
+    pub fn permits(&self, tool: &str) -> bool {
+        self.kit_tools
+            .as_ref()
+            .is_none_or(|tools| tools.iter().any(|name| name == tool))
+    }
+
+    pub fn compatible(&self, grant: &psyche_types::ChildGrant) -> bool {
+        self.kit_tools.as_ref().is_none_or(|tools| {
+            !tools.is_empty()
+                && tools.len() == grant.tools.len()
+                && tools.iter().all(|t| grant.tools.contains(t))
+        })
+    }
+}
+
 pub fn valid_outputs(outputs: &[String]) -> bool {
     !outputs.is_empty()
         && outputs.iter().enumerate().all(|(i, name)| {

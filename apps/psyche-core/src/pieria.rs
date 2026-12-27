@@ -3,6 +3,7 @@
 use crate::{cli::Exit, program::Failure};
 use psyche_behavior::{Behavior, Definition};
 use psyche_contract::{AgentEntry, Contract, Feature, Setting};
+use psyche_method::start::{Procedure, Registration};
 use psyche_outlets::outlets::Plugs;
 use psyche_types::{Instructions, Owner, Tool};
 use sha2::{Digest, Sha256};
@@ -96,14 +97,16 @@ impl Product {
         };
         // Offline commands and work records share the same owner. Validate
         // the selection even when no session plug will be installed.
-        product.behavior(&crate::hands::tools())?;
+        product
+            .definition(&product.method(world, feelings))
+            .compile(&names(&crate::hands::tools()))
+            .map_err(|_| config("invalid Pieria definition"))?;
         Ok(product)
     }
 
     fn method(&self, world: bool, feelings: bool) -> String {
-        let mut method = String::from(
-            "Work within the available tools and permissions. Distinguish creating a file from confirming its delivery.",
-        );
+        let mut method =
+            String::from("Distinguish preparing a result from confirming its delivery.");
         if feelings {
             method.push_str("\nLet your own perspective and feelings show quietly when relevant. Never claim to remember an experience without a source.");
         }
@@ -136,46 +139,146 @@ impl Product {
             ),
             duties: default(&self.agent.specialty, "Help the person with their request."),
             method,
-            needs: &["read"],
+            needs: &[],
         }
     }
 
-    pub fn behavior(&self, tools: &[Tool]) -> Result<Behavior, Failure> {
-        Behavior::new(
+    fn specialist(&self, tools: &[&str], goal: bool) -> Result<String, Failure> {
+        let Some(workflow) = (if goal {
+            &self.agent.goal
+        } else {
+            &self.agent.conversation
+        }) else {
+            return Ok(String::new());
+        };
+
+        let registration = Registration {
+            procedure: if goal {
+                Procedure::Goal(&workflow.how, &workflow.what)
+            } else {
+                Procedure::Conversation(&workflow.how, &workflow.what)
+            },
+            capability: &workflow.capability,
+            tools: &workflow.tools,
+            instructions: &workflow.instructions,
+        };
+        registration
+            .pin(&self.agent.capabilities, tools)
+            .map(Option::unwrap_or_default)
+            .map_err(|_| config("invalid Larnax workflow"))
+    }
+
+    pub fn behavior(&self, inventory: &[Tool], goal: bool) -> Result<Behavior, Failure> {
+        let tools = names(inventory);
+        Behavior::with_specialist(
             self.owner.clone(),
             self.definition(&self.method(self.world, self.feelings)),
-            &names(tools),
+            &tools,
+            &self.specialist(&tools, goal)?,
         )
         .map_err(|_| config("invalid Pieria definition or missing tool"))
     }
 
-    /// Repeating additions is allowed only after the exact product prefix
-    /// or a historical fixed prefix. Never reapply an old prefix.
-    pub fn matches_additions(&self, saved: &str, tools: &[Tool], additions: &str) -> bool {
+    pub fn worker(&self, inventory: &[Tool]) -> Result<psyche_runtime::Worker, Failure> {
+        let available: Vec<_> = names(inventory)
+            .into_iter()
+            .filter(|t| crate::hands::worker_tool(t))
+            .filter(|t| {
+                self.agent
+                    .tools
+                    .as_ref()
+                    .is_none_or(|tools| tools.contains(*t))
+            })
+            .collect();
+        let (body, kit_tools) = if let Some(kit) = &self.agent.worker {
+            let registration = Registration {
+                procedure: Procedure::Worker(&kit.kind),
+                capability: &kit.capability,
+                tools: &kit.tools,
+                instructions: &kit.instructions,
+            };
+            match registration
+                .pin(&self.agent.capabilities, &available)
+                .map_err(|_| config("invalid Larnax worker kit"))?
+            {
+                Some(body) => (body, Some(kit.tools.clone())),
+                // An unavailable kit must never fall back to a broader grant.
+                None => (String::new(), Some(Vec::new())),
+            }
+        } else {
+            (String::new(), None)
+        };
+        let fixed = self
+            .definition("Report the checked result of the delegated task to the parent.")
+            .compile_with_specialist(&available, &body)
+            .map_err(|_| config("invalid worker instructions"))?;
+        Ok(psyche_runtime::Worker { fixed, kit_tools })
+    }
+
+    /// Only compare the complete addition. Never re-select a procedure on resume.
+    pub fn matches_legacy_additions(&self, saved: &str, additions: &str) -> bool {
         let Some(prefix) = saved
             .strip_suffix(additions)
             .and_then(|s| s.strip_suffix('\n'))
         else {
             return false;
         };
-        // A saved session keeps its own features, even after a switch
-        // changes. Compare whole possible prefixes, never an arbitrary suffix.
-        let tools = names(tools);
-        [(true, true), (true, false), (false, true), (false, false)]
-            .into_iter()
-            .any(|(world, feelings)| {
-                self.definition(&self.method(world, feelings))
-                    .compile(&tools)
-                    .is_ok_and(|fixed| prefix == fixed)
-            })
-            || matches!(
-                base16ct::lower::encode_string(&Sha256::digest(prefix)).as_str(),
-                "19ee202d90764b0c1a500898165f1e38f2784dd36b37736ff6b707cdbe41c906"
+        // Earlier releases did not separate additions from the bundled preset.
+        matches!(
+            base16ct::lower::encode_string(&Sha256::digest(prefix)).as_str(),
+            "19ee202d90764b0c1a500898165f1e38f2784dd36b37736ff6b707cdbe41c906"
                     | "978b9b136ad95a7dbf755ff04729ba283a97ef4af0e1d83ca16d862032e11acd"
                     // Five-door Courtyard with feelings on or off.
                     | "c37018ff645b821d795b94cca84e5df24233f5dc5b53d5009360238b9be62af3"
                     | "530490c9d31137b8c1c688a120475de55c69a006458be2ea5902be445a9f62c9"
-            )
+                    // Last six-line floor, with all combinations of world and feelings.
+                    | "57429ccbd0a1346b93914ef6a9ee58b67c785cbe1bf5dc5d882f2e0239645fe7"
+                    | "d43c262c7f908700ed9e3303e3a957f4cd17f2965cc40844e590f4e77b955167"
+                    | "7c0bd6a749aea68f40eb8dfca703352e079e4f21a758852fd9662f96a92849c1"
+                    | "fc751be26734a8758cb1bc8e1368e330991edd95636b463249e403b129075845"
+        ) || self.legacy_product(prefix)
+    }
+
+    // Match the complete earlier external definition, including an embedded
+    // common block, without using that text to assemble any new session.
+    fn legacy_product(&self, prefix: &str) -> bool {
+        const OLD_FLOOR_BYTES: usize = 602;
+        let rules = self.rules.trim();
+        let (before, after) = rules.split_once("{{shared}}").unwrap_or(("", rules));
+        let Some((old, rest)) = prefix
+            .strip_prefix(before)
+            .and_then(|s| s.split_at_checked(OLD_FLOOR_BYTES))
+        else {
+            return false;
+        };
+        if base16ct::lower::encode_string(&Sha256::digest(old))
+            != "1162564f49383abfded5039ba43ca112823990bc84c0ae203fd57fd875f5685f"
+        {
+            return false;
+        }
+        let separator = if !rules.is_empty() && !rules.contains("{{shared}}") {
+            "\n\n"
+        } else {
+            ""
+        };
+        [(true, true), (true, false), (false, true), (false, false)]
+            .into_iter()
+            .any(|(world, feelings)| {
+                let method = self.method(world, feelings).replacen(
+                    "Distinguish preparing a result",
+                    "Work within the available tools and permissions. Distinguish creating a file",
+                    1,
+                );
+                let d = self.definition(&method);
+                rest == format!(
+                    "{separator}{after}\n\nYou are {}, a {} agent.\nYour domain: {}\n\n{}\n{}",
+                    d.name,
+                    d.product,
+                    d.duties.trim(),
+                    d.voice.trim(),
+                    method.trim()
+                )
+            })
     }
 }
 
@@ -207,7 +310,7 @@ mod tests {
         };
         if options.instructions.is_none() {
             let product = Product::load().unwrap();
-            let behavior = product.behavior(&hands::tools()).unwrap();
+            let behavior = product.behavior(&hands::tools(), false).unwrap();
             register(&mut plugs, behavior, &mut caller);
         }
         let cx = Cx {
@@ -243,50 +346,79 @@ mod tests {
             ..Options::default()
         };
         let product = Product::load().unwrap();
-        let tools = hands::tools();
         let front = opening(&options, "/work").await;
-        assert!(product.matches_additions(&front.fixed, &tools, "one\n two\n"));
-        assert!(!product.matches_additions(&front.fixed, &tools, " two\n"));
+        assert!(front.fixed.ends_with("\none\n two\n"));
         options.instructions = Some("custom".into());
         let replaced = opening(&options, "/work").await;
         assert_eq!(replaced.fixed, "custom\none\n two\n");
         assert_eq!(replaced.session, front.session);
-        assert!(!product.matches_additions(&replaced.fixed, &tools, "one\n two\n"));
+        assert!(!product.matches_legacy_additions(&replaced.fixed, "one\n two\n"));
     }
 
     #[test]
     fn additions_to_an_earlier_default_are_recognized() {
         let product = Product::load().unwrap();
-        let tools = hands::tools();
         // A session from before contract loading. No legacy definition is
         // available for opening a new conversation.
         let saved = include_str!("../tests/fixtures/previous-opening.txt")
             .trim_end()
             .to_owned()
             + "\none";
-        assert!(product.matches_additions(&saved, &tools, "one"));
-        assert!(!product.matches_additions(&saved, &tools, "two"));
+        assert!(product.matches_legacy_additions(&saved, "one"));
+        assert!(!product.matches_legacy_additions(&saved, "two"));
     }
 
     #[test]
-    fn additions_to_the_five_door_courtyard_still_match() {
+    fn legacy_external_additions_must_match_in_full() {
+        let mut product = Product::load().unwrap();
+        product.rules = "Chart tides.{{shared}}Be precise.".into();
+        product.name = "Harbor".into();
+        product.agent.name = "Mara".into();
+        product.agent.voice = "Be brief.".into();
+        product.agent.specialty = "Sailing".into();
+        let old = include_str!("../tests/fixtures/previous-opening.txt")
+            .split_once("\n\n")
+            .unwrap()
+            .0;
+        let saved = format!(
+            "Chart tides.{old}Be precise.\n\nYou are Mara, a Harbor agent.\nYour domain: Sailing\n\nBe brief.\nWork within the available tools and permissions. Distinguish creating a file from confirming its delivery.\nMetric\n\n# Additional instructions\nUnits"
+        );
+        assert!(
+            product.matches_legacy_additions(&saved, "Metric\n\n# Additional instructions\nUnits")
+        );
+        assert!(!product.matches_legacy_additions(&saved, "Units"));
+    }
+
+    #[test]
+    fn additions_to_the_previous_product_still_match() {
         let product = Product::load().unwrap();
-        let tools = hands::tools();
-        for feelings in [true, false] {
-            let method = product.method(true, feelings);
-            let old = method
-                .split_once("\n- The Studio (Pieria)")
-                .unwrap()
-                .0
-                .replace("Seven doors", "Five doors");
-            let saved = product.definition(&old).compile(&names(&tools)).unwrap() + "\nMetric";
-            assert!(product.matches_additions(&saved, &tools, "Metric"));
-            assert!(!product.matches_additions(&saved, &tools, "Imperial"));
+        let previous = include_str!("../tests/fixtures/previous-opening.txt")
+            .split_once("\n\n")
+            .unwrap()
+            .0;
+        for world in [true, false] {
+            for feelings in [true, false] {
+                let method = product.method(world, feelings).replace(
+                    "Distinguish preparing a result",
+                    "Work within the available tools and permissions. Distinguish creating a file",
+                );
+                let old_rules = product.rules.split_once("In a group,").unwrap().0.trim();
+                let saved = format!(
+                    "{previous}\n\n{old_rules}\n\nYou are Moirai, a Psyche agent.\nYour domain: {}\n\n{}\n{method}\nMetric",
+                    product.agent.specialty, product.agent.voice
+                );
+                assert!(product.matches_legacy_additions(&saved, "Metric"));
+                assert!(!product.matches_legacy_additions(&saved, "Imperial"));
+                if world {
+                    let five = saved
+                        .split_once("\n- The Studio (Pieria)")
+                        .unwrap()
+                        .0
+                        .replace("Seven doors", "Five doors")
+                        + "\nMetric";
+                    assert!(product.matches_legacy_additions(&five, "Metric"));
+                }
+            }
         }
-    }
-
-    #[test]
-    fn missing_required_tool_is_rejected_before_registration() {
-        assert!(Product::load().unwrap().behavior(&[]).is_err());
     }
 }

@@ -735,45 +735,116 @@ fn no_step_is_set_over_another_date_or_into_sleep() {
 }
 
 #[test]
-fn a_step_for_another_day_says_which_day_it_was_written() {
+fn a_step_is_kept_as_it_was_written_without_a_copied_note() {
     let (s, life) = booked();
-    let what = |days: u64, purpose: &str, what: &str| {
-        let step = json!({"days":days,"at":"15:00","what":what,"place":"pier"});
-        let v = json!({"tries":[],"plans":[{"move":"new","purpose":purpose,"next":step}],"comments":[]});
+    let leaning = "막을 오늘보다 1.5뼘 올린다. 앞줄에 앉아 본다.";
+    for (days, note) in [
+        (0, ""),
+        (1, ""),
+        (1, " (Written on 2026-03-01 Sunday 09:00.)"),
+    ] {
+        let step =
+            json!({"days":days,"at":"15:00","what":format!("{leaning}{note}"),"place":"pier"});
+        let v = json!({"tries":[],"plans":[{"move":"new","purpose":"Fold.","next":step}],"comments":[]});
         let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
             panic!()
         };
-        match &w.plans[..] {
-            [PlanMove::New { next, .. }] => next.as_ref().map(|n| n.what.clone()),
-            other => panic!("{other:?}"),
-        }
-    };
-    let day = " (Written on 2026-03-02 Monday 07:30.)";
-    // Nothing is cut out, so no step is lost and none is made into another.
-    for leaning in [
-        "막을 오늘보다 1.5뼘 올린다. 앞줄에 앉아 본다.",
-        "내일 보자.책을 펼친다.",
-        "Check Dr. Kim's mark today. Fold.",
-    ] {
-        assert_eq!(what(0, "Fold.", leaning).unwrap(), leaning);
-        assert_eq!(
-            what(1, "Fold.", leaning).unwrap(),
-            format!("{leaning}{day}")
-        );
-        // Written down again, it keeps the day it was first written.
-        let again = format!("{leaning} (Written on 2026-03-01 Sunday 09:00.)");
-        assert_eq!(what(1, "Fold.", &again).unwrap(), again);
+        let [PlanMove::New { next: Some(n), .. }] = &w.plans[..] else {
+            panic!("{:?}", w.plans)
+        };
+        assert_eq!(n.what, leaning);
     }
+}
+
+#[test]
+fn a_step_worded_before_its_day_is_put_into_the_words_of_that_day() {
+    let (s, mut life) = booked();
+    let plan = life.plans.get_mut("promise#0").unwrap();
+    plan.set = MIDNIGHT - 10 * HOUR;
+    let old = plan.next.clone().unwrap();
     for plain in [
-        "그제야 문을 연다.",
-        "이따금 고개를 든다.",
-        "아까운 종이를 모은다.",
         "아까시나무를 그린다.",
-        "만조 조금 전에 물을 본다.",
-        "Knock, then show what you know.",
+        "이따금 고개를 든다.",
+        "만조 조금 전에 본다.",
     ] {
-        assert_eq!(what(1, "Fold.", plain).unwrap(), plain);
+        life.plans
+            .get_mut("promise#0")
+            .unwrap()
+            .next
+            .as_mut()
+            .unwrap()
+            .what = plain.into();
+        assert!(!request(&s, &life, &wake()).input.contains("reword"));
     }
+    let raw = "막을 오늘보다 반 뼘 올린다.";
+    life.plans
+        .get_mut("promise#0")
+        .unwrap()
+        .next
+        .as_mut()
+        .unwrap()
+        .what = raw.into();
+    let asked = request(&s, &life, &wake());
+    let input: Value = serde_json::from_str(&asked.input).unwrap();
+    assert_eq!(
+        input["reword"],
+        json!([{"plan":"promise#0","what":raw,"written":"2026-03-01 Sunday 14:00"}])
+    );
+    let schema: Value = parse(&asked.shape.schema.0).unwrap();
+    let required = schema["required"].as_array().unwrap();
+    assert!(required.contains(&json!("reworded")));
+    let shown = &input["plans"]["promise#0"]["next"]["what"];
+    assert_eq!(
+        *shown,
+        format!("{raw} (Written on 2026-03-01 Sunday 14:00.)")
+    );
+
+    let new = "막을 어제보다 반 뼘 올린다.";
+    let morning = |reworded: Value| {
+        let v = json!({"tries":[attempt("08:00","08:30")],"plans":[],"comments":[],"reworded":reworded});
+        let body = answer(&s, &life, &wake(), v).unwrap();
+        let mut life = life.clone();
+        let row = record(life.seq + 1, "life/reed/0/wake", at(0, 7, 30), &body);
+        life.apply(&s, &row).unwrap();
+        let day = life.days["reed"].tries.iter().find(|a| a.plan.is_some());
+        let day = day.unwrap().clone();
+        assert_eq!(
+            (day.at, &day.place, &day.with[..]),
+            (old.at, &old.place, &["kite".to_owned()][..])
+        );
+        (day.what, life)
+    };
+    // Not answered, or for a plan that was not asked about, it stays as it was.
+    for none in [
+        json!([]),
+        json!([{"plan":"promise#1","what":new}]),
+        json!([{"plan":"promise#0","what":" "}]),
+    ] {
+        assert_eq!(morning(none).0, raw);
+    }
+    let (what, life) = morning(json!([{"plan":"promise#0","what":new}]));
+    assert_eq!(what, new);
+    let plan = &life.plans["promise#0"];
+    let next = plan.next.as_ref().unwrap();
+    assert_eq!(
+        (next.at, &next.place, next.what.as_str()),
+        (old.at, &old.place, new)
+    );
+    assert_eq!(plan.set, MIDNIGHT - 10 * HOUR);
+    // The other one wakes to the same words, is not asked again, and was told of no change.
+    assert!(
+        !life
+            .known
+            .get("kite")
+            .is_some_and(|k| k.iter().any(|k| matches!(k.how, How::Heard { .. })))
+    );
+    let kite = Due::Wake {
+        agent: "kite".into(),
+        day: 0,
+        at: at(0, 7, 30),
+    };
+    let asked = request(&s, &life, &kite).input;
+    assert!(asked.contains(new) && !asked.contains("reword") && !asked.contains("Written on"));
 }
 
 #[test]

@@ -49,6 +49,15 @@ pub(super) fn morning(wake: bool, [next_of, done_of, drop_of]: [Vec<&PlanId>; 3]
     object(fields)
 }
 
+/// Room for today's words of the steps that were worded before today.
+pub(super) fn reworded(morning: &mut Value, plans: Vec<&PlanId>) {
+    let one = json!({"plan":{"type":"string","enum":plans},"what":{"type":"string"}});
+    morning["properties"]["reworded"] = list(object(one));
+    if let Some(all) = morning["required"].as_array_mut() {
+        all.push(json!("reworded"));
+    }
+}
+
 pub(super) fn night() -> Value {
     let s = json!({"type":"string"});
     let seq = json!({"type":"integer"});

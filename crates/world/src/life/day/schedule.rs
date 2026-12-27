@@ -21,7 +21,43 @@ fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
     }
 }
 
+/// What someone does. The notes on written days are for reading only.
+fn step(value: &Value) -> Option<String> {
+    text(value)
+        .map(|t| ask::undated(&t))
+        .filter(|t| !t.trim().is_empty())
+}
+
 impl Day<'_> {
+    /// The steps of today that were worded before it and speak of a day as theirs.
+    pub(super) fn leaning(&self) -> impl Iterator<Item = (&PlanId, &Plan)> {
+        let wakes = matches!(self.due, Due::Wake { .. });
+        let today = self.at..self.until();
+        self.life.plans.iter().filter(move |(_, p)| {
+            let due = p.next.as_ref().is_some_and(|n| today.contains(&n.at));
+            wakes && due && p.state == PlanState::Open && p.active_for(&self.who.id) && p.leans()
+        })
+    }
+
+    /// Those steps in the words of today. Nothing but the words can change.
+    fn reworded(&self, answer: &Value, done: &Changes) -> Vec<PlanMove> {
+        let new = |id: &PlanId| {
+            let mut said = items(answer, "reworded").iter();
+            step(&said.find(|v| v["plan"] == id.as_str())?["what"])
+        };
+        self.leaning()
+            .filter(|(id, _)| !done.plans.contains(*id))
+            .filter_map(|(id, p)| {
+                let next = Next {
+                    what: new(id)?,
+                    ..p.next.clone()?
+                };
+                let plan = id.clone();
+                Some(PlanMove::Next { plan, next })
+            })
+            .collect()
+    }
+
     fn ordinary(&self, v: &Value, people: &BTreeSet<&str>) -> Option<Attempt> {
         let at = self.setting.upcoming(self.at, ask::minute(&v["at"])?);
         let until = self.setting.upcoming(self.at, ask::minute(&v["until"])?);
@@ -34,24 +70,17 @@ impl Day<'_> {
             at,
             until,
             place: self.setting.place(v["place"].as_str()?)?.id.clone(),
-            what: text(&v["what"])?,
+            what: step(&v["what"])?,
             with,
             plan: None,
         })
     }
 
     fn next(&self, v: &Value) -> Option<Next> {
-        let at = ask::when(self.setting, self.at, v)?;
-        let same = self.setting.day(at) == self.setting.day(self.at) && at < self.until();
-        let what = text(&v["what"])?;
         Some(Next {
-            at,
+            at: ask::when(self.setting, self.at, v)?,
             place: self.setting.place(v["place"].as_str()?)?.id.clone(),
-            what: if same {
-                what
-            } else {
-                ask::dated(self.setting, what, self.at)
-            },
+            what: step(&v["what"])?,
         })
     }
 
@@ -217,7 +246,7 @@ impl Day<'_> {
         let (drops, rest): (Vec<_>, Vec<_>) = written.iter().enumerate().partition(|(i, v)| {
             v["move"] == "drop" && written[..*i].iter().all(|w| w["plan"] != v["plan"])
         });
-        let plans: Vec<_> = drops
+        let mut plans: Vec<_> = drops
             .into_iter()
             .chain(rest)
             .filter_map(|(_, v)| self.change(v, &mut done))
@@ -225,6 +254,14 @@ impl Day<'_> {
         let mut tries = self.promised(&done.plans);
         for a in self.dated(&plans) {
             insert(&mut tries, a);
+        }
+        for change in self.reworded(answer, &done) {
+            if let PlanMove::Next { plan, next } = &change {
+                for a in tries.iter_mut().filter(|a| a.plan.as_ref() == Some(plan)) {
+                    a.what.clone_from(&next.what);
+                }
+            }
+            plans.push(change);
         }
         let people = self.people();
         let mut ordinary: Vec<_> = items(answer, "tries")

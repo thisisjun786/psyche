@@ -880,7 +880,7 @@
         280
       ],
       "proof": {
-        "commit": "bb8326ad590de689723eb2af1cf6fcc19c2490ca",
+        "commit": "1a3cddea1dfc07cf4725d3f3938320b4fec84f56",
         "checked_at": "2026-12-28",
         "evidence": "2,165 workspace tests passed, including 32 behavior and 6 placement tests. 50 skipped. All 17 doctests passed. Omitted ranges returned and replayed obligations did not consume the budget twice."
       }

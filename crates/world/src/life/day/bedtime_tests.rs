@@ -111,6 +111,61 @@ fn events(s: &Setting) -> Life {
 }
 
 #[test]
+fn whoever_has_an_early_date_gets_up_in_time_to_be_there() {
+    let mut s = setting();
+    let reed = s.cast.iter().find(|c| c.id == "reed").unwrap().clone();
+    let way = s.travel(&reed.home, "pier");
+    assert!(way > 0);
+    let early = at(1, 7, 30);
+    s.promises = vec![Promise {
+        agents: vec!["reed".into(), "kite".into()],
+        aim: "Read the gauge.".into(),
+        next: Next {
+            at: early,
+            place: "pier".into(),
+            what: "Read the gauge.".into(),
+        },
+        since: MIDNIGHT,
+    }];
+    let life = events(&s);
+    let rises = |s: &Setting, life: &Life| {
+        let Body::Sleep(sleep) = give_up(s, life, &bedtime()) else {
+            panic!("expected a night");
+        };
+        sleep.next_wake
+    };
+    assert_eq!(rises(&s, &life), early - way);
+
+    // They are there on time.
+    let mut morning = life.clone();
+    let day = morning.days.get_mut("reed").unwrap();
+    (day.awake, day.day, day.until) = (false, 1, early - way);
+    let due = Due::Wake {
+        agent: "reed".into(),
+        day: 1,
+        at: early - way,
+    };
+    let Body::Wake(wake) = give_up(&s, &morning, &due) else {
+        panic!("expected a morning");
+    };
+    assert_eq!(wake.tries[0].at, early);
+
+    let with = |change: &dyn Fn(&mut Plan)| {
+        let mut life = life.clone();
+        change(life.plans.get_mut("promise#0").unwrap());
+        rises(&s, &life)
+    };
+    // Nothing else moves the usual hour: a later date, one given up, or somebody else's.
+    assert_eq!(with(&|p| p.next.as_mut().unwrap().at = at(1, 12, 0)), early);
+    assert_eq!(with(&|p| p.state = PlanState::Dropped), early);
+    assert_eq!(with(&|p| p.agents = vec!["kite".into()]), early);
+    // Nobody gets up before they have slept enough.
+    let mut long = s.clone();
+    long.rules.min_sleep_ms = early - at(0, 23, 30) - way / 2;
+    assert_eq!(rises(&long, &life), early - way / 2);
+}
+
+#[test]
 fn bedtime_preserves_every_self_report_and_only_own_feelings() {
     let s = setting();
     let run = ask(&s, &events(&s), &bedtime(), &[]).unwrap().first;

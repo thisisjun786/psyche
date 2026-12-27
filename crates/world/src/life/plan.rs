@@ -27,7 +27,7 @@ impl Plan {
         }
     }
 
-    fn active_for(&self, agent: &str) -> bool {
+    pub(super) fn active_for(&self, agent: &str) -> bool {
         matches!(self.state, PlanState::Open | PlanState::Held)
             && self.agents.iter().any(|a| a == agent)
     }

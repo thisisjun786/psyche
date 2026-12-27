@@ -83,7 +83,8 @@ pub fn act(input: &Value) -> Value {
                 .then(|| json!({"toward": input["other"], "text": private("matter")}))
                 .into_iter()
                 .collect();
-            return json!({"felt": private("felt"), "manner": private("manner"), "told": [], "heard": [],
+            // A manner that shares the line's date would count as a quote and be dropped.
+            return json!({"felt": private("felt"), "manner": format!("secret-{you}-manner"), "told": [], "heard": [],
                 "matters": {"held": held, "new": new},
                 "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private("note")}]});
         };

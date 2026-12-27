@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use crate::{
-    draw::draft::parse,
+    draw::{draft::parse, memory},
     life::{ask, bond, known, ledger::*},
 };
 use contracts::run::{Asked, WorkerError};
@@ -148,6 +148,24 @@ fn shift(v: &Value) -> Option<Shift> {
     })
 }
 
+/// Whether a note repeats a line of the talk, which nothing keeps.
+fn quotes(note: &str, turns: &[Turn]) -> bool {
+    let said: Vec<_> = turns
+        .iter()
+        .filter_map(|t| t.words.as_ref())
+        .map(|w| w.say.trim())
+        .filter(|say| !say.is_empty())
+        .collect();
+    // A line of a word or two counts where it stands by itself, not inside another word.
+    let whole = |say: &&str| {
+        note.match_indices(*say).any(|(i, _)| {
+            !note[..i].ends_with(char::is_alphanumeric)
+                && !note[i + say.len()..].starts_with(char::is_alphanumeric)
+        })
+    };
+    said.iter().any(whole) || memory::copied(&note.into(), &said, &[])
+}
+
 pub(super) fn side(
     life: &Life,
     r: &Running,
@@ -186,7 +204,7 @@ pub(super) fn side(
     Ok(Side {
         agent: agent.clone(),
         felt: required(&v["felt"])?,
-        manner: text(&v["manner"]).filter(|t| bond::text_ok(t)),
+        manner: text(&v["manner"]).filter(|t| bond::text_ok(t) && !quotes(t, &r.turns)),
         told: items(&v["told"]).filter_map(text).collect(),
         heard,
         shifts,

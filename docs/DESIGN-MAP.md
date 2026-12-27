@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 28 items — 대담 필요 0 · 겉핥기 1 · 구현 중 13 · 구현 전 12 · 검증됨 2
+- **Totals:** 28 items — 대담 필요 0 · 겉핥기 1 · 구현 중 12 · 구현 전 12 · 검증됨 3
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 1 | 8 | 0 | 1 | 10 |
+| P0 | 1 | 7 | 0 | 2 | 10 |
 | P1 | 0 | 5 | 11 | 1 | 17 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
@@ -35,7 +35,7 @@
 
 | ID | Tier | Dialogue | Code Status | Title | Focus |
 | --- | --- | --- | --- | --- | --- |
-| `psyche-core/reference-assembly` | P0 | 대담 완료 | `in_progress` | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
+| `psyche-core/reference-assembly` | P0 | 대담 완료 | `verified` | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
 | `psyche-core/work-orchestration` | P1 | 대담 완료 | `planned` | 한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개 | 두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다. |
 
 ### 이카루스 (Runtime) — `module`

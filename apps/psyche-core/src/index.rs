@@ -11,17 +11,22 @@ use psyche_record::{Session, Sessions};
 use psyche_types::{Entry, Owner, RunId, SessionKey};
 use std::path::Path;
 
-/// All CLI commands use the same local identity.
+/// Test fixture for the original journal namespace.
+#[cfg(test)]
 #[must_use]
 pub fn owner() -> Owner {
     Owner::new("psyche", "local", "core").expect("all three fixed owner names are nonblank")
 }
 
-/// Identify a session under the local owner.
+#[cfg(test)]
 #[must_use]
 pub fn key(name: &str) -> SessionKey {
+    session(&owner(), name)
+}
+
+pub fn session(owner: &Owner, name: &str) -> SessionKey {
     SessionKey {
-        owner: owner(),
+        owner: owner.clone(),
         name: name.into(),
     }
 }
@@ -39,9 +44,9 @@ fn failure(error: StoreError) -> Failure {
 ///
 /// # Errors
 /// Returns a failure if the directory cannot be read.
-pub fn list(dir: &Path) -> Result<Vec<Row>, Failure> {
+pub fn list(owner: &Owner, dir: &Path) -> Result<Vec<Row>, Failure> {
     let db = Sessions::at(dir);
-    let rows = db.list(&owner()).map_err(failure)?;
+    let rows = db.list(owner).map_err(failure)?;
     let mut hidden = std::collections::HashSet::new();
     for info in &rows {
         if let Ok(entries) = db.entries(&info.key) {
@@ -80,13 +85,14 @@ pub(crate) fn parent(items: &[psyche_types::Item]) -> Option<&SessionKey> {
 }
 
 pub(crate) fn children(
+    owner: &Owner,
     dir: &Path,
     selected: Option<&str>,
 ) -> Result<Vec<crate::listing::ChildUsage>, Failure> {
     let db = Sessions::at(dir);
     let mut children = Vec::new();
     let selected_keys = if let Some(name) = selected {
-        let entries = db.entries(&key(name)).map_err(failure)?;
+        let entries = db.entries(&session(owner, name)).map_err(failure)?;
         Some(
             entries
                 .items
@@ -100,7 +106,7 @@ pub(crate) fn children(
     } else {
         None
     };
-    for info in db.list(&owner()).map_err(failure)? {
+    for info in db.list(owner).map_err(failure)? {
         if selected_keys
             .as_ref()
             .is_some_and(|keys| !keys.contains(&info.key.name))
@@ -126,9 +132,9 @@ pub(crate) fn children(
 ///
 /// # Errors
 /// Fails on an unavailable or unsettled source or an occupied destination.
-pub fn fork(dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
+pub fn fork(owner: &Owner, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
     let sessions = Sessions::at(dir);
-    let source = key(from);
+    let source = session(owner, from);
     let store = sessions
         .resume(&source)
         .map_err(|e| Failure(Exit::Session, e.to_string()))?;
@@ -159,9 +165,9 @@ pub fn fork(dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
 ///
 /// # Errors
 /// Returns a failure if the journal cannot be read or validated.
-pub fn receipts(dir: &Path, session: &str) -> Result<Vec<CacheReceipt>, Failure> {
+pub fn receipts(owner: &Owner, dir: &Path, name: &str) -> Result<Vec<CacheReceipt>, Failure> {
     let items = Sessions::at(dir)
-        .entries(&key(session))
+        .entries(&session(owner, name))
         .map_err(failure)?
         .items;
     if parent(&items).is_some() {

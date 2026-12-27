@@ -18,9 +18,11 @@ psyche-record = { path = "../../crates/record" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+tempfile = "3"
 
 psyche-model = { path = "../../crates/model" }
 psyche-behavior = { path = "../../crates/behavior" }
+psyche-contract = { path = "../../crates/contract" }
 psyche-cognition = { path = "../../crates/cognition" }
 psyche-permission = { path = "../../crates/permission" }
 psyche-runtime = { path = "../../crates/runtime" }
@@ -30,7 +32,6 @@ psyche-world = { path = "../../crates/world" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 
 [dev-dependencies]
-tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [[example]]

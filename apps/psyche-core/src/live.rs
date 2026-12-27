@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Assemble the installed command around one exclusive session writer.
 use crate::cli::{Exit, Options};
+use crate::pieria::Product;
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
 use psyche_model::{Clock, Gateway};
@@ -16,19 +17,42 @@ use psyche_types::{
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use std::sync::{Arc, mpsc::SyncSender};
+use std::sync::{Arc, OnceLock, mpsc::SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 pub struct App {
     signals: bool,
+    product: OnceLock<Result<Product, Failure>>,
 }
 
 impl App {
     /// Only the executable owns process-wide signal handling.
     #[must_use]
     pub fn command() -> Self {
-        Self { signals: true }
+        Self {
+            signals: true,
+            ..Self::default()
+        }
+    }
+
+    /// Bind host-authorized work to the same product, owner and storage as chat.
+    /// No model call or tool grant is involved.
+    pub async fn work_records(
+        &self,
+        sessions: &Path,
+    ) -> Result<crate::completion::Records, Failure> {
+        let owner = self.product()?.owner.clone();
+        let setting = std::env::var_os("PSYCHE_SEAT_POSTGRES");
+        let seat = crate::seat::select(sessions, setting.as_deref(), &mut Vec::new()).await?;
+        Ok(crate::completion::Records::new(seat, owner))
+    }
+
+    fn product(&self) -> Result<&Product, Failure> {
+        self.product
+            .get_or_init(Product::load)
+            .as_ref()
+            .map_err(|e| Failure::new(e.0, &e.1))
     }
 }
 
@@ -211,6 +235,7 @@ fn runtime_failure(mut error: psyche_runtime::Error, hidden: &[String]) -> Failu
 }
 
 fn settings(
+    product: &Product,
     key: &SessionKey,
     options: &Options,
     folder: &Folder,
@@ -258,7 +283,7 @@ fn settings(
         if (options.instructions.is_some() || !options.append_instructions.is_empty())
             && folder.instructions.fixed != saved.fixed
             && !(options.instructions.is_none()
-                && crate::pieria::matches_additions(
+                && product.matches_additions(
                     &saved.fixed,
                     &saved.tools,
                     &folder.instructions.fixed,
@@ -272,13 +297,18 @@ fn settings(
         return Ok(saved);
     }
     let model =
-        config::model(options.model.as_deref()).map_err(|e| Failure::new(Exit::Config, e))?;
+        config::model_with_default(options.model.as_deref(), product.agent.model.as_deref())
+            .map_err(|e| Failure::new(Exit::Config, e))?;
     let tools = hands::tools();
     Ok(Opening {
         affinity: key.clone(),
         format: model.format,
         model: model.model,
-        effort: options.effort.clone().unwrap_or_default(),
+        effort: options
+            .effort
+            .clone()
+            .or_else(|| product.agent.effort.clone())
+            .unwrap_or_default(),
         thinking: None,
         max_output: 8192,
         lane: Lane("chat".into()),
@@ -304,32 +334,35 @@ fn settings(
 impl Backend for App {
     type Live = Bridge;
     fn list(&self, dir: &Path) -> Result<Vec<listing::Row>, Failure> {
-        index::list(dir)
+        index::list(&self.product()?.owner, dir)
     }
     fn receipts(&self, dir: &Path, session: &str) -> Result<Vec<listing::CacheReceipt>, Failure> {
-        index::receipts(dir, session)
+        index::receipts(&self.product()?.owner, dir, session)
     }
     fn child_receipts(
         &self,
         dir: &Path,
         selected: Option<&str>,
     ) -> Result<Vec<listing::ChildUsage>, Failure> {
-        index::children(dir, selected)
+        index::children(&self.product()?.owner, dir, selected)
     }
     fn engine_receipts(
         &self,
         dir: &Path,
     ) -> Result<psyche_runtime::drive::receipts::Report, Failure> {
         let files = psyche_runtime::drive::receipts::FileReceipts::at(dir);
-        let owner = index::owner();
-        let mut report = files.read(&owner)?;
-        let world = files.read(&crate::cradle::owner(&owner))?;
-        report.attempts.extend(world.attempts);
-        report.damaged += world.damaged;
+        let owner = &self.product()?.owner;
+        let mut report = files.read(owner)?;
+        let world_owner = crate::cradle::owner(owner);
+        if &world_owner != owner {
+            let world = files.read(&world_owner)?;
+            report.attempts.extend(world.attempts);
+            report.damaged += world.damaged;
+        }
         Ok(report)
     }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
-        index::fork(dir, from, to)
+        index::fork(&self.product()?.owner, dir, from, to)
     }
     fn open(
         &self,
@@ -339,6 +372,9 @@ impl Backend for App {
         mut folder: Folder,
         events: SyncSender<session::Input>,
     ) -> Result<Bridge, Failure> {
+        let product = self.product()?;
+        // Refuse an unusable definition before opening a seat or a journal.
+        let behavior = product.behavior(&hands::tools())?;
         let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
@@ -368,7 +404,7 @@ impl Backend for App {
             .session
             .clone()
             .unwrap_or_else(|| format!("s{}-{}", Wall.now().0, std::process::id()));
-        let key = index::key(&name);
+        let key = index::session(&product.owner, &name);
         if hidden.iter().any(|value| {
             [
                 key.name.as_str(),
@@ -389,8 +425,11 @@ impl Backend for App {
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound && !matches!(start, Start::Resume) =>
             {
-                config::model(options.model.as_deref())
-                    .map_err(|e| Failure::new(Exit::Config, e))?;
+                config::model_with_default(
+                    options.model.as_deref(),
+                    product.agent.model.as_deref(),
+                )
+                .map_err(|e| Failure::new(Exit::Config, e))?;
                 db.create(&key)
                     .map_err(|e| Failure(Exit::Session, e.to_string()))?
             }
@@ -413,7 +452,7 @@ impl Backend for App {
         };
         drop(journal);
         let resumed = !items.is_empty();
-        let mut opening = settings(&key, &options, &folder, &items)?;
+        let mut opening = settings(product, &key, &options, &folder, &items)?;
         let moirai = engines.iter().any(|name| name == "moirai");
         if moirai && !resumed {
             for tool in crate::memory::tools() {
@@ -509,7 +548,7 @@ impl Backend for App {
             plugs.opening.push(Box::new(recall.clone()));
             plugs.heard.push(Box::new(recall));
         }
-        let cradle = if engines.iter().any(|name| name == "cradle") {
+        let cradle = if product.world && engines.iter().any(|name| name == "cradle") {
             attach_cradle(
                 JournalTalks {
                     db: db.clone(),
@@ -524,14 +563,9 @@ impl Backend for App {
         } else {
             None
         };
-        if !resumed && engines.iter().any(|name| name == "pieria") {
-            crate::pieria::register(
-                &mut plugs,
-                &key.owner,
-                &opening.tools,
-                options.instructions.is_some(),
-                &mut folder.instructions,
-            )?;
+        if !resumed && options.instructions.is_none() && engines.iter().any(|name| name == "pieria")
+        {
+            crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
         }
         let active = items.last().is_some_and(|last| {
             let mut run = items.iter().rev().take_while(|i| i.run == last.run);

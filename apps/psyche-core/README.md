@@ -26,6 +26,34 @@ cargo test --locked -p psyche-core
 The integration tests use the file journal and both request encoders.
 The scripted tests run without gateway credentials.
 
+## Choose a product
+
+The [bundled product](preset/) starts Moirai, one partner who weighs the
+past, decides what matters now and looks ahead. Ask for a tour of the
+Courtyard to explore the engines. Its setting and the agent's expression
+of feelings are independent options in the opening instructions.
+
+```sh
+PSYCHE_WORLD=off PSYCHE_FEELINGS=off psyche run "Read the meeting notes."
+PSYCHE_PRODUCT=crates/contract/example PSYCHE_AGENT=mara psyche run "Who are you?"
+```
+
+Set `PSYCHE_PRODUCT` to a trusted [contract folder](../../crates/contract/README.md).
+The binary unpacks the built-in files privately and uses the same folder
+reader for both. A malformed product, an incompatible version or a missing
+agent stops startup before a session is created. Choose an agent with
+`PSYCHE_AGENT` or use the first file ID in sorted order. The selected
+agent's model and effort are defaults. Command options and `PSYCHE_MODEL`
+take precedence. The contract cannot grant tools or permission.
+
+Use the same selection for listing, resuming, forking and inspecting usage.
+External products use their declared name and agent file ID for storage.
+Choose different names or session directories for unrelated products.
+The bundled product keeps its original local storage IDs, including `core`.
+A saved conversation keeps its opening instructions. Start a fresh one to
+apply a new voice or setting. `PSYCHE_WORLD=off` also stops the optional
+Cradle simulation on resume.
+
 ## First conversation with the live runtime
 
 Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`
@@ -171,7 +199,7 @@ during a step, this option reports the lease deadline on stderr and waits
 to retry. An open chat also retries without another message. A failed step
 does not change the conversation's exit code.
 
-Cradle is off by default. Select `--engines pieria,moirai,cradle` to
+The optional Cradle simulation is off by default. Select `--engines pieria,moirai,cradle` to
 include it. It stays idle without a plan. For a meeting, put a JSON
 array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
 2030. Before trying them, replace `at` or the first `slots` value with
@@ -229,7 +257,7 @@ optional. Keep the file unchanged once the first day has begun. A name or
 place that does not exist disables Cradle for that start.
 
 To connect the village to a conversation, include the agent you talk to
-in `cast`. The CLI currently talks to `core`. For example, change Ari's
+in `cast`. The built-in agent uses the ID `core`. For example, change Ari's
 `id` and the tie's `from` in the example to `core` before starting the
 village. The original example runs independently of your conversations.
 
@@ -327,6 +355,44 @@ Affected summaries are rebuilt before use. A request already sent cannot
 be recalled. The append-only journal still contains the original text,
 and replies and tool results can still quote it. Start a fresh session
 to leave those messages behind.
+
+## Confirm a file or delivery
+
+A chat answer ends a turn. For a host-authorized file task, use
+[`App::work_records`](src/live.rs) with the same sessions directory.
+Give it a private output folder and a trusted, ordered recipe. A repair
+shop could reuse the same steps for a quote and a customer letter.
+
+```rust
+use psyche_core::{completion::{Part, Step}, live::App};
+# let tmp = tempfile::tempdir().unwrap();
+# let sessions = tmp.path().join("sessions");
+# let output = tmp.path();
+# tokio::runtime::Runtime::new().unwrap().block_on(async {
+let records = App::default().work_records(&sessions).await.unwrap();
+let letter = Step {
+    id: "letter".into(),
+    requires: vec!["quote".into()],
+    parts: vec![Part::Text("Estimate: ".into()), Part::Use("quote".into())],
+    send_to: Some("customer".into()),
+};
+let mut work = records.create("repair-1", output, vec![
+    Step::value("quote", "42"), letter,
+]).await.unwrap();
+let report = work.check(|_| None).await.unwrap();
+assert!(!report.complete());
+assert_eq!(report.pending[0].destination, "customer");
+# });
+```
+
+The lookup must query the host's delivery records for the given dispatch.
+Return `None` if the outcome is unknown. Checking never sends or retries.
+Only a matching receipt can confirm delivery. The host must resolve an
+unknown outcome and obtain permission before another attempt.
+`Part::Use` reads and appends the checked file. Declaring a required step
+alone leaves work incomplete. After completion, `correct` records a reason
+and returns the IDs it reissued. See the [executable cases](tests/completion.rs)
+for reopening, stale receipts and preserved history.
 
 ## Library example
 

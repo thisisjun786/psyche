@@ -128,7 +128,26 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             writeln!(out, "Accepted {} for {}", Safe(message), Safe(run))?;
         }
         Event::TakenBack { .. } => writeln!(out, "Message withdrawn")?,
-        Event::Forgotten { seq, .. } => writeln!(out, "Forgot message {seq}")?,
+        Event::PrivacyNotice { scope, .. } => writeln!(out, "{}", Safe(scope))?,
+        Event::ForgetQuestion {
+            matches, proposed, ..
+        } => {
+            if let Some(seq) = proposed {
+                writeln!(
+                    out,
+                    "Matching messages {matches:?}. Forget only the entire message {seq}, including any attachments? Reply yes or no, or use /forget SEQ."
+                )?;
+            } else {
+                writeln!(
+                    out,
+                    "Nothing was removed. Which message? Check /history and use /forget SEQ."
+                )?;
+            }
+        }
+        Event::ForgetCancelled { .. } => writeln!(out, "Cancelled. Nothing was removed.")?,
+        Event::Forgotten { seq, scope, .. } => {
+            writeln!(out, "Forgot message {seq}. {}", Safe(scope))?
+        }
         Event::Replayed { .. } => writeln!(out, "Replay complete")?,
         Event::ModelChanged { .. } => writeln!(out, "Model changed")?,
         Event::Text { text, .. } => write_answer(out, text)?,

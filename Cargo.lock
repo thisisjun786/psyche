@@ -2055,6 +2055,7 @@ dependencies = [
  "psyche-record",
  "psyche-runtime",
  "psyche-seat-pg",
+ "psyche-storage",
  "psyche-tools",
  "psyche-types",
  "psyche-world",
@@ -2065,6 +2066,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "tokio",
+ "tokio-postgres",
  "unicode-segmentation",
  "unicode-width",
 ]

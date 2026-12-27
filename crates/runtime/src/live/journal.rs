@@ -63,8 +63,7 @@ impl Store for Journal {
             if let Some(batch) = &state.opening {
                 opened.lines.extend_from_slice(batch);
             }
-            let token = Writer::issue(opened.writer.key().clone(), opened.writer.fence())
-                .with_doubtful_tail(opened.writer.doubtful_tail());
+            let token = opened.writer.take_token();
             state.writer = Some(std::mem::replace(&mut opened.writer, token));
             Ok(opened)
         })

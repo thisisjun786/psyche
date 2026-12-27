@@ -91,7 +91,7 @@ impl Sessions {
         crate::text::check(&crate::identity(key), &self.hidden, 1)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "sensitive session key"))
     }
-    fn path(&self, key: &SessionKey) -> PathBuf {
+    pub(super) fn path(&self, key: &SessionKey) -> PathBuf {
         self.root
             .join(owner_id(&key.owner))
             .join(name(key))
@@ -115,11 +115,11 @@ impl Sessions {
         }
         folders.recursive(true).create(&dir)?;
         sync_parent(&dir)?;
-        FileStore::options(&path, true, true)
+        FileStore::options(&path, true, true).map(|s| s.in_directory(key))
     }
     pub fn resume(&self, key: &SessionKey) -> io::Result<FileStore> {
         self.check_key(key)?;
-        FileStore::options(&self.path(key), false, false)
+        FileStore::options(&self.path(key), false, false).map(|s| s.in_directory(key))
     }
     pub(super) fn keys(&self, owner: &Owner) -> Result<Vec<SessionKey>, StoreError> {
         let dir = match fs::read_dir(self.root.join(owner_id(owner))) {
@@ -318,6 +318,8 @@ impl Sessions {
         seq: u64,
         new_name: &str,
     ) -> Result<SessionKey, StoreError> {
+        // Prevent publication of a pre-erasure snapshot after the sweep.
+        let _publication = self.publication_lock(from)?;
         let lines = snapshot(&self.path(from), from)?;
         let journal = validate(from, &lines)?;
         let all = journal.items;
@@ -414,9 +416,9 @@ impl Sessions {
     }
 }
 
-struct Temporary(PathBuf);
+pub(super) struct Temporary(pub(super) PathBuf);
 impl Temporary {
-    fn path(path: &Path) -> PathBuf {
+    pub(super) fn path(path: &Path) -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         path.with_file_name(format!(
             ".writing-{}-{}",

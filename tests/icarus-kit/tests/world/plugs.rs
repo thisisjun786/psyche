@@ -584,9 +584,10 @@ async fn changed_hint_only_extends_the_request_tail() {
 
 #[tokio::test]
 async fn what_a_character_lived_reaches_the_talk_once_and_keeps_its_prefix() {
-    let [home, away] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    // The runtime validates record IDs against the seat that issued them.
+    let home = tempfile::tempdir().unwrap();
     let players = Arc::new(living::Players::default());
-    let town = living::Town::open(away.path(), players, vec![]).await;
+    let town = living::Town::open(home.path(), players, vec![]).await;
     town.live(START, START + 5 * DAY).await;
     let life = town.life().await;
     let worker = town.worker(town.seat());
@@ -635,6 +636,10 @@ async fn what_a_character_lived_reaches_the_talk_once_and_keeps_its_prefix() {
     let once: BTreeSet<_> = told.iter().map(|s| &s.id).collect();
     assert_eq!(once.len(), told.len(), "told twice: {told:?}");
     assert_eq!(sent.len(), 3);
+    let last = std::str::from_utf8(&sent.last().unwrap().bytes).unwrap();
+    assert!(
+        last.contains("They compared two charts.") || last.contains("They nodded at each other.")
+    );
     assert!(
         sent.windows(2)
             .all(|pair| pair[0].is_continued_by(&pair[1]))

@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: MIT
+//! A replacement is locked before publication. The old lock survives until
+//! the rename, parent sync and identity check of its successor have finished.
+use super::*;
+use crate::{
+    Sessions,
+    erase::{Copies, Snapshot},
+    sessions::Temporary,
+};
+use psyche_outlets::store::Purge;
+use psyche_types::SourceRef;
+use std::{collections::HashSet, fs, sync::Weak};
+
+#[derive(Debug)]
+pub(super) struct Eraser(pub(super) Weak<Mutex<Journal>>);
+
+impl Purge for Eraser {
+    fn purge<'a>(
+        &'a self,
+        writer: &'a Writer,
+        after: u64,
+        fallen: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<Json>, StoreError>> {
+        Box::pin(async move {
+            let handle = self.0.upgrade().ok_or(StoreError::Taken)?;
+            let key = writer.key().clone();
+            let fence = writer.fence();
+            let fallen = fallen.iter().map(|s| s.id.clone()).collect();
+            pool::run(handle, move |journal| {
+                if journal.fence != Some(fence)
+                    || journal.key.as_ref() != Some(&key)
+                    || journal.after != after
+                {
+                    return Err(StoreError::Taken);
+                }
+                journal.check_path()?;
+                journal.fence = None;
+                let lines = journal.purge(&key, fallen)?;
+                journal.check_path()?;
+                journal.fence = Some(fence);
+                journal.after = lines.len() as u64;
+                Ok(lines)
+            })
+            .await
+        })
+    }
+}
+
+impl FileStore {
+    pub(crate) fn in_directory(mut self, key: &SessionKey) -> Self {
+        // Bind only Sessions-created handles to their absolute owner root.
+        let journal = Arc::get_mut(&mut self.0)
+            .expect("unpublished journal")
+            .get_mut()
+            .expect("new journal");
+        journal.key = Some(key.clone());
+        journal.directory = Some(Sessions::at(
+            journal.path.ancestors().nth(2).expect("session root"),
+        ));
+        self
+    }
+}
+
+fn lock(file: &File) -> Result<(), StoreError> {
+    file.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => StoreError::Taken,
+        fs::TryLockError::Error(e) => unsure(e),
+    })
+}
+
+impl Sessions {
+    pub(crate) fn publication_lock(&self, key: &SessionKey) -> Result<File, StoreError> {
+        let path = self.path(key);
+        let dir = path.parent().ok_or(StoreError::Taken)?;
+        #[cfg(unix)]
+        let file = File::open(dir).map_err(unsure)?;
+        #[cfg(not(unix))]
+        let file = File::options()
+            .read(true)
+            .append(true)
+            .create(true)
+            .open(dir.join(".publication"))
+            .map_err(unsure)?;
+        lock(&file)?;
+        Ok(file)
+    }
+}
+
+fn check_regular(path: &Path) -> Result<(), StoreError> {
+    let meta = fs::symlink_metadata(path).map_err(unsure)?;
+    if !meta.is_file() {
+        return Err(unsure(REPLACED));
+    }
+    #[cfg(unix)]
+    if meta.nlink() != 1 {
+        return Err(unsure("Cannot erase a journal with other links."));
+    }
+    Ok(())
+}
+
+fn read(path: &Path, key: &SessionKey) -> Result<Snapshot, StoreError> {
+    check_regular(path)?;
+    let file = File::open(path).map_err(unsure)?;
+    let len = file.metadata().map_err(unsure)?.len();
+    let mut batches = Vec::new();
+    let (lines, torn) = scan(file.take(len), key, None, Some(&mut batches))?;
+    if torn {
+        return Err(unsure("A torn journal needs recovery before erasure."));
+    }
+    Snapshot::new(key.clone(), lines, batches)
+}
+
+impl Journal {
+    fn purge(
+        &mut self,
+        key: &SessionKey,
+        fallen: HashSet<String>,
+    ) -> Result<Vec<Json>, StoreError> {
+        let mut main = read(&self.path, key)?;
+        if main.lines.len() as u64 != self.after {
+            return Err(StoreError::Taken);
+        }
+        let mut copies = Copies::default();
+        main.collect(&fallen, &mut copies)?;
+        let mut siblings = Vec::new();
+        let _publication = self
+            .directory
+            .as_ref()
+            .map(|db| db.publication_lock(key))
+            .transpose()?;
+        if let Some(db) = &self.directory {
+            for other in db.keys(&key.owner)? {
+                if other == *key {
+                    continue;
+                }
+                let path = db.path(&other);
+                let mut snapshot = read(&path, &other)?;
+                snapshot.collect(&fallen, &mut copies)?;
+                siblings.push((path, snapshot));
+            }
+        }
+        Self::check_tails(&self.path, &copies)?;
+        // Do not take over a live sibling or run normal tail repair on its
+        // behalf. Recheck the exact snapshot after acquiring its writer lock.
+        let mut pending = Vec::new();
+        for (path, mut snapshot) in siblings {
+            let before = snapshot.lines.clone();
+            if !snapshot.rewrite(&copies, false)? {
+                Self::check_tails(&path, &copies)?;
+                continue;
+            }
+            let store = FileStore::options(&path, false, false).map_err(unsure)?;
+            {
+                let mut sibling = store.0.lock().map_err(unsure)?;
+                lock(&sibling.file)?;
+                sibling.locked = true;
+                sibling.check_path()?;
+                Self::check_tails(&path, &copies)?;
+                if read(&path, &snapshot.key)?.lines != before {
+                    return Err(StoreError::Taken);
+                }
+            }
+            pending.push((store, snapshot));
+        }
+        let changed = main.rewrite(&copies, true)?;
+        for (store, snapshot) in pending {
+            store.0.lock().map_err(unsure)?.replace(&snapshot)?;
+        }
+        if changed {
+            self.replace(&main)?;
+        }
+        Ok(main.lines)
+    }
+
+    // A saved tail can be the only evidence of a completed action. Never
+    // overwrite that evidence or report success over a recoverable copy.
+    fn check_tails(path: &Path, copies: &Copies) -> Result<(), StoreError> {
+        for (_, path) in Self::tails(path).map_err(unsure)? {
+            check_regular(&path)?;
+            let raw = fs::read(path).map_err(unsure)?;
+            if copies.copied_json(&String::from_utf8_lossy(&raw)) {
+                return Err(unsure(
+                    "Saved journal evidence needs reconciliation before erasure.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn replace(&mut self, snapshot: &Snapshot) -> Result<(), StoreError> {
+        self.check_path()?;
+        check_regular(&self.path)?;
+        let temp = Temporary::path(&self.path);
+        let mut options = File::options();
+        options.create_new(true).read(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(self.file.metadata().map_err(unsure)?.mode() & 0o600);
+        }
+        let mut file = options.open(&temp).map_err(unsure)?;
+        let guard = Temporary(temp);
+        lock(&file)?;
+        let mut start = 0;
+        for &len in &snapshot.batches {
+            let bytes = encode_batch(
+                &snapshot.key,
+                start as u64,
+                &snapshot.lines[start..start + len],
+            )?;
+            file.write_all(&bytes).map_err(unsure)?;
+            start += len;
+        }
+        if start != snapshot.lines.len() {
+            return Err(StoreError::Taken);
+        }
+        file.sync_all().map_err(unsure)?;
+        #[cfg(unix)]
+        let meta = file.metadata().map_err(unsure)?;
+        check_regular(&guard.0)?;
+        #[cfg(unix)]
+        {
+            let staged = fs::metadata(&guard.0).map_err(unsure)?;
+            if (staged.dev(), staged.ino()) != (meta.dev(), meta.ino()) {
+                return Err(unsure(REPLACED));
+            }
+        }
+        self.check_path()?;
+        check_regular(&self.path)?;
+        fs::rename(&guard.0, &self.path).map_err(unsure)?;
+        let _old = std::mem::replace(&mut self.file, file);
+        #[cfg(unix)]
+        {
+            self.file_id = (meta.dev(), meta.ino());
+        }
+        sync_parent(&self.path).map_err(unsure)?;
+        self.check_path()
+    }
+}

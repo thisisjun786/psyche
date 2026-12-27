@@ -38,6 +38,12 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    Use Original for independent records such as world events. Register only
    canonical tables. Rebuild disposable recall projections from the restored
    records. Never reuse a projection from the previous database.
+   Install the complete plan with `plan.protect_copies(&mut db).await?`
+   after product migration and again after restoring a fresh target, before
+   admitting writers. It checks existing copies and installs triggers to
+   reject late inserts and delete dependent rows with their source. Grant the
+   writer access to check the sources and delete from every registered copy
+   table. A failed deletion aborts the withdrawal.
 3. `capture` reads one repeatable snapshot and holds the large-file collection
    guard while streaming referenced local or S3 objects. The manifest also
    seals each owned sequence's position and whether it has been called.

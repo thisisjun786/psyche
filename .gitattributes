@@ -40,4 +40,4 @@ pstack/upstream/** -text
 # The approved terms, which scripts/ci/check_ported_notices.py holds to their SHA-256.
 /LICENSE -text
 core/LICENSE -text
-crates/core/LICENSE -text
+apps/psyche-core/LICENSE -text

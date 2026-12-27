@@ -2186,7 +2186,7 @@
       "adrs": [
         "0037"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다.",
       "must_keep": [
@@ -2237,7 +2237,11 @@
       "issues": [
         299
       ],
-      "current_gap": "Verify report recovery after a restart, contract diagnostics with unknown fields and worker version negotiation."
+      "proof": {
+        "commit": "e32568296c55947f24459fdecbd5b69a920e6f93",
+        "checked_at": "2026-12-28",
+        "evidence": "Workspace: 2211 passed, 51 skipped. 18 doctests. PostgreSQL 18: 36 passed, 004 to 005, 0460 to 0461 and v2 restore. Harbor round trip, no repeats, helper and future format refusals passed."
+      }
     },
     {
       "id": "pillar/cost-model-tier",

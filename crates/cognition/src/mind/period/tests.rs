@@ -14,6 +14,9 @@ fn claim(seq: u64, value: &str, start: i64) -> Kept {
     Kept {
         seq,
         claim: Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: Kind::Fact,
             holder: "Nia".into(),
             origin: None,
@@ -223,15 +226,22 @@ fn code_resolves_repetition_separate_topics_worlds_speakers_and_touching_spans()
 }
 
 #[test]
-fn contradictory_transition_dates_never_fall_back_to_speech_learning_or_wall_time() {
-    for from in [Some(Moment(1)), Some(Moment(-1))] {
+fn transition_dates_never_fall_back_to_speech_learning_or_wall_time() {
+    for from in [Moment(1), Moment(-1)] {
         let mut m = material();
-        m.fresh[0].claim.held.from = from;
+        m.fresh[0].claim.held.from = Some(from);
         for decision in ["changed", "ended"] {
             let offer = answer(&m, json!([{"id":0,"decision":decision}]));
             assert!(offer.claims.is_empty());
-            assert_eq!(offer.verdicts[0].standing, Standing::Undecided);
-            assert_eq!(offer.verdicts[0].boundary, None);
+            let v = &offer.verdicts[0];
+            if decision == "changed" && from < Moment(1) {
+                assert_eq!(v.standing, Standing::Replaces(Why::Changed));
+                assert_eq!((&v.earlier, &v.later), (&record(2), &record(1)));
+                assert_eq!(v.boundary, Some(Moment(1)));
+            } else {
+                assert_eq!(v.standing, Standing::Undecided);
+                assert_eq!(v.boundary, None);
+            }
         }
     }
 }

@@ -148,6 +148,12 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
     if c.fiction {
         value["fiction"] = json!(true);
     }
+    if let Some(confidence) = c.confidence {
+        value["confidence"] = json!(confidence);
+    }
+    if let Some(state) = c.revision_state {
+        value["revision_state"] = json!(state);
+    }
     if let Some(origin) = &c.origin {
         value["origin"] = json!(origin);
     }
@@ -246,6 +252,12 @@ impl Group {
                     let other = &data.claims[seq];
                     let c = &other.claim;
                     let mut peer = json!({"who":c.holder,"kind":c.kind});
+                    if let Some(confidence) = c.confidence {
+                        value["confidence"] = json!(confidence);
+                    }
+                    if let Some(state) = c.revision_state {
+                        value["revision_state"] = json!(state);
+                    }
                     if let Some(origin) = &c.origin {
                         peer["origin"] = json!(origin);
                     }

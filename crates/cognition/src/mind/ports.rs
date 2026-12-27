@@ -54,6 +54,13 @@ pub struct Hit {
     pub score: f32,
 }
 
+/// Select a document along its recorded replacement chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edition {
+    Latest,
+    Approved,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Scope {
     /// Only what was known by then. `None` is now.
@@ -62,6 +69,9 @@ pub struct Scope {
     pub within: Option<Span>,
     /// Also claims that were replaced. The answer to "what did we think before".
     pub replaced: bool,
+    /// Restrict all paths to a specific edition, including its own citations only.
+    /// Overrides `replaced`. Untagged statements cannot establish a revision.
+    pub edition: Option<Edition>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

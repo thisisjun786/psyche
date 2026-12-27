@@ -355,9 +355,11 @@ async fn comparisons(v: &dyn View, o: &Owner) {
         v.differences(o, "X", before).await.unwrap(),
         [("Ada".into(), "Bea".into(), "location".into())]
     );
+    // Readings are eligible for the explicit comparison above, never as shared seeds.
+    assert!(v.shared(o, &[4], before).await.unwrap().is_empty());
     assert_eq!(
-        v.shared(o, &[4], before).await.unwrap(),
-        [(1, 1), (2, 1), (3, 1), (4, 1), (5, 1)]
+        v.shared(o, &[1], before).await.unwrap(),
+        [(1, 1), (2, 1), (5, 1)]
     );
     assert!(v.shared(o, &[4], now).await.unwrap().is_empty());
 }

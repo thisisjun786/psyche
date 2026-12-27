@@ -13,6 +13,9 @@ fn row(seq: u64, kind: Kind, text: &str) -> Kept {
     Kept {
         seq,
         claim: Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind,
             holder: "A".into(),
             text: text.into(),

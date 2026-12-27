@@ -97,6 +97,9 @@ struct Index {
     verdicts: HashMap<u64, Verdict>,
     dependents: HashMap<Ref, Vec<u64>>,
     evidence_count: HashMap<u64, usize>,
+    // Access follows required parents even if a child arrived first.
+    hidden: HashSet<u64>,
+    unshared: HashSet<u64>,
     fallen: HashSet<Ref>,
     withdrawn_ids: HashSet<String>,
 }
@@ -326,6 +329,7 @@ impl View for MemoryView {
             let before = index.fallen.len();
             index.withdraw_revisions(batch);
             index.apply(batch);
+            index.restrict(owner.agent(), batch);
             if before != index.fallen.len()
                 || batch.verdicts.iter().any(|(_, v)| {
                     index.fallen.contains(&v.earlier) || index.fallen.contains(&v.later)

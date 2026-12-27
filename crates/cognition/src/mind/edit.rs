@@ -155,6 +155,9 @@ impl Edits {
             }
             let learned_at = moment(edit.now)?;
             let claim = Claim {
+                confidence: None,
+                visibility: Default::default(),
+                revision_state: None,
                 kind: old.kind,
                 holder: owner.person().into(),
                 origin: None,

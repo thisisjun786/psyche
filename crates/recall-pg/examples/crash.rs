@@ -45,6 +45,9 @@ fn batch(n: u64) -> Result<Batch> {
     };
     for seq in 3 * n - 2..=3 * n {
         let claim = Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: Kind::Fact,
             holder: line.speaker.clone(),
             origin: None,

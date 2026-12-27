@@ -190,6 +190,9 @@ mod tests {
 
     fn claim(kind: Kind, holder: &str, object: &str) -> Claim {
         Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind,
             holder: holder.into(),
             origin: None,

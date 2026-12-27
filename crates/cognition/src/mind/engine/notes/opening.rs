@@ -17,11 +17,12 @@ fn reported(row: &Kept) -> Moment {
 
 // Collapse connected retellings, not just adjacent pairs. Never report a
 // second copy when the first was already delivered in this session.
-fn requests(rows: &[Kept], now: Moment) -> BTreeSet<u64> {
+fn requests(rows: &[Kept], now: Moment, holder: &str) -> BTreeSet<u64> {
     let live: BTreeMap<_, _> = rows
         .iter()
         .filter(|r| {
             r.claim.always
+                && r.claim.visible_to(holder)
                 && r.claim.held.to.is_none_or(|end| now < end)
                 && r.replaced_by.is_none()
                 && !r.claim.fiction
@@ -109,7 +110,7 @@ pub(super) fn select(
             _ => {}
         }
     }
-    let standing = requests(rows, now);
+    let standing = requests(rows, now, agent);
     let mut candidates = Vec::new();
     for row in rows {
         let c = &row.claim;
@@ -127,7 +128,7 @@ pub(super) fn select(
             || (c.always && !standing.contains(&row.seq))
             || c.fiction
             || c.text.trim().is_empty()
-            || (reading && c.holder != agent)
+            || !c.visible_to(agent)
             || !(c.always || (reading && c.about.iter().any(|name| name == person)) || changed)
         {
             continue;

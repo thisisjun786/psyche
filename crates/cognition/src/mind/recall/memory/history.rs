@@ -104,6 +104,7 @@ impl Index {
         let mut sessions = BTreeMap::<&str, Vec<&Said>>::new();
         for source in &centers {
             if let Some(doc) = self.doc(&Item::Said((*source).clone()))
+                && !self.hidden_line(source)
                 && let Body::Line(line) = &doc.body
             {
                 let session = sessions.entry(&line.session).or_default();
@@ -126,6 +127,7 @@ impl Index {
         }
         for doc in self.docs.iter().flatten() {
             if let Body::Line(line) = &doc.body
+                && !self.hidden_line(&line.source)
                 && let Some(lines) = sessions.get_mut(line.session.as_str())
             {
                 lines.push(line);

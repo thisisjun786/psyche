@@ -63,6 +63,9 @@ fn line(n: u64, text: &str) -> Said {
 fn claim(n: u64, text: &str) -> Claim {
     let source = line(n, text);
     Claim {
+        confidence: None,
+        visibility: Default::default(),
+        revision_state: None,
         kind: Kind::Fact,
         holder: source.speaker,
         origin: None,
@@ -146,6 +149,9 @@ fn decide(
 fn stored_offsets_distinguish_unknown_from_explicit_utc() {
     let legacy = serde_json::to_value(claim(1, "cedar")).unwrap();
     assert!(legacy.get("utc_offset_min").is_none());
+    for field in ["confidence", "visibility", "revision_state"] {
+        assert!(legacy.get(field).is_none());
+    }
     for offset in [None, Some(0), Some(-210), Some(345)] {
         let mut body = legacy.clone();
         if let Some(minutes) = offset {

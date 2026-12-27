@@ -15,6 +15,30 @@ pub struct Hints {
     pub time: Option<Span>,
 }
 
+/// The host can always specify or clear this selection in Scope.
+pub(super) fn edition(question: &str) -> Option<super::super::ports::Edition> {
+    use super::super::ports::Edition;
+    let q = question.to_lowercase();
+    let words = q
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>();
+    let approved = q.contains("납품 승인본")
+        || q.contains("납품승인본")
+        || words.windows(2).any(|w| w == ["approved", "version"])
+        || words
+            .windows(3)
+            .any(|w| w == ["approved", "for", "delivery"]);
+    let latest = q.contains("최신 수정본")
+        || q.contains("최신수정본")
+        || words.windows(2).any(|w| w == ["latest", "revision"]);
+    match (approved, latest) {
+        (true, false) => Some(Edition::Approved),
+        (false, true) => Some(Edition::Latest),
+        _ => None,
+    }
+}
+
 fn separator(c: char) -> bool {
     !(c.is_alphanumeric() || matches!(c, '\'' | '’' | '-' | '\u{0300}'..='\u{036f}'))
 }
@@ -132,6 +156,16 @@ pub(super) fn local_hints(question: &str, now: Moment, offset: Option<i32>) -> H
         }
         if candidate(name, token) && seen.insert(name.to_lowercase()) {
             names.push(name.to_owned());
+        }
+    }
+    for token in question.split_whitespace() {
+        let path = token.trim_matches(|c: char| !c.is_alphanumeric() && c != '/');
+        if path
+            .rsplit_once('.')
+            .is_some_and(|(stem, ext)| !stem.is_empty() && ext.chars().any(char::is_alphabetic))
+            && seen.insert(path.to_lowercase())
+        {
+            names.push(path.to_owned());
         }
     }
     Hints { names, time }

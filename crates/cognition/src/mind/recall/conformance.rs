@@ -10,6 +10,7 @@ use psyche_outlets::Owner;
 mod branches;
 mod cutoff;
 mod inspection;
+mod lineage;
 mod origins;
 mod search;
 mod verdicts;
@@ -53,6 +54,9 @@ fn line(place: u64, at: i64, text: &str) -> Said {
 
 fn depot(line: &Said, city: &str, from: i64) -> Claim {
     Claim {
+        confidence: None,
+        visibility: Default::default(),
+        revision_state: None,
         kind: Kind::Fact,
         holder: line.speaker.clone(),
         origin: None,
@@ -91,6 +95,8 @@ fn depot(line: &Said, city: &str, from: i64) -> Claim {
 /// Panics on a shared owner, a backend error or a contract violation.
 pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     assert_ne!(owner, other);
+    lineage::aliases(view, owner).await;
+    lineage::editions(view, owner).await;
     branches::check(view, owner).await;
     cutoff::check(view, owner).await;
     origins::check(view, owner, other).await;

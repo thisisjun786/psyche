@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{Hit, Item, Owner, Param, PgView, Scope, Span, Unsure, key, unsure};
+use psyche_cognition::mind::ports::Edition;
 
 pub(super) enum Path {
     Meaning,
@@ -16,10 +17,7 @@ impl Path {
                 include_str!("meaning.sql"),
             ),
             Self::Words => (None, include_str!("words.sql")),
-            Self::Links => (
-                Some(include_str!("live_links.sql")),
-                include_str!("links.sql"),
-            ),
+            Self::Links => (None, include_str!("links.sql")),
             Self::Time => (
                 Some(include_str!("live_time.sql")),
                 include_str!("time.sql"),
@@ -56,7 +54,8 @@ impl PgView {
         let owner = key(owner);
         let cutoff = scope.known_by.map(|t| t.0);
         let within = scope.within.is_some();
-        let historical = matches!(path, Path::Meaning) && !scope.replaced && !within;
+        let historical =
+            matches!(path, Path::Meaning) && !scope.replaced && !within && scope.edition.is_none();
         let (live, general) = path.statements();
         let rows = if historical && let Some(at) = cutoff {
             let mut args: Vec<Param<'_>> = vec![&owner, &k, &at];
@@ -67,20 +66,30 @@ impl PgView {
             args.extend_from_slice(extra);
             self.rows(sql, &args).await?
         } else {
+            let history = scope.replaced && scope.edition.is_none();
+            let include_old = history || scope.edition == Some(Edition::Approved);
             let mut args: Vec<Param<'_>> =
-                vec![&owner, &cutoff, &scope.replaced, &within, &start, &last, &k];
+                vec![&owner, &cutoff, &include_old, &within, &start, &last, &k];
             args.extend_from_slice(extra);
             // Only a visible superseded claim can have a verdict-clipped interval.
-            let source = if scope.replaced {
+            let source = if history {
                 include_str!("versions.sql")
             } else {
-                "WITH effective AS NOT MATERIALIZED (
+                "WITH RECURSIVE effective AS NOT MATERIALIZED (
                     SELECT d.*,ends AS stop FROM psyche_recall.docs d
                     WHERE owner=$1 AND NOT fallen AND ($2::bigint IS NULL OR known<=$2)
                       AND ($3::boolean OR replaced_at IS NULL OR replaced_at>$2)
                  )"
             };
-            let sql = [source, include_str!("scope.sql"), general].concat();
+            let selection = match scope.edition {
+                None => ", visible AS NOT MATERIALIZED (SELECT * FROM scoped) ",
+                Some(Edition::Latest) => {
+                    ", visible AS NOT MATERIALIZED (
+                    SELECT * FROM scoped WHERE body->>'revision_state' IS NOT NULL) "
+                }
+                Some(Edition::Approved) => include_str!("approved.sql"),
+            };
+            let sql = [source, include_str!("scope.sql"), selection, general].concat();
             self.rows(&sql, &args).await?
         };
         rows.iter()

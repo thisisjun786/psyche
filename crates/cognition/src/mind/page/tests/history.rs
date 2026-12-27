@@ -5,6 +5,136 @@ mod dates;
 mod repeats;
 
 #[test]
+fn undated_alternatives_keep_their_sources_without_a_latest_or_earlier_label() {
+    for pair in [["Oslo", "Kyoto"], ["Kyoto", "Oslo"]] {
+        for reported in [false, true] {
+            for kind in [Kind::Fact, Kind::Event] {
+                let mut m = scene(&pair);
+                m.said[1].session = "other".into();
+                for k in &mut m.fresh {
+                    k.claim.kind = kind;
+                    k.claim.held = Span::default();
+                    k.claim.said_at = reported.then_some(k.claim.learned_at);
+                }
+                let page = Page.settled(&m, NOW).claims.remove(0);
+                for (i, text) in pair.iter().enumerate() {
+                    let line = page.text.lines().nth(i).unwrap();
+                    assert!(line.starts_with("Unknown order — "), "{line}");
+                    assert!(line.contains(text));
+                    assert_eq!(trace(&page, i, &m).unwrap().lines, [&m.said[i]]);
+                }
+                assert_eq!(page.text.lines().count(), 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_historical_report_cannot_displace_the_current_home_or_appear_before_it_is_known() {
+    for reported in [false, true] {
+        let mut m = scene(&["Kyoto", "Oslo"]);
+        m.said[1].session = "other".into();
+        for (k, day) in m.fresh.iter_mut().zip([6, 1]) {
+            k.claim.held.from = Some(Moment(day * 86_400_000));
+            k.claim.said_at = reported.then_some(k.claim.learned_at);
+        }
+        // The view still carries a change recorded in report order.
+        m.fresh[0].replaced_by = Some(2);
+        m.verdicts.push((
+            3,
+            Verdict {
+                earlier: record(1),
+                later: record(2),
+                standing: Standing::Replaces(Why::Changed),
+                boundary: m.fresh[1].claim.held.from,
+                learned_at: NOW,
+            },
+        ));
+        assert!(
+            Page.settled(&m, m.fresh[0].claim.learned_at)
+                .claims
+                .is_empty()
+        );
+        let before = Page.settled(&m, Moment(NOW.0 - 1)).claims.remove(0);
+        assert!(!before.text.contains("Until"));
+        assert!(
+            before
+                .text
+                .lines()
+                .any(|line| line.starts_with("Now — ") && line.contains("Kyoto"))
+        );
+        let page = Page.settled(&m, NOW).claims.remove(0);
+        let mut lines = page.text.lines();
+        let past = lines.next().unwrap();
+        assert!(
+            past.starts_with("Until 1970-01-07 — ") && past.contains("Oslo"),
+            "{past}"
+        );
+        let current = lines.next().unwrap();
+        assert!(
+            current.starts_with("Now — ") && current.contains("Kyoto"),
+            "{current}"
+        );
+        assert_eq!(trace(&page, 0, &m).unwrap().lines, [&m.said[0], &m.said[1]]);
+        assert_eq!(trace(&page, 1, &m).unwrap().lines, [&m.said[0]]);
+    }
+}
+
+#[test]
+fn a_replacement_hint_cannot_reveal_a_not_yet_known_successor() {
+    let mut m = scene(&["moved", "Oslo", "Kyoto"]);
+    m.said[1].session = "other".into();
+    m.fresh[1].replaced_by = Some(3);
+    let page = Page
+        .settled(&m, m.fresh[1].claim.learned_at)
+        .claims
+        .remove(0);
+    assert_eq!(page.derived_from, [record(1), record(2)]);
+    let last = page.text.lines().last().unwrap();
+    assert!(
+        last.starts_with("Now — ") && last.contains("Oslo"),
+        "{last}"
+    );
+}
+
+#[test]
+fn an_undated_change_in_the_view_cannot_pick_a_latest_but_a_correction_can() {
+    let mut m = scene(&["Oslo", "Kyoto"]);
+    m.said[1].session = "other".into();
+    for k in &mut m.fresh {
+        k.claim.held = Span::default();
+    }
+    m.fresh[0].replaced_by = Some(2);
+    m.verdicts.push((
+        3,
+        Verdict {
+            earlier: record(1),
+            later: record(2),
+            standing: Standing::Replaces(Why::Changed),
+            boundary: None,
+            learned_at: NOW,
+        },
+    ));
+    let page = Page.settled(&m, NOW).claims.remove(0);
+    assert!(
+        page.text
+            .lines()
+            .all(|line| line.starts_with("Undecided — "))
+    );
+    assert_eq!(trace(&page, 1, &m).unwrap().lines, [&m.said[0], &m.said[1]]);
+    m.verdicts[0].1.standing = Standing::Replaces(Why::Corrected);
+    let page = Page.settled(&m, NOW).claims.remove(0);
+    assert!(page.text.starts_with("Corrected — "));
+    assert!(
+        page.text
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("Latest fact — ")
+    );
+}
+
+#[test]
 fn reports_of_one_launch_keep_the_launch_and_each_report_time() {
     let mut m = scene(&["The buoy launched.", "The buoy drifted at launch."]);
     m.said[1].session = "logbook".into();

@@ -86,7 +86,7 @@ fn decide(reply: &Json, old: &Claim, new: &Claim) -> Result<Standing, WorkerErro
         old.held
             .from
             .zip(new.held.from)
-            .is_some_and(|(a, b)| a >= b)
+            .is_some_and(|(a, b)| a == b || (reason == Why::Ended && a > b))
     };
     Ok(
         if unsupported || old.kind == Kind::Hearsay || new.kind == Kind::Hearsay {
@@ -143,7 +143,7 @@ impl Engine {
             };
             let old = claim(a)?;
             let new = claim(b)?;
-            let positions = Positions::for_turn(ledger, std::iter::once(a))?;
+            let positions = Positions::for_turn(ledger, [a, b].into_iter())?;
             let q = question(&key, &old, &new);
             let step = step(
                 owner,
@@ -159,11 +159,17 @@ impl Engine {
                         Standing::Replaces(Why::Ended | Why::Changed) => new.held.from,
                         _ => None,
                     };
-                    let verdict = Verdict {
-                        earlier: Ref::from(&record(a)),
-                        later: Ref::from(&record(b)),
+                    let link = crate::mind::period::Link::between(
+                        (a, &old),
+                        (b, &new),
                         standing,
                         boundary,
+                    );
+                    let verdict = Verdict {
+                        earlier: Ref::from(&record(link.earlier)),
+                        later: Ref::from(&record(link.later)),
+                        standing: link.standing,
+                        boundary: link.boundary,
                         learned_at: old.learned_at.max(new.learned_at),
                     };
                     let mut rows = vec![Proposal {

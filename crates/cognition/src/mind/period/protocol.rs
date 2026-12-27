@@ -10,9 +10,9 @@ details_from copies the other fields from the same side (old or fresh) of that e
 Omit unrelated topics and distinct compatible assertions. A plan and an outcome, or a wish and an actual state, can both hold. List each exception once:
 repeat = the same assertion or another account of the very same occurrence.
 Omit separate occurrences even if worded identically. Interpret relative time against each statement's own said_at. Different reporting dates alone do not rule out a retelling.
-changed = the old value held, then a new value took its place.
+changed = one value held, then another took its place. A report about the earlier state may arrive later.
 ended = the old situation explicitly ceased with no successor.
-An explicit change or end can be clear even when its date is unknown. Never use the reporting date as the transition date.
+An explicit event can change or end a state without a date. For conflicting states with both starts unknown, use undecided unless one corrects the other. Never infer a transition or its date from report order.
 corrected = the fresh statement explicitly establishes that the old assertion was mistaken from the beginning.
 undecided = incompatible claims without evidence resolving them.
 For corrected, copy the exact phrase showing the mistake from fresh.text into correction. Otherwise use an empty string. A direct report of a transition may come from a different holder. Hearsay cannot replace another claim. Use undecided for conflicting reports.

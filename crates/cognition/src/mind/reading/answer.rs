@@ -175,6 +175,9 @@ impl Context<'_> {
         };
         let label = if self.fiction { "[Fiction] " } else { "" };
         Ok(Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: Kind::Reading,
             holder: self.holder.into(),
             origin: None,

@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod candidates;
 mod graph;
 mod identity;
+pub(crate) use graph::expand_names;
 pub use graph::{above, below, names, with_verdicts};
 
 /// A link between names, not a statement about what they name.
@@ -50,7 +51,8 @@ impl Concept {
     fn vocabulary<'a>(&self, material: &'a Material) -> Vocabulary<'a> {
         let mut labels = Vocabulary::new();
         for k in material.fresh.iter().chain(&material.near) {
-            if k.claim.holder.is_empty()
+            if k.claim.shared()
+                && k.claim.holder.is_empty()
                 && k.claim.kind == Kind::Fact
                 && !k.claim.fiction
                 && k.replaced_by.is_none()
@@ -167,6 +169,9 @@ impl<'a> Proposals<'a> {
         }
         let prefix = if fiction { "[Fiction] " } else { "" };
         let claim = Claim {
+            confidence: None,
+            visibility: super::claim::Visibility::Private,
+            revision_state: None,
             kind: Kind::Reading,
             holder: self.holder.into(),
             origin: None,

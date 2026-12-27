@@ -20,6 +20,9 @@ fn fact(seq: u64, text: &str, labels: &[&str]) -> Kept {
         undecided: vec![],
         repeats: vec![],
         claim: Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: Kind::Fact,
             holder: "speaker".into(),
             origin: None,

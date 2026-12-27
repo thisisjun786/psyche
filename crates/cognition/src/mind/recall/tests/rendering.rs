@@ -229,6 +229,8 @@ fn matching_old_words_brings_the_correction_at_its_own_rank() {
         let mut old = claim(2, "ocean");
         let mut new = claim(3, "lake");
         if why == Why::Reread {
+            old.holder = "a".into();
+            new.holder = "a".into();
             old.kind = Kind::Reading;
             new.kind = Kind::Reading;
             new.replaces = Some(Replaces {
@@ -354,7 +356,7 @@ fn fiction_and_attribution_survive_derivation() {
     a.origin = Some("Jo".into());
     let mut b = claim(2, "reading");
     b.kind = Kind::Reading;
-    b.holder = "agent".into();
+    b.holder = "a".into();
     b.derived_from.push(record(1));
     let mut c = claim(3, "idea");
     c.kind = Kind::Opinion;
@@ -365,7 +367,7 @@ fn fiction_and_attribution_survive_derivation() {
     assert_eq!(entries[0]["hearsay"], "rumour");
     assert_eq!(entries[0]["origin"], "Jo");
     assert_eq!(entries[1]["reading"], "reading");
-    assert_eq!(entries[1]["who"], "agent");
+    assert_eq!(entries[1]["who"], "a");
     assert_eq!(entries[1]["fiction"], true);
     assert_eq!(entries[2]["opinion"], "idea");
     assert!(entries[2].get("fiction").is_none());
@@ -499,4 +501,24 @@ fn a_speakers_other_session_can_supply_context_without_changing_fallback() {
     let fallback = run(recall(&view, &q)).unwrap();
     assert_eq!(fallback.ranking.hits, direct.ranking.hits);
     assert_eq!(fallback.note, direct.note);
+}
+
+#[test]
+fn before_a_correction_only_the_original_judgment_is_cited() {
+    let view = load(
+        vec![line(1, "Atlas red"), line(2, "Atlas blue")],
+        vec![(1, claim(1, "Atlas red")), (2, claim(2, "Atlas blue"))],
+    );
+    decide(&view, 1, 2, Standing::Replaces(Why::Corrected), None);
+    let o = owner("a");
+    let mut q = Query::new(&o, "Atlas", Moment(80));
+    q.scope.known_by = Some(Moment(1));
+    let note = run(recall(&view, &q)).unwrap().note.unwrap();
+    assert!(note.text.contains("red") && !note.text.contains("blue"));
+    assert!(note.from.contains(&SourceRef::from(&record(1))));
+    assert!(!note.from.contains(&SourceRef::from(&record(2))));
+    q.scope.known_by = Some(Moment(50));
+    let corrected = run(recall(&view, &q)).unwrap().note.unwrap();
+    assert!(corrected.text.contains("mistaken belief") && corrected.text.contains("blue"));
+    assert!(corrected.from.contains(&SourceRef::from(&record(103))));
 }

@@ -138,6 +138,9 @@ fn setup_with(kind: Kind, held: Span, utc_offset_min: Option<i32>) -> Fixture {
     block(seat.start(NAME)).unwrap();
     seat.put(&source("first"));
     let original = Claim {
+        confidence: None,
+        visibility: Default::default(),
+        revision_state: None,
         kind,
         holder: "Ada".into(),
         origin: None,

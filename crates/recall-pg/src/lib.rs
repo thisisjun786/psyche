@@ -205,6 +205,19 @@ impl PgView {
                 .await
                 .map_err(unsure)?;
         }
+        if !tx
+            .query_one(
+                "SELECT to_regprocedure('psyche_recall.restricted(text,boolean)') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get::<_, bool>(0)
+        {
+            tx.batch_execute(include_str!("../migrations/010_lineage_visibility.sql"))
+                .await
+                .map_err(unsure)?;
+        }
         tx.commit().await.map_err(unsure)?;
         Ok(Self {
             pool,

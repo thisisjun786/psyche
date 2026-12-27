@@ -3,7 +3,7 @@ WITH live AS NOT MATERIALIZED (
     SELECT seq,names,CASE WHEN subject IS NULL THEN names
         ELSE array_remove(ARRAY[nullif(subject,''),nullif(object,'')],NULL) END AS entities
     FROM psyche_recall.docs
-    WHERE owner=$1 AND seq IS NOT NULL AND NOT fallen
+    WHERE owner=$1 AND ref NOT IN (SELECT psyche_recall.restricted($1,true)) AND seq IS NOT NULL AND NOT fallen
       AND coalesce((body->>'fiction')::boolean,false)=$5
       AND (subject IS NOT NULL OR body->>'relation' IS NULL)
       AND known<=$2 AND (replaced_at IS NULL OR replaced_at>$2)

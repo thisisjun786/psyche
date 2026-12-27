@@ -32,6 +32,22 @@ crate never queries the commit seat. For a complete rebuild, stop view
 clients, drop only `psyche_recall`, reopen the pool and replay the journal
 and seat. Leave the shared extension installed.
 
+## Claim visibility and editions
+
+The host sets optional `confidence` and `revision_state` on each claim.
+An untagged record cannot establish approval. Use `Scope.edition` to request
+`Latest` or `Approved` at the inclusive knowledge cutoff. A replacement
+chain can have several edits after an approval. A subsequent approval,
+explicit correction or ending of the approved record retires it. Recall
+quotes only the selected edition and its own evidence. Ordinary recall
+keeps the history.
+
+`Visibility::Private` and readings are for the authenticated agent matching
+the holder. Shared entity searches and factual walks exclude both, even
+as seeds or intermediates. Required descendants inherit restrictions.
+`differences` is a separate inspection comparing non-private readings.
+Raw claim and verdict inspection is for the trusted host.
+
 ## Source lineage
 
 `Said.of` carries the host's `Copy` or `Relay` reference. Migration 007
@@ -137,7 +153,7 @@ and backups are outside this check.
 
 ## Search
 
-The default scope reads live vectors, intervals and names. Migration 004
+The default scope reads live vectors and intervals. Migration 004
 backfills learning times on live vectors. For meaning with only a cutoff,
 search the live vectors learned by then and the indexed documents replaced
 strictly later. These sets are disjoint. Each contributes at most its first
@@ -158,9 +174,9 @@ still apply at every cutoff.
 * **Links** takes the strongest match. Shared active evidence or a parent
   link scores 3. A direct name scores 2, a name across one relation scores 1.
   Divide each name score by the square root of its visible claim count.
-  Seed claims are excluded. Each name's covering index supplies at most
-  k candidates after counting its visible claims. Any omitted candidate
-  already has k peers ahead of it for that name.
+  Seed claims are excluded. Resolve standing `same_as` and `document_link`
+  edges before taking the relation step. A document uses its full path
+  or an unambiguous filename. A `not_same_as` conflict blocks the component.
 * **Time** scores `1 / (1 + gap in milliseconds)` using half-open intervals.
   Undated claims use the utterance time, then the learning time. A GiST
   overlap search and two ordered B-tree searches supply the nearest k

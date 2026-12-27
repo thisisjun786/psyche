@@ -214,6 +214,9 @@ impl Chunk<'_> {
         }
         let text = if oversized { quote } else { text };
         let mut claim = Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: kind.unwrap_or(Kind::Opinion),
             holder: line.speaker.clone(),
             origin: origin.map(String::from),

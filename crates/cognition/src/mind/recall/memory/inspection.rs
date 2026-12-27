@@ -89,7 +89,8 @@ impl Index {
             let (Item::Claim(id), Body::Claim(c)) = (&doc.item, &doc.body) else {
                 return None;
             };
-            if c.fiction != r.fiction
+            if c.visibility == crate::mind::claim::Visibility::Private
+                || c.fiction != r.fiction
                 || r.known_by.is_some_and(|t| c.learned_at > t)
                 || (c.relation.is_some()
                     && c.replaces.as_ref().is_some_and(|x| x.why == Why::Ended))
@@ -124,7 +125,8 @@ impl Index {
         };
         let mut graph = HashMap::<&str, Vec<&str>>::new();
         for (id, c, rel) in self.relations(r, pred.is_some()) {
-            if c.kind != Kind::Fact
+            if self.unshared.contains(&id)
+                || c.kind != Kind::Fact
                 || pred.is_some_and(|p| p != rel.predicate)
                 || c.held.from.is_some_and(|t| t > at)
                 || c.held.to.is_some_and(|t| t <= at)
@@ -209,7 +211,10 @@ impl Index {
         let mut groups = HashMap::<_, Vec<(u64, &str, time::Interval)>>::new();
         let mut rows = BinaryHeap::new();
         for (id, c, rel) in self.relations(r, false) {
-            if c.kind != Kind::Fact || !p.contains(&rel.predicate.as_str()) {
+            if self.unshared.contains(&id)
+                || c.kind != Kind::Fact
+                || !p.contains(&rel.predicate.as_str())
+            {
                 continue;
             }
             let Some(span) = time::Interval::span(c.held) else {
@@ -231,7 +236,7 @@ impl Index {
         let mut by_name = HashMap::<String, HashSet<u64>>::new();
         for (id, claim) in self
             .inspected_claims(r, false)
-            .filter(|(n, _)| seeds.contains(n))
+            .filter(|(n, _)| !self.unshared.contains(n) && seeds.contains(n))
         {
             for name in entities(claim) {
                 by_name.entry(name).or_default().insert(id);
@@ -243,6 +248,9 @@ impl Index {
         let mut matches = HashSet::<u64>::new();
         let mut rows = BinaryHeap::new();
         for (id, claim) in self.inspected_claims(r, false) {
+            if self.unshared.contains(&id) {
+                continue;
+            }
             matches.clear();
             for name in entities(claim) {
                 if let Some(ids) = by_name.get(&name) {

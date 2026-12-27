@@ -97,6 +97,9 @@ async fn drive(pg: bool) {
         seat.start(NAME).await.unwrap();
         let ids = ["kept", "removed"].map(|id| Ref::from(&source(id)));
         let claim = Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: Kind::Fact,
             holder: "Ada".into(),
             origin: None,

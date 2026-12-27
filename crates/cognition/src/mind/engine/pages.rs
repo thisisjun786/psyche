@@ -40,7 +40,7 @@ impl Index {
             }
             let c: Claim = serde_json::from_str(&row.proposal.body.0)
                 .map_err(|_| error("invalid page source"))?;
-            if c.kind == Kind::Reading || (c.kind == Kind::Page && c.holder != owner.agent()) {
+            if !c.shared() || (c.kind == Kind::Page && c.holder != owner.agent()) {
                 continue;
             }
             for subject in subjects(&c) {

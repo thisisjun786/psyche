@@ -59,7 +59,7 @@ pub(super) async fn select(
     ranking: &Ranking,
     evidence: &mut Evidence,
 ) -> Option<Excerpt> {
-    if query.scope.within.is_some() {
+    if query.scope.within.is_some() || query.scope.edition.is_some() {
         return None;
     }
     // Without reranking, name links can fill the first positions with

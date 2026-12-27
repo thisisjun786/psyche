@@ -120,6 +120,42 @@ impl Index {
         }
     }
 
+    pub(super) fn restrict(&mut self, holder: &str, batch: &Batch) {
+        let mut hidden = Vec::new();
+        let mut unshared = Vec::new();
+        for (id, _, _) in &batch.claims {
+            let Some(c) = self.claim(*id) else { continue };
+            let parents = || c.derived_from.iter().filter_map(sequence);
+            if !c.visible_to(holder) || parents().any(|n| self.hidden.contains(&n)) {
+                hidden.push(*id);
+            }
+            if !c.shared() || parents().any(|n| self.unshared.contains(&n)) {
+                unshared.push(*id);
+            }
+        }
+        for (mut pending, blocked) in [(hidden, &mut self.hidden), (unshared, &mut self.unshared)] {
+            while let Some(id) = pending.pop() {
+                if blocked.insert(id) {
+                    pending.extend(
+                        self.dependents
+                            .get(&record(id))
+                            .into_iter()
+                            .flatten()
+                            .copied(),
+                    );
+                }
+            }
+        }
+    }
+
+    pub(super) fn hidden_line(&self, source: &Ref) -> bool {
+        self.dependents
+            .get(source)
+            .into_iter()
+            .flatten()
+            .any(|id| self.hidden.contains(id))
+    }
+
     fn withdraw(&mut self, mut pending: Vec<Ref>) {
         while let Some(source) = pending.pop() {
             if !self.fallen.insert(source.clone()) {
@@ -127,6 +163,8 @@ impl Index {
             }
             let seq = sequence(&source);
             if let Some(id) = seq {
+                self.hidden.remove(&id);
+                self.unshared.remove(&id);
                 self.verdicts.remove(&id);
             }
             let item = seq.map_or_else(|| Item::Said(source.clone()), Item::Claim);

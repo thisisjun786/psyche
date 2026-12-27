@@ -28,6 +28,35 @@ fn spans(rows: &[Kept], links: &[Verdict], known: Option<i64>) -> Vec<(u64, Opti
 }
 
 #[test]
+fn a_stored_change_in_report_order_cannot_close_the_later_home() {
+    let mut rows = [claim(1, "Kyoto", 6), claim(2, "Oslo", 1)];
+    rows[1].claim.learned_at = Moment(10);
+    let mut change = link(&rows[0], &rows[1], Why::Changed);
+    change.learned_at = Moment(12);
+    let links = [change];
+    assert_eq!(spans(&rows, &links, Some(9)), [(1, None)]);
+    assert_eq!(spans(&rows, &links, Some(11)), [(2, None), (1, None)]);
+    assert_eq!(spans(&rows, &links, Some(12)), [(2, Some(6)), (1, None)]);
+}
+
+#[test]
+fn the_next_move_compares_against_the_current_home_even_after_a_backfill() {
+    let mut current = claim(1, "Kyoto", 6);
+    let mut past = claim(2, "Oslo", 1);
+    past.claim.learned_at = Moment(10);
+    current.replaced_by = Some(2);
+    let change = link(&current, &past, Why::Changed);
+    let m = Material {
+        near: vec![current, past],
+        fresh: vec![claim(4, "Rome", 15)],
+        verdicts: vec![(3, change)],
+        ..Material::default()
+    };
+    let v = verdict(&m, "changed");
+    assert_eq!((v.earlier, v.later), (record(1), record(4)));
+}
+
+#[test]
 fn correcting_a_move_does_not_reopen_the_previous_home() {
     let rows = [
         claim(1, "Rome", 1),

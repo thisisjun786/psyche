@@ -142,6 +142,9 @@ impl Record {
             text: format!("{text} Please update the team calendar."),
         };
         let claim = Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: Kind::Event,
             fiction: false,
             holder: line.speaker.clone(),

@@ -97,6 +97,7 @@ impl<'a> Query<'a> {
             // travels with the successor, never as a standalone current fact.
             scope: Scope {
                 replaced: true,
+                edition: hints::edition(question),
                 ..Scope::default()
             },
             vector: &[],

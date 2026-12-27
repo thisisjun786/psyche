@@ -58,6 +58,9 @@ fn line(id: &str, place: u64) -> Said {
 
 fn fact(name: &str, source: &str) -> Claim {
     Claim {
+        confidence: None,
+        visibility: Default::default(),
+        revision_state: None,
         kind: Kind::Fact,
         holder: "A".into(),
         origin: None,

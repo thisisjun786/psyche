@@ -313,9 +313,10 @@ impl Judge for TypedJudge {
             let mut groups = outcomes.as_chunks::<{ AXES.len() }>().0.iter();
             let score = |passage: &Passage| {
                 if passage.support == Support::Missing {
-                    // A rule rejects it as evidence. It stays, behind the rest.
+                    // A rule rejects it as evidence. It stays, behind every
+                    // judged passage, whose lowest possible order is zero.
                     return Some(RecallScore {
-                        score: Some(0.0),
+                        score: Some(-1.0),
                         advice: Some(RecallAdvice {
                             grounding: Some(0.0),
                             ..RecallAdvice::default()

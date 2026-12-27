@@ -248,7 +248,7 @@ fn only_current_visible_corrections_for_the_same_work_are_compared() {
         direct(amount, "hidden"),
         Correction {
             origin: Origin::Summary,
-            ..direct(amount, "c")
+            ..direct(amount, "b")
         },
         // Superseded by the newer revision of the same source.
         direct(amount, "c"),
@@ -342,4 +342,54 @@ fn hosts_can_spawn_the_check() {
     };
     let cancel = Cancel::default();
     send(core(&records, &[]).generalize(case, date, &judge, scope(&owner), 0.8, &cancel));
+}
+
+#[test]
+fn decisions_count_only_for_the_audience_they_name() {
+    let owner = owner();
+    let date = rule(&owner, DATE);
+    let amount = rule(&owner, AMOUNT);
+    let elsewhere = Scope {
+        recipient: "r2",
+        ..date.scope
+    };
+    let moved = |rule| Rule {
+        scope: elsewhere,
+        ..rule
+    };
+    let next = Case {
+        scope: elsewhere,
+        id: "next",
+    };
+    let ask = |core: &Core<'_>, judge: &Judge| {
+        let bound = scope(&owner);
+        block(core.generalize(next, date, judge, bound, 0.8, &Cancel::default()))
+            .unwrap()
+            .verdict
+    };
+    let records = [direct(date, "a"), direct(date, "b"), direct(amount, "c")];
+    let approved = [(date, Status::Approved), (moved(date), Status::Approved)];
+    let objects = || Judge::new(yes(1.), |_| yes(1.));
+
+    // Recorded only for the audience in question.
+    let recorded = [approved[0], approved[1], (moved(date), Status::Conflict)];
+    let judge = objects();
+    assert_eq!(ask(&core(&records, &recorded), &judge), Verdict::Conflict);
+    assert_eq!(judge.calls(), 0);
+
+    // The other correction objects until it is withdrawn for this audience.
+    assert_eq!(
+        ask(&core(&records, &approved), &objects()),
+        Verdict::Conflict
+    );
+    let withdrawn = [approved[0], approved[1], (moved(amount), Status::Withdrawn)];
+    assert_eq!(
+        ask(&core(&records, &withdrawn), &objects()),
+        Verdict::Supported
+    );
+
+    // An approval for someone else is not visible here without its original.
+    let foreign = [(moved(amount), Status::Approved)];
+    let result = check(&core(&records[..2], &foreign), date, &objects());
+    assert_eq!(result.verdict, Verdict::Supported);
 }

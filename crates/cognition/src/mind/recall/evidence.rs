@@ -134,18 +134,23 @@ impl Evidence {
         }
         let count = hits.iter().filter(|hit| speaker(hit) == anchor).count();
         let weight = (hits.len() as f64 / count as f64).ln();
-        let score = |hit: &super::Ranked| {
-            let support = if speaker(hit) == anchor && hit.ranks.contains_key(&super::Path::Links) {
+        let clue = |hit: &super::Ranked| {
+            if speaker(hit) == anchor && hit.ranks.contains_key(&super::Path::Links) {
                 weight
             } else {
                 0.0
-            };
-            let judged = f64::from(hit.judged.unwrap());
-            // Typed estimates share one bounded scale, where the clue may
-            // amplify what the axes favor but never outvote them.
-            judged + support * if hit.advice.is_some() { judged } else { 1.0 }
+            }
         };
-        hits[1..].sort_by(|a, b| score(b).total_cmp(&score(a)));
+        // Typed axes already weigh each passage, so there the clue only
+        // breaks ties. It must never lift a suspected injection.
+        let score = |hit: &super::Ranked| {
+            let judged = f64::from(hit.judged.unwrap());
+            judged + if hit.advice.is_some() { 0.0 } else { clue(hit) }
+        };
+        hits[1..].sort_by(|a, b| {
+            let tie = || clue(b).total_cmp(&clue(a));
+            score(b).total_cmp(&score(a)).then_with(tie)
+        });
     }
 
     pub fn text(&self, item: &Item) -> Option<&str> {

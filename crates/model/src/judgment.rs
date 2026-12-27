@@ -178,7 +178,8 @@ impl JudgmentGateway {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        let until = Instant::now() + MAX_WAIT.min(deadline.saturating_sub(now));
+        let remaining = deadline.saturating_sub(now);
+        let until = Instant::now() + MAX_WAIT.min(remaining);
         if until <= Instant::now() {
             return transient();
         }
@@ -199,13 +200,19 @@ impl JudgmentGateway {
         let mut guard = InFlight {
             failures: &self.failures,
             cancel,
-            finished: false,
+            finished: remaining < MAX_WAIT,
         };
         let mut response = tokio::select! {
             biased;
             result = self.post(body, questions) => result.unwrap_or_else(transient),
             _ = cancel.cancelled() => return transient(),
-            _ = tokio::time::sleep_until(until) => transient(),
+            _ = tokio::time::sleep_until(until) => {
+                // The caller left too little time to judge the gateway's health.
+                if remaining < MAX_WAIT {
+                    return transient();
+                }
+                transient()
+            }
         };
         guard.finished = true;
         if cancel.is_cancelled() {
@@ -214,6 +221,9 @@ impl JudgmentGateway {
         }
         if Instant::now() >= until {
             response.answers = Err(ProviderError::Transient);
+            if remaining < MAX_WAIT {
+                return response;
+            }
         }
         if response.answers.is_ok() {
             self.failures.store(0, Relaxed);
@@ -227,6 +237,7 @@ impl JudgmentGateway {
 struct InFlight<'a> {
     failures: &'a AtomicU8,
     cancel: &'a Cancel,
+    /// Skip counting a dropped send, once finished or if its time was short.
     finished: bool,
 }
 

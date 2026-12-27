@@ -374,3 +374,57 @@ async fn rejects_oversized_replies_without_a_declared_length() {
     assert_eq!(response.answers, Err(ProviderError::Transient));
     assert_eq!(response.usage, None);
 }
+
+fn soon(ms: u64) -> At {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    At(now.as_millis() as u64 + ms)
+}
+
+#[tokio::test]
+async fn a_callers_short_deadline_is_not_an_outage() {
+    let (gateway, _server) = gateway(false).await;
+    for _ in 0..4 {
+        let mut q = question(1, Primitive::Noul);
+        q.scope.deadline = soon(20);
+        let response = gateway.send(&[q], &Cancel::default()).await;
+        assert_eq!(response.answers, Err(ProviderError::Transient));
+    }
+    for _ in 0..4 {
+        let mut q = [question(1, Primitive::Noul)];
+        q[0].scope.deadline = soon(200);
+        let cancel = Cancel::default();
+        let dropped =
+            tokio::time::timeout(Duration::from_millis(20), gateway.send(&q, &cancel)).await;
+        assert!(dropped.is_err());
+    }
+}
+
+#[tokio::test]
+async fn token_counts_are_required_even_when_unknown_everywhere() {
+    let questions = [question(1, Primitive::Noul), question(2, Primitive::Noul)];
+    for field in ["input", "output"] {
+        let (gateway, server) = gateway(false).await;
+        let mut body = reply();
+        body["usage"][field] = Value::Null;
+        for row in body["results"].as_array_mut().unwrap() {
+            row["usage"][field] = Value::Null;
+        }
+        let (response, _) = exchange(&gateway, &server, &questions, 200, body).await;
+        assert_eq!(
+            response.answers,
+            Err(ProviderError::Transient),
+            "missing {field}"
+        );
+    }
+}
+
+#[test]
+fn a_key_visible_in_the_route_is_rejected() {
+    let build = |url, model| {
+        JudgmentGateway::new(url, model, Some("hunter2"), 2.try_into().unwrap(), false)
+    };
+    assert!(build("https://gateway.invalid/judge", "Clef").is_ok());
+    assert!(build("https://gateway.invalid/hunter2", "Clef").is_err());
+    assert!(build("https://gateway.invalid/judge", "Clef-hunter2").is_err());
+}

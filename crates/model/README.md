@@ -145,7 +145,10 @@ any order. The outer usage object is the gateway receipt.
 
 Distributions follow the given option or grade order. Box coordinates are
 normalized left, top, right and bottom. Image references are opaque and
-indices start at zero. The runtime applies confidence thresholds.
+indices start at zero. The runtime applies confidence thresholds. The
+probabilities of a choice or score must sum to 1 within 0.00001. A rounded
+distribution such as three times 0.3333 invalidates the whole response and
+counts as a failure.
 
 Usage counts are unsigned 64-bit integers. Each row and receipt must include
 `input` (uncached) and `output`. Each of `cache_read`, `cache_write` and
@@ -158,5 +161,6 @@ Each body is limited to 1 MiB. The earlier of the scope deadline and 400 ms
 ends the attempt. Explicit cancellation stops the send without counting as
 an outage. A failed call returns `ProviderError::Transient`. The third
 consecutive failure and subsequent failures return `GatewayOutage` until a
-valid reply resets the count. Dropping an in-flight send also counts. If
+valid reply resets the count. A timeout counts only when the scope left at
+least the full 400 ms. The same applies to dropping an in-flight send. If
 the third send was dropped, the next call reports the outage before sending.

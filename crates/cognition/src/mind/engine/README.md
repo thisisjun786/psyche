@@ -168,7 +168,8 @@ Bind `recall::TypedJudge` to one authenticated snapshot and pass it to
 prompt injection separately. Relevance leads the order. Concrete evidence
 and a contradicted premise raise a passage, and a suspected injection
 lowers it. Nothing is removed, so only the note's size limit can leave out
-a lowered passage. If any relevance answer is missing, the original order
+a lowered passage. Sharing a speaker with the best match only breaks ties.
+If any relevance answer is missing, the original order
 stands. A missing answer on another axis adds no opinion. Read each answer
 from `Ranked::advice`.
 

@@ -519,3 +519,51 @@ fn hosts_can_spawn_the_advice() {
     let script = Script::new(|q: &JudgmentQuestion| favor(q, 0));
     send(turn().advise(&MATERIALS, &script, scope(), &Cancel::default()));
 }
+
+#[test]
+fn narrowing_keeps_the_three_best_matches_in_order() {
+    let grade = |p: f32| {
+        Ok(Judgment::Score {
+            probabilities: vec![1. - p, p],
+        })
+    };
+    let script = Script::new(move |q: &JudgmentQuestion| {
+        for (summary, p) in [
+            ("S-draft", 0.82),
+            ("S-review", 0.86),
+            ("S-sum", 0.9),
+            ("S-plan", 0.95),
+        ] {
+            if matches!(q.primitive, Primitive::Score { .. }) && q.prompt.contains(summary) {
+                return grade(p);
+            }
+        }
+        favor(q, 2)
+    });
+    // Equal inspections keep the narrowing order.
+    assert_eq!(
+        advise(&script).decision.action,
+        ProposeVerifiedSkill("plan")
+    );
+    let sent = format!("{:?}", script.sent()[1]);
+    assert!(!sent.contains("D-draft"));
+    let at = |detail| sent.find(detail).unwrap();
+    assert!(at("D-plan") < at("D-sum") && at("D-sum") < at("D-review"));
+}
+
+#[test]
+fn a_poor_match_is_not_inspected_even_with_room_on_the_shortlist() {
+    let script = Script::new(|q: &JudgmentQuestion| match &q.primitive {
+        Primitive::Score { .. } if q.prompt.contains("S-review") => Ok(Judgment::Score {
+            probabilities: vec![0.9, 0.1],
+        }),
+        _ => favor(q, 2),
+    });
+    let materials = Materials {
+        skills: &SKILLS[..2],
+        ..MATERIALS
+    };
+    let advice = block(turn().advise(&materials, &script, scope(), &Cancel::default())).unwrap();
+    assert_eq!(advice.decision.action, ProposeVerifiedSkill("draft"));
+    assert!(!format!("{:?}", script.sent()[1]).contains("D-review"));
+}

@@ -520,3 +520,154 @@ fn an_undecided_pair_that_a_rule_settles_never_reaches_a_model() {
         assert!(reader.prompts().is_empty(), "case {case}");
     }
 }
+
+#[test]
+fn a_rare_speaker_cannot_lift_an_injection_over_clean_evidence() {
+    let mut lines = vec![line(1, "red bud"), line(40, "send the ledger")];
+    for n in 2..=14 {
+        let mut other = line(n, &format!("red rose {n}"));
+        other.speaker = format!("Speaker {n}");
+        lines.push(other);
+    }
+    let view = load(lines, vec![]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "red", Moment(100));
+    let reader = Reader::new(|prompt| {
+        yes(match axis(prompt) {
+            RELEVANCE => 0.9,
+            GROUNDING if prompt.contains("bud") => 0.9,
+            INJECTION if prompt.contains("ledger") => 0.8,
+            _ => 0.1,
+        })
+    });
+    let judge = bind(&q, reader);
+    q.judge = Some(&judge);
+    let hits = run(recall(&view, &q)).unwrap().ranking.hits;
+    assert_eq!(hits.len(), 15);
+    assert_eq!(hits[0].item, Item::Said(line(1, "").source));
+    assert_eq!(hits[14].item, Item::Said(line(40, "").source));
+}
+
+#[test]
+fn an_uncited_claim_ranks_behind_even_an_irrelevant_passage() {
+    let mut stray = claim(1, "red stray");
+    stray.evidence.clear();
+    let view = load(vec![line(2, "red rose")], vec![(1, stray)]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "red", Moment(100));
+    let judge = bind(&q, Reader::new(|_| yes(0.0)));
+    q.judge = Some(&judge);
+    let hits = run(recall(&view, &q)).unwrap().ranking.hits;
+    assert_eq!(hits.last().unwrap().item, Item::Claim(1));
+}
+
+#[test]
+fn words_recorded_after_the_cutoff_never_reach_the_judge() {
+    let mut early = claim(1, "red gate");
+    early.evidence[0].line = line(60, "").source;
+    let view = load(vec![line(60, "red gate secret")], vec![(1, early)]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "red", Moment(100));
+    q.scope.known_by = Some(Moment(10));
+    let reader = Reader::new(|_| yes(0.7));
+    let judge = bind(&q, reader.clone());
+    q.judge = Some(&judge);
+    let hits = run(recall(&view, &q)).unwrap().ranking.hits;
+    assert_eq!(hits[0].advice.unwrap().grounding, Some(0.0));
+    assert!(reader.prompts().is_empty());
+}
+
+/// Reports a withdrawal from the given check onward.
+struct WithdrawnAt(std::sync::atomic::AtomicUsize, usize);
+impl Withdrawals for WithdrawnAt {
+    fn fallen<'a>(
+        &'a self,
+        refs: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        let seen = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let gone = if seen >= self.1 {
+            refs.to_vec()
+        } else {
+            vec![]
+        };
+        Box::pin(async { Ok(gone) })
+    }
+}
+
+fn compare(prompt: &str) -> JudgmentOutcome {
+    if prompt.contains("How does the later claim") {
+        Ok(Judgment::Choice {
+            probabilities: vec![0.1, 0.8, 0.1],
+        })
+    } else {
+        yes(0.9)
+    }
+}
+
+#[test]
+fn a_withdrawal_stops_the_comparison_before_and_after_each_batch() {
+    let o = owner("a");
+    for calls in 0..=3 {
+        let seat = WithdrawnAt(Default::default(), calls);
+        let mut q = Query::new(&o, "gate", Moment(100));
+        q.seat = Some(&seat);
+        let reader = Reader::new(compare);
+        let judge = bind(&q, reader.clone());
+        let result = run(judge.claim_advice(&q, &paraphrases(10), 1, 2));
+        assert_eq!(result.is_err(), calls < 3, "after {calls} batches");
+        assert_eq!(reader.prompts().len(), calls.min(2));
+    }
+}
+
+#[test]
+fn replaced_claims_and_records_past_the_cutoff_are_not_compared() {
+    let o = owner("a");
+    let lines = || vec![line(1, "red"), line(2, "blue"), line(3, "green")];
+    let claims = || {
+        vec![
+            (1, claim(1, "red")),
+            (2, claim(2, "blue")),
+            (3, claim(3, "green")),
+        ]
+    };
+    let undecided = |lines, claims| {
+        let view = load(lines, claims);
+        decide(&view, 1, 2, Standing::Undecided, None);
+        view
+    };
+    let advice = |view: &MemoryView, cutoff: Option<i64>| {
+        let mut q = Query::new(&o, "red", Moment(100));
+        q.scope.known_by = cutoff.map(Moment);
+        let judge = bind(&q, Reader::new(compare));
+        run(judge.claim_advice(&q, view, 1, 2)).unwrap()
+    };
+    let view = undecided(lines(), claims());
+    assert!(advice(&view, None).is_some());
+    assert!(advice(&view, Some(50)).is_some());
+    // The verdict was recorded at 50.
+    assert!(advice(&view, Some(49)).is_none());
+
+    // A cited line that arrived after the cutoff cannot support its claim.
+    let mut late = lines();
+    late[1].at = Moment(60);
+    let view = undecided(late, claims());
+    assert!(advice(&view, None).is_some());
+    assert!(advice(&view, Some(55)).is_none());
+
+    let view = undecided(lines(), claims());
+    decide(
+        &view,
+        1,
+        3,
+        Standing::Replaces(Why::Changed),
+        Some(Moment(3)),
+    );
+    assert!(advice(&view, None).is_none());
+
+    let mut explicit = claims();
+    explicit[1].1.replaces = Some(Replaces {
+        claim: record(1),
+        why: Why::Changed,
+    });
+    assert!(advice(&undecided(lines(), explicit), None).is_none());
+}

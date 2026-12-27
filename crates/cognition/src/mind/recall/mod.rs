@@ -45,7 +45,7 @@ fn record(seq: u64) -> Ref {
     }
 }
 
-fn sequence(r: &Ref) -> Option<u64> {
+pub(super) fn sequence(r: &Ref) -> Option<u64> {
     let seq = r.id.strip_prefix("record:")?.parse().ok()?;
     (record(seq) == *r).then_some(seq)
 }

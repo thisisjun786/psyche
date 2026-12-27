@@ -17,6 +17,9 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub(super) struct Ledger {
     pub pages: super::pages::Index,
+    // Exclude inaccessible inputs before windowing work. A missing row
+    // after selection is still a real change to the worker's snapshot.
+    pub hidden: HashSet<u64>,
     pub rows: Vec<Record>,
     pub done: Vec<StepKey>,
     pub lost: Vec<(u64, String)>,
@@ -46,6 +49,20 @@ impl Ledger {
     fn index(&mut self, start: usize) -> Result<(), WorkerError> {
         for (i, row) in self.rows.iter().enumerate().skip(start) {
             match row.proposal.kind.as_str() {
+                super::kind::CLAIM => {
+                    let claim: Claim = serde_json::from_str(&row.proposal.body.0)
+                        .map_err(|_| error("invalid claim"))?;
+                    // A committed parent always precedes its dependents.
+                    if !claim.visible_to(row.owner.agent())
+                        || claim
+                            .derived_from
+                            .iter()
+                            .filter_map(crate::mind::recall::sequence)
+                            .any(|id| self.hidden.contains(&id))
+                    {
+                        self.hidden.insert(row.seq);
+                    }
+                }
                 super::kind::LINK => self.has_joint_link |= super::link::joint_link(row)?,
                 super::kind::DOUBT => self.doubts.push(i),
                 super::kind::LEFT_OUT => {
@@ -167,6 +184,7 @@ impl Ledger {
             self.doubts.clear();
             self.exhausted.clear();
             self.pages = Default::default();
+            self.hidden.clear();
             start = 0;
         }
         self.index(start)

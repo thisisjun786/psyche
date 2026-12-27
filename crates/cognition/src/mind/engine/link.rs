@@ -55,7 +55,11 @@ impl Pairs {
         if ledger.withdrawal == 0 || !ledger.has_joint_link {
             return Ok(Self::default());
         }
-        Self::resolve(&ledger.rows)
+        let mut pairs = Self::resolve(&ledger.rows)?;
+        pairs
+            .0
+            .retain(|(a, b)| !ledger.hidden.contains(a) && !ledger.hidden.contains(b));
+        Ok(pairs)
     }
 
     fn resolve(rows: &[Record]) -> Result<Self, WorkerError> {

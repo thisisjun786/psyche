@@ -88,7 +88,11 @@ impl super::Engine {
         if seqs.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let rows = self.view.claims(owner, seqs).await.map_err(unsure)?;
+        let rows = self
+            .view
+            .recallable_at(owner, seqs, None)
+            .await
+            .map_err(unsure)?;
         // The view can lag a withdrawal. Check the seat after reading the text,
         // before any of it can go to the embedding port.
         let mut sources: Vec<_> = seqs.iter().copied().map(record).collect();

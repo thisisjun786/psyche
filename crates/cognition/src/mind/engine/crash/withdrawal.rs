@@ -81,6 +81,80 @@ fn opening_keeps_a_reading_about_the_confirmed_person_label() {
 }
 
 #[test]
+fn private_batches_do_not_stall_or_enter_later_thoughts() {
+    use crate::mind::{
+        claim::{Claim, Kind, Ref, Visibility},
+        engine::{
+            ledger::{Ledger, claim_record},
+            order::Numbers,
+            record, step,
+            think::FRESH,
+        },
+    };
+    let (_dir, seat, worker) = setup();
+    // Finish the public conversation before adding a full batch of private facts.
+    let drain = |worker: &Engine| {
+        let mut prompts = Vec::new();
+        for _ in 0..16 {
+            match block(worker.next(&owner(), NOW)).unwrap() {
+                None => return prompts,
+                Some(Todo::Ready(step, rows)) => write(&seat, step, rows),
+                Some(Todo::Ask(step, runs)) => {
+                    let run = &runs.first;
+                    prompts.push(run.input.clone());
+                    let rows = read(worker, &step, run, &fixture::answer(run));
+                    write(&seat, step, rows);
+                }
+            }
+        }
+        panic!("worker did not settle");
+    };
+    drain(&worker);
+    let mut claim: Claim = serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
+    claim.about = vec!["topic".into()];
+    let append = |label: &str, claim: &Claim, count| {
+        let step = step(
+            &owner(),
+            format!("think/1/import/{label}"),
+            claim.rests_on(),
+        );
+        write(
+            &seat,
+            step,
+            (0..count).map(|_| claim_record(claim)).collect(),
+        );
+        snapshot(&seat).rows.last().unwrap().seq
+    };
+    let mut private = claim.clone();
+    private.visibility = Visibility::Private;
+    private.holder = "another".into();
+    private.text = "private text".into();
+    let parent = append("private", &private, FRESH);
+    let mut child = claim.clone();
+    child.text = "private descendant".into();
+    child.derived_from = vec![Ref::from(&record(parent))];
+    append("descendant", &child, 1);
+    let mut reading = claim.clone();
+    reading.kind = Kind::Reading;
+    reading.holder = "another".into();
+    reading.text = "foreign reading".into();
+    append("reading", &reading, 1);
+    assert!(drain(&worker).is_empty());
+
+    claim.text = "later public text".into();
+    let last = append("public", &claim, 1);
+    let prompts = drain(&worker);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert!(prompts[0].contains(&claim.text));
+    let reopened = fixture::engine(seat.clone());
+    assert!(drain(&reopened).is_empty());
+    let mut ledger = block(Ledger::load(&*seat, &owner())).unwrap();
+    let page =
+        block(reopened.page_material(&owner(), &[last], &mut ledger, &Numbers::default())).unwrap();
+    assert!(page.near.iter().all(|r| !r.claim.text.contains("private")));
+}
+
+#[test]
 fn opening_excludes_standing_requests_with_a_private_ancestor() {
     use crate::mind::claim::{Claim, Kind, Ref, Visibility};
     use psyche_outlets::outlets::OpeningIn;

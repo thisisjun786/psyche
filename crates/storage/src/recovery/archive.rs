@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: MIT
+use super::{
+    Error, Plan, Result, Role, Sha256, digest,
+    ledger::{Locked, Seal},
+};
+use crate::large_files::{Bucket, BuiltIn, For, LargeFiles, LargeFilesError};
+use futures_util::{Stream, stream};
+use sha2::Digest;
+use std::{collections::BTreeMap, io, path::Path};
+use tokio::{
+    fs::{self, File},
+    io::{AsyncReadExt, AsyncWriteExt},
+};
+use tokio_postgres::Transaction;
+use uuid::Uuid;
+
+pub(super) struct Part {
+    pub schema: Sha256,
+    pub data: Sha256,
+    pub rows: Sha256,
+    pub sequences: Vec<(i64, bool)>,
+}
+type Objects = BTreeMap<String, u64>;
+pub(super) struct Manifest {
+    pub tables: Vec<Part>,
+    pub objects: Objects,
+}
+
+async fn sync_directory(folder: &Path) -> Result<()> {
+    // The directory entry must survive even when no blob transfer ran.
+    File::open(folder).await?.sync_all().await?;
+    File::open(folder.join("..")).await?.sync_all().await?;
+    Ok(())
+}
+
+fn object(key: &str) -> Result<(Bucket, Sha256)> {
+    let bad = || Error::Mismatch("file address".into());
+    let (folder, hash) = key.split_once('/').ok_or_else(bad)?;
+    Ok((
+        Bucket::of_folder(folder).ok_or_else(bad)?,
+        hash.parse().map_err(|_| bad())?,
+    ))
+}
+
+fn chunks(file: File) -> impl Stream<Item = io::Result<Vec<u8>>> {
+    stream::try_unfold(file, |mut f| async move {
+        let mut buf = vec![0; 64 * 1024];
+        let n = f.read(&mut buf).await?;
+        buf.truncate(n);
+        Ok((n != 0).then_some((buf, f)))
+    })
+}
+
+async fn transfer(src: &LargeFiles, dest: &BuiltIn, key: &str, size: u64) -> Result<()> {
+    let (bucket, hash) = object(key)?;
+    if let Some(local) = src.streamed() {
+        let (file, len) = local
+            .open(bucket, &hash)
+            .await?
+            .ok_or_else(|| Error::Mismatch(key.to_owned()))?;
+        if len != size {
+            return Err(Error::Mismatch(key.to_owned()));
+        }
+        let bytes = chunks(file);
+        tokio::pin!(bytes);
+        dest.take(bucket, &hash, size, &mut bytes).await?;
+    } else {
+        let url = src
+            .download(For::Machine, bucket, &hash, "application/octet-stream")
+            .url;
+        let response = crate::http_client::new()
+            .get(url)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(LargeFilesError::from)?;
+        dest.take(bucket, &hash, size, &mut response.bytes_stream())
+            .await?;
+    }
+    Ok(())
+}
+
+async fn check(path: &Path, hash: Sha256, size: Option<u64>) -> Result<()> {
+    let bad = || Error::Mismatch(path.display().to_string());
+    if !fs::symlink_metadata(path)
+        .await
+        .map_err(|_| bad())?
+        .is_file()
+    {
+        return Err(bad());
+    }
+    let mut file = File::open(path).await?;
+    let mut sum = sha2::Sha256::new();
+    let mut buf = vec![0; 64 * 1024];
+    let mut len = 0;
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        sum.update(&buf[..n]);
+        len += n as u64;
+    }
+    if size.is_some_and(|s| s != len) || sum.finalize()[..] != hash.0 {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+impl Plan {
+    pub(super) async fn objects(&self, tx: &Transaction<'_>) -> Result<Objects> {
+        let mut objects = Objects::new();
+        for t in self.0.iter().filter(|t| t.role == Some(Role::Files)) {
+            for row in tx
+                .query(
+                    &*format!("SELECT DISTINCT bucket,sha256,size FROM {}", t.name),
+                    &[],
+                )
+                .await?
+            {
+                let (bucket, hash, len): (&str, &str, i64) =
+                    (row.try_get(0)?, row.try_get(1)?, row.try_get(2)?);
+                let key = format!("{bucket}/{hash}");
+                let (_, sha) = object(&key)?;
+                if hash != sha.to_string()
+                    || len < 0
+                    || objects
+                        .insert(key.clone(), len as u64)
+                        .is_some_and(|old| old != len as u64)
+                {
+                    return Err(Error::Mismatch(key));
+                }
+            }
+        }
+        Ok(objects)
+    }
+
+    pub(super) async fn write(
+        &self,
+        tx: &Transaction<'_>,
+        files: &LargeFiles,
+        set: &Path,
+        id: Uuid,
+    ) -> Result<Seal> {
+        let bound = tx
+            .query_opt("SELECT ledger FROM psyche_seat.recovery", &[])
+            .await?;
+        if !bound.is_some_and(|row| row.get::<_, Uuid>(0) == id) {
+            return Err(Error::Ledger);
+        }
+        super::postgres::check_records(tx).await?;
+        fs::create_dir(set).await?;
+        let target = LargeFiles::built_in(set.to_owned());
+        let mut manifest = String::from("psyche-backup-v2\n");
+        for t in &self.0 {
+            let schema = t.schema(tx).await?;
+            let (hash, rows) = t.export(tx, set).await?;
+            manifest.push_str(&format!(
+                "{}\t{:?}\t{schema}\t{hash}\t{rows}",
+                t.name, t.role
+            ));
+            for (value, called) in t.positions(tx).await? {
+                manifest.push_str(&format!("\t{value}:{called}"));
+            }
+            manifest.push('\n');
+        }
+        for (key, len) in self.objects(tx).await? {
+            transfer(files, target.streamed().unwrap(), &key, len).await?;
+            manifest.push_str(&format!("{key}\t{len}\n"));
+        }
+        let mut file = File::create_new(set.join("manifest")).await?;
+        file.write_all(manifest.as_bytes()).await?;
+        file.flush().await?;
+        file.sync_all().await?;
+        sync_directory(set).await?;
+        let cursors = tx
+            .query(
+                "SELECT name,last_record FROM psyche_seat.seats WHERE last_record>0",
+                &[],
+            )
+            .await?
+            .into_iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect();
+        Ok(Seal {
+            hash: digest(manifest.as_bytes()),
+            cursors,
+        })
+    }
+
+    pub(super) async fn inspect(&self, set: &Path, guard: &Locked) -> Result<Manifest> {
+        let bad = || Error::Mismatch("manifest".into());
+        let manifest = fs::read_to_string(set.join("manifest"))
+            .await
+            .map_err(|_| bad())?;
+        if !guard.seals.contains(&digest(manifest.as_bytes())) {
+            return Err(bad());
+        }
+        let mut lines = manifest.lines();
+        if lines.next() != Some("psyche-backup-v2") {
+            return Err(bad());
+        }
+        let mut tables = Vec::new();
+        for t in &self.0 {
+            let line = lines.next().ok_or_else(bad)?;
+            let fields: Vec<_> = line.split('\t').collect();
+            let [name, role, schema, data, rows, positions @ ..] = fields.as_slice() else {
+                return Err(bad());
+            };
+            if *name != t.name || *role != format!("{:?}", t.role) {
+                return Err(Error::Registration);
+            }
+            let part = Part {
+                schema: schema.parse().map_err(|_| bad())?,
+                data: data.parse().map_err(|_| bad())?,
+                rows: rows.parse().map_err(|_| bad())?,
+                sequences: positions
+                    .iter()
+                    .map(|position| {
+                        let (value, called) = position.split_once(':').ok_or_else(bad)?;
+                        Ok((
+                            value.parse().map_err(|_| bad())?,
+                            called.parse().map_err(|_| bad())?,
+                        ))
+                    })
+                    .collect::<Result<_>>()?,
+            };
+            check(&t.path(set), part.data, None).await?;
+            tables.push(part);
+        }
+        let mut objects = Objects::new();
+        for line in lines {
+            let (key, len) = line.split_once('\t').ok_or_else(bad)?;
+            let (_, hash) = object(key)?;
+            let size = len.parse().map_err(|_| bad())?;
+            check(&set.join(key), hash, Some(size)).await?;
+            objects.insert(key.to_owned(), size);
+        }
+        Ok(Manifest { tables, objects })
+    }
+
+    pub(super) async fn restore_files(
+        &self,
+        tx: &Transaction<'_>,
+        set: &Path,
+        dest: &Path,
+    ) -> Result<()> {
+        let source = LargeFiles::built_in(set.to_owned());
+        let target = LargeFiles::built_in(dest.to_owned());
+        fs::create_dir(dest).await?;
+        // Only still-reachable objects leave the archive. BuiltIn::take verifies
+        // length and hash again while streaming and fsyncs before publication.
+        for (key, len) in self.objects(tx).await? {
+            transfer(&source, target.streamed().unwrap(), &key, len).await?;
+        }
+        sync_directory(dest).await
+    }
+}

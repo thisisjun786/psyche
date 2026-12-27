@@ -5,17 +5,28 @@ use serde_json::{Value, value::RawValue};
 // Counts encodings inside strings, never structural array or object depth.
 const LAYERS: usize = 8;
 
-pub(super) struct Inspect<'a>(pub(super) &'a [String]);
+pub(super) struct Inspect<'a> {
+    pub(super) hidden: &'a [String],
+    pub(super) exact: &'a [String],
+}
 
-impl Inspect<'_> {
-    fn clear(&self, text: &str) -> bool {
-        self.0.is_empty() || super::configured(text, self.0, None) == text
+impl<'a> Inspect<'a> {
+    pub(super) fn new(hidden: &'a [String]) -> Self {
+        Self { hidden, exact: &[] }
+    }
+
+    pub(super) fn clear(&self, text: &str) -> bool {
+        self.hidden.is_empty() || super::configured(text, self.hidden, None) == text
+    }
+
+    pub(super) fn value(&self, text: &str) -> bool {
+        !self.exact.iter().any(|v| v.trim() == text.trim()) && self.clear(text)
     }
 
     fn field(&self, text: &str, remaining: usize) -> bool {
         // A JSON string may hold arbitrary prose. Inspect its escape spans
         // even when the decoded text is not itself a complete JSON document.
-        if !self.clear(text) {
+        if !self.value(text) {
             return false;
         }
         if remaining == LAYERS || !text.trim_start().starts_with(['{', '[', '"']) {
@@ -55,7 +66,13 @@ impl Inspect<'_> {
                         } else {
                             &text[start + 1..end]
                         };
-                        if !self.field(value, remaining) {
+                        // Short inferred values can coincide with schema keys.
+                        // Configured secrets still apply to every byte and key.
+                        if !self.exact.is_empty() && text[end + 1..].trim_start().starts_with(':') {
+                            if !self.clear(value) {
+                                return false;
+                            }
+                        } else if !self.field(value, remaining) {
                             return false;
                         }
                         break;

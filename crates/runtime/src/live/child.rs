@@ -3,7 +3,7 @@
 use super::{driver::Driver, *};
 use psyche_children::{Action, Children};
 use psyche_loop::{Event as Input, Why};
-use psyche_types::{ChildStarted, Item};
+use psyche_types::{ChildStarted, Entry, Item};
 use std::time::Duration;
 use tokio::task::JoinSet;
 
@@ -13,7 +13,7 @@ pub(super) struct Job {
     pub act: Act,
     pub start: ChildStarted,
     pub opening: Opening,
-    pub task: String,
+    pub task: Option<String>,
     pub sources: Vec<psyche_types::SourceRef>,
     pub expires: u64,
     pub book: Children,
@@ -127,12 +127,13 @@ impl Job {
                 .ok_or(Error::Invalid("missing child tools"))?;
             Some(bind(key, grant)?)
         };
+        let withheld = self.task.is_none();
         let mut driver = Driver::open(
             app.clone(),
             key.clone(),
             self.opening.clone(),
-            How::Either,
-            Some((std::mem::take(&mut self.task), Delivery::Immediate)),
+            if withheld { How::Resume } else { How::Either },
+            self.task.take().map(|task| (task, Delivery::Immediate)),
             Feed::sink(),
         )
         .await?;
@@ -166,7 +167,21 @@ impl Job {
         let now = stream::now_ms();
         let remaining = self.expires.saturating_sub(now).min(grant.limits.ms);
         let initial = *control.borrow_and_update();
-        if matches!(action, Action::Stop(_)) || initial == Control::Stop || remaining == 0 {
+        // Older journals may contain a parent's resolved instructions or
+        // notes. Reconcile the original worker above, then stop before any
+        // request or tool can reuse that history, including a derived summary.
+        let inherited = items.iter().any(|item| match &item.event {
+            Entry::Opened(o) => o.fixed != self.opening.fixed || !o.tail.is_empty(),
+            Entry::Note(..) => true,
+            Entry::Shortened(s) => !s.notes.is_empty(),
+            _ => false,
+        });
+        if withheld
+            || inherited
+            || matches!(action, Action::Stop(_))
+            || initial == Control::Stop
+            || remaining == 0
+        {
             driver.queue.clear();
             driver.input(Input::Stop).await?;
         } else if initial == Control::Park {

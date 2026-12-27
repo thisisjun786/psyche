@@ -141,6 +141,7 @@ impl crate::ActResult {
     /// Record the complete output. The journal masks it before applying bounds.
     pub fn into_entry(self, id: String) -> Entry {
         let (how, text) = match self {
+            Self::Blocked => (How::Blocked, "Permission denied.".into()),
             Self::Completed(text) => (How::Done, text),
             Self::Failed(text) => (How::Failed, text),
             Self::Truncated { text, cut, failed } => {

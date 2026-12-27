@@ -169,7 +169,7 @@ fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
         offer.next.take_if(|n| {
             !pair
                 .iter()
-                .all(|a| clock::up_at(setting, life, a, until, n.at))
+                .all(|a| clock::up_for(setting, life, a, until, n))
         });
     }
     agreed.retain(|o| o.plan.is_none() || o.over || o.next.is_some());

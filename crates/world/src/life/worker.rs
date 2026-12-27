@@ -321,7 +321,8 @@ impl Living {
         if asked.is_some() && memory::copied(&written, &notes, &[]) {
             return Err(WorkerError(memory::REASON.into()));
         }
-        self.proposal(&body, *at, step.basis.clone())
+        // What they read stays with the step only: taking it back leaves their day as it was.
+        self.proposal(&body, *at, said(life, due))
     }
 }
 

@@ -45,33 +45,40 @@ pub(super) fn rises(setting: &Setting, life: &Life, person: &Character, at: Ms) 
         .fold(wakes_after(setting, person, at), Ms::min)
 }
 
-/// Whether they will be up then, as they sleep night after night from now on. `talk` is
-/// the end of a talk they are in. A step set for their sleep would never be judged.
-pub(super) fn up_at(setting: &Setting, life: &Life, agent: &str, talk: Ms, at: Ms) -> bool {
+/// Whether they can be there then, as they sleep night after night from now on. They get up
+/// early for a date, as `rises` has it, once they have slept enough. `talk` is the end of a
+/// talk they are in. A step set for their sleep would never be judged.
+pub(super) fn up_for(setting: &Setting, life: &Life, agent: &str, talk: Ms, next: &Next) -> bool {
     let Some(person) = setting.person(agent) else {
         return false;
     };
-    let wakes = match life.days.get(agent) {
+    let at = next.at;
+    let way = setting.travel(&person.home, &next.place);
+    let rest = setting.rules.min_sleep_ms.max(60_000).saturating_add(way);
+    let (wakes, slept) = match life.days.get(agent) {
         Some(d) if d.awake => {
             let talked = life.stays.get(agent).map_or(0, |s| s.talk_until);
             let bed = d.until.max(talked).max(talk);
             if at < bed {
                 return true;
             }
-            wakes_after(setting, person, bed)
+            (wakes_after(setting, person, bed), at - bed)
         }
-        Some(d) => d.until,
-        None => first_wake(setting, person),
+        // This waking is settled already.
+        Some(d) => (d.until, 0),
+        None => (first_wake(setting, person), 0),
     };
+    if at < wakes.saturating_add(way) {
+        return slept >= rest;
+    }
     let bed = setting.upcoming(wakes, person.sleeps);
     if at < bed {
-        return at >= wakes;
+        return true;
     }
-    // From a waking at the usual minute on, every round of day and night is alike.
+    // From a bedtime at the usual minute on, every round of night and day is alike.
     let wakes = wakes_after(setting, person, bed);
-    let bed = setting.upcoming(wakes, person.sleeps);
-    let round = wakes_after(setting, person, bed) - wakes;
-    at >= wakes && (at - wakes) % round < bed - wakes
+    let round = setting.upcoming(wakes, person.sleeps) - bed;
+    (at - bed) % round >= rest
 }
 
 fn resume(setting: &Setting, person: &Character, old: Option<&DayState>, to: Ms) -> DayState {

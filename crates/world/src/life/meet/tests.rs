@@ -374,10 +374,30 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
         })
         .into();
     assert_eq!(manner(&l, "kite", "reed"), Value::Null);
+    let (closed, c_side) = (c.clone(), c.sides[0].clone());
     push(&s, &mut l, &Body::Close(c));
     assert_eq!(manner(&l, "kite", "reed"), "Polite.");
     assert_eq!(manner(&l, "reed", "kite"), Value::Null);
     assert_eq!(manner(&l, "kite", "fern"), Value::Null);
+    // Nothing is written while it stays the same, and nothing is lost by that.
+    let mut same = l.clone();
+    crate::life::bond::apply(
+        &mut same,
+        &l,
+        &s,
+        &Entry {
+            seq: l.seq + 1,
+            key: "later",
+            body: &Body::Close(Close {
+                sides: vec![Side {
+                    manner: None,
+                    ..c_side.clone()
+                }],
+                ..closed.clone()
+            }),
+        },
+    );
+    assert_eq!(manner(&same, "kite", "reed"), "Polite.");
     // Records from before this field still read.
     let old = json!({"agent":"kite","felt":"Fine.","told":[],"heard":[],"shifts":[],"matters":[]});
     assert_eq!(serde_json::from_value::<Side>(old).unwrap().manner, None);
@@ -392,8 +412,8 @@ fn a_time_at_which_one_of_them_sleeps_is_no_time() {
     for (time, dated) in [
         (at(0, 23, 29), true),
         (at(0, 23, 30), false),
-        (at(1, 7, 59), false),
-        (at(1, 8, 0), true),
+        (at(1, 5, 44), false),
+        (at(1, 5, 45), true),
     ] {
         let mut l = l.clone();
         speak(&s, &mut l, offer(time, "pier"));
@@ -442,7 +462,8 @@ fn a_talk_that_puts_off_sleep_can_cost_the_next_morning() {
         };
         l.days.insert("kite".into(), day.clone());
         l.days.insert("reed".into(), day);
-        speak(&s, &mut l, offer(at(1, 10, 0), "pier"));
+        // A quarter of an hour on foot after waking.
+        speak(&s, &mut l, offer(at(1, 4, 45), "pier"));
         speak(&s, &mut l, answer(1, true));
         for _ in 2..turns {
             speak(&s, &mut l, say("One more thing."));

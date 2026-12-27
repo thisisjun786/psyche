@@ -48,7 +48,7 @@ pub(super) fn side() -> Value {
         "because":list(cause),"note":text}),
     );
     object(
-        json!({"felt":text,"manner":text,"told":list(text.clone()),"heard":list(heard),
+        json!({"felt":text,"manner":optional(text.clone()),"told":list(text.clone()),"heard":list(heard),
         "shifts":list(shift),"matters":crate::life::bond::matters_schema()}),
     )
 }

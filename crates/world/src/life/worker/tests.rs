@@ -236,6 +236,14 @@ fn life_goes_on_whichever_record_is_withdrawn() {
             .retain(|r| r.seq != seq && !r.proposal.made_from.contains(&gone));
         left.withdrawn = Some(gone.clone());
         let mail = seat.keys[&seq].0.starts_with("in/");
+        if mail {
+            let kept = left.rows.len() + 1;
+            assert_eq!(
+                kept,
+                seat.rows.len(),
+                "words taken back leave the days of those who read them"
+            );
+        }
         go_on(&mut left, &setting, &mut now.clone(), 20);
         let stuck = left.keys.values().find(|key| key.0.ends_with("/after/2"));
         assert_eq!(stuck, None, "passed over once and still due");

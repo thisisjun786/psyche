@@ -16,6 +16,7 @@ fn wake_shows_local_context_and_held_plans() {
             from: MIDNIGHT,
             busy_until: MIDNIGHT,
             talk_until: 0,
+            back_at: 0,
             plan: None,
         },
     );

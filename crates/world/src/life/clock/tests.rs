@@ -356,28 +356,39 @@ fn no_gap_sends_two_home_from_a_talk_because_of_a_third() {
     assert!(matches!(sim.due(over), Some(Due::Gap { .. })));
 }
 
+/// At home, where there is no way to go.
+fn up_at(s: &Setting, life: &Life, agent: &str, talk: Ms, at: Ms) -> bool {
+    let next = Next {
+        at,
+        place: s.person(agent).unwrap().home.clone(),
+        what: "Opens the door.".into(),
+    };
+    super::up_for(s, life, agent, talk, &next)
+}
+
 #[test]
-fn whoever_sleeps_late_is_not_up_at_the_usual_hour() {
+fn whoever_sleeps_late_is_up_for_a_date_only_once_rested() {
     let s = setting();
     let mut life = Life::start(&s);
     // Reed is usually up from 7:30 to 23:30 and needs five hours.
-    assert!(!super::up_at(&s, &life, "reed", 0, at(0, 7, 29)));
-    assert!(super::up_at(&s, &life, "reed", 0, at(0, 7, 30)));
+    assert!(!up_at(&s, &life, "reed", 0, at(0, 7, 29)));
+    assert!(up_at(&s, &life, "reed", 0, at(0, 7, 30)));
     // A world that begins in the middle of a day is slept through until the next waking.
     let mut late = s.clone();
     late.begin = at(0, 10, 0);
-    assert!(!super::up_at(&late, &life, "reed", 0, at(0, 12, 0)));
-    assert!(super::up_at(&late, &life, "reed", 0, at(1, 7, 30)));
+    assert!(!up_at(&late, &life, "reed", 0, at(0, 12, 0)));
+    assert!(up_at(&late, &life, "reed", 0, at(1, 7, 30)));
     let mut day = DayState {
         day: 0,
         awake: true,
         until: at(1, 3, 0),
         tries: vec![],
     };
-    let up = |life: &Life, t| super::up_at(&s, life, "reed", 0, t);
+    let up = |life: &Life, t| up_at(&s, life, "reed", 0, t);
     life.days.insert("reed".into(), day.clone());
     assert!(up(&life, at(1, 2, 59)));
-    assert!(!up(&life, at(1, 8, 0)), "asleep until the next usual hour");
+    assert!(!up(&life, at(1, 7, 59)), "asleep past the usual hour");
+    assert!(up(&life, at(1, 8, 0)), "up for it after five hours");
     assert!(up(&life, at(2, 8, 0)));
     day.until = at(0, 23, 30);
     life.days.insert("reed".into(), day.clone());
@@ -407,18 +418,19 @@ fn being_up_follows_every_night_to_come() {
         s.rules.min_sleep_ms = hours * HOUR;
         let person = &s.cast[reed];
         let life = Life::start(&s);
-        let (mut up, mut bed) = (first_wake(&s, person), 0);
+        let (mut up, mut bed, mut slept_from) = (first_wake(&s, person), 0, Ms::MAX);
         for step in 0..12 * 48 {
             let t = MIDNIGHT + step * HOUR / 2;
             while bed <= t {
                 if bed > 0 {
                     up = wakes_after(&s, person, bed);
+                    slept_from = bed;
                 }
                 bed = s.upcoming(up, sleeps);
             }
             assert_eq!(
-                super::up_at(&s, &life, "reed", 0, t),
-                t >= up,
+                up_at(&s, &life, "reed", 0, t),
+                t >= up || t.saturating_sub(slept_from) >= (hours * HOUR).max(1),
                 "{wakes} {}",
                 s.stamp(t)
             );
@@ -435,11 +447,11 @@ fn being_up_follows_every_night_to_come() {
         tries: vec![],
     };
     life.days.insert("reed".into(), day);
-    let morning = at(1, 10, 0);
-    assert!(super::up_at(&s, &life, "reed", at(0, 23, 30), morning));
-    assert!(!super::up_at(&s, &life, "reed", at(0, 23, 31), morning));
+    let morning = at(1, 4, 30);
+    assert!(up_at(&s, &life, "reed", at(0, 23, 30), morning));
+    assert!(!up_at(&s, &life, "reed", at(0, 23, 31), morning));
     // The farthest date anyone can name is answered at once.
-    super::up_at(&s, &life, "reed", 0, Ms::MAX);
+    up_at(&s, &life, "reed", 0, Ms::MAX);
 }
 
 #[test]
@@ -527,6 +539,7 @@ fn meeting() -> (Sim, Open) {
     sim.life.meeting = Some(Running {
         open: open.clone(),
         turns: vec![],
+        records: vec![],
     });
     (sim, open)
 }

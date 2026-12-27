@@ -2,6 +2,10 @@
 use super::*;
 use crate::life::support::*;
 use contracts::{At, BoxFuture, Owner, commit::*, seat_test::block};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Clone, Default)]
 pub(in crate::life) struct Pages {
@@ -9,6 +13,17 @@ pub(in crate::life) struct Pages {
     pub done: Vec<Seq>,
     pub withdrawn: Option<SourceRef>,
     pub fail_after: Option<Seq>,
+    /// A record withdrawn as soon as the first page has been read.
+    pub falling: Option<(Seq, Arc<AtomicBool>)>,
+    /// Keys of the finished steps, where they matter.
+    pub keys: BTreeMap<Seq, StepKey>,
+}
+
+impl Pages {
+    fn fell(&self) -> Option<Seq> {
+        let (seq, now) = self.falling.as_ref()?;
+        now.load(Ordering::SeqCst).then_some(*seq)
+    }
 }
 
 impl Commit for Pages {
@@ -27,7 +42,10 @@ impl Commit for Pages {
                 .copied()
                 .filter(|n| *n > after)
                 .take(limit.min(2))
-                .map(|n| (n, StepKey(n.to_string())))
+                .map(|n| {
+                    let key = self.keys.get(&n).cloned();
+                    (n, key.unwrap_or_else(|| StepKey(n.to_string())))
+                })
                 .collect())
         })
     }
@@ -44,13 +62,18 @@ impl Commit for Pages {
             if self.fail_after == Some(after) {
                 return Err(Unsure("interrupted".into()));
             }
-            Ok(self
+            let fell = self.fell();
+            let page = self
                 .rows
                 .iter()
-                .filter(|r| r.seq > after)
+                .filter(|r| r.seq > after && Some(r.seq) != fell)
                 .take(limit.min(2))
                 .cloned()
-                .collect())
+                .collect();
+            if let Some((_, now)) = &self.falling {
+                now.store(true, Ordering::SeqCst);
+            }
+            Ok(page)
         })
     }
 
@@ -89,7 +112,11 @@ impl Commit for Pages {
         after: u64,
         _: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
-        let fallen = self.withdrawn.iter().map(|s| (1, s.clone()));
+        let late = self.fell().map(|seq| SourceRef {
+            id: format!("record:{seq}"),
+            revision: 1,
+        });
+        let fallen = self.withdrawn.iter().chain(&late).map(|s| (1, s.clone()));
         let rest = fallen.filter(|(n, _)| *n > after).collect();
         Box::pin(async { Ok(rest) })
     }
@@ -201,6 +228,15 @@ fn a_record_withdrawn_itself_is_forgotten() {
     // Once taken into account it does not cost another reading.
     pages.fail_after = Some(0);
     assert_eq!(block(running.read(&pages)).unwrap(), after);
+}
+
+#[test]
+fn a_record_withdrawn_during_a_read_is_not_in_it() {
+    let mut pages = history();
+    pages.falling = Some((2, Arc::default()));
+    let read = block(book().read(&pages)).unwrap();
+    assert_eq!(read, block(book().read(&pages)).unwrap());
+    assert!(!format!("{read:?}").contains("The ferry is late."));
 }
 
 #[test]

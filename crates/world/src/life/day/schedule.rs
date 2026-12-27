@@ -87,7 +87,7 @@ impl Day<'_> {
         });
         agents
             .iter()
-            .all(|a| clock::up_at(self.setting, self.life, a, 0, next.at))
+            .all(|a| clock::up_for(self.setting, self.life, a, 0, next))
             && !done.times.iter().any(|at| near(*at))
             && !others.any(|(_, p)| {
                 p.next

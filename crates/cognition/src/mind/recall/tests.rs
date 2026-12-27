@@ -46,6 +46,7 @@ fn owner(agent: &str) -> Owner {
 fn line(n: u64, text: &str) -> Said {
     Said {
         of: None,
+        utc_offset_min: None,
         source: Ref {
             id: format!("line-{n}"),
             revision: 1,
@@ -72,6 +73,7 @@ fn claim(n: u64, text: &str) -> Claim {
             to: None,
         },
         said_at: Some(source.at),
+        utc_offset_min: source.utc_offset_min,
         learned_at: source.at,
         fiction: false,
         always: false,
@@ -136,6 +138,20 @@ fn decide(
         },
     ))
     .unwrap();
+}
+
+#[test]
+fn stored_offsets_distinguish_unknown_from_explicit_utc() {
+    let legacy = serde_json::to_value(claim(1, "cedar")).unwrap();
+    assert!(legacy.get("utc_offset_min").is_none());
+    for offset in [None, Some(0), Some(-210), Some(345)] {
+        let mut body = legacy.clone();
+        if let Some(minutes) = offset {
+            body["utc_offset_min"] = Value::from(minutes);
+        }
+        let restored: Claim = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), body);
+    }
 }
 
 #[test]

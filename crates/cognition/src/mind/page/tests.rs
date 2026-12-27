@@ -43,6 +43,7 @@ fn scene(texts: &[&str]) -> Material {
         let at = Moment(i64::try_from(seq).unwrap() * 86_400_000);
         m.said.push(Said {
             of: None,
+            utc_offset_min: None,
             source: line.clone(),
             session: "s".into(),
             place: seq,
@@ -62,6 +63,7 @@ fn scene(texts: &[&str]) -> Material {
                 to: None,
             },
             said_at: Some(at),
+            utc_offset_min: None,
             learned_at: at,
             fiction: false,
             always: false,

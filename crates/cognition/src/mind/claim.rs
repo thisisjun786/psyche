@@ -104,6 +104,9 @@ pub struct Claim {
     pub about: Vec<String>,
     pub held: Span,
     pub said_at: Option<Moment>,
+    /// Minutes east of UTC at the source. Missing offsets use UTC for arithmetic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utc_offset_min: Option<i32>,
     pub learned_at: Moment,
     /// It happened in the simulated world. Whatever rests on such a claim is fiction too, and none of it is evidence
     /// about the real person, their work or a permission.

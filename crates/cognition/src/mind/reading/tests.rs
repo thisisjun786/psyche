@@ -21,6 +21,7 @@ fn row(seq: u64, kind: Kind, text: &str) -> Kept {
             held: Span::default(),
             learned_at: Moment(-1),
             said_at: None,
+            utc_offset_min: None,
             fiction: false,
             relation: None,
             always: false,

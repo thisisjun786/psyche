@@ -176,6 +176,7 @@ impl<'a> Proposals<'a> {
             held,
             learned_at: self.now,
             said_at: None,
+            utc_offset_min: c.row.claim.utc_offset_min,
             always: false,
             evidence: vec![],
             derived_from: basis,

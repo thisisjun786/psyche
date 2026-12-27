@@ -30,3 +30,6 @@ pub mod protocol;
 mod seat;
 pub mod session;
 mod signals;
+mod t3;
+#[cfg(target_os = "linux")]
+pub mod t3_worker;

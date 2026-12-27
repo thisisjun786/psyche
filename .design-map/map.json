@@ -713,7 +713,7 @@
         "0034",
         "0038"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "Psyche Core asks a T3 Code worker to review a change and checks the result. A T3 Code user can also run a Psyche agent directly.",
       "must_keep": [
@@ -726,7 +726,7 @@
         "한쪽에서만 실행하거나 T3 Code 전용 분기를 MIT 엔진이나 코어 슬롯에 추가하는 구현",
         "프시케 코어가 이카루스 실행 경로를 우회하거나 상대가 보낸 성공 문구만으로 완료를 확정하는 구현"
       ],
-      "current_gap": "프시케 코어에서 이카루스의 공통 어댑터를 쓰는 T3 Code 연결과 반대 방향의 ACP·MCP 실행 및 중단 시험이 남아 있다.",
+      "current_gap": "On T3 Desktop, verify ACP and MCP launch, consent, cancel and resume. Verify a compatible isolated T3 worker returns a checked patch and stops its full tree.",
       "evidence": [],
       "decision_lines": [
         {
@@ -748,7 +748,14 @@
         "양방향 모두 위임 범위 밖의 행동과 철회된 권한 사용을 거부하고 사적 기억을 전달하지 않는다 (test)",
         "연동을 제거해도 MIT 엔진과 코어 슬롯은 프시케 코어 없이 별도로 동작한다 (test)"
       ],
-      "issues": []
+      "issues": [
+        335
+      ],
+      "proof": {
+        "commit": "052a0e574a7e85c8b5b2e8ae3eea907508439659",
+        "checked_at": "2026-12-28",
+        "evidence": "2507 workspace tests passed, 60 skipped. All 20 doctests and 24 bridge tests passed, including 21 subprocess tests. ACP and MCP SDK clients confirmed approval, writes, streaming and withdrawal."
+      }
     },
     {
       "id": "icarus/rust-session-loop",

@@ -24,6 +24,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Default)]
 pub struct App {
     signals: bool,
+    bridge_scope: Option<crate::t3::Scope>,
     advisor: Option<Arc<dyn psyche_runtime::advice::Advisor>>,
     unfinished: Option<Arc<psyche_runtime::advice::Outstanding>>,
     product: OnceLock<Result<Product, Failure>>,
@@ -36,6 +37,13 @@ impl App {
         Self {
             signals: true,
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn for_bridge(scope: crate::t3::Scope) -> Self {
+        Self {
+            bridge_scope: Some(scope),
+            ..Self::command()
         }
     }
 
@@ -585,7 +593,14 @@ impl Backend for App {
         let pieria = engines.iter().any(|name| name == "pieria");
         let moirai = engines.iter().any(|name| name == "moirai");
         let prepare = |items: &[Item]| {
-            let opening = settings(product, &key, &options, &folder, items, moirai)?;
+            let mut opening = settings(product, &key, &options, &folder, items, moirai)?;
+            if self.bridge_scope.is_some() {
+                if opening.grant.folder != folder.path || !engines.is_empty() {
+                    return Err(Failure::new(Exit::Session, "incompatible bridge session"));
+                }
+                opening.tools.retain(|t| crate::t3::Scope::allows(&t.name));
+                opening.grant.tools.retain(|t| crate::t3::Scope::allows(t));
+            }
             let behavior = if items.is_empty() && pieria && options.instructions.is_none() {
                 Some(product.behavior(&opening.tools, matches!(start, Start::Run(_)))?)
             } else {
@@ -622,6 +637,19 @@ impl Backend for App {
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
         let journal = journal.with_hidden(hidden.clone());
+        // A rotated credential may now match a previously public message or
+        // immutable tool argument. Reject before recovery can send or replay it.
+        if self.bridge_scope.is_some()
+            && journal
+                .read()
+                .iter()
+                .any(|line| journal.stored_text(&line.0) != line.0)
+        {
+            return Err(Failure::new(
+                Exit::Session,
+                "bridge history requires masking",
+            ));
+        }
         let items = journal.items().map_err(storage)?.to_vec();
         folder.files.restore(journal.read()).map_err(storage)?;
         if index::parent(&items).is_some() {
@@ -665,12 +693,17 @@ impl Backend for App {
                 _ => None,
             })
         });
-        let gate = hands::live_gate(
-            key.clone(),
-            std::mem::take(&mut folder.child_allow),
-            mode == Some(WorkMode::Plan),
-            product.agent.tools.clone(),
-        );
+        let plan = mode == Some(WorkMode::Plan);
+        let allowed = product.agent.tools.clone();
+        let gate = match &self.bridge_scope {
+            Some(scope) => scope.gate(&key, plan, allowed),
+            None => hands::live_gate(
+                key.clone(),
+                std::mem::take(&mut folder.child_allow),
+                plan,
+                allowed,
+            ),
+        };
         let affinity = Sha256::new()
             .chain_update(dir.canonicalize()?.as_os_str().as_encoded_bytes())
             .chain_update([0])

@@ -86,8 +86,12 @@ How to read the columns:
 The checker matches the two tables below against every vocabulary file in
 [the native data directory](../agent-runtime/crates/natives/data/).
 The [native package notices](../agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt)
-include the Gemma terms and both Kimi licences.
-`agent-runtime/TEST-DATA-NOTICES.txt` covers test data, which no archive holds.
+include the Gemma terms and both Kimi licences. The six files in the Engine row
+travel with the archives. Other notices stay with their source files.
+
+Test data stays out of the archives. See the [test data notices](../agent-runtime/TEST-DATA-NOTICES.txt)
+and the licences beside the [ArkType fixtures](../agent-runtime/packages/omptype/test/ark/LICENSE)
+and [JSON Schema tests](../agent-runtime/packages/omptype/test/fixtures/json-schema-test-suite/LICENSE).
 
 Origin and licence confirmed:
 

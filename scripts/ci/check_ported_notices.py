@@ -124,7 +124,10 @@ def check_source(root: Path, path: str, in_row: bool) -> list[str]:
         if not in_row and name != expected:
             return [f"{path}:{number}: names another licence, and no row of {TABLE} holds the file"]
     if not in_row:
+        engine_source = path.startswith("crates/") and path.endswith(".rs")
         for number, line in enumerate(text.splitlines(), 1):
+            if engine_source and line.startswith("//") and "Sustainable Use License 1.0" in line:
+                return [f"{path}:{number}: keep the original credit but mark the engine copy as MIT"]
             if MARKER.search(line) or ORIGIN.search(line):
                 return [f"{path}:{number}: names another source or licence, and no row of {TABLE} holds the file"]
     return []

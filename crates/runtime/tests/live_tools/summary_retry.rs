@@ -2,7 +2,19 @@
 use super::*;
 use tokio::time::Instant;
 
+#[path = "../common/paused.rs"]
+mod paused;
+
 const WINDOWS: [Option<u64>; 2] = [WINDOW, None];
+
+async fn start_paused(
+    path: &Path,
+    format: Format,
+    window: Option<u64>,
+    steps: Vec<Step>,
+) -> (Live, Arc<Scenario>, Arc<Counts>) {
+    start_with_store(path, format, window, steps, paused::PausedStore).await
+}
 
 fn script(window: Option<u64>, replies: impl IntoIterator<Item = Step>) -> Vec<Step> {
     let mut steps = vec![Batch("one")];
@@ -32,7 +44,7 @@ async fn provider_delay_and_default_wait_preserve_the_summary_and_retry_front() 
     for format in FORMATS {
         for window in WINDOWS {
             let dir = tempfile::tempdir().unwrap();
-            let (live, _, _) = start(
+            let (live, _, _) = start_paused(
                 &dir.path().join("clean"),
                 format,
                 window,
@@ -41,7 +53,7 @@ async fn provider_delay_and_default_wait_preserve_the_summary_and_retry_front() 
             .await;
             let clean = finish(live, 1).await;
             for (hint, delay) in [(Some(711), 711), (None, 2000)] {
-                let (live, model, counts) = start(
+                let (live, model, counts) = start_paused(
                     &dir.path().join(format!("retry-{delay}")),
                     format,
                     window,
@@ -78,7 +90,8 @@ async fn summary_exhausts_the_same_single_retry_and_keeps_both_receipts() {
                 steps.push(Text("finished"));
             }
             let expected = steps.len();
-            let (live, model, _) = start(&dir.path().join("chat"), format, window, steps).await;
+            let (live, model, _) =
+                start_paused(&dir.path().join("chat"), format, window, steps).await;
             let mut events = live.events();
             let mut waits = vec![];
             let mut receipts = 0;
@@ -119,7 +132,8 @@ async fn stop_during_backoff_does_not_send_another_request() {
             let dir = tempfile::tempdir().unwrap();
             let steps = script(window, [Later(Some(60000))]);
             let expected = steps.len();
-            let (live, model, _) = start(&dir.path().join("chat"), format, window, steps).await;
+            let (live, model, _) =
+                start_paused(&dir.path().join("chat"), format, window, steps).await;
             retry(&live, 60000).await;
             assert_eq!(live.stop().await.unwrap(), psyche_runtime::Stopped::Stopped);
             tokio::time::advance(Duration::from_secs(61)).await;
@@ -200,7 +214,7 @@ async fn kill_in_summary_backoff_resumes_only_the_remaining_delay() {
                     continue;
                 }
                 let (live, _, _) =
-                    start(path, format, window, script(window, [Later(Some(DELAY))])).await;
+                    start_paused(path, format, window, script(window, [Later(Some(DELAY))])).await;
                 retry(&live, DELAY).await;
                 std::process::exit(87);
             }
@@ -239,7 +253,7 @@ async fn kill_in_summary_backoff_resumes_only_the_remaining_delay() {
             };
             let upper = remaining();
             let before = Instant::now();
-            let (live, model, counts) = start(
+            let (live, model, counts) = start_paused(
                 &path,
                 format,
                 window,

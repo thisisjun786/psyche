@@ -143,7 +143,6 @@ async fn steady_progress_survives_long_thinking_but_has_a_deadline() {
     };
     let (mut conn, result) = tokio::join!(server, gateway.send(&wire, &cancel));
     let mut stream = result.unwrap();
-    tokio::time::pause();
     for minute in (0..=120).step_by(4) {
         conn.write_all(b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"more\"}\n\n")
             .await
@@ -155,6 +154,9 @@ async fn steady_progress_survives_long_thinking_but_has_a_deadline() {
             break;
         }
         assert_eq!(piece, Some(Ok(Piece::Text("more".into()))));
+        // Real socket reads must not auto-advance to the silence deadline.
+        tokio::time::pause();
         tokio::time::advance(Duration::from_secs(240)).await;
+        tokio::time::resume();
     }
 }

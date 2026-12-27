@@ -3,30 +3,131 @@ use crate::Owner;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::{
     fmt,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, Ordering::SeqCst},
 };
+#[cfg(feature = "std")]
+use std::{
+    pin::Pin,
+    sync::Mutex,
+    task::{Context, Poll, Waker},
+};
+
 /// JSON text. A body is carried as text so that what was recorded and what is sent are the same bytes.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Json(pub String);
 /// Milliseconds since the epoch. Time is always handed in, never read here.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub struct At(pub u64);
+
 /// Set once by the host. A plug, a model and an engine look at it between their own steps.
 #[derive(Clone, Default)]
-pub struct Cancel(Arc<AtomicBool>);
+pub struct Cancel(Arc<CancelState>);
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: AtomicBool,
+    #[cfg(feature = "std")]
+    waiters: Mutex<Waiters>,
+}
+
 impl Cancel {
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        #[cfg(not(feature = "std"))]
+        self.0.cancelled.store(true, SeqCst);
+
+        #[cfg(feature = "std")]
+        {
+            let wakers = {
+                // Registration checks the flag under this same lock.
+                let mut waiters = self.0.waiters.lock().unwrap();
+                self.0.cancelled.store(true, SeqCst);
+                core::mem::take(&mut *waiters).slots
+            };
+            for waker in wakers.into_iter().flatten() {
+                waker.wake();
+            }
+        }
     }
+
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.cancelled.load(SeqCst)
+    }
+
+    /// Resolves immediately if cancellation has already been requested.
+    #[cfg(feature = "std")]
+    pub fn cancelled(&self) -> Cancelled<'_> {
+        Cancelled {
+            token: self,
+            slot: None,
+        }
     }
 }
+
 impl fmt::Debug for Cancel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Cancel({})", self.is_cancelled())
     }
 }
+
+#[cfg(feature = "std")]
+#[derive(Default)]
+struct Waiters {
+    slots: Vec<Option<Waker>>,
+    free: Vec<usize>,
+}
+
+/// A single subscription. Dropping it leaves all other subscriptions intact.
+#[cfg(feature = "std")]
+pub struct Cancelled<'a> {
+    token: &'a Cancel,
+    slot: Option<usize>,
+}
+
+#[cfg(feature = "std")]
+impl Future for Cancelled<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let this = self.get_mut();
+        // Waker clone, drop and wake can all run executor code. Keep them
+        // outside the lock, including when a task moves to another executor.
+        let waker = cx.waker().clone();
+        let mut waiters = this.token.0.waiters.lock().unwrap();
+        if this.token.is_cancelled() {
+            return Poll::Ready(());
+        }
+        let slot = *this.slot.get_or_insert_with(|| {
+            waiters.free.pop().unwrap_or_else(|| {
+                waiters.slots.push(None);
+                waiters.slots.len() - 1
+            })
+        });
+        let old = waiters.slots[slot].replace(waker);
+        drop(waiters);
+        drop(old);
+        Poll::Pending
+    }
+}
+
+#[cfg(feature = "std")]
+impl Drop for Cancelled<'_> {
+    fn drop(&mut self) {
+        let Some(slot) = self.slot else { return };
+        let mut waiters = self.token.0.waiters.lock().unwrap();
+        if self.token.is_cancelled() {
+            return; // cancel() already took the whole list.
+        }
+        let waker = waiters.slots[slot].take();
+        waiters.free.push(slot);
+        drop(waiters);
+        drop(waker);
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+#[path = "cancel_tests.rs"]
+mod cancel_tests;
+
 /// Text a plug adds for the model. It is recorded once and sent as recorded ever after, never made again.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Note {

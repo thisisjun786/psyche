@@ -33,7 +33,10 @@ use psyche_record::tools::Tools;
 use psyche_types::{
     Act, Delivery, Format, Json, Kind, MessageId, Note, Opening, QuestionId, RunId, SessionKey,
 };
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    sync::{Arc, Mutex},
+};
 use tokio::sync::{mpsc, oneshot, watch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,22 +248,82 @@ impl Icarus {
     }
 }
 
+/// Unread previews kept for a slow or absent reader before the oldest go.
+const PREVIEWS: usize = 1024;
+
+/// Entries share one increasing ID. Readers merge the two lists by that ID,
+/// so removing a preview never moves a kept event.
+#[derive(Default)]
+struct Log {
+    next: u64,
+    /// Everything except text previews. Positions are stable.
+    kept: Vec<(u64, Event)>,
+    previews: VecDeque<(u64, Event)>,
+    readers_made: u64,
+    /// The next ID each active reader needs, lowest first.
+    cursors: BTreeSet<(u64, u64)>,
+}
+impl Log {
+    fn push(&mut self, event: Event) {
+        let id = self.next;
+        self.next += 1;
+        if event.seq.is_none() && matches!(event.kind, EventKind::Text(_)) {
+            if self.previews.len() == PREVIEWS {
+                self.previews.pop_front();
+            }
+            self.previews.push_back((id, event));
+            return;
+        }
+        // Keep the run that just ended for a caller about to subscribe.
+        if self.cursors.is_empty() && matches!(event.kind, EventKind::Ended { .. }) {
+            while self
+                .previews
+                .front()
+                .is_some_and(|(_, e)| e.run != event.run)
+            {
+                self.previews.pop_front();
+            }
+        }
+        self.kept.push((id, event));
+    }
+    fn release_read(&mut self) {
+        // With no reader left, unread previews wait for a reconnect.
+        let Some(&(oldest, _)) = self.cursors.first() else {
+            return;
+        };
+        while self.previews.front().is_some_and(|(id, _)| *id < oldest) {
+            self.previews.pop_front();
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Feed {
-    entries: Arc<Mutex<Vec<Event>>>,
-    version: watch::Sender<usize>,
+    log: Arc<Mutex<Log>>,
+    changed: watch::Sender<()>,
+    discard: bool,
 }
 impl Feed {
     fn new() -> Self {
         Self {
-            entries: Arc::default(),
-            version: watch::channel(0).0,
+            log: Arc::default(),
+            changed: watch::channel(()).0,
+            discard: false,
+        }
+    }
+    /// For a session whose events nobody can subscribe to.
+    fn sink() -> Self {
+        Self {
+            discard: true,
+            ..Self::new()
         }
     }
     fn push(&self, e: Event) {
-        let mut log = self.entries.lock().expect("event log");
-        log.push(e);
-        self.version.send_replace(log.len());
+        if self.discard {
+            return;
+        }
+        self.log.lock().expect("event log").push(e);
+        self.changed.send_replace(());
     }
     fn transient(&self, run: RunId, kind: EventKind) {
         self.push(Event {
@@ -271,33 +334,61 @@ impl Feed {
     }
 }
 pub struct Events {
-    entries: Arc<Mutex<Vec<Event>>>,
+    log: Arc<Mutex<Log>>,
+    reader: u64,
+    /// The next entry ID to read, also registered in the log's cursors.
+    cursor: u64,
+    /// The next position to read among the kept events.
     index: usize,
     skip: std::ops::Range<usize>,
-    version: watch::Receiver<usize>,
+    changed: watch::Receiver<()>,
     closed: watch::Receiver<Option<Result<(), Error>>>,
 }
 impl Events {
+    fn take(&mut self) -> Option<Event> {
+        if self.skip.contains(&self.index) {
+            self.index = self.skip.end;
+        }
+        let mut log = self.log.lock().expect("event log");
+        let kept = log.kept.get(self.index);
+        let unread = log.previews.partition_point(|(id, _)| *id < self.cursor);
+        let preview = log.previews.get(unread);
+        let (id, event) = match (kept, preview) {
+            (Some(kept), Some(preview)) if preview.0 < kept.0 => preview,
+            (Some(kept), _) => {
+                self.index += 1;
+                kept
+            }
+            (None, preview) => preview?,
+        };
+        let (next, event) = (id + 1, event.clone());
+        log.cursors.remove(&(self.cursor, self.reader));
+        log.cursors.insert((next, self.reader));
+        self.cursor = next;
+        log.release_read();
+        Some(event)
+    }
     pub async fn recv(&mut self) -> Option<Event> {
         loop {
-            self.version.borrow_and_update();
-            if self.skip.contains(&self.index) {
-                self.index = self.skip.end;
+            self.changed.borrow_and_update();
+            // Read this first. The writer's last events precede its close.
+            let closed = self.closed.borrow().is_some();
+            if let Some(event) = self.take() {
+                return Some(event);
             }
-            if let Some(e) = self
-                .entries
-                .lock()
-                .expect("event log")
-                .get(self.index)
-                .cloned()
-            {
-                self.index += 1;
-                return Some(e);
-            }
-            if self.closed.borrow().is_some() {
+            if closed {
                 return None;
             }
-            tokio::select! {_ = self.version.changed()=>{}, result=self.closed.changed()=>{if result.is_err(){return None}}}
+            tokio::select! {_ = self.changed.changed()=>{}, result=self.closed.changed()=>{if result.is_err(){return None}}}
+        }
+    }
+}
+impl Drop for Events {
+    fn drop(&mut self) {
+        // Panicking here during an unwind would abort the process.
+        if let Ok(mut log) = self.log.lock() {
+            log.cursors.remove(&(self.cursor, self.reader));
+            log.release_read();
         }
     }
 }
@@ -327,40 +418,54 @@ impl Live {
     pub fn opened_at(&self) -> u64 {
         self.opened
     }
-    fn subscribe(&self, index: usize) -> Events {
+    /// Register under the caller's lock so no preview is released between
+    /// choosing the cursor and holding it.
+    fn subscribe(
+        &self,
+        log: &mut Log,
+        cursor: u64,
+        index: usize,
+        skip: std::ops::Range<usize>,
+    ) -> Events {
+        let reader = log.readers_made;
+        log.readers_made += 1;
+        log.cursors.insert((cursor, reader));
         Events {
-            entries: self.feed.entries.clone(),
+            log: self.feed.log.clone(),
+            reader,
+            cursor,
             index,
-            skip: 0..0,
-            version: self.feed.version.subscribe(),
+            skip,
+            changed: self.feed.changed.subscribe(),
             closed: self.closed.clone(),
         }
     }
     pub fn events(&self) -> Events {
-        self.subscribe(self.start)
+        let mut log = self.feed.log.lock().expect("event log");
+        self.subscribe(&mut log, 0, self.start, 0..0)
     }
     pub fn events_after(&self, seq: u64) -> Events {
-        let log = self.feed.entries.lock().expect("event log");
+        let mut log = self.feed.log.lock().expect("event log");
         // publish_open appends outstanding questions after the history for
         // events(). Their original journal positions already cover replay.
         let mut reminders = log
+            .kept
             .iter()
             .enumerate()
             .skip(self.start)
-            .filter(|(_, e)| e.seq.is_some_and(|n| n <= self.opened))
+            .filter(|(_, (_, e))| e.seq.is_some_and(|n| n <= self.opened))
             .map(|(i, _)| i);
         let skip = match reminders.next() {
             Some(first) => first..reminders.next_back().unwrap_or(first) + 1,
             None => 0..0,
         };
-        let index = log
+        let last = log
+            .kept
             .iter()
             .enumerate()
-            .rposition(|(i, e)| !skip.contains(&i) && e.seq.is_some_and(|n| n <= seq))
-            .map_or(0, |i| i + 1);
-        let mut events = self.subscribe(index);
-        events.skip = skip;
-        events
+            .rposition(|(i, (_, e))| !skip.contains(&i) && e.seq.is_some_and(|n| n <= seq));
+        let (cursor, index) = last.map_or((0, 0), |i| (log.kept[i].0 + 1, i + 1));
+        self.subscribe(&mut log, cursor, index, skip)
     }
     async fn request<T>(&self, build: impl FnOnce(Reply<T>) -> Command) -> Result<T, Error> {
         let (send, recv) = oneshot::channel();

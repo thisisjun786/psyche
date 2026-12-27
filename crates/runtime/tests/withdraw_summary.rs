@@ -7,7 +7,9 @@ use psyche_outlets::{
 };
 use psyche_permission::{Gate, Rules};
 use psyche_record::{Session, Sessions};
-use psyche_runtime::{EventKind, How, Icarus, Live, Parts, drive::seat::FileSeat, host::history};
+use psyche_runtime::{
+    EventKind, Events, How, Icarus, Live, Parts, drive::seat::FileSeat, host::history,
+};
 use psyche_types::*;
 use std::sync::{Arc, Mutex};
 use tokio::time::{Duration, timeout};
@@ -100,8 +102,7 @@ fn opening(key: SessionKey, format: Format) -> Opening {
     }
 }
 
-async fn turn(live: &Live, words: &str) {
-    let mut events = live.events();
+async fn turn(live: &Live, events: &mut Events, words: &str) {
     live.say(words, Delivery::Immediate).await.unwrap();
     loop {
         match events.recv().await.unwrap().kind {
@@ -159,7 +160,9 @@ async fn exercise(trigger: Trigger, forget_first: bool, format: Format) {
         .open(key.clone(), opening(key.clone(), format), How::Create, None)
         .await
         .unwrap();
-    turn(&live, OLD).await;
+    // A new subscription also replays earlier runs. Consume each end once.
+    let mut events = live.events();
+    turn(&live, &mut events, OLD).await;
     let ended = db.ended(&key.owner).await.unwrap();
     let past = db.stretch(&key.owner, &ended[0].0).await.unwrap().unwrap();
     let source = past
@@ -172,8 +175,8 @@ async fn exercise(trigger: Trigger, forget_first: bool, format: Format) {
         live.forget(source.clone()).await.unwrap();
     }
     // A refusal can only summarize a request accepted since the last withdrawal.
-    turn(&live, KEPT).await;
-    turn(&live, &"continue ".repeat(300)).await;
+    turn(&live, &mut events, KEPT).await;
+    turn(&live, &mut events, &"continue ".repeat(300)).await;
     if !forget_first {
         live.forget(source).await.unwrap();
     }

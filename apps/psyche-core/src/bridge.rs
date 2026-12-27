@@ -479,6 +479,17 @@ fn visible(item: Item) -> Option<VisibleMessage> {
     Some(VisibleMessage { seq, role, text })
 }
 
+fn request_cause(error: Error, forgetting: bool) -> &'static str {
+    const REJECTED: &str = "Runtime rejected the request.";
+    match error {
+        Error::Busy => "A run is in progress.",
+        Error::Invalid(reason) => reason,
+        Error::Store(e) => psyche_record::FileStore::path_message(&e).unwrap_or(REJECTED),
+        Error::Failure(_) if forgetting => "Could not confirm the withdrawal in engine storage.",
+        _ => REJECTED,
+    }
+}
+
 impl Connection for Bridge {
     fn opened_at(&self) -> u64 {
         self.live.opened_at()
@@ -504,15 +515,7 @@ impl Connection for Bridge {
                 id: Some(id),
                 run: None,
                 code: "invalid".into(),
-                cause: match error {
-                    Error::Busy => "A run is in progress.",
-                    Error::Invalid(reason) => reason,
-                    Error::Failure(_) if forgetting => {
-                        "Could not confirm the withdrawal in engine storage."
-                    }
-                    _ => "Runtime rejected the request.",
-                }
-                .into(),
+                cause: request_cause(error, forgetting).into(),
             }]),
         }
     }
@@ -553,6 +556,26 @@ impl Connection for Bridge {
 mod tests {
     use super::*;
     use psyche_types::{Message, Owner};
+
+    #[test]
+    fn journal_path_errors_reach_the_caller_without_arbitrary_details() {
+        let cause = |s: &str| {
+            request_cause(
+                Error::Store(psyche_outlets::store::StoreError::Unsure(s.into())),
+                false,
+            )
+        };
+        for message in [
+            "Session file was deleted or moved. Saving stopped.",
+            "Session file was replaced. Saving stopped.",
+        ] {
+            assert_eq!(cause(message), message);
+        }
+        assert_eq!(
+            cause("Session file was replaced. Saving stopped. /private/data"),
+            "Runtime rejected the request."
+        );
+    }
 
     #[test]
     fn forget_selects_available_user_arrivals_by_seq_in_the_original_session() {

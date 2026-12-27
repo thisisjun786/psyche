@@ -4,8 +4,7 @@
     python3 scripts/ci/check_old_names.py [--root <checkout>]
 
 The old names are the store names of crates/storage/postgres/renames.tsv and the rules below: the work machine program, the
-header, the routes and API fields, the settings key, the module paths, engines other than psyche-agent-runtime, and the
-engine program's names before psyche-agent-runtime. The engine's stored tool name stays lina-engine and is no old name.
+header, the routes and API fields, the settings key, the module paths and the engine names.
 Migrations that already ran, the changelog, release notes, the frozen ARCHITECTURE and MANIFESTO and the map itself
 keep the old names. A file that must name one (the one-time moves and their tests) is listed in ALLOWED with why.
 
@@ -37,24 +36,9 @@ class Rule(NamedTuple):
     kind: str
     pattern: re.Pattern[str]
     use: str
-    # Path prefixes the rule does not read.
-    skip: tuple[str, ...] = ()
 
 
 RULES = [
-    Rule("engine package", re.compile(r'@oh-my-pi/(?:pi-(?:agent(?:-core)?|ai|catalog|coding-agent|natives|utils|wire)|omptype)\b|"name"\s*:\s*"omp"'),
-         "use psyche-agent-runtime and its @psyche-agent-runtime workspace packages"),
-    Rule("engine variable", re.compile(r"\b(?:PI_NATIVES_DIR|OMP_NATIVE_CARGO_PROFILE)\b"),
-         "use LINA_AGENT_RUNTIME_NATIVES_DIR or LINA_AGENT_RUNTIME_NATIVE_CARGO_PROFILE"),
-    Rule("engine state", re.compile(r'''(?:\bstate|XDG_STATE_HOME)(?:/|["']?,\s*["'])(?:omp|lina-engine)\b'''),
-         "the engine stores state under state/lina-agent-runtime"),
-    Rule("runtime package", re.compile(r'@lina-engine\b|"name"\s*:\s*"lina-engine"'),
-         "the workspace is psyche-agent-runtime and its packages are @psyche-agent-runtime/*"),
-    Rule("runtime variable", re.compile(r"\bLINA_ENGINE(?:_[A-Z]+)*\b"),
-         "the variables are LINA_AGENT_RUNTIME and LINA_AGENT_RUNTIME_*"),
-    Rule("runtime program", re.compile(r"\bdist/lina-engine\b|\blina-engine (?:lina|--version)\b|<lina-engine>"
-                                       r"|\blina-engine-(?:\$|<|\d)|(?<![\w-])/lina-engine\b(?!/test)"),
-         "the program is psyche-agent-runtime; lina-engine stays only as the stored tool name"),
     Rule("program", re.compile(r"lina-runner|lina_runner|LINA_RUNNER|runner_tools|runner_suite|serve/runner|(?i:\brunner protocol\b)"),
          "the program is lina-node (docs/core/nodes.md)"),
     Rule("worker", re.compile(r"lina-worker|lina_worker|LINA_WORKER|LINA Worker(?= \(| machines?\b| programs?\b| /)"),
@@ -68,25 +52,23 @@ RULES = [
          "the files are api/{talk,goals,world,permissions,platform}.yaml, api/platform-node.yaml, core/nodes.md, core/goals.md and core/pages.md"),
     Rule("settings key", re.compile(r"devices\??\.workers\b"), "the settings key is devices.nodes"),
     Rule("module", re.compile(r"\b(crate|lina_core)::(work|brain|refine|policy|ask|keep|roster)\b"),
-         "the module is under its domain: talk, goals, memory, world or permissions", ("agent-runtime/",)),
+         "the module is under its domain: talk, goals, memory, world or permissions"),
     # cognition-engine and world-engine are module names (docs/development/modules.md), Moirai and Cradle their aliases.
     Rule("engine", re.compile(r"(?i)\b(context|memory|brain|refine|refiner|goal|work|policy|dream) engine\b"
                               r"|(?i:\b(lachesis|clotho|atropos)\b)"),
-         "the one runner is psyche-agent-runtime and the engine modules are cognition-engine and world-engine; "
-         "name the domain or the module", ("agent-runtime/",)),
+         "name the domain or the module"),
     Rule("placeholder", re.compile(r"HERMES_SKILL_DIR|HERMES_SESSION_ID"),
          "a skill's placeholders are ${LINA_SKILL_DIR} and ${LINA_SESSION_ID}"),
     Rule("home", re.compile(r"\bHERMES_[A-Z]|\$\{?hermes_home\b|~/\.hermes\b|(?<![\w.])\.hermes/"),
-         "the home is LINA_HOME (~/.lina)", ("agent-runtime/",)),
+         "the home is LINA_HOME (~/.lina)"),
     Rule("agent folder", re.compile(r"\bprofiles/<|\bprofiles/\{|join\(\"profiles\"\)|\bprofile_roots\b|LINA_HOME/profiles\b"),
-         "an agent's state is in LINA_HOME/agents/<agent>", ("agent-runtime/",)),
+         "an agent's state is in LINA_HOME/agents/<agent>"),
     Rule("events source", re.compile(r"VALUES \('work',|\bsource = 'work'|source === \"work\"|source: \"work\"|\"source\": \"work\""),
          "the goals domain's events carry source 'goals'"),
     Rule("tool field", re.compile(r"\b(invalid_runner|unknown_runner|NoRunner|MachineRunner)\b|machine-runner|of this runner\b|no runner of this name"),
          "a node's coding tool is a tool: the field tool, the list tools, invalid_tool and unknown_tool"),
     Rule("tier", re.compile(r"\btier-[23]\b"),
-         "say proxy judgment for tier 2 and the approval floor for tier 3",
-         ("agent-runtime/",)),
+         "say proxy judgment for tier 2 and the approval floor for tier 3"),
 ]
 CHANNEL_USE = ("\"channel\" names only an outside messenger of the channels domain (docs/core/channels.md); name the thing "
                "itself, or say which messenger or \"outside channel\"")
@@ -114,7 +96,6 @@ CHANNEL_NAME = re.compile(r"[_<{$]|::|^-|^/|\w\.\w|/.*/|[a-z]Channel|Channels?[A
 CHANNEL_HOMES = re.compile(r"(?i)channel|^core/src/memory/readers\b")
 # Path prefixes that use the word otherwise on purpose, and why.
 CHANNEL_EXCEPTIONS = {
-    "agent-runtime/": "a forked tree with terms of its own: stream, IPC, event-bus, colour and model-output channels",
     "apps/web/tests/chat-layout.spec.ts": "the channels of a CSS colour",
     "crates/method/skills/recall/SKILL.md": "the chat and issue channels of whichever team the skill is used in",
 }
@@ -166,31 +147,6 @@ SKIPPED = re.compile(
 
 # A file that names an old name on purpose: the kinds it may hold, and why.
 ALLOWED = {
-    # The rename script matches the old strings. Upgrades and their tests need the old path.
-    "scripts/rename-engine.mjs": {
-        "engine package", "engine variable", "engine state", "runtime package", "runtime variable", "runtime program",
-    },
-    "agent-runtime/lina/state.ts": {"engine state"},
-    "agent-runtime/lina/test/state.test.ts": {"engine state", "runtime variable"},
-    "agent-runtime/lina/test/legacy-natives.test.ts": {"engine variable", "runtime variable"},
-    "docs/core/engine.md": {"engine state", "runtime variable"},
-    # Launchers also pass the runtime's variables under their names before the rename, and the runtime reads them.
-    "core/src/adapters/wire/pump.rs": {"runtime variable"},
-    "core/src/permissions/policy.rs": {"runtime variable"},
-    "crates/method/src/platform/assets/skills.rs": {"runtime variable"},
-    "core/tests/engine_local/wire.rs": {"runtime variable"},
-    "services/browser/src/agent.ts": {"runtime variable"},
-    "services/browser/test/agent.test.ts": {"runtime variable"},
-    "agent-runtime/packages/utils/src/env.ts": {"runtime variable"},
-    "agent-runtime/packages/utils/src/dirs.ts": {"runtime variable"},
-    "agent-runtime/packages/natives/native/loader-state.js": {"runtime variable"},
-    "docs/core/permissions.md": {"runtime variable"},
-    # The module map says which names from before the rename stay, and names the document aliases of the modules.
-    "docs/development/modules.md": {"engine state", "runtime variable"},
-    # These notices and recorded token inputs retain the original text.
-    "agent-runtime/packages/coding-agent/THIRD-PARTY-NOTICES.txt": {"engine package"},
-    "agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt": {"engine package"},
-    "agent-runtime/crates/natives/src/utok/claude/testdata/fixtures.json": {"engine package"},
     # The node program moves the folder and the marker the earlier program wrote.
     "services/node/src/main.rs": {"program"},
     "services/node/src/skills.rs": {"program"},
@@ -278,7 +234,7 @@ def store_rule(root: Path) -> Rule | None:
 
 
 def skipped(path: str) -> bool:
-    if path != "agent-runtime/bun.lock" and SKIPPED.match(path):
+    if SKIPPED.match(path):
         return True
     if path.startswith(MIGRATIONS):
         number = path[len(MIGRATIONS):][:4]
@@ -360,7 +316,7 @@ def check(root: Path) -> list[str]:
         allowed = ALLOWED.get(path, set())
         for number, line in enumerate(text.splitlines(), 1):
             for rule in rules:
-                if rule.kind in allowed or path.startswith(rule.skip):
+                if rule.kind in allowed:
                     continue
                 found = rule.pattern.search(line)
                 if found:

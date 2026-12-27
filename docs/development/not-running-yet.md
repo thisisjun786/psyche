@@ -8,12 +8,9 @@ When something here runs again, take it off this page and out of the list in `ci
 
 | What | Why | When it comes back |
 | --- | --- | --- |
-| Runtime types, build and tests (`agent-runtime`) | It builds and its tests run by hand. The job is not written yet | With #38 |
-| Format, Clippy and tests of the runtime's Rust | Belong to the same repair. The tests have never run in any CI | With the runtime |
 | `core/` | It includes texts and data of LINA, so it is named under `exclude` in `Cargo.toml` | When these places are cut |
 | Live rollback rehearsal | The source-pinned status trial passed. Running the whole repair, including the token merge and second dispatch, still needs a protected trial branch and Actions PR creation enabled | Verify on the trial branch before rollout |
 | Dependabot (dependency rules now run via `cargo deny check` in `Rust workspace`) | Dependabot opens pull requests by itself and still names LINA's folders | With the revert |
-| macOS and Linux arm64 | No job builds the runtime there | After the runtime |
 
 ## Cradle
 

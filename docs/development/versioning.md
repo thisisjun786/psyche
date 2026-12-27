@@ -2,7 +2,7 @@
 
 [Development](README.md) · Why it is this way: [decision 0037](../decisions/0037-release-number-names-the-contract.md)
 
-Psyche has no release yet, and no release is made automatically. A test keeps the [contract file of the outlets](../../contracts/outlets.json) equal to the code. `Cargo.toml` still carries the version that came from LINA, and `agent-runtime/` the one of the project it was taken from. The first release replaces both.
+Psyche has no release yet, and no release is made automatically. A test keeps the [contract file of the outlets](../../contracts/outlets.json) equal to the code. `Cargo.toml` still carries the version that came from LINA. The first release replaces it.
 
 ## Version numbers
 

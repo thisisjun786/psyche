@@ -71,7 +71,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 | Part | Today |
 | --- | --- |
-| **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. The older TypeScript runtime that LINA uses is in [`agent-runtime/`](agent-runtime/README.md). Its checks do not run in this repository's CI yet |
+| **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. |
 | **Pieria** | [`crates/behavior/`](crates/behavior/) compiles agent instructions from product definitions and holds the [three base prompts](crates/behavior/base/) used by LINA. It plugs into Icarus |
 | **Moirai** | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a plug and a worker for Icarus. It also holds the trust ranking, the ontology rules and the packing of memories. The older database-backed interpretation lives beside the crate and still uses core |
 | **Cradle** | [`crates/world/`](crates/world/README.md) moves meetings and days of characters forward, as a worker for Icarus. The older simulation beside it still uses core |
@@ -96,4 +96,4 @@ The [MIT licence](LICENSE) covers all of LINA's work except `core/` and `apps/ps
 
 Icarus, Moirai, Cradle, the published SQL migrations and the slot where you plug in your own core are MIT licensed. Companies may use Psyche Core, the built-in example and terminal app, internally. Nobody may sell it or offer it as a paid service.
 
-The Gemma and Kimi vocabularies and data of unconfirmed origin are outside the MIT grant. See [licences and notices](docs/licenses.md).
+See [licences and notices](docs/licenses.md).

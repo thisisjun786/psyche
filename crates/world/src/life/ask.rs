@@ -74,6 +74,54 @@ pub(super) fn points_in_time(text: &str) -> bool {
         || words.any(|w| ENGLISH.iter().any(|e| w.eq_ignore_ascii_case(e)))
 }
 
+/// Whether two texts say the same but for the words that name a day.
+pub(super) fn only_the_day_differs(a: &str, b: &str) -> bool {
+    fn rest(text: &str) -> String {
+        const DAYS: [&str; 22] = [
+            "그저께",
+            "엊그제",
+            "어저께",
+            "어젯밤",
+            "엊저녁",
+            "지난밤",
+            "사흘 전",
+            "나흘 전",
+            "며칠 전",
+            "오늘",
+            "어제",
+            "그제",
+            "내일",
+            "모레",
+            "지금",
+            "방금",
+            "아까",
+            "이따",
+            "간밤",
+            "첫날",
+            "전날",
+            "그날",
+        ];
+        const ENGLISH: [&str; 6] = ["today", "tonight", "yesterday", "tomorrow", "now", "then"];
+        // The particle after a day changes with the word before it.
+        const PARTICLES: [&str; 8] = ["은", "는", "이", "가", "을", "를", "과", "와"];
+        let day = "\0";
+        let marked = DAYS.iter().fold(text.to_owned(), |t, w| t.replace(w, day));
+        let marked: String = marked
+            .split_inclusive(|c: char| !c.is_alphanumeric())
+            .map(|part| {
+                let word = part.trim_end_matches(|c: char| !c.is_alphanumeric());
+                let named = ENGLISH.iter().any(|e| word.eq_ignore_ascii_case(e));
+                if named { &part[word.len()..] } else { part }
+            })
+            .collect();
+        let plain = PARTICLES
+            .iter()
+            .fold(marked, |t, p| t.replace(&format!("{day}{p}"), day));
+        plain.replace(day, "").split_whitespace().collect()
+    }
+    rest(a) == rest(b)
+}
+
 /// Without the note `dated` adds, for words a model copied from what it was shown.
 pub(super) fn undated(text: &str) -> String {
     let mut parts = text.split(NOTE);

@@ -52,6 +52,12 @@ impl Day<'_> {
                     what: new(id)?,
                     ..p.next.clone()?
                 };
+                // The one who wakes first words it for both, with only their own mind before them.
+                if p.agents.len() > 1
+                    && !ask::only_the_day_differs(&next.what, &p.next.as_ref()?.what)
+                {
+                    return None;
+                }
                 let plan = id.clone();
                 Some(PlanMove::Next { plan, next })
             })

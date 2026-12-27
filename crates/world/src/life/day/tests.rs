@@ -757,6 +757,30 @@ fn a_step_is_kept_as_it_was_written_without_a_copied_note() {
 }
 
 #[test]
+fn only_the_day_differs_when_nothing_else_was_said() {
+    for (old, new, same) in [
+        ("막을 오늘보다 올린다.", "막을 어제보다 올린다.", true),
+        (
+            "오늘은 어제와 오늘 표시를 본다.",
+            "어제는 그제와 어제 표시를 본다.",
+            true,
+        ),
+        ("오늘 적은 시각을 본다.", "적은 시각을 본다.", true),
+        (
+            "Pass today's mark now.",
+            "Pass yesterday's mark then.",
+            true,
+        ),
+        ("오늘 잰 값을 본다.", "어제 유진이 잰 값을 본다.", false),
+        ("오늘 잰 값을 본다.", "어제 잰 값을 본다. 몰래.", false),
+        ("Pass today's mark.", "Pass yesterday's broken mark.", false),
+        ("한 뼘 올린다.", "두 뼘 올린다.", false),
+    ] {
+        assert_eq!(ask::only_the_day_differs(old, new), same, "{old} {new}");
+    }
+}
+
+#[test]
 fn a_step_worded_before_its_day_is_put_into_the_words_of_that_day() {
     let (s, mut life) = booked();
     let plan = life.plans.get_mut("promise#0").unwrap();
@@ -821,6 +845,15 @@ fn a_step_worded_before_its_day_is_put_into_the_words_of_that_day() {
         json!([{"plan":"promise#0","what":" "}]),
     ] {
         assert_eq!(morning(none).0, raw);
+    }
+    // Both of them read it, so nothing that only one knows can come in with the new words.
+    for told in [
+        "막을 어제보다 반 뼘 올린다. Hidden.",
+        "막을 어제보다 두 뼘 올린다.",
+    ] {
+        let (what, life) = morning(json!([{"plan":"promise#0","what":told}]));
+        assert_eq!(what, raw);
+        assert_eq!(life.plans["promise#0"].next.as_ref().unwrap().what, raw);
     }
     let (what, life) = morning(json!([{"plan":"promise#0","what":new}]));
     assert_eq!(what, new);

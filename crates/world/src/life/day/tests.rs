@@ -976,32 +976,56 @@ fn only_the_note_of_a_day_is_taken_out_of_a_step() {
 fn a_shared_step_only_moves_its_day_words_to_its_day() {
     for (days, old, new, kept) in [
         (1, "막을 오늘보다 올린다.", "막을 어제보다 올린다.", true),
+        (1, "오늘은 표를 읽는다.", "어제는 표를 읽는다.", true),
+        (
+            1,
+            "내일이 지나기 전에 읽는다.",
+            "오늘이 지나기 전에 읽는다.",
+            true,
+        ),
+        (1, "오늘부터 사흘을 잰다.", "어제부터 사흘을 잰다.", true),
+        (
+            2,
+            "Check it today.",
+            "Check it the day before yesterday.",
+            false,
+        ),
+        (1, "Check it today.", "Check it yesterday.", true),
+        (1, "Today we draw.", "Yesterday we draw.", true),
+        // Right as some of these are, none is worth the risk.
         (
             1,
             "오늘은 어제와 오늘 표시를 본다.",
             "어제는 그제와 어제 표시를 본다.",
-            true,
+            false,
         ),
-        (2, "오늘은 내일을 그린다.", "그저께는 어제를 그린다.", true),
+        (2, "오늘은 내일을 그린다.", "그저께는 어제를 그린다.", false),
         (
             1,
             "Today read tomorrow's chart.",
             "Yesterday read today's chart.",
-            true,
-        ),
-        (
-            1,
-            "Read today’s sign ‘Visitors’ entrance now’.",
-            "Read yesterday’s sign ‘Visitors’ entrance now’.",
             false,
         ),
         (
             1,
             "오늘 ‘할 일’ 쪽지를 든다.",
             "어제 ‘할 일’ 쪽지를 든다.",
-            true,
+            false,
         ),
-        // Another day than the one it was.
+        (1, "Read tomorrow's chart.", "Read tomorrow's chart.", false),
+        (
+            1,
+            "Read today's chart. It's Ada's.",
+            "Read yesterday's chart. It's Ada's.",
+            false,
+        ),
+        // Another day, or anything but the day.
+        (
+            1,
+            "Read today’s sign ‘Visitors’ entrance now’.",
+            "Read yesterday’s sign ‘Visitors’ entrance now’.",
+            false,
+        ),
         (
             1,
             "Read tomorrow's chart.",
@@ -1011,7 +1035,6 @@ fn a_shared_step_only_moves_its_day_words_to_its_day() {
         (1, "내일의 표를 읽는다.", "어제의 표를 읽는다.", false),
         (2, "오늘 표를 읽는다.", "어제 표를 읽는다.", false),
         (0, "오늘 표를 읽는다.", "어제 표를 읽는다.", false),
-        // One of two words moved. Which day the other means nobody can tell.
         (
             1,
             "Compare today's Monday table with tomorrow's Tuesday table.",
@@ -1030,7 +1053,6 @@ fn a_shared_step_only_moves_its_day_words_to_its_day() {
             "어제 ‘표’를 내일 표와 본다.",
             false,
         ),
-        (1, "Read tomorrow's chart.", "Read tomorrow's chart.", true),
         (
             1,
             "Copy today's label'Open tomorrow'.",
@@ -1063,13 +1085,6 @@ fn a_shared_step_only_moves_its_day_words_to_its_day() {
         ),
         (
             1,
-            "Read today's chart. It's Ada's.",
-            "Read yesterday's chart. It's Ada's.",
-            true,
-        ),
-        // Anything else.
-        (
-            1,
             "오늘 정한 사흘 전시를 본다.",
             "어제 정한 나흘 전시를 본다.",
             false,
@@ -1091,7 +1106,6 @@ fn a_shared_step_only_moves_its_day_words_to_its_day() {
             "Pass yesterday's mark then.",
             false,
         ),
-        // Words that only begin like a day, and labels.
         (1, "오늘날 종이를 본다.", "어제날 종이를 본다.", false),
         (1, "이따금 고개를 든다.", "어제금 고개를 든다.", false),
         (
@@ -1131,6 +1145,19 @@ fn a_shared_step_only_moves_its_day_words_to_its_day() {
             "Copy yesterday's password [A  B].",
             false,
         ),
+        (
+            1,
+            "오늘내일 이틀의 표를 본다.",
+            "어제내일 이틀의 표를 본다.",
+            false,
+        ),
+        (
+            1,
+            "오늘부터내일까지 표를 본다.",
+            "어제부터내일까지 표를 본다.",
+            false,
+        ),
+        (1, "오늘 표를 읽는다.", "오늘 표를 읽는다.", false),
     ] {
         assert_eq!(ask::only_the_day_moved(old, new, days), kept, "{old} {new}");
     }

@@ -30,8 +30,7 @@ impl Driver {
             if self.active {
                 Error::Unavailable(Module::Mnemosyne)
             } else {
-                // No run to stop. Keep the owner channel open for an explicit
-                // retry of this same idempotent withdrawal.
+                // While idle, the owner can retry the same withdrawal in this session.
                 Error::Failure("Withdrawal unconfirmed. Retry the same message.".into())
             }
         })?;

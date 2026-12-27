@@ -37,7 +37,7 @@ pub(super) async fn check_records(tx: &Transaction<'_>) -> Result<()> {
 }
 
 impl Table {
-    fn follows_source(&self) -> bool {
+    pub(super) fn follows_source(&self) -> bool {
         matches!(
             self.role,
             Some(Role::Conversation | Role::Derived | Role::Files)

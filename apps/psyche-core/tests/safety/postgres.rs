@@ -181,6 +181,23 @@ impl Database {
         }
     }
 
+    pub async fn reject_late_copy(&self) {
+        let error = self
+            .db
+            .execute(
+                "INSERT INTO app.embeddings SELECT seat,id,'late copy','[1,0]'
+             FROM psyche_seat.sources WHERE fallen IS NOT NULL LIMIT 1",
+                &[],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.as_db_error().unwrap().message(),
+            "copy source unavailable"
+        );
+        self.check_archive_rows().await;
+    }
+
     pub async fn check_archive_rows(&self) {
         let row = self
             .db

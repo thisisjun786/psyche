@@ -16,6 +16,8 @@ async fn old_snapshot_cannot_revive_a_withdrawn_message() {
         let root = dir.path();
         let log = Ledger::create(root).unwrap();
         log.enroll(&mut source.db).await.unwrap();
+        let plan = postgres::plan();
+        plan.protect_copies(&mut source.db).await.unwrap();
 
         let live = Core::new(root.join("live"), &source.url, root, &log);
         let seq = live.record().await;
@@ -28,7 +30,6 @@ async fn old_snapshot_cannot_revive_a_withdrawn_message() {
         // with the exact same pre-withdrawal files, including the seat binding.
         let restored = Core::new(root.join("restored"), &target.url, root, &log);
         live.snapshot_into(&restored);
-        let plan = postgres::plan();
         let archive = root.join("archive");
         let files = LargeFiles::built_in(root.join("files"));
         plan.capture(&mut source.db, &files, &archive, &log)
@@ -40,6 +41,8 @@ async fn old_snapshot_cannot_revive_a_withdrawn_message() {
         live.forget(seq);
         live.reopen(seq);
         source.check(false, &world).await;
+        source.check_archive_rows().await;
+        source.reject_late_copy().await;
 
         let log = Ledger::open(root, log.checkpoint().unwrap()).unwrap();
         let review = plan
@@ -48,6 +51,8 @@ async fn old_snapshot_cannot_revive_a_withdrawn_message() {
             .unwrap();
         target.check(false, &world).await;
         target.check_archive_rows().await;
+        plan.protect_copies(&mut target.db).await.unwrap();
+        target.reject_late_copy().await;
         log.confirm(review).unwrap();
         restored.reopen(seq);
     })

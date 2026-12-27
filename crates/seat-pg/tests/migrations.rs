@@ -73,7 +73,7 @@ async fn concurrent_first_open_and_future_version() {
         )
         .await
         .unwrap();
-    assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2, 3, 4, 5]);
+    assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2, 3, 4, 5, 6]);
     let journal = PostgresSeat::open_journal(cfg.clone(), None).await.unwrap();
     let saved = journal.journal().unwrap().clone();
     assert!(PostgresSeat::open(cfg.clone(), &saved.id).await.is_err());
@@ -85,6 +85,7 @@ async fn concurrent_first_open_and_future_version() {
     let restored = PostgresSeat::open_journal(cfg.clone(), Some(saved.clone()))
         .await
         .unwrap();
+    assert_eq!(journal.product_seat_id(), restored.product_seat_id());
     assert_eq!(journal.start("proof").await.unwrap(), 1);
     assert_eq!(restored.stop("proof").await.unwrap(), 2);
     db.execute(
@@ -193,7 +194,7 @@ async fn check_upgrade(cfg: tokio_postgres::Config) {
             )
             .await
             .unwrap();
-        assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2, 3, 4, 5]);
+        assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2, 3, 4, 5, 6]);
         assert_eq!(row.get::<_, Vec<i64>>(1), [1]);
         assert!(row.get::<_, bool>(2));
     }
@@ -202,7 +203,7 @@ async fn check_upgrade(cfg: tokio_postgres::Config) {
             "DELETE FROM psyche_seat.migrations WHERE version=3",
             "incomplete",
         ),
-        ("INSERT INTO psyche_seat.migrations VALUES (3),(6)", "newer"),
+        ("INSERT INTO psyche_seat.migrations VALUES (3),(7)", "newer"),
     ] {
         db.batch_execute(sql).await.unwrap();
         let Err(err) = PostgresSeat::open_journal(cfg.clone(), Some(saved.clone())).await else {

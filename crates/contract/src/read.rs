@@ -52,6 +52,15 @@ struct Product {
     made_for: Version,
     #[serde(default)]
     features: BTreeSet<Feature>,
+    #[serde(default, deserialize_with = "read_schemas")]
+    schemas: BTreeMap<String, Vec<String>>,
+}
+
+// YAML mappings reject duplicate keys and preserve scalar types before conversion.
+fn read_schemas<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    serde_norway::from_value(Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
 /// A startup refusal safe to display without echoing product data.
@@ -129,6 +138,7 @@ impl Reader<'_> {
             name: product.name,
             made_for: product.made_for,
             features: product.features,
+            schemas: product.schemas,
             agents,
             world,
             texts,
@@ -144,6 +154,17 @@ impl Reader<'_> {
         }
         self.line(PRODUCT, "name", &product.name);
         self.check_version(&product.made_for)?;
+        for (name, migrations) in &product.schemas {
+            if !is_schema_name(name) {
+                self.fault(PRODUCT, format!("invalid product schema name {name:?}"));
+            }
+            if migrations.is_empty() {
+                self.fault(PRODUCT, format!("{name} needs at least one migration"));
+            }
+            for (index, sql) in migrations.iter().enumerate() {
+                self.filled(PRODUCT, &format!("{name} migration {}", index + 1), sql);
+            }
+        }
         Some(product)
     }
 
@@ -419,6 +440,19 @@ impl Reader<'_> {
             problem: problem.into(),
         });
     }
+}
+
+fn is_schema_name(name: &str) -> bool {
+    name.len() <= 63
+        && name.strip_prefix("product_").is_some_and(|suffix| {
+            suffix
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_lowercase)
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        })
 }
 
 /// A field or a feature with the name of a duty, at any depth.

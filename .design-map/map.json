@@ -1788,7 +1788,7 @@
         "0034",
         "0035"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "LINA adds a channel table in its own repository. Restoring an older backup keeps withdrawn messages hidden.",
       "must_keep": [
@@ -1800,7 +1800,7 @@
         "내부 엔진 테이블의 구조를 가정해 직접 조인하거나 제품별로 코어 마이그레이션을 수정하는 방식",
         "백업 목록에만 추가하고 접근 격리와 복원 후 철회 재적용을 제품에 맡기는 방식"
       ],
-      "current_gap": "복구 계획은 제품 테이블과 역할을 받는다. 제품별 스키마 변경·계약 연결·격리·철회를 등록 한 번으로 묶는 절차가 필요하다.",
+      "current_gap": "Additive migrations support table creation and column addition. The host assigns dedicated logins and supplies truthful source IDs.",
       "evidence": [
         "product-schema-lifecycle"
       ],
@@ -1826,7 +1826,14 @@
         "별도 백업 설정 없이 제품과 코어를 동일 시점으로 복원하고 복원 전후에 동일한 RLS 범위를 적용한다 (test)",
         "망각·철회 뒤 그보다 오래된 백업을 복원해도 첫 조회부터 원본과 파생 자료 노출은 0건이다 (test)"
       ],
-      "issues": []
+      "issues": [
+        301
+      ],
+      "proof": {
+        "commit": "88424135aa385ee1ed33bf211dd14ae128deda24",
+        "checked_at": "2026-12-28",
+        "evidence": "PostgreSQL 18 on dev-2 passed 23 recovery and 19 seat tests, covering product isolation, concurrent revisions, coordinated Git and product snapshots, ledger locking and withdrawal replay."
+      }
     },
     {
       "id": "mnemosyne/local-git-forge",

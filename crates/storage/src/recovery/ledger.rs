@@ -36,8 +36,18 @@ pub(super) struct Seal {
     pub cursors: Vec<(String, i64)>,
 }
 
+struct LedgerFile(File);
+
+impl Drop for LedgerFile {
+    fn drop(&mut self) {
+        // A concurrent Git child can retain the open file description until
+        // exec. Release the lock at the end of this operation, even then.
+        let _ = self.0.unlock();
+    }
+}
+
 pub(super) struct Locked {
-    file: File,
+    file: LedgerFile,
     witness: PathBuf,
     floor: Arc<Mutex<Sha256>>,
     head: Sha256,
@@ -138,8 +148,9 @@ impl Locked {
     fn append(&mut self, entry: &str) -> Result<()> {
         let next = chain(self.head, entry);
         self.file
+            .0
             .write_all(format!("{next}\t{entry}\n").as_bytes())?;
-        self.file.sync_all()?;
+        self.file.0.sync_all()?;
         publish(&self.witness, next)?;
         *self.floor.lock().map_err(|_| Error::Ledger)? = next;
         self.head = next;
@@ -225,7 +236,8 @@ impl Ledger {
             .append(true)
             .open(&self.file)?;
         file.try_lock().map_err(|_| Error::Busy)?;
-        let mut input = BufReader::new(&file);
+        let file = LedgerFile(file);
+        let mut input = BufReader::new(&file.0);
         let mut line = String::new();
         input.read_line(&mut line)?;
         if line != format!("psyche-recovery-v1\t{}\n", self.id()) {
@@ -380,4 +392,21 @@ impl Ledger {
         log.start(key)?;
         Ok(send()?)
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn inherited_descriptor_does_not_hold_the_ledger_after_release() {
+    let dir = std::env::temp_dir().join(format!("psyche-ledger-{}", Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let ledger = Ledger::create(&dir).unwrap();
+    let guard = ledger.lock().unwrap();
+    // A concurrent fork shares the open file description until exec.
+    let inherited = guard.file.0.try_clone().unwrap();
+    assert!(matches!(ledger.lock(), Err(Error::Busy)));
+    drop(guard);
+    let reopened = ledger.checkpoint();
+    drop(inherited);
+    std::fs::remove_dir_all(dir).unwrap();
+    reopened.unwrap();
 }

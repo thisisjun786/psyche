@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 use psyche_outlets::store::StoreError;
 use psyche_permission::{Decision, Gate, Rules};
-use psyche_record::{FileStore, Refused, Session};
-use psyche_types::{Act, Call, Kind, Owner, RunId, SessionKey};
+use psyche_record::{FileStore, Refused, Session, Store};
+use psyche_types::{Act, Call, Json, Kind, Owner, RunId, SessionKey};
 use std::{env, fs, io, path::PathBuf, process};
 
 struct Yes;
@@ -59,6 +59,73 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         fs::remove_dir_all(self.0.parent().unwrap()).unwrap();
     }
+}
+
+#[tokio::test]
+async fn deleted_journal_stops_the_session_without_recreating_the_file() {
+    let p = Fixture::new("deleted");
+    let mut session = p.session(&Gate::new(Box::new(Yes))).await.unwrap();
+    session.note("saved").await.unwrap();
+    fs::remove_file(&p.0).unwrap();
+    let error = session.note("lost").await.unwrap_err();
+    assert!(matches!(&error, StoreError::Unsure(reason) if reason.contains("deleted")));
+    assert_eq!(session.note("retry").await, Err(error));
+    assert_eq!(session.read().len(), 1);
+    assert!(!p.0.exists());
+}
+
+#[tokio::test]
+async fn moved_journal_stops_writes_even_if_the_file_returns() {
+    let p = Fixture::new("moved");
+    let store = FileStore::open(&p.0).unwrap();
+    let mut writer = store.open(key()).await.unwrap().writer;
+    let moved = p.0.with_extension("moved");
+    fs::rename(&p.0, &moved).unwrap();
+    let lines = [Json("1".into())];
+    assert!(matches!(
+        store.append(&mut writer, 0, &lines).await,
+        Err(StoreError::Unsure(reason)) if reason.contains("moved")
+    ));
+    assert!(!p.0.exists());
+    assert_eq!(fs::metadata(&moved).unwrap().len(), 0);
+    fs::rename(moved, &p.0).unwrap();
+    assert_eq!(
+        store.append(&mut writer, 0, &lines).await,
+        Err(StoreError::Taken)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn replaced_journal_leaves_both_files_untouched() {
+    let p = Fixture::new("replaced");
+    let mut session = p.session(&Gate::new(Box::new(Yes))).await.unwrap();
+    session.note("saved").await.unwrap();
+    let original = fs::read(&p.0).unwrap();
+    let moved = p.0.with_extension("old");
+    fs::rename(&p.0, &moved).unwrap();
+    fs::write(&p.0, b"replacement").unwrap();
+    assert!(matches!(
+        session.note("lost").await,
+        Err(StoreError::Unsure(reason)) if reason.contains("replaced")
+    ));
+    assert_eq!(fs::read(moved).unwrap(), original);
+    assert_eq!(fs::read(&p.0).unwrap(), b"replacement");
+}
+
+#[tokio::test]
+async fn open_rechecks_the_journal_before_repairing_a_torn_tail() {
+    let p = Fixture::new("missing-on-open");
+    fs::write(&p.0, b"partial").unwrap();
+    let store = FileStore::open(&p.0).unwrap();
+    let moved = p.0.with_extension("moved");
+    fs::rename(&p.0, &moved).unwrap();
+    assert!(matches!(
+        store.open(key()).await,
+        Err(StoreError::Unsure(_))
+    ));
+    assert_eq!(fs::read(moved).unwrap(), b"partial");
+    assert!(!p.0.with_extension("jsonl.torn.0").exists());
 }
 
 #[tokio::test]

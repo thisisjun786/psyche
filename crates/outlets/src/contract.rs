@@ -54,6 +54,7 @@ fn types() -> BTreeMap<String, Shape> {
     // A plug reads these through a method or by position.
     let _: [fn(&Owner) -> &str; 3] = [Owner::product, Owner::person, Owner::agent];
     let _: fn(&Cancel) -> bool = Cancel::is_cancelled;
+    let _ = async |c: &Cancel| -> () { c.cancelled().await };
     let _: fn(u64) -> At = At;
     let _: fn(String) -> Json = Json;
     let _: fn(String) -> PlugError = PlugError;
@@ -70,7 +71,7 @@ fn types() -> BTreeMap<String, Shape> {
                 ("agent", "String"),
             ],
         ),
-        read("Cancel", &[("is_cancelled", "bool")]),
+        read("Cancel", &[("is_cancelled", "bool"), ("cancelled", "()")]),
         read("At", &[("0", "u64")]),
         read("Json", &[("0", "String")]),
         read("PlugError", &[("0", "String")]),

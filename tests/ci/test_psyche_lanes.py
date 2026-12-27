@@ -52,6 +52,7 @@ from scripts.ci import psyche_lanes
         (["crates/seat-pg/src/lib.rs"], True, False, True, True, False, False),
         (["crates/recall-pg/src/lib.rs"], True, False, True, True, False, False),
         (["crates/cognition/src/moirai/mod.rs"], True, False, False, True, False, False),
+        (["crates/mind-cli/src/ledger.rs"], True, False, False, True, False, False),
         (["tests/icarus-replay/src/lib.rs"], False, True, False, False, False, False),
         (["tests/icarus-kit/Cargo.toml"], False, True, False, False, False, False),
         (["tests/seat-kit/tests/postgres.rs"], False, False, True, True, False, False),

@@ -69,7 +69,14 @@ impl Day<'_> {
         ]
     }
 
-    /// Where this character is, and from when they can leave.
+    /// The journey this character is on while thinking again.
+    pub(super) fn way(&self) -> Option<judge::Way> {
+        matches!(self.due, Due::Rethink { .. })
+            .then(|| judge::departed(self.setting, self.life, &self.who.id, self.at))?
+    }
+
+    /// Where this character is, and from when they can leave. On the way it is where they set out
+    /// from, once they are back there.
     pub(super) fn here(&self) -> (&PlaceId, Ms) {
         match self.life.stays.get(&self.who.id) {
             Some(stay) => {
@@ -77,7 +84,8 @@ impl Day<'_> {
                     Due::Rethink { .. } => stay.talk_until,
                     _ => stay.busy_until,
                 };
-                (&stay.place, free.max(self.at))
+                let back = self.way().map_or(self.at, |w| w.back);
+                (&stay.place, free.max(back))
             }
             None => (&self.who.home, self.at),
         }
@@ -181,6 +189,9 @@ impl Day<'_> {
         let shared: BTreeSet<_> = others.flat_map(|c| &c.knows).collect();
         let alone = self.who.knows.iter().filter(|k| !shared.contains(k));
         input["only_you_know"] = alone.map(|k| json!(k)).collect();
+        if let Some(way) = self.way() {
+            input["on_the_way"] = json!({"to":way.to,"there":self.setting.stamp(way.there)});
+        }
         if let Due::Rethink { about, .. } = self.due {
             let doing = self.life.stays.get(id).filter(|s| s.busy_until > free);
             input["doing"] = json!(doing.map(|s| json!({"what":s.what,"until":s.busy_until})));

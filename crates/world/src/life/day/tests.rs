@@ -16,6 +16,8 @@ fn wake_shows_local_context_and_held_plans() {
             from: MIDNIGHT,
             busy_until: MIDNIGHT,
             talk_until: 0,
+            back_at: 0,
+            heading: None,
             plan: None,
         },
     );
@@ -258,9 +260,12 @@ fn forgotten_promise_displaces_overlap_without_exposing_aim() {
     .unwrap() else {
         panic!()
     };
+    let (before, date) = w.tries.split_first().unwrap();
+    // It ends when they have to leave for the date.
+    assert_eq!((before.at, before.until), (at(0, 11, 30), at(0, 11, 40)));
     assert_eq!(
-        w.tries,
-        vec![Attempt {
+        date,
+        [Attempt {
             at: at(0, 12, 0),
             until: at(0, 13, 0),
             place: "pier".into(),
@@ -412,9 +417,11 @@ fn there_is_always_time_to_get_there() {
         [
             ("pier", at(0, 7, 45), at(0, 9, 30)),
             ("cafe", at(0, 9, 50), at(0, 11, 40)),
-            // The promise keeps its hour.
-            ("pier", at(0, 12, 0), at(0, 13, 0)),
-            ("cafe", at(0, 13, 20), at(0, 14, 0)),
+            // They leave the promise in time for what they planned after it.
+            ("pier", at(0, 12, 0), at(0, 12, 40)),
+            ("cafe", at(0, 13, 0), at(0, 14, 0)),
+            // The way there would have eaten all of it.
+            ("pier", at(0, 14, 20), at(0, 14, 30)),
             ("pier", at(0, 15, 0), at(0, 16, 0)),
         ]
     );
@@ -477,7 +484,8 @@ fn bad_items_and_overlaps_leave_sorted_future_attempts() {
     };
     assert_eq!(
         w.tries.iter().map(|a| a.at).collect::<Vec<_>>(),
-        [at(0, 12, 0), at(0, 13, 0)]
+        // What overlaps begins once the other is over.
+        [at(0, 12, 0), at(0, 13, 0), at(0, 14, 30)]
     );
 }
 
@@ -664,6 +672,90 @@ fn booked() -> (Setting, Life) {
     let mut life = Life::start(&s);
     life.plans.get_mut("promise#1").unwrap().next = None;
     (s, life)
+}
+
+#[test]
+fn what_a_date_runs_into_is_not_lost() {
+    // The date is at noon. How long it takes was never said.
+    let (s, life) = booked();
+    let day = |tries: Value| {
+        let v = json!({"tries":tries,"plans":[],"comments":[]});
+        let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
+            panic!()
+        };
+        let span = |a: &Attempt| (a.plan.is_some(), a.at - at(0, 0, 0), a.until - at(0, 0, 0));
+        w.tries.iter().map(span).collect::<Vec<_>>()
+    };
+    let span = |plan, from: Ms, to: Ms| (plan, from * MINUTE, to * MINUTE);
+    let date = |to| span(true, 720, to);
+    for (from, to, want) in [
+        ("12:50", "15:00", vec![date(770), span(false, 770, 900)]),
+        ("12:20", "12:40", vec![date(740), span(false, 740, 760)]),
+        ("12:04", "12:40", vec![date(730), span(false, 730, 760)]),
+        ("11:00", "12:20", vec![span(false, 660, 720), date(780)]),
+        ("12:00", "13:00", vec![date(780)]),
+        ("12:04", "12:09", vec![date(730), span(false, 730, 735)]),
+    ] {
+        let mut act = attempt(from, to);
+        act["place"] = json!("pier");
+        let got = day(json!([act]));
+        assert_eq!(got, want, "{from} {to}");
+    }
+    // The date itself, listed once more, is no second thing to do.
+    let mut same = attempt("12:00", "13:00");
+    same["place"] = json!("pier");
+    same["with"] = json!(["kite"]);
+    assert_eq!(day(json!([same.clone()])), [date(780)]);
+    same["with"] = json!([]);
+    same["what"] = json!("Unroll the chart.");
+    assert_eq!(day(json!([same])), [date(780)]);
+}
+
+#[test]
+fn what_the_way_there_would_eat_begins_on_arrival() {
+    let (s, life) = booked();
+    let mut acts = [
+        attempt("08:00", "08:30"),
+        attempt("08:35", "08:45"),
+        attempt("08:45", "09:30"),
+    ];
+    acts[1]["place"] = json!("pier");
+    let v = json!({"tries":acts,"plans":[],"comments":[]});
+    let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
+        panic!()
+    };
+    let spans: Vec<_> = w
+        .tries
+        .iter()
+        .map(|a| {
+            (
+                (a.at - at(0, 8, 0)) / MINUTE,
+                (a.until - at(0, 8, 0)) / MINUTE,
+            )
+        })
+        .collect();
+    assert_eq!(spans[..3], [(0, 30), (50, 60), (80, 90)]);
+}
+
+#[test]
+fn a_visit_delayed_by_travel_still_fits_before_closing() {
+    let s = setting();
+    let mut life = Life::start(&s);
+    let mut pier = attempt("21:00", "21:30");
+    pier["place"] = json!("pier");
+    let v = json!({"tries":[pier, attempt("21:35", "21:55")], "plans":[], "comments":[]});
+    let morning = answer(&s, &life, &wake(), v).unwrap();
+    life.apply(&s, &record(1, &wake().key(), at(0, 7, 30), &morning))
+        .unwrap();
+    let t = at(0, 21, 0);
+    let first = judge::tick(&s, &life, t);
+    life.apply(&s, &record(2, "tick", t, &Body::Tick(first)))
+        .unwrap();
+
+    let arrival = at(0, 21, 50);
+    let visit = &judge::tick(&s, &life, arrival).verdicts[0];
+    assert_eq!(visit.result, Outcome::Went);
+    assert_eq!(visit.attempt.until, at(0, 22, 0));
 }
 
 #[test]
@@ -1373,4 +1465,135 @@ fn fallback_day_holds_only_promises_and_sleep_respects_minimum() {
         assert_eq!(b.next_wake, expected);
         assert!(b.summary.is_none() && b.post.is_none() && b.went.is_empty());
     }
+}
+
+#[test]
+fn whoever_thinks_again_on_the_way_goes_on_or_turns_round() {
+    let (s, mut life) = changed_day();
+    // It is ten. They left for the pier five minutes ago.
+    life.days.get_mut("reed").unwrap().tries = vec![Attempt {
+        at: at(0, 10, 10),
+        until: at(0, 10, 40),
+        place: "pier".into(),
+        what: "Draw.".into(),
+        with: vec![],
+        plan: None,
+    }];
+    let input: Value = parse(&request(&s, &life, &rethink()).input).unwrap();
+    assert_eq!(input["here"], "reed-home");
+    assert_eq!(input["free_from"], "2026-03-02 Monday 10:05");
+    assert_eq!(
+        input["on_the_way"],
+        json!({"to":"pier","there":"2026-03-02 Monday 10:10"})
+    );
+    // Called off in the very minute they get there, all of the way back is still before them.
+    let mut there = life.clone();
+    let tries = &mut there.days.get_mut("reed").unwrap().tries;
+    (tries[0].at, tries[0].until) = (at(0, 10, 0), at(0, 10, 30));
+    let v = json!({"tries":[],"plans":[]});
+    let body = answer(&s, &there, &rethink(), v).unwrap();
+    there
+        .apply(&s, &record(3, &rethink().key(), at(0, 10, 0), &body))
+        .unwrap();
+    assert_eq!(there.stays["reed"].back_at, at(0, 10, 15));
+    let cafe = 5 + s.travel("reed-home", "cafe") / MINUTE;
+    for (place, start, begins) in [
+        ("pier", "10:10", 10),
+        ("pier", "10:03", 10),
+        ("pier", "10:12", 12),
+        ("pier", "10:22", 22),
+        ("pier", "10:50", 50),
+        ("reed-home", "10:02", 5),
+        ("cafe", "10:15", cafe),
+    ] {
+        let mut act = attempt(start, "11:30");
+        act["place"] = json!(place);
+        let v = json!({"tries":[act],"plans":[]});
+        let body = answer(&s, &life, &rethink(), v).unwrap();
+        let mut life = life.clone();
+        life.apply(&s, &record(3, &rethink().key(), at(0, 10, 0), &body))
+            .unwrap();
+        let first = life.days["reed"].tries[0].clone();
+        assert_eq!(first.at, at(0, 10, begins), "{place} {start}");
+        let ticked = judge::tick(&s, &life, first.at);
+        assert_eq!(ticked.verdicts[0].result, Outcome::Went, "{place} {start}");
+    }
+}
+
+#[test]
+fn whoever_left_early_for_a_date_may_go_there_for_something_else() {
+    let (s, mut life) = changed_day();
+    // They broke off what they do until ten past ten and left for the pier at five to ten.
+    let date = life
+        .plans
+        .get_mut("promise#0")
+        .unwrap()
+        .next
+        .as_mut()
+        .unwrap();
+    (date.at, date.place) = (at(0, 10, 10), "pier".into());
+    let stay = life.stays.get_mut("reed").unwrap();
+    stay.busy_until = at(0, 10, 10);
+    life.days.get_mut("reed").unwrap().tries = vec![Attempt {
+        at: at(0, 10, 10),
+        until: at(0, 10, 40),
+        place: "pier".into(),
+        what: "Draw.".into(),
+        with: vec!["kite".into()],
+        plan: Some("promise#0".into()),
+    }];
+    let drop = json!({"move":"drop","plan":"promise#0","why":"Alone."});
+    let mut act = attempt("10:10", "10:40");
+    act["place"] = json!("pier");
+    let step = json!({"days":0,"at":"10:10","what":"Fold paper.","place":"pier"});
+    let new = json!({"move":"new","purpose":"Fold.","next":step});
+    for v in [
+        json!({"tries":[act],"plans":[drop]}),
+        json!({"tries":[],"plans":[drop, new]}),
+    ] {
+        let body = answer(&s, &life, &rethink(), v.clone()).unwrap();
+        let mut life = life.clone();
+        life.apply(&s, &record(3, &rethink().key(), at(0, 10, 0), &body))
+            .unwrap();
+        assert_eq!(life.days["reed"].tries[0].at, at(0, 10, 10), "{v}");
+        let ticked = judge::tick(&s, &life, at(0, 10, 10));
+        let reed = ticked.verdicts.iter().find(|v| v.agent == "reed").unwrap();
+        assert_eq!(reed.result, Outcome::Went, "{v}");
+    }
+}
+
+#[test]
+fn putting_a_trip_off_forgets_nothing_of_the_way_already_gone() {
+    let (s, mut life) = changed_day();
+    life.days.get_mut("reed").unwrap().tries = vec![Attempt {
+        at: at(0, 10, 1),
+        until: at(0, 10, 40),
+        place: "pier".into(),
+        what: "Draw.".into(),
+        with: vec![],
+        plan: None,
+    }];
+    // Fourteen of the fifteen minutes are behind them. They slow down, then give it up.
+    let again = |life: &mut Life, minute: u64, tries: Vec<Attempt>| {
+        let body = Body::Rethink(Rethink {
+            agent: "reed".into(),
+            day: 0,
+            at: at(0, 10, minute),
+            about: vec![],
+            tries,
+            plans: vec![],
+            gave_up: false,
+        });
+        let key = format!("again/{minute}");
+        life.apply(&s, &record(life.seq + 1, &key, at(0, 10, minute), &body))
+            .unwrap();
+    };
+    let mut later = life.days["reed"].tries.clone();
+    later[0].at = at(0, 10, 10);
+    again(&mut life, 0, later);
+    let arrives = judge::tick(&s, &life, at(0, 10, 10));
+    assert_eq!(arrives.verdicts[0].result, Outcome::Went);
+    again(&mut life, 3, vec![]);
+    // No more than the whole way.
+    assert_eq!(life.stays["reed"].back_at, at(0, 10, 18));
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Which step comes next, and what a gap closes.
-use super::{Entry, ledger::*, meet, plan};
+use super::{Entry, judge, ledger::*, meet, plan};
+use std::collections::BTreeSet;
 
 #[cfg(test)]
 mod tests;
@@ -146,8 +147,8 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                     tries: w.tries.clone(),
                 },
             );
-            follow_plans(life, before, (entry.key, w.at), &w.agent, &w.plans);
-            move_shared(life, before, &w.agent, w.at, &w.plans);
+            follow_plans(life, before, setting, (entry.key, w.at), &w.agent, &w.plans);
+            move_shared(life, before, setting, &w.agent, w.at, &w.plans);
         }
         Body::Rethink(r) => {
             if let Some(d) = life.days.get_mut(&r.agent)
@@ -156,8 +157,8 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             {
                 d.tries.clone_from(&r.tries);
                 life.unweighed.remove(&r.agent);
-                follow_plans(life, before, (entry.key, r.at), &r.agent, &r.plans);
-                move_shared(life, before, &r.agent, r.at, &r.plans);
+                follow_plans(life, before, setting, (entry.key, r.at), &r.agent, &r.plans);
+                move_shared(life, before, setting, &r.agent, r.at, &r.plans);
             }
         }
         Body::Tick(t) => {
@@ -165,6 +166,10 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             life.judged = Some(t.at);
             for d in life.days.values_mut() {
                 d.tries.retain(|a| a.at != t.at);
+            }
+            // What they still mean to do may lean on what just came to nothing.
+            for v in t.verdicts.iter().filter(|v| v.result != Outcome::Went) {
+                weigh(life, &v.agent, t.at, entry.seq);
             }
         }
         Body::Sleep(s) => {
@@ -224,22 +229,31 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         let new = || format!("{}#{n}", entry.key);
                         let id = offer.plan.clone().unwrap_or_else(new);
                         for agent in agents {
-                            schedule(life, agents, agent, &id, step);
+                            schedule(life, (setting, c.until), agents, agent, &id, step);
                         }
                     }
                 }
                 // What was said may settle what they still meant to do, or fill an empty day.
                 for side in &c.sides {
-                    if life.days.get(&side.agent).is_some_and(|d| {
-                        d.awake && (!d.tries.is_empty() || d.until >= c.until + HOUR)
-                    }) {
-                        let news = life.unweighed.entry(side.agent.clone()).or_default();
-                        news.push(entry.seq);
-                    }
+                    weigh(life, &side.agent, c.until, entry.seq);
                 }
             }
         }
         Body::Open(_) | Body::Turn(_) | Body::Chat(_) => {}
+    }
+}
+
+/// Has them think again about what is left of their day, if anything is.
+fn weigh(life: &mut Life, agent: &str, at: Ms, seq: Seq) {
+    if life
+        .days
+        .get(agent)
+        .is_some_and(|d| d.awake && (!d.tries.is_empty() || d.until >= at + HOUR))
+    {
+        let news = life.unweighed.entry(agent.into()).or_default();
+        if news.last() != Some(&seq) {
+            news.push(seq);
+        }
     }
 }
 
@@ -248,6 +262,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
 fn follow_plans(
     life: &mut Life,
     before: &Life,
+    setting: &Setting,
     (key, at): (&str, Ms),
     agent: &str,
     moves: &[PlanMove],
@@ -277,15 +292,18 @@ fn follow_plans(
     };
     d.tries
         .retain(|a| a.plan.as_ref().is_none_or(own) || now.iter().any(|b| same(a, b)));
+    d.tries.sort_by_key(|a| a.at);
+    let tries = |life: &Life| life.days.get(agent).map_or(vec![], |d| d.tries.clone());
+    let way = judge::departed(setting, before, agent, at);
     for step in now {
-        let apart = |a: &Attempt| a.until <= step.at || step.until <= a.at;
         // Where two dates collide, the day was written down with one of them.
-        if d.tries.iter().all(|a| a.plan.is_none() || apart(a)) {
-            d.tries.retain(apart);
-            d.tries.push(step);
+        if tries(life)
+            .iter()
+            .all(|a| a.plan.is_none() || apart(a, &step))
+        {
+            date(life, setting, at, agent, step, way.as_ref());
         }
     }
-    d.tries.sort_by_key(|a| a.at);
 }
 
 pub(super) fn reword(attempt: &mut Attempt, moves: &[PlanMove]) {
@@ -299,7 +317,14 @@ pub(super) fn reword(attempt: &mut Attempt, moves: &[PlanMove]) {
     }
 }
 
-fn move_shared(life: &mut Life, before: &Life, mover: &str, at: Ms, moves: &[PlanMove]) {
+fn move_shared(
+    life: &mut Life,
+    before: &Life,
+    setting: &Setting,
+    mover: &str,
+    at: Ms,
+    moves: &[PlanMove],
+) {
     for (_, d) in life.days.iter_mut().filter(|(agent, _)| *agent != mover) {
         d.tries.iter_mut().for_each(|a| reword(a, moves));
     }
@@ -323,31 +348,202 @@ fn move_shared(life: &mut Life, before: &Life, mover: &str, at: Ms, moves: &[Pla
             if let Some(d) = life.days.get_mut(agent) {
                 d.tries.retain(|a| a.plan.as_ref() != Some(id));
                 if let Some(next) = step {
-                    schedule(life, &plan.agents, agent, id, next);
+                    schedule(life, (setting, at), &plan.agents, agent, id, next);
                 }
             }
         }
     }
 }
 
-fn schedule(life: &mut Life, agents: &[AgentId], agent: &str, id: &str, step: &Next) {
+pub(super) fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
+    let i = tries.partition_point(|a| a.until <= attempt.at);
+    if attempt.at < attempt.until && tries.get(i).is_none_or(|a| attempt.until <= a.at) {
+        tries.insert(i, attempt);
+    }
+}
+
+/// Lays a day out for someone who is at `place` and free from `free` on. Dates stay where they
+/// are, with time to get there. What has no room before one comes after it. How long a date
+/// takes was never said, so it is over when they have to leave for the next thing. The date at
+/// `new` came up after the rest was planned, so nothing was meant to end it.
+pub(super) fn lay(
+    setting: &Setting,
+    (place, mut free): (&str, Ms),
+    until: Ms,
+    mut dates: Vec<Attempt>,
+    mut ordinary: Vec<Attempt>,
+    new: Option<Ms>,
+) -> Vec<Attempt> {
+    const SOON: Ms = 10 * 60_000;
+    dates.sort_by_key(|a| a.at);
+    ordinary.sort_by_key(|a| a.at);
+    let mut listed = BTreeSet::new();
+    ordinary.retain(|a| {
+        // The date itself, listed once more.
+        let date = dates.iter().any(|d| (d.at, &d.place) == (a.at, &a.place));
+        !date && listed.insert((a.at, a.place.clone(), a.what.clone()))
+    });
+    // However short an earlier layout left a date, it starts from its hour again. They leave it in
+    // time for the next one, but stay a while.
+    for i in 0..dates.len() {
+        let d = &dates[i];
+        let end = dates.get(i + 1).map_or(until, |next| {
+            let leave = next
+                .at
+                .saturating_sub(setting.travel(&d.place, &next.place));
+            leave.max(d.at.saturating_add(SOON)).min(next.at)
+        });
+        dates[i].until = d.at.saturating_add(HOUR).min(end).min(until);
+    }
+    let mut dates = dates.into_iter().peekable();
+    let mut place = place.to_owned();
+    let mut day: Vec<Attempt> = vec![];
+    for mut a in ordinary {
+        let requested = a.at..a.until;
+        let length = a.until - a.at;
+        let put_off = |a: &mut Attempt, ready: Ms| {
+            a.at = ready.div_ceil(60_000) * 60_000;
+            a.until = a.at.saturating_add(length);
+        };
+        // Another thing may have waited for the same date before it.
+        let waits = |d: &Attempt| {
+            let over = d.until.saturating_add(setting.travel(&d.place, &a.place));
+            a.at <= d.at || (new == Some(d.at) && a.at < over)
+        };
+        let mut late = day.iter().any(|d| d.plan.is_some() && waits(d));
+        if late {
+            let ready = free.saturating_add(setting.travel(&place, &a.place));
+            put_off(&mut a, ready);
+        }
+        // The date it ends, and when that would have ended.
+        let mut cut: Option<(usize, Ms)> = None;
+        // Once the way there has eaten nearly all of it, all of it comes later.
+        let begin = |a: &mut Attempt, ready: Ms| {
+            a.at = a.at.max(ready.div_ceil(60_000) * 60_000);
+            if a.until < a.at.saturating_add(length.min(SOON)) {
+                a.until = a.at.saturating_add(length);
+            }
+        };
+        while let Some(date) = dates.peek_mut() {
+            let whole = date.until;
+            let way = setting.travel(&date.place, &a.place);
+            let soon = a.at < whole.saturating_add(way);
+            if a.at <= date.at || ((late || new == Some(date.at)) && soon) {
+                let mut before = a.clone();
+                begin(
+                    &mut before,
+                    free.saturating_add(setting.travel(&place, &a.place)),
+                );
+                let leave = date
+                    .at
+                    .saturating_sub(setting.travel(&a.place, &date.place));
+                before.until = before.until.min(leave);
+                if before.until >= before.at.saturating_add(length.min(SOON)) {
+                    a = before;
+                    break;
+                }
+                // All of it comes after the date.
+                late = true;
+                put_off(&mut a, whole.saturating_add(way));
+            } else if soon {
+                // They leave in time for it, but stay a while.
+                begin(&mut a, date.at.saturating_add(SOON).saturating_add(way));
+                date.until = whole.min(a.at - way);
+            }
+            // It follows this date now, not the one before.
+            if let Some((i, until)) = cut.replace((day.len(), whole)) {
+                day[i].until = until;
+            }
+            place.clone_from(&date.place);
+            free = date.until;
+            day.extend(dates.next());
+        }
+        let ready = free.saturating_add(setting.travel(&place, &a.place));
+        begin(&mut a, ready);
+        a.until = a.until.min(until);
+        if a.at < a.until {
+            if a.until > requested.end {
+                judge::trim_at_closing(setting, &mut a, Some(requested));
+            }
+            place.clone_from(&a.place);
+            free = a.until;
+            day.push(a);
+        } else if let Some((i, until)) = cut {
+            day[i].until = until;
+            free = until;
+        }
+    }
+    day.extend(dates);
+    day
+}
+
+/// Whether two dates leave each other their whole hour, however short a layout made them.
+fn apart(a: &Attempt, b: &Attempt) -> bool {
+    a.at.abs_diff(b.at) >= HOUR
+}
+
+/// From when a day is laid out for someone on the way. They go on if the first thing is where
+/// they are going, and turn round otherwise.
+pub(super) fn sets_out(way: &judge::Way, dates: &[Attempt], ordinary: &[Attempt]) -> Ms {
+    let first = dates.iter().chain(ordinary).min_by_key(|a| a.at);
+    if first.is_some_and(|a| a.place == way.to) {
+        way.left
+    } else {
+        way.back
+    }
+}
+
+/// Puts a date into the day of someone awake. Another date in its way is gone, anything else
+/// makes room.
+fn date(
+    life: &mut Life,
+    setting: &Setting,
+    at: Ms,
+    agent: &str,
+    step: Attempt,
+    way: Option<&judge::Way>,
+) {
+    let home = setting.person(agent).map_or("", |p| &p.home);
+    let stay = life.stays.get(agent);
+    let (place, free) = stay.map_or((home, at), |s| (&s.place, s.busy_until.max(at)));
     let Some(d) = life.days.get_mut(agent) else {
+        return;
+    };
+    let (mut dates, ordinary): (Vec<_>, Vec<_>) = std::mem::take(&mut d.tries)
+        .into_iter()
+        .partition(|a| a.plan.is_some());
+    dates.retain(|a| apart(a, &step));
+    let new = Some(step.at);
+    dates.push(step);
+    let free = way.map_or(free, |w| sets_out(w, &dates, &ordinary));
+    d.tries = lay(setting, (place, free), d.until, dates, ordinary, new);
+}
+
+fn schedule(
+    life: &mut Life,
+    (setting, at): (&Setting, Ms),
+    agents: &[AgentId],
+    agent: &str,
+    id: &str,
+    step: &Next,
+) {
+    let Some(d) = life.days.get(agent) else {
         return;
     };
     if !d.awake || step.at >= d.until {
         return;
     }
     let until = step.at.saturating_add(HOUR).min(d.until);
-    d.tries.retain(|a| a.until <= step.at || a.at >= until);
-    d.tries.push(Attempt {
+    let step = Attempt {
         at: step.at,
         until,
         place: step.place.clone(),
         what: step.what.clone(),
         with: agents.iter().filter(|a| *a != agent).cloned().collect(),
         plan: Some(id.into()),
-    });
-    d.tries.sort_by_key(|a| a.at);
+    };
+    let way = judge::departed(setting, life, agent, at);
+    date(life, setting, at, agent, step, way.as_ref());
 }
 
 fn outside_at(item: &Outside) -> Ms {

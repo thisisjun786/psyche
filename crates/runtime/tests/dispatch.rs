@@ -240,14 +240,14 @@ async fn reject_whole_contribution_and_record_one_line_per_failure() {
     let instructions = host.instructing(opening(), &cancel).await;
     assert_eq!(instructions.value, None);
     assert_eq!(instructions.failures[0].reason, Reason::Oversized);
-    for _ in 0..2 {
+    for panic_reason in [Reason::Panic, Reason::Quarantined] {
         let report = host.opening(opening(), &cancel).await;
         assert_eq!(report.value, [("ok".into(), limit.clone())]);
         assert_eq!(report.failures.len(), 4);
         for (failure, (plug, reason)) in report.failures.into_iter().zip([
             ("fail", Reason::Failed),
-            ("panic", Reason::Panic),
-            ("unwind", Reason::Panic),
+            ("panic", panic_reason.clone()),
+            ("unwind", panic_reason),
             ("too-long", Reason::Oversized),
         ]) {
             assert_eq!(
@@ -440,6 +440,93 @@ async fn offset_is_sampled_at_each_dispatch() {
     assert_eq!(next.value[0].1.text, "200 Some(345)");
 }
 
+struct WorkerProbe {
+    seen: mpsc::Sender<(std::thread::ThreadId, tokio::runtime::Id)>,
+    barrier: Option<tokio::sync::Barrier>,
+}
+
+impl Plug<Opening> for WorkerProbe {
+    fn name(&self) -> &str {
+        "probe"
+    }
+    fn at<'a>(
+        &'a self,
+        _: &'a OpeningIn,
+        _: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async move {
+            let thread = std::thread::current().id();
+            self.seen
+                .send((thread, tokio::runtime::Handle::current().id()))
+                .unwrap();
+            if let Some(barrier) = &self.barrier {
+                barrier.wait().await;
+            }
+            Ok(vec![])
+        })
+    }
+}
+
+#[test]
+fn healthy_slot_reuses_its_thread_with_the_current_callers_runtime() {
+    let (seen, calls) = mpsc::channel();
+    let host = Dispatcher::new(Plugs {
+        opening: vec![Box::new(WorkerProbe {
+            seen,
+            barrier: None,
+        })],
+        ..Default::default()
+    })
+    .unwrap();
+    let mut first = None;
+    for _ in 0..8 {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let report = runtime.block_on(host.opening(opening(), &Cancel::default()));
+        assert!(report.failures.is_empty());
+        let (thread, id) = calls.try_recv().unwrap();
+        assert_eq!(id, runtime.handle().id());
+        assert_ne!(thread, std::thread::current().id());
+        assert_eq!(thread, *first.get_or_insert(thread));
+    }
+    // An idle worker still holds the probe. Dropping the slot must let
+    // the worker exit and release that last sender.
+    drop(host);
+    assert_eq!(
+        calls.recv_timeout(std::time::Duration::from_secs(2)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+}
+
+#[tokio::test]
+async fn concurrent_calls_can_exceed_the_four_idle_threads_kept_per_slot() {
+    let (seen, calls) = mpsc::channel();
+    let host = Dispatcher::new(Plugs {
+        opening: vec![Box::new(WorkerProbe {
+            seen,
+            barrier: Some(tokio::sync::Barrier::new(5)),
+        })],
+        ..Default::default()
+    })
+    .unwrap();
+    let cancel = Cancel::default();
+    let call = || host.opening(opening(), &cancel);
+    let burst = async || {
+        let (a, b, c, d, e) = tokio::join!(call(), call(), call(), call(), call());
+        for report in [a, b, c, d, e] {
+            assert!(report.failures.is_empty());
+        }
+        let threads: std::collections::HashSet<_> = calls.try_iter().map(|(id, _)| id).collect();
+        assert_eq!(threads.len(), 5);
+        threads
+    };
+    let first = burst().await;
+    let second = burst().await;
+    assert_eq!(first.intersection(&second).count(), 4);
+}
+
 struct Blocked {
     entered: tokio::sync::mpsc::UnboundedSender<Cancel>,
     release: Mutex<mpsc::Receiver<()>>,
@@ -489,8 +576,16 @@ impl Plug<ActBefore> for Blocked {
     }
 }
 
-#[tokio::test]
-async fn deadline_and_stop_leave_blocked_thread_and_quarantine_only_its_plug() {
+#[test]
+fn deadline_and_stop_leave_blocked_thread_and_quarantine_only_its_plug() {
+    // The manual clock is the only clock. Stopping must not need Tokio timers.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(check_blocked_slot());
+}
+
+async fn check_blocked_slot() {
     for stop in [false, true] {
         let (waiting, mut waits) = tokio::sync::mpsc::unbounded_channel();
         let clock = Arc::new(Manual {

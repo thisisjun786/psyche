@@ -9,7 +9,7 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-use super::{ask, bond, clock, known, ledger::*, plan, post};
+use super::{ask, bond, clock, judge, known, ledger::*, plan, post};
 use crate::draw::draft::parse;
 use contracts::run::{Asked, Runs, WorkerError};
 use serde_json::{Value, json};

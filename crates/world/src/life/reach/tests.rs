@@ -644,3 +644,46 @@ fn model_only_tail_preserves_serialized_message_bytes() {
     assert_eq!(bytes.lines().count(), 3);
     assert!(bytes[prefix.len()..].contains("Kite returned the book."));
 }
+
+#[test]
+fn whoever_is_on_the_way_is_not_said_to_be_there() {
+    let s = setting();
+    let mut life = fold(&s, &[trip(0, "Oiled the hinge.", Outcome::Went)]);
+    let now = life.now;
+    let line = |life: &Life| {
+        let text = today(&s, life, "reed").unwrap().text;
+        let line = text.lines().find(|l| l.starts_with("Now it is")).unwrap();
+        line.split_once(" and ").unwrap().1.to_owned()
+    };
+    assert_eq!(line(&life), "you are at pier.");
+    let stay = life.stays.get_mut("reed").unwrap();
+    (stay.busy_until, stay.talk_until) = (now, now);
+    let step = |place: &str, minute: u64| Attempt {
+        at: now + minute * MINUTE,
+        until: now + (minute + 30) * MINUTE,
+        place: place.into(),
+        what: "Fold paper.".into(),
+        with: vec![],
+        plan: None,
+    };
+    let way = s.travel("pier", "reed-home") / MINUTE;
+    let day = |minute| {
+        let mut life = life.clone();
+        let day = DayState {
+            day: 0,
+            awake: true,
+            until: now + 600 * MINUTE,
+            tries: vec![step("reed-home", minute)],
+        };
+        life.days.insert("reed".into(), day);
+        life
+    };
+    assert_eq!(line(&day(way + 1)), "you are at pier.");
+    assert_eq!(
+        line(&day(way)),
+        "you are on your way from pier to reed-home."
+    );
+    let mut back = day(way + 1);
+    back.stays.get_mut("reed").unwrap().back_at = now + MINUTE;
+    assert_eq!(line(&back), "you are on your way back to pier.");
+}

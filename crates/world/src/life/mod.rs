@@ -88,6 +88,7 @@ impl Life {
             bond::apply(self, &before, setting, &entry);
             known::apply(self, &before, setting, &entry);
             post::apply(self, &before, setting, &entry);
+            judge::turn_back(self, &before, setting, record.proposal.at.0);
         }
         self.seq = record.seq;
         self.now = self.now.max(record.proposal.at.0);

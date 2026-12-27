@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Note, Owner, PlugError, Quote, Ref, Seen, SourceRef, moment, record, request};
+use super::{Note, PlugError, Quote, Ref, Seen, SourceRef, record, request};
 use crate::mind::{
     claim::{Kind, Moment, Standing, Verdict},
     ports::Kept,
@@ -74,7 +74,7 @@ pub(super) struct Selection {
 }
 
 pub(super) fn select(
-    owner: &Owner,
+    (agent, person): (&str, &str),
     talks: &[super::super::follow::Talk],
     rows: &[Kept],
     ledger: &[Record],
@@ -82,7 +82,7 @@ pub(super) fn select(
     chars: usize,
     now: Moment,
 ) -> Result<Selection, PlugError> {
-    let last = talks.iter().map(|talk| moment(talk.at)).max();
+    let last = talks.iter().map(|talk| talk.at).max();
     let lines: BTreeMap<_, _> = talks
         .iter()
         .flat_map(|talk| &talk.lines)
@@ -99,7 +99,11 @@ pub(super) fn select(
                 let verdict: Verdict = serde_json::from_str(&row.proposal.body.0)
                     .map_err(|_| PlugError("invalid verdict".into()))?;
                 if let Standing::Replaces(why) = verdict.standing {
-                    changes.entry(verdict.later).or_default().push((row, why));
+                    // The proposal clock cannot represent a date before 1970.
+                    changes
+                        .entry(verdict.later)
+                        .or_default()
+                        .push((row, why, verdict.learned_at));
                 }
             }
             _ => {}
@@ -117,16 +121,14 @@ pub(super) fn select(
         let reading = c.kind == Kind::Reading;
         let changed = last.is_some_and(|cut| {
             (c.replaces.is_some() && c.learned_at > cut)
-                || edges.iter().any(|(edge, _)| moment(edge.proposal.at) > cut)
+                || edges.iter().any(|(_, _, learned_at)| *learned_at > cut)
         });
         if row.replaced_by.is_some()
             || (c.always && !standing.contains(&row.seq))
             || c.fiction
             || c.text.trim().is_empty()
-            || (reading && c.holder != owner.agent())
-            || !(c.always
-                || (reading && c.about.iter().any(|name| name == owner.person()))
-                || changed)
+            || (reading && c.holder != agent)
+            || !(c.always || (reading && c.about.iter().any(|name| name == person)) || changed)
         {
             continue;
         }
@@ -189,7 +191,7 @@ pub(super) fn select(
             .replaces
             .as_ref()
             .map(|r| r.why)
-            .or_else(|| edges.first().map(|(_, why)| *why));
+            .or_else(|| edges.first().map(|(_, why, _)| *why));
         let mut value = if c.always {
             let mut value = json!({"who":c.holder,"text":c.text});
             if c.kind != Kind::Fact {
@@ -231,7 +233,7 @@ pub(super) fn select(
         let mut sources = BTreeSet::from([record(row.seq)]);
         sources.extend(c.rests_on());
         sources.extend(source.proposal.made_from.iter().cloned());
-        for (edge, _) in edges {
+        for (edge, ..) in edges {
             sources.insert(record(edge.seq));
             sources.extend(edge.proposal.made_from.iter().cloned());
         }

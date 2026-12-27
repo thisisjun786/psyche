@@ -374,16 +374,25 @@ impl Store for Counted {
 }
 
 fn fixture<M: Model + 'static>(path: &Path, script: M, ask: bool) -> (Parts, Arc<M>, Arc<Counts>) {
+    fixture_with_store(path, script, ask, std::convert::identity)
+}
+
+fn fixture_with_store<M: Model + 'static, S: Store + 'static>(
+    path: &Path,
+    script: M,
+    ask: bool,
+    wrap: fn(Counted) -> S,
+) -> (Parts, Arc<M>, Arc<Counts>) {
     let model = Arc::new(script);
     let counts = Arc::new(Counts::default());
     let journal = path.to_owned();
     let counter = counts.clone();
     let store = move |_: &SessionKey| {
         let file = FileStore::open(&journal).map_err(|e| StoreError::Unsure(e.to_string()))?;
-        Ok(Counted {
+        Ok(wrap(Counted {
             file,
             counts: counter.clone(),
-        })
+        }))
     };
     let mut parts = Parts::new(model.clone(), Gate::new(Box::new(Policy { ask })), store);
     parts.hands = Some(Arc::new(Hands {

@@ -105,6 +105,7 @@
     },
     "Cancel": {
       "fields": {
+        "cancelled": "()",
         "is_cancelled": "bool"
       }
     },

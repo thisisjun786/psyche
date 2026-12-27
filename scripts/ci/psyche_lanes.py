@@ -86,6 +86,7 @@ POSTGRES_PREFIXES: tuple[str, ...] = (
     "crates/seat-pg/",
     "crates/recall-pg/",
     "crates/cognition/",
+    "crates/mind-cli/",
     "tests/seat-kit/",
     *TOOLCHAIN_WIDE_FILES,
     *WIDE_PATHS,

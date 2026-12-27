@@ -242,7 +242,14 @@ async fn exercise(format: Format, result: ActResult, how: Outcome, text: &str) {
         finished: Arc::default(),
         result,
     });
-    let original = run_cut(&path, How::Create, &model, &worker).await;
+    // Give each disk-backed replay the same watchdog as the original run.
+    // A longer journal can have more crash boundaries to exercise.
+    let original = timeout(
+        Duration::from_secs(5),
+        run_cut(&path, How::Create, &model, &worker),
+    )
+    .await
+    .expect("initial cut timed out");
     let journal = fs::read_to_string(path).unwrap();
     let batches: Vec<_> = journal.split_inclusive('\n').collect();
     let gone = batches
@@ -261,7 +268,13 @@ async fn exercise(format: Format, result: ActResult, how: Outcome, text: &str) {
     for end in gone..=gone + checked {
         let crash = dir.path().join(format!("cut-{end}"));
         fs::write(&crash, batches[..=end].concat()).unwrap();
-        histories.push(run_cut(&crash, How::Resume, &model, &worker).await);
+        let replay = timeout(
+            Duration::from_secs(5),
+            run_cut(&crash, How::Resume, &model, &worker),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("replay timed out after batch {end}"));
+        histories.push(replay);
     }
     assert_eq!(worker.counts.releases.load(SeqCst), 1);
     assert_eq!(worker.counts.checks.load(SeqCst), 0);
@@ -313,14 +326,8 @@ async fn immediate_preserves_an_outward_result_already_returned_by_finish() {
                 "sent «redacted-secret» [limit]",
             ),
         ] {
-            // Await each case before starting the next one's disk deadline.
             let start = std::time::Instant::now();
-            let case = tokio::spawn(async move {
-                timeout(Duration::from_secs(5), exercise(format, result, how, text))
-                    .await
-                    .unwrap();
-            })
-            .await;
+            let case = tokio::spawn(exercise(format, result, how, text)).await;
             eprintln!("known_cut {format:?} {name} {:?}", start.elapsed());
             if case.is_err() {
                 failures.push((format, name));

@@ -293,14 +293,9 @@ async fn interruptible<T>(
     op: impl Future<Output = reqwest::Result<T>>,
     reason: &mut Option<&'static str>,
 ) -> Result<T, ModelError> {
-    let cancelled = async {
-        while !cancel.is_cancelled() {
-            tokio::time::sleep(Duration::from_millis(20)).await
-        }
-    };
     tokio::select! {
         biased;
-        ()=cancelled=>Err(ModelError::Cancelled),
+        () = cancel.cancelled() => Err(ModelError::Cancelled),
         result = tokio::time::timeout(SILENCE, op) => match result {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(error)) => Err(transport_error(error, reason)),

@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use std::io::Write;
+#[path = "../common/write_order.rs"]
+mod write_order;
+pub(super) use write_order::AFTER_APPEND;
+use write_order::WriteOrder;
 
 #[derive(Clone)]
 pub(super) struct Factory {
     dir: PathBuf,
-    kill: Option<usize>,
-    writes: Arc<Mutex<usize>>,
+    turns: WriteOrder,
     script: Arc<model::Script>,
 }
 impl Factory {
     pub fn new(dir: &Path, kill: Option<usize>, script: Arc<model::Script>) -> Self {
         Self {
             dir: dir.into(),
-            kill,
-            writes: Arc::default(),
+            turns: WriteOrder::new(dir, kill),
             script,
         }
     }
@@ -44,10 +46,9 @@ impl Store for Disk {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
-            let seq = self.file.append(w, after, lines).await?;
             let f = &self.factory;
-            let mut count = f.writes.lock().unwrap();
-            *count += 1;
+            f.turns.before(self.root).await;
+            let seq = self.file.append(w, after, lines).await?;
             let mut labels = vec![];
             for line in lines {
                 let raw: serde_json::Value = serde_json::from_str(&line.0).unwrap();
@@ -116,8 +117,12 @@ impl Store for Disk {
                 labels.join("+")
             )
             .unwrap();
-            if f.kill == Some(*count) {
-                std::process::exit(86);
+            f.turns.after(self.root);
+            // A child write can fall between authorization and the shell's
+            // launch receipt. Crash there before spawning the waiting shell,
+            // just as we do when crashing at the authorization itself.
+            if self.root && f.script.scene == Scene::Shell && labels.iter().any(|l| l == "begin") {
+                f.turns.before(true).await;
             }
             Ok(seq)
         })

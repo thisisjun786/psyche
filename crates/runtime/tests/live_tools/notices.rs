@@ -15,9 +15,12 @@ struct Heard {
     broken: bool,
 }
 impl Heard {
-    fn say(&self, line: String) {
+    fn say(&self, line: String) -> Result<(), PlugError> {
         self.log.lock().unwrap().push(line);
-        assert!(!self.broken, "a plug that fails after it was told");
+        if self.broken {
+            return Err(PlugError("failed after it was told".into()));
+        }
+        Ok(())
     }
     fn take(&self) -> Vec<String> {
         std::mem::take(&mut self.log.lock().unwrap())
@@ -38,8 +41,8 @@ impl Plug<StoppedOutlet> for Heard {
     }
     fn at<'a>(&'a self, input: &'a StoppedIn, _: &'a Cx) -> BoxFuture<'a, Result<(), PlugError>> {
         assert_eq!((&input.owner, &input.session), (&key().owner, &key().name));
-        self.say(format!("stopped {}", input.confirmed));
-        Box::pin(async { Ok(()) })
+        let told = self.say(format!("stopped {}", input.confirmed));
+        Box::pin(async { told })
     }
 }
 impl Plug<Uncertain> for Heard {
@@ -49,8 +52,8 @@ impl Plug<Uncertain> for Heard {
     fn at<'a>(&'a self, input: &'a UncertainIn, _: &'a Cx) -> BoxFuture<'a, Result<(), PlugError>> {
         assert_eq!((&input.owner, &input.session), (&key().owner, &key().name));
         assert_eq!(input.args.0, ARGS);
-        self.say(format!("uncertain {} {}", input.tool, input.call_id));
-        Box::pin(async { Ok(()) })
+        let told = self.say(format!("uncertain {} {}", input.tool, input.call_id));
+        Box::pin(async { told })
     }
 }
 impl Plug<Ended> for Heard {

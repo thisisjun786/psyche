@@ -13,13 +13,6 @@ struct Changes {
     times: Vec<Ms>,
 }
 
-fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
-    let i = tries.partition_point(|a| a.until <= attempt.at);
-    if attempt.at < attempt.until && tries.get(i).is_none_or(|a| attempt.until <= a.at) {
-        tries.insert(i, attempt);
-    }
-}
-
 /// What someone does or is after. The notes on written days are for reading only.
 fn plain(value: &Value) -> Option<String> {
     text(value)
@@ -89,6 +82,9 @@ impl Day<'_> {
 
     /// Whether they can still get there from where they are now.
     fn reaches(&self, next: &Next) -> bool {
+        if let Some(way) = self.way().filter(|w| w.to == next.place) {
+            return next.at >= way.there;
+        }
         let (here, free) = self.here();
         next.at >= free.saturating_add(self.setting.travel(here, &next.place))
     }
@@ -105,7 +101,7 @@ impl Day<'_> {
                 && a.at >= self.at
             {
                 a.until = a.until.min(self.until());
-                insert(&mut tries, a);
+                clock::insert(&mut tries, a);
             }
         }
         tries
@@ -213,30 +209,6 @@ impl Day<'_> {
         steps
     }
 
-    /// Leaves time to get from one place to the next. Dated steps stay where they are.
-    fn paced(&self, tries: Vec<Attempt>) -> Vec<Attempt> {
-        let (mut place, mut free) = self.here();
-        let mut day: Vec<Attempt> = vec![];
-        for (i, a) in tries.iter().enumerate() {
-            let mut a = a.clone();
-            if a.plan.is_none() {
-                let ready = free.saturating_add(self.setting.travel(place, &a.place));
-                a.at = a.at.max(ready.div_ceil(MINUTE) * MINUTE);
-                if let Some(b) = tries.get(i + 1).filter(|b| b.plan.is_some()) {
-                    let leave = b.at.saturating_sub(self.setting.travel(&a.place, &b.place));
-                    a.until = a.until.min(leave);
-                }
-                if a.at >= a.until {
-                    continue;
-                }
-            }
-            free = a.until;
-            day.push(a);
-            place = &tries[i].place;
-        }
-        day
-    }
-
     pub(super) fn schedule(&self, input: &Value, answer: &Value) -> Result<Body, WorkerError> {
         let mut done = Changes::default();
         // Letting go of one plan makes room for another, in whatever order they were written.
@@ -252,7 +224,7 @@ impl Day<'_> {
             .collect();
         let mut tries = self.promised(&done.plans);
         for a in self.dated(&plans) {
-            insert(&mut tries, a);
+            clock::insert(&mut tries, a);
         }
         for change in self.reworded(answer, &done) {
             let change = std::slice::from_ref(&change);
@@ -260,15 +232,21 @@ impl Day<'_> {
             plans.extend_from_slice(change);
         }
         let people = self.people();
-        let mut ordinary: Vec<_> = items(answer, "tries")
+        let ordinary: Vec<_> = items(answer, "tries")
             .iter()
             .filter_map(|v| self.ordinary(v, &people))
             .collect();
-        ordinary.sort_by_key(|a| a.at);
-        for a in ordinary {
-            insert(&mut tries, a);
-        }
-        let tries = self.paced(tries);
+        let (place, free) = self.here();
+        let way = self.way();
+        let free = way.map_or(free, |w| clock::sets_out(&w, &tries, &ordinary));
+        let tries = clock::lay(
+            self.setting,
+            (place, free),
+            self.until(),
+            tries,
+            ordinary,
+            None,
+        );
         let read: Vec<_> = items(input, "posts")
             .iter()
             .filter_map(|v| v["seq"].as_u64())

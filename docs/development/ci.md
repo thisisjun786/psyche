@@ -6,6 +6,7 @@
 | --- | --- |
 | **Checks** | The scripts in `scripts/ci/` that can run here, and their tests |
 | **Rust** | Format, Clippy and tests for the root workspace and `tests/icarus-replay/` |
+| **PostgreSQL seat** | Storage and recall checks, including conversation order after the memory CLI withdraws a line and restarts |
 | **Toolbox** | Tests of the skills |
 
 Every push has its own run. A newer commit to a pull request replaces its previous run.

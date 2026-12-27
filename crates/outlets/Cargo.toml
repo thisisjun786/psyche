@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-psyche-types = { path = "../types" }
+psyche-types = { path = "../types", features = ["std"] }
 
 [dev-dependencies]
 serde = "1"

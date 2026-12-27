@@ -342,3 +342,46 @@ assert_eq!(receive(&mut line).unwrap(), Some(Ok(Request::Status { id: 7 })));
 To register engine plugs before the caller and folder contributions, pass
 the ordered collection to [`assemble`](src/assembly.rs). See the
 [plug examples](tests/assembly.rs) for both opening outlets.
+
+## Paired memory evaluation
+
+Run these from the workspace root. Each writes a JSON report to stdout.
+The default uses no credentials or network and runs in the workspace test suite.
+
+```sh
+cargo run --locked -p psyche-core --example memory-eval
+cargo run --locked -p psyche-core --example memory-eval -- --live
+```
+
+Live mode makes two calls per arm and question to Experiential
+(`deepseek-flash-latest`, high reasoning, 2,048 output tokens per call).
+It uses Python 3 with `EXPERIENTIAL_API_KEY`, or PyYAML and the matching
+Experiential provider in `~/.omp/agent/models.yml`. It retries a temporary
+failure once. Keep credentials out of commands and reports.
+
+The [four original cases](evaluation/cases.rs) cover Korean correction twins,
+a LongMemEval-style update and a LoCoMo-style recurring activity. They are
+smoke checks, not results on the public datasets. Both arms reopen identical
+Moirai histories. The baseline reads standing facts at opening. The candidate
+retrieves by question. Both receive the same peer card and memory byte limit.
+The first call derives findings with source IDs. The second uses those findings
+to answer and propose actions. A temporary local sandbox saves the plan and
+reservation and logs denied sends. No real booking or delivery occurs.
+
+The report joins retrieved and injected IDs to findings and final citations.
+Evidence recall counts retrieved gold IDs over all gold IDs. Error rate counts
+wrong cases over all assigned cases. Unknown usage and a drop rate without
+a passing baseline are null. An incomplete pair is inconclusive and cannot
+earn a gain. A faulty judge, incomplete pair, failed candidate or regression
+exits nonzero. Only live improvements recommend a single method for all tiers.
+For historical context, append `--other-tier FILE` to `--live`. Supply a JSON
+object mapping every case ID to two booleans in baseline, candidate order.
+Higher-tier losses stay visible without changing the choice.
+
+Use `--runtimes PI_ADAPTER ICARUS_ADAPTER` in place of `--live` to time two
+trusted local executables against the same question-based recall. Each reads
+one JSON object with `system`, `user` and `settings` on stdin. It must apply the
+listed model settings, bound its own runtime and return a JSON object with
+`content` (string) and `tokens` (integer or null) on stdout. Exit 75 signals a
+temporary failure. Timing includes process startup and retries. The harness
+does not install the runtimes or verify an external adapter's model choice.

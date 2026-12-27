@@ -386,7 +386,7 @@ impl Driver {
                 }
                 let outcome = self
                     .workers
-                    .as_ref()
+                    .as_mut()
                     .ok_or(Error::Invalid("missing recovery adapter"))?
                     .check(&mut self.session, a)
                     .await?;

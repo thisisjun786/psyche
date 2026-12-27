@@ -4,7 +4,7 @@ use psyche_record::{
     Begun, Session, Store,
     tools::{Effect, Identity, LaunchError, Launched, Reopened, Tools},
 };
-use psyche_types::{Act, ActResult, Entry, Item, events::Event};
+use psyche_types::{Act, ActResult, Entry, Item, Json, RunId, SessionKey, events::Event};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     future::pending,
@@ -25,6 +25,7 @@ pub(super) struct Workers {
     stopped: Vec<(Option<Identity>, Act, ActResult)>,
     uncertain: Vec<Identity>,
     descendants: Vec<Launched>,
+    launches: LaunchIndex,
 }
 
 impl Workers {
@@ -39,6 +40,7 @@ impl Workers {
             stopped: Vec::new(),
             uncertain: Vec::new(),
             descendants: Vec::new(),
+            launches: LaunchIndex::default(),
         }
     }
 
@@ -169,7 +171,7 @@ impl Workers {
         session: &mut Session<super::Journal>,
         acts: &[Act],
     ) -> Result<(), super::Error> {
-        for (index, receipt) in launches(session, Scope::Acts(acts))? {
+        for (index, receipt) in self.launches.acts(session, acts)? {
             if let Some(i) = self.uncertain.iter().position(|id| *id == receipt.identity) {
                 self.watch(session, index, receipt).await?;
                 self.uncertain.swap_remove(i);
@@ -183,7 +185,7 @@ impl Workers {
         session: &Session<S>,
         acts: &[Act],
     ) -> Result<bool, StoreError> {
-        for (_, receipt) in launches(session, Scope::Acts(acts))? {
+        for (_, receipt) in self.launches.acts(session, acts)? {
             if !self.uncertain.contains(&receipt.identity) {
                 self.uncertain.push(receipt.identity);
             }
@@ -226,20 +228,15 @@ impl Workers {
     // Called after reconcile succeeds. Only record can issue the Gone
     // capability, and it verifies absence again before asking about effects.
     pub(super) async fn check<S: Store>(
-        &self,
+        &mut self,
         session: &mut Session<S>,
         act: Act,
     ) -> Result<Effect, StoreError> {
-        let Some((index, _)) = launches(session, Scope::Acts(&[act]))?.pop() else {
+        let Some((index, _)) = self.launches.acts(session, &[act])?.pop() else {
             return Ok(Effect::DidNotHappen);
         };
         session.recover(&*self.tools, index).await
     }
-}
-
-enum Scope<'a> {
-    Acts(&'a [Act]),
-    Unconfirmed(&'a mut HashSet<usize>),
 }
 
 const UNCONFIRMED: &str = "An earlier command could not be confirmed as ended.";
@@ -269,9 +266,15 @@ pub(super) async fn settle(
         }
     }
     let mut reconciled = false;
-    let mut watched = HashSet::new();
     let mut left = Vec::new();
-    for (index, receipt) in launches(session, Scope::Unconfirmed(&mut watched))? {
+    // Without an adapter there is no index to keep, but an open launch in
+    // the journal must still be found and refused below.
+    let mut fresh = LaunchIndex::default();
+    let launches = workers
+        .as_deref_mut()
+        .map_or(&mut fresh, |workers| &mut workers.launches);
+    let (open, watched) = launches.unconfirmed(session)?;
+    for (index, receipt) in open {
         let after = |seq: &u64| *seq > index as u64;
         let tracked = watched.contains(&index);
         if !tracked
@@ -371,60 +374,150 @@ pub(super) fn cut_output(session: &Session<super::Journal>, id: u64) -> Option<S
     })
 }
 
-// An unfinished read can have several launches across openings. Validate
-// session ownership before passing any recorded identity to the adapter.
-fn launches<S: Store>(
-    session: &Session<S>,
-    mut scope: Scope<'_>,
-) -> Result<Vec<(usize, Launched)>, StoreError> {
-    let key = session.key();
-    let owner = serde_json::json!({
-        "product": key.owner.product(),
-        "person": key.owner.person(),
-        "agent": key.owner.agent(),
-        "name": key.name,
-    });
-    let mut found: Vec<(usize, Launched)> = Vec::new();
-    for (index, line) in session.read().iter().enumerate() {
-        let damaged = || StoreError::Damaged {
-            seq: index as u64 + 1,
-        };
+// Launches no mark has settled, and the journal indexes under a survivor mark.
+type Open = (Vec<(usize, Launched)>, HashSet<usize>);
+
+// Launch receipts and recovery marks read so far from one run's journal.
+// An unfinished read can have several launches across openings.
+#[derive(Clone, Default)]
+struct LaunchIndex {
+    // The driver reopens the session only to enter another run. Reopening can
+    // drop a damaged tail, so nothing read before it may be reused.
+    source: Option<(SessionKey, RunId)>,
+    scanned: usize,
+    // Every receipt stays here with its journal index. Effect checks still
+    // need the original after a successful recovery settles it.
+    all: Vec<(usize, Launched)>,
+    // Positions in `all` that no later mark has settled.
+    open: Vec<usize>,
+    // Journal indexes of launches with a survivor mark.
+    watched: HashSet<usize>,
+    // An unreadable survivor mark damages recovery, but not a lookup by act.
+    bad_mark: Option<u64>,
+}
+
+impl LaunchIndex {
+    fn acts<S: Store>(
+        &mut self,
+        session: &Session<S>,
+        acts: &[Act],
+    ) -> Result<Vec<(usize, Launched)>, StoreError> {
+        self.scan(session.key(), session.run(), session.read())?;
+        Ok(self.matching(session.run(), acts))
+    }
+
+    fn unconfirmed<S: Store>(&mut self, session: &Session<S>) -> Result<Open, StoreError> {
+        let scan = self.scan(session.key(), session.run(), session.read());
+        self.recovery(scan)
+    }
+
+    fn matching(&self, run: RunId, acts: &[Act]) -> Vec<(usize, Launched)> {
+        self.all
+            .iter()
+            .filter(|(_, receipt)| {
+                receipt.run == run
+                    && acts
+                        .iter()
+                        .any(|a| a.id == receipt.act && a.rev == receipt.revision)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn recovery(&self, scan: Result<(), StoreError>) -> Result<Open, StoreError> {
+        // A scan stops at damage, so a bad mark always precedes its error.
+        if let Some(seq) = self.bad_mark {
+            return Err(StoreError::Damaged { seq });
+        }
+        scan?;
+        let open = self.open.iter().map(|at| self.all[*at].clone()).collect();
+        Ok((open, self.watched.clone()))
+    }
+
+    // Validate session ownership before passing any recorded identity to the
+    // adapter. Damage leaves `scanned` at its line, so every later query
+    // reports the same line again.
+    fn scan(&mut self, key: &SessionKey, run: RunId, lines: &[Json]) -> Result<(), StoreError> {
+        if self.scanned > lines.len()
+            || self
+                .source
+                .as_ref()
+                .is_none_or(|(prior, id)| prior != key || *id != run)
+        {
+            *self = Self {
+                source: Some((key.clone(), run)),
+                ..Self::default()
+            };
+        }
+        if self.scanned == lines.len() {
+            return Ok(());
+        }
+        let owner = serde_json::json!({
+            "product": key.owner.product(),
+            "person": key.owner.person(),
+            "agent": key.owner.agent(),
+            "name": key.name,
+        });
+        for (index, line) in lines.iter().enumerate().skip(self.scanned) {
+            self.read_line(&owner, index, line)?;
+            self.scanned = index + 1;
+        }
+        Ok(())
+    }
+
+    fn read_line(
+        &mut self,
+        owner: &serde_json::Value,
+        index: usize,
+        line: &Json,
+    ) -> Result<(), StoreError> {
+        let seq = index as u64 + 1;
+        let damaged = || StoreError::Damaged { seq };
         let mut entry: serde_json::Value = serde_json::from_str(&line.0).map_err(|_| damaged())?;
-        // A successful recovery settles all earlier receipts. Keep them for
-        // effect checks, which still need the original durable launch index.
-        let Some(raw) = entry.get_mut("launched") else {
-            if let Scope::Unconfirmed(watched) = &mut scope
-                && entry["session"] == owner
-            {
-                match entry["note"].as_str() {
-                    Some("workers gone") => {
-                        found.clear();
-                        watched.clear();
+        if let Some(raw) = entry.get_mut("launched") {
+            let receipt: Launched = serde_json::from_value(raw.take()).map_err(|_| damaged())?;
+            if entry["session"] != *owner {
+                return Err(damaged());
+            }
+            self.open.push(self.all.len());
+            self.all.push((index, receipt));
+            return Ok(());
+        }
+        if entry["session"] != *owner {
+            return Ok(());
+        }
+        match entry["note"].as_str() {
+            // A successful recovery settles all earlier receipts.
+            Some("workers gone") => {
+                self.open.clear();
+                self.watched.clear();
+            }
+            Some("parked") => {
+                let Self {
+                    all, open, watched, ..
+                } = self;
+                open.retain(|at| {
+                    let (launch, receipt) = &all[*at];
+                    watched.contains(launch) || entry["run"] != receipt.run.0
+                });
+            }
+            Some(note) => {
+                if let Some(launch) = note.strip_prefix("survivor ") {
+                    match launch.parse() {
+                        Ok(launch) => {
+                            self.watched.insert(launch);
+                        }
+                        Err(_) => {
+                            self.bad_mark.get_or_insert(seq);
+                        }
                     }
-                    Some(note) if note.starts_with("survivor ") => {
-                        watched.insert(note["survivor ".len()..].parse().map_err(|_| damaged())?);
-                    }
-                    Some("parked") => {
-                        found.retain(|(i, r)| watched.contains(i) || entry["run"] != r.run.0)
-                    }
-                    _ => {}
                 }
             }
-            continue;
-        };
-        let receipt: Launched = serde_json::from_value(raw.take()).map_err(|_| damaged())?;
-        if entry["session"] != owner {
-            return Err(damaged());
+            None => {}
         }
-        if let Scope::Acts(acts) = scope
-            && (receipt.run != session.run()
-                || !acts
-                    .iter()
-                    .any(|a| a.id == receipt.act && a.rev == receipt.revision))
-        {
-            continue;
-        }
-        found.push((index, receipt));
+        Ok(())
     }
-    Ok(found)
 }
+
+#[cfg(test)]
+mod tests;

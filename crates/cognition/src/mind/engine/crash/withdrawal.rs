@@ -50,6 +50,37 @@ fn advance(seat: &Seat, worker: &Engine) {
 }
 
 #[test]
+fn opening_keeps_a_reading_about_the_confirmed_person_label() {
+    use crate::mind::claim::{Claim, Kind};
+    use psyche_outlets::outlets::{Opening, OpeningIn};
+    let (_dir, seat, worker) = setup();
+    let worker = worker.with_person_label(owner(), "Mira".into());
+    advance(&seat, &worker);
+    let mut claim: Claim = serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
+    claim.kind = Kind::Reading;
+    claim.holder = owner().agent().into();
+    claim.about = vec!["Mira".into()];
+    claim.text = "Mira likes cats".into();
+    let reading = super::super::ledger::claim_record(&claim);
+    let step = super::super::step(&owner(), "think/1/label/1".into(), claim.rests_on());
+    write(&seat, step, vec![reading]);
+    let input = OpeningIn {
+        owner: owner(),
+        session: "label".into(),
+    };
+    let cx = Cx {
+        now: NOW,
+        utc_offset_min: None,
+        deadline: At(4000),
+        cancel: Cancel::default(),
+    };
+    let notes = block(Plug::<Opening>::at(&worker, &input, &cx)).unwrap();
+    assert_eq!(notes.len(), 1);
+    let data: serde_json::Value = serde_json::from_str(&notes[0].text).unwrap();
+    assert_eq!(data["memory_data"][0]["text"], "Mira likes cats");
+}
+
+#[test]
 fn opening_counts_whole_unicode_entries_and_only_marks_delivered_ranges() {
     use crate::mind::claim::{Claim, Kind};
     use psyche_outlets::outlets::{Opening, OpeningIn};

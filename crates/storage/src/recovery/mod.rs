@@ -197,7 +197,7 @@ impl Plan {
         let manifest = self.inspect(set, &guard).await?;
         let trial = empty.transaction().await?;
         self.load(&trial, set, &manifest, &guard).await?;
-        self.compare(&trial, &manifest).await?;
+        self.compare(&trial, &manifest, Some(&live)).await?;
         let trial_files = set.with_file_name(format!("trial-{}", uuid::Uuid::new_v4()));
         self.restore_files(&trial, set, &trial_files).await?;
         tokio::fs::remove_dir_all(trial_files).await?;

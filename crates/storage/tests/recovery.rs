@@ -621,3 +621,67 @@ async fn database_only_backup_restores_from_a_separate_parent_directory() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn rehearsal_accepts_only_the_copies_removed_by_a_committed_withdrawal() {
+    databases(check_withdrawn_rehearsal).await;
+}
+
+async fn check_withdrawn_rehearsal(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    log.withdraw(&log.id().to_string(), "one", "message")
+        .unwrap();
+    source
+        .execute(
+            include_str!("../../seat-pg/src/withdraw.sql"),
+            &[&1i64, &"message"],
+        )
+        .await
+        .unwrap();
+    // The seat has erased the originals. Product copies may still await cleanup.
+    target
+        .batch_execute(
+            "CREATE FUNCTION app.drift() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN UPDATE app.chat SET body='unrelated change' WHERE seat=2; RETURN OLD; END $$;
+         CREATE TRIGGER drift AFTER DELETE ON app.chat FOR EACH ROW EXECUTE FUNCTION app.drift()",
+        )
+        .await
+        .unwrap();
+    let result: Result<(), Error> = plan()
+        .upgrade(
+            &mut source,
+            &mut target,
+            &files,
+            &dir.0.join("drift"),
+            &log,
+            async |_| panic!("changed surviving conversation admitted"),
+        )
+        .await;
+    assert!(matches!(result, Err(Error::Mismatch(name)) if name == "app.chat"));
+    target
+        .batch_execute("DROP TRIGGER drift ON app.chat")
+        .await
+        .unwrap();
+    plan()
+        .upgrade(
+            &mut source,
+            &mut target,
+            &files,
+            &dir.0.join("clean"),
+            &log,
+            async |tx| {
+                tx.execute("UPDATE app.work SET progress=40", &[]).await?;
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        source
+            .query_one("SELECT progress FROM app.work", &[])
+            .await
+            .unwrap()
+            .get::<_, i32>(0),
+        40
+    );
+}

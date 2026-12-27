@@ -37,6 +37,13 @@ pub(super) async fn check_records(tx: &Transaction<'_>) -> Result<()> {
 }
 
 impl Table {
+    fn follows_source(&self) -> bool {
+        matches!(
+            self.role,
+            Some(Role::Conversation | Role::Derived | Role::Files)
+        )
+    }
+
     pub fn path(&self, set: &Path) -> std::path::PathBuf {
         set.join(format!("{}.copy", self.name))
     }
@@ -62,9 +69,9 @@ impl Table {
         ).await?;
         let columns: &str = row.try_get(0)?;
         let file = File::create_new(self.path(dest)).await?;
-        let data = self.copy(tx, columns, Some(file)).await?;
+        let data = self.copy(tx, columns, "", Some(file)).await?;
         let rows = if row.get::<_, bool>(1) {
-            self.copy(tx, "t.*", None).await?
+            self.copy(tx, "t.*", "", None).await?
         } else {
             data
         };
@@ -75,10 +82,11 @@ impl Table {
         &self,
         tx: &Transaction<'_>,
         columns: &str,
+        filter: &str,
         mut file: Option<File>,
     ) -> Result<Sha256> {
         let sql = format!(
-            "COPY (SELECT {columns} FROM {} AS t ORDER BY t::text COLLATE \"C\") TO STDOUT",
+            "COPY (SELECT {columns} FROM {} AS t {filter} ORDER BY t::text COLLATE \"C\") TO STDOUT",
             self.name
         );
         let rows = tx.copy_out(&*sql).await?;
@@ -162,9 +170,20 @@ impl Plan {
         &self,
         tx: &Transaction<'_>,
         manifest: &super::archive::Manifest,
+        live: Option<&Transaction<'_>>,
     ) -> Result<()> {
         for (t, part) in self.0.iter().zip(&manifest.tables) {
-            if t.copy(tx, "t.*", None).await? != part.rows {
+            // Before replay every byte must match the archive. After replay
+            // derive the expected survivors independently on the frozen source.
+            // A target trigger changing another conversation must still fail.
+            let expected = if let Some(source) = live.filter(|_| t.follows_source()) {
+                let surviving = "WHERE NOT EXISTS (SELECT FROM psyche_seat.sources s
+                    WHERE s.seat=t.seat AND s.id=t.source AND s.fallen IS NOT NULL)";
+                t.copy(source, "t.*", surviving, None).await?
+            } else {
+                part.rows
+            };
+            if t.copy(tx, "t.*", "", None).await? != expected {
                 return Err(Error::Mismatch(t.name.clone()));
             }
         }
@@ -203,7 +222,7 @@ impl Plan {
         for t in &self.0 {
             t.restart_sequences(tx).await?;
         }
-        self.compare(tx, manifest).await?;
+        self.compare(tx, manifest, None).await?;
         if self.objects(tx).await? != manifest.objects {
             return Err(Error::Mismatch("object references".into()));
         }
@@ -240,12 +259,7 @@ impl Plan {
             )
             .await?;
         }
-        let copies = self.0.iter().filter(|t| {
-            matches!(
-                t.role,
-                Some(Role::Conversation | Role::Derived | Role::Files)
-            )
-        });
+        let copies = self.0.iter().filter(|t| t.follows_source());
         for t in copies.clone().rev() {
             let name = &t.name;
             tx.execute(

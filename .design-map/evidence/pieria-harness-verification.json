@@ -2,7 +2,7 @@
   "ref": "harness-instruction-and-eval-study",
   "kind": "Runtime, wire and live role checks",
   "date": "2026-12-28",
-  "finding": "Empty-instruction runs enforced action and artifact checks. Two products selected separate procedures. Restricted workers saw only kit tools. Across three turns in both formats, skill, mode, path, recall, question and tool events changed no prefix byte or key. One-byte controls differed. cl100k_base counted 156 shared, 377 work-on/code and 369 code worker tokens.",
+  "finding": "Empty-instruction runs enforced action and artifact checks. Two products selected separate procedures. Workers saw only kit tools and retained their prefix across restart. Across three turns in both formats, skill, mode, path, recall, question and tool events changed no prefix byte or key. One-byte controls differed. cl100k_base counted 156 shared, 377 work-on/code and 369 code worker tokens.",
   "takeaway": "Pin compatible procedures at opening and append requested skills and mode changes to history.",
   "avoid": "Do not infer cache hits or quality improvements from stable bytes or prompt size.",
   "limit": "One synthetic question per role on experiential deepseek-flash-latest at high effort with no tools. The assistant, support agent and villager stayed on topic. No provider hit rate or paired win was measured."

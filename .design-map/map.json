@@ -1139,9 +1139,9 @@
         338
       ],
       "proof": {
-        "commit": "ac5b39009e174a37b895bc23a0aeed69b8dc0886",
+        "commit": "f2139a40799fa42fb4d554c03972a459862a78aa",
         "checked_at": "2026-12-28",
-        "evidence": "2553 workspace and 20 doc tests passed. Both wire formats kept identical prefix bytes and keys. Three live non-coding samples stayed on task. Upgrade replay and 80 workflow combinations passed."
+        "evidence": "2616 workspace and 20 doc tests passed. Both formats kept prefix bytes and keys, even after worker recovery. Three live roles stayed on task. Upgrade replay and 80 workflow combinations passed."
       }
     },
     {

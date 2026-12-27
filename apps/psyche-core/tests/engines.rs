@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+#[path = "engines/cradle_memory.rs"]
+mod cradle_memory;
 #[path = "engines/product.rs"]
 mod product;
 mod support;

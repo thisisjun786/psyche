@@ -6,6 +6,7 @@ use psyche_runtime::{
     drive::{Disposition, DriverSeat},
 };
 use psyche_types::{At, Json, Owner, SourceRef};
+use std::sync::Arc;
 use tokio::{
     sync::Mutex,
     time::{Duration, timeout},
@@ -21,6 +22,7 @@ mod sources;
 
 type Result<T> = std::result::Result<T, Unsure>;
 type Policy = dyn Fn(&str, &Owner, &str) -> bool + Send + Sync;
+type WithdrawalLog = dyn Fn(&str, &str, &str) -> std::io::Result<()> + Send + Sync;
 
 /// One connection per handle. Independent handles coordinate in PostgreSQL.
 pub struct PostgresSeat {
@@ -29,6 +31,7 @@ pub struct PostgresSeat {
     id: i64,
     journal: Option<Journal>,
     allows: Box<Policy>,
+    withdrawal_log: Option<Arc<WithdrawalLog>>,
 }
 
 // Keep diagnostics useful without exposing configuration, keys or record bodies.
@@ -119,6 +122,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/002.sql"),
     include_str!("../migrations/003.sql"),
     include_str!("../migrations/004.sql"),
+    include_str!("../migrations/005.sql"),
 ];
 
 async fn migrate(tx: &Transaction<'_>) -> Result<()> {
@@ -191,7 +195,32 @@ enum Open<'a> {
     Resume(Journal),
 }
 
+enum WriteLock {
+    Seat,
+    RecoveryThenSeat,
+}
+
 impl PostgresSeat {
+    /// Run the seat migrations on a fresh recovery target without creating a seat.
+    pub async fn prepare(config: Config) -> Result<()> {
+        let mut session = connect(&config).await?;
+        let tx = begin(&mut session.client).await?;
+        migrate(&tx).await?;
+        let occupied: bool = tx
+            .query_one(
+                "SELECT EXISTS (SELECT FROM psyche_seat.seats)
+                     OR EXISTS (SELECT FROM psyche_seat.recovery)",
+                &[],
+            )
+            .await
+            .map_err(db)?
+            .get(0);
+        if occupied {
+            return Err(Unsure("seat recovery target is not empty".into()));
+        }
+        tx.commit().await.map_err(db)
+    }
+
     /// Use a trusted local socket or a private transport. Credentials are never logged.
     pub async fn open(config: Config, name: &str) -> Result<Self> {
         Self::bootstrap(config, Open::Named(name)).await
@@ -275,6 +304,7 @@ impl PostgresSeat {
             id,
             journal,
             allows: Box::new(|_, _, _| true),
+            withdrawal_log: None,
         })
     }
 
@@ -284,6 +314,16 @@ impl PostgresSeat {
         allows: impl Fn(&str, &Owner, &str) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.allows = Box::new(allows);
+        self
+    }
+
+    /// On enrolled databases, durably log (ledger UUID, seat name, root source ID)
+    /// before commit. Reject mismatched ledgers and tolerate repeated requests.
+    pub fn with_withdrawal_log(
+        mut self,
+        log: impl Fn(&str, &str, &str) -> std::io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.withdrawal_log = Some(Arc::new(log));
         self
     }
 
@@ -306,10 +346,25 @@ impl PostgresSeat {
     // Every writer takes the same row before reading mutable state. Subsequent
     // statements see the preceding commit, even when the lock had to wait.
     async fn writer<'a>(&self, session: &'a mut Session) -> Result<Transaction<'a>> {
+        self.lock_writer(session, WriteLock::Seat).await
+    }
+
+    async fn lock_writer<'a>(
+        &self,
+        session: &'a mut Session,
+        lock: WriteLock,
+    ) -> Result<Transaction<'a>> {
         // Never reuse an interrupted lock acquisition, including cancellation.
         session.discard = true;
         let result = timeout(WAIT, async {
             let tx = begin(&mut session.client).await?;
+            if let WriteLock::RecoveryThenSeat = lock {
+                // Enrollment takes ACCESS EXCLUSIVE. Wait before locking the seat,
+                // then read the binding in a fresh READ COMMITTED statement.
+                tx.batch_execute("LOCK TABLE psyche_seat.recovery IN ACCESS SHARE MODE")
+                    .await
+                    .map_err(db)?;
+            }
             tx.query_one(
                 "SELECT id FROM psyche_seat.seats WHERE id=$1 FOR UPDATE",
                 &[&self.id],

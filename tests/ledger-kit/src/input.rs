@@ -57,6 +57,7 @@ impl Line {
             session: format!("fixture:{person}"),
             place: self.id,
             speaker: self.speaker,
+            person: false,
             at: moment(self.said_at),
             utc_offset_min: None,
             text: self.text,

@@ -45,6 +45,7 @@ fn line(place: u64, at: i64, text: &str) -> Said {
         session: "dispatch".into(),
         place,
         speaker: "Ada".into(),
+        person: false,
         at: Moment(at),
         text: text.into(),
     }
@@ -99,6 +100,7 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     }
     let mut first = line(1, 10, "The depot is in Rome.");
     first.utc_offset_min = Some(345);
+    first.person = true;
     let initial = Batch {
         said: vec![(first.clone(), vec![0.8, 0.6])],
         claims: vec![(1, depot(&first, "Rome", -10), vec![1., 0.])],

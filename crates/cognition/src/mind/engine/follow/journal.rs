@@ -17,6 +17,7 @@ pub(super) struct Position {
 fn convert(owner: &Owner, stretch: Stretch, place: &mut u64) -> Result<Vec<Said>, WorkerError> {
     let mut lines = Vec::with_capacity(stretch.lines.len());
     for line in stretch.lines {
+        let person = matches!(line.what, What::Said { by: By::Person, .. });
         let (speaker, text) = match line.what {
             What::Said { by, text } => {
                 let speaker = match by {
@@ -37,6 +38,7 @@ fn convert(owner: &Owner, stretch: Stretch, place: &mut u64) -> Result<Vec<Said>
             session: stretch.session.clone(),
             place: *place,
             speaker,
+            person,
             at: moment(line.at),
             utc_offset_min: line.utc_offset_min,
             text,
@@ -159,5 +161,79 @@ mod tests {
         assert_eq!(lines[1].text, " 없음\n");
         assert_eq!(lines[1].source.revision, 2);
         assert_eq!((lines[0].place, lines[1].place, place), (5, 6, 7));
+    }
+
+    #[test]
+    fn only_the_owners_own_words_can_become_a_standing_request() {
+        use crate::mind::form::{Model, chunks};
+        use psyche_types::Asked;
+        let owner = Owner::new("p", "Vexa", "A").unwrap();
+        let text = "Please use footnotes in future replies.";
+        let said = |by| What::Said {
+            by,
+            text: text.into(),
+        };
+        for (what, always) in [
+            (said(By::Person), true),
+            (said(By::Agent), false),
+            (said(By::Other("Mina".into())), false),
+            // A label confers no role, even when it is the owner's name.
+            (said(By::Other("Vexa".into())), false),
+            (
+                What::Did {
+                    tool: "read".into(),
+                    args: Json("{}".into()),
+                    how: How::Done,
+                    text: text.into(),
+                },
+                false,
+            ),
+        ] {
+            let source = |id: &str| SourceRef {
+                id: id.into(),
+                revision: 1,
+            };
+            let stretch = Stretch {
+                source: source("run"),
+                session: "session".into(),
+                lines: vec![Line {
+                    of: None,
+                    utc_offset_min: None,
+                    source: source("line"),
+                    at: At(42),
+                    what: what.clone(),
+                }],
+            };
+            let rows = convert(&owner, stretch, &mut 0).unwrap();
+            let model = Model {
+                owner: &owner,
+                model: "local",
+                effort: "low",
+            };
+            let chunk = &chunks(&rows, 0, false)[0];
+            let run = chunk.request(&model);
+            let answer = Json(
+                serde_json::json!({"claims":[{"line":1,"quote":text,"text":text,
+                    "holder":rows[0].speaker,"kind":"opinion","always":true}]})
+                .to_string(),
+            );
+            let asked = Asked {
+                run: &run,
+                answer: &answer,
+            };
+            let draft = chunk.read(&model, &asked, moment(At(50))).unwrap();
+            let verdict = Json(r#"{"verdicts":[{"number":1,"verdict":"supported"}]}"#.into());
+            let checks: Vec<_> = draft
+                .checks()
+                .iter()
+                .map(|run| Asked {
+                    run,
+                    answer: &verdict,
+                })
+                .collect();
+            let formed = draft.finish(&checks).unwrap();
+            assert_eq!(formed.claims[0].always, always, "{what:?}");
+            assert_eq!(formed.claims[0].text, text);
+        }
     }
 }

@@ -225,8 +225,7 @@ impl Chunk<'_> {
             fiction: self.fiction,
             always: raw["always"] == true
                 && !self.fiction
-                && !line.speaker.is_empty()
-                && line.speaker != owner.agent()
+                && line.person
                 && matches!(kind, Some(Kind::Opinion | Kind::Fact)),
             evidence: vec![Quote {
                 line: line.source.clone(),

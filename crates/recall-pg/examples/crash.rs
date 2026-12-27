@@ -35,6 +35,7 @@ fn batch(n: u64) -> Result<Batch> {
         session: "crash".into(),
         place: n,
         speaker: "writer".into(),
+        person: false,
         at: Moment(i64::try_from(n)?),
         text: format!("Line {n} contains three facts."),
     };

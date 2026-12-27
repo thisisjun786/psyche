@@ -48,6 +48,7 @@ fn scene(texts: &[&str]) -> Material {
             session: "s".into(),
             place: seq,
             speaker: "ξ".into(),
+            person: false,
             at,
             text: text.to_string(),
         });

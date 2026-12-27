@@ -199,11 +199,9 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
     assert_eq!(search(&sessions, &view).unwrap(), answer);
 }
 
-#[test]
-fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
-    let original = line(1, "orchid");
+fn opening_row(original: &Said, kind: Kind, learned_at: Moment) -> (Kept, Record) {
     let claim = Claim {
-        kind: Kind::Reading,
+        kind,
         holder: "Vexa".into(),
         origin: None,
         text: "Zev may like flowers".into(),
@@ -213,7 +211,7 @@ fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
         said_at: None,
         utc_offset_min: None,
         held_utc_offset_min: None,
-        learned_at: Moment(6),
+        learned_at,
         fiction: false,
         always: false,
         evidence: vec![Quote {
@@ -238,6 +236,65 @@ fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
         undecided: vec![],
         repeats: vec![],
     };
+    (row, source)
+}
+
+#[test]
+fn pre_epoch_replacement_is_new_only_after_the_last_conversation() {
+    use crate::mind::{
+        claim::{Standing, Verdict, Why},
+        engine::{follow::Talk, kind},
+    };
+    use psyche_outlets::{Json, commit::Proposal};
+
+    let (row, source) = opening_row(&line(1, "orchid"), Kind::Fact, Moment(-4));
+    let verdict = Verdict {
+        earlier: Ref::from(&record(2)),
+        later: Ref::from(&record(row.seq)),
+        standing: Standing::Replaces(Why::Changed),
+        boundary: None,
+        learned_at: Moment(-2),
+    };
+    let change = Record {
+        seq: 5,
+        key: StepKey("comparison".into()),
+        proposal: Proposal {
+            kind: kind::VERDICT.into(),
+            body: Json(serde_json::to_string(&verdict).unwrap()),
+            at: At(0),
+            made_from: verdict.rests_on(),
+        },
+        ..source.clone()
+    };
+    let ledger = [source, change];
+    for (last, expected) in [(-3, true), (-2, false), (-1, false)] {
+        let talk = Talk {
+            source: record(1),
+            at: Moment(last),
+            lines: vec![],
+        };
+        let selection = opening::select(
+            (owner().agent(), owner().person()),
+            &[talk],
+            std::slice::from_ref(&row),
+            &ledger,
+            &[],
+            Heard::MAX_CHARS,
+            Moment(1),
+        )
+        .unwrap();
+        assert_eq!(
+            selection.note.is_some(),
+            expected,
+            "last conversation at {last}"
+        );
+    }
+}
+
+#[test]
+fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
+    let original = line(1, "orchid");
+    let (row, source) = opening_row(&original, Kind::Reading, Moment(6));
     let (note, _) = opening::select(
         (owner().agent(), owner().person()),
         &[],

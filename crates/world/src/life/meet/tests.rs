@@ -392,8 +392,8 @@ fn a_time_at_which_one_of_them_sleeps_is_no_time() {
     for (time, dated) in [
         (at(0, 23, 29), true),
         (at(0, 23, 30), false),
-        (at(1, 7, 59), false),
-        (at(1, 8, 0), true),
+        (at(1, 5, 44), false),
+        (at(1, 5, 45), true),
     ] {
         let mut l = l.clone();
         speak(&s, &mut l, offer(time, "pier"));
@@ -442,7 +442,8 @@ fn a_talk_that_puts_off_sleep_can_cost_the_next_morning() {
         };
         l.days.insert("kite".into(), day.clone());
         l.days.insert("reed".into(), day);
-        speak(&s, &mut l, offer(at(1, 10, 0), "pier"));
+        // A quarter of an hour on foot after waking.
+        speak(&s, &mut l, offer(at(1, 4, 45), "pier"));
         speak(&s, &mut l, answer(1, true));
         for _ in 2..turns {
             speak(&s, &mut l, say("One more thing."));

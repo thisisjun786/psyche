@@ -284,6 +284,10 @@ impl Driver {
         let attempt = self.run.attempt;
         let overflow = matches!(summary, Summary::Overflow(..));
         self.sync_withdrawals(None).await?;
+        if self.stop.token.is_cancelled() {
+            self.cut_receipt = report.receipt;
+            return Ok(());
+        }
         // A change in history invalidates summary text, never a provider wait.
         if let Some(error) = report.error.take_if(|e| !matches!(e, ModelError::TooLong)) {
             if !overflow && matches!(error, ModelError::Later { .. }) && !self.run.can_retry() {
@@ -374,7 +378,12 @@ impl Driver {
             .into_iter()
             .map(|r| Entry::Used(Box::new(r)))
             .collect();
-        self.outlets().shorten_with(shortened, batch).await?;
+        match self.outlets().shorten_with(shortened, batch).await {
+            Err(crate::host::session::Error::Cancelled) if self.stop.token.is_cancelled() => {
+                return Ok(());
+            }
+            result => result?,
+        }
         if overflow {
             self.input(Input::Compacted {
                 attempt,

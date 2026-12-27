@@ -73,9 +73,10 @@ impl Workers {
         &mut self,
         session: &mut Session<S>,
         begun: Begun,
+        stop: &psyche_types::Cancel,
     ) -> Result<(), LaunchError> {
         let act = begun.call().act;
-        let launch = session.launch(&*self.tools, begun).await;
+        let launch = session.launch_with_stop(&*self.tools, begun, stop).await;
         if let Err(LaunchError::Unknown(receipt)) = &launch {
             self.uncertain.push(receipt.identity.clone());
         }

@@ -61,6 +61,7 @@ impl Driver {
             .retain(|t| opening.grant.tools.contains(&t.name) && t.name != NAME);
         opening.shape = None;
         Ok(Some(Job {
+            stop: self.stop.child(),
             reopening: seq <= self.opened && !start.grant.tools.is_empty(),
             ready: None,
             act,
@@ -154,7 +155,7 @@ impl Driver {
             }
         };
         if let Some(note) = delivered.notification(self.session.key(), &start) {
-            self.outlets()
+            self.notifications()
                 .child_ended(note.child, note.how, note.carry)
                 .await?;
         }

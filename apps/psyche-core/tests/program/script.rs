@@ -421,7 +421,7 @@ fn a_saved_question_cannot_export_a_private_note() {
         seen: psyche_types::Seen::ModelOnly,
     }));
     let question = journal.append(Entry::Question {
-        why: QuestionReason::Unknown,
+        why: psyche_types::QuestionWhy::Unknown,
         id: QuestionId(9),
         call_id: "call-1".into(),
         call: Call {
@@ -445,7 +445,7 @@ fn reopened_permission_uses_first_proposal_and_exact_revised_arguments() {
     drop(script.interrupted());
     let mut journal = script.journal("NAME", RunId(1)).unwrap();
     let question = journal.append(Entry::Question {
-        why: QuestionReason::Permission,
+        why: psyche_types::QuestionWhy::Permission,
         id: QuestionId(9),
         call_id: "call-1".into(),
         call: Call {
@@ -678,7 +678,7 @@ impl Live {
             panic!("expected the interrupted shell call")
         };
         let question = self.journal.append(Entry::Question {
-            why: QuestionReason::Unknown,
+            why: psyche_types::QuestionWhy::Unknown,
             id: QuestionId(1),
             call_id: id.clone(),
             call: Call {
@@ -754,7 +754,7 @@ impl Connection for Live {
             };
             assert_eq!(message.delivery, Delivery::Boundary);
             let Entry::Question {
-                why: QuestionReason::Unknown,
+                why: psyche_types::QuestionWhy::Unknown,
                 id: q,
                 call_id,
                 call,

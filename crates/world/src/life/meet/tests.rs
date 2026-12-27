@@ -1090,8 +1090,13 @@ fn what_an_offer_leans_on_is_dated_for_reading_and_never_in_the_step() {
     // A note copied from what they were shown is no part of the step.
     line["offer"]["next"]["what"] = json!(format!("{what}{day}"));
     let mut l = start(&s);
-    let made = speak(&s, &mut l, line.clone()).offer.unwrap();
-    assert_eq!(made.next.unwrap().what, what);
+    let mut copied = line.clone();
+    copied["offer"]["aim"] = json!(format!("{what}{day}"));
+    let made = speak(&s, &mut l, copied).offer.unwrap();
+    assert_eq!(
+        (made.aim.as_str(), made.next.unwrap().what.as_str()),
+        (what, what)
+    );
     speak(&s, &mut l, answer(1, true));
     let end = finish(&s, &l);
     push(&s, &mut l, &Body::Close(end));

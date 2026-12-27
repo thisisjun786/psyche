@@ -46,6 +46,17 @@ pub(super) fn when(setting: &Setting, now: Ms, step: &Value) -> Option<Ms> {
 
 const NOTE: &str = " (Written on ";
 
+/// Words that only begin like one that names a day.
+const OTHERS: [&str; 7] = [
+    "그제야",
+    "그제서야",
+    "이따금",
+    "아까시",
+    "아까운",
+    "아까워",
+    "오늘날",
+];
+
 /// Whether a text speaks of a day or an hour from where the writer stands.
 pub(super) fn points_in_time(text: &str) -> bool {
     const KOREAN: [&str; 15] = [
@@ -66,8 +77,6 @@ pub(super) fn points_in_time(text: &str) -> bool {
         "지난밤",
     ];
     const ENGLISH: [&str; 5] = ["today", "tonight", "yesterday", "tomorrow", "now"];
-    // Words that only begin like one of them.
-    const OTHERS: [&str; 6] = ["그제야", "그제서야", "이따금", "아까시", "아까운", "아까워"];
     let text = OTHERS.iter().fold(text.to_owned(), |t, w| t.replace(w, ""));
     let mut words = text.split(|c: char| !c.is_alphanumeric());
     KOREAN.iter().any(|w| text.contains(w))
@@ -128,6 +137,9 @@ pub(super) fn only_the_day_differs(a: &str, b: &str) -> bool {
     // How much of a text that begins with a word is one that names a day, and whether more of
     // the word follows.
     fn day(text: &str) -> Option<(usize, bool)> {
+        if OTHERS.iter().any(|w| text.starts_with(w)) {
+            return None;
+        }
         let word = |t: &str| t.find(|c: char| !c.is_alphanumeric()).unwrap_or(t.len());
         if let Some(w) = KOREAN.iter().find(|w| text.starts_with(**w)) {
             let after = &text[w.len()..];

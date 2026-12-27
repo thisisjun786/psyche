@@ -40,7 +40,7 @@ def responses(tmp_path, monkeypatch):
     }
     jobs = [
         {"name": name, "status": "completed", "conclusion": "success", "run_attempt": attempt}
-        for name, attempt in [("Checks", 1), ("Rust", 2), ("Toolbox", 1)]
+        for name, attempt in [("Checks", 1), ("Rust", 2), ("PostgreSQL seat", 1), ("Toolbox", 1)]
     ]
     data = {
         RUNS: {"workflow_runs": [run]}, DISPATCHES: {"workflow_runs": []}, JOBS: {"jobs": jobs},
@@ -126,7 +126,9 @@ def dispatch(responses, monkeypatch):
     run = responses[RUNS]["workflow_runs"].pop()
     run.update(event="workflow_dispatch", display_title=f"Full CI {BASE}")
     responses[DISPATCHES] = {"workflow_runs": [run]}
-    verify = Mock(return_value={"Checks": "success", "Rust": "success", "Toolbox": "success"})
+    verify = Mock(return_value={
+        "Checks": "success", "Rust": "success", "PostgreSQL seat": "success", "Toolbox": "success",
+    })
     monkeypatch.setattr(main_gate.revert_status, "verify", verify)
     return run, verify
 

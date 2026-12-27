@@ -3,7 +3,8 @@ name: Investigate a failed merge
 run-name: Failed main CI ${{ github.event.workflow_run.id }}
 
 on:
-  workflow_run:
+  # Guards event/branch/path and checks out only an earlier green default-branch baseline commit.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [CI]
     branches: [main]
     types: [completed]

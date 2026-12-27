@@ -7,7 +7,14 @@ from urllib.parse import quote
 from scripts.ci.nightly_issue import Api
 from scripts.ci.revert_search import Unproved
 
-JOBS = ("Checks", "Rust", "Toolbox")
+JOBS = ("Checks", "Rust", "PostgreSQL seat", "Toolbox")
+AUXILIARY_JOBS = frozenset({
+    "Changes",
+    "Rust workspace",
+    "Rust kits (icarus)",
+    "Rust kits (storage)",
+    "PostgreSQL seat run",
+})
 BOT = {"login": "github-actions[bot]", "id": 41898282}
 SHA = re.compile("[0-9a-f]{40}")
 
@@ -53,29 +60,43 @@ def verify(api: Api, repo: str, ref: str, sha: str, run_id: int) -> dict[str, st
         _require(run["triggering_actor"], **BOT)
 
     page = _request(api, f"{path}/attempts/1/jobs?per_page=100")
-    _require(page, total_count=len(JOBS))
     jobs = page.get("jobs")
-    if not isinstance(jobs, list) or len(jobs) != len(JOBS):
+    total_count = page.get("total_count")
+    if (not isinstance(jobs, list) or type(total_count) is not int
+            or total_count != len(jobs) or len(jobs) < len(JOBS)):
         raise Unproved("Incomplete CI job list.")
     results = {}
+    auxiliary = {}
     ids = set()
     for job in jobs:
         _require(job, run_id=run_id, run_attempt=1, head_sha=sha, status="completed")
         if "head_branch" in job:
             _require(job, head_branch=ref)
         name, identity, result = job.get("name"), job.get("id"), job.get("conclusion")
-        if (name not in JOBS or name in results or not _positive(identity) or identity in ids
-                or result not in ("success", "failure")):
+        if not _positive(identity) or identity in ids or result not in ("success", "failure"):
             raise Unproved("Missing, duplicate or inconclusive CI job.")
         ids.add(identity)
-        results[name] = result
+        if name in JOBS:
+            if name in results:
+                raise Unproved("Missing, duplicate or inconclusive CI job.")
+            results[name] = result
+        elif name in AUXILIARY_JOBS:
+            if name in auxiliary:
+                raise Unproved("Missing, duplicate or inconclusive CI job.")
+            auxiliary[name] = result
+        else:
+            raise Unproved("Missing, duplicate or inconclusive CI job.")
+    if set(results) != set(JOBS):
+        raise Unproved("Incomplete CI job list.")
+    if "failure" in auxiliary.values() and "failure" not in results.values():
+        raise Unproved("Auxiliary and gate CI jobs disagree.")
     _require(run, conclusion="failure" if "failure" in results.values() else "success")
     return results
 
 
 def mirror(api: Api, repo: str, branch: str, tip: str, culprit: str, number: int,
            sha: str, run_id: int) -> None:
-    """Post the three real statuses to the verified SHA, then report any failed job."""
+    """Post the required gate statuses to the verified SHA, then report any failed job."""
     if (not _positive(number) or not isinstance(branch, str) or not branch or ".." in branch
             or not all(isinstance(s, str) and SHA.fullmatch(s) for s in (tip, culprit))):
         raise Unproved("Supply a PR number, base branch and full commit IDs.")

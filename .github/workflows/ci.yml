@@ -38,6 +38,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.lanes.outputs.rust }}
+      rust_workspace: ${{ steps.lanes.outputs.rust_workspace }}
+      rust_kits_icarus: ${{ steps.lanes.outputs.rust_kits_icarus }}
+      rust_kits_storage: ${{ steps.lanes.outputs.rust_kits_storage }}
       postgres: ${{ steps.lanes.outputs.postgres }}
       toolbox: ${{ steps.lanes.outputs.toolbox }}
       irreversible: ${{ steps.lanes.outputs.irreversible }}
@@ -116,7 +119,7 @@ jobs:
       - name: Design map integrity and generated doc sync
         run: |
           git init "$RUNNER_TEMP/design-map"
-          git -C "$RUNNER_TEMP/design-map" fetch --depth 1 https://github.com/thisisjun786/design-map.git 5eac81cdaf193673f2b1620f03bd49842cc39697
+          git -C "$RUNNER_TEMP/design-map" fetch --depth 1 https://github.com/thisisjun786/design-map.git 5c29e0a110fefef9f184d7dfa23ba15b2daa29f2
           git -C "$RUNNER_TEMP/design-map" checkout --detach FETCH_HEAD
           node "$RUNNER_TEMP/design-map/bin/design-map.mjs" check --dir . --check-doc
       - name: Tests of the scripts
@@ -137,18 +140,21 @@ jobs:
   rust-workspace:
     name: Rust workspace
     needs: [changes]
-    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust == 'true'
+    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust_workspace == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           ref: ${{ inputs.target || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold clang
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: workspace
@@ -170,18 +176,21 @@ jobs:
   rust-kits-icarus:
     name: Rust kits (icarus)
     needs: [changes]
-    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust == 'true'
+    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust_kits_icarus == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           ref: ${{ inputs.target || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold clang
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: kits-icarus
@@ -208,18 +217,21 @@ jobs:
   rust-kits-storage:
     name: Rust kits (storage)
     needs: [changes]
-    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust == 'true'
+    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust_kits_storage == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           ref: ${{ inputs.target || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold clang
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: kits-storage
@@ -258,7 +270,9 @@ jobs:
       - name: Check Rust lane results
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
-          RUN_RUST: ${{ needs.changes.outputs.rust }}
+          RUN_WORKSPACE: ${{ needs.changes.outputs.rust_workspace }}
+          RUN_ICARUS_KITS: ${{ needs.changes.outputs.rust_kits_icarus }}
+          RUN_STORAGE_KITS: ${{ needs.changes.outputs.rust_kits_storage }}
           WORKSPACE_RESULT: ${{ needs.rust-workspace.result }}
           ICARUS_KITS_RESULT: ${{ needs.rust-kits-icarus.result }}
           STORAGE_KITS_RESULT: ${{ needs.rust-kits-storage.result }}
@@ -267,15 +281,22 @@ jobs:
             echo "Changes job did not succeed ($CHANGES_RESULT)" >&2
             exit 1
           fi
-          if [[ "$RUN_RUST" != "true" ]]; then
+          if [[ "$RUN_WORKSPACE" != "true" && "$RUN_ICARUS_KITS" != "true" && "$RUN_STORAGE_KITS" != "true" ]]; then
             echo "Rust lane skipped (no affected paths)."
             exit 0
           fi
-          if [[ "$WORKSPACE_RESULT" == "success" && "$ICARUS_KITS_RESULT" == "success" && "$STORAGE_KITS_RESULT" == "success" ]]; then
-            exit 0
+          if [[ "$RUN_WORKSPACE" == "true" && "$WORKSPACE_RESULT" != "success" ]]; then
+            echo "Rust workspace=$WORKSPACE_RESULT" >&2
+            exit 1
           fi
-          echo "Rust workspace=$WORKSPACE_RESULT, Rust kits (icarus)=$ICARUS_KITS_RESULT, Rust kits (storage)=$STORAGE_KITS_RESULT" >&2
-          exit 1
+          if [[ "$RUN_ICARUS_KITS" == "true" && "$ICARUS_KITS_RESULT" != "success" ]]; then
+            echo "Rust kits (icarus)=$ICARUS_KITS_RESULT" >&2
+            exit 1
+          fi
+          if [[ "$RUN_STORAGE_KITS" == "true" && "$STORAGE_KITS_RESULT" != "success" ]]; then
+            echo "Rust kits (storage)=$STORAGE_KITS_RESULT" >&2
+            exit 1
+          fi
 
   postgres-seat-run:
     name: PostgreSQL seat run
@@ -300,12 +321,15 @@ jobs:
       PGUSER: postgres
       PGDATABASE: postgres
       CARGO_PROFILE_DEV_DEBUG: "0"
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           ref: ${{ inputs.target || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold clang
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: postgres-seat

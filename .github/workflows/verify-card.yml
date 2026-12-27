@@ -1,0 +1,34 @@
+name: Verify Card
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: verify-card-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  verify-card:
+    name: Verify Card
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: thisisjun786/design-map/.github/workflows/reusable-verify-card.yml@5c29e0a110fefef9f184d7dfa23ba15b2daa29f2 # v0.1.0
+    with:
+      design_map_check: true
+      check_doc: true
+      post_pr_comment: true
+      irreversible_prefixes: |
+        .github/workflows/
+        .design-map/POLICY.md
+        deny.toml
+        crates/storage/postgres/migrations/
+        contracts/
+        crates/contract/
+        crates/permission/
+        crates/outlets/
+        docs/decisions/

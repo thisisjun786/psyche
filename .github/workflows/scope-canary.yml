@@ -1,0 +1,102 @@
+name: Scope Canary
+
+on:
+  # Only inspects completed push failures on the default branch; never checks out PR code.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  detect:
+    name: Detect failed skippable lanes
+    if: >-
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run_id: ${{ steps.inspect.outputs.run_id }}
+      rust_kits_icarus: ${{ steps.inspect.outputs.rust_kits_icarus }}
+      rust_kits_storage: ${{ steps.inspect.outputs.rust_kits_storage }}
+      postgres: ${{ steps.inspect.outputs.postgres }}
+    steps:
+      - id: inspect
+        name: Inspect failed jobs in main CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          jobs_json="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[]' | jq -s '.')"
+          has_failure() {
+            local name="$1"
+            jq -e --arg name "$name" 'any(.[]; .name == $name and .conclusion == "failure")' <<< "$jobs_json" >/dev/null
+          }
+          icarus="false"
+          storage="false"
+          postgres="false"
+          if has_failure "Rust kits (icarus)"; then icarus="true"; fi
+          if has_failure "Rust kits (storage)"; then storage="true"; fi
+          if has_failure "PostgreSQL seat run" || has_failure "PostgreSQL seat"; then postgres="true"; fi
+          {
+            echo "run_id=${RUN_ID}"
+            echo "rust_kits_icarus=${icarus}"
+            echo "rust_kits_storage=${storage}"
+            echo "postgres=${postgres}"
+          } >> "$GITHUB_OUTPUT"
+
+  canary-rust-kits-icarus:
+    name: Scope Canary (rust_kits_icarus)
+    needs: [detect]
+    if: needs.detect.outputs.rust_kits_icarus == 'true'
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: write
+    uses: thisisjun786/design-map/.github/workflows/reusable-scope-canary.yml@5c29e0a110fefef9f184d7dfa23ba15b2daa29f2 # v0.1.0
+    with:
+      failed_run_id: ${{ needs.detect.outputs.run_id }}
+      failed_lane: rust_kits_icarus
+      classifier_cmd: 'python3 scripts/ci/psyche_lanes.py --event pull_request --stdin'
+      base_branch: main
+
+  canary-rust-kits-storage:
+    name: Scope Canary (rust_kits_storage)
+    needs: [detect]
+    if: needs.detect.outputs.rust_kits_storage == 'true'
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: write
+    uses: thisisjun786/design-map/.github/workflows/reusable-scope-canary.yml@5c29e0a110fefef9f184d7dfa23ba15b2daa29f2 # v0.1.0
+    with:
+      failed_run_id: ${{ needs.detect.outputs.run_id }}
+      failed_lane: rust_kits_storage
+      classifier_cmd: 'python3 scripts/ci/psyche_lanes.py --event pull_request --stdin'
+      base_branch: main
+
+  canary-postgres:
+    name: Scope Canary (postgres)
+    needs: [detect]
+    if: needs.detect.outputs.postgres == 'true'
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: write
+    uses: thisisjun786/design-map/.github/workflows/reusable-scope-canary.yml@5c29e0a110fefef9f184d7dfa23ba15b2daa29f2 # v0.1.0
+    with:
+      failed_run_id: ${{ needs.detect.outputs.run_id }}
+      failed_lane: postgres
+      classifier_cmd: 'python3 scripts/ci/psyche_lanes.py --event pull_request --stdin'
+      base_branch: main

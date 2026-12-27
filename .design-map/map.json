@@ -1268,7 +1268,7 @@
         "Merge Queue로 모든 PR 머지를 직렬 대기시키거나, 1회 플레이키 실패만으로 main 커밋을 성급히 되돌리는 구성",
         "레포마다 CI 스크립트를 복붙해 버전이 갈라지거나, main에서 스킵 누락이 나도 분류 규칙이 개선되지 않는 구성"
       ],
-      "current_gap": "1단계 경로 필터·병렬 Rust·cargo deny·design-map 게이트는 머지 완료. PR에서 키트·간접 DB 분리, revert_status.py 수정·2회 재현 자동 롤백, Scope Canary, design-map 공통 워크플로 전환이 남았다.",
+      "current_gap": "PR 키트·직접 DB 분리, mold·nextest, revert_status 4게이트 정렬과 design-map 재사용 워크플로(lint·verify-card·scope-canary) 연동 완료. 실 런 속도·자동 롤백 검증 후 verified 승격 남음.",
       "evidence": [],
       "decision_lines": [
         {
@@ -1286,8 +1286,12 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        ".config/nextest.toml",
         ".github/workflows/ci.yml",
         ".github/workflows/auto-revert.yml",
+        ".github/workflows/lint-workflows.yml",
+        ".github/workflows/verify-card.yml",
+        ".github/workflows/scope-canary.yml",
         "scripts/ci/psyche_lanes.py",
         "scripts/ci/revert_status.py",
         "deny.toml"

@@ -3,9 +3,10 @@
 
     python3 scripts/ci/psyche_lanes.py --event pull_request --base HEAD^1 --head HEAD
 
-On `push` and `workflow_dispatch`, every execution lane (`rust`, `postgres`, `toolbox`)
-evaluates to `true`. On `pull_request`, paths are classified against the domain table
-below, failing open to all `true` when the diff is empty or unavailable.
+On `push` and `workflow_dispatch`, every execution lane (`rust`, `rust_workspace`,
+`rust_kits_icarus`, `rust_kits_storage`, `postgres`, `toolbox`) evaluates to `true`.
+On `pull_request`, paths are classified against the domain table below, failing open
+to all `true` when the diff is empty or unavailable.
 """
 
 from __future__ import annotations
@@ -26,8 +27,15 @@ WIDE_PATHS: tuple[str, ...] = (
     "scripts/ci/psyche_lanes.py",
 )
 
+TOOLCHAIN_WIDE_FILES: tuple[str, ...] = (
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+)
+
 RUST_EXCLUDED_PREFIXES: tuple[str, ...] = (
     ".design-map/",
+    ".github/workflows/",
     "tests/ci/",
     "scripts/ci/",
 )
@@ -35,40 +43,58 @@ RUST_EXCLUDED_FILES: frozenset[str] = frozenset({
     ".github/psyche-crossings.txt",
 })
 
+RUST_KITS_ICARUS_ONLY_PREFIXES: tuple[str, ...] = (
+    "tests/icarus-replay/",
+    "tests/icarus-kit/",
+)
+
+RUST_KITS_STORAGE_ONLY_PREFIXES: tuple[str, ...] = (
+    "tests/seat-kit/",
+    "tests/moirai-kit/",
+    "tests/ledger-kit/",
+)
+
+STANDALONE_KIT_PREFIXES: tuple[str, ...] = (
+    *RUST_KITS_ICARUS_ONLY_PREFIXES,
+    *RUST_KITS_STORAGE_ONLY_PREFIXES,
+)
+
+RUST_KITS_ICARUS_PREFIXES: tuple[str, ...] = (
+    *RUST_KITS_ICARUS_ONLY_PREFIXES,
+    *TOOLCHAIN_WIDE_FILES,
+    *WIDE_PATHS,
+)
+
+RUST_KITS_STORAGE_PREFIXES: tuple[str, ...] = (
+    *RUST_KITS_STORAGE_ONLY_PREFIXES,
+    "crates/storage/",
+    "crates/seat-pg/",
+    "crates/recall-pg/",
+    *TOOLCHAIN_WIDE_FILES,
+    *WIDE_PATHS,
+)
+
 TOOLBOX_PREFIXES: tuple[str, ...] = (
     "crates/method/",
     *WIDE_PATHS,
 )
 
-# Transitive workspace closure of psyche-seat-pg, psyche-recall-pg, psyche-core,
-# and tests/seat-kit, plus crates/storage/ migrations.
+# Direct DB/storage/cognition paths on PRs; indirect transitive crates are
+# validated on main pushes and guarded by scope-canary.yml.
 POSTGRES_PREFIXES: tuple[str, ...] = (
-    "crates/behavior/",
-    "crates/children/",
-    "crates/cognition/",
-    "crates/compact/",
-    "crates/core/",
-    "crates/loop/",
-    "crates/masking/",
-    "crates/model/",
-    "crates/outlets/",
-    "crates/permission/",
-    "crates/recall-pg/",
-    "crates/record/",
-    "crates/runtime/",
-    "crates/seat-pg/",
     "crates/storage/",
-    "crates/tools/",
-    "crates/types/",
-    "crates/world/",
+    "crates/seat-pg/",
+    "crates/recall-pg/",
+    "crates/cognition/",
     "tests/seat-kit/",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
+    *TOOLCHAIN_WIDE_FILES,
     *WIDE_PATHS,
 )
 
 IRREVERSIBLE_PREFIXES: tuple[str, ...] = (
+    ".github/workflows/",
+    ".design-map/POLICY.md",
+    "deny.toml",
     "crates/storage/postgres/migrations/",
     "contracts/",
     "crates/contract/",
@@ -83,6 +109,9 @@ _MAX_SUMMARY_PATHS = 20
 @dataclass(frozen=True)
 class LaneDecision:
     rust: bool
+    rust_workspace: bool
+    rust_kits_icarus: bool
+    rust_kits_storage: bool
     postgres: bool
     toolbox: bool
     irreversible_paths: tuple[str, ...]
@@ -95,6 +124,9 @@ class LaneDecision:
     def outputs(self) -> dict[str, str]:
         return {
             "rust": str(self.rust).lower(),
+            "rust_workspace": str(self.rust_workspace).lower(),
+            "rust_kits_icarus": str(self.rust_kits_icarus).lower(),
+            "rust_kits_storage": str(self.rust_kits_storage).lower(),
             "postgres": str(self.postgres).lower(),
             "toolbox": str(self.toolbox).lower(),
             "irreversible": str(self.irreversible).lower(),
@@ -128,7 +160,7 @@ def _matches_prefix(path: str, prefixes: tuple[str, ...]) -> bool:
     )
 
 
-def _needs_rust(path: str) -> bool:
+def _needs_rust_workspace(path: str) -> bool:
     if _matches_prefix(path, WIDE_PATHS):
         return True
     if is_plain_doc(path):
@@ -137,10 +169,28 @@ def _needs_rust(path: str) -> bool:
         return False
     if _matches_prefix(path, RUST_EXCLUDED_PREFIXES):
         return False
+    if _matches_prefix(path, STANDALONE_KIT_PREFIXES):
+        return False
     # Skill runtime scripts (JS/TS) run in Toolbox only; SKILL.md files may be include_str!'d by crates/method tests.
     if path.startswith("crates/method/skills/") and not path.endswith(".md"):
         return False
     return True
+
+
+def _needs_rust_kits_icarus(path: str) -> bool:
+    if _matches_prefix(path, WIDE_PATHS):
+        return True
+    if is_plain_doc(path):
+        return False
+    return _matches_prefix(path, RUST_KITS_ICARUS_PREFIXES)
+
+
+def _needs_rust_kits_storage(path: str) -> bool:
+    if _matches_prefix(path, WIDE_PATHS):
+        return True
+    if is_plain_doc(path):
+        return False
+    return _matches_prefix(path, RUST_KITS_STORAGE_PREFIXES)
 
 
 def _needs_postgres(path: str) -> bool:
@@ -166,6 +216,9 @@ def classify(files: Sequence[str], *, event: str = "pull_request") -> LaneDecisi
     if event != "pull_request":
         return LaneDecision(
             rust=True,
+            rust_workspace=True,
+            rust_kits_icarus=True,
+            rust_kits_storage=True,
             postgres=True,
             toolbox=True,
             irreversible_paths=irreversible_paths,
@@ -175,14 +228,23 @@ def classify(files: Sequence[str], *, event: str = "pull_request") -> LaneDecisi
     if not cleaned:
         return LaneDecision(
             rust=True,
+            rust_workspace=True,
+            rust_kits_icarus=True,
+            rust_kits_storage=True,
             postgres=True,
             toolbox=True,
             irreversible_paths=(),
             reason="fail-open (empty diff)",
         )
 
+    rust_workspace = any(_needs_rust_workspace(p) for p in cleaned)
+    rust_kits_icarus = any(_needs_rust_kits_icarus(p) for p in cleaned)
+    rust_kits_storage = any(_needs_rust_kits_storage(p) for p in cleaned)
     return LaneDecision(
-        rust=any(_needs_rust(p) for p in cleaned),
+        rust=rust_workspace or rust_kits_icarus or rust_kits_storage,
+        rust_workspace=rust_workspace,
+        rust_kits_icarus=rust_kits_icarus,
+        rust_kits_storage=rust_kits_storage,
         postgres=any(_needs_postgres(p) for p in cleaned),
         toolbox=any(_needs_toolbox(p) for p in cleaned),
         irreversible_paths=irreversible_paths,
@@ -214,7 +276,9 @@ def render_summary(decision: LaneDecision) -> str:
         "",
         "| Lane | Run |",
         "| --- | --- |",
-        f"| Rust | `{'run' if decision.rust else 'skip'}` |",
+        f"| Rust workspace | `{'run' if decision.rust_workspace else 'skip'}` |",
+        f"| Rust kits (icarus) | `{'run' if decision.rust_kits_icarus else 'skip'}` |",
+        f"| Rust kits (storage) | `{'run' if decision.rust_kits_storage else 'skip'}` |",
         f"| PostgreSQL seat | `{'run' if decision.postgres else 'skip'}` |",
         f"| Toolbox | `{'run' if decision.toolbox else 'skip'}` |",
         "",

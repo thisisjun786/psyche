@@ -1,0 +1,23 @@
+name: Lint Workflows
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+
+permissions: {}
+
+jobs:
+  lint-workflows:
+    name: Lint Workflows
+    permissions:
+      contents: read
+    uses: thisisjun786/design-map/.github/workflows/reusable-lint-workflows.yml@5c29e0a110fefef9f184d7dfa23ba15b2daa29f2 # v0.1.0
+    with:
+      run_zizmor: true
+      zizmor_min_severity: medium

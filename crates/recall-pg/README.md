@@ -49,7 +49,9 @@ cannot assert originality, so every terminal reference is unknown.
 
 ## Inspecting the view
 
-Pass `Inspection { minimum, known_by, limit }` to each inspection. Supply
+Pass `Inspection { minimum, known_by, limit, fiction }` to each inspection.
+Use `fiction: false` for real claims or `true` for invented claims. The
+selection applies to every hop, comparison, seed and result. Supply
 both cursors required by the caller. A lagging view returns `Unsure` even
 when the answer would be empty. Each call reads one snapshot. Fetching
 the required mark and checking for subsequent withdrawals at delivery
@@ -63,7 +65,7 @@ in existing documents without replay.
   `Walk::Inside(place, predicate)` follows incoming facts as of `at`,
   excluding corrections and clipping changes and endings at their known
   boundaries. A positive-length cycle can reach the container itself.
-* `preview(owner, source, read)` follows citations of every revision of
+* `preview(owner, source, read)` ignores `fiction` and follows citations of every revision of
   the original ID. `fall` lists all affected claim sequences, including
   derived claims. `redraw` lists the subset reachable from another
   surviving citation or unaffected parent. These are candidates for new

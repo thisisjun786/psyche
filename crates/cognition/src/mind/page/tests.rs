@@ -8,6 +8,28 @@ use serde_json::json;
 
 const NOW: Moment = Moment(864_000_000);
 const PAGE: Page = Page;
+
+#[test]
+fn both_page_forms_cite_every_branch() {
+    let mut m = scene(&["old", "moved", "corrected"]);
+    m.fresh[0].replaced_by = Some(2);
+    for (id, why) in [(2, Why::Changed), (3, Why::Corrected)] {
+        m.verdicts.push((
+            id + 2,
+            Verdict {
+                earlier: record(1),
+                later: record(id),
+                standing: Standing::Replaces(why),
+                boundary: Some(NOW),
+                learned_at: NOW,
+            },
+        ));
+    }
+    let d = drafts(&m, NOW).remove(0);
+    let lines = d.account(NOW).0;
+    assert_eq!(lines.iter().filter(|l| l.ids.contains(&1)).count(), 2);
+    assert_eq!(d.timeline(NOW)[0].ids, BTreeSet::from([1, 2, 3]));
+}
 fn scene(texts: &[&str]) -> Material {
     let mut m = Material {
         holder: "agent".into(),

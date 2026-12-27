@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 WITH RECURSIVE active AS NOT MATERIALIZED (
     SELECT subj,obj,kind FROM psyche_recall.relations
-    WHERE owner=$1 AND known<=$2 AND (replaced_at IS NULL OR replaced_at>$2)
+    WHERE owner=$1 AND fiction=$8 AND known<=$2 AND (replaced_at IS NULL OR replaced_at>$2)
       AND (starts IS NULL OR starts<=$4) AND (ends IS NULL OR ends>$4)
 ), walk(side,e,d) AS (
     SELECT side,e,0 FROM (VALUES (0,$6::text COLLATE "C"),(1,$7::text COLLATE "C")) seed(side,e)

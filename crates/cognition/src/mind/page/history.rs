@@ -128,7 +128,7 @@ impl Draft<'_> {
     pub(super) fn timeline(&self, now: Moment) -> Vec<Sentence> {
         let rows = chronology(&self.rows);
         let index: BTreeMap<_, _> = rows.iter().map(|k| (record(k.seq), k.seq)).collect();
-        let mut prior = BTreeMap::new();
+        let mut prior = BTreeMap::<u64, BTreeMap<u64, String>>::new();
         let mut endings = BTreeSet::new();
         let mut disputed: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
         let mut dispute = |a, b| {
@@ -144,7 +144,10 @@ impl Draft<'_> {
             if let Some(next) = k.replaced_by
                 && index.contains_key(&record(next))
             {
-                prior.insert(k.seq, (next, "Earlier".to_owned()));
+                prior
+                    .entry(k.seq)
+                    .or_default()
+                    .insert(next, "Earlier".to_owned());
             }
         }
         for (_, v) in &self.verdicts {
@@ -165,7 +168,7 @@ impl Draft<'_> {
                         Why::Corrected => "Corrected".into(),
                         Why::Reread => "Earlier".into(),
                     };
-                    prior.insert(a, (b, label));
+                    prior.entry(a).or_default().insert(b, label);
                 }
                 Standing::Together | Standing::Repeats => {}
             }
@@ -219,9 +222,17 @@ impl Draft<'_> {
                 continue;
             }
             let mut ids = BTreeSet::from([k.seq]);
-            let label = if let Some((next, reason)) = prior.get(&k.seq) {
-                ids.insert(*next);
-                reason.as_str()
+            let reasons;
+            let label = if let Some(changes) = prior.get(&k.seq) {
+                ids.extend(changes.keys());
+                reasons = changes
+                    .values()
+                    .map(String::as_str)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                &reasons
             } else if endings.contains(&k.seq) {
                 "Ended"
             } else if let Some(peers) = disputed.get(&k.seq) {

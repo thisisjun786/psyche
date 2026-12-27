@@ -75,6 +75,9 @@ pub struct Kept {
 /// A snapshot must include both cursors. Withdrawals apply even before `known_by`.
 #[derive(Clone, Copy, Debug)]
 pub struct Inspection {
+    /// False selects real claims only, true selects invented claims only.
+    /// Withdrawal previews always include both.
+    pub fiction: bool,
     pub minimum: Mark,
     pub known_by: Option<Moment>,
     pub limit: usize,
@@ -128,6 +131,7 @@ pub trait View: Send + Sync {
         unavailable()
     }
     /// Simulate withdrawal of all revisions. Fail if the complete impact exceeds the limit.
+    /// Ignores `Inspection::fiction`: withdrawal reaches every dependent claim.
     fn preview<'a>(
         &'a self,
         _owner: &'a Owner,

@@ -25,9 +25,11 @@ impl Evidence {
     fn groups(&self, ranking: &Ranking) -> Vec<Group> {
         let mut edges = BTreeMap::<u64, Vec<u64>>::new();
         for (&id, row) in &self.claims {
-            for other in row
-                .replaced_by
-                .into_iter()
+            for other in self
+                .changes
+                .outgoing(id)
+                .iter()
+                .map(|e| e.new)
                 .chain(row.repeats.iter().copied())
                 .chain(row.undecided.iter().copied())
             {
@@ -68,7 +70,7 @@ impl Evidence {
                         let row = &self.claims[&id];
                         group.claims.push(id);
                         if let Some(related) = edges.get(&id) {
-                            group.change |= row.replaced_by.is_some_and(|p| related.contains(&p));
+                            group.change |= !self.changes.outgoing(id).is_empty();
                             group.disputed |= row.undecided.iter().any(|k| related.contains(k));
                             todo.extend(related);
                         }
@@ -148,8 +150,11 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
     if let Some(origin) = &c.origin {
         value["origin"] = json!(origin);
     }
-    if let Some((why, _)) = data.outgoing(row) {
-        match why {
+    let outgoing = data.changes.outgoing(row.seq);
+    if let Some(edge) = outgoing.first()
+        && outgoing.iter().all(|e| e.why == edge.why)
+    {
+        match edge.why {
             Why::Changed | Why::Ended => {}
             Why::Corrected => value["status"] = json!("mistaken belief"),
             Why::Reread => value["status"] = json!("earlier interpretation"),
@@ -164,7 +169,7 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
         }
         return value;
     }
-    for (key, date) in [("since", c.held.from), ("until", data.end(row))] {
+    for (key, date) in [("since", c.held.from), ("until", data.changes.end(row))] {
         if let Some(at) = date {
             value[key] = json!(timestamp(at));
         }
@@ -173,6 +178,10 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
 }
 
 impl Group {
+    fn branched(&self, data: &Evidence) -> bool {
+        self.claims.iter().any(|&id| data.changes.branches(id))
+    }
+
     // A page must not displace the leading direct answer or split a verdict.
     fn reserve(&self, data: &Evidence, page: &Excerpt) -> Option<usize> {
         let value = if self.claims.is_empty() {
@@ -190,6 +199,7 @@ impl Group {
     }
 
     fn value(&self, data: &Evidence) -> Value {
+        let branched = self.branched(data);
         let mut entries = Vec::new();
         let mut shown = BTreeSet::new();
         for id in &self.claims {
@@ -198,15 +208,24 @@ impl Group {
             }
             let row = &data.claims[id];
             let mut value = statement(row, data, self.claims.len() == 1);
-            let incoming = data.incoming(row);
-            if let Some(why) = incoming {
-                value["change"] = json!(why);
+            let incoming = data.changes.incoming(*id);
+            if let Some(edge) = incoming.first() {
+                value["change"] = if branched && incoming.iter().any(|e| e.why != edge.why) {
+                    json!(incoming.iter().map(|e| e.why).collect::<Vec<_>>())
+                } else {
+                    json!(edge.why)
+                };
             }
             if self.claims.len() == 1 {
                 return value;
             }
             let mut peers = BTreeSet::new();
-            let mut pending = row.repeats.clone();
+            // In a branch, folding two successors would erase their individual changes.
+            let mut pending = if branched {
+                vec![]
+            } else {
+                row.repeats.clone()
+            };
             while let Some(peer) = pending.pop() {
                 if self.claims.contains(&peer) && shown.insert(peer) {
                     pending.extend(&data.claims[&peer].repeats);
@@ -240,11 +259,13 @@ impl Group {
                 }
                 value["also_said"] = Value::Array(repeats);
             }
-            let label = if row.replaced_by.is_some_and(|s| self.claims.contains(&s)) {
+            let label = if !data.changes.outgoing(*id).is_empty() {
                 "before"
             } else if self.disputed {
                 "alternative"
-            } else if incoming == Some(Why::Ended) {
+            } else if incoming.first().is_some_and(|e| e.why == Why::Ended)
+                && (!branched || incoming.iter().all(|e| e.why == Why::Ended))
+            {
                 "ended"
             } else if self.change {
                 "now"
@@ -310,8 +331,16 @@ pub(super) fn select(
     };
     let mut direct_first = false;
     let mut protected = BTreeSet::new();
-    if let Some(page) = page
-        && let Some(first) = data.groups(ranking).first()
+    // An excerpt can omit a branch. Render the complete group instead
+    // if the page cites any of its claims.
+    if let Some((page, groups)) = page.map(|p| (p, data.groups(ranking)))
+        && !groups.iter().any(|g| {
+            g.branched(data)
+                && g.claims
+                    .iter()
+                    .any(|&id| page.from.contains(&SourceRef::from(&record(id))))
+        })
+        && let Some(first) = groups.first()
         && let Some(cost) = first.reserve(data, &page)
         && cost.saturating_add(page.value.to_string().chars().count()) <= pack.left
         && pack.push(page.value)

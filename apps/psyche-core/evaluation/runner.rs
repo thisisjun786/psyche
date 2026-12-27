@@ -48,11 +48,14 @@ pub struct Call {
     pub elapsed_ms: Option<u128>,
     pub tokens: Option<u64>,
     pub retries: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     status: &'static str,
 }
 
 #[derive(Deserialize)]
 struct Completion {
+    model: Option<String>,
     content: String,
     tokens: Option<u64>,
 }
@@ -93,7 +96,7 @@ impl Backend {
 
 // Both runtime adapters see exactly the same tasks and inference limits. A
 // process receives only the request on stdin, never the oracle or arm label.
-fn invoke<T: DeserializeOwned>(
+pub(crate) fn invoke<T: DeserializeOwned>(
     adapter: Option<&Path>,
     stage: &'static str,
     system: &str,
@@ -101,7 +104,7 @@ fn invoke<T: DeserializeOwned>(
     calls: &mut Vec<Call>,
 ) -> Option<T> {
     let mut request = json!({"system": system, "user": user.to_string()});
-    if adapter.is_some() {
+    if adapter.is_some() || stage == "stage1" {
         request["settings"] = settings();
     }
     let start = Instant::now();
@@ -110,6 +113,7 @@ fn invoke<T: DeserializeOwned>(
         elapsed_ms: None,
         tokens: None,
         retries: 0,
+        model: None,
         status: "unavailable",
     };
     let result = loop {
@@ -121,6 +125,9 @@ fn invoke<T: DeserializeOwned>(
                     env!("CARGO_MANIFEST_DIR"),
                     "/evaluation/experiential.py"
                 ));
+                if stage == "stage1" {
+                    python.arg("--stage1").env_remove("EXPERIENTIAL_API_KEY");
+                }
                 python
             }
         };
@@ -139,7 +146,7 @@ fn invoke<T: DeserializeOwned>(
                 sent.map(|_| output)
             });
         let Ok(output) = output else { break None };
-        if output.status.code() == Some(75) && call.retries == 0 {
+        if output.status.code() == Some(75) && call.retries == 0 && stage != "stage1" {
             call.retries += 1;
             continue;
         }
@@ -160,12 +167,8 @@ fn invoke<T: DeserializeOwned>(
         if call.retries == 0 {
             call.tokens = response.tokens;
         }
-        let content = response.content.trim();
-        let text = content
-            .strip_prefix("```json")
-            .and_then(|s| s.strip_suffix("```"))
-            .unwrap_or(content);
-        let Ok(answer) = serde_json::from_str(text) else {
+        call.model = response.model;
+        let Some(answer) = decode(stage, &response.content) else {
             break None;
         };
         call.status = "ok";
@@ -174,6 +177,20 @@ fn invoke<T: DeserializeOwned>(
     call.elapsed_ms = Some(start.elapsed().as_millis());
     calls.push(call);
     result
+}
+
+pub(crate) fn decode<T: DeserializeOwned>(stage: &str, content: &str) -> Option<T> {
+    let content = content.trim();
+    let text = content
+        .strip_prefix("```json")
+        .and_then(|s| s.strip_suffix("```"))
+        .unwrap_or(content)
+        .trim();
+    // Serde accepts positional arrays for structs. An abstention needs named fields.
+    if stage == "stage1" && !text.starts_with('{') {
+        return None;
+    }
+    serde_json::from_str(text).ok()
 }
 
 pub fn settings() -> Value {

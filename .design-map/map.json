@@ -2377,7 +2377,7 @@
         "프롬프트나 추론 구조를 바꾸고도 이전 판 대비 개선·후퇴 수치 비교 없이 머지하는 운영",
         "입력이나 기록이 달라져도 늘 같은 문구를 돌려주는 고정 답변 시험으로 통과시키는 운영"
       ],
-      "current_gap": "CI는 합성 회귀 문항을 실행한다. 공개 원본 전체와 실제 pi·이카루스 간 성능 비교는 별도 실행이 필요하다.",
+      "current_gap": "Stage 1 uses synthetic histories and local strategies. Public data, upstream systems and a default Mind switch remain open. See .design-map/reports/stage1.json.",
       "evidence": [
         "atlas-hindsight-compare-eval",
         "atlas-honcho-longmem",

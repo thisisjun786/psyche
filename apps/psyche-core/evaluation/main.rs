@@ -5,6 +5,7 @@ mod grade;
 mod memory;
 mod records;
 mod runner;
+mod stage1;
 #[cfg(test)]
 mod tests;
 
@@ -117,6 +118,9 @@ fn exit_status(report: &Report) -> ExitCode {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--longmemeval") {
+        return stage1::run(&args[1..]).await;
+    }
     let suite = cases();
     let mut other = None;
     let (mode, backend) = match args.as_slice() {
@@ -144,7 +148,7 @@ async fn main() -> ExitCode {
         ),
         _ => {
             eprintln!(
-                "usage: memory-eval [--live [--other-tier FILE] | --runtimes PI_ADAPTER ICARUS_ADAPTER]"
+                "usage: memory-eval [--live [--other-tier FILE] | --runtimes PI_ADAPTER ICARUS_ADAPTER | --longmemeval [--live]]"
             );
             return ExitCode::from(2);
         }

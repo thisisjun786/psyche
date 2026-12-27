@@ -983,9 +983,9 @@
         305
       ],
       "proof": {
-        "commit": "84d2f15df343bdef564ac35c7a0c498d849699e4",
+        "commit": "0f594dccf1ee7e26e511546712ba0abf20a62206",
         "checked_at": "2026-12-28",
-        "evidence": "Workspace 2738 passed, 65 skipped. 20 doctests, 74 kit tests. Scope splits, redelivery, withdrawal, outage and flipped advice covered. Live writer pairs: tie and regression refused."
+        "evidence": "Workspace 2763 passed, 69 skipped. 20 doctests, 74 kit tests. Scope splits, redelivery, withdrawal, outage and flipped advice covered. Live writer pairs: tie and regression refused."
       }
     },
     {

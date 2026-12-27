@@ -163,7 +163,7 @@ impl Driver {
                 }
                 let objection = self.outlets().before(&call).await?;
                 let items = self.session.items()?;
-                let opening = delegation::settings(&items)?;
+                let opening = delegation::settings(items)?;
                 let child = self.child_grant(&call, opening);
                 let available = opening.tools.iter().any(|t| t.name == call.tool)
                     && opening.grant.tools.contains(&call.tool)
@@ -185,12 +185,12 @@ impl Driver {
                 let renewed = old_outward
                     && matches!(objection, Narrow::NoObjection)
                     && self.app.parts.gate.may_resume(self.session.key(), &call)
-                    && renewable(&items, run, &call, self.opened);
+                    && renewable(items, run, &call, self.opened);
                 let answer =
                     (approved || renewed).then(|| Answer::new(self.session.key(), run, &call));
                 let risk = a.kind == Kind::Outward
                     && !self.run.accepted_risk(a)
-                    && risk::uncertain(&items, &call);
+                    && risk::uncertain(items, &call);
                 let decision = if !available || matches!(objection, Narrow::Deny(_)) {
                     Judgment::Denied
                 } else {

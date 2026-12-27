@@ -161,6 +161,7 @@ async fn items(dir: &Path, key: SessionKey) -> Vec<Item> {
         .unwrap()
         .items()
         .unwrap()
+        .to_vec()
 }
 
 async fn drive(dir: &Path, resume: bool) {

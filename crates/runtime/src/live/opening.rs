@@ -107,7 +107,7 @@ impl Driver {
         }
         .validate_names()?;
         let opened = session.read().len() as u64;
-        let items = session.items()?;
+        let items = session.items()?.to_vec();
         let limits = opening.grant.limits.clone();
         let mut run_id = RunId(1);
         let mut active = false;
@@ -224,7 +224,7 @@ impl Driver {
     }
     pub(super) fn publish_open(&mut self) -> Result<usize, Error> {
         let items = self.session.items()?;
-        let history = events::project(&items, self.session.read());
+        let history = events::project(items, self.session.read());
         let start = history
             .iter()
             .take_while(|e| e.seq.is_some_and(|n| n <= self.opened))

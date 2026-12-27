@@ -80,7 +80,10 @@ def send(body, key):
 
 def result(data, key):
     response = json.loads(data.decode("utf-8"))
-    content = response["choices"][0]["message"]["content"]
+    choice = response["choices"][0]
+    if choice.get("finish_reason") != "stop":
+        fail("incomplete answer")
+    content = choice["message"]["content"]
     if not isinstance(content, str) or key in content:
         fail("unusable response content")
     usage = response.get("usage")

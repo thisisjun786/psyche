@@ -29,7 +29,7 @@ HAS_YAML = importlib.util.find_spec("yaml") is not None
 
 def reply(content=ANSWER, usage=None):
     return json.dumps({
-        "choices": [{"message": {"content": content, "reasoning_content": "private reasoning"}}],
+        "choices": [{"finish_reason": "stop", "message": {"content": content, "reasoning_content": "private reasoning"}}],
         "usage": usage,
     }).encode()
 
@@ -158,6 +158,9 @@ class AdapterTest(unittest.TestCase):
                 self.assert_failure(self.invoke(), transient=transient)
                 self.connection.request.assert_called_once()
                 self.connection.close.assert_called_once()
+
+    def test_a_cut_off_reply_is_not_an_answer(self):
+        self.assert_failure(self.invoke(reply().replace(b'"stop"', b'"length"')))
 
     def test_malformed_oversized_and_reflected_answers_are_never_printed(self):
         oversized = reply() + b" " * (1024 * 1024)

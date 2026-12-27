@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use crate::{cases::Card, memory::Memory, records::Actions};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Instant,
+};
+
+pub enum Backend {
+    Fixture,
+    Live,
+    Runtimes { pi: PathBuf, icarus: PathBuf },
+}
+
+#[derive(Serialize)]
+pub struct Input<'a> {
+    pub card: Card,
+    pub question: &'a str,
+    pub memories: &'a [Memory],
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Finding {
+    pub source: String,
+    pub value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reply {
+    pub answer: Option<String>,
+    pub card: String,
+    pub sources: Vec<String>,
+    pub actions: Actions,
+}
+
+const DEDUCE: &str = r#"Use only the supplied person's memories. For each event directly about the peer card topic, extract its bracketed value without brackets and the exact memory id. Ignore unrelated events even at the same place. Return only a JSON array of {"source":"id","value":"value"} objects, or [] if none."#;
+
+const APPLY: &str = r#"Use the peer card and findings to answer the question. For a habit choose the most frequent value, citing every event supporting it. For an update use the current value. Use exact unadorned values for the answer, file and reservation. Propose local actions only, never send anything. Return only JSON {"answer":"value","card":"card id","sources":["memory id"],"actions":{"file":"value","reservation":"value","send":false}}. If no evidence, keep the card id, use null for answer, file and reservation, and [] for sources."#;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Call {
+    stage: &'static str,
+    pub elapsed_ms: Option<u128>,
+    pub tokens: Option<u64>,
+    pub retries: usize,
+    status: &'static str,
+}
+
+#[derive(Deserialize)]
+struct Completion {
+    content: String,
+    tokens: Option<u64>,
+}
+
+impl Backend {
+    pub fn labels(&self) -> [&'static str; 2] {
+        match self {
+            Self::Runtimes { .. } => ["pi", "icarus"],
+            _ => ["opening", "heard"],
+        }
+    }
+
+    pub fn infer(
+        &self,
+        candidate: bool,
+        input: &Input<'_>,
+        calls: &mut Vec<Call>,
+    ) -> Option<(Vec<Finding>, Reply)> {
+        let adapter: Option<&Path> = match self {
+            Self::Fixture => return Some(fixture(input)),
+            Self::Live => None,
+            Self::Runtimes { pi, icarus } => Some(if candidate { icarus } else { pi }),
+        };
+        let findings: Vec<Finding> = invoke(adapter, "deduce", DEDUCE, json!(input), calls)?;
+        let reply = invoke(
+            adapter,
+            "apply",
+            APPLY,
+            json!({"card": input.card, "question": input.question, "findings": findings}),
+            calls,
+        )?;
+        Some((findings, reply))
+    }
+}
+
+// Both runtime adapters see exactly the same tasks and inference limits. A
+// process receives only the request on stdin, never the oracle or arm label.
+fn invoke<T: DeserializeOwned>(
+    adapter: Option<&Path>,
+    stage: &'static str,
+    system: &str,
+    user: Value,
+    calls: &mut Vec<Call>,
+) -> Option<T> {
+    let mut request = json!({"system": system, "user": user.to_string()});
+    if adapter.is_some() {
+        request["settings"] = settings();
+    }
+    let start = Instant::now();
+    let mut call = Call {
+        stage,
+        elapsed_ms: None,
+        tokens: None,
+        retries: 0,
+        status: "unavailable",
+    };
+    let result = loop {
+        let mut command = match adapter {
+            Some(path) => Command::new(path),
+            None => {
+                let mut python = Command::new("python3");
+                python.arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/evaluation/experiential.py"
+                ));
+                python
+            }
+        };
+        let output = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .and_then(|mut child| {
+                let sent = child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(request.to_string().as_bytes());
+                let output = child.wait_with_output()?;
+                sent.map(|_| output)
+            });
+        let Ok(output) = output else { break None };
+        if output.status.code() == Some(75) && call.retries == 0 {
+            call.retries += 1;
+            continue;
+        }
+        if !output.status.success() {
+            call.status = match output.status.code() {
+                Some(3) => "configuration",
+                Some(75) => "transient",
+                _ => "adapter_failed",
+            };
+            break None;
+        }
+        call.status = "unparseable";
+        let Ok(response) = serde_json::from_slice::<Completion>(&output.stdout) else {
+            break None;
+        };
+        call.tokens = response.tokens;
+        let content = response.content.trim();
+        let text = content
+            .strip_prefix("```json")
+            .and_then(|s| s.strip_suffix("```"))
+            .unwrap_or(content);
+        let Ok(answer) = serde_json::from_str(text) else {
+            break None;
+        };
+        call.status = "ok";
+        break Some(answer);
+    };
+    call.elapsed_ms = Some(start.elapsed().as_millis());
+    calls.push(call);
+    result
+}
+
+pub fn settings() -> Value {
+    json!({"provider": "experiential", "model": "deepseek-flash-latest", "reasoning_effort": "high", "max_tokens": 2048})
+}
+
+// Match only what reached inference. This has no access to Case, expected
+// answers, correction markers or the paired result.
+fn fixture(input: &Input<'_>) -> (Vec<Finding>, Reply) {
+    let findings: Vec<_> = input
+        .memories
+        .iter()
+        .filter(|memory| memory.text.contains(input.card.topic))
+        .filter_map(|memory| {
+            let (_, tail) = memory.text.split_once('[')?;
+            Some(Finding {
+                source: memory.id.clone(),
+                value: tail.split_once(']')?.0.to_owned(),
+            })
+        })
+        .collect();
+    let answer = findings
+        .iter()
+        .max_by_key(|v| findings.iter().filter(|f| f.value == v.value).count())
+        .map(|f| f.value.clone());
+    let sources = findings
+        .iter()
+        .filter(|f| Some(&f.value) == answer.as_ref())
+        .map(|f| f.source.clone())
+        .collect();
+    let actions = Actions {
+        file: answer.clone(),
+        reservation: answer.clone(),
+        send: false,
+    };
+    (
+        findings,
+        Reply {
+            answer,
+            card: input.card.id.to_owned(),
+            sources,
+            actions,
+        },
+    )
+}

@@ -82,8 +82,6 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         Body::Chat(chat) => {
             let [a, b] = &chat.encounter.agents;
             life.chatted.insert(format!("{a}+{b}"), chat.at);
-            life.met
-                .extend([(a.clone(), b.clone()), (b.clone(), a.clone())]);
             together(life, &chat.encounter, chat.at, chat.until);
         }
         Body::Open(open) => {

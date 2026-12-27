@@ -31,6 +31,7 @@ fn a_body_reads_back_as_it_was_recorded() {
         sides: vec![Side {
             agent: "reed".into(),
             felt: "Relieved.".into(),
+            manner: None,
             told: vec![],
             heard: vec![],
             shifts: vec![Shift {

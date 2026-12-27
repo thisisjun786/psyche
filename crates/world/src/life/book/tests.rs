@@ -86,10 +86,12 @@ impl Commit for Pages {
     }
     fn fallen_since<'a>(
         &'a self,
-        _: u64,
+        after: u64,
         _: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
-        unreachable!()
+        let fallen = self.withdrawn.iter().map(|s| (1, s.clone()));
+        let rest = fallen.filter(|(n, _)| *n > after).collect();
+        Box::pin(async { Ok(rest) })
     }
     fn release<'a>(&'a self, _: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
         unreachable!()
@@ -102,7 +104,7 @@ impl Commit for Pages {
     }
 }
 
-fn history() -> Pages {
+pub(in crate::life) fn history() -> Pages {
     let bodies = [
         Body::Talked(Talked {
             agent: "kite".into(),
@@ -181,6 +183,24 @@ fn withdrawal_matches_a_clean_read() {
         block(running.read(&pages)).unwrap(),
         block(book().read(&pages)).unwrap()
     );
+}
+
+#[test]
+fn a_record_withdrawn_itself_is_forgotten() {
+    let mut pages = history();
+    let mut running = book();
+    let before = block(running.read(&pages)).unwrap();
+    pages.withdrawn = Some(SourceRef {
+        id: "record:5".into(),
+        revision: 1,
+    });
+    pages.rows.pop();
+    let after = block(running.read(&pages)).unwrap();
+    assert_eq!(after, block(book().read(&pages)).unwrap());
+    assert_ne!(after.0, before.0);
+    // Once taken into account it does not cost another reading.
+    pages.fail_after = Some(0);
+    assert_eq!(block(running.read(&pages)).unwrap(), after);
 }
 
 #[test]

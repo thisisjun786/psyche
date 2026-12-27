@@ -83,7 +83,7 @@ pub fn act(input: &Value) -> Value {
                 .then(|| json!({"toward": input["other"], "text": private("matter")}))
                 .into_iter()
                 .collect();
-            return json!({"felt": private("felt"), "told": [], "heard": [],
+            return json!({"felt": private("felt"), "manner": private("manner"), "told": [], "heard": [],
                 "matters": {"held": held, "new": new},
                 "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private("note")}]});
         };
@@ -566,6 +566,14 @@ async fn days_follow_each_other_in_one_sound_world() {
     let life = town.life().await;
     sound(&records, &life);
     private(&model.sent.lock().unwrap());
+    let again = |wire: &Wire| {
+        let input = input(wire);
+        input["turn"].is_u64() && input["toward"]["manner"].is_string()
+    };
+    assert!(
+        model.sent.lock().unwrap().iter().any(again),
+        "nobody was told how they last spoke to the other"
+    );
     assert!(records.iter().all(|r| r.proposal.kind.starts_with("life_")));
     assert_eq!(count(&records, "life_wake"), 16);
     assert_eq!(count(&records, "life_sleep"), 16);
@@ -647,7 +655,15 @@ async fn a_restart_at_every_step_writes_the_same_ledger() {
     let expected = steady.records().await;
     assert!(count(&expected, "life_close") > 0);
     assert_eq!(restarted.records().await, expected);
-    assert_eq!(restarted.life().await, living.life().await.unwrap());
+    let before = living.life().await.unwrap();
+    assert_eq!(restarted.life().await, before);
+
+    // The running worker also lets go of a record that is withdrawn itself.
+    let last = expected.last().unwrap().seq;
+    seat.withdraw(&format!("record:{last}")).unwrap();
+    let after = living.life().await.unwrap();
+    assert_ne!(after, before);
+    assert_eq!(after, steady.life().await);
 }
 
 #[tokio::test]

@@ -1,9 +1,70 @@
+<!-- SPDX-License-Identifier: MIT -->
 # RIYA
 
-RIYA is Psyche’s model gateway. Its implementation is planned. Today Icarus calls an external gateway such as Magpie. The [mock server](../crates/mock-gateway/README.md) provides scripted replies for tests.
+RIYA is Psyche’s built-in model gateway.
+The core selects a model, endpoint and account. RIYA sends one request
+to that endpoint with the selected account's key. It never follows redirects,
+selects an alternative or retries on its own. Only the core decides whether
+to try again or stop.
 
-The runtime requests each model call. The gateway will send it to the model and account the core chose, then return the answer and report usage. Provider keys stay outside the runtime.
+## Choose a route
 
-If the chosen model or account is unavailable, the gateway reports the failure. Only the core can decide to switch models or accounts, retry or stop.
+Set `PSYCHE_GATEWAY=RIYA` for an OpenAI-compatible Chat Completions provider.
+Keep the provider key alone on one line in a private file outside the agent's
+working folder and session store. Give the core a reference to that file.
+RIYA reads it once when opening the gateway. Use a nonsecret account label
+for receipts. The key determines which account is billed.
 
-[How the engines and core share responsibility](../docs/decisions/0034-psyche-proposes-core-commits.md)
+Keep the file out of reach of tools. An unrestricted shell runs with the
+user's file access. Do not approve commands that can expose the key. The core
+can mask the file reference, but it does not have the key to redact arbitrary
+shell output.
+
+This example assumes the key is already in your private settings directory.
+
+```sh
+export PSYCHE_GATEWAY=RIYA
+export PSYCHE_FORMAT=openai-responses
+export ICARUS_BASE_URL=https://api.experientiallabs.ai/v1
+export ICARUS_API_KEY="RIYA_FILE:$HOME/.config/psyche/experiential.key"
+export RIYA_ACCOUNT=research
+psyche run --model deepseek-flash-latest --effort high "Say hello."
+```
+
+Use HTTPS except for a loopback test server. The journal keeps the Responses
+format. For each attempt the [transport](../crates/model/src/live/transport.rs)
+converts that request to Chat Completions, including tools and structured
+answers. RIYA keeps
+provider reasoning in opaque blocks for replay with the same endpoint,
+account and model. It never displays those blocks as answer text. Unsupported
+history, such as encrypted Responses reasoning, fails before dispatch.
+Use a fresh session when changing formats. A conflicting model or account
+in the response stops the call.
+
+For a separate gateway such as Magpie, set `PSYCHE_GATEWAY=external` (the default), its
+`ICARUS_BASE_URL` and its own `ICARUS_API_KEY`. This mode supports Messages
+and Responses. It rejects RIYA key references. A failed request leaves the
+selected mode unchanged.
+
+## Check a receipt
+
+The [model Outlet](../crates/model/README.md) reports cumulative token counts.
+A stop closes the stream. A missing final marker or a provider error prevents
+tool dispatch. Both paths retain the latest reported usage. Unknown amounts
+stay absent, including charges the provider only sends at the end.
+
+A host can attach `Gateway::with_riya_receipts` to receive a `RiyaReceipt` per
+attempt, including cancellation and drop. It pairs the measurement with
+inclusive prompt tokens and the provider's decimal USD charge from
+`usage.cost_usd` or `usage.cost`. The built-in journal stores the model, account,
+timings and normalized counts. Its current format has no monetary field.
+Only the [core](../docs/decisions/0034-psyche-proposes-core-commits.md) commits records.
+
+Run the local [end-to-end check](smoke.py) from the workspace root.
+It exhausts the retry budget against the [mock server](../crates/mock-gateway/README.md),
+starts another run and reads the five receipts back from the session.
+
+```sh
+cargo build --locked -p psyche-core -p psyche-tools -p psyche-mock-magpie
+python3 model-gateway/smoke.py
+```

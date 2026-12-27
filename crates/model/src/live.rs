@@ -3,10 +3,12 @@
 mod anthropic;
 mod failure;
 mod responses;
+mod riya;
 mod sse;
 mod transport;
 use crate::usage::{self, Attempt};
 use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
+pub use riya::RiyaReceipt;
 use std::sync::Arc;
 pub use transport::Gateway;
 
@@ -19,6 +21,7 @@ pub trait Clock: Send + Sync {
 }
 
 /// Per-send samples, including failed and cancelled sends.
+#[derive(Clone)]
 pub struct Measurement {
     pub rejected: bool,
     pub model: String,
@@ -66,6 +69,7 @@ struct Recorder {
 struct SendGuard<'a> {
     rejected: bool,
     recorder: &'a Recorder,
+    billing: Option<riya::Billing<'a>>,
     model: String,
     format: Format,
     sent: At,
@@ -79,6 +83,7 @@ impl Recorder {
         SendGuard {
             rejected: false,
             recorder: self,
+            billing: None,
             model,
             format,
             sent: self.clock.now(),
@@ -98,7 +103,7 @@ impl SendGuard<'_> {
 
 impl Drop for SendGuard<'_> {
     fn drop(&mut self) {
-        (self.recorder.emit)(Measurement {
+        let measurement = Measurement {
             rejected: self.rejected,
             model: std::mem::take(&mut self.model),
             format: self.format,
@@ -107,11 +112,15 @@ impl Drop for SendGuard<'_> {
             ended: self.recorder.clock.now(),
             usage: std::mem::take(&mut self.usage),
             retry_reason: self.retry_reason,
-        });
+        };
+        if let Some(billing) = self.billing.take() {
+            billing.finish(&measurement);
+        }
+        (self.recorder.emit)(measurement);
     }
 }
 
-/// Both decoders validate the complete argument string before releasing any calls.
+/// All decoders validate the complete argument string before releasing any calls.
 fn validate_arguments(args: &str) -> Result<(), psyche_types::ModelError> {
     let raw: &serde_json::value::RawValue =
         serde_json::from_str(args).map_err(|_| failure::later())?;

@@ -146,6 +146,7 @@
       "role": "코어가 고른 모델과 계정으로만 호출을 전달하고 사용량 영수증을 돌려준다",
       "live_paths": [
         "model-gateway/",
+        "crates/model/src/live/riya/",
         "crates/mock-gateway/"
       ],
       "ignore_paths": []
@@ -1964,7 +1965,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "게이트웨이는 모델이나 계정을 스스로 고르지 않고 코어가 지정한 경로로만 호출을 전달하며, 응답과 정확한 사용량 영수증을 돌려준다.",
       "must_keep": [
@@ -1976,7 +1977,7 @@
         "엔진이나 런타임 안에 공급자별 API 호출 코드를 직접 심어 게이트웨이를 우회하는 구현",
         "게이트웨이가 코어 몰래 다른 모델로 자동 폴백해버리는 구현"
       ],
-      "current_gap": "현재는 외부 Magpie로 연결하며 model-gateway/는 README만 존재한다(#138).",
+      "current_gap": "RIYA는 키 방식의 OpenAI 호환 경로를 지원한다. 금액은 코어에 별도 영수증으로 반환하며 기본 저널에는 금액 칸이 없다. 공급자별 구독 로그인은 후속 범위다.",
       "evidence": [
         "review-litellm",
         "review-agent-router"
@@ -2004,7 +2005,12 @@
       ],
       "issues": [
         138
-      ]
+      ],
+      "proof": {
+        "commit": "cd09955afd57c9782e80eb47f7bef6637892c756",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 2277 passed, 52 skipped. 문서 예제 19개 통과. 지정 경로·이스케이프된 키 차단·취소·중단·오류·비용을 검증했다. model-gateway/smoke.py로 4회 실패 후 정지·복구 및 저널 영수증 5건 확인."
+      }
     },
     {
       "id": "pillar/safety-isolation",

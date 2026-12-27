@@ -2,6 +2,44 @@
   "version": 1,
   "entries": [
     {
+      "id": "external-workers-bidirectional-t3-code",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "The MIT core slot applies child session safeguards to external workers",
+      "now": "Psyche can start and stop T3 Code workers and verify their results. T3 Code can run Psyche agents through Psyche Core over ACP or MCP.",
+      "item_ids": [
+        "core-slot/external-worker-slot",
+        "core-slot/propose-commit-safety",
+        "core-slot/product-contract-host-api"
+      ]
+    },
+    {
+      "id": "self-contained-psyche-forge",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "One Psyche host runs PostgreSQL, an open-source Git Forge and large-file storage",
+      "now": "Design Map, issues and reviews run locally. GitHub is optional for sync, public mirrors and interim CI/CD. Psyche will also support self-hosted CI/CD.",
+      "item_ids": [
+        "mnemosyne/local-git-forge",
+        "mnemosyne/pg-single-backup",
+        "larnax/design-map-integration",
+        "pillar/ci-cd-delivery-gate"
+      ]
+    },
+    {
+      "id": "moirai-icarus-optimization-loops",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "LongMemEval and Icarus vs pi on deepseek-flash-latest (high) at equal budgets",
+      "now": "Moirai must beat Honcho-only and Hindsight-only in one thin runner and hold its score in Icarus. Retest latency, resources, recovery and safety until all pass.",
+      "item_ids": [
+        "moirai/honcho-peer-reasoning",
+        "moirai/hindsight-recall",
+        "icarus/rust-session-loop",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
       "id": "first-public-package-names",
       "kind": "decided",
       "date": "2026-12-28",

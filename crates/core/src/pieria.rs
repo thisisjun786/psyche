@@ -15,6 +15,13 @@ const CORE: Definition<'static> = Definition {
     needs: &["read"],
 };
 
+/// Defaults that saved sessions may have been opened with.
+const EARLIER: [Definition<'static>; 1] = [Definition {
+    voice: "Answer directly in the user's language.",
+    method: "Inspect relevant files with `read` before editing. Report what you changed, what you checked and what remains uncertain.",
+    ..CORE
+}];
+
 fn names(tools: &[Tool]) -> Vec<&str> {
     tools.iter().map(|tool| tool.name.as_str()).collect()
 }
@@ -44,11 +51,13 @@ pub(crate) fn register(
 /// Check repeated CLI additions against the recorded default, independently
 /// of the engines selected for this start. Never replace the saved front.
 pub(crate) fn matches_additions(saved: &str, tools: &[Tool], additions: &str) -> bool {
-    CORE.compile(&names(tools)).is_ok_and(|fixed| {
-        saved
-            .strip_prefix(&fixed)
-            .and_then(|suffix| suffix.strip_prefix('\n'))
-            == Some(additions)
+    std::iter::once(CORE).chain(EARLIER).any(|default| {
+        default.compile(&names(tools)).is_ok_and(|fixed| {
+            saved
+                .strip_prefix(&fixed)
+                .and_then(|suffix| suffix.strip_prefix('\n'))
+                == Some(additions)
+        })
     })
 }
 
@@ -114,6 +123,16 @@ mod tests {
         assert_eq!(replaced.fixed, "custom\none\n two\n");
         assert_eq!(replaced.session, front.session);
         assert!(!matches_additions(&replaced.fixed, &tools, "one\n two\n"));
+    }
+
+    #[test]
+    fn additions_to_an_earlier_default_are_recognized() {
+        let tools = hands::tools();
+        for default in EARLIER {
+            let saved = default.compile(&names(&tools)).unwrap() + "\none";
+            assert!(matches_additions(&saved, &tools, "one"));
+            assert!(!matches_additions(&saved, &tools, "two"));
+        }
     }
 
     #[test]

@@ -185,6 +185,25 @@ pub fn act(input: &Value) -> Value {
     answer
 }
 
+/// What two agree on speaks of the day they talk. Whoever wakes first on its own day words it
+/// anew and leaves it at that.
+fn lean(input: &Value, answer: &mut Value, added: &str) {
+    if answer["offer"]["next"].is_object() {
+        answer["offer"]["next"]["what"] = json!("Lays out today's chart.");
+    }
+    let Some(asked) = input["reword"].as_array() else {
+        return;
+    };
+    let plans = answer["plans"].as_array_mut().unwrap();
+    plans.retain(|change| asked.iter().all(|item| item["plan"] != change["plan"]));
+    let what = format!("Lays out yesterday's chart.{added}");
+    let what = what.replace("{agent}", input["agent"].as_str().unwrap());
+    answer["reworded"] = asked
+        .iter()
+        .map(|item| json!({"plan": item["plan"], "what": what}))
+        .collect();
+}
+
 /// A model held to the schema can only make the moves it names.
 fn allowed(moves: &Value, change: &Value) -> bool {
     moves.as_array().unwrap().iter().any(|kind| {
@@ -201,6 +220,8 @@ fn allowed(moves: &Value, change: &Value) -> bool {
 pub struct Players {
     sent: Mutex<Vec<Wire>>,
     nonsense: bool,
+    /// Dates speak of "today", and this is added when one is put into the words of its day.
+    reword: Option<&'static str>,
     cancels: Option<Cancel>,
 }
 
@@ -221,6 +242,9 @@ impl Model for Players {
             json!({"weather": "fine"})
         } else {
             let mut answer = act(&input(wire));
+            if let Some(added) = self.reword {
+                lean(&input(wire), &mut answer, added);
+            }
             if let Some(plans) = answer.get_mut("plans").and_then(Value::as_array_mut) {
                 let body: Value = serde_json::from_slice(&wire.bytes).unwrap();
                 let schema = &body["output_config"]["format"]["schema"];
@@ -661,6 +685,42 @@ async fn days_follow_each_other_in_one_sound_world() {
     let bond = &life.bonds[0];
     let why = living.why(&life, &bond.from, &bond.toward);
     assert!(why.contains(&bond.because[0]));
+}
+
+#[tokio::test]
+async fn new_words_for_a_date_bring_the_other_nothing_but_the_day() {
+    for (added, taken) in [("", true), (" secret-{agent}-worded", false)] {
+        let home = tempfile::tempdir().unwrap();
+        let model = Arc::new(Players {
+            reword: Some(added),
+            ..Players::default()
+        });
+        let town = Town::open(home.path(), model.clone(), vec![]).await;
+        town.live(START, START + 2 * DAY).await;
+        let sent = model.sent.lock().unwrap();
+        private(&sent);
+        assert!(
+            sent.iter().any(|w| input(w)["reword"].is_array()),
+            "no date was worded before its day"
+        );
+        // Someone who was not asked for new words reads those of the other.
+        let read = sent
+            .iter()
+            .map(input)
+            .any(|i| i["reword"].is_null() && i["plans"].to_string().contains("yesterday's chart"));
+        assert_eq!(read, taken);
+        let life = town.life().await;
+        let living = town.worker(town.seat());
+        for id in VILLAGERS {
+            for note in [living.tell(&life, id, &[]), living.today(&life, id)] {
+                assert!(note.is_none_or(|n| !n.text.contains("-worded")));
+            }
+        }
+        for plan in life.plans.values().filter(|p| p.agents.len() == 2) {
+            let next = plan.next.as_ref();
+            assert!(next.is_none_or(|n| !n.what.contains("-worded")));
+        }
+    }
 }
 
 #[tokio::test]

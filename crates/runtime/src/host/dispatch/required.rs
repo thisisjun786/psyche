@@ -31,7 +31,7 @@ impl Dispatcher {
     ) -> Result<Report<Notes>, Error> {
         // There is no session to resume until creation commits.
         let report = self
-            .session_notes(&self.opening, input, cancel, &[], None)
+            .session_notes(&self.opening, input, cancel, &[], None, &|| {})
             .await?;
         let mut notes = Vec::new();
         for (name, group) in report.value {
@@ -48,6 +48,7 @@ impl Dispatcher {
         input: HeardIn,
         cancel: &Cancel,
         session: &mut Session<S>,
+        reset: &(dyn Fn() + Sync),
     ) -> Result<Report<Vec<(String, Vec<Note>)>>, Error> {
         // A placement and all its contributions share a batch. PowerOn and
         // new boundary words cannot reset an outstanding search's budget.
@@ -72,7 +73,7 @@ impl Dispatcher {
                 _ => None,
             })
             .collect();
-        self.session_notes(&self.heard, input, cancel, &prior, Some(session))
+        self.session_notes(&self.heard, input, cancel, &prior, Some(session), reset)
             .await
     }
 
@@ -83,6 +84,7 @@ impl Dispatcher {
         cancel: &Cancel,
         prior: &[String],
         mut log: Option<&mut dyn RetryLog>,
+        reset: &(dyn Fn() + Sync),
     ) -> Result<Report<Vec<(String, Vec<Note>)>>, Error> {
         let input = Arc::new(input);
         // Cradle reads delivery from the journal. Moirai marks a fact as
@@ -133,6 +135,9 @@ impl Dispatcher {
                     _ = cancel.cancelled() => return Err(Error::Cancelled),
                     _ = tokio::time::sleep(Duration::from_millis(ms)) => {}
                 }
+                // A failed attempt may have advanced a collector's scratch
+                // view. Only notes already committed count as delivered.
+                reset();
             }
         }
         let mut report = call::dispatch_if(slots, input, cancel, &self.clock, |name| {

@@ -141,15 +141,11 @@ type Restore<'a> = dyn Fn(&SessionKey, &[(String, Note)]) + Sync + 'a;
 
 // Some collectors update a scratch view while answering. Replace it even if
 // dispatch is dropped or times out. The journal alone establishes delivery.
-struct Collection<'a> {
-    key: SessionKey,
-    retained: &'a [(String, Note)],
-    restore: &'a Restore<'a>,
-}
+struct Collection<'a>(&'a (dyn Fn() + Sync));
 
 impl Drop for Collection<'_> {
     fn drop(&mut self) {
-        (self.restore)(&self.key, self.retained);
+        (self.0)();
     }
 }
 
@@ -341,17 +337,16 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
                 failures: vec![],
             }
         } else {
-            let key = self.session.key();
-            let _guard = policy.map(|_| {
-                restore(key, retained.deliveries());
-                Collection {
-                    key: key.clone(),
-                    retained: retained.deliveries(),
-                    restore,
+            let key = policy.map(|_| self.session.key().clone());
+            let reset = || {
+                if let Some(key) = &key {
+                    restore(key, retained.deliveries());
                 }
-            });
+            };
+            reset();
+            let _guard = Collection(&reset);
             self.plugs
-                .heard_groups(input.clone(), self.cancel, self.session)
+                .heard_groups(input.clone(), self.cancel, self.session, &reset)
                 .await?
         };
         let mut batch = failures(report.failures);
@@ -1002,6 +997,77 @@ mod selection_tests {
                 }
             }
             requests.push(request);
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_recall_retries_from_recorded_notes_and_keeps_its_budget_on_reopen() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        struct Recall(Memory, AtomicUsize, usize);
+        impl Plug<Heard> for Recall {
+            fn name(&self) -> &str {
+                "moirai.heard"
+            }
+
+            fn at<'a>(
+                &'a self,
+                input: &'a HeardIn,
+                cx: &'a Cx,
+            ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+                Box::pin(async move {
+                    // The collector advanced its view before delivery failed.
+                    let notes = self.0.at(input, cx).await?;
+                    if self.1.fetch_add(1, SeqCst) < self.2 {
+                        return Err(PlugError("delivery failed".into()));
+                    }
+                    Ok(notes)
+                })
+            }
+        }
+
+        for (failures, counts) in [(1, &[1][..]), (4, &[3, 4, 4][..])] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("journal");
+            let memory = Memory::default();
+            let dispatcher = Dispatcher::new(Plugs {
+                heard: vec![Box::new(Recall(memory.clone(), 0.into(), failures))],
+                ..Default::default()
+            })
+            .unwrap();
+            let restore = |_: &SessionKey, notes: &[(String, Note)]| {
+                *memory.0.lock().unwrap() = notes.iter().map(|(_, n)| n.text.clone()).collect();
+            };
+            open(&path).await.record(words(1)).await.unwrap();
+            for (attempt, &expected) in counts.iter().enumerate() {
+                let mut session = open(&path).await;
+                let result = SessionOutlets {
+                    session: &mut session,
+                    plugs: &dispatcher,
+                    cancel: &Cancel::default(),
+                }
+                .place_with(MessageId(1), &Pick(&|_| Ok(()), &|| true), &restore)
+                .await;
+                let items = session.items().unwrap();
+                assert_eq!(
+                    items
+                        .iter()
+                        .filter(|i| matches!(i.event, Entry::PlugFailed { .. }))
+                        .count(),
+                    expected
+                );
+                if attempt + 1 == counts.len() {
+                    assert_eq!(result, Ok(Placement::Recorded));
+                    assert_eq!(*memory.0.lock().unwrap(), ["0..5"]);
+                    break;
+                }
+                assert_eq!(result, Err(Error::Unavailable(crate::Module::Moirai)));
+                assert!(memory.0.lock().unwrap().is_empty());
+                assert!(
+                    !items
+                        .iter()
+                        .any(|i| matches!(i.event, Entry::Placed(_) | Entry::Note(..)))
+                );
+            }
         }
     }
 

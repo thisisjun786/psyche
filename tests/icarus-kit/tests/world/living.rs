@@ -887,10 +887,12 @@ async fn the_person_posts_and_everyone_answers_once_until_it_is_taken_back() {
     }
 }
 
-/// Takes back the line that accepted an offer while the two are asked how the talk ended.
+/// Takes back a line once, while a model is asked `during` and has read it.
 struct TakesBack {
     players: Players,
     seat: PathBuf,
+    during: fn(&Value) -> bool,
+    line: fn(&Value) -> bool,
     gone: Mutex<Option<u64>>,
 }
 
@@ -904,36 +906,48 @@ impl Model for TakesBack {
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         let input = input(wire);
-        let closing = input["you"].is_string() && input["turn"].is_null();
+        let due = (self.during)(&input);
         Box::pin(async move {
-            if closing && self.gone.lock().unwrap().is_none() {
+            if due && self.gone.lock().unwrap().is_none() {
                 let seat = FileSeat::open(&self.seat).unwrap();
                 let records = seat.read("world", &owner(), 0, usize::MAX).await.unwrap();
-                let said = records.iter().zip(bodies(&records)).rev();
-                let mut yes = said.filter(|(_, b)| b["words"]["answer"]["yes"] == true);
-                let accepted = yes.next().unwrap().0.seq;
-                seat.withdraw(&format!("record:{accepted}")).unwrap();
-                *self.gone.lock().unwrap() = Some(accepted);
+                let mut said = records.iter().zip(bodies(&records)).rev();
+                let taken = said.find(|(_, b)| (self.line)(b)).unwrap().0.seq;
+                seat.withdraw(&format!("record:{taken}")).unwrap();
+                *self.gone.lock().unwrap() = Some(taken);
             }
             self.players.send(wire, cancel).await
         })
     }
 }
 
-#[tokio::test]
-async fn a_line_taken_back_while_the_talk_is_closed_leaves_no_agreement() {
-    let home = tempfile::tempdir().unwrap();
+/// The first day up to the step that read the line, which must not be written.
+async fn take_back(
+    home: &Path,
+    during: fn(&Value) -> bool,
+    line: fn(&Value) -> bool,
+) -> (Town, u64, Vec<Record>) {
     let model = Arc::new(TakesBack {
         players: Players::default(),
-        seat: home.path().join("seat"),
+        seat: home.join("seat"),
+        during,
+        line,
         gone: Mutex::default(),
     });
-    let town = Town::open(home.path(), model.clone(), vec![]).await;
+    let town = Town::open(home, model.clone(), vec![]).await;
     let mut now = START;
-    let outcome = loop {
+    loop {
+        let before = town.records().await;
         let outcome = town.wake(now).await;
-        if model.gone.lock().unwrap().is_some() {
-            break outcome;
+        let gone = *model.gone.lock().unwrap();
+        if let Some(gone) = gone {
+            assert!(
+                !matches!(outcome, Outcome::Committed(Committed::Written(_))),
+                "a step that read a line taken back was written: {outcome:?}"
+            );
+            let left: Vec<_> = before.into_iter().filter(|r| r.seq != gone).collect();
+            assert_eq!(town.records().await, left);
+            return (town, now, left);
         }
         match outcome {
             Outcome::Committed(Committed::Written(_)) => {}
@@ -945,20 +959,42 @@ async fn a_line_taken_back_while_the_talk_is_closed_leaves_no_agreement() {
             }
             other => panic!("at {now}: {other:?}"),
         }
-    };
-    assert!(
-        !matches!(outcome, Outcome::Committed(_)),
-        "an end made from a line taken back was written: {outcome:?}"
-    );
-    assert_eq!(count(&town.records().await, "life_close"), 0);
+    }
+}
 
+#[tokio::test]
+async fn a_line_taken_back_while_the_talk_is_closed_leaves_no_agreement() {
+    let home = tempfile::tempdir().unwrap();
+    let closing = |input: &Value| input["you"].is_string() && input["turn"].is_null();
+    let accepted = |body: &Value| body["words"]["answer"]["yes"] == true;
+    let (town, now, _) = take_back(home.path(), closing, accepted).await;
     town.settle(now).await;
     let records = town.records().await;
-    let closes: Vec<_> = bodies(&records)
+    let mut closes = bodies(&records)
         .into_iter()
-        .filter(|b| b["kind"] == "close")
-        .collect();
-    assert!(!closes.is_empty(), "the talk never ended");
-    assert_eq!(closes[0]["agreed"], json!([]));
+        .filter(|b| b["kind"] == "close");
+    let close = closes.next().expect("the talk never ended");
+    assert_eq!(close["agreed"], json!([]));
+    sound(&records, &town.life().await);
+}
+
+#[tokio::test]
+async fn a_line_taken_back_while_it_is_answered_gets_no_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let answering = |input: &Value| input["turn"] == 2;
+    let line = |body: &Value| body["kind"] == "turn";
+    let (town, mut now, left) = take_back(home.path(), answering, line).await;
+    assert_eq!(count(&left, "life_turn"), 0);
+    // The refused step is asked again once its lease has run out.
+    loop {
+        match town.wake(now).await {
+            Outcome::Committed(Committed::Written(_)) => {}
+            Outcome::Held(At(until)) if until > now => now = until,
+            Outcome::Quiet => break,
+            other => panic!("at {now}: {other:?}"),
+        }
+    }
+    let records = town.records().await;
+    assert!(count(&records, "life_close") > 0, "the talk never ended");
     sound(&records, &town.life().await);
 }

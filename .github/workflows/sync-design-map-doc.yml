@@ -23,8 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
@@ -40,7 +39,7 @@ jobs:
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           # GitHub requires workflow approval for PRs created with the default token.
-          token: ${{ secrets.DESIGN_MAP_SYNC_TOKEN || github.token }}
+          token: ${{ secrets.DESIGN_MAP_SYNC_TOKEN }}
           base: main
           branch: automation/design-map-summary
           delete-branch: true
@@ -51,7 +50,7 @@ jobs:
       - name: Merge after the required checks and review
         if: steps.summary.outputs.pull-request-number != ''
         env:
-          GH_TOKEN: ${{ secrets.DESIGN_MAP_SYNC_TOKEN || github.token }}
+          GH_TOKEN: ${{ secrets.DESIGN_MAP_SYNC_TOKEN }}
           PR: ${{ steps.summary.outputs.pull-request-number }}
           HEAD_SHA: ${{ steps.summary.outputs.pull-request-head-sha }}
         run: |

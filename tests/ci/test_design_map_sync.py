@@ -31,11 +31,14 @@ def test_only_main_can_publish_and_only_the_summary_can_be_committed():
     assert ".design-map/**" in sync["on"]["push"]["paths"]
     assert "pull_request" not in sync["on"]
     assert sync["concurrency"]["cancel-in-progress"] is False
-    steps = sync["jobs"]["sync"]["steps"]
+    job = sync["jobs"]["sync"]
+    assert job["permissions"] == {"contents": "read"}
+    steps = job["steps"]
     checkout, _, render, publish, merge = steps
     assert checkout["with"]["ref"] == "main"
     assert render["run"] == "bash scripts/ci/check_design_map.sh --write-doc"
     assert publish["with"]["add-paths"] == "docs/DESIGN-MAP.md"
+    assert publish["with"]["token"] == merge["env"]["GH_TOKEN"] == "${{ secrets.DESIGN_MAP_SYNC_TOKEN }}"
     assert publish["with"]["base"] == "main"
     assert publish["with"]["branch"] != "main"
     assert "--auto" in merge["run"] and "--match-head-commit" in merge["run"]

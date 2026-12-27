@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MIT
+[workspace]
+resolver = "3"
+
+[package]
+name = "ledger-kit"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+postgres = ["dep:psyche-seat-pg"]
+
+[dependencies]
+psyche-seat-pg = { path = "../../crates/seat-pg", optional = true }
+deadpool-postgres = "0.15"
+psyche-cognition = { path = "../../crates/cognition" }
+psyche-outlets = { path = "../../crates/outlets" }
+psyche-recall-pg = { path = "../../crates/recall-pg" }
+psyche-runtime = { path = "../../crates/runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+tokio-postgres = "0.7"
+
+[profile.release]
+opt-level = 1

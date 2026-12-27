@@ -56,7 +56,7 @@ fn batch<'a>(
         .collect();
     let vocabulary: Vec<_> = labels
         .iter()
-        .map(|(name, k)| (name, k.map(|r| r.seq)))
+        .map(|(name, rows)| (name, rows.keys().collect::<Vec<_>>()))
         .collect();
     let key = json!(["concept-v3", m.holder, fiction, vocabulary, sources]).to_string();
     let schema = json!({
@@ -116,14 +116,7 @@ impl Decision {
                     Some(k) => cited(&k.claim.text, &self.related_quote, peer),
                     None => {
                         self.related_quote.is_empty()
-                            && cited(&c.row.claim.text, &self.quote, peer)
-                            && self
-                                .quote
-                                .to_lowercase()
-                                .replace(&c.subject.to_lowercase(), "")
-                                .replace(&peer.to_lowercase(), "")
-                                .chars()
-                                .any(char::is_alphanumeric)
+                            && identity::identifies(&self.quote, c.subject, peer)
                     }
                 };
                 if !supported {

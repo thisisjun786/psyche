@@ -194,7 +194,7 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
                 }));
                 let status = match result {
                     Ok(Poll::Pending) => return true,
-                    _ if Instant::now() >= deadline => Status::Late,
+                    _ if crate::mind::now() >= deadline => Status::Late,
                     Err(_) => Status::Failed("path panicked".into()),
                     Ok(Poll::Ready(Err(error))) => Status::Failed(error.0),
                     Ok(Poll::Ready(Ok(hits))) => {

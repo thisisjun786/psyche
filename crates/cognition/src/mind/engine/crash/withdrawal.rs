@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use psyche_outlets::{
+    Cancel, Json,
+    commit::{Proposal, Refusal, Step},
+    outlets::{Cx, Heard, HeardIn, Plug},
+    run::Private,
+};
+use serde_json::json;
+
+mod copies;
+mod redraw;
+
+fn setup() -> (Scratch, Arc<Seat>, Engine) {
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    block(seat.start(NAME)).unwrap();
+    let worker = fixture::engine(seat.clone());
+    (dir, seat, worker)
+}
+
+fn ask(worker: &Engine) -> (Step, Private) {
+    let Some(Todo::Ask(step, runs)) = block(worker.next(&owner(), NOW)).unwrap() else {
+        panic!("expected question")
+    };
+    (step, *runs.first)
+}
+
+fn read(worker: &Engine, step: &Step, run: &Private, answer: &Json) -> Vec<Proposal> {
+    worker.read(step, &[Asked { run, answer }]).unwrap()
+}
+
+fn write(seat: &Seat, step: Step, proposals: Vec<Proposal>) {
+    let Claimed::Yours(c) = block(seat.claim(step, NOW, HOLD, 3)).unwrap() else {
+        panic!("missing lease")
+    };
+    assert!(matches!(
+        block(seat.commit(c, proposals)).unwrap(),
+        Committed::Written(_)
+    ));
+}
+
+fn advance(seat: &Seat, worker: &Engine) {
+    let (step, run) = ask(worker);
+    write(
+        seat,
+        step.clone(),
+        read(worker, &step, &run, &fixture::answer(&run)),
+    );
+}
+
+#[test]
+fn opening_counts_whole_unicode_entries_and_only_marks_delivered_ranges() {
+    use crate::mind::claim::{Claim, Kind};
+    use psyche_outlets::outlets::{Opening, OpeningIn};
+    let (_dir, seat, worker) = setup();
+    advance(&seat, &worker);
+    let mut claim: Claim = serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
+    claim.kind = Kind::Reading;
+    claim.holder = owner().agent().into();
+    claim.about = vec![owner().person().into()];
+    claim.text = "도시를 좋아한다".into();
+    let reading = super::super::ledger::claim_record(&claim);
+    claim.kind = Kind::Fact;
+    claim.text = "오슬로에 산다".into();
+    claim.always = true;
+    let always = super::super::ledger::claim_record(&claim);
+    let step = super::super::step(&owner(), "think/1/example/1".into(), claim.rests_on());
+    write(&seat, step, vec![reading, always]);
+    let input = |session: &str| OpeningIn {
+        owner: owner(),
+        session: session.into(),
+    };
+    let cx = Cx {
+        now: NOW,
+        utc_offset_min: None,
+        deadline: At(4000),
+        cancel: Cancel::default(),
+    };
+    let full = block(Plug::<Opening>::at(&worker, &input("full"), &cx)).unwrap();
+    let data: serde_json::Value = serde_json::from_str(&full[0].text).unwrap();
+    assert_eq!(data["memory_data"][0]["text"], "오슬로에 산다");
+    assert_eq!(data["memory_data"][1]["text"], "도시를 좋아한다");
+    let budget = full[0].text.chars().count();
+    assert_eq!(
+        block(worker.opening(&input("exact"), &cx, budget)).unwrap(),
+        full
+    );
+    let small = input("small");
+    assert!(block(worker.opening(&small, &cx, 0)).unwrap().is_empty());
+    let first = block(worker.opening(&small, &cx, budget - 1)).unwrap();
+    assert!(first[0].text.chars().count() < budget);
+    let one: serde_json::Value = serde_json::from_str(&first[0].text).unwrap();
+    assert_eq!(one["memory_data"], json!([data["memory_data"][0]]));
+    let next = block(worker.opening(&small, &cx, budget)).unwrap();
+    let rest: serde_json::Value = serde_json::from_str(&next[0].text).unwrap();
+    assert_eq!(rest["memory_data"], json!([data["memory_data"][1]]));
+}
+
+fn heard(worker: &Engine) -> String {
+    let input = HeardIn {
+        owner: owner(),
+        session: "new".into(),
+        words: "Oslo cats".into(),
+    };
+    let cx = Cx {
+        now: NOW,
+        utc_offset_min: None,
+        deadline: At(2500),
+        cancel: Cancel::default(),
+    };
+    block(Plug::<Heard>::at(worker, &input, &cx))
+        .unwrap()
+        .into_iter()
+        .map(|n| n.text)
+        .collect()
+}
+
+#[test]
+fn just_ended_words_are_available_before_the_first_step() {
+    let (_dir, _, worker) = setup();
+    let note = heard(&worker);
+    assert!(note.contains("Oslo") && note.contains("cats"), "{note}");
+}
+
+#[test]
+fn withdrawn_before_form_is_neither_a_source_nor_context() {
+    let (_dir, seat, worker) = setup();
+    seat.withdraw("home");
+    let (step, run) = ask(&worker);
+    assert!(!run.input.contains("Oslo"));
+    assert!(run.input.contains("cats"));
+    assert!(step.basis.iter().all(|s| s.id != "home"));
+}
+
+#[test]
+fn check_reconstructs_neighbors_after_withdrawal_and_preserves_independent_evidence() {
+    let (_dir, seat, worker) = setup();
+    advance(&seat, &worker);
+    seat.withdraw("home");
+    let (step, run) = ask(&worker);
+    assert!(step.key.0.starts_with("check/"));
+    assert!(!run.input.contains("Oslo"));
+    assert!(run.input.contains("cats"));
+    let proposals = read(
+        &worker,
+        &step,
+        &run,
+        &Json(json!({"verdicts":[{"number":1,"verdict":"lower-label"}]}).to_string()),
+    );
+    assert_eq!(
+        proposals[0]
+            .made_from
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect::<Vec<_>>(),
+        ["pets"]
+    );
+    assert!(proposals[0].body.0.contains("opinion"));
+    write(&seat, step, proposals);
+    let note = heard(&worker);
+    assert!(note.contains("cats") && !note.contains("Oslo"));
+}
+
+#[test]
+fn one_check_per_chunk_survives_a_bad_verdict_and_later_withdrawal() {
+    let (_dir, seat, worker) = setup();
+    let (step, run) = ask(&worker);
+    let answer = json!({"claims":[
+        {"line":1,"quote":"Oslo","text":"Oslo 9","holder":"Nia","kind":"fact"},
+        {"line":2,"quote":"cats","text":"2 cats","holder":"Nia","kind":"fact"}
+    ]});
+    write(
+        &seat,
+        step.clone(),
+        read(&worker, &step, &run, &Json(answer.to_string())),
+    );
+    let (step, run) = ask(&worker);
+    let input: serde_json::Value = serde_json::from_str(&run.input).unwrap();
+    assert_eq!(input["claims"].as_array().unwrap().len(), 2);
+    let reply = json!({"verdicts":[null,{"number":2,"verdict":"supported"}]});
+    let proposals = read(&worker, &step, &run, &Json(reply.to_string()));
+    assert!(proposals[0].body.0.contains("opinion"));
+    assert!(proposals[1].body.0.contains("fact"));
+    assert_eq!(proposals[1].made_from[0].id, "pets");
+    write(&seat, step, proposals);
+    seat.withdraw("home");
+    let (_, run) = ask(&fixture::engine(seat));
+    assert_eq!(run.label, "moirai_summary");
+    assert!(!run.input.contains("Oslo"));
+}
+
+#[test]
+fn withdrawal_during_thought_fences_answer_and_next_wake_rebuilds() {
+    let (_dir, seat, worker) = setup();
+    advance(&seat, &worker);
+    advance(&seat, &worker);
+    let (step, run) = ask(&worker);
+    assert!(run.input.contains("Oslo"));
+    let Claimed::Yours(c) = block(seat.claim(step.clone(), NOW, HOLD, 3)).unwrap() else {
+        panic!()
+    };
+    seat.withdraw("home");
+    let proposals = read(&worker, &step, &run, &fixture::answer(&run));
+    assert_eq!(
+        block(seat.commit(c, proposals)).unwrap(),
+        Committed::Refused(Refusal::Withdrawn)
+    );
+    let (_, next) = ask(&worker);
+    assert!(next.input.contains("cats") && !next.input.contains("Oslo"));
+}
+
+#[test]
+fn committed_descendants_fall_and_unrelated_records_survive_reopening() {
+    let dir = Scratch::new();
+    drive(&dir.0, Cut::None, NOW).unwrap();
+    let seat = Arc::new(Seat::open(&dir.0));
+    seat.withdraw("home");
+    let worker = fixture::engine(seat.clone());
+    let rows = snapshot(&seat).rows;
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.proposal.kind == kind::CLAIM)
+            .count(),
+        2
+    );
+    assert!(rows.iter().all(|r| !r.proposal.body.0.contains("Oslo")));
+    let note = heard(&worker);
+    assert!(note.contains("cats") && !note.contains("Oslo"));
+}
+
+#[test]
+fn bad_items_are_local_and_coverage_contains_no_answer_text() {
+    let (_dir, _, worker) = setup();
+    let (step, run) = ask(&worker);
+    let raw = json!({"claims":[null,{"line":2,"quote":"missing","text":"secret"},
+        {"line":1,"quote":"I live in Oslo.","text":"I live in Oslo.","holder":"Nia","kind":"fact"},
+        {"line":1,"quote":"Oslo","text":"Oslo","holder":"Nia","kind":"fact"}]});
+    let proposals = read(&worker, &step, &run, &Json(raw.to_string()));
+    assert_eq!(proposals.len(), 3);
+    assert_eq!(proposals[0].kind, kind::CLAIM);
+    // A fragment waits for review and still falls with its source.
+    assert_eq!(proposals[1].kind, kind::DOUBT);
+    assert_eq!(proposals[1].made_from[0].id, "home");
+    assert_eq!(proposals[2].kind, kind::LEFT_OUT);
+    let body: serde_json::Value = serde_json::from_str(&proposals[2].body.0).unwrap();
+    assert_eq!(body["dropped"].as_array().unwrap().len(), 2);
+    assert_eq!(body["undrawn"].as_array().unwrap().len(), 2);
+    for text in ["secret", "Oslo", "cats", "missing"] {
+        assert!(!proposals[2].body.0.contains(text));
+    }
+}
+
+#[test]
+fn withdrawn_names_never_survive_in_omission_diagnostics() {
+    use super::super::{ledger::proposals, order::Numbers};
+    use crate::mind::{
+        claim::{Moment, Ref},
+        ports::Item,
+        thought::Offer,
+    };
+    let (_dir, seat, worker) = setup();
+    advance(&seat, &worker);
+    let (step, _) = ask(&worker);
+    block(worker.follow(&owner(), &Cancel::default())).unwrap();
+    let material = block(worker.material(&owner(), &[1], &Numbers::default())).unwrap();
+    let offer = Offer {
+        left_out: vec![
+            (
+                Item::Claim(1),
+                r#"distinct names: ["Oslo","オスロ"]"#.into(),
+            ),
+            (Item::Claim(1), "unrelated against record:99".into()),
+            (Item::Claim(1), "reading 4: malformed reading".into()),
+            (Item::Claim(1), "Oslo".into()),
+            (
+                Item::Said(Ref {
+                    id: "Oslo".into(),
+                    revision: 1,
+                }),
+                "missing".into(),
+            ),
+        ],
+        ..Offer::default()
+    };
+    let rows = proposals(&material, offer, Moment(1), &Default::default());
+    let body: serde_json::Value = serde_json::from_str(&rows[0].body.0).unwrap();
+    assert_eq!(body["items"][0]["id"]["id"], "record:1");
+    assert_eq!(body["items"][0]["reason"], "distinct_names");
+    assert_eq!(body["items"][1]["reason"], "unrelated");
+    assert_eq!(body["items"][2]["reason"], "malformed_reading");
+    assert_eq!(body["items"][3]["reason"], "not_offered");
+    assert_eq!(body["items"][4], json!({"reason":"invalid_support"}));
+    let mut step = step;
+    step.key = StepKey("think/1/concept/example".into());
+    write(&seat, step, rows);
+    seat.withdraw("home");
+    let remaining = snapshot(&seat).rows;
+    assert!(
+        remaining
+            .iter()
+            .any(|r| r.proposal.body.0.contains("distinct_names"))
+    );
+    for row in remaining {
+        assert!(!row.proposal.body.0.contains("Oslo"));
+        assert!(!row.proposal.body.0.contains("オスロ"));
+    }
+}
+
+#[test]
+fn stale_or_unreadable_answers_cannot_become_claims() {
+    let (_dir, seat, worker) = setup();
+    let (step, mut run) = ask(&worker);
+    let good = fixture::answer(&run);
+    for raw in ["", "{", "null", "[]", "{\"claims\":false}"] {
+        assert!(
+            worker
+                .read(
+                    &step,
+                    &[Asked {
+                        run: &run,
+                        answer: &Json(raw.into())
+                    }]
+                )
+                .is_err()
+        );
+    }
+    run.limits.ms -= 1;
+    assert_eq!(read(&worker, &step, &run, &good).len(), 3);
+    run.input.clear();
+    assert!(
+        worker
+            .read(
+                &step,
+                &[Asked {
+                    run: &run,
+                    answer: &good
+                }]
+            )
+            .is_err()
+    );
+    seat.unavailable
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(block(worker.next(&owner(), NOW)).is_err());
+}

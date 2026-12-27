@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::mind::{
+    clock,
+    ports::{Judge, PortError},
+};
+use psyche_outlets::outlets::{Cx, Heard, HeardIn, Note, Outlet, Plug, PlugError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+// The judge runs after the hits and their evidence have been hydrated.
+struct During {
+    calls: AtomicUsize,
+    change: Box<dyn Fn(usize) + Send + Sync>,
+}
+
+impl Judge for During {
+    fn score<'a>(
+        &'a self,
+        _: &'a str,
+        texts: &'a [String],
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+        Box::pin(async move {
+            (self.change)(self.calls.fetch_add(1, Ordering::SeqCst));
+            Ok(vec![1.; texts.len()])
+        })
+    }
+}
+
+fn speak(worker: Engine, change: impl Fn() + Send + Sync + 'static) -> (Vec<Note>, usize) {
+    let (result, calls) = timed(worker, move |attempt| {
+        if attempt == 0 {
+            change();
+        }
+    });
+    (result.unwrap(), calls)
+}
+
+fn timed(
+    worker: Engine,
+    change: impl Fn(usize) + Send + Sync + 'static,
+) -> (Result<Vec<Note>, PlugError>, usize) {
+    let _clock = clock::freeze();
+    let judge = Arc::new(During {
+        calls: AtomicUsize::new(0),
+        change: Box::new(change),
+    });
+    let notes = block(Plug::<Heard>::at(
+        &worker.with_judge(judge.clone()),
+        &HeardIn {
+            owner: owner(),
+            session: "speak".into(),
+            words: "Oslo orchid".into(),
+        },
+        &Cx {
+            now: At(50),
+            utc_offset_min: None,
+            deadline: At(2000),
+            cancel: Cancel::default(),
+        },
+    ));
+    (notes, judge.calls.load(Ordering::SeqCst))
+}
+
+#[test]
+fn deadline_during_refresh_cannot_deliver_the_stale_note() {
+    let f = setup(Kind::Fact);
+    let worker = f.follow().0;
+    let follower = worker.clone();
+    let (result, calls) = timed(worker, move |attempt| {
+        if attempt == 0 {
+            f.correct().unwrap();
+            block(follower.follow(&owner(), &Cancel::default())).unwrap();
+        }
+        // Each attempt alone fits. Together they exceed the shared deadline.
+        clock::advance(std::time::Duration::from_millis(Heard::LIMIT_MS / 2 + 1));
+    });
+    assert_eq!(calls, 2);
+    assert!(matches!(result, Err(PlugError(reason)) if reason == "recall deadline"));
+}
+
+#[test]
+fn unrelated_commit_preserves_the_exact_note_without_a_second_search() {
+    let f = setup(Kind::Fact);
+    let (baseline, calls) = speak(f.follow().0, || {});
+    assert_eq!(calls, 1);
+    assert_eq!(baseline.len(), 1);
+    assert!(baseline[0].text.contains("Oslo"));
+    let mut other = f.list().claims.remove(0).claim;
+    other.text = "Pine trees".into();
+    other.about.clear();
+    other.relation = None;
+    other.evidence[0].line = Ref::from(&source("pine"));
+    let worker = f.follow().0;
+    let follower = worker.clone();
+    let seat = f.seat.clone();
+    let (notes, calls) = speak(worker, move || {
+        write(
+            &*seat,
+            "unrelated",
+            vec![Proposal {
+                kind: kind::CLAIM.into(),
+                at: At(4),
+                made_from: other.rests_on(),
+                body: Json(serde_json::to_string(&other).unwrap()),
+            }],
+        );
+        block(follower.follow(&owner(), &Cancel::default())).unwrap();
+    });
+    assert_eq!(notes, baseline);
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn a_verdict_touching_a_delivered_claim_refreshes_the_note() {
+    let f = setup(Kind::Fact);
+    let worker = f.follow().0;
+    let follower = worker.clone();
+    let (notes, calls) = speak(worker, move || {
+        f.correct().unwrap();
+        block(follower.follow(&owner(), &Cancel::default())).unwrap();
+    });
+    assert_eq!(calls, 2);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].text.contains("mistaken belief") && notes[0].text.contains("서울"));
+}
+
+#[test]
+fn concurrent_withdrawal_preserves_the_independent_match() {
+    let mut f = setup(Kind::Fact);
+    f.journal = Journal::new("second", "orchid");
+    let worker = f.follow().0;
+    let follower = worker.clone();
+    let seat = f.seat.clone();
+    let (notes, calls) = speak(worker, move || {
+        seat.withdraw("first");
+        block(follower.follow(&owner(), &Cancel::default())).unwrap();
+    });
+    assert_eq!(calls, 2);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].text.contains("orchid") && !notes[0].text.contains("Oslo"));
+    assert!(!notes[0].from.contains(&record(1)));
+}

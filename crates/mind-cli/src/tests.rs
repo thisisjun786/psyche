@@ -9,6 +9,8 @@ use psyche_outlets::{
 };
 use std::sync::Arc;
 
+mod person;
+
 const INPUT: &[u8] =
     br#"{"session":"s","id":"a","speaker":"Mira","at":"1960-01-01T00:00:00Z","text":"Oslo"}
 {"session":"s","id":"b","speaker":"Tim","at":"2020-01-01T00:00:00Z","text":"Rome"}"#;

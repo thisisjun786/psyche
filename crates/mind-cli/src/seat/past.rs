@@ -64,7 +64,8 @@ fn load(ledger: &Ledger, source: &SourceRef) -> anyhow::Result<Option<Stretch>> 
         return Ok(None);
     }
     let mut query = ledger.db.prepare(
-        "SELECT id, at, coalesce(speaker,''), text FROM sources WHERE session=?1 ORDER BY place",
+        "SELECT id, at, coalesce(speaker,''), text, id IN person_lines
+         FROM sources WHERE session=?1 ORDER BY place",
     )?;
     let lines = query
         .query_map([session], |row| {
@@ -77,7 +78,11 @@ fn load(ledger: &Ledger, source: &SourceRef) -> anyhow::Result<Option<Stretch>> 
                 },
                 at: at(row.get(1)?),
                 what: What::Said {
-                    by: By::Other(row.get(2)?),
+                    by: if row.get(4)? {
+                        By::Person
+                    } else {
+                        By::Other(row.get(2)?)
+                    },
                     text: row.get(3)?,
                 },
             })

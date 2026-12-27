@@ -129,7 +129,7 @@ async fn memories(
 ) -> Result<Value> {
     let encoder = tiktoken_rs::o200k_base_singleton();
     let recall_start = Instant::now();
-    let engine = Engine::new(seat.clone(), seat.clone(), view, String::new());
+    let engine = seat.engine(view, String::new());
     let (notes, first, mut given) = opening(seat, &engine, query.now, limit).await?;
     let view = engine
         .recall_view(&seat.owner)

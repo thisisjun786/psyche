@@ -107,6 +107,7 @@ pub struct Engine {
     sessions: Arc<notes::Sessions>,
     thoughts: Vec<Arc<dyn Thought>>,
     model: String,
+    person_label: Option<(Owner, String)>,
     pending: Arc<Mutex<HashMap<Owner, Requests>>>,
     ledgers: Arc<Mutex<HashMap<Owner, ledger::Ledger>>>,
 }
@@ -123,6 +124,7 @@ impl Engine {
             past,
             view,
             model,
+            person_label: None,
             embed: None,
             judge: None,
             sync: Arc::default(),
@@ -131,6 +133,13 @@ impl Engine {
             pending: Arc::default(),
             ledgers: Arc::default(),
         }
+    }
+
+    /// Display a host's speaker label for this owner's confirmed `By::Person`
+    /// lines. It never determines attribution or changes the storage key.
+    pub fn with_person_label(mut self, owner: Owner, label: String) -> Self {
+        self.person_label = Some((owner, label));
+        self
     }
 
     pub fn with_embed(mut self, embed: Arc<dyn Embed>) -> Self {

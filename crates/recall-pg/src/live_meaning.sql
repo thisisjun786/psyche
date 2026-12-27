@@ -1,0 +1,7 @@
+-- SPDX-License-Identifier: MIT
+SELECT seq,ref,(1-distance)::real
+FROM (
+    SELECT seq,ref,embedding OPERATOR(@vector@.<=>) $3::real[]::@vector@.vector AS distance
+    FROM psyche_recall.live_vectors WHERE owner=$1
+    ORDER BY distance,seq,ref LIMIT $2
+) nearest

@@ -77,6 +77,17 @@ def test_forbidden_seat_pg_edges(workspace: Path, owner: str, peer: str) -> None
     assert any(f"psyche-{owner} -> psyche-{peer} as other" in error for error in errors)
 
 
+def test_recall_pg_can_use_outlets_and_cognition_only(workspace: Path) -> None:
+    crate(workspace / "crates/runtime", "psyche-runtime")
+    crate(workspace / "crates/cognition", "psyche-cognition")
+    crate(workspace / "crates/recall-pg", "psyche-recall-pg",
+          'psyche-outlets = { path = "../outlets" }\npsyche-cognition = { path = "../cognition" }')
+    assert check_icarus_layers.check_repo(workspace) == []
+    add(workspace, "recall-pg", 'other = { package = "psyche-runtime", path = "../runtime" }')
+    assert any("psyche-recall-pg -> psyche-runtime as other" in error
+               for error in check_icarus_layers.check_repo(workspace))
+
+
 @pytest.mark.parametrize("folder", ["core", "crates/core", "crates/core/controller"])
 @pytest.mark.parametrize("section, kind", [
     ("", "normal"),

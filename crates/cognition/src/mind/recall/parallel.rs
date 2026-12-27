@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+//! Keep View futures on their caller's executor. Only synchronous in-memory
+//! scans move to worker threads. A pending operation needs a deadline wake
+//! even when the underlying port never wakes its caller.
+use psyche_outlets::commit::Unsure;
+use std::{
+    future::poll_fn,
+    sync::{Arc, Mutex, mpsc},
+    task::{Poll, Waker},
+    thread,
+    time::Instant,
+};
+
+pub(super) async fn compute<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Unsure> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let notify = Arc::new(Mutex::new(None::<Waker>));
+    let worker = notify.clone();
+    thread::Builder::new()
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                .map_err(|_| Unsure("scan panicked".into()));
+            if tx.send(result).is_ok()
+                && let Ok(mut slot) = worker.lock()
+                && let Some(waker) = slot.take()
+            {
+                drop(slot);
+                waker.wake();
+            }
+        })
+        .map_err(|err| Unsure(err.to_string()))?;
+    poll_fn(move |cx| {
+        let mut slot = notify
+            .lock()
+            .map_err(|_| Unsure("scan interrupted".into()))?;
+        match rx.try_recv() {
+            Ok(value) => Poll::Ready(value),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Poll::Ready(Err(Unsure("scan stopped".into())))
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                *slot = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    })
+    .await
+}
+
+/// Dropping the sender stops the timer on completion or cancellation.
+pub(super) async fn until<F: Future>(deadline: Instant, future: F) -> Option<F::Output> {
+    let mut future = std::pin::pin!(future);
+    let mut timer = None;
+    poll_fn(|cx| {
+        if Instant::now() >= deadline {
+            return Poll::Ready(None);
+        }
+        if let Poll::Ready(result) = future.as_mut().poll(cx) {
+            return Poll::Ready((Instant::now() < deadline).then_some(result));
+        }
+        if timer
+            .as_ref()
+            .is_none_or(|(w, _): &(Waker, mpsc::Sender<()>)| !w.will_wake(cx.waker()))
+        {
+            let (tx, rx) = mpsc::channel();
+            let waker = cx.waker().clone();
+            if thread::Builder::new()
+                .spawn(move || {
+                    if let Err(mpsc::RecvTimeoutError::Timeout) =
+                        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    {
+                        waker.wake();
+                    }
+                })
+                .is_err()
+            {
+                return Poll::Ready(None);
+            }
+            timer = Some((cx.waker().clone(), tx));
+        }
+        Poll::Pending
+    })
+    .await
+}

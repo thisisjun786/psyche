@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: MIT
+//! Shared contract checks for recall backends.
+use super::record;
+use crate::mind::{
+    claim::{Claim, Kind, Moment, Quote, Ref, Relation, Replaces, Span, Standing, Verdict, Why},
+    ports::{Batch, Item, Kept, Mark, Said, Scope, View},
+};
+use psyche_outlets::Owner;
+
+mod inspection;
+mod origins;
+mod search;
+mod verdicts;
+
+fn kept(seq: u64, claim: Claim) -> Kept {
+    Kept {
+        seq,
+        claim,
+        replaced_by: None,
+        undecided: vec![],
+        repeats: vec![],
+    }
+}
+
+fn replacement(pair: [u64; 2], why: Why, (boundary, learned_at): (i64, i64)) -> Verdict {
+    Verdict {
+        earlier: record(pair[0]),
+        later: record(pair[1]),
+        standing: Standing::Replaces(why),
+        boundary: Some(Moment(boundary)),
+        learned_at: Moment(learned_at),
+    }
+}
+
+fn line(place: u64, at: i64, text: &str) -> Said {
+    Said {
+        of: None,
+        source: Ref {
+            id: format!("line-{place}"),
+            revision: 1,
+        },
+        session: "dispatch".into(),
+        place,
+        speaker: "Ada".into(),
+        at: Moment(at),
+        text: text.into(),
+    }
+}
+
+fn depot(line: &Said, city: &str, from: i64) -> Claim {
+    Claim {
+        kind: Kind::Fact,
+        holder: line.speaker.clone(),
+        origin: None,
+        text: format!("The depot is in {city}."),
+        relation: Some(Relation {
+            subject: "depot".into(),
+            predicate: "location".into(),
+            object: city.into(),
+        }),
+        about: vec!["depot".into(), city.into()],
+        held: Span {
+            from: Some(Moment(from)),
+            to: None,
+        },
+        said_at: Some(line.at),
+        learned_at: line.at,
+        fiction: false,
+        always: false,
+        evidence: vec![Quote {
+            line: line.source.clone(),
+            start: 0,
+            end: line.text.len().try_into().expect("short fixture"),
+        }],
+        derived_from: vec![],
+        replaces: None,
+    }
+}
+
+/// Exercises a view configured for **two-dimensional** vectors. Supply two
+/// distinct disposable owners with no concurrent users. Both are cleared
+/// on entry and again on success.
+///
+/// # Panics
+/// Panics on a shared owner, a backend error or a contract violation.
+pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
+    assert_ne!(owner, other);
+    origins::check(view, owner, other).await;
+    inspection::check(view, owner, other).await;
+    inspection::redrawn(view, owner).await;
+    for account in [owner, other] {
+        view.clear(account).await.expect("initial clear");
+    }
+    let first = line(1, 10, "The depot is in Rome.");
+    let initial = Batch {
+        said: vec![(first.clone(), vec![0.8, 0.6])],
+        claims: vec![(1, depot(&first, "Rome", -10), vec![1., 0.])],
+        upto: Mark {
+            record: 1,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    view.apply(owner, &initial).await.expect("first record");
+    search::empty(view, other, &first.source).await;
+    view.apply(other, &initial)
+        .await
+        .expect("same keys in another owner");
+
+    let second = line(2, 30, "The depot moved to Lima.");
+    let mut moved = depot(&second, "Lima", 20);
+    moved.learned_at = Moment(40);
+    let change = Batch {
+        said: vec![(second.clone(), vec![0.8, 0.6])],
+        claims: vec![(2, moved.clone(), vec![1., 0.])],
+        verdicts: vec![(7, replacement([1, 2], Why::Changed, (20, 35)))],
+        upto: Mark {
+            record: 7,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    view.apply(owner, &change).await.expect("change");
+    view.apply(owner, &change).await.expect("replay");
+    assert_eq!(view.mark(owner).await.unwrap(), change.upto);
+    search::scopes(view, owner, [first.source.clone(), second.source.clone()]).await;
+
+    let third = line(3, 50, "The depot returned to Rome.");
+    let returned = depot(&third, "Rome", 45);
+    let next = Batch {
+        said: vec![(third.clone(), vec![0.8, 0.6])],
+        claims: vec![(19, returned.clone(), vec![1., 0.])],
+        verdicts: vec![(31, replacement([2, 19], Why::Changed, (45, 55)))],
+        upto: Mark {
+            record: 31,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    view.apply(owner, &next).await.unwrap();
+    assert_eq!(view.verdicts(owner, &[1]).await.unwrap(), change.verdicts);
+    assert_eq!(view.verdicts(owner, &[19]).await.unwrap(), next.verdicts);
+    let both = [change.verdicts.as_slice(), next.verdicts.as_slice()].concat();
+    for seeds in [&[2][..], &[19, 1], &[19, 2, 1, 2]] {
+        assert_eq!(
+            view.verdicts(owner, seeds).await.unwrap(),
+            both,
+            "{seeds:?}"
+        );
+    }
+    assert!(view.verdicts(owner, &[]).await.unwrap().is_empty());
+    assert!(view.verdicts(owner, &[7, 31]).await.unwrap().is_empty());
+    assert!(view.verdicts(other, &[1, 2, 19]).await.unwrap().is_empty());
+    let history = view.versions(owner, 2).await.unwrap();
+    let original = kept(1, depot(&first, "Rome", -10));
+    let old = Kept {
+        replaced_by: Some(2),
+        ..original.clone()
+    };
+    let middle = kept(2, moved);
+    assert_eq!(
+        history,
+        [
+            old.clone(),
+            Kept {
+                replaced_by: Some(19),
+                ..middle.clone()
+            },
+            kept(19, returned)
+        ]
+    );
+    assert_eq!(
+        view.claims(owner, &[1, 7, 31]).await.unwrap(),
+        std::slice::from_ref(&old)
+    );
+
+    let removal = Batch {
+        fallen: vec![third.source.clone(), record(19)],
+        upto: Mark {
+            record: 31,
+            withdrawal: 2,
+        },
+        ..Batch::default()
+    };
+    view.apply(owner, &removal).await.unwrap();
+    // An equal mark with different contents must also be a no-op.
+    let stale = Batch {
+        upto: removal.upto,
+        ..next.clone()
+    };
+    for batch in [&stale, &next, &initial] {
+        view.apply(owner, batch).await.unwrap();
+        assert_eq!(view.mark(owner).await.unwrap(), removal.upto);
+        assert_eq!(
+            view.verdicts(owner, &[2, 19]).await.unwrap(),
+            change.verdicts
+        );
+        assert!(view.claims(owner, &[19]).await.unwrap().is_empty());
+        assert!(
+            view.lines(owner, std::slice::from_ref(&third.source), 0)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let remaining = view.versions(owner, 1).await.unwrap();
+    assert_eq!(remaining, [old, middle]);
+    search::scopes(view, owner, [first.source.clone(), second.source]).await;
+    view.clear(owner).await.unwrap();
+    search::empty(view, owner, &first.source).await;
+    assert_eq!(view.mark(other).await.unwrap(), initial.upto);
+    assert_eq!(
+        view.lines(other, std::slice::from_ref(&first.source), 0)
+            .await
+            .unwrap(),
+        std::slice::from_ref(&first)
+    );
+    assert_eq!(view.claims(other, &[1, 2, 19]).await.unwrap(), [original]);
+    let closed = line(2, 60, "The depot closed.");
+    let end = Claim {
+        text: closed.text.clone(),
+        relation: None,
+        about: vec!["depot".into()],
+        ..depot(&closed, "Rome", 50)
+    };
+    let closure = Batch {
+        said: vec![(closed, vec![0.8, 0.6])],
+        claims: vec![(2, end, vec![1., 0.])],
+        verdicts: vec![(7, replacement([1, 2], Why::Ended, (50, 60)))],
+        upto: change.upto,
+        ..Batch::default()
+    };
+    view.apply(other, &closure).await.unwrap();
+    assert_eq!(view.verdicts(other, &[1]).await.unwrap(), closure.verdicts);
+    assert!(view.verdicts(owner, &[1, 2]).await.unwrap().is_empty());
+    for (cutoff, expected) in [(49, 1), (60, 2)] {
+        let scope = Scope {
+            known_by: Some(Moment(cutoff)),
+            ..Scope::default()
+        };
+        let hits = view.by_words(other, "depot", scope, 10).await.unwrap();
+        let claims = hits.into_iter().filter_map(|hit| match hit.item {
+            Item::Claim(seq) => Some(seq),
+            Item::Said(_) => None,
+        });
+        assert_eq!(claims.collect::<Vec<_>>(), [expected]);
+    }
+    view.clear(other).await.unwrap();
+    let late = line(4, 80, "A late dispatch.");
+    let refs = [late.source.clone()];
+    let missing = Batch {
+        claims: vec![(1, depot(&late, "Rome", 80), vec![])],
+        upto: initial.upto,
+        ..Batch::default()
+    };
+    for account in [owner, other] {
+        view.apply(account, &missing).await.unwrap();
+    }
+    let vectors = [
+        (Item::Claim(1), vec![1., 0.]),
+        (Item::Said(late.source.clone()), vec![0., 1.]),
+        (Item::Claim(2), vec![1., 0.]),
+    ];
+    let lines = std::slice::from_ref(&late);
+    let query = |account| view.by_meaning(account, &[1., 0.], Scope::default(), 10);
+    assert!(
+        !view
+            .supplement(owner, Mark::default(), lines, &vectors)
+            .await
+            .unwrap()
+    );
+    assert!(view.lines(owner, &refs, 0).await.unwrap().is_empty());
+    assert!(query(owner).await.unwrap().is_empty());
+    assert!(
+        view.supplement(owner, missing.upto, lines, &vectors)
+            .await
+            .unwrap()
+    );
+    let hits = query(owner).await.unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].item, Item::Claim(1));
+    assert_eq!(hits[1].item, Item::Said(late.source.clone()));
+    let changed = line(4, 90, "Different words.");
+    let retry = vectors.map(|(item, _)| (item, vec![-1., 0.]));
+    assert!(
+        view.supplement(owner, missing.upto, &[changed], &retry)
+            .await
+            .unwrap()
+    );
+    assert_eq!(view.lines(owner, &refs, 0).await.unwrap(), lines);
+    assert_eq!(query(owner).await.unwrap(), hits);
+    assert_eq!(view.mark(owner).await.unwrap(), missing.upto);
+    assert!(query(other).await.unwrap().is_empty());
+    assert!(view.lines(other, &refs, 0).await.unwrap().is_empty());
+    let withdrawn = Batch {
+        fallen: vec![late.source.clone(), first.source.clone()],
+        upto: Mark {
+            record: 1,
+            withdrawal: 2,
+        },
+        ..Batch::default()
+    };
+    view.apply(owner, &withdrawn).await.unwrap();
+    assert!(
+        !view
+            .supplement(owner, missing.upto, &[third], &retry)
+            .await
+            .unwrap()
+    );
+    assert!(
+        view.supplement(owner, withdrawn.upto, &[late, first], &retry)
+            .await
+            .unwrap()
+    );
+    assert!(
+        view.lines(owner, &withdrawn.fallen, 0)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        view.lines(owner, &[line(3, 50, "").source], 0)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(query(owner).await.unwrap().is_empty());
+    assert_eq!(view.mark(owner).await.unwrap(), withdrawn.upto);
+    for account in [owner, other] {
+        view.clear(account).await.unwrap();
+    }
+    search::ranking(view, owner).await;
+    view.clear(owner).await.unwrap();
+    verdicts::check(view, owner).await;
+
+    let source = line(30, 10, "amberorchid");
+    let safe = line(31, 20, "silverfern");
+    let survivor = depot(&safe, "silverfern", 20);
+    let page = Claim {
+        kind: Kind::Page,
+        evidence: vec![],
+        derived_from: vec![record(1)],
+        ..depot(&source, "indigopage", 10)
+    };
+    let original = Batch {
+        said: vec![(source.clone(), vec![1., 0.]), (safe.clone(), vec![0., 1.])],
+        claims: vec![
+            (1, depot(&source, "amberorchid", 10), vec![1., 0.]),
+            (2, page.clone(), vec![1., 0.]),
+            (3, survivor.clone(), vec![0., 1.]),
+        ],
+        verdicts: vec![(4, replacement([3, 2], Why::Corrected, (30, 30)))],
+        upto: Mark {
+            record: 4,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    // The seat may withdraw an ID without knowing its revision.
+    let fall = Batch {
+        fallen: vec![Ref {
+            revision: 0,
+            ..source.source.clone()
+        }],
+        upto: Mark {
+            record: 4,
+            withdrawal: 1,
+        },
+        ..Batch::default()
+    };
+    let mut revision = source.clone();
+    revision.source.revision = 2;
+    let late = Batch {
+        said: vec![(revision.clone(), vec![1., 0.])],
+        claims: vec![
+            (5, page, vec![1., 0.]),
+            (6, depot(&revision, "amberorchid", 10), vec![]),
+        ],
+        upto: Mark {
+            record: 6,
+            withdrawal: 1,
+        },
+        ..Batch::default()
+    };
+    for _ in 0..2 {
+        view.clear(owner).await.unwrap();
+        view.apply(owner, &original).await.unwrap();
+        assert_eq!(view.verdicts(owner, &[3]).await.unwrap(), original.verdicts);
+        for delta in [&fall, &original, &late] {
+            view.apply(owner, delta).await.unwrap();
+            assert!(
+                view.supplement(
+                    owner,
+                    view.mark(owner).await.unwrap(),
+                    std::slice::from_ref(&revision),
+                    &[]
+                )
+                .await
+                .unwrap()
+            );
+            assert!(
+                view.lines(owner, std::slice::from_ref(&revision.source), 0)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(view.claims(owner, &[6]).await.unwrap().is_empty());
+            assert!(
+                view.lines(owner, std::slice::from_ref(&source.source), 1)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(
+                view.verdicts(owner, &[1, 2, 3, 5])
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                view.claims(owner, &[1, 2, 3, 5]).await.unwrap(),
+                [kept(3, survivor.clone())]
+            );
+            let history = Scope {
+                replaced: true,
+                ..Scope::default()
+            };
+            for word in ["amberorchid", "indigopage"] {
+                assert!(
+                    view.by_words(owner, word, history, 10)
+                        .await
+                        .unwrap()
+                        .is_empty()
+                );
+                assert!(
+                    view.by_links(owner, &[], &[word.into()], history, 10)
+                        .await
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+            let mut items: Vec<_> = query(owner)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|h| h.item)
+                .collect();
+            items.sort();
+            assert_eq!(items, [Item::Claim(3), Item::Said(safe.source.clone())]);
+        }
+    }
+    view.clear(owner).await.unwrap();
+}

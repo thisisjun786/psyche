@@ -24,6 +24,8 @@ struct Version {
 
 #[derive(Deserialize)]
 struct Batch {
+    #[serde(alias = "version")]
+    v: u32,
     seq: u64,
     session: Value,
     lines: Vec<String>,
@@ -266,13 +268,17 @@ fn scan(
         if repair.is_none() && !buf.ends_with(b"\n") {
             break true;
         }
-        let version = serde_json::from_slice::<Version>(&buf);
-        if let Ok(Version { v: version @ 2.. }) = version {
-            return Err(StoreError::Newer { version });
-        }
         let seq = lines.len() as u64 + 1;
         let damaged = StoreError::Damaged { seq };
         let line = buf.strip_suffix(b"\n").unwrap_or(&buf);
+        let parsed = serde_json::from_slice::<Batch>(line);
+        let version = match &parsed {
+            Ok(batch) => Ok(batch.v),
+            Err(_) => serde_json::from_slice::<Version>(&buf).map(|v| v.v),
+        };
+        if let Ok(version @ 2..) = version {
+            return Err(StoreError::Newer { version });
+        }
         if !verified(line) {
             if !reader.fill_buf().map_err(unsure)?.is_empty() {
                 return Err(damaged);
@@ -285,10 +291,12 @@ fn scan(
         }
         // A verified batch can expose a missing predecessor even when its
         // own terminating newline was lost. Check it before any repair.
-        if !matches!(version, Ok(Version { v: 1 })) {
+        if !matches!(version, Ok(1)) {
             return Err(damaged);
         }
-        let batch: Batch = serde_json::from_slice(line).map_err(|_| damaged.clone())?;
+        let Ok(batch) = parsed else {
+            return Err(damaged);
+        };
         if batch.seq != seq || batch.lines.is_empty() {
             return Err(damaged);
         }

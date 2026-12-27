@@ -572,10 +572,18 @@ fn masked_last(text: String) -> String {
         Cow::Owned(masked) => masked,
         Cow::Borrowed(_) => text,
     };
-    match SENDGRID_REST.replace_all(&text, "$1") {
+    let text = match SENDGRID_REST.replace_all(&text, "$1") {
         Cow::Owned(masked) => masked,
         Cow::Borrowed(_) => text,
+    };
+    // The tagged word may itself introduce a code, bearer token or field.
+    // Mask those values before replacing the word that identifies them.
+    if text.contains(['!', '&'])
+        && let Cow::Owned(masked) = mask_fields(&text, &YAML_SCALAR, true)
+    {
+        return masked;
     }
+    text
 }
 
 /// The second part of a SendGrid key behind the mask of its first.
@@ -626,11 +634,6 @@ fn secret_fields(text: &str) -> Cow<'_, str> {
     let (quoted, colon) = &*FIELD_PATTERNS;
     let mut out = quoted_fields(text, quoted);
     if let Cow::Owned(next) = form_fields(&out) {
-        out = Cow::Owned(next);
-    }
-    if out.contains(['!', '&'])
-        && let Cow::Owned(next) = mask_fields(&out, &YAML_SCALAR, true)
-    {
         out = Cow::Owned(next);
     }
     if let Cow::Owned(next) = mask_fields(&out, colon, true) {
@@ -2121,6 +2124,22 @@ mod tests {
             "비밀번호: !secret name # reference",
         ] {
             assert_eq!(file_content(input, false), input, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_tagged_word_can_also_introduce_another_secret() {
+        for name in ["password", "비밀번호"] {
+            for (value, expected) in [
+                ("verification code is 000000!", "{S} code is {S}!"),
+                ("Bearer a1B2c3D4e5F6g7H8i9J0", "{S} {S}"),
+                ("password: summer", "{S} {S}"),
+            ] {
+                let input = format!("{name}: !!str {value}");
+                let expected = format!("{name}: !!str {}", expected.replace("{S}", SECRET));
+                assert_eq!(file_content(&input, false), expected, "{input}");
+                assert_eq!(stored(&input), expected, "{input}");
+            }
         }
     }
 

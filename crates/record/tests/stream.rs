@@ -84,6 +84,8 @@ fn yaml_and_korean_fields_stay_decidable_across_every_split() {
         "비밀번호: summer…\n",
         "비밀번호: !!str summer…\n",
         "비밀번호: !!str summer # comment\n",
+        "비밀번호: !!str verification code is 000000!\n",
+        "password: !!str verification code is 000000!\n",
         "password: !!str summer in prose\n",
         "로그인 코드: !!int 483921입니다.\n",
         "비밀번호: &login summer in prose\n",
@@ -184,6 +186,22 @@ fn trimming_long_prose_preserves_overlapping_code_labels() {
         for hidden in [vec![], vec!["violet meadow".into()]] {
             assert!(stored(&input, &hidden).ends_with("verification code is «redacted-secret»!"));
             compare(&input, &hidden, &[&prefix, suffix]);
+        }
+    }
+}
+
+#[test]
+fn trimming_prose_does_not_create_a_yaml_field_at_the_start_of_a_line() {
+    for heading in ["Summary: ", "Summary! ", "Summary "] {
+        let prefix = format!("{heading}{}", "ordinary prose ".repeat(8));
+        for suffix in [
+            "비밀번호: !!str verification code is 000000!\n",
+            "비밀번호: !!str summer\n",
+        ] {
+            let input = format!("{prefix}{suffix}");
+            for hidden in [vec![], vec!["violet meadow".into()]] {
+                compare(&input, &hidden, &[&prefix, suffix]);
+            }
         }
     }
 }

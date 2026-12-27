@@ -168,7 +168,9 @@ pub fn continues_line(text: &str) -> bool {
 /// with a harmless value can consume part of the next label, so dropping
 /// it can change which later matches the writer sees.
 pub fn discardable_prefix(text: &str) -> usize {
-    if text.contains(['"', '\'', '\\', '=', '&', '«', '['])
+    // Dropping punctuation such as a header's colon can make later text
+    // look like a YAML field starting a new line.
+    if !text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ')
         || super::CODE_PHRASE.is_match(text)
         || KOREAN_LABEL.is_match(text)
     {
@@ -177,11 +179,7 @@ pub fn discardable_prefix(text: &str) -> usize {
     let Some(word) = text.split_whitespace().rev().nth(4) else {
         return 0;
     };
-    let keep = word.as_ptr() as usize - text.as_ptr() as usize;
-    if text[keep..].contains([':', '：']) {
-        return 0;
-    }
-    keep
+    word.as_ptr() as usize - text.as_ptr() as usize
 }
 
 /// First byte which may still be part of a recognized key in a later piece.

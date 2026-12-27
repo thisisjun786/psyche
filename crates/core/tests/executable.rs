@@ -38,10 +38,11 @@ fn local_commands_work_without_a_home_or_gateway() {
 
 #[test]
 fn opening_a_sensitive_session_reports_the_journal_reason_without_the_key() {
+    let home = tempfile::tempdir().unwrap();
     let output = binary(&["rpc", "--session", "private-marker"])
         .env("ICARUS_BASE_URL", "https://example.invalid")
         .env("ICARUS_API_KEY", "private-marker")
-        .env("PSYCHE_HOME", ".")
+        .env("PSYCHE_HOME", home.path())
         .output()
         .unwrap();
     failure(output, 4, "sensitive session key");
@@ -66,4 +67,67 @@ fn live_commands_require_both_settings_and_never_echo_values() {
         cmd.env("ICARUS_API_KEY", "private-marker");
         failure(cmd.output().unwrap(), 3, "PSYCHE_HOME");
     }
+}
+
+fn refused_storage(setting: &str, existing: bool, code: i32, reason: &str) {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    std::fs::create_dir(&sessions).unwrap();
+    let file = sessions.join("engines.json");
+    let legacy = include_bytes!("../../runtime/tests/legacy-seat.json");
+    if existing {
+        std::fs::write(&file, legacy).unwrap();
+    }
+    let output = binary(&["rpc", "--session", "fresh", "--model", "test"])
+        .current_dir(home.path())
+        .env("PSYCHE_HOME", home.path())
+        .env("PSYCHE_ENGINES", "none")
+        .env("PSYCHE_FORMAT", "openai-responses")
+        .env("ICARUS_BASE_URL", "https://example.invalid")
+        .env("ICARUS_API_KEY", "fixture-only")
+        .env("PSYCHE_SEAT_POSTGRES", setting)
+        .output()
+        .unwrap();
+    let mut files = std::fs::read_dir(&sessions).unwrap();
+    assert!(
+        files.all(|entry| entry.unwrap().file_type().unwrap().is_file()),
+        "created a session directory before checking engine storage"
+    );
+    if existing {
+        assert_eq!(std::fs::read(file).unwrap(), legacy.as_slice());
+    } else {
+        assert!(!file.exists());
+    }
+    assert!(!sessions.join("engines.postgres").exists());
+    failure(output, code, reason);
+}
+
+#[test]
+fn storage_rejects_invalid_settings_before_creating_a_session() {
+    for setting in ["", "private-marker"] {
+        refused_storage(setting, false, 3, "PSYCHE_SEAT_POSTGRES");
+    }
+}
+
+#[test]
+fn storage_rejects_unreachable_server_before_creating_a_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("private-marker");
+    refused_storage(
+        &format!("host={}", socket.display()),
+        false,
+        4,
+        "engine storage",
+    );
+}
+
+#[test]
+fn storage_rejects_engine_state_before_creating_a_session() {
+    let dir = tempfile::tempdir().unwrap();
+    refused_storage(
+        &format!("host={}", dir.path().display()),
+        true,
+        4,
+        "new sessions folder",
+    );
 }

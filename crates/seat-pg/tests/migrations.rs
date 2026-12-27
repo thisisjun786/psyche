@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 mod common;
 use common::{client, config, name};
+use psyche_outlets::commit::Commit;
 use psyche_seat_pg::PostgresSeat;
 use std::{env, process::Stdio};
 use tokio::{
@@ -71,7 +72,33 @@ async fn concurrent_first_open_and_future_version() {
         )
         .await
         .unwrap();
-    assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2, 3]);
+    assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2, 3, 4]);
+    let journal = PostgresSeat::open_journal(cfg.clone(), None).await.unwrap();
+    let saved = journal.journal().unwrap().clone();
+    assert!(PostgresSeat::open(cfg.clone(), &saved.id).await.is_err());
+    assert!(
+        PostgresSeat::open_journal(config(), Some(saved.clone()))
+            .await
+            .is_err()
+    );
+    let restored = PostgresSeat::open_journal(cfg.clone(), Some(saved.clone()))
+        .await
+        .unwrap();
+    assert_eq!(journal.start("proof").await.unwrap(), 1);
+    assert_eq!(restored.stop("proof").await.unwrap(), 2);
+    db.execute(
+        "UPDATE psyche_seat.journals SET token=gen_random_uuid()",
+        &[],
+    )
+    .await
+    .unwrap();
+    assert!(
+        PostgresSeat::open_journal(cfg.clone(), Some(saved))
+            .await
+            .is_err()
+    );
+    drop(journal);
+    drop(restored);
     db.execute("INSERT INTO psyche_seat.migrations VALUES (999)", &[])
         .await
         .unwrap();

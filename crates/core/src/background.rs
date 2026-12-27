@@ -143,7 +143,7 @@ impl Background {
         let report_wait = self.wait;
         self.jobs.push(rt.spawn(async move {
             if seat.start(worker.name()).await.is_err() {
-                eprintln!("psyche: cannot start {}", worker.name());
+                eprintln!("psyche: cannot start {} in engine storage", worker.name());
                 return;
             }
             if PROCESS_START {
@@ -280,7 +280,7 @@ impl Background {
                         }
                         Outcome::ModelFailed(_) => ("model unavailable", exhausted),
                         Outcome::Worker(_) => ("worker could not select work", exhausted),
-                        Outcome::Unsure(_) => ("uncertain step state", exhausted),
+                        Outcome::Unsure(_) => ("engine storage could not confirm the step", exhausted),
                         // Ask for fresh work, never replay a rejected or uncertain write.
                         Outcome::Refused(reason)
                         | Outcome::Committed(Committed::Refused(reason)) => match reason {

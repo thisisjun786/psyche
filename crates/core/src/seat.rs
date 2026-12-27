@@ -4,8 +4,13 @@ use psyche_runtime::{
     SessionSeat,
     drive::{DriverSeat, seat::FileSeat},
 };
-use psyche_types::{SourceRef, Unsure};
+use psyche_seat_pg::PostgresSeat;
+use psyche_types::{Owner, SourceRef, Unsure};
+#[cfg(test)]
 use std::path::PathBuf;
+
+mod selection;
+pub(crate) use selection::select;
 
 /// A completed key can return Already before claim checks its source revision.
 /// Check and register the line even when replaying a memory action.
@@ -19,21 +24,33 @@ impl MemorySeat for FileSeat {
     }
 }
 
-pub(crate) fn open(path: PathBuf) -> Result<impl MemorySeat + DriverSeat + SessionSeat, Unsure> {
-    Ok(
-        FileSeat::open(path)?.with_kind_policy(|engine, _, kind| match engine {
-            "world" => kind.starts_with("world_") || kind.starts_with("life_"),
-            "moirai" => {
-                // Keep the current journal and correction records until Moirai is replaced.
-                kind.starts_with("mind_")
-                    || matches!(
-                        kind,
-                        "memory" | "draft" | "give_up" | "selection" | "replace"
-                    )
-            }
-            _ => false,
-        }),
-    )
+impl MemorySeat for PostgresSeat {
+    fn register_source<'a>(&'a self, source: &'a SourceRef) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(PostgresSeat::register_source(self, source))
+    }
+}
+
+pub(crate) trait AppSeat: MemorySeat + DriverSeat + SessionSeat {}
+impl<T: MemorySeat + DriverSeat + SessionSeat> AppSeat for T {}
+
+fn allows(engine: &str, _: &Owner, kind: &str) -> bool {
+    match engine {
+        "world" => kind.starts_with("world_") || kind.starts_with("life_"),
+        "moirai" => {
+            // Keep the current journal and correction records until Moirai is replaced.
+            kind.starts_with("mind_")
+                || matches!(
+                    kind,
+                    "memory" | "draft" | "give_up" | "selection" | "replace"
+                )
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn open(path: PathBuf) -> Result<impl AppSeat, Unsure> {
+    Ok(FileSeat::open(path)?.with_kind_policy(allows))
 }
 
 #[cfg(test)]

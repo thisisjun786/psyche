@@ -24,6 +24,7 @@ psyche-behavior = { path = "../behavior" }
 psyche-cognition = { path = "../cognition" }
 psyche-permission = { path = "../permission" }
 psyche-runtime = { path = "../runtime" }
+psyche-seat-pg = { path = "../seat-pg" }
 psyche-tools = { path = "../tools" }
 psyche-world = { path = "../world" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }

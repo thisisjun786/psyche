@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Host-controlled boundaries for plugs and private runs.
 pub mod dispatch;
+pub mod graph;
 pub mod history;
 pub mod private;
 pub mod session;

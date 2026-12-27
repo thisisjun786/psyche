@@ -1862,7 +1862,8 @@
       "live_paths": [
         "crates/masking/",
         "crates/runtime/",
-        "crates/permission/"
+        "crates/permission/",
+        "apps/psyche-core/"
       ],
       "ignore_paths": [
         "core/",

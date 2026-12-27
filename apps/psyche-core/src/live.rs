@@ -197,7 +197,12 @@ fn quotes_impression(phrase: &str, impression: &str) -> bool {
         return true;
     }
     let letters = |s: &str| {
-        s.to_uppercase()
+        // Lowercase each scalar without word context, then expand uppercase
+        // forms so both sharp S spellings and both sigmas compare alike.
+        s.chars()
+            .flat_map(char::to_lowercase)
+            .flat_map(char::to_uppercase)
+            .collect::<String>()
             .graphemes(true)
             .filter(|g| g.chars().any(char::is_alphanumeric))
             .map(|g| {
@@ -227,6 +232,12 @@ fn display_rejects_repunctuated_and_decomposed_private_text() {
     assert!(quotes_impression(composed, decomposed));
     assert!(quotes_impression(decomposed, composed));
     assert!(!quotes_impression("I might have a cup.", composed));
+    // German sharp S has both a capital form and a two-letter expansion.
+    let original = "Er mag s\u{fc}\u{df}en Tee.";
+    for upper in ["ER MAG S\u{dc}\u{1e9e}EN TEE!", "ER MAG S\u{dc}SSEN TEE!"] {
+        assert!(quotes_impression(upper, original));
+        assert!(quotes_impression(original, upper));
+    }
     // Greek final sigma has context-dependent lowercase forms.
     assert!(quotes_impression(
         "\u{039f}\u{03a3}.\u{039a}",

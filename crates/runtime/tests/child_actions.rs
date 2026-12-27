@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+#[cfg(target_os = "linux")]
+#[path = "child_actions/external.rs"]
+mod external;
 #[path = "child_actions/isolation.rs"]
 mod isolation;
 #[path = "child_actions/uncertain.rs"]

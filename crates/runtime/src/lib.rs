@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pub mod advice;
 pub mod drive;
+#[cfg(target_os = "linux")]
+pub mod external;
 pub mod host;
 pub mod judgment;
 

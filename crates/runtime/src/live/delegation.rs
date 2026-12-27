@@ -157,7 +157,14 @@ impl Driver {
             return None;
         }
         Task::parse(&call.args)?.grant(&opening.grant, &opening.tools, self.run.turns, |name| {
-            self.app.parts.child_hands.is_some() && (self.app.parts.child_tools)(name)
+            self.app.parts.child_hands.is_some()
+                && (self.app.parts.child_tools)(name)
+                && self
+                    .app
+                    .parts
+                    .external_tool
+                    .as_ref()
+                    .is_none_or(|tool| tool == name)
         })
     }
 

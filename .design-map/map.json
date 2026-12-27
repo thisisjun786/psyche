@@ -845,7 +845,7 @@
         "0034",
         "0038"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop.",
       "must_keep": [
@@ -860,7 +860,6 @@
         "외부 프로세스에 부모의 모든 권한과 대화 기록을 넘기거나 어댑터가 권한을 넓힐 수 있는 구현",
         "중단 요청의 접수만으로 종료를 선언하거나 종료 코드만 보고 산출물 확인 없이 완료하는 구현"
       ],
-      "current_gap": "외부 CLI·ACP 워커를 공통 규격으로 실행하고 내부 자식 세션과 같은 권한·기억 격리·중단·결과 검사를 적용하는 경로가 필요하다.",
       "evidence": [],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
@@ -879,7 +878,14 @@
         "다른 작업의 영수증이나 실제 산출물과 맞지 않는 결과로는 완료를 확정하지 않는다 (test)",
         "외부 행동 직후 연결이 끊겨 영수증이 없으면 실제 결과를 확인하기 전까지 같은 행동을 반복하지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        308
+      ],
+      "proof": {
+        "commit": "0fbb84bc5e03953a084e2ccf9f41c4c8371edb6d",
+        "checked_at": "2026-12-28",
+        "evidence": "2430 workspace tests and 19 doctests passed, 55 skipped. Linux CLI and threaded JSON-RPC tests cover isolated release, artifact checks, tree reaping, retry warnings and receipts after truncation."
+      }
     },
     {
       "id": "icarus/typed-judgment-core",

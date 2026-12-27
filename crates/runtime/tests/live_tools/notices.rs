@@ -175,18 +175,25 @@ async fn a_confirmed_stop_is_told_before_the_end() {
     }
 }
 
-/// A command that nobody can confirm as gone.
+/// A command that nobody can confirm as gone until the flag is set.
 #[derive(Clone)]
-struct Lost(Arc<Counts>);
+struct Lost(Arc<Counts>, Arc<std::sync::atomic::AtomicBool>);
 impl Tools for Lost {
     fn launch(&self, _: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
         Box::pin(async move { Ok(Box::new(self.clone()) as Box<dyn Pending>) })
     }
     fn reopen<'a>(&'a self, _: &'a Identity) -> BoxFuture<'a, Reopened> {
-        Box::pin(async { Reopened::CannotTell })
+        let gone = self.1.load(SeqCst);
+        Box::pin(async move {
+            if gone {
+                Reopened::Gone
+            } else {
+                Reopened::CannotTell
+            }
+        })
     }
     fn check<'a>(&'a self, _: Gone<'a>) -> BoxFuture<'a, Effect> {
-        panic!("the command was never confirmed as gone")
+        panic!("the outcome is already on record")
     }
 }
 impl Pending for Lost {
@@ -212,23 +219,60 @@ impl Running for Lost {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    Stop,
+    Say,
+    Reopen,
+}
+
 #[tokio::test]
-async fn an_unconfirmed_stop_says_so() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut parts, counts) = scenario(&dir.path().join("chat"), &[&["send"]], false);
-    let heard = Heard::default();
-    parts.plugs = heard.plugs();
-    parts.hands = Some(Arc::new(Lost(counts.clone())));
-    let (live, _) = open(parts, &["send"], How::Create).await;
-    counts.first_started.notified().await;
-    let stopped = timeout(Duration::from_secs(5), live.stop())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(matches!(stopped, Report::StillRunning(_)), "{stopped:?}");
-    assert_eq!(
-        heard.take(),
-        ["uncertain send a_0", "stopped false", "ended StillRunning"]
-    );
-    drop(live);
+async fn an_unconfirmed_stop_says_so_and_later_that_it_is_over() {
+    for then in [Then::Stop, Then::Say, Then::Reopen] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat");
+        let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let heard = Heard::default();
+        let fixture = |script: &'static [&'static [&'static str]]| {
+            let (mut parts, counts) = scenario(&path, script, false);
+            parts.plugs = heard.plugs();
+            parts.hands = Some(Arc::new(Lost(counts.clone(), gone.clone())));
+            (parts, counts)
+        };
+        let (parts, counts) = fixture(&[&["send"]]);
+        let (mut live, _) = open(parts, &["send"], How::Create).await;
+        counts.first_started.notified().await;
+        let stopped = timeout(Duration::from_secs(5), live.stop())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(stopped, Report::StillRunning(_)), "{stopped:?}");
+        assert_eq!(
+            heard.take(),
+            ["uncertain send a_0", "stopped false", "ended StillRunning"]
+        );
+        // Asking again changes nothing, so there is nothing to tell.
+        let again = live.stop().await.unwrap();
+        assert!(matches!(again, Report::StillRunning(_)), "{again:?}");
+        assert_eq!(heard.take(), Vec::<String>::new());
+
+        gone.store(true, SeqCst);
+        if then == Then::Reopen {
+            drop(live);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            live = open(fixture(&[]).0, &["send"], How::Resume).await.0;
+        }
+        if then == Then::Say {
+            let mut events = live.events_after(u64::MAX);
+            live.say("go on", Delivery::Immediate).await.unwrap();
+            finish(&mut events).await;
+            assert_eq!(heard.take(), ["stopped true", "ended Answer"]);
+        } else {
+            assert_eq!(live.stop().await.unwrap(), Report::Stopped);
+            assert_eq!(heard.take(), ["stopped true"]);
+        }
+        assert_eq!(live.stop().await.unwrap(), Report::Stopped);
+        assert_eq!(heard.take(), Vec::<String>::new());
+        live.close().await.unwrap();
+    }
 }

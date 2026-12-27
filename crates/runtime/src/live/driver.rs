@@ -276,7 +276,7 @@ impl Driver {
             self.session.record_batch(entries).await?;
             self.active = false;
             self.wake = None;
-            self.unsure = false;
+            self.unsure = self.run.why == Why::StillRunning;
             self.publish()?;
             self.notices = Some(Notices {
                 children,
@@ -285,6 +285,18 @@ impl Driver {
             });
         }
         self.tell().await
+    }
+
+    /// A stop that was not certain has become so without another end of the run.
+    pub(super) async fn tell_confirmed(&mut self) -> Result<(), Error> {
+        if std::mem::take(&mut self.unsure) {
+            self.notices = Some(Notices {
+                stopped: Some(true),
+                ..Default::default()
+            });
+            self.tell().await?;
+        }
+        Ok(())
     }
 
     fn stopped(&self) -> bool {

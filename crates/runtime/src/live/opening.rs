@@ -210,7 +210,16 @@ impl Driver {
             closing: false,
             notices: None,
             told: opened,
-            unsure: false,
+            // The last run may have ended with a stop that nobody could confirm.
+            unsure: items
+                .iter()
+                .rev()
+                .find_map(|i| match &i.event {
+                    Entry::Loop(psyche_loop::Event::Go) => Some(false),
+                    Entry::Ended { why, .. } => Some(why == "StillRunning"),
+                    _ => None,
+                })
+                .unwrap_or_default(),
         };
         let finished = d.app.child && items.iter().any(|i| matches!(i.event, Entry::Ended { .. }));
         if finished {

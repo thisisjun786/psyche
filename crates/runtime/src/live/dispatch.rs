@@ -224,7 +224,23 @@ impl Driver {
                     }
                     Judgment::Allowed(grant) => {
                         if let Some(child) = child {
-                            return self.authorize_child(grant, child).await;
+                            let carry = self
+                                .app
+                                .parts
+                                .child_carry
+                                .as_ref()
+                                .and_then(|ask| ask(self.session.key(), grant.call()));
+                            // Masking would change it, and the journal must not hold it unmasked.
+                            if carry
+                                .as_ref()
+                                .is_some_and(|c| self.session.stored_text(&c.0) != c.0)
+                            {
+                                let text = "The child could not be started with its product data.";
+                                let entries =
+                                    self.ordered_slots(vec![], Some((a, Outcome::Blocked, text)))?;
+                                return self.transition(Input::Denied { id, rev }, entries).await;
+                            }
+                            return self.authorize_child(grant, child, carry).await;
                         }
                         self.allowed.insert(id, grant);
                         Input::Allowed { id, rev }

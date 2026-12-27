@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 #[path = "dispatch.rs"]
 mod dispatch;
 
+// No plug can have this name, since a plug's name is lower case.
+pub(super) const RUNNING: &str = "Icarus";
 const HIDDEN_CALL: &str = "A hidden value was in the arguments, so the tool was not run.";
 
 // A provider ID identifies only the currently unanswered proposal. A late
@@ -117,6 +119,111 @@ impl Driver {
             return Ok(());
         }
         self.transition(Input::Result { id: act.id }, entries).await
+    }
+
+    /// Outward acts whose outcome was recorded as unknown since the last look.
+    pub(super) fn uncertain_acts(&mut self) -> Result<Vec<(String, Call)>, Error> {
+        let items = self.session.items()?;
+        let latest = items.last().map_or(0, |i| i.seq);
+        let unknown = |i: &Item| {
+            matches!(
+                i.event,
+                Entry::ToolResult {
+                    how: Outcome::Unknown,
+                    ..
+                } | Entry::LateTool {
+                    how: Outcome::Unknown,
+                    ..
+                }
+            )
+        };
+        let mut found = Vec::new();
+        if items
+            .iter()
+            .rev()
+            .take_while(|i| i.seq > self.told)
+            .any(unknown)
+        {
+            let mut calls = self.calls()?.into_iter();
+            // A provider can reuse an ID once its call has a result.
+            let mut open = HashMap::new();
+            for item in items.iter().filter(|i| i.run == self.session.run()) {
+                match &item.event {
+                    Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
+                        let count = answer
+                            .blocks
+                            .iter()
+                            .filter(|b| matches!(b, Block::Call { .. }))
+                            .count();
+                        open.extend(calls.by_ref().take(count));
+                    }
+                    Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } => {
+                        if let Some(call) = open.remove(id)
+                            && unknown(item)
+                            && item.seq > self.told
+                            && call.act.kind == Kind::Outward
+                        {
+                            found.push((id.clone(), call));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.told = latest;
+        Ok(found)
+    }
+
+    /// The list of children at work, if a person has just spoken over them.
+    pub(super) fn running_children(&self) -> Result<Option<Entry>, Error> {
+        // A handed child stays so across a restart, unlike its task.
+        if !self.run.acts.iter().any(|(_, m)| *m == Mark::Handed) {
+            return Ok(None);
+        }
+        let items = self.session.items()?;
+        let spoken = items
+            .iter()
+            .rev()
+            .filter(|i| i.run == self.session.run())
+            .take_while(|i| !matches!(i.event, Entry::Loop(Input::Ready { .. })))
+            .filter_map(|i| match i.event {
+                Entry::Placed(id) => Some(id),
+                _ => None,
+            })
+            .any(|id| {
+                items.iter().any(|i| {
+                    matches!(&i.event, Entry::Words(m)
+                        if m.id == id && m.delivery == Delivery::Immediate)
+                })
+            });
+        if !spoken {
+            return Ok(None);
+        }
+        let mut lines = Vec::new();
+        // Calls come in the order in which they were proposed.
+        for (id, call) in self.calls()? {
+            if self.run.acts[call.act.id as usize].1 == Mark::Handed
+                && call.tool == delegation::NAME
+                && let Some(task) = delegation::Task::parse(&call.args)
+            {
+                // Quoted, a name cannot add a line. The task itself stays out:
+                // it may repeat words that the person withdraws later.
+                lines.push(format!("\n- {:?} (call {id:?})", task.name));
+            }
+        }
+        Ok((!lines.is_empty()).then(|| {
+            Entry::Note(
+                RUNNING.into(),
+                Note {
+                    text: format!(
+                        "Child work still running. Each result arrives later as a message:{}",
+                        lines.concat()
+                    ),
+                    from: vec![],
+                    seen: psyche_types::Seen::ModelOnly,
+                },
+            )
+        }))
     }
 
     pub(super) async fn after_entries(&mut self) -> Result<Vec<Entry>, Error> {

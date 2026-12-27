@@ -64,6 +64,8 @@ pub struct ChildStarted {
     pub call_id: String,
     pub child: SessionKey,
     pub grant: ChildGrant,
+    /// For the product alone. Psyche records it and hands it back when the child ends, and never reads it.
+    pub carry: Option<crate::Json>,
 }
 
 /// The first entry in the journal identified by `ChildStarted::child`.
@@ -378,6 +380,7 @@ mod tests {
             call_id: "call".into(),
             child: session("child"),
             grant: grant("/work/docs"),
+            carry: None,
         }
     }
 

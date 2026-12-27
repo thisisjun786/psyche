@@ -60,6 +60,7 @@ fn events(format: Format, text: &str, grant: &ChildGrant) -> Vec<Entry> {
                 ..key()
             },
             grant: grant.clone(),
+            carry: None,
         }),
         Entry::ChildSettled(ChildSettled {
             call_id: "c".into(),

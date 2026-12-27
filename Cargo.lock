@@ -1874,6 +1874,8 @@ name = "psyche-outlets"
 version = "0.1.0-alpha.2"
 dependencies = [
  "psyche-types",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

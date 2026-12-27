@@ -208,7 +208,9 @@ impl Driver {
             published: u64::MAX,
             delay,
             closing: false,
-            notifications: None,
+            notices: None,
+            told: opened,
+            unsure: false,
         };
         let finished = d.app.child && items.iter().any(|i| matches!(i.event, Entry::Ended { .. }));
         if finished {

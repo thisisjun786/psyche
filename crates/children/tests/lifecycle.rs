@@ -70,6 +70,36 @@ fn end(log: &mut Vec<Item>, why: &str, text: &str) {
 }
 
 #[test]
+fn a_failing_plug_after_the_end_hides_no_result() {
+    let g = grant(Path::new("."));
+    let mut parent = vec![item(1, opening("p", g, None)), item(2, calls(&["a"]))];
+    let mut child = launch(&mut parent, "a");
+    book(&parent).advance(capture(&mut parent)).unwrap();
+    end(&mut child, "done", "clear");
+    let failure = Entry::PlugFailed {
+        plug: "audit".into(),
+        outlet: "act.uncertain".into(),
+        why: "TimedOut".into(),
+    };
+    capture(&mut child)(failure).unwrap();
+    let late = child.clone();
+    let action = book(&parent)
+        .revive("a", &key("a"), &child, reject, capture(&mut parent))
+        .unwrap();
+    assert!(
+        matches!(action, Action::Delivered(end) if end.how == ChildHow::Done && end.result == "clear")
+    );
+    // Nothing else may follow an end.
+    let mut child = late;
+    end(&mut child, "done", "again");
+    assert!(
+        book(&parent[..parent.len() - 1])
+            .revive("a", &key("a"), &child, reject, reject)
+            .is_err()
+    );
+}
+
+#[test]
 fn every_projection_checks_the_run_that_owns_the_child() {
     let g = grant(Path::new("."));
     let mut parent = vec![item(1, opening("p", g, None)), item(2, calls(&["a"]))];

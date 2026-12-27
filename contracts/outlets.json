@@ -1,0 +1,241 @@
+{
+  "outlets": {
+    "act.before": {
+      "input": "ActIn",
+      "limit_ms": 2000,
+      "max_chars": 2000,
+      "output": "Narrow",
+      "trial": false,
+      "without": "Deny"
+    },
+    "act.uncertain": {
+      "input": "UncertainIn",
+      "limit_ms": 500,
+      "max_chars": 0,
+      "output": "()",
+      "trial": false,
+      "without": "GoOn"
+    },
+    "acts.after": {
+      "input": "ActsIn",
+      "limit_ms": 1500,
+      "max_chars": 16000,
+      "output": "Vec<Note>",
+      "trial": false,
+      "without": "GoOn"
+    },
+    "child.ended": {
+      "input": "ChildIn",
+      "limit_ms": 500,
+      "max_chars": 0,
+      "output": "()",
+      "trial": false,
+      "without": "GoOn"
+    },
+    "run.ended": {
+      "input": "EndedIn",
+      "limit_ms": 500,
+      "max_chars": 0,
+      "output": "Look",
+      "trial": false,
+      "without": "GoOn"
+    },
+    "run.stopped": {
+      "input": "StoppedIn",
+      "limit_ms": 500,
+      "max_chars": 0,
+      "output": "()",
+      "trial": false,
+      "without": "GoOn"
+    },
+    "session.instructions": {
+      "input": "OpeningIn",
+      "limit_ms": 5000,
+      "max_chars": 200000,
+      "output": "Instructions",
+      "trial": false,
+      "without": "DoNotStart"
+    },
+    "session.opening": {
+      "input": "OpeningIn",
+      "limit_ms": 3000,
+      "max_chars": 32000,
+      "output": "Vec<Note>",
+      "trial": false,
+      "without": "GoOn"
+    },
+    "session.shortening": {
+      "input": "ShorteningIn",
+      "limit_ms": 3000,
+      "max_chars": 32000,
+      "output": "Vec<Note>",
+      "trial": false,
+      "without": "GoOn"
+    },
+    "words.heard": {
+      "input": "HeardIn",
+      "limit_ms": 1500,
+      "max_chars": 16000,
+      "output": "Vec<Note>",
+      "trial": false,
+      "without": "GoOn"
+    }
+  },
+  "types": {
+    "ActIn": {
+      "fields": {
+        "args": "Json",
+        "outward": "bool",
+        "owner": "Owner",
+        "session": "String",
+        "tool": "String"
+      }
+    },
+    "ActsIn": {
+      "fields": {
+        "owner": "Owner",
+        "session": "String",
+        "settled": "Vec<Settled>"
+      }
+    },
+    "At": {
+      "fields": {
+        "0": "u64"
+      }
+    },
+    "Cancel": {
+      "fields": {
+        "is_cancelled": "bool"
+      }
+    },
+    "ChildIn": {
+      "fields": {
+        "carry": "Option<Json>",
+        "child": "String",
+        "how": "How",
+        "owner": "Owner",
+        "parent": "String"
+      }
+    },
+    "Cx": {
+      "fields": {
+        "cancel": "Cancel",
+        "deadline": "At",
+        "now": "At",
+        "utc_offset_min": "Option<i32>"
+      }
+    },
+    "EndedIn": {
+      "fields": {
+        "label": "String",
+        "owner": "Owner",
+        "session": "Option<String>"
+      }
+    },
+    "HeardIn": {
+      "fields": {
+        "owner": "Owner",
+        "session": "String",
+        "words": "String"
+      }
+    },
+    "How": {
+      "variants": {
+        "Blocked": null,
+        "Cut": null,
+        "Done": null,
+        "Failed": null,
+        "Unknown": null
+      }
+    },
+    "Instructions": {
+      "fields": {
+        "fixed": "String",
+        "session": "String"
+      }
+    },
+    "Json": {
+      "fields": {
+        "0": "String"
+      }
+    },
+    "Look": {
+      "variants": {
+        "Nothing": null,
+        "Soon": null
+      }
+    },
+    "Narrow": {
+      "variants": {
+        "Ask": "String",
+        "Deny": "String",
+        "NoObjection": null
+      }
+    },
+    "Note": {
+      "fields": {
+        "from": "Vec<SourceRef>",
+        "seen": "Seen",
+        "text": "String"
+      }
+    },
+    "OpeningIn": {
+      "fields": {
+        "owner": "Owner",
+        "session": "String"
+      }
+    },
+    "Owner": {
+      "fields": {
+        "agent": "String",
+        "person": "String",
+        "product": "String"
+      }
+    },
+    "PlugError": {
+      "fields": {
+        "0": "String"
+      }
+    },
+    "Seen": {
+      "variants": {
+        "Everyone": null,
+        "ModelOnly": null
+      }
+    },
+    "Settled": {
+      "fields": {
+        "how": "How",
+        "tool": "String"
+      }
+    },
+    "ShorteningIn": {
+      "fields": {
+        "owner": "Owner",
+        "session": "String"
+      }
+    },
+    "SourceRef": {
+      "fields": {
+        "id": "String",
+        "revision": "u64"
+      }
+    },
+    "StoppedIn": {
+      "fields": {
+        "confirmed": "bool",
+        "owner": "Owner",
+        "session": "String"
+      }
+    },
+    "UncertainIn": {
+      "fields": {
+        "args": "Json",
+        "call_id": "String",
+        "owner": "Owner",
+        "session": "String",
+        "tool": "String"
+      }
+    }
+  }
+}

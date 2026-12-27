@@ -4,8 +4,8 @@
 
 use psyche_outlets::store::StoreError;
 use psyche_types::{
-    Anchors, ChildFirst, ChildGrant, ChildHow, ChildSettled, ChildStarted, Limits, Note, Owner,
-    Seen, SessionKey, Shortened, SourceRef,
+    Anchors, ChildFirst, ChildGrant, ChildHow, ChildSettled, ChildStarted, Json, Limits, Note,
+    Owner, Seen, SessionKey, Shortened, SourceRef,
 };
 use serde_json::{Value, json};
 
@@ -153,7 +153,12 @@ pub(super) fn decode_grant(v: &Value) -> Result<ChildGrant, StoreError> {
 }
 
 pub(super) fn encode_child_started(x: &ChildStarted) -> Value {
-    json!({"call_id": x.call_id, "child": encode_key(&x.child), "grant": encode_grant(&x.grant)})
+    let mut v = json!({"call_id": x.call_id, "child": encode_key(&x.child), "grant": encode_grant(&x.grant)});
+    // Kept as text, so that the product gets back the bytes it gave.
+    if let Some(carry) = &x.carry {
+        v["carry"] = json!(carry.0);
+    }
+    v
 }
 
 pub(super) fn decode_child_started(v: &Value) -> Result<ChildStarted, StoreError> {
@@ -161,6 +166,10 @@ pub(super) fn decode_child_started(v: &Value) -> Result<ChildStarted, StoreError
         call_id: string(&v["call_id"])?,
         child: decode_key(&v["child"])?,
         grant: decode_grant(&v["grant"])?,
+        carry: v
+            .get("carry")
+            .map(|carry| string(carry).map(Json))
+            .transpose()?,
     })
 }
 
@@ -236,6 +245,7 @@ mod tests {
                     ms: u64::MAX,
                 },
             },
+            carry: None,
         }
     }
 
@@ -256,6 +266,25 @@ mod tests {
             encode_child_started(&start)["grant"],
             encode_child_first(&first)["grant"]
         );
+    }
+
+    #[test]
+    fn a_child_start_carries_what_the_product_gave() {
+        let mut start = started();
+        // A line without the field is the line that earlier releases wrote.
+        let old = json!({
+            "call_id": start.call_id,
+            "child": encode_key(&start.child),
+            "grant": encode_grant(&start.grant),
+        });
+        assert_eq!(encode_child_started(&start).to_string(), old.to_string());
+        for text in ["", "null", " {\"b\": 1, \"a\": 1.0}\n", "not JSON"] {
+            start.carry = Some(Json(text.into()));
+            round_trip(&start, encode_child_started, decode_child_started);
+        }
+        let mut damaged = old;
+        damaged["carry"] = json!({"b": 1});
+        assert_eq!(decode_child_started(&damaged), Err(DAMAGED));
     }
 
     #[test]

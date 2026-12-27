@@ -121,16 +121,23 @@ fn unavailable<'a, T>() -> InspectionReply<'a, T> {
     Box::pin(async { Err(Unsure("inspection unavailable on this view".into())) })
 }
 
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmbeddingSpace {
+    Compatible,
+    RebuildRequired,
+}
+
 /// Read model over claims and lines. Every call stays within one owner. What has fallen is never returned.
 pub trait View: Send + Sync {
     /// Bind an owner's empty vector space or verify its identity before embedding.
-    /// A projection containing unidentified vectors must be rebuilt first.
+    /// RebuildRequired permits text indexing only. Storage failures return Err.
     fn bind_embedding<'a>(
         &'a self,
         _owner: &'a Owner,
         _name: &'a str,
         _dims: usize,
-    ) -> BoxFuture<'a, Result<(), Unsure>> {
+    ) -> BoxFuture<'a, Result<EmbeddingSpace, Unsure>> {
         Box::pin(async { Err(Unsure("read only".into())) })
     }
     /// Unwithdrawn items without vectors, in stable backend order. Resume strictly

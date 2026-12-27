@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
-use super::{Item, Mark, PgView, Said, Unsure, unsure, write};
+use super::{EmbeddingSpace, Item, Mark, PgView, Said, Unsure, unsure, write};
 use serde_json::json;
 use std::collections::HashSet;
 
 impl PgView {
-    pub(super) async fn bind(&self, owner: String, name: &str, dims: usize) -> Result<(), Unsure> {
+    pub(super) async fn bind(
+        &self,
+        owner: String,
+        name: &str,
+        dims: usize,
+    ) -> Result<EmbeddingSpace, Unsure> {
         if name.is_empty() || usize::try_from(self.dims) != Ok(dims) {
-            return Err(unsure("invalid embedding name or dimension"));
+            return Ok(EmbeddingSpace::RebuildRequired);
         }
         // A bound owner needs no write lock, even while a follower is filling a page.
         if let Some(row) = self
@@ -19,9 +24,9 @@ impl PgView {
             .first()
         {
             return if row.get::<_, &str>(0) == name {
-                Ok(())
+                Ok(EmbeddingSpace::Compatible)
             } else {
-                Err(unsure("embedding model differs from existing view"))
+                Ok(EmbeddingSpace::RebuildRequired)
             };
         }
         let mut client = self.pool.get().await.map_err(unsure)?;
@@ -38,11 +43,11 @@ impl PgView {
             .map_err(unsure)?
             != 1
         {
-            return Err(unsure(
-                "unknown or different embedding space; rebuild the view",
-            ));
+            tx.rollback().await.map_err(unsure)?;
+            return Ok(EmbeddingSpace::RebuildRequired);
         }
-        tx.commit().await.map_err(unsure)
+        tx.commit().await.map_err(unsure)?;
+        Ok(EmbeddingSpace::Compatible)
     }
     pub(super) async fn fill(
         &self,

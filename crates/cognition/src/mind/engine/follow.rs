@@ -4,7 +4,7 @@
 use super::{Engine, NAME, moment, record};
 use crate::mind::{
     claim::Ref,
-    ports::{Batch, Item, Mark, Said},
+    ports::{Batch, EmbeddingSpace, Item, Mark, Said},
 };
 use psyche_outlets::{
     At, Cancel, Owner,
@@ -25,6 +25,12 @@ mod tests;
 mod vectors;
 
 const PAGE: usize = 256;
+
+#[derive(Clone, Copy)]
+pub(super) struct NoteBudget {
+    pub deadline: Instant,
+    pub embed_by: Option<Instant>,
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Followed {
@@ -186,7 +192,19 @@ impl Engine {
         Ok(joint)
     }
 
+    pub(super) async fn embedding_space(&self, owner: &Owner) -> Result<EmbeddingSpace, Unsure> {
+        match &self.embed {
+            Some(embed) => {
+                self.view
+                    .bind_embedding(owner, embed.name(), embed.dims())
+                    .await
+            }
+            None => Ok(EmbeddingSpace::Compatible),
+        }
+    }
+
     /// Index new original lines, committed claims and verdicts in one apply.
+    /// An incompatible model is reported after text indexing succeeds.
     /// Failed embeddings leave the words searchable and are retried by identity.
     pub async fn follow(&self, owner: &Owner, cancel: &Cancel) -> Result<Followed, WorkerError> {
         running(cancel)?;
@@ -199,17 +217,28 @@ impl Engine {
         owner: &Owner,
         cancel: &Cancel,
         ended: &[(SourceRef, At)],
-        embed_by: Option<Instant>,
+        note: Option<NoteBudget>,
     ) -> Result<Followed, WorkerError> {
+        // Notes checked the space before embedding the question.
+        let incompatible = note.is_none()
+            && self.embedding_space(owner).await.map_err(unsure)?
+                == EmbeddingSpace::RebuildRequired;
+        let recover = note.is_none() && !incompatible && self.embed.is_some();
         loop {
             running(cancel)?;
-            if let Some(embed) = &self.embed {
-                self.view
-                    .bind_embedding(owner, embed.name(), embed.dims())
-                    .await
-                    .map_err(unsure)?;
+            if note.is_some_and(|budget| crate::mind::now() >= budget.deadline) {
+                return Ok(Followed::default());
             }
-            if let Some(result) = self.sync_once(owner, cancel, ended, embed_by).await? {
+            if let Some(result) = self
+                .sync_once(owner, cancel, ended, note.and_then(|n| n.embed_by), recover)
+                .await?
+            {
+                if incompatible {
+                    return Err(WorkerError(
+                        "text indexed; unknown or different embedding space; rebuild the view"
+                            .into(),
+                    ));
+                }
                 return Ok(result);
             }
             // Another apply or a withdrawal raced the fill. Read both cursors anew.
@@ -222,6 +251,7 @@ impl Engine {
         cancel: &Cancel,
         ended: &[(SourceRef, At)],
         embed_by: Option<Instant>,
+        recover: bool,
     ) -> Result<Option<Followed>, WorkerError> {
         let mark = self.view.mark(owner).await.map_err(unsure)?;
         let previous = self
@@ -285,7 +315,7 @@ impl Engine {
                 return Ok(None);
             }
         }
-        let result = if embed_by.is_none() && self.embed.is_some() {
+        let result = if recover {
             let Some(missing_vectors) = self.recover(owner, batch.upto, cancel).await? else {
                 return Ok(None);
             };

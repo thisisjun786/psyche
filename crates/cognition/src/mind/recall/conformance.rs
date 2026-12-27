@@ -226,7 +226,11 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     view.clear(owner).await.unwrap();
     search::empty(view, owner, &first.source).await;
     assert_eq!(view.mark(other).await.unwrap(), initial.upto);
-    assert!(view.bind_embedding(other, "unidentified", 2).await.is_err());
+    use crate::mind::ports::EmbeddingSpace::{Compatible, RebuildRequired};
+    assert_eq!(
+        view.bind_embedding(other, "unidentified", 2).await.unwrap(),
+        RebuildRequired
+    );
     assert_eq!(
         view.lines(other, std::slice::from_ref(&first.source), 0)
             .await
@@ -280,10 +284,22 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
         (Item::Claim(2), vec![1., 0.]),
     ];
     let lines = std::slice::from_ref(&late);
-    view.bind_embedding(owner, "first", 2).await.unwrap();
-    assert!(view.bind_embedding(owner, "second", 2).await.is_err());
-    assert!(view.bind_embedding(owner, "first", 3).await.is_err());
-    view.bind_embedding(other, "second", 2).await.unwrap();
+    assert_eq!(
+        view.bind_embedding(owner, "first", 2).await.unwrap(),
+        Compatible
+    );
+    assert_eq!(
+        view.bind_embedding(owner, "second", 2).await.unwrap(),
+        RebuildRequired
+    );
+    assert_eq!(
+        view.bind_embedding(owner, "first", 3).await.unwrap(),
+        RebuildRequired
+    );
+    assert_eq!(
+        view.bind_embedding(other, "second", 2).await.unwrap(),
+        Compatible
+    );
     assert_eq!(
         view.missing(other, None, 2).await.unwrap(),
         [Item::Claim(1)]

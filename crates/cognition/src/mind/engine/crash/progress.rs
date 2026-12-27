@@ -19,6 +19,74 @@ use std::{
 
 struct Talks(Vec<Stretch>);
 
+#[test]
+fn a_note_stops_retrying_a_racing_mark_at_its_deadline() {
+    use crate::mind::ports::{Batch, Mark, View};
+    struct Racing {
+        view: Arc<MemoryView>,
+        reads: AtomicUsize,
+    }
+    impl Past for Racing {
+        fn ended<'a>(
+            &'a self,
+            _: &'a Owner,
+        ) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+            Box::pin(async { Ok(vec![(source("talk"), At(1))]) })
+        }
+        fn stretch<'a>(
+            &'a self,
+            owner: &'a Owner,
+            _: &'a SourceRef,
+        ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+            Box::pin(async move {
+                let n = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
+                if n <= 3 {
+                    self.view
+                        .apply(
+                            owner,
+                            &Batch {
+                                upto: Mark {
+                                    record: n as u64,
+                                    withdrawal: 0,
+                                },
+                                ..Batch::default()
+                            },
+                        )
+                        .await?;
+                }
+                crate::mind::clock::advance(Duration::from_millis(800));
+                let mut talk = talks(1).0[0].clone();
+                talk.source = source("talk");
+                Ok(Some(talk))
+            })
+        }
+    }
+    let _clock = crate::mind::clock::freeze();
+    let (_dir, seat) = setup();
+    let racing = Arc::new(Racing {
+        view: Arc::default(),
+        reads: AtomicUsize::new(0),
+    });
+    let engine = Engine::new(seat, racing.clone(), racing.view.clone(), "test".into());
+    let input = HeardIn {
+        owner: owner(),
+        session: "now".into(),
+        words: "collected".into(),
+    };
+    let cx = Cx {
+        now: At(1),
+        deadline: At(5000),
+        utc_offset_min: None,
+        cancel: Cancel::default(),
+    };
+    assert!(
+        block(Plug::<Heard>::at(&engine, &input, &cx))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(racing.reads.load(Ordering::SeqCst), 2);
+}
+
 fn source(id: &str) -> SourceRef {
     SourceRef {
         id: id.into(),

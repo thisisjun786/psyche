@@ -7,7 +7,7 @@ use psyche_cognition::mind::{
 use psyche_outlets::{
     At, BoxFuture, Cancel, Embed, Json, PortError, Use,
     commit::{Claimed, Commit, Committed, Proposal, Step, StepKey, Unsure},
-    outlets::{Cx, Heard, HeardIn, Plug, SourceRef},
+    outlets::{Cx, Heard, HeardIn, OpeningIn, Plug, SourceRef},
     past::{By, Line, Past, Stretch, What},
 };
 use std::{
@@ -64,6 +64,9 @@ impl Past for Journal {
 
 #[derive(Default)]
 struct Model {
+    other: bool,
+    wider: bool,
+    asked: AtomicUsize,
     count: AtomicUsize,
     entered: Notify,
     release: Notify,
@@ -72,10 +75,10 @@ struct Model {
 }
 impl Embed for Model {
     fn name(&self) -> &str {
-        "test"
+        if self.other { "other" } else { "test" }
     }
     fn dims(&self) -> usize {
-        2
+        if self.wider { 3 } else { 2 }
     }
     fn embed<'a>(
         &'a self,
@@ -90,8 +93,12 @@ impl Embed for Model {
                     self.entered.notify_one();
                     self.release.notified().await;
                 }
+            } else {
+                self.asked.fetch_add(texts.len(), Ordering::SeqCst);
             }
-            Ok(vec![vec![1., 0.]; texts.len()])
+            let mut vector = vec![0.; self.dims()];
+            vector[0] = 1.;
+            Ok(vec![vector; texts.len()])
         })
     }
 }
@@ -130,7 +137,13 @@ impl Fixture {
             kind: kind::CLAIM.into(),
             at: At(1),
             made_from: vec![source("letter")],
-            body: Json(serde_json::to_string(&fact("Depot", "letter")).unwrap()),
+            body: Json(
+                serde_json::to_string(&Claim {
+                    always: true,
+                    ..fact("Depot", "letter")
+                })
+                .unwrap(),
+            ),
         };
         assert!(matches!(
             seat.commit(lease, vec![proposal]).await.unwrap(),
@@ -324,6 +337,128 @@ macro_rules! both {
             .await;
         }
     };
+}
+async fn incompatible(f: Fixture, other: bool, wider: bool) {
+    let known = other || wider;
+    let old = line("old", 5);
+    let key = Item::Said(old.source.clone());
+    let query = || f.view.by_meaning(&f.owner, &[0., 1.], Scope::default(), 10);
+    for background in [false, true] {
+        f.view.clear(&f.owner).await.unwrap();
+        if known {
+            assert_eq!(
+                f.view.bind_embedding(&f.owner, "test", 2).await.unwrap(),
+                psyche_cognition::mind::ports::EmbeddingSpace::Compatible
+            );
+        }
+        assert!(
+            f.view
+                .supplement(
+                    &f.owner,
+                    Mark::default(),
+                    std::slice::from_ref(&old),
+                    &[(key.clone(), vec![0., 1.])]
+                )
+                .await
+                .unwrap()
+        );
+        let original = query().await.unwrap();
+        assert_eq!(original.len(), 1);
+        let model = Arc::new(Model {
+            other,
+            wider,
+            ..Model::default()
+        });
+        let worker = f.open(model.clone());
+        if background {
+            assert!(worker.follow(&f.owner, &Cancel::default()).await.is_err());
+        } else {
+            f.note(&worker).await;
+        }
+        assert_eq!(
+            f.view
+                .by_words(&f.owner, "Depot", Scope::default(), 10)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        let opening = OpeningIn {
+            owner: f.owner.clone(),
+            session: "opening".into(),
+        };
+        let cx = Cx {
+            now: At(10),
+            deadline: At(5000),
+            utc_offset_min: None,
+            cancel: Cancel::default(),
+        };
+        assert!(
+            !worker
+                .opening(&opening, &cx, 4096)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            worker.path_counts().embedding_mismatch,
+            if background { 1 } else { 2 }
+        );
+        f.note(&f.open(model.clone())).await;
+        assert_eq!(model.asked.load(Ordering::SeqCst), 0);
+        assert_eq!(model.count.load(Ordering::SeqCst), 0);
+        assert_eq!(query().await.unwrap(), original);
+        assert_eq!(f.view.missing(&f.owner, None, 10).await.unwrap().len(), 2);
+        if known {
+            assert_eq!(f.follow().await, 2);
+            f.note(&f.open(model.clone())).await;
+            assert_eq!(f.follow().await, 0);
+            let hits = query().await.unwrap();
+            assert_eq!(hits.len(), 3);
+            assert_eq!(hits[0], original[0]);
+        }
+    }
+}
+async fn renamed(f: Fixture) {
+    incompatible(f, true, false).await
+}
+async fn resized(f: Fixture) {
+    incompatible(f, false, true).await
+}
+async fn unidentified(f: Fixture) {
+    incompatible(f, false, false).await
+}
+both!(renamed, memory_space_name, pg_space_name);
+both!(resized, memory_space_dimension, pg_space_dimension);
+both!(unidentified, memory_space_unknown, pg_space_unknown);
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn pg_space_failure_is_not_a_mismatch() {
+    let db = pool();
+    let f = Fixture::new(
+        Arc::new(PgView::new(db.clone(), 2).await.unwrap()),
+        "binding-failure",
+    )
+    .await;
+    let model = Arc::new(Model::default());
+    let worker = f.open(model.clone());
+    db.close();
+    let input = HeardIn {
+        owner: f.owner.clone(),
+        session: "new".into(),
+        words: "Depot".into(),
+    };
+    let cx = Cx {
+        now: At(1),
+        deadline: At(5000),
+        utc_offset_min: None,
+        cancel: Cancel::default(),
+    };
+    assert!(Plug::<Heard>::at(&worker, &input, &cx).await.is_err());
+    assert!(worker.follow(&f.owner, &cx.cancel).await.is_err());
+    assert_eq!(worker.path_counts().embedding_mismatch, 0);
+    assert_eq!(model.asked.load(Ordering::SeqCst), 0);
 }
 both!(rested, memory_skips_stored, pg_skips_stored);
 both!(late, memory_late_reopens, pg_late_reopens);

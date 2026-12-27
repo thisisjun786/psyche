@@ -6,7 +6,8 @@ use deadpool_postgres::Pool;
 use psyche_cognition::mind::{
     claim::{Moment, Ref, Span, Verdict},
     ports::{
-        Batch, Difference, Hit, Impact, Inspection, Item, Kept, Mark, Said, Scope, View, Walk,
+        Batch, Difference, EmbeddingSpace, Hit, Impact, Inspection, Item, Kept, Mark, Said, Scope,
+        View, Walk,
     },
 };
 use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
@@ -214,7 +215,12 @@ impl PgView {
 }
 
 impl View for PgView {
-    fn bind_embedding<'a>(&'a self, owner: &'a Owner, name: &'a str, dims: usize) -> Reply<'a, ()> {
+    fn bind_embedding<'a>(
+        &'a self,
+        owner: &'a Owner,
+        name: &'a str,
+        dims: usize,
+    ) -> Reply<'a, EmbeddingSpace> {
         Box::pin(self.bind(key(owner), name, dims))
     }
     fn missing<'a>(

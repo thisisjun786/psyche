@@ -121,6 +121,9 @@ impl Book {
             }
             let mut after = self.seen;
             for record in &page {
+                if record.engine != "world" || record.owner != *owner {
+                    return Err(WorkerError("wrong world record owner or engine".into()));
+                }
                 if record.seq <= after {
                     return Err(WorkerError("unordered world records".into()));
                 }

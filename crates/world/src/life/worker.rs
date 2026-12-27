@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Joins the parts into one worker for the runtime driver.
-use super::{KIND, bond, book::Book, clock, day, ledger::*, meet, reach};
+use super::{KIND, bond, book::Book, clock, day, known, ledger::*, meet, post, reach};
 use crate::{Memories, draw::memory};
 use contracts::{
     At, BoxFuture, Json, Owner,
@@ -10,7 +10,7 @@ use contracts::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
 };
 
@@ -26,7 +26,7 @@ pub trait News: Send + Sync {
 
 /// The step last chosen, with everything needed to read its answer.
 struct Chosen {
-    key: StepKey,
+    step: Step,
     life: Life,
     due: Due,
     at: Ms,
@@ -94,7 +94,7 @@ impl Living {
         reach::today(&self.setting, life, agent)
     }
 
-    /// Every record behind how `from` stands toward `toward`, oldest first.
+    /// Shared meetings and matters held by `from` concerning `toward`, oldest first.
     pub fn why(&self, life: &Life, from: &str, toward: &str) -> Vec<Seq> {
         bond::trace(life, from, toward)
     }
@@ -274,7 +274,8 @@ impl Living {
         }
         let minds = minds(&life, &due);
         step.basis = said(&life, &due);
-        step.basis.extend(outside_records(&life, &minds));
+        step.basis
+            .extend(outside_words(&life, &due, &minds).into_keys().map(source));
         let remembered = self.remember(&minds, at, &mut step.basis).await?;
         step.basis.sort();
         step.basis.dedup();
@@ -285,7 +286,7 @@ impl Living {
             _ => meet::ask(&self.setting, &life, &due, &remembered)?,
         };
         *self.chosen.lock().map_err(lost)? = Some(Chosen {
-            key: step.key.clone(),
+            step: step.clone(),
             life,
             due,
             at,
@@ -304,7 +305,7 @@ impl Living {
             ..
         } = held
             .as_ref()
-            .filter(|chosen| chosen.key == step.key)
+            .filter(|chosen| &chosen.step == step)
             .ok_or_else(|| lost(()))?;
         let daily = matches!(
             due,
@@ -319,7 +320,12 @@ impl Living {
         let notes: Vec<_> = remembered.iter().map(|(_, text)| text.as_str()).collect();
         let written = serde_json::to_value(&body).map_err(|e| WorkerError(e.to_string()))?;
         // A fallback holds nothing a model wrote, and without a record its step would come back for ever.
-        if asked.is_some() && memory::copied(&written, &notes, &[]) {
+        if asked.is_some()
+            && (memory::copied(&written, &notes, &[])
+                || outside_words(life, due, &minds(life, due))
+                    .into_values()
+                    .any(|text| memory::copied(&written, &[text], &[])))
+        {
             return Err(WorkerError(memory::REASON.into()));
         }
         // What they read stays with the step only: taking it back leaves their day as it was.
@@ -361,21 +367,41 @@ fn source(seq: Seq) -> SourceRef {
     }
 }
 
-/// Records of outside words these characters may be shown. Withdrawing one
-/// while a model reads it refuses the commit.
-fn outside_records(life: &Life, minds: &[AgentId]) -> Vec<SourceRef> {
-    let posts = life
-        .posts
-        .iter()
-        .filter(|(_, post)| post.source.is_some())
-        .map(|(seq, _)| *seq);
-    let told = minds
-        .iter()
-        .filter_map(|agent| life.known.get(agent))
-        .flatten()
-        .filter(|known| matches!(known.how, How::Told { .. }))
-        .map(|known| known.seq);
-    posts.chain(told).map(source).collect()
+/// Check only words shown in this request. An unread post for another
+/// morning or a letter to somebody else must not affect this step.
+fn outside_words<'a>(life: &'a Life, due: &Due, minds: &[AgentId]) -> BTreeMap<Seq, &'a str> {
+    let mut words = BTreeMap::new();
+    let mut posts = match due {
+        Due::Wake { agent, .. } => post::unread(life, agent),
+        _ => vec![],
+    };
+    for agent in minds {
+        let mut shown = known::recent(life, agent);
+        if let Due::Rethink { about, .. } = due {
+            shown.extend(
+                life.known
+                    .get(agent)
+                    .into_iter()
+                    .flatten()
+                    .filter(|k| about.contains(&k.seq)),
+            );
+        }
+        for k in shown {
+            match k.how {
+                How::Told { .. } => {
+                    words.insert(k.seq, k.what.as_str());
+                }
+                How::Read { .. } => posts.push(k.event),
+                _ => {}
+            }
+        }
+    }
+    for id in posts {
+        if let Some(post) = life.posts.get(&id).filter(|p| p.source.is_some()) {
+            words.insert(id, post.text.as_str());
+        }
+    }
+    words
 }
 
 impl Worker for Living {

@@ -3,7 +3,6 @@ use super::{Living, News};
 use crate::life::{body, book::tests::Pages, ledger::*, support::*};
 use contracts::{
     At, BoxFuture,
-    commit::Record,
     outlets::SourceRef,
     run::{Todo, Worker, WorkerError},
     seat_test::block,
@@ -42,17 +41,7 @@ fn commit(living: &Living, seat: &mut Pages, now: Ms) {
     else {
         panic!("expected a letter or a gap");
     };
-    let [proposal] = <[_; 1]>::try_from(proposals).unwrap();
-    let seq = seat.done.len() as Seq + 1;
-    seat.done.push(seq);
-    seat.keys.insert(seq, step.key.clone());
-    seat.rows.push(Record {
-        seq,
-        engine: step.engine,
-        owner: step.owner,
-        key: step.key,
-        proposal,
-    });
+    seat.append(step, proposals);
 }
 
 #[test]
@@ -112,4 +101,18 @@ fn letters_wait_their_turn_and_a_late_one_is_learned_only_after_the_gap() {
             ("late", sent, back)
         ]
     );
+}
+
+#[test]
+fn withdrawing_an_earlier_letter_cannot_backdate_another_receipt() {
+    let mut seat = Pages::default();
+    let arrived = at(0, 2, 0);
+    let first = letter("first", arrived);
+    let late = letter("late", at(0, 1, 0));
+    commit(&open(&seat, &[first]), &mut seat, arrived);
+    commit(&open(&seat, &[late]), &mut seat, arrived);
+    seat.rows.remove(0);
+    let life = block(open(&seat, &[]).life()).unwrap();
+    assert_eq!(life.known["reed"].len(), 1);
+    assert_eq!(life.known["reed"][0].learned, arrived);
 }

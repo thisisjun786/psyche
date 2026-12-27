@@ -1,19 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 
-fn shift(v: &Value) -> Option<Shift> {
-    let because: Vec<Seq> = serde_json::from_value(v["because"].clone()).ok()?;
-    if because.is_empty() {
-        return None;
-    }
-    Some(Shift {
-        toward: v["toward"].as_str()?.into(),
-        way: serde_json::from_value(v["way"].clone()).ok()?,
-        because: because.into_iter().map(Cause::Record).collect(),
-        note: text(&v["note"])?,
-    })
-}
-
 impl Day<'_> {
     fn ticks(&self) -> &[(Seq, Verdict)] {
         self.life.today.get(&self.who.id).map_or(&[], |t| &t.ticks)
@@ -78,13 +65,11 @@ impl Day<'_> {
             .collect();
         sleep.summary = text(&answer["summary"]);
         sleep.post = text(&answer["post"]);
-        let shifts = items(answer, "shifts").iter().filter_map(shift).collect();
         let matters = bond::moves(&answer["matters"]);
-        (sleep.shifts, sleep.matters) = bond::admit(self.life, &self.who.id, &[], shifts, matters);
+        sleep.matters = bond::admit(self.life, &self.who.id, &[], matters);
         if sleep.summary.is_none()
             && sleep.post.is_none()
             && sleep.went.is_empty()
-            && sleep.shifts.is_empty()
             && sleep.matters.is_empty()
         {
             return Err(unusable());

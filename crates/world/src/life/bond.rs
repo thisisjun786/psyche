@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Why one character stands closer to or further from another, and what is unsettled.
+//! How two people last spoke and which questions they left open.
 use super::{Entry, known, ledger::*};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -9,7 +9,7 @@ mod tests;
 
 /// Asked wherever a character looks back. A model that may choose only reports
 /// what is over as one more matter, so it answers for each held one.
-pub(super) const MATTERS: &str = "A matter is only something unresolved between two people, like a hurt, a debt or a question left unanswered. Something to do is a plan, never a matter. In matters.held list every matter you hold, by id, and say whether it is over: what was asked has been answered, what was owed has been given back, or it no longer troubles you. In matters.new add one only if something else now stands between you, never what is over or already held. If what troubles you has changed, end the old one and add the new. Both lists can be empty.";
+pub(super) const MATTERS: &str = "A matter is a concrete unresolved exchange, like a debt or an unanswered question. Never record a mood, a taste or a judgment about a relationship. Something to do is a plan, never a matter. In matters.held list every matter you hold, by id, and say whether it is over: what was asked has been answered or what was owed has been given back. In matters.new add one only if something else now stands between you, never what is over or already held. If the question has changed, end the old one and add the new. Both lists can be empty.";
 
 /// The shape of an answer to [`MATTERS`].
 pub(super) fn matters_schema() -> Value {
@@ -69,28 +69,8 @@ fn can_settle(matter: &Matter, agent: &str) -> bool {
 }
 
 pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
-    let mut record = |agent: &str, at: Ms, shifts: &[Shift], matters: &[MatterMove]| {
+    let mut record = |agent: &str, matters: &[MatterMove]| {
         let real = |to: &str| to != agent && setting.person(to).is_some();
-        for shift in shifts {
-            if real(&shift.toward) && !shift.because.is_empty() {
-                life.bonds.push(Bond {
-                    seq: entry.seq,
-                    at,
-                    from: agent.into(),
-                    toward: shift.toward.clone(),
-                    way: shift.way,
-                    note: shift.note.clone(),
-                    because: shift
-                        .because
-                        .iter()
-                        .map(|cause| match cause {
-                            Cause::This => entry.seq,
-                            Cause::Record(seq) => *seq,
-                        })
-                        .collect(),
-                });
-            }
-        }
         let mut n = 0;
         for change in matters {
             match change {
@@ -122,10 +102,10 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
     };
     match entry.body {
-        Body::Sleep(s) => record(&s.agent, s.at, &s.shifts, &s.matters),
+        Body::Sleep(s) => record(&s.agent, &s.matters),
         Body::Close(close) => {
             for side in &close.sides {
-                record(&side.agent, close.at, &side.shifts, &side.matters);
+                record(&side.agent, &side.matters);
             }
             let Some(running) = before
                 .meeting
@@ -167,9 +147,8 @@ pub(super) fn admit(
     life: &Life,
     agent: &str,
     others: &[AgentId],
-    mut shifts: Vec<Shift>,
     mut matters: Vec<MatterMove>,
-) -> (Vec<Shift>, Vec<MatterMove>) {
+) -> Vec<MatterMove> {
     let real = |to: &AgentId| {
         to != agent
             && (others.contains(to)
@@ -185,15 +164,6 @@ pub(super) fn admit(
                     .values()
                     .any(|m| m.of == agent && &m.toward == to))
     };
-    shifts.retain(|s| {
-        real(&s.toward)
-            && text_ok(&s.note)
-            && !s.because.is_empty()
-            && s.because.iter().all(|cause| match cause {
-                Cause::This => others.contains(&s.toward),
-                Cause::Record(seq) => known::knows(life, agent, *seq),
-            })
-    });
     let mut settling = BTreeSet::new();
     let mut opening = BTreeSet::new();
     matters.retain(|change| match change {
@@ -216,7 +186,7 @@ pub(super) fn admit(
                 && settling.insert(matter.clone())
         }
     });
-    (shifts, matters)
+    matters
 }
 
 pub(super) fn toward(setting: &Setting, life: &Life, from: &str, to: &str) -> Value {
@@ -226,14 +196,6 @@ pub(super) fn toward(setting: &Setting, life: &Life, from: &str, to: &str) -> Va
         .iter()
         .find(|t| t.from == from && t.toward == to)
         .map(|t| &t.stance);
-    let mut shifts: Vec<_> = life
-        .bonds
-        .iter()
-        .rev()
-        .filter(|b| b.from == from && b.toward == to)
-        .take(LIMIT)
-        .collect();
-    shifts.reverse();
     let mut matters: Vec<_> = life
         .matters
         .iter()
@@ -249,17 +211,15 @@ pub(super) fn toward(setting: &Setting, life: &Life, from: &str, to: &str) -> Va
     // It may say what they call the other, so it is only for who still knows the name.
     let manner = life.manners.get(from).and_then(|m| m.get(to));
     let manner = manner.filter(|_| known::knows_name(setting, life, from, to));
-    json!({"stance": stance, "manner": manner, "shifts": shifts, "matters": open})
+    json!({"stance": stance, "manner": manner, "matters": open})
 }
 
 pub(super) fn trace(life: &Life, from: &str, to: &str) -> Vec<Seq> {
-    let mut records = BTreeSet::new();
-    for bond in &life.bonds {
-        if bond.from == from && bond.toward == to {
-            records.insert(bond.seq);
-            records.extend(&bond.because);
-        }
-    }
+    let mut records: BTreeSet<_> = life
+        .meetings(from)
+        .filter(|event| event.with.iter().any(|agent| agent == to))
+        .map(|event| event.seq)
+        .collect();
     for matter in life.matters.values() {
         if matter.of == from && matter.toward == to {
             if matter.opened != 0 {

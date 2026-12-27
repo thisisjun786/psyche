@@ -135,24 +135,6 @@ pub(super) fn words(
     })
 }
 
-fn shift(v: &Value) -> Option<Shift> {
-    let because = items(&v["because"])
-        .filter_map(|c| {
-            if c == "this" {
-                Some(Cause::This)
-            } else {
-                c.as_u64().map(Cause::Record)
-            }
-        })
-        .collect();
-    Some(Shift {
-        toward: text(&v["toward"])?,
-        way: serde_json::from_value(v["way"].clone()).ok()?,
-        because,
-        note: text(&v["note"])?,
-    })
-}
-
 /// Whether a note repeats a line of the talk, which nothing keeps.
 fn quotes(note: &str, turns: &[Turn]) -> bool {
     let said: Vec<_> = turns
@@ -178,6 +160,9 @@ pub(super) fn side(
     one: &Asked<'_>,
 ) -> Result<Side, WorkerError> {
     let v: Value = parse(&one.answer.0)?;
+    if !v["told"].is_array() || !v["heard"].is_array() || !v["matters"].is_object() {
+        return Err(WorkerError("missing meeting account".into()));
+    }
     let pair = &r.open.encounter.agents;
     let agent = &pair[index];
     let other = &pair[1 - index];
@@ -199,20 +184,17 @@ pub(super) fn side(
             })
         })
         .collect();
-    let (shifts, matters) = bond::admit(
+    let matters = bond::admit(
         life,
         agent,
         std::slice::from_ref(other),
-        items(&v["shifts"]).filter_map(shift).collect(),
         bond::moves(&v["matters"]),
     );
     Ok(Side {
         agent: agent.clone(),
-        felt: required(&v["felt"])?,
         manner: text(&v["manner"]).filter(|t| bond::text_ok(t) && !quotes(t, &r.turns)),
         told: items(&v["told"]).filter_map(text).collect(),
         heard,
-        shifts,
         matters,
     })
 }

@@ -182,7 +182,6 @@ impl Sim {
                 went: vec![],
                 summary: None,
                 post: None,
-                shifts: vec![],
                 matters: vec![],
             }),
         );
@@ -645,7 +644,7 @@ fn cancellation_at_1500_precedes_the_1900_attempt() {
 }
 
 #[test]
-fn a_meeting_that_was_felt_reopens_what_is_left_of_the_day() {
+fn a_completed_meeting_reopens_what_is_left_of_the_day() {
     let (mut sim, open) = meeting();
     let left = attempt(at(0, 19, 0));
     for id in ["fern", "kite"] {
@@ -665,11 +664,9 @@ fn a_meeting_that_was_felt_reopens_what_is_left_of_the_day() {
     };
     let side = |id: &str| Side {
         agent: id.into(),
-        felt: "Glad.".into(),
         manner: None,
         told: vec![],
         heard: vec![],
-        shifts: vec![],
         matters: vec![],
     };
     let close = Body::Close(Close {

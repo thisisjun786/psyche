@@ -14,13 +14,23 @@ impl Known {
             place: None,
             with: vec![],
             what: what.into(),
-            felt: None,
         }
     }
 }
 
 fn history<'a>(life: &'a Life, agent: &str) -> &'a [Known] {
     life.known.get(agent).map_or(&[], Vec::as_slice)
+}
+
+impl Life {
+    /// Committed, shared accounts visible to a participant, in record order.
+    /// The host can pass each original to Moirai as fiction under that character.
+    /// No turn in progress, hearsay, private words or failed attempt qualifies.
+    pub fn meetings(&self, agent: &str) -> impl DoubleEndedIterator<Item = &Known> {
+        history(self, agent)
+            .iter()
+            .filter(|k| k.how == How::Met && !k.what.is_empty())
+    }
 }
 
 fn original(life: &Life, agent: &str, seq: Seq) -> Option<(Seq, Ms)> {
@@ -82,6 +92,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Chat(chat) => {
             let mut item = Known::direct(seq, chat.at, chat.what.as_deref().unwrap_or_default());
+            item.how = How::Met;
             item.place = Some(chat.encounter.place.clone());
             for agent in &chat.encounter.agents {
                 item.with = chat
@@ -108,9 +119,9 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 let side = close.sides.iter().find(|s| s.agent == *agent);
                 let mut item =
                     Known::direct(seq, close.at, close.what.as_deref().unwrap_or_default());
+                item.how = How::Met;
                 item.place = open.map(|o| o.encounter.place.clone());
                 item.with = agents.iter().filter(|a| *a != agent).cloned().collect();
-                item.felt = side.map(|s| s.felt.clone());
                 add(agent, item);
                 for heard in side.into_iter().flat_map(|s| &s.heard) {
                     if let Some((event, occurred)) = original(before, &heard.from, heard.about) {
@@ -157,7 +168,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         how: How::Told {
                             by: words.author.clone(),
                         },
-                        learned: words.at.max(before.now),
+                        learned: words.at.max(entry.at),
                         ..Known::direct(seq, words.at, &words.text)
                     },
                 );
@@ -220,7 +231,7 @@ fn day_so_far(life: &mut Life, entry: &Entry<'_>) {
                     .iter()
                     .rev()
                     .take_while(|k| k.seq == entry.seq)
-                    .find(|k| k.how == How::TookPart);
+                    .find(|k| k.how == How::Met);
                 if let Some(shared) = shared {
                     let day = life.today.entry(agent.clone()).or_default();
                     day.meetings.push(shared.clone());
@@ -281,6 +292,10 @@ const LIMIT: usize = 128;
 
 pub(super) fn brief(setting: &Setting, life: &Life, agent: &str) -> Value {
     let always = setting.person(agent).map_or(&[][..], |c| &c.knows);
+    json!({"always": always, "recent": recent(life, agent)})
+}
+
+pub(super) fn recent<'a>(life: &'a Life, agent: &str) -> Vec<&'a Known> {
     let mut recent = Vec::new();
     let mut days = usize::from(life.days.get(agent).is_some_and(|d| d.awake));
     for item in history(life, agent).iter().rev() {
@@ -300,7 +315,7 @@ pub(super) fn brief(setting: &Setting, life: &Life, agent: &str) -> Value {
         }
     }
     recent.reverse();
-    json!({"always": always, "recent": recent})
+    recent
 }
 
 /// Where and when `agent` last was with `other` or saw them.
@@ -308,7 +323,10 @@ pub(super) fn seen(life: &Life, agent: &str, other: &str) -> Option<(Ms, PlaceId
     history(life, agent)
         .iter()
         .rev()
-        .filter(|k| matches!(k.how, How::TookPart | How::Saw) && k.with.iter().any(|a| a == other))
+        .filter(|k| {
+            matches!(k.how, How::TookPart | How::Met | How::Saw)
+                && k.with.iter().any(|a| a == other)
+        })
         .find_map(|k| Some((k.occurred, k.place.clone()?)))
 }
 

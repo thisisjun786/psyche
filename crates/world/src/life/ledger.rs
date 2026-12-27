@@ -17,7 +17,7 @@ pub type MatterId = String;
 pub type MeetingId = String;
 
 /// Version of every recorded body. A reader stops at one it does not know.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 // ---- The setting: supplied by the product, the same after a restart ----
 
@@ -391,7 +391,7 @@ pub enum Meaning {
     Sought,
 }
 
-/// An everyday exchange, written for both at once. It moves no plan or bond by itself.
+/// An everyday exchange, written for both at once. It moves no plan by itself.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Chat {
     pub meeting: MeetingId,
@@ -479,18 +479,16 @@ pub enum Ending {
     Silent,
 }
 
-/// What one participant takes away. The other never sees it.
+/// A participant’s account of what was said and what remains unresolved.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Side {
     pub agent: AgentId,
-    pub felt: String,
     /// How they speak to the other from now on, described and never quoted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manner: Option<String>,
     /// What they said about their own life. Bedtime must not contradict it.
     pub told: Vec<String>,
     pub heard: Vec<Heard>,
-    pub shifts: Vec<Shift>,
     pub matters: Vec<MatterMove>,
 }
 
@@ -500,30 +498,6 @@ pub struct Heard {
     pub from: AgentId,
     pub about: Seq,
     pub text: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Shift {
-    pub toward: AgentId,
-    pub way: Way,
-    /// At least one, and only what this character lived through or learned of.
-    pub because: Vec<Cause>,
-    pub note: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Way {
-    Closer,
-    Cooler,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Cause {
-    /// The record that holds this shift.
-    This,
-    Record(Seq),
 }
 
 /// Whoever opened a matter is the only one who can settle it.
@@ -543,7 +517,6 @@ pub struct Sleep {
     pub went: Vec<Went>,
     pub summary: Option<String>,
     pub post: Option<String>,
-    pub shifts: Vec<Shift>,
     pub matters: Vec<MatterMove>,
 }
 
@@ -610,8 +583,6 @@ pub struct Life {
     pub meeting: Option<Running>,
     /// `plan`
     pub plans: BTreeMap<PlanId, Plan>,
-    /// `bond`: in the order they happened.
-    pub bonds: Vec<Bond>,
     /// `bond`: how each speaker, the outer key, last spoke to each other person.
     pub manners: BTreeMap<AgentId, BTreeMap<AgentId, String>>,
     /// `bond`
@@ -704,18 +675,6 @@ pub enum PlanState {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Bond {
-    pub seq: Seq,
-    pub at: Ms,
-    pub from: AgentId,
-    pub toward: AgentId,
-    pub way: Way,
-    /// `Cause::This` is resolved to `seq` here.
-    pub because: Vec<Seq>,
-    pub note: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Matter {
     pub of: AgentId,
     pub toward: AgentId,
@@ -748,13 +707,14 @@ pub struct Known {
     pub place: Option<PlaceId>,
     pub with: Vec<AgentId>,
     pub what: String,
-    pub felt: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum How {
     TookPart,
+    /// A shared account of a conversation, distinct from simply being at the same place.
+    Met,
     Saw,
     Heard {
         from: AgentId,

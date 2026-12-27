@@ -178,22 +178,7 @@ fn go_on(seat: &mut Pages, setting: &Setting, now: &mut At, steps: usize) {
                 }
             }
         };
-        assert!(
-            seat.keys.values().all(|key| *key != step.key),
-            "{} was finished before",
-            step.key.0
-        );
-        let seq = seat.done.len() as Seq + 1;
-        let [proposal] = <[_; 1]>::try_from(proposals).unwrap();
-        seat.keys.insert(seq, step.key.clone());
-        seat.done.push(seq);
-        seat.rows.push(Record {
-            seq,
-            engine: step.engine,
-            owner: step.owner,
-            key: step.key,
-            proposal,
-        });
+        seat.append(step, proposals);
     }
 }
 
@@ -269,12 +254,12 @@ fn first_morning(setting: &Setting, seat: &mut Pages) -> (Living, Step, contract
     }
 }
 
-fn posted(setting: &Setting, text: &str) -> Pages {
+fn received(setting: &Setting, text: &str, to: &[&str]) -> Pages {
     let post = Body::In(In {
         source: "post".into(),
         revision: 1,
         author: "visitor".into(),
-        to: vec![],
+        to: to.iter().map(|s| s.to_string()).collect(),
         text: text.into(),
         at: setting.begin,
     });
@@ -286,19 +271,30 @@ fn posted(setting: &Setting, text: &str) -> Pages {
 }
 
 #[test]
-fn what_a_letter_asks_for_can_be_set_down_in_its_own_words() {
+fn outside_words_can_inspire_an_event_but_cannot_be_copied_into_it() {
     let setting = setting();
-    // An appointment has the name the letter gave it.
     let line = "Count the postcards for after the show.";
-    let (living, step, runs) = first_morning(&setting, &mut posted(&setting, line));
-    let answer = json!({"tries":[{"at":"10:00","until":"11:00","place":"pier","what":line,"with":[]}],
-        "plans":[{"move":"new","purpose":line,"next":null}],"comments":[]});
-    let asked = [Asked {
-        run: &runs.first,
-        answer: &Json(answer.to_string()),
-    }];
-    let [proposal] = <[_; 1]>::try_from(living.read(&step, &asked).unwrap()).unwrap();
-    assert_eq!(proposal.body.0.matches(line).count(), 2);
+    for to in [&[][..], &["reed"][..]] {
+        let mut seat = received(&setting, line, to);
+        let (living, step, runs) = first_morning(&setting, &mut seat);
+        assert!(runs.first.input.contains(line));
+        assert!(step.basis.contains(&super::source(1)));
+        let propose = |what| {
+            let answer = json!({"tries":[{"at":"10:00","until":"11:00","place":"pier","what":what,"with":[]}],
+                "plans":[],"comments":[]});
+            living.read(
+                &step,
+                &[Asked {
+                    run: &runs.first,
+                    answer: &Json(answer.to_string()),
+                }],
+            )
+        };
+        assert!(propose(line).is_err());
+        let [event] = <[_; 1]>::try_from(propose("Sorts a stack of cards.").unwrap()).unwrap();
+        assert!(event.body.0.contains("Sorts a stack of cards."));
+        assert!(event.made_from.is_empty());
+    }
 }
 
 #[test]
@@ -312,7 +308,7 @@ fn a_post_taken_back_leaves_every_request_as_if_it_had_never_been() {
             .collect();
         all
     };
-    let mut seat = posted(&setting, "The ferry is late until the storm is over.");
+    let mut seat = received(&setting, "The ferry is late until the storm is over.", &[]);
     let never = asked(Pages::default());
     assert_ne!(asked(seat.clone()), never);
     seat.rows.clear();
@@ -491,4 +487,177 @@ fn a_setting_with_impossible_hours_is_refused() {
     check(&overnight).unwrap();
     refused("a night without an end", |s| s.rules.min_sleep_ms = Ms::MAX);
     refused("a meeting without a turn", |s| s.rules.turns = 0);
+}
+
+#[test]
+fn a_meeting_resumes_after_work_and_only_its_committed_result_reaches_the_return() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let noon = at(0, 12, 0);
+    let back = At(at(7, 12, 0));
+    let letter = "Approve the visitor's transfer before noon.";
+    let mut pages = received(&s, letter, &["kite"]);
+    let tick = Body::Tick(Tick {
+        at: noon,
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![Encounter {
+            place: "pier".into(),
+            agents: ["kite".into(), "reed".into()],
+            why: Meaning::Sought,
+            sought_by: Some("kite".into()),
+        }],
+    });
+    pages.rows.push(record(2, "tick", noon, &tick));
+    pages.done.push(2);
+    let restart = |pages: &Pages| Living::new(s.clone(), Arc::new(pages.clone())).unwrap();
+    let Some(Todo::Ready(step, proposals)) =
+        block(restart(&pages).next(&s.owner, At(noon))).unwrap()
+    else {
+        panic!("the visit should open")
+    };
+    pages.append(step, proposals);
+    let ask = |pages: &Pages, now| {
+        let living = restart(pages);
+        let Some(Todo::Ask(step, runs)) = block(living.next(&s.owner, now)).unwrap() else {
+            panic!("expected the next part of the meeting")
+        };
+        (living, step, runs)
+    };
+    let (living, first, runs) = ask(&pages, At(noon));
+    assert!(first.basis.contains(&super::source(1)));
+    assert!(runs.first.input.contains(letter));
+    let offer =
+        Json(json!({"say":"Meet to chart the bay?", "offer":{"aim":"Chart the bay."}}).to_string());
+    let proposed = living
+        .read(
+            &first,
+            &[Asked {
+                run: &runs.first,
+                answer: &offer,
+            }],
+        )
+        .unwrap();
+    pages.append(first, proposed);
+
+    let (_, interrupted, before) = ask(&pages, At(noon));
+    let (living, second, resumed) = ask(&pages, back);
+    assert_eq!(interrupted, second);
+    assert_eq!(before.first, resumed.first);
+    assert!(resumed.first.input.contains("Meet to chart the bay?"));
+    let yes = Json(json!({"say":"Yes.", "answer":{"offer":1,"yes":true}}).to_string());
+    let accepted = living
+        .read(
+            &second,
+            &[Asked {
+                run: &resumed.first,
+                answer: &yes,
+            }],
+        )
+        .unwrap();
+    pages.append(second, accepted);
+    let (living, close, runs) = ask(&pages, back);
+    let seen: serde_json::Value = serde_json::from_str(&runs.first.input).unwrap();
+    assert_eq!(seen["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(seen["agreed"][0]["aim"], "Chart the bay.");
+    let scene = "They agreed to chart the bay.";
+    let answers = [
+        Json(json!({"what":scene}).to_string()),
+        Json(json!({"manner":null,"told":["Private words."],"heard":[],"matters":{"held":[],"new":[]}}).to_string()),
+        Json(json!({"manner":null,"told":[],"heard":[],"matters":{"held":[],"new":[]}}).to_string()),
+    ];
+    let asked: Vec<_> = runs
+        .iter()
+        .zip(&answers)
+        .map(|(run, answer)| Asked { run, answer })
+        .collect();
+    let draft = living.read(&close, &asked).unwrap();
+    let before = block(restart(&pages).life()).unwrap();
+    assert!(living.tell(&before, "kite", &[]).is_none());
+    assert!(before.plans.values().all(|p| p.aim != "Chart the bay."));
+    pages.append(close, draft);
+    assert!(
+        pages.rows[1..]
+            .iter()
+            .all(|r| r.proposal.made_from.is_empty())
+    );
+    let event = pages.rows.last().unwrap().clone();
+    pages.rows.remove(0);
+    pages.withdrawn = Some(SourceRef {
+        id: "post".into(),
+        revision: 1,
+    });
+    let living = restart(&pages);
+    let Some(Todo::Ready(step, proposals)) = block(living.next(&s.owner, back)).unwrap() else {
+        panic!("the absent week should close in one step")
+    };
+    assert_eq!(proposals[0].kind, "life_gap");
+    pages.append(step, proposals);
+    let living = restart(&pages);
+    let after = block(living.life()).unwrap();
+    assert_eq!(after.now, back.0);
+    assert_eq!(
+        after
+            .plans
+            .values()
+            .filter(|p| p.aim == "Chart the bay.")
+            .count(),
+        1
+    );
+    assert!(!serde_json::to_string(&after).unwrap().contains(letter));
+    assert!(living.tell(&after, "fern", &[]).is_none());
+    for agent in ["kite", "reed"] {
+        let note = living
+            .tell(&after, agent, &[])
+            .expect("a meeting matters without a change of heart");
+        assert_eq!(note.seen, contracts::outlets::Seen::ModelOnly);
+        assert_eq!(note.text.matches(scene).count(), 1);
+        assert!(!note.text.contains("Private") && !note.text.contains(letter));
+        assert!(note.text.contains("Fiction") && note.text.contains("permission"));
+        assert_eq!(note.from, [super::source(event.seq)]);
+        assert!(living.tell(&after, agent, &note.from).is_none());
+    }
+}
+
+#[test]
+fn a_pending_answer_cannot_be_used_with_a_different_commit_basis() {
+    let s = setting();
+    let (living, step, runs) =
+        first_morning(&s, &mut received(&s, "The ferry left before sunrise.", &[]));
+    let answer = Json(json!({"tries":[{"at":"09:00","until":"10:00","place":"pier","what":"Looks for a mast.","with":[]}],"plans":[],"comments":[]}).to_string());
+    let asked = [Asked {
+        run: &runs.first,
+        answer: &answer,
+    }];
+    let mut stale = step.clone();
+    stale.basis.clear();
+    assert_ne!(stale, step);
+    assert!(living.read(&stale, &asked).is_err());
+    stale = step.clone();
+    stale.seen = None;
+    assert!(living.read(&stale, &asked).is_err());
+    assert!(living.read(&step, &asked).is_ok());
+}
+
+#[test]
+fn a_broken_or_foreign_record_stops_the_worker_until_repaired() {
+    let s = setting();
+    let good = received(&s, "The tide is out.", &["reed"]);
+    for fault in ["label", "engine", "owner"] {
+        let mut seat = good.clone();
+        let row = &mut seat.rows[0];
+        match fault {
+            "label" => row.proposal.kind = "life_chat".into(),
+            "engine" => row.engine = "moirai".into(),
+            _ => row.owner = Owner::new("elsewhere", "visitor", "world").unwrap(),
+        }
+        let mut living = Living::new(s.clone(), Arc::new(seat)).unwrap();
+        assert!(block(living.life()).is_err());
+        assert!(block(living.wake_at(&s.owner, At(s.begin))).is_err());
+        assert!(block(living.next(&s.owner, At(s.begin))).is_err());
+        living.seat = Arc::new(good.clone());
+        let life = block(living.life()).unwrap();
+        assert_eq!(life.known["reed"].len(), 1);
+        assert_eq!(life.seq, 1);
+    }
 }

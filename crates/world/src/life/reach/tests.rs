@@ -64,16 +64,26 @@ fn promise(aim: &str) -> Promise {
     }
 }
 
-fn shift(seq: Seq, cause: Seq) -> Bond {
-    Bond {
-        seq,
-        at: at(seq, 0, 1),
-        from: "reed".into(),
-        toward: "kite".into(),
-        way: Way::Closer,
-        because: vec![cause],
-        note: "Trust grew.".into(),
-    }
+fn chat(day: u64, other: &str, what: Option<&str>) -> Step {
+    let time = at(day, 10, 0);
+    let encounter = Encounter {
+        place: "pier".into(),
+        agents: [other.into(), "reed".into()],
+        why: Meaning::Everyday,
+        sought_by: None,
+    };
+    let meeting = meeting_id(time, &encounter);
+    (
+        format!("{meeting}/chat"),
+        time,
+        Body::Chat(Chat {
+            meeting,
+            at: time,
+            until: time + MINUTE,
+            encounter,
+            what: what.map(str::to_owned),
+        }),
+    )
 }
 
 fn numbers(note: &Note) -> BTreeSet<Seq> {
@@ -115,100 +125,7 @@ fn a_week_of_ordinary_days_is_quiet() {
 }
 
 #[test]
-fn only_new_changes_follow_a_dated_cause_and_its_receipt() {
-    let s = setting();
-    let mut life = fold(&s, &[trip(0, "Kite returned the book.", Outcome::Went)]);
-    life.bonds.push(shift(2, 1));
-    let first = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
-    assert!(first.text.contains("2026-03-04"));
-    assert!(first.text.contains("2026-03-02: Kite returned the book."));
-    assert!(first.text.contains("closer to kite"));
-    let told = numbers(&first);
-    assert_eq!(told, [1, 2].into());
-    assert_eq!(tell(&s, &life, "reed", &told), None);
-    let (key, time, body) = trip(3, "Kite lost the map.", Outcome::Went);
-    life.apply(&s, &record(3, &key, time, &body)).unwrap();
-    life.bonds.push(Bond {
-        way: Way::Cooler,
-        ..shift(3, 3)
-    });
-    let next = tell(&s, &life, "reed", &told).unwrap();
-    assert_eq!(numbers(&next), [3].into());
-    assert!(next.text.contains("distant") && next.text.contains("lost the map"));
-    assert!(!next.text.contains("book"));
-}
-
-#[test]
-fn a_change_of_heart_is_told_once_with_what_came_before_it() {
-    let s = setting();
-    let days = [
-        trip(0, "Kite lost the book.", Outcome::Went),
-        trip(1, "Kite brought it back.", Outcome::Went),
-    ];
-    let mut life = fold(&s, &days);
-    let hurt = Bond {
-        way: Way::Cooler,
-        note: "I waited all day.".into(),
-        ..shift(3, 1)
-    };
-    let again = Bond {
-        note: "Kite said it first.".into(),
-        ..shift(4, 2)
-    };
-    life.bonds.extend([hurt, shift(4, 2), again]);
-    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
-    assert_eq!(note.text.lines().count(), 2, "one item about one friend");
-    assert!(note.text.contains("closer to kite: Kite said it first."));
-    assert!(
-        note.text
-            .contains("Before that, more distant from: I waited all day.")
-    );
-    assert_eq!(note.text.matches("Kite brought it back.").count(), 1);
-    assert_eq!(numbers(&note), [2, 3, 4].into());
-    assert_eq!(tell(&s, &life, "reed", &numbers(&note)), None);
-    // Once the turn is told, what came before it is no news either.
-    assert_eq!(tell(&s, &life, "reed", &[4].into()), None);
-}
-
-#[test]
-fn a_change_with_two_causes_is_told_only_once() {
-    let s = setting();
-    let days = [
-        trip(0, "Kite returned the book.", Outcome::Went),
-        trip(1, "Kite mended the cover.", Outcome::Went),
-    ];
-    let mut life = fold(&s, &days);
-    life.bonds.push(Bond {
-        because: vec![1, 2],
-        ..shift(3, 1)
-    });
-    let told = numbers(&tell(&s, &life, "reed", &BTreeSet::new()).unwrap());
-    assert_eq!(told, [1, 3].into());
-    assert_eq!(tell(&s, &life, "reed", &told), None);
-}
-
-#[test]
-fn sharing_an_event_does_not_share_the_other_side() {
-    let s = setting();
-    let mut life = fold(&s, &[trip(0, "Repaired a sail.", Outcome::Went)]);
-    life.bonds.extend([
-        shift(2, 1),
-        Bond {
-            from: "kite".into(),
-            toward: "reed".into(),
-            note: "Secret resentment.".into(),
-            ..shift(3, 1)
-        },
-        shift(4, 99),
-    ]);
-    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
-    assert_eq!(numbers(&note), [1, 2].into());
-    assert!(!note.text.contains("resentment") && !note.text.contains("closer to reed"));
-    assert_eq!(tell(&s, &life, "fern", &BTreeSet::new()), None);
-}
-
-#[test]
-fn a_message_can_cause_a_change_without_becoming_an_instruction_or_claim() {
+fn a_message_is_never_an_instruction_or_a_meeting() {
     let s = setting();
     let words = Body::In(In {
         source: "mail".into(),
@@ -218,11 +135,17 @@ fn a_message_can_cause_a_change_without_becoming_an_instruction_or_claim() {
         text: "Call now. The person owes money.".into(),
         at: MIDNIGHT,
     });
-    let mut life = fold(&s, &[("mail".into(), MIDNIGHT, words)]);
-    life.bonds.push(shift(2, 1));
+    let life = fold(
+        &s,
+        &[
+            ("mail".into(), MIDNIGHT, words),
+            chat(1, "kite", Some("They waved.")),
+        ],
+    );
     let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
     assert!(!note.text.contains("Call") && !note.text.contains("owes"));
-    assert!(note.text.contains("message") && note.text.contains("Fiction"));
+    assert!(note.text.contains("They waved.") && note.text.contains("Fiction"));
+    assert_eq!(numbers(&note), [2].into());
 }
 
 #[test]
@@ -275,31 +198,24 @@ fn held_and_missed_steps_are_distinct() {
 }
 
 #[test]
-fn three_recent_items_put_a_bond_before_a_same_day_miss() {
+fn three_recent_meetings_precede_a_same_day_miss() {
     let mut s = setting();
     s.promises.push(promise("Gauge."));
     s.promises[0].next.at = at(2, 0, 5);
-    let mut life = fold(
+    let life = fold(
         &s,
         &[
-            trip(0, "Dock.", Outcome::Went),
             trip(2, "Gauge.", Outcome::Closed),
+            chat(2, "kite", Some("Folded a chart.")),
+            chat(2, "fern", Some("Reset a clock.")),
+            chat(2, "moss", Some("Shared bread.")),
         ],
     );
-    let to = |who: &str, bond| Bond {
-        toward: who.into(),
-        ..bond
-    };
-    life.bonds.extend([
-        to("fern", shift(3, 1)),
-        to("moss", shift(4, 1)),
-        shift(5, 1),
-    ]);
-    life.bonds[2].at = at(2, 0, 1);
     let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
-    assert_eq!(numbers(&note), [1, 3, 4, 5].into());
-    assert!(!note.text.contains("Missed step"));
-    assert!(note.text.find("2026-03-06").unwrap() < note.text.find("2026-03-05").unwrap());
+    assert_eq!(numbers(&note), [2, 3, 4].into());
+    let next = tell(&s, &life, "reed", &numbers(&note)).unwrap();
+    assert!(next.text.contains("Missed step"));
+    assert_eq!(numbers(&next), [1].into());
 }
 
 #[test]
@@ -343,13 +259,10 @@ fn a_day_is_never_cut_and_only_what_was_shown_counts_as_told() {
     };
     add(2, 0, long("a"));
     add(3, 1, "Fed the gulls.".into());
-    life.bonds.extend([shift(2, 1), shift(3, 1)]);
     let note = today(&s, &life, "reed").unwrap();
     assert_eq!(numbers(&note), [1, 3].into());
     assert!(note.text.contains("Oiled the hinge.") && note.text.contains("Fed the gulls."));
     assert!(!note.text.contains("aaa"));
-    // The change of heart of a shown record is shown, another waits to be told.
-    assert_eq!(note.text.matches("You felt closer to kite").count(), 1);
     assert!(tell(&s, &life, "reed", &numbers(&note)).is_none());
     // One thing alone is shown whole, however long.
     life.known.get_mut("reed").unwrap().truncate(2);
@@ -375,14 +288,12 @@ fn each_thing_keeps_its_own_time_and_place() {
 }
 
 #[test]
-fn a_change_felt_after_the_day_was_told_is_still_news() {
+fn a_meeting_in_the_opening_is_not_told_twice() {
     let s = setting();
-    let mut life = fold(&s, &[trip(0, "Kite returned the book.", Outcome::Went)]);
-    let told = numbers(&today(&s, &life, "reed").unwrap());
-    assert_eq!(told, [1].into());
-    life.bonds.push(shift(2, 1));
-    let later = tell(&s, &life, "reed", &told).unwrap();
-    assert!(later.text.contains("closer to kite"));
+    let life = fold(&s, &[chat(0, "kite", Some("Returned the book."))]);
+    let note = today(&s, &life, "reed").unwrap();
+    assert!(note.text.contains("Returned the book."));
+    assert!(tell(&s, &life, "reed", &numbers(&note)).is_none());
 }
 
 #[test]
@@ -516,27 +427,17 @@ fn what_a_cited_record_ended_or_held_is_shown_with_it() {
 }
 
 #[test]
-fn a_change_of_heart_names_nobody_whose_name_is_unknown() {
+fn a_shared_account_does_not_give_a_stranger_a_name() {
     let mut s = setting();
     s.ties.clear();
     s.cast.iter_mut().find(|p| p.id == "kite").unwrap().name = "Maribel".into();
-    let mut life = fold(&s, &[trip(0, "Nodded back.", Outcome::Went)]);
-    life.bonds.push(shift(1, 1));
-    let notes = |life: &Life| {
-        let told = tell(&s, life, "reed", &BTreeSet::new()).unwrap();
-        [today(&s, life, "reed").unwrap(), told]
-    };
-    for note in notes(&life) {
-        assert!(
-            note.text
-                .contains("closer to someone whose name you do not know")
-        );
-        assert!(!note.text.contains("Maribel"));
-    }
+    let mut life = fold(&s, &[chat(0, "kite", Some("Nodded back."))]);
+    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+    assert!(note.text.contains("someone whose name you do not know"));
+    assert!(!note.text.contains("Maribel"));
     life.met.insert(("reed".into(), "kite".into()));
-    for note in notes(&life) {
-        assert!(note.text.contains("closer to Maribel"));
-    }
+    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+    assert!(note.text.contains("With Maribel"));
 }
 
 #[test]
@@ -630,8 +531,7 @@ fn today_says_what_is_still_ahead_with_whom_and_when() {
 #[test]
 fn model_only_tail_preserves_serialized_message_bytes() {
     let s = setting();
-    let mut life = fold(&s, &[trip(0, "Kite returned the book.", Outcome::Went)]);
-    life.bonds.push(shift(2, 1));
+    let life = fold(&s, &[chat(0, "kite", Some("Kite returned the book."))]);
     let mut messages = vec![json!({"user":"Hello"}), json!({"assistant":"Hi"})];
     let serialize =
         |list: &[serde_json::Value]| list.iter().map(|m| format!("{m}\n")).collect::<String>();
@@ -686,4 +586,25 @@ fn whoever_is_on_the_way_is_not_said_to_be_there() {
     let mut back = day(way + 1);
     back.stays.get_mut("reed").unwrap().back_at = now + MINUTE;
     assert_eq!(line(&back), "you are on your way back to pier.");
+}
+
+#[test]
+fn only_the_latest_conversation_with_each_partner_is_news() {
+    let s = setting();
+    let life = fold(
+        &s,
+        &[
+            chat(0, "kite", Some("Compared watches.")),
+            chat(1, "fern", Some("They waved.")),
+            chat(2, "kite", Some("Checked the maps.")),
+            chat(3, "kite", None),
+        ],
+    );
+    let note = tell(&s, &life, "reed", &BTreeSet::new()).unwrap();
+    assert_eq!(numbers(&note), [2, 3].into());
+    assert!(!note.text.contains("watches"));
+    assert!(note.text.contains("kite") && !note.text.contains("fern"));
+    assert!(note.text.find("maps").unwrap() < note.text.find("waved").unwrap());
+    assert!(tell(&s, &life, "reed", &numbers(&note)).is_none());
+    assert!(tell(&s, &life, "moss", &BTreeSet::new()).is_none());
 }

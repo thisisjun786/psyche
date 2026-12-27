@@ -10,20 +10,30 @@ impl Plan {
         agents: Vec<AgentId>,
         aim: &str,
         next: Option<Next>,
-        origin: Option<Seq>,
+        origin: Option<(Seq, Ms)>,
         set: Ms,
     ) -> Self {
         Self {
             agents,
             aim: aim.into(),
+            written: origin.map(|o| o.1),
             next,
             state: PlanState::Open,
             kept: vec![],
             unanswered: None,
             ended: None,
-            trail: origin.into_iter().collect(),
+            trail: origin.iter().map(|o| o.0).collect(),
             changed: 0,
             set,
+        }
+    }
+
+    /// The aim for reading. It is read for as long as the plan is open, so one that speaks of
+    /// today goes with the day it was written.
+    pub(super) fn told(&self, setting: &Setting) -> String {
+        match self.written {
+            Some(at) => ask::dated(setting, self.aim.clone(), at),
+            None => self.aim.clone(),
         }
     }
 
@@ -68,24 +78,7 @@ fn sprout(life: &mut Life, setting: &Setting) {
     }
 }
 
-/// An aim is read for as long as its plan is open. One that speaks of today or yesterday
-/// carries the day it was written, so it never means another.
-fn dated(setting: &Setting, aim: &str, at: Ms) -> String {
-    if ask::points_in_time(aim) {
-        format!("{aim} (Written on {}.)", setting.stamp(at))
-    } else {
-        aim.into()
-    }
-}
-
-fn moves(
-    life: &mut Life,
-    setting: &Setting,
-    entry: &Entry<'_>,
-    agent: &str,
-    at: Ms,
-    changes: &[PlanMove],
-) {
+fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[PlanMove]) {
     let mut new = 0;
     for change in changes {
         let id = match change {
@@ -94,9 +87,9 @@ fn moves(
                     format!("{}#{new}", entry.key),
                     Plan::open(
                         vec![agent.into()],
-                        &dated(setting, aim, at),
+                        aim,
                         next.clone(),
-                        Some(entry.seq),
+                        Some((entry.seq, at)),
                         at,
                     ),
                 );
@@ -181,7 +174,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Wake(wake) => {
             overdue(life, &wake.agent, wake.at, entry.seq);
-            moves(life, setting, entry, &wake.agent, wake.at, &wake.plans);
+            moves(life, entry, &wake.agent, wake.at, &wake.plans);
             for plan in life.plans.values_mut() {
                 if plan.agents.first() != Some(&wake.agent) || plan.trail.last() == Some(&entry.seq)
                 {
@@ -198,7 +191,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 }
             }
         }
-        Body::Rethink(r) => moves(life, setting, entry, &r.agent, r.at, &r.plans),
+        Body::Rethink(r) => moves(life, entry, &r.agent, r.at, &r.plans),
         Body::Close(close) => {
             let agents = before
                 .meeting
@@ -234,9 +227,9 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                         format!("{}#{n}", entry.key),
                         Plan::open(
                             agents.clone(),
-                            &dated(setting, &offer.aim, close.until),
+                            &offer.aim,
                             offer.next.clone(),
-                            Some(entry.seq),
+                            Some((entry.seq, close.at)),
                             close.until,
                         ),
                     );

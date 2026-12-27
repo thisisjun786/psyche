@@ -113,6 +113,7 @@ fn nobody_sets_out_for_a_promise_before_it_was_made() {
             Plan {
                 agents: vec!["fern".into()],
                 aim: "Draw a map.".into(),
+                written: None,
                 next: None,
                 state: PlanState::Open,
                 kept: vec![],

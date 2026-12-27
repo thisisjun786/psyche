@@ -735,7 +735,7 @@ fn no_step_is_set_over_another_date_or_into_sleep() {
 }
 
 #[test]
-fn a_step_for_another_day_never_leans_on_the_day_it_was_written() {
+fn a_step_for_another_day_says_which_day_it_was_written() {
     let (s, life) = booked();
     let what = |days: u64, purpose: &str, what: &str| {
         let step = json!({"days":days,"at":"15:00","what":what,"place":"pier"});
@@ -748,17 +748,27 @@ fn a_step_for_another_day_never_leans_on_the_day_it_was_written() {
             other => panic!("{other:?}"),
         }
     };
-    let mixed = "막을 오늘보다 1.5뼘 올린다. 앞줄에 앉아 본다.";
-    assert_eq!(what(0, "Fold.", mixed).unwrap(), mixed);
-    assert_eq!(what(1, "Fold.", mixed).unwrap(), "앞줄에 앉아 본다.");
-    // With nothing left there is no step yet. The purpose is private and never stands in.
-    for only in ["막을 어제 높이에 건다.", "Hang it above Today's mark."] {
-        assert_eq!(what(1, "Find out whether to trust Kite.", only), None);
+    let day = " (Written on 2026-03-02 Monday 07:30.)";
+    // Nothing is cut out, so no step is lost and none is made into another.
+    for leaning in [
+        "막을 오늘보다 1.5뼘 올린다. 앞줄에 앉아 본다.",
+        "내일 보자.책을 펼친다.",
+        "Check Dr. Kim's mark today. Fold.",
+    ] {
+        assert_eq!(what(0, "Fold.", leaning).unwrap(), leaning);
+        assert_eq!(
+            what(1, "Fold.", leaning).unwrap(),
+            format!("{leaning}{day}")
+        );
+        // Written down again, it keeps the day it was first written.
+        let again = format!("{leaning} (Written on 2026-03-01 Sunday 09:00.)");
+        assert_eq!(what(1, "Fold.", &again).unwrap(), again);
     }
     for plain in [
         "그제야 문을 연다.",
         "이따금 고개를 든다.",
         "아까운 종이를 모은다.",
+        "아까시나무를 그린다.",
         "만조 조금 전에 물을 본다.",
         "Knock, then show what you know.",
     ] {

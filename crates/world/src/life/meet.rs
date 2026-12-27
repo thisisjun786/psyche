@@ -6,7 +6,7 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-use super::{Entry, clock, ledger::*};
+use super::{Entry, ask, clock, ledger::*};
 use contracts::run::{Asked, Runs, WorkerError};
 
 const TURN_MS: Ms = 30_000;
@@ -194,10 +194,13 @@ fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
 /// "right now" means as soon as they can be there.
 fn soonest(setting: &Setting, r: &Running, until: Ms, next: &Next) -> Next {
     let way = setting.travel(&r.open.encounter.place, &next.place);
-    Next {
-        at: next.at.max(until.saturating_add(way)),
-        ..next.clone()
+    let at = next.at.max(until.saturating_add(way));
+    let mut next = Next { at, ..next.clone() };
+    // Put off past midnight, it is no longer for the day they were speaking of.
+    if setting.day(at) != setting.day(r.open.at) {
+        next.what = ask::dated(setting, next.what, r.open.at);
     }
+    next
 }
 
 /// Whether the lines in which they agreed on it are still there.

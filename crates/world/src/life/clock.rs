@@ -281,8 +281,7 @@ fn follow_plans(
         let apart = |a: &Attempt| a.until <= step.at || step.until <= a.at;
         // Where two dates collide, the day was written down with one of them.
         if d.tries.iter().all(|a| a.plan.is_none() || apart(a)) {
-            d.tries.retain(apart);
-            d.tries.push(step);
+            date(&mut d.tries, step);
         }
     }
     d.tries.sort_by_key(|a| a.at);
@@ -330,6 +329,46 @@ fn move_shared(life: &mut Life, before: &Life, mover: &str, at: Ms, moves: &[Pla
     }
 }
 
+pub(super) fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
+    let i = tries.partition_point(|a| a.until <= attempt.at);
+    if attempt.at < attempt.until && tries.get(i).is_none_or(|a| attempt.until <= a.at) {
+        tries.insert(i, attempt);
+    }
+}
+
+/// Puts an ordinary step into a day that holds its dates. How long a date takes was never said,
+/// so it is over when they go on to the next thing. What comes before it ends when it begins.
+pub(super) fn fit(tries: &mut Vec<Attempt>, mut a: Attempt) {
+    let start = a.at;
+    for b in tries.iter_mut().filter(|b| b.plan.is_some()) {
+        if b.at == start && (&b.place, &b.with) == (&a.place, &a.with) {
+            return;
+        } else if a.at < b.at {
+            a.until = a.until.min(b.at);
+        } else if a.at < b.until {
+            let on = a.at.max(b.at.saturating_add(10 * 60_000));
+            if on < a.until {
+                (a.at, b.until) = (on, on.min(b.until));
+            }
+        }
+    }
+    insert(tries, a);
+}
+
+/// Puts a date into a day. Another date in its way is gone, anything else makes room.
+fn date(tries: &mut Vec<Attempt>, step: Attempt) {
+    let (clear, mut others): (Vec<_>, Vec<_>) = std::mem::take(tries)
+        .into_iter()
+        .partition(|a| a.until <= step.at || step.until <= a.at);
+    others.retain(|a| a.plan.is_none());
+    tries.extend(clear);
+    tries.push(step);
+    tries.sort_by_key(|a| a.at);
+    for a in others {
+        fit(tries, a);
+    }
+}
+
 fn schedule(life: &mut Life, agents: &[AgentId], agent: &str, id: &str, step: &Next) {
     let Some(d) = life.days.get_mut(agent) else {
         return;
@@ -338,16 +377,15 @@ fn schedule(life: &mut Life, agents: &[AgentId], agent: &str, id: &str, step: &N
         return;
     }
     let until = step.at.saturating_add(HOUR).min(d.until);
-    d.tries.retain(|a| a.until <= step.at || a.at >= until);
-    d.tries.push(Attempt {
+    let step = Attempt {
         at: step.at,
         until,
         place: step.place.clone(),
         what: step.what.clone(),
         with: agents.iter().filter(|a| *a != agent).cloned().collect(),
         plan: Some(id.into()),
-    });
-    d.tries.sort_by_key(|a| a.at);
+    };
+    date(&mut d.tries, step);
 }
 
 fn outside_at(item: &Outside) -> Ms {

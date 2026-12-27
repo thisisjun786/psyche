@@ -258,9 +258,12 @@ fn forgotten_promise_displaces_overlap_without_exposing_aim() {
     .unwrap() else {
         panic!()
     };
+    let (before, date) = w.tries.split_first().unwrap();
+    // It ends when they have to leave for the date.
+    assert_eq!((before.at, before.until), (at(0, 11, 30), at(0, 11, 40)));
     assert_eq!(
-        w.tries,
-        vec![Attempt {
+        date,
+        [Attempt {
             at: at(0, 12, 0),
             until: at(0, 13, 0),
             place: "pier".into(),
@@ -664,6 +667,41 @@ fn booked() -> (Setting, Life) {
     let mut life = Life::start(&s);
     life.plans.get_mut("promise#1").unwrap().next = None;
     (s, life)
+}
+
+#[test]
+fn what_a_date_runs_into_is_not_lost() {
+    // The date is at noon. How long it takes was never said.
+    let (s, life) = booked();
+    let day = |tries: Value| {
+        let v = json!({"tries":tries,"plans":[],"comments":[]});
+        let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
+            panic!()
+        };
+        let span = |a: &Attempt| (a.plan.is_some(), a.at - at(0, 0, 0), a.until - at(0, 0, 0));
+        w.tries.iter().map(span).collect::<Vec<_>>()
+    };
+    let span = |plan, from: Ms, to: Ms| (plan, from * MINUTE, to * MINUTE);
+    let date = |to| span(true, 720, to);
+    for (from, to, want) in [
+        ("12:50", "15:00", vec![date(770), span(false, 770, 900)]),
+        ("12:20", "12:40", vec![date(740), span(false, 740, 760)]),
+        ("12:04", "12:40", vec![date(730), span(false, 730, 760)]),
+        ("11:00", "12:20", vec![span(false, 660, 720), date(780)]),
+        ("12:00", "13:00", vec![date(730), span(false, 730, 780)]),
+        // It would be over too soon.
+        ("12:04", "12:09", vec![date(780)]),
+    ] {
+        let mut act = attempt(from, to);
+        act["place"] = json!("pier");
+        let got = day(json!([act]));
+        assert_eq!(got, want, "{from} {to}");
+    }
+    // The date itself, listed once more, is no second thing to do.
+    let mut same = attempt("12:00", "13:00");
+    same["place"] = json!("pier");
+    same["with"] = json!(["kite"]);
+    assert_eq!(day(json!([same])), [date(780)]);
 }
 
 #[test]

@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use std::process::Command;
 
+use psyche_seat_pg::PostgresSeat;
+use psyche_storage::{
+    large_files::Sha256,
+    recovery::{Ledger, forge::Forge},
+};
+use sha2::Digest;
+use std::{fs, os::unix::fs::PermissionsExt, process::Output};
+use tokio_postgres::{Client, Config, NoTls};
+
 fn psyche() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
     command
@@ -24,15 +33,6 @@ fn no_implicit_backups() {
     );
 }
 
-use psyche_seat_pg::PostgresSeat;
-use psyche_storage::{
-    large_files::Sha256,
-    recovery::{Ledger, forge::Forge},
-};
-use sha2::Digest;
-use std::{fs, os::unix::fs::PermissionsExt, process::Output};
-use tokio_postgres::{Client, Config, NoTls};
-
 async fn connect(config: &Config) -> Client {
     let (client, driver) = config.connect(NoTls).await.unwrap();
     tokio::spawn(driver);
@@ -54,6 +54,18 @@ fn failure(out: Output, part: &str) {
         !out.status.success() && error.contains(part),
         "expected {part}, received {error}"
     );
+}
+
+fn check_no_key(path: &std::path::Path) {
+    for entry in fs::read_dir(path).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            check_no_key(&path);
+        } else {
+            let key = b"sentinel-never-archive";
+            assert!(!fs::read(path).unwrap().windows(key.len()).any(|w| w == key));
+        }
+    }
 }
 
 fn hash(bytes: &[u8]) -> String {
@@ -115,8 +127,9 @@ async fn exercise(urls: Vec<String>) {
     }).to_string()).unwrap();
     let installed = root.join("psyche");
     fs::copy(env!("CARGO_BIN_EXE_psyche"), &installed).unwrap();
-    let invoke = |args: &[&str]| {
-        Command::new(&installed)
+    let command = |args: &[&str]| {
+        let mut command = Command::new(&installed);
+        command
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("PSYCHE_RECOVERY", &config)
@@ -131,10 +144,10 @@ async fn exercise(urls: Vec<String>) {
             )
             .env("ICARUS_API_KEY", "sentinel-never-archive")
             .args(args)
-            .current_dir(root)
-            .output()
-            .unwrap()
+            .current_dir(root);
+        command
     };
+    let invoke = |args: &[&str]| command(args).output().unwrap();
     success(invoke(&["backup", "init"]));
     let source: Config = urls[0].parse().unwrap();
     let (db, driver) = source.connect(NoTls).await.unwrap();
@@ -169,9 +182,50 @@ async fn exercise(urls: Vec<String>) {
         .unwrap();
     branch.commit().unwrap();
     branch.push(&db).await.unwrap();
-    let first = success(invoke(&["backup", "due"]));
+    // The long-running schedule must fire again without a second invocation.
+    let watch_config = root.join("watch.json");
+    let mut watch: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    watch["interval_seconds"] = 1.into();
+    fs::write(&watch_config, watch.to_string()).unwrap();
+    let mut watcher = command(&["backup", "watch"])
+        .env("PSYCHE_RECOVERY", watch_config)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pipe = watcher.stdout.take().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        for line in BufReader::new(pipe).lines().take(2) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let ids = (0..2)
+        .map(|_| receive.recv_timeout(std::time::Duration::from_secs(30)))
+        .collect::<Result<Vec<_>, _>>();
+    watcher.kill().unwrap();
+    watcher.wait().unwrap();
+    let mut ids = ids.unwrap().into_iter().map(Result::unwrap);
+    let first = ids.next().unwrap();
+    let second = ids.next().unwrap();
+    assert_ne!(first, second);
+    let latest_copy = root.join("sets").join(&second).join("lab.work.copy");
+    let saved = fs::read(&latest_copy).unwrap();
+    fs::write(&latest_copy, "wrong").unwrap();
+    failure(invoke(&["backup", "due"]), "lab.work.copy");
+    let again = invoke(&["backup", "due"]);
+    assert!(!again.status.success() && again.stderr.is_empty());
+    fs::write(&latest_copy, saved).unwrap();
     assert_eq!(success(invoke(&["backup", "due"])), "not due");
     let set = success(invoke(&["backup", "run"]));
+    db.batch_execute("UPDATE lab.chat SET message='later' WHERE source='keep'")
+        .await
+        .unwrap();
+    branch.write("keep", b"later").unwrap();
+    branch.commit().unwrap();
+    branch.push(&db).await.unwrap();
     let latest = success(invoke(&["backup", "run"]));
     assert_eq!(
         success(invoke(&["backup", "list"])),
@@ -180,6 +234,7 @@ async fn exercise(urls: Vec<String>) {
     assert!(!root.join("sets").join(first).exists());
     let archive = root.join("sets").join(&set);
     success(invoke(&["verify", &set]));
+    check_no_key(&archive);
     let dest = root.join("restored");
     let restore = ["restore", &set, dest.to_str().unwrap()];
     let chat = archive.join("lab.chat.copy");
@@ -243,5 +298,9 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
     let branch = restored.checkout(&db, "lab", "main", None).await.unwrap();
     assert_eq!(branch.read("keep").unwrap(), b"the original");
     assert!(branch.read("secret").is_err());
-    assert!(!invoke(&restore).status.success());
+    failure(invoke(&restore), "new folder");
+    let acceptable = b"#!/bin/sh\necho 'psyche 2.0'\n";
+    fs::write(&candidate, acceptable).unwrap();
+    success(update(&hash(acceptable)));
+    assert_eq!(success(invoke(&["--version"])), "psyche 2.0");
 }

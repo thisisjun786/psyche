@@ -96,10 +96,12 @@ impl Settings {
             ["backup", "list"] => Ok(sets.list()?.join("\n")),
             ["backup", mode @ ("due" | "run")] => {
                 let mut source = connect(database(SOURCE)?).await?;
-                Ok(sets
-                    .run(&mut source, &files, *mode == "run")
-                    .await?
-                    .unwrap_or_else(|| "not due".into()))
+                let overdue = *mode == "due" && sets.overdue()?;
+                let set = sets.run(&mut source, &files, *mode == "run").await?;
+                if overdue {
+                    writeln!(io::stderr(), "psyche: a backup was overdue; caught up now")?;
+                }
+                Ok(set.unwrap_or_else(|| "not due".into()))
             }
             ["verify", id] => {
                 sets.verify(id).await?;
@@ -183,7 +185,8 @@ async fn target() -> Result<Client> {
 
 pub fn execute(args: &[String]) -> std::result::Result<Exit, Failure> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
-    let scheduled = args == ["backup", "due"];
+    let watch = args == ["backup", "watch"];
+    let scheduled = watch || args == ["backup", "due"];
     let Some(path) = env::var_os("PSYCHE_RECOVERY") else {
         let message = "backups disabled; configure PSYCHE_RECOVERY";
         if scheduled {
@@ -194,11 +197,32 @@ pub fn execute(args: &[String]) -> std::result::Result<Exit, Failure> {
     };
     let settings =
         Settings::load(Path::new(&path)).map_err(|e| Failure::new(Exit::Config, e.to_string()))?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    if !watch {
+        return tick(&runtime, &settings, &args);
+    }
+    loop {
+        if let Err(Failure(_, message)) = tick(&runtime, &settings, &["backup", "due"]) {
+            writeln!(io::stderr(), "psyche: {message}")?;
+        }
+        std::thread::sleep(Duration::from_secs(settings.interval_seconds.get().min(60)));
+    }
+}
+
+fn tick(
+    runtime: &tokio::runtime::Runtime,
+    settings: &Settings,
+    args: &[&str],
+) -> std::result::Result<Exit, Failure> {
+    let scheduled = args == ["backup", "due"];
     let lock = File::open(&settings.state)?;
     lock.try_lock()
         .map_err(|_| Failure::new(Exit::Failed, "maintenance already running"))?;
     let warning = settings.state.join("backup-failed");
-    match tokio::runtime::Runtime::new()?.block_on(settings.run(&args)) {
+    match runtime.block_on(settings.run(args)) {
         Ok(message) => {
             if (scheduled || args == ["backup", "run"]) && warning.try_exists()? {
                 fs::remove_file(warning)?;

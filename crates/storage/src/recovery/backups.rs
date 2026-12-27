@@ -108,6 +108,15 @@ impl Backups {
         Ok(())
     }
 
+    /// Missing an entire scheduled interval merits a notice on the next run.
+    pub fn overdue(&self) -> Result<bool> {
+        let time = now()?;
+        Ok(self.list()?.last().is_some_and(|id| {
+            time.saturating_sub(stamp(id).unwrap()) / 1_000_000_000
+                >= self.interval.get().saturating_mul(2)
+        }))
+    }
+
     fn next(&self, force: bool) -> Result<Option<String>> {
         let time = now()?;
         if let Some(last) = self.list()?.last() {

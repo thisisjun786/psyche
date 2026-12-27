@@ -17,7 +17,7 @@ Usage:
                                        Copy a session to a fresh ID
   psyche cache [--sessions DIR] [[--session] ID] [--jsonl]
                                        Show cache use for one or all sessions
-  psyche backup init|run|due|list       Manage registered PostgreSQL, Git and file backups
+  psyche backup init|run|due|watch|list Manage registered PostgreSQL, Git and file backups
   psyche verify SET                     Check a backup and the withdrawal ledger
   psyche restore SET NEW_FOLDER         Restore to PSYCHE_TARGET_POSTGRES
   psyche update CANDIDATE SHA256        Rehearse recovery before replacing this executable

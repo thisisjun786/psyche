@@ -1,4 +1,4 @@
-# LINA storage
+# Mnemosyne storage
 
 The PostgreSQL schema and its migrations, and the `psyche-storage` crate: connections, the large-file store and the one HTTP client. The [README](README.md) lists the parts, and [store.md](../../docs/store.md) describes schemas, roles and locks.
 
@@ -23,7 +23,7 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 
 ## Conventions
 
-- The crate depends on no other LINA crate, and `contracts/module-graph.json` allows it `contracts` only. A type of a core domain does not belong here.
+- The crate depends on no other Psyche crate, and `contracts/module-graph.json` allows it `contracts` only. A type of a core domain does not belong here.
 - `Store::scoped` runs as one agent and `Store::shared` as none. Both wake the event streams after the commit. `Store::shared_quiet` does not.
 - Return `Ok(Err(..))` inside `Store::scoped_attempt` to roll back and still hand the caller a value.
 - Use `within` to act as another agent inside a transaction. It puts the old scope back, also after an error.
@@ -44,9 +44,4 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 
 ## Commands
 
-The checks are under [Verification](README.md#verification). `cargo test --locked -p psyche-storage` covers the HTTP client and the large files only. The database tests in `core/tests/` depend on the [excluded core](../../docs/development/not-running-yet.md#mnemosyne). These commands will apply once the core builds in the workspace:
-
-```sh
-cargo test --locked -p lina-core --test memory_suite migrate
-cargo test --locked -p lina-core --test store_rules
-```
+The checks are under [Verification](README.md#verification). `cargo test --locked -p psyche-storage` covers the HTTP client and the large files only. The database tests in `core/tests/` depend on the [excluded core](../../docs/development/not-running-yet.md#mnemosyne).

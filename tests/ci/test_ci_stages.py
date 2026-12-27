@@ -109,4 +109,6 @@ def test_jobs_and_toolbox_steps_for_each_event(event, paths, only, expected, too
 def test_script_suite_runs_without_exclusions_in_the_step_used_for_rollback():
     [step] = [step for step in _JOBS["checks"]["steps"] if step.get("name") == "Tests of the scripts"]
     assert "if" not in step and not step.get("continue-on-error")
-    assert step["run"].strip().splitlines()[-1].strip() == "python3 -m pytest tests/ci/"
+    commands = [line.strip() for line in step["run"].splitlines()]
+    assert "python3 -m pytest scripts/ci/test_public_names.py" in commands
+    assert "python3 -m pytest tests/ci/" in commands

@@ -64,7 +64,7 @@ derived bases, then batches source reads by depth. `sources` includes the
 intermediate references. `roots` contains the distinct terminal references.
 Both lists are sorted. Missing and withdrawn lines terminate at their
 reference without returning words. A cycle uses its smallest reference.
-`unknown` counts roots without confirmed originality. The current outlet
+`unknown` counts roots without confirmed originality. The current Outlet
 cannot assert originality, so every terminal reference is unknown.
 
 ## Inspecting the view

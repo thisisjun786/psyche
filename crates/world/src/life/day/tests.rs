@@ -415,9 +415,9 @@ fn there_is_always_time_to_get_there() {
         [
             ("pier", at(0, 7, 45), at(0, 9, 30)),
             ("cafe", at(0, 9, 50), at(0, 11, 40)),
-            // The promise keeps its hour.
-            ("pier", at(0, 12, 0), at(0, 13, 0)),
-            ("cafe", at(0, 13, 20), at(0, 14, 0)),
+            // They leave the promise in time for what they planned after it.
+            ("pier", at(0, 12, 0), at(0, 12, 40)),
+            ("cafe", at(0, 13, 0), at(0, 14, 0)),
             // The way there would have eaten all of it.
             ("pier", at(0, 14, 20), at(0, 14, 30)),
             ("pier", at(0, 15, 0), at(0, 16, 0)),

@@ -231,7 +231,14 @@ impl Day<'_> {
             .filter_map(|v| self.ordinary(v, &people))
             .collect();
         let (place, free) = self.here();
-        let tries = clock::lay(self.setting, (place, free), self.until(), tries, ordinary);
+        let tries = clock::lay(
+            self.setting,
+            (place, free),
+            self.until(),
+            tries,
+            ordinary,
+            None,
+        );
         let read: Vec<_> = items(input, "posts")
             .iter()
             .filter_map(|v| v["seq"].as_u64())

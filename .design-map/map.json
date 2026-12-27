@@ -2723,7 +2723,7 @@
         "0013",
         "0037"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "Merge Queue 없이 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main은 전체 검증·2회 재현 자동 롤백·Scope Canary로 자가 개선하며 공통 CI는 design-map에서 재사용한다.",
       "must_keep": [
@@ -2738,7 +2738,6 @@
         "Merge Queue로 모든 PR 머지를 직렬 대기시키거나, 1회 플레이키 실패만으로 main 커밋을 성급히 되돌리는 구성",
         "레포마다 CI 스크립트를 복붙해 버전이 갈라지거나, main에서 스킵 누락이 나도 분류 규칙이 개선되지 않는 구성"
       ],
-      "current_gap": "Local four-gate recovery and Scope Canary trials passed. Verify the partitioned PR run and its timing on GitHub.",
       "evidence": [
         "delivery-gate-runs"
       ],
@@ -2790,7 +2789,12 @@
       ],
       "issues": [
         38
-      ]
+      ],
+      "proof": {
+        "commit": "b71025c86d7f4b637661f4558aa67858fc8fffc1",
+        "checked_at": "2026-12-28",
+        "evidence": "Run 52171190169 passed all gates. Checks took 56s. Rust passed at 3m55s, full CI at 4m38s. All 2,517 selected workspace tests, 1,418 CI tests and the pinned Scope Canary rehearsal passed."
+      }
     }
   ]
 }

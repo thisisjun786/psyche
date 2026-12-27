@@ -143,14 +143,14 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
     )
 }
 pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
-    let seq = get(v, "seq")?;
-    let run = RunId(get(v, "run")?);
-    let d = &v["data"];
     match get::<u32>(v, "v")? {
         1 => (),
         0 => return Err(BAD),
         version => return Err(StoreError::Newer { version }),
     }
+    let seq = get(v, "seq")?;
+    let run = RunId(get(v, "run")?);
+    let d = &v["data"];
     let event = match get(v, "kind")? {
         "opened" => Entry::Opened(Box::new(parse_opening(d)?)),
         "loop" => Entry::Loop(crate::events::decode(d)?),

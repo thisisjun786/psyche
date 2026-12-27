@@ -7,9 +7,10 @@ use std::path::PathBuf;
 use semver::Version;
 use serde::Deserialize;
 
+pub mod compatibility;
 mod read;
 
-pub use read::{Fault, Unreadable};
+pub use read::{Fault, StartupError, Unreadable};
 
 /// The contract format this version reads.
 pub const FORMAT: &str = "unstable-1";

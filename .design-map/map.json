@@ -2212,7 +2212,7 @@
       "adrs": [
         "0037"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다.",
       "must_keep": [
@@ -2226,7 +2226,6 @@
         "릴리스·계약 버전 규칙 없이 내부 구조체를 바꿔 기존 앱 저장소를 깨뜨리는 운영",
         "로컬 새 DB에서만 시험하고 이전 스키마에서의 업그레이드 경로를 검증하지 않는 변경"
       ],
-      "current_gap": "ADR 0037은 채택됐으나 첫 릴리스 전이라 계약 호환 게이트와 업그레이드 리허설 CI가 아직 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2242,7 +2241,18 @@
       "live_paths": [
         "crates/contract/",
         "crates/storage/postgres/migrations/",
-        "Cargo.toml"
+        "Cargo.toml",
+        "crates/seat-pg/",
+        "crates/storage/src/recovery/",
+        "crates/storage/tests/",
+        "crates/record/",
+        "crates/outlets/",
+        "apps/psyche-core/",
+        "crates/runtime/src/drive/seat/",
+        "crates/runtime/tests/seat.rs",
+        ".github/workflows/ci.yml",
+        "crates/tools/",
+        "tests/icarus-replay/src/bin/cleanup-worker.rs"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -2252,8 +2262,13 @@
         "시험하지 않은 조합은 새 일을 거부하고, 다시 연결된 이전 도우미의 기존 작업 상태 보고는 받는다 (test)"
       ],
       "issues": [
-        187
-      ]
+        299
+      ],
+      "proof": {
+        "commit": "1a44b7b33216274dfb87668313d785545569eae3",
+        "checked_at": "2026-12-28",
+        "evidence": "Workspace: 2269 passed, 53 skipped. 19 doctests. PostgreSQL 18: 42 passed, 004 to 005, 0460 to 0461 and v2 restore. Confined Harbor round trip, helper and future format refusals passed."
+      }
     },
     {
       "id": "pillar/cost-model-tier",

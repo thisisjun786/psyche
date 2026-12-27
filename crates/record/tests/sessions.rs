@@ -617,6 +617,22 @@ async fn old_session_keeps_original_speakers() {
     )
     .unwrap();
     let owner = &key().owner;
+    let mut writer = Session::open(
+        key(),
+        RunId(4),
+        &Gate::new(Box::new(Deny)),
+        db.resume(&key()).unwrap(),
+    )
+    .await
+    .unwrap();
+    writer.note("continued").await.unwrap();
+    drop(writer);
+    assert!(
+        fs::read(folder.journal())
+            .unwrap()
+            .starts_with(include_bytes!("support/before-speakers.jsonl"))
+    );
+    assert_eq!(db.receipts(&key()).unwrap(), [receipt()]);
     let (source, at) = db.ended(owner).await.unwrap().pop().unwrap();
     assert_eq!(at, At(10));
     let past = db.stretch(owner, &source).await.unwrap().unwrap();

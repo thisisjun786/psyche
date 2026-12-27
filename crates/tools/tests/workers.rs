@@ -558,3 +558,24 @@ fn catalog_edit_preserves_unmatched_text() {
     assert_eq!(finish(&mut worker), "Applied 1 edits to plan.txt");
     assert_eq!(fs::read(session.0.join("plan.txt")).unwrap(), b"blue fox");
 }
+
+#[test]
+fn an_incompatible_worker_never_gets_the_request() {
+    use std::os::unix::fs::PermissionsExt;
+    let session = Session::new();
+    let path = session.0.join("old-worker");
+    fs::write(
+        &path,
+        "#!/bin/sh\nprintf 'psyche-worker/1 0.0.0\\n' >&2\ncat > received\n",
+    )
+    .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    let result = Process::gated(&path, &session.0, "shell", r#"{"command":"echo work"}"#);
+    let error = result.err().expect("launched an incompatible worker");
+    assert!(error.to_string().contains("version"), "{error}");
+    assert!(
+        fs::read(session.0.join("received"))
+            .unwrap_or_default()
+            .is_empty()
+    );
+}

@@ -14,6 +14,8 @@ use tokio::{
 use tokio_postgres::Transaction;
 use uuid::Uuid;
 
+const SNAPSHOT_VERSION: u32 = 2;
+
 pub(super) struct Part {
     pub schema: Sha256,
     pub data: Sha256,
@@ -159,7 +161,7 @@ impl Plan {
         super::postgres::check_records(tx).await?;
         fs::create_dir(set).await?;
         let target = LargeFiles::built_in(set.to_owned());
-        let mut manifest = String::from("psyche-backup-v2\n");
+        let mut manifest = format!("psyche-backup-v{SNAPSHOT_VERSION}\n");
         for t in &self.tables {
             let schema = t.schema(tx).await?;
             let (hash, rows) = t.export(tx, set).await?;
@@ -206,8 +208,18 @@ impl Plan {
             return Err(bad());
         }
         let mut lines = manifest.lines();
-        if lines.next() != Some("psyche-backup-v2") {
+        let version = lines
+            .next()
+            .and_then(|line| line.strip_prefix("psyche-backup-v"))
+            .ok_or_else(bad)?;
+        let found = version.parse::<u32>().map_err(|_| bad())?;
+        if version != found.to_string() {
             return Err(bad());
+        }
+        if found != SNAPSHOT_VERSION {
+            return Err(Error::Mismatch(format!(
+                "unsupported snapshot version {found}, expected {SNAPSHOT_VERSION}"
+            )));
         }
         let mut tables = Vec::new();
         for t in &self.tables {
@@ -278,4 +290,37 @@ impl Plan {
         }
         sync_directory(dest).await
     }
+}
+
+#[tokio::test]
+async fn only_authenticated_manifests_report_unsupported_versions() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::create_dir(&dir).await.unwrap();
+    let log = super::Ledger::create(&dir).unwrap();
+    let plan = Plan {
+        tables: Vec::new(),
+        forge: None,
+    };
+    for version in [1, 3] {
+        let header = format!("psyche-backup-v{version}\n");
+        fs::write(dir.join("manifest"), &header).await.unwrap();
+        assert!(
+            matches!(plan.verify(&dir, &log).await, Err(Error::Mismatch(s)) if s == "manifest")
+        );
+        log.lock()
+            .unwrap()
+            .seal(Seal {
+                hash: digest(header.as_bytes()),
+                cursors: vec![],
+            })
+            .unwrap();
+        let err = plan.verify(&dir, &log).await.unwrap_err();
+        assert!(
+            err.to_string().contains(&format!(
+                "unsupported snapshot version {version}, expected 2"
+            )),
+            "{err}"
+        );
+    }
+    fs::remove_dir_all(dir).await.unwrap();
 }

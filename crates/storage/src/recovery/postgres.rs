@@ -14,13 +14,16 @@ pub(super) async fn configure(tx: &Transaction<'_>) -> Result<()> {
         SET LOCAL extra_float_digits=3; SET LOCAL bytea_output='hex'; SET LOCAL synchronous_commit=on").await?;
     let versions: Vec<i32> = tx
         .query_one(
-            "SELECT array_agg(version ORDER BY version) FROM psyche_seat.migrations",
+            "SELECT ARRAY(SELECT version FROM psyche_seat.migrations ORDER BY version)",
             &[],
         )
         .await?
         .try_get(0)?;
-    if versions != [1, 2, 3, 4, 5] {
-        return Err(Error::Mismatch("seat migrations".into()));
+    const SUPPORTED: [i32; 5] = [1, 2, 3, 4, 5];
+    if versions != SUPPORTED {
+        return Err(Error::Mismatch(format!(
+            "unsupported seat schema {versions:?}, expected {SUPPORTED:?}"
+        )));
     }
     Ok(())
 }

@@ -72,7 +72,7 @@ async fn concurrent_first_open_and_future_version() {
         )
         .await
         .unwrap();
-    assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2, 3, 4, 5]);
+    assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2, 3, 4, 5, 6]);
     let journal = PostgresSeat::open_journal(cfg.clone(), None).await.unwrap();
     let saved = journal.journal().unwrap().clone();
     assert!(PostgresSeat::open(cfg.clone(), &saved.id).await.is_err());
@@ -84,6 +84,7 @@ async fn concurrent_first_open_and_future_version() {
     let restored = PostgresSeat::open_journal(cfg.clone(), Some(saved.clone()))
         .await
         .unwrap();
+    assert_eq!(journal.product_seat_id(), restored.product_seat_id());
     assert_eq!(journal.start("proof").await.unwrap(), 1);
     assert_eq!(restored.stop("proof").await.unwrap(), 2);
     db.execute(

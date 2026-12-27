@@ -15,6 +15,39 @@ The storage engine owns the PostgreSQL schema, migrations, bootstrap scripts, ob
 - `postgres/initdb/`: first-start initialization scripts creating the roles and database extensions.
 - `postgres/renames.tsv`: map of renamed store objects, from before `0206` and later, to their current names for `data report --before`.
 
+## Product-owned PostgreSQL schemas
+
+A trusted host opens a seat and passes its stable product ID and
+[contract declarations](../contract/README.md#product-schemas) to
+`products::migrate(&mut owner, "harbor", &contract.schemas)`. The owner runs
+the seat migrations and manages the product namespaces. Only the host assigns
+product IDs (lowercase identifiers up to 63 bytes). A product cannot adopt an
+existing schema. Each namespace has an independent history. Append one statement
+per version and keep the exact text of earlier versions for checksum verification.
+
+The runner compiles two SQL forms, `CREATE TABLE items (body text, due timestamptz)`
+and `ALTER TABLE items ADD COLUMN title text`. Use lowercase unqualified identifiers
+and types `text`, `bigint`, `integer`, `boolean`, `jsonb`, `timestamptz`, `uuid` or
+`bytea`. The runner supplies mandatory, immutable provenance columns on every table.
+
+1. Provision a dedicated unprivileged PostgreSQL login per product and seat.
+   Keep it free of other grants, memberships and ownership. Call
+   `products::bind(&mut owner, "harbor", seat_name, role)` on each installation.
+   Use the journal ID for an application journal. Keep owner connections private.
+2. On the dedicated login, call `products::scope(&tx, seat.product_seat_id())`
+   inside each transaction. The policy checks both the local `app.seat_id` and
+   the login's binding. An unset or mismatched scope sees no rows.
+3. Write the seat number and the live source ID returned by the core into
+   `seat` and `source`. For an outside input use `PostgresSeat::register_source`.
+   For a derivative use its `record:<seq>` ID and record all parents through
+   `made_from`. The host is responsible for truthful provenance. Withdrawal
+   removes every linked row in the seat transaction.
+
+The installation's recovery plan discovers these tables automatically.
+On a fresh target rerun the matching product declarations and bind local
+logins before opening access. The archive seals the schema, history and
+guards with the rows. It cannot grant privileges or supply executable SQL.
+
 ## Recovering a PostgreSQL installation
 
 Use the same seat and product migrations with the bundled or external PostgreSQL.
@@ -29,7 +62,7 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    first capture. On restart use `Ledger::open` with the retained checkpoint.
    A damaged or stale ledger blocks recovery. A logged withdrawal survives a
    lost database acknowledgement.
-2. Register product tables with `Plan::new` in foreign key order. Supply
+2. Register the host’s other tables with `Plan::new` in foreign key order. Supply
    schema-qualified lowercase names and roles for conversations, permissions,
    unfinished work and schedules. Conversation, derived data (including vector
    columns) and file rows identify their source with `seat bigint, source text`.

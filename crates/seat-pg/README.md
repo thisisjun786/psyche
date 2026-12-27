@@ -52,3 +52,12 @@ failed or interrupted database commit.
 Use `PostgresSeat::prepare` to install the schema on a fresh recovery
 target. It leaves the schema empty and refuses a target that already
 has a seat or a ledger binding.
+
+## Product source references
+
+Migration 006 installs the registry and withdrawal hooks for
+[product schemas](../storage/README.md#product-owned-postgresql-schemas).
+Use `PostgresSeat::product_seat_id()` and a live source ID as the public
+reference. The seat number is local to the installation and confers no
+authority. The seat's withdrawal walk also removes registered copies
+of each fallen source before commit.

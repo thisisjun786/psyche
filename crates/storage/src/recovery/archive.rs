@@ -15,6 +15,7 @@ use tokio_postgres::Transaction;
 use uuid::Uuid;
 
 pub(super) struct Part {
+    pub name: String,
     pub schema: Sha256,
     pub data: Sha256,
     pub rows: Sha256,
@@ -205,21 +206,37 @@ impl Plan {
         if !guard.seals.contains(&digest(manifest.as_bytes())) {
             return Err(bad());
         }
-        let mut lines = manifest.lines();
+        let mut lines = manifest.lines().peekable();
         if lines.next() != Some("psyche-backup-v2") {
             return Err(bad());
         }
         let mut tables = Vec::new();
-        for t in &self.tables {
+        // Offline verification can read sealed product parts without a database.
+        // Only the target's own registry supplies identifiers for SQL.
+        while tables.len() < self.tables.len()
+            || lines.peek().is_some_and(|l| l.starts_with("product_"))
+        {
             let line = lines.next().ok_or_else(bad)?;
             let fields: Vec<_> = line.split('\t').collect();
             let [name, role, schema, data, rows, positions @ ..] = fields.as_slice() else {
                 return Err(bad());
             };
-            if *name != t.name || *role != format!("{:?}", t.role) {
+            let expected = if let Some(t) = self.tables.get(tables.len()) {
+                if *name != t.name {
+                    return Err(Error::Registration);
+                }
+                t.role
+            } else {
+                if !crate::products::relation(name) {
+                    return Err(Error::Registration);
+                }
+                Some(Role::Derived)
+            };
+            if *role != format!("{expected:?}") {
                 return Err(Error::Registration);
             }
             let part = Part {
+                name: name.to_string(),
                 schema: schema.parse().map_err(|_| bad())?,
                 data: data.parse().map_err(|_| bad())?,
                 rows: rows.parse().map_err(|_| bad())?,
@@ -234,7 +251,7 @@ impl Plan {
                     })
                     .collect::<Result<_>>()?,
             };
-            check(&t.path(set), part.data, None).await?;
+            check(&set.join(format!("{name}.copy")), part.data, None).await?;
             tables.push(part);
         }
         let mut objects = Objects::new();

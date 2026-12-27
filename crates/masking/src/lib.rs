@@ -1673,6 +1673,10 @@ fn reads_as_name(body: &str) -> bool {
         Regex::new(r"\A(?:[A-Za-z]{0,24}\d{0,4}|\d{1,14}[A-Za-z]{0,2}|\d{8}T\d{4,6}Z?)\z").unwrap()
     });
     let plain = |part: &&str| {
+        // Short ASCII words always match the first alternative and need no case check.
+        if part.len() < 8 && part.as_bytes().iter().all(u8::is_ascii_alphabetic) {
+            return true;
+        }
         PART.is_match(part) && (part.len() < 8 || part.len() >= 4 * (case_flips(part) + 1))
     };
     let mut others = body

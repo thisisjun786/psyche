@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use psyche_outlets::worker::{Progress, Protocol};
-use psyche_runtime::{Decision, Live, Stopped as StopStatus, external};
+use psyche_runtime::{Decision, Live, Stopped as StopStatus, advice, external};
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 use tokio::{sync::mpsc, time::timeout};
@@ -72,6 +72,25 @@ impl Rules for Policy {
     }
 }
 
+#[derive(Default)]
+struct ChildAnswers(std::sync::Mutex<Vec<String>>);
+
+impl advice::Advisor for ChildAnswers {
+    fn assess(
+        &self,
+        context: advice::Context<'_>,
+        text: &str,
+        _: &[advice::Evidence<'_>],
+    ) -> advice::Assessment {
+        if context.session.name != "parent" {
+            self.0.lock().unwrap().push(text.to_owned());
+        }
+        advice::Assessment::default()
+    }
+
+    fn warn(&self, _: advice::Context<'_>, _: advice::Warning) {}
+}
+
 struct Scene {
     dir: tempfile::TempDir,
     live: Live,
@@ -79,6 +98,7 @@ struct Scene {
     settings: Opening,
     progress: mpsc::Receiver<Progress>,
     key: SessionKey,
+    answers: Arc<ChildAnswers>,
 }
 
 impl Scene {
@@ -99,6 +119,8 @@ impl Scene {
             FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
         });
         let (send, progress) = mpsc::channel(8);
+        let answers = Arc::new(ChildAnswers::default());
+        parts.advisor = Some(answers.clone());
         external::install(&mut parts, "write".into(), program, state, protocol, send);
         parts.hidden = vec!["secret-password".into()];
         let mut settings = opening(dir.path(), Format::Messages);
@@ -149,6 +171,7 @@ impl Scene {
             settings,
             progress,
             key,
+            answers,
         }
     }
 
@@ -436,10 +459,13 @@ async fn child_prose_or_model_failure_cannot_replace_a_verified_receipt() {
             })
             .unwrap();
         assert_eq!(settled.how, outcome, "{mode}");
+        let assessed = scene.answers.0.lock().unwrap();
         if outcome == ChildHow::Done {
             assert_eq!(settled.result, result(&child).1);
+            assert_eq!(assessed.as_slice(), std::slice::from_ref(&settled.result));
         } else {
             assert!(settled.result.is_empty());
+            assert!(assessed.is_empty());
         }
     }
 }

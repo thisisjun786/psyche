@@ -1,38 +1,40 @@
 // SPDX-License-Identifier: MIT
 use crate::life::ledger::Character;
+use std::collections::BTreeMap;
 
 /// Include inactive seats when disambiguating names.
 pub(super) fn resolve<'a>(text: &str, people: &[&'a Character]) -> Vec<&'a str> {
-    let names: Vec<_> = people
-        .iter()
-        .map(|person| (normalize(&person.name), person.id.as_str()))
-        .filter(|(name, _)| !name.is_empty())
-        .collect();
+    let mut names = BTreeMap::new();
+    for person in people {
+        let name = normalize(&person.name);
+        if !name.is_empty() {
+            names
+                .entry(name)
+                .and_modify(|id| *id = None)
+                .or_insert(Some(person.id.as_str()));
+        }
+    }
     let text = normalize(text);
     let mut rest = text.as_str();
     let mut called = Vec::new();
     while let Some(start) = rest.find(char::is_alphanumeric) {
         rest = &rest[start..];
-        let mut next = rest.trim_start_matches(char::is_alphanumeric);
-        let mut longest = 0;
-        let mut chosen = None;
-        for (name, id) in &names {
-            if name.len() < longest {
-                continue;
+        // Resolve the longest name before interpreting its ending. In
+        // "Mina Lee가", the particle disqualifies the whole name, not just Lee.
+        let longest = names
+            .iter()
+            .filter_map(|(name, id)| rest.strip_prefix(name).map(|tail| (name, *id, tail)))
+            .max_by_key(|(name, _, _)| name.len());
+        if let Some((name, id, tail)) = longest {
+            if let Some(id) = id
+                && is_address(name, tail)
+                && !called.contains(&id)
+            {
+                called.push(id);
             }
-            if let Some(tail) = after_name(rest, name) {
-                // Consume even a tie so neither a shorter name nor a surname wins.
-                chosen = (name.len() > longest).then_some(*id);
-                longest = name.len();
-                next = tail;
-            }
+            rest = tail;
         }
-        if let Some(id) = chosen
-            && !called.contains(&id)
-        {
-            called.push(id);
-        }
-        rest = next;
+        rest = rest.trim_start_matches(char::is_alphanumeric);
     }
     called
 }
@@ -45,13 +47,12 @@ fn normalize(text: &str) -> String {
         .to_lowercase()
 }
 
-fn after_name<'t>(text: &'t str, name: &str) -> Option<&'t str> {
-    let mut tail = text.strip_prefix(name)?;
+fn is_address(name: &str, mut tail: &str) -> bool {
     if let Some(last @ '가'..='힣') = name.chars().next_back() {
         // Each block of 28 Hangul syllables starts with the form without a final consonant.
         let open = (last as u32 - '가' as u32).is_multiple_of(28);
         let suffix = if open { '야' } else { '아' };
         tail = tail.strip_prefix(suffix).unwrap_or(tail);
     }
-    (!tail.starts_with(char::is_alphanumeric)).then_some(tail)
+    !tail.starts_with(char::is_alphanumeric)
 }

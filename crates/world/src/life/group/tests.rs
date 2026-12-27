@@ -68,6 +68,39 @@ fn a_longer_or_ambiguous_name_never_redirects_to_another_speaker() {
 }
 
 #[test]
+fn a_particle_on_a_long_name_does_not_address_the_shorter_name() {
+    for (short, long) in [
+        ("Mina", "Mina Lee"),
+        ("Anne", "Anne-Marie"),
+        ("민", "민 수진"),
+    ] {
+        let mut s = setting();
+        s.cast[0].name = short.into();
+        s.cast[1].name = long.into();
+        let mut group = [
+            speaker("fern", 0.1),
+            speaker("kite", 0.1),
+            speaker("reed", 1.0),
+        ];
+        let text = format!("{long}가 남긴 글. {long}에게");
+        for previous in [None, Some("kite")] {
+            for active in [true, false] {
+                group[1].active = active;
+                for _ in 0..2 {
+                    let order = Order::Free {
+                        text: &text,
+                        previous,
+                    };
+                    let turns = s.group_turns(&group, order, || u32::MAX);
+                    assert_eq!(turns.speakers(), ["reed"], "{text}");
+                    group.reverse();
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn korean_address_is_distinct_from_a_name_inside_a_word() {
     let mut s = setting();
     s.cast[0].name = "민아".into();

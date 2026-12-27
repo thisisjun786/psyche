@@ -66,6 +66,21 @@ fn finish(draft: &Draft, verdicts: Value) -> Formed {
 }
 
 #[test]
+fn explicit_utc_keeps_the_original_prompts_and_input() {
+    let owner = Owner::new("one", "two", "three").unwrap();
+    let requests = |offset| {
+        let mut rows = lines(&["Remember this."]);
+        rows[0].utc_offset_min = offset;
+        let chunk = &chunks(&rows, 0, false)[0];
+        let mut raw = item(1, &rows[0].text);
+        raw["always"] = json!(true);
+        let draft = draw(chunk, json!([raw]));
+        (chunk.request(&model(&owner)), draft.checks()[0].clone())
+    };
+    assert_eq!(requests(None), requests(Some(0)));
+}
+
+#[test]
 fn local_yesterday_at_five_in_the_morning_is_leap_day() {
     let mut rows = lines(&["I arrived yesterday."]);
     rows[0].at = Moment(1_709_236_800_000);

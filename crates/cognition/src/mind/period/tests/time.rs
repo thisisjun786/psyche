@@ -115,6 +115,18 @@ fn separate_event_reports_with_the_same_words_need_judgment() {
 }
 
 #[test]
+fn local_offsets_travel_with_each_side_of_a_comparison() {
+    let mut m = material();
+    m.near[0].claim.utc_offset_min = Some(540);
+    m.fresh[0].claim.utc_offset_min = Some(-210);
+    let q = Period.ask(&m, NOW).remove(0);
+    let input: Value = serde_json::from_str(&q.input).unwrap();
+    assert_eq!(input[0]["old"]["utc_offset_min"], 540);
+    assert_eq!(input[0]["fresh"]["utc_offset_min"], -210);
+    assert!(q.instructions.contains("local date"));
+}
+
+#[test]
 fn one_line_can_report_two_concerts() {
     let mut m = events();
     m.fresh[0].claim.evidence[0].line = m.near[0].claim.evidence[0].line.clone();

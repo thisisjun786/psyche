@@ -54,7 +54,7 @@ impl PgView {
                     o,
                     r,
                     include_str!("inside.sql"),
-                    &[&at.0, &steps, &place, &p],
+                    &[&at.0, &steps, &place, &p, &r.fiction],
                 )
                 .await?
             }
@@ -63,7 +63,7 @@ impl PgView {
                     o,
                     r,
                     include_str!("walk.sql"),
-                    &[&at.0, &steps, &a, &None::<&str>],
+                    &[&at.0, &steps, &a, &None::<&str>, &r.fiction],
                 )
                 .await?
             }
@@ -72,7 +72,7 @@ impl PgView {
                     o,
                     r,
                     include_str!("walk.sql"),
-                    &[&at.0, &steps, &a, &Some(b)],
+                    &[&at.0, &steps, &a, &Some(b), &r.fiction],
                 )
                 .await?
             }

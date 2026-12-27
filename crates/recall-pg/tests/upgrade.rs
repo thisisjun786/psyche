@@ -29,6 +29,7 @@ async fn earlier_documents_are_traversable_without_replay() {
         include_str!("../migrations/004.sql"),
         include_str!("../migrations/005.sql"),
         include_str!("../migrations/006.sql"),
+        include_str!("../migrations/007.sql"),
     ];
     for version in 1..=migrations.len() {
         upgrade(&pool, &migrations[..version]).await;
@@ -50,13 +51,16 @@ async fn upgrade(pool: &Pool, migrations: &[&str]) {
     }
     db.batch_execute(r#"
       INSERT INTO psyche_recall.config(dims) VALUES(2);
-      INSERT INTO psyche_recall.marks(owner,record) VALUES('["p","older","a"]',2);
+      INSERT INTO psyche_recall.marks(owner,record) VALUES('["p","older","a"]',3);
       INSERT INTO psyche_recall.docs(owner,ref,seq,body,known,names,evidence,parents,subject,object,words)
       VALUES('["p","older","a"]','{"id":"record:1","revision":1}',1,
              '{"kind":"fact","relation":{"subject":"Hill","predicate":"in","object":"Port"}}',
              1,'{hill,port}','{}','{}','hill','port',''),
             ('["p","older","a"]','{"id":"record:2","revision":1}',2,
-             '{"kind":"event","about":["Port"]}',1,'{port}','{}','{}',NULL,NULL,'');
+             '{"kind":"event","about":["Port"]}',1,'{port}','{}','{}',NULL,NULL,''),
+            ('["p","older","a"]','{"id":"record:3","revision":1}',3,
+             '{"kind":"fact","fiction":true,"relation":{"subject":"Tower","predicate":"in","object":"Port"}}',
+             1,'{tower,port}','{}','{}','tower','port','');
       INSERT INTO psyche_recall.docs(owner,ref,body,known,names,evidence,parents,words)
       VALUES('["p","older","a"]','{"id":"old","revision":1}',
              '{"source":{"id":"old","revision":1},"speaker":"A","at":1,"place":1,"session":"s","text":"original"}',
@@ -65,8 +69,9 @@ async fn upgrade(pool: &Pool, migrations: &[&str]) {
     drop(db);
     let o = Owner::new("p", "older", "a").unwrap();
     let read = Inspection {
+        fiction: false,
         minimum: Mark {
-            record: 2,
+            record: 3,
             withdrawal: 0,
         },
         known_by: None,
@@ -87,6 +92,17 @@ async fn upgrade(pool: &Pool, migrations: &[&str]) {
             .unwrap();
         assert_eq!(old.len(), 1);
         assert_eq!(old[0].of, None);
+        let invented = Inspection {
+            fiction: true,
+            ..read
+        };
+        assert_eq!(
+            v.walk(&o, Walk::Near("Port"), Moment(2), 1, invented)
+                .await
+                .unwrap(),
+            [("Tower".into(), 1)]
+        );
+        assert_eq!(v.shared(&o, &[2, 3], invented).await.unwrap(), [(3, 1)]);
         assert_eq!(
             v.walk(&o, Walk::Near("Port"), Moment(2), 1, read)
                 .await

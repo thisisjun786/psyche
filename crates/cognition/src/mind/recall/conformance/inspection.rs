@@ -4,6 +4,7 @@ use crate::mind::{
     ports::{Impact, Inspection, Walk},
     recall::trace,
 };
+mod fiction;
 mod shared_names;
 
 fn edge(id: u64, a: &str, b: &str) -> Claim {
@@ -67,6 +68,7 @@ pub(super) async fn redrawn(v: &dyn View, o: &Owner) {
     assert_eq!(peers[0].repeats, [40]);
     assert_eq!(peers[1].undecided, [40]);
     let before = Inspection {
+        fiction: false,
         minimum: batch.upto,
         known_by: Some(Moment(11)),
         limit: 20,
@@ -114,6 +116,7 @@ pub(super) async fn redrawn(v: &dyn View, o: &Owner) {
 }
 
 pub(super) async fn check(v: &dyn View, o: &Owner, other: &Owner) {
+    fiction::check(v, o).await;
     shared_names::check(v, o, other).await;
     for owner in [o, other] {
         v.clear(owner).await.unwrap();
@@ -146,6 +149,7 @@ pub(super) async fn check(v: &dyn View, o: &Owner, other: &Owner) {
     };
     v.apply(o, &batch).await.unwrap();
     let mut read = Inspection {
+        fiction: false,
         minimum: batch.upto,
         known_by: None,
         limit: 50,
@@ -286,6 +290,7 @@ async fn comparisons(v: &dyn View, o: &Owner) {
     };
     v.apply(o, &b).await.unwrap();
     let now = Inspection {
+        fiction: false,
         minimum: b.upto,
         known_by: None,
         limit: 20,

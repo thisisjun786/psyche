@@ -182,6 +182,15 @@ impl PgView {
                 .await
                 .map_err(unsure)?;
         }
+        if !tx.query_one(
+            "SELECT EXISTS(SELECT FROM pg_catalog.pg_attribute
+             WHERE attrelid='psyche_recall.relations'::regclass AND attname='fiction' AND NOT attisdropped)",
+            &[],
+        ).await.map_err(unsure)?.get::<_,bool>(0) {
+            tx.batch_execute(include_str!("../migrations/008.sql"))
+                .await
+                .map_err(unsure)?;
+        }
         tx.commit().await.map_err(unsure)?;
         Ok(Self {
             pool,
@@ -210,7 +219,7 @@ impl View for PgView {
     ) -> Reply<'a, Vec<Difference>> {
         Box::pin(async move {
             let rows = self
-                .inspect(o, r, include_str!("differences.sql"), &[&s])
+                .inspect(o, r, include_str!("differences.sql"), &[&s, &r.fiction])
                 .await?;
             Ok(rows
                 .iter()
@@ -225,7 +234,7 @@ impl View for PgView {
         r: Inspection,
     ) -> Reply<'a, Vec<(u64, u64)>> {
         Box::pin(async move {
-            self.inspect(o, r, include_str!("overlaps.sql"), &[&p])
+            self.inspect(o, r, include_str!("overlaps.sql"), &[&p, &r.fiction])
                 .await?
                 .iter()
                 .map(|row| Ok((inspection::id(row, 3)?, inspection::id(row, 4)?)))
@@ -244,7 +253,7 @@ impl View for PgView {
                 .copied()
                 .map(number)
                 .collect::<Result<Vec<_>, _>>()?;
-            self.inspect(o, r, include_str!("shared.sql"), &[&ids])
+            self.inspect(o, r, include_str!("shared.sql"), &[&ids, &r.fiction])
                 .await?
                 .iter()
                 .map(|row| {

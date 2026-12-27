@@ -4,7 +4,7 @@ WITH RECURSIVE inside(e,d) AS (
     UNION
     SELECT x.subj,i.d+1 FROM inside i CROSS JOIN LATERAL (
         SELECT r.subj,r.pred,r.kind FROM psyche_recall.relations r
-        WHERE r.owner=$1 AND r.obj=i.e AND r.known<=$2
+        WHERE r.owner=$1 AND r.fiction=$8 AND r.obj=i.e AND r.known<=$2
           AND (r.starts IS NULL OR r.starts<=$4) AND (r.ends IS NULL OR r.ends>$4)
           AND (r.replaced_at IS NULL OR r.replaced_at>$2 OR NOT EXISTS (
               SELECT FROM psyche_recall.edges e WHERE e.owner=$1 AND e.old_ref=r.ref AND e.known<=$2

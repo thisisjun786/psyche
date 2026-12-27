@@ -60,6 +60,7 @@ pub(super) async fn measure(v: &impl View) -> Result<()> {
         return Err("expected full relation load".into());
     }
     let read = Inspection {
+        fiction: false,
         minimum,
         known_by: None,
         limit: 100,

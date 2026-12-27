@@ -49,6 +49,7 @@ pub(super) async fn check(v: &dyn View, o: &Owner, other: &Owner) {
     .await
     .unwrap();
     let read = Inspection {
+        fiction: false,
         minimum: batch.upto,
         known_by: None,
         limit: 10,

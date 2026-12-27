@@ -424,3 +424,72 @@ async fn a_memory_that_shared_a_withdrawn_note_can_be_recalled_again() {
     assert!(sent.contains(kept), "{sent}");
     assert!(!sent.contains(dropped));
 }
+
+#[tokio::test]
+async fn discarded_preview_stays_out_of_the_journal_memory_and_resumed_request() {
+    use psyche_behavior::advice::Change;
+    use psyche_core::initiative::{Contacts, Limits};
+    use psyche_outlets::{At, outlets::SourceRef};
+    use psyche_runtime::host::preview::ReadGrant;
+    use std::fs::{self, File};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("sessions/engines.json");
+    let key = SessionKey {
+        owner: Owner::new("psyche", "local", "core").unwrap(),
+        name: "preview".into(),
+    };
+    let known = "The agenda belongs in the blue folder.";
+    seed(&path, &[("folder", known, true)]).await;
+    let gateway = Gateway::new(vec![answer(), answer()]);
+    finish(&mut run(root, &gateway, &key.name), "Open the agenda.");
+    let db = Sessions::at(root.join("sessions"));
+    let history = db.entries(&key).unwrap().items;
+    let memory = fs::read(&path).unwrap();
+    let original = root.join("work/agenda");
+    fs::write(&original, "Meet on Friday").unwrap();
+    let marker = "private-draft-712";
+    {
+        let mut contacts = Contacts::new(Limits {
+            cap: 1,
+            window_ms: 100.try_into().unwrap(),
+            first_gap_ms: 5.try_into().unwrap(),
+        });
+        let ticket = contacts.queue(&key.owner).unwrap();
+        let grant = ReadGrant {
+            owner: &key.owner,
+            file: &File::open(&original).unwrap(),
+            source: SourceRef {
+                id: "agenda".into(),
+                revision: 1,
+            },
+            byte_budget: 128,
+        };
+        let change = Change {
+            before: "Friday",
+            after: marker,
+        };
+        assert!(
+            contacts.propose(ticket, At(1), Some(grant), change, |_, view| {
+                assert_eq!(view.draft, "Meet on private-draft-712");
+            })
+        );
+    }
+    assert_eq!(fs::read_to_string(original).unwrap(), "Meet on Friday");
+    assert_eq!(gateway.requests().len(), 1);
+    assert_eq!(db.entries(&key).unwrap().items, history);
+    assert_eq!(fs::read(&path).unwrap(), memory);
+
+    finish(&mut run(root, &gateway, &key.name), "Continue.");
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 2);
+    let resumed = requests[1]["input"].to_string();
+    assert!(resumed.contains("Open the agenda.") && resumed.contains(known));
+    assert!(!resumed.contains(marker));
+    assert!(!format!("{:?}", db.entries(&key).unwrap().items).contains(marker));
+    let seat = FileSeat::open(path).unwrap();
+    let rows = seat.read("moirai", &key.owner, 0, 100).await.unwrap();
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|r| !r.proposal.body.0.contains(marker)));
+}

@@ -34,7 +34,7 @@ The [common rules](shared.md) precede product rules and the agent definition. A 
 | `Behavior::for_session` on `session.instructions` | One owner and session | Product and role in `fixed`, session constants in `session` | Host refuses to start after 5 seconds |
 | `Context::new(owner, notes)` on `words.heard` | Owner, session, new words and call context | Snapshot notes with visibility and source revisions after those words | Host proceeds without notes after 1.5 seconds |
 
-The host binds the display identifiers to an owner. Both Plugs reject other owners and cancelled or expired calls. The host enforces deadlines, discards late or cancelled answers and records failures. Keep the snapshot callback short. Its combined text limit is 16,000 characters. Supply dates, news and mood only there. A failure discards the entire answer.
+The host binds the display identifiers to an owner. Both Plugs reject other owners and cancelled or expired calls. The host enforces deadlines, discards late or cancelled answers and records failures. Keep the snapshot callback short. Its combined text limit is 16,000 characters. Keep dates and news in dynamic notes. For tone-only mood, use the phrasing step below. A failure discards the entire answer.
 
 Give `Behavior::for_session` the actual opening inventory. It removes explicitly denied tools before checking requirements and sorts the remainder by name. Only the core can authorize a call or commit a handoff.
 
@@ -50,5 +50,13 @@ At the [session Outlet](../runtime/src/host/session.rs), opt in with `place_with
 * Give each session writer exclusive use of its collector. The host's `restore` callback receives the session key and surviving recorded notes. For Moirai, filter to its opening and heard Plug names and call `Engine::restore` with those notes. This replaces the collector's working view before and after collection and again after a successful append. Only the journal establishes delivery.
 
 Send only after `Placement::Recorded` and the usual source checks in `history::prepare`. For `NeedsCompaction`, shorten history and retry the pending ID. For `UnavailableHistory`, rebuild for the audience before retrying. Reopen an uncertain write and consult the journal before repeating placement.
+
+## Select an action and apply corrections
+
+For a direct turn, give `advice::Turn::decide` the current visible evidence, the core's verified skills and registered delegates, and its quiet preference. A single judgment batch checks response type, willingness and evidence. Abstention produces silence. Cancellation, a stale scope or an outage stops the decision. A proposal carries no execution authority.
+
+For each case, including after resume, rebuild `adaptation::Core` from current decisions and direct source revisions. Resolve each original case only if the full target audience can still use that revision. Only methods can cross recipients, with separate approvals for both audiences. A conflict or withdrawal suspends the rule. Set the repetition threshold in the host.
+
+Call `Phrasing::render` only after deciding the work. Pass the worker only the result of `worker_input` for that worker's grant. Keep the owner's voice, private material and mood outside the worker request.
 
 Run `cargo test --locked -p psyche-behavior` from the workspace root.

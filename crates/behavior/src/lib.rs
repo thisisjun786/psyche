@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+pub mod adaptation;
 pub mod advice;
 mod assembly;
 mod plugs;

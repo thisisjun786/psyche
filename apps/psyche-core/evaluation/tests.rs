@@ -197,7 +197,7 @@ import json, sys
 from pathlib import Path
 request = json.load(sys.stdin)
 log = Path(sys.argv[0] + ".log")
-if not log.exists():
+if log.name == "pi.log" and not log.exists():
     log.touch()
     sys.exit(75)
 with log.open("a") as f:
@@ -220,7 +220,8 @@ print(json.dumps({"content":json.dumps(result),"tokens":23}))
     assert!(report.passed);
     let data = serde_json::to_value(&report).unwrap();
     assert_eq!(data["baseline"]["retries"], 1);
-    assert_eq!(data["candidate"]["retries"], 1);
+    assert_eq!(data["candidate"]["retries"], 0);
+    assert!(data["baseline"]["tokens"].is_null());
     assert_eq!(data["candidate"]["tokens"], 46);
     let log = std::fs::read_to_string(dir.path().join("pi.log")).unwrap();
     assert_eq!(
@@ -249,7 +250,7 @@ async fn a_missing_adapter_has_no_delivery_receipt() {
         assert!(trace.injected.is_empty());
     }
     assert_eq!(
-        serde_json::to_value(&row.after).unwrap()["reached_model"],
+        serde_json::to_value(row.after).unwrap()["reached_model"],
         false
     );
     assert!(!report.passed);

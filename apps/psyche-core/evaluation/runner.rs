@@ -155,7 +155,11 @@ fn invoke<T: DeserializeOwned>(
         let Ok(response) = serde_json::from_slice::<Completion>(&output.stdout) else {
             break None;
         };
-        call.tokens = response.tokens;
+        // A transient failure has no receipt. The successful retry alone
+        // cannot tell us the total cost of this stage.
+        if call.retries == 0 {
+            call.tokens = response.tokens;
+        }
         let content = response.content.trim();
         let text = content
             .strip_prefix("```json")

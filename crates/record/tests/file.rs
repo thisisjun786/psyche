@@ -246,3 +246,238 @@ async fn unsure_invalidates_writer_and_never_commits_half_a_batch() {
         Ok(2)
     );
 }
+
+fn sign_batch(object_without_close: &str) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::new()
+        .chain_update(object_without_close.as_bytes())
+        .chain_update(b"}")
+        .finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    format!("{object_without_close},\"sha256\":\"{hex}\"}}\n").into_bytes()
+}
+
+fn session_json(name: &str) -> String {
+    serde_json::json!({
+        "product": "app",
+        "person": "person",
+        "agent": "agent",
+        "name": name,
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn batch_scan_preserves_every_error_variant_and_torn_handling() {
+    let me = session_json("session\nname");
+    let other = session_json("other");
+    let bad_sha = "0".repeat(64);
+
+    let seed = || {
+        let journal = Journal::new();
+        let bytes = sign_batch(&format!(
+            r#"{{"v":1,"seq":1,"session":{me},"lines":["1","2"]"#
+        ));
+        fs::write(&journal.0, &bytes).unwrap();
+        (journal, bytes)
+    };
+
+    // 1. Newer version with a valid Batch shape (both `v` and `version` alias).
+    for line in [
+        sign_batch(&format!(r#"{{"v":2,"seq":3,"session":{me},"lines":["3"]"#)),
+        sign_batch(&format!(
+            r#"{{"version":2,"seq":3,"session":{me},"lines":["3"]"#
+        )),
+    ] {
+        let (journal, first) = seed();
+        let bytes = [first.as_slice(), line.as_slice()].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Newer { version: 2 })
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), bytes);
+    }
+
+    // 2. Newer version with an unknown shape.
+    {
+        let (journal, first) = seed();
+        let line = sign_batch(r#"{"v":2,"future":true"#);
+        let bytes = [first.as_slice(), line.as_slice()].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Newer { version: 2 })
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), bytes);
+    }
+
+    // 3. Newer version with a bad checksum (valid shape and unknown shape).
+    for raw in [
+        format!(r#"{{"v":2,"seq":3,"session":{me},"lines":["3"],"sha256":"{bad_sha}"}}"#),
+        format!(r#"{{"v":2,"future":true,"sha256":"{bad_sha}"}}"#),
+    ] {
+        let (journal, first) = seed();
+        let bytes = [first.as_slice(), raw.as_bytes(), b"\n"].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Newer { version: 2 })
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), bytes);
+    }
+
+    // 4. Version 0 or missing `v` (with valid checksum).
+    for body in [
+        format!(r#"{{"v":0,"seq":3,"session":{me},"lines":["3"]"#),
+        format!(r#"{{"seq":3,"session":{me},"lines":["3"]"#),
+    ] {
+        let (journal, first) = seed();
+        let line = sign_batch(&body);
+        let bytes = [first.as_slice(), line.as_slice()].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Damaged { seq: 3 })
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), bytes);
+    }
+
+    // 5. Bad checksum in the middle.
+    {
+        let (journal, first) = seed();
+        let mid = format!(r#"{{"v":1,"seq":3,"session":{me},"lines":["3"],"sha256":"{bad_sha}"}}"#);
+        let tail = sign_batch(&format!(r#"{{"v":1,"seq":4,"session":{me},"lines":["4"]"#));
+        let bytes = [first.as_slice(), mid.as_bytes(), b"\n", tail.as_slice()].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Damaged { seq: 3 })
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), bytes);
+    }
+
+    // 6. Bad checksum on the last line.
+    {
+        let (journal, first) = seed();
+        let last =
+            format!(r#"{{"v":1,"seq":3,"session":{me},"lines":["3"],"sha256":"{bad_sha}"}}"#);
+        let tail = [last.as_bytes(), b"\n"].concat();
+        let bytes = [first.as_slice(), tail.as_slice()].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        let opened = journal.store().open(key()).await.unwrap();
+        assert!(opened.torn);
+        assert_eq!(opened.lines.len(), 2);
+        assert_eq!(fs::read(&journal.0).unwrap(), first);
+        assert_eq!(
+            fs::read(journal.0.with_file_name("session.jsonl.torn.0")).unwrap(),
+            tail
+        );
+    }
+
+    // 7. Cut last line (mid-JSON cut and valid signed JSON missing trailing newline).
+    let valid_next = sign_batch(&format!(r#"{{"v":1,"seq":3,"session":{me},"lines":["3"]"#));
+    for cut in [valid_next.len() / 2, valid_next.len() - 1] {
+        let (journal, first) = seed();
+        let tail = &valid_next[..cut];
+        let bytes = [first.as_slice(), tail].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        let opened = journal.store().open(key()).await.unwrap();
+        assert!(opened.torn);
+        assert_eq!(opened.lines.len(), 2);
+        assert_eq!(fs::read(&journal.0).unwrap(), first);
+        assert_eq!(
+            fs::read(journal.0.with_file_name("session.jsonl.torn.0")).unwrap(),
+            tail
+        );
+    }
+
+    // 8. Wrong session: first line -> Taken; later line -> Damaged.
+    {
+        let journal = Journal::new();
+        let line = sign_batch(&format!(
+            r#"{{"v":1,"seq":1,"session":{other},"lines":["1"]"#
+        ));
+        fs::write(&journal.0, &line).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Taken)
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), line);
+    }
+    {
+        let (journal, first) = seed();
+        let line = sign_batch(&format!(
+            r#"{{"v":1,"seq":3,"session":{other},"lines":["3"]"#
+        ));
+        let bytes = [first.as_slice(), line.as_slice()].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Damaged { seq: 3 })
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), bytes);
+    }
+
+    // 9. Wrong sequence (first line and later line).
+    {
+        let journal = Journal::new();
+        let line = sign_batch(&format!(r#"{{"v":1,"seq":2,"session":{me},"lines":["1"]"#));
+        fs::write(&journal.0, &line).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Damaged { seq: 1 })
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), line);
+    }
+    {
+        let (journal, first) = seed();
+        let line = sign_batch(&format!(r#"{{"v":1,"seq":1,"session":{me},"lines":["3"]"#));
+        let bytes = [first.as_slice(), line.as_slice()].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Damaged { seq: 3 })
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), bytes);
+    }
+
+    // 10. Empty lines: signed empty `lines: []`, blank line in middle, blank line at EOF.
+    {
+        let (journal, first) = seed();
+        let line = sign_batch(&format!(r#"{{"v":1,"seq":3,"session":{me},"lines":[]"#));
+        let bytes = [first.as_slice(), line.as_slice()].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Damaged { seq: 3 })
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), bytes);
+    }
+    {
+        let (journal, first) = seed();
+        let bytes = [first.as_slice(), b"\n", first.as_slice()].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        assert_eq!(
+            journal.store().open(key()).await.err(),
+            Some(StoreError::Damaged { seq: 3 })
+        );
+        assert_eq!(fs::read(&journal.0).unwrap(), bytes);
+    }
+    {
+        let (journal, first) = seed();
+        let bytes = [first.as_slice(), b"\n"].concat();
+        fs::write(&journal.0, &bytes).unwrap();
+        let opened = journal.store().open(key()).await.unwrap();
+        assert!(opened.torn);
+        assert_eq!(opened.lines.len(), 2);
+        assert_eq!(fs::read(&journal.0).unwrap(), first);
+        assert_eq!(
+            fs::read(journal.0.with_file_name("session.jsonl.torn.0")).unwrap(),
+            b"\n"
+        );
+    }
+}

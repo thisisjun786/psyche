@@ -176,21 +176,6 @@ def collect_files(root: Path) -> dict[Scope, list[Path]]:
             if not _has_skipped_dir(rel.parts) and _is_ts_test(path.name):
                 scoped["ts_test"].append(path)
 
-    engine_lina = root / "agent-runtime" / "lina"
-    if engine_lina.is_dir():
-        for path in engine_lina.rglob("*"):
-            if path.is_symlink() or not path.is_file():
-                continue
-            rel = path.relative_to(root)
-            if _has_skipped_dir(rel.parts):
-                continue
-            in_engine_test = rel.parts[:3] == ("agent-runtime", "lina", "test")
-            if in_engine_test:
-                if _is_ts_test(path.name):
-                    scoped["ts_test"].append(path)
-            elif path.suffix in _TS_EXTS and ".test." not in path.name:
-                scoped["ts_prod"].append(path)
-
     for rs_root in (
         root / "core", root / "crates/storage", root / "crates/cognition",
         root / "services" / "node", root / "services" / "telegram", root / "crates/mock-gateway",

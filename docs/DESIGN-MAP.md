@@ -3,21 +3,21 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 9 · 구현 전 14 · 검증됨 10
+- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 9 · 구현 전 13 · 검증됨 11
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 1 | 6 | 1 | 3 | 11 |
-| P1 | 0 | 3 | 12 | 7 | 22 |
+| P1 | 0 | 3 | 11 | 8 | 22 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 10 / 26 | 16 | Psyche runs by itself |
+| 0.0.1 · First release | 11 / 26 | 15 | Psyche runs by itself |
 | 0.1.0 · Next | 0 / 7 | 7 | The release after 0.0.1 |
 | Later | 0 / 1 | 1 | Wanted, without a version yet |
 | Rolling | 0 / 0 | 0 | Upkeep that never ends |
@@ -108,7 +108,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | --- | --- | --- | --- | --- | --- | --- |
 | `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
 | `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | Product-owned PostgreSQL schemas | LINA adds a channel table in its own repository. Restoring an older backup keeps withdrawn messages hidden. |
-| `mnemosyne/local-git-forge` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | Local Git Forge and point-in-time restore | Two agents review changes offline in separate worktrees. After a crash, Mnemosyne restores the database, Git and large files to one point. |
+| `mnemosyne/local-git-forge` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Local Git Forge and point-in-time restore | Two agents review changes offline in separate worktrees. After a crash, Mnemosyne restores the database, Git and large files to one point. |
 
 ### 라르낙스 (Method) — `module`
 

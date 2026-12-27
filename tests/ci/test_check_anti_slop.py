@@ -20,9 +20,13 @@ class RuleFixture(NamedTuple):
     negatives: list[str]
 
 
+TS_TEST = "apps/web/src/sample.test.ts"
+TS_SOURCE = "apps/web/src/sample.ts"
+
+
 RULE_FIXTURES: dict[str, RuleFixture] = {
     "focused-test": RuleFixture(
-        "apps/web/src/sample.test.ts",
+        TS_TEST,
         [
             'test.only("runs alone", () => {});\n',
             'it.only("runs alone", () => {});\n',
@@ -99,7 +103,7 @@ RULE_FIXTURES: dict[str, RuleFixture] = {
         ],
     ),
     "sleep-in-test": RuleFixture(
-        "agent-runtime/lina/test/sample.test.ts",
+        TS_TEST,
         [
             "await new Promise((r) => setTimeout(r, 150));\n",
             "await new Promise(resolve => setTimeout(resolve, 50));\n",
@@ -129,7 +133,7 @@ RULE_FIXTURES: dict[str, RuleFixture] = {
         ],
     ),
     "broad-module-mock": RuleFixture(
-        "apps/web/src/sample.test.ts",
+        TS_TEST,
         [
             'vi.mock("./api", () => ({}));\n',
             'jest.mock("fs");\n',
@@ -143,7 +147,7 @@ RULE_FIXTURES: dict[str, RuleFixture] = {
         ],
     ),
     "empty-catch": RuleFixture(
-        "apps/web/src/sample.ts",
+        TS_SOURCE,
         [
             "try { work(); } catch {}\n",
             "try { work(); } catch (err) { }\n",
@@ -157,7 +161,7 @@ RULE_FIXTURES: dict[str, RuleFixture] = {
         ],
     ),
     "unsafe-any-cast": RuleFixture(
-        "agent-runtime/lina/sample.ts",
+        TS_SOURCE,
         [
             "const x = value as any;\n",
             "return (node as any).id;\n",

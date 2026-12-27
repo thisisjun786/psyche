@@ -1,7 +1,41 @@
-# Terminal
+# Psyche Terminal
 
-This folder holds documentation only. The terminal app will live in the apps/psyche-core/ directory with the code that connects the engines into one example agent. This showroom is part of [Psyche Core](../core/LICENSE). The terminal will show the session and pass the person's input to the core.
+Follow the [Psyche Core installation guide](../apps/psyche-core/README.md).
+The installation puts `psyche-terminal`, `psyche` and `psyche-worker` together.
+In a project folder, run `psyche-terminal` or `psyche-terminal --session ID`.
+Use the same gateway settings and working folder rules as for `psyche chat`.
 
-For example, the terminal can display a permission request and send back the person's answer. The core decides whether the action may proceed and records the decision. The runtime runs the agent and its tools.
+| Key | Action |
+| --- | --- |
+| Enter | Send a message. During work, queue a follow-up. |
+| Ctrl+J | Insert a line break. Bracketed paste keeps multiple lines together. |
+| Ctrl+C | Request a stop. When idle, close the session. |
+| Ctrl+O | Expand or fold finished steps. Failures stay visible. |
+| Page Up / Page Down | Scroll the conversation or the focused view. |
+| F1 / F2 / F3 | Open a recent session from the start screen. |
+| Tab or an arrow at 160 columns or wider | Focus changed files. Use Up and Down to select, Enter to read, and Esc or Tab to return. |
 
-[What belongs to Psyche Core](../docs/decisions/0035-lina-is-built-on-psyche.md)
+Use `/open ID` while idle to switch sessions. An unknown ID creates a session.
+Use `/interrupt TEXT` to interrupt work with new instructions. Wait for the
+core to confirm a stop before starting again.
+
+A permission question takes over the screen. Let go of the keys, then read
+the entire proposal with Page Down or Down. Enter refuses by default.
+Only after the last page can Tab select **Allow once** and Enter confirm it.
+Esc refuses. A revised proposal starts over. An unknown outcome means the
+action may already have happened. Allowing it could repeat the effect.
+
+The screen uses the terminal's colors. Set `NO_COLOR` to disable the input
+tint. Without a recognized `COLORFGBG` background it draws only the brackets.
+Set `PSYCHE_AMBIGUOUS_WIDTH=2` if the terminal draws ambiguous characters
+two cells wide. The terminal's input method owns unfinished composition.
+
+The [app](../apps/psyche-core/terminal/) uses the public
+[JSONL protocol](../apps/psyche-core/PROTOCOL.md) and `psyche sessions`.
+Core v1 supplies tool outcomes and exact arguments. It has no reversibility
+flag or field for refusal notes. Every action uses the same cautious default.
+The file panel reads local Git status and previews regular UTF-8 files up to
+64 KiB. Repositories with external clean filters have no preview.
+
+The [Psyche Core license](../apps/psyche-core/LICENSE) covers this app.
+Keep both [interface and Markdown notices](../docs/licenses.md) with copies.

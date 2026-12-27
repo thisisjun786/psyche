@@ -12,7 +12,7 @@ A person asks what changed in a new contract. The agent compares the two version
 2. The engine thinks or acts within them and returns its result to the core.
 3. Only what the core has checked becomes a record. When an engine stops, identity, permissions, records and unfinished work are still there, even where the product stops until the engine is back.
 
-The Psyche System has seven engines. The runtime (`agent-runtime/`) is called Icarus. The other six form two groups.
+The Psyche System has seven engines. The runtime (`crates/runtime/`) is called Icarus. The other six form two groups.
 
 | | Agent engines | Foundation engines |
 | --- | --- | --- |

@@ -33,18 +33,11 @@ LINA = (
     "docs/releases", "services/browser", "services/helper", "services/node", "services/telegram",
 )
 PATH = re.compile(r"(?<![\w.-])(?:\.{1,2}/)*((?:" + "|".join(map(re.escape, LINA)) + r")(?:/[\w.\[\]-]+)*)(?![\w-])")
-# An applied migration never changes, a recorded session is data, and these licence files and this check name LINA's files on purpose.
+# An applied migration never changes, and these licence files and this check name LINA's files on purpose.
 UNREAD = (
-    "crates/storage/postgres/migrations/", "agent-runtime/packages/coding-agent/test/fixtures/", "LICENSES/", "docs/licenses.md",
+    "crates/storage/postgres/migrations/", "LICENSES/", "docs/licenses.md",
     CROSSINGS, "scripts/ci/check_psyche_alone.py", "tests/ci/test_check_psyche_alone.py",
 )
-# The same words in another project, or an invented tree in a test.
-OTHERS = {
-    ("agent-runtime/crates/vcs/tests/worktree_clone_carry.rs", "apps/native/build"),
-    ("agent-runtime/packages/agent/src/compaction/compaction-v2-streaming.ts", "core/src/compact_remote_v2.rs"),
-    ("agent-runtime/packages/coding-agent/test/tools.test.ts", "apps/client/src"),
-    ("agent-runtime/packages/coding-agent/test/tools.test.ts", "apps/client/src/client.ts"),
-}
 
 Key = tuple[str, str]
 
@@ -68,7 +61,7 @@ def scan(root: Path) -> dict[Key, list[int]]:
         for number, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
             for match in PATH.finditer(line):
                 key = (file, match[1].rstrip("."))
-                if key[1] not in here and key not in OTHERS:
+                if key[1] not in here:
                     where.setdefault(key, []).append(number)
     return where
 
@@ -157,7 +150,7 @@ def check(root: Path, base: str | None, shrink: bool) -> int:
         print(f"{CROSSINGS}: the list only shrinks, and this is not in it at {base}: {entry(key, count)}")
     if new or more:
         print("\nPsyche works without LINA. Take what the file needs into Psyche, or let the product hand it in. In a comment, say "
-              "what the thing does instead of where LINA keeps it. A path of another project goes in OTHERS of this script.")
+              "what the thing does instead of where LINA keeps it.")
     print(f"check_psyche_alone: {found.total()} known crossing(s) in {len(found)} entries, {new.total()} new, {gone.total()} gone")
     return 1 if new or gone or more else 0
 

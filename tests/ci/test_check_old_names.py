@@ -48,11 +48,8 @@ def test_the_new_names_pass(tmp_path: Path):
         "src/a.rs": 'const Q: &str = "SELECT name FROM goals.nodes"; // lina-node polls /api/lina/node\n',
         "docs/a.md": "A LINA worker is a run in one of a node's slots. A web search engine is not ours.\n",
         "apps/a.ts": 'headers["X-Lina-Token"] = token; settings.devices?.nodes;\n',
-        "src/tool.rs": 'r.tool = \'lina-engine\'; // the stored tool name; its program is dist/psyche-agent-runtime\n',
         "docs/m.md": "The cognition engine (`cognition-engine`, Moirai) and the world engine (`world-engine`, Cradle) are "
                      "modules; Icarus is the agent runtime and Mnemosyne the storage.\n",
-        "agent-runtime/package.json": '{"name": "psyche-agent-runtime"}\n',
-        "src/run.ts": 'import { logger } from "@psyche-agent-runtime/utils"; // LINA_AGENT_RUNTIME_HOME\n',
     })
     assert proc.returncode == 0, proc.stderr
 
@@ -70,21 +67,6 @@ def test_the_new_names_pass(tmp_path: Path):
     ("use crate::work::RunId;", "module"),
     ("The memory engine keeps the pages.", "engine"),
     ("Lachesis spins the thread.", "engine"),
-    ('import { Agent } from "@oh-my-pi/pi-agent-core";', "engine package"),
-    ('import "@oh-my-pi/omptype";', "engine package"),
-    ('"name": "omp"', "engine package"),
-    ("process.env.PI_NATIVES_DIR", "engine variable"),
-    ("OMP_NATIVE_CARGO_PROFILE: ci", "engine variable"),
-    ("$LINA_AGENT_RUNTIME_HOME/state/omp", "engine state"),
-    ('path.join(state, "omp")', "engine state"),
-    ("$LINA_AGENT_RUNTIME_HOME/state/lina-engine", "engine state"),
-    ('import { logger } from "@lina-engine/utils";', "runtime package"),
-    ('{"name": "lina-engine"}', "runtime package"),
-    ("process.env.LINA_ENGINE_HOME", "runtime variable"),
-    ("LINA_ENGINE=$PWD/x cargo test", "runtime variable"),
-    ("packages/coding-agent/dist/lina-engine --version", "runtime program"),
-    ("lina-core serve --engine <lina-engine>", "runtime program"),
-    ('name="lina-engine-$VERSION-macos-arm64"', "runtime program"),
     ("Copy ${HERMES_SKILL_DIR}/templates/notes.md.", "placeholder"),
     ("echo X=1 > $HERMES_HOME/.env", "home"),
     ("cat ~/.hermes/config.yaml", "home"),
@@ -99,19 +81,6 @@ def test_an_old_name_fails_and_the_message_names_the_line(tmp_path: Path, line: 
     proc = _check(tmp_path, {"src/back.txt": f"fine\n{line}\n"})
     assert proc.returncode == 1, proc.stderr
     assert f"src/back.txt:2: old {kind} name" in proc.stderr
-
-
-def test_engine_lockfile_is_checked_and_notices_are_preserved(tmp_path: Path):
-    old = '"@oh-my-pi/pi-ai": "catalog:"'
-    proc = _check(tmp_path, {
-        "agent-runtime/bun.lock": old,
-        "agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt": old,
-        "agent-runtime/package.json": '{"name":"psyche-agent-runtime"}',
-        "agent-runtime/src/run.ts": 'import "@psyche-agent-runtime/ai";',
-    })
-    assert proc.returncode == 1
-    assert "agent-runtime/bun.lock:1: old engine package name" in proc.stderr
-    assert "1 old name(s)" in proc.stderr
 
 
 def test_an_index_name_of_the_map_is_not_an_old_store_name(tmp_path: Path):
@@ -143,7 +112,6 @@ def test_the_names_that_replaced_the_old_ones_pass(tmp_path: Path):
     proc = _check(tmp_path, {
         "src/a.rs": 'home.join("agents").join(agent); VALUES (\'goals\', $1, $2); Refusal::bad_request("invalid_tool", "x")\n',
         "src/b.md": "Copy ${LINA_SKILL_DIR}/x. A proxy judgment, the approval floor. `$LINA_HOME/.env`. Tier 3 of the plan.\n",
-        "agent-runtime/c.ts": "LLAMA_3_1_8B_HERMES_3 = 176; HERMES = 2; profiles/<name>\n",
     })
     assert proc.returncode == 0, proc.stderr
 
@@ -211,7 +179,6 @@ def test_channel_in_a_fence_or_an_api_schema_is_not_prose(tmp_path: Path):
 def test_a_listed_exception_may_use_channel_otherwise(tmp_path: Path):
     text = "The event channel.\n"
     proc = _check(tmp_path, {
-        "agent-runtime/docs/a.md": text,
         "CHANGELOG.md": text,
         "docs/ARCHITECTURE.md": text,
         "crates/storage/postgres/migrations/0379_a.sql": "-- " + text,

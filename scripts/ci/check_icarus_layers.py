@@ -65,8 +65,8 @@ def core_dependencies(root: Path, workspace: list[dict]) -> list[str]:
                     )
 
     inspect(workspace)
-    # Replay and the inherited runtime have separate workspaces. Cargo expands
-    # renamed, inherited and target-specific dependencies for each of them.
+    # For independent workspaces such as replay, Cargo expands
+    # renamed, inherited and target-specific dependencies.
     for directory, children, files in os.walk(root):
         here = Path(directory)
         children[:] = [d for d in children if d not in {".git", "target", "node_modules"} and here / d not in cores]

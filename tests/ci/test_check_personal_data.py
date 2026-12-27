@@ -64,7 +64,7 @@ def test_examples_and_program_names_pass(text: str):
 
 @pytest.mark.parametrize("file", [
     "LICENSES/vendor.txt", "pkg/LICENSE.md", "NOTICE", "pkg/NOTICE.txt",
-    "agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt", "TEST-DATA-NOTICES.txt",
+    "pkg/THIRD-PARTY-NOTICES.txt", "TEST-DATA-NOTICES.txt",
 ])
 def test_only_email_is_allowed_in_licence_text(file: str):
     Path(file).parent.mkdir(parents=True, exist_ok=True)

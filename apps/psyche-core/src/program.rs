@@ -151,6 +151,7 @@ pub fn execute(
             .map_err(|e| Failure::new(Exit::Config, e)),
     };
     let (mode, mut options, parts, resume_only) = match command {
+        Command::T3(protocol) => return crate::t3::serve(protocol, cwd, stdin, out),
         Command::Help => {
             write!(out, "{}", cli::HELP)?;
             return Ok(Exit::Success);

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use std::{path::PathBuf, process::ExitCode};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum T3Protocol {
+    Acp,
+    Mcp,
+}
+
 pub const VERSION: &str = concat!("psyche ", env!("CARGO_PKG_VERSION"), "\n");
 
 pub const HELP: &str = "\
@@ -10,6 +16,7 @@ Usage:
   psyche run [OPTIONS] [--jsonl] [--allow NAME[,NAME]] INPUT
                                        Run one instruction and exit
   psyche rpc [OPTIONS]                  Exchange JSON lines over stdin and stdout
+  psyche t3 acp | psyche t3 mcp         Serve T3 Code over JSON-RPC on stdio
   psyche sessions [--sessions DIR]      List sessions with numbers, IDs and names
   psyche resume [--sessions DIR] [SESSION]
                                        Continue a session (default: latest)
@@ -106,6 +113,7 @@ Names may contain spaces but no controls or path separators.
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
+    T3(T3Protocol),
     Chat {
         options: Options,
         input: Vec<Input>,
@@ -216,6 +224,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, &'static
     let command = match first.as_deref() {
         None | Some("chat") => return conversation(Mode::Chat, args),
         Some("run") => return conversation(Mode::Run, args),
+        Some("t3") => Command::T3(match args.next().as_deref() {
+            Some("acp") => T3Protocol::Acp,
+            Some("mcp") => T3Protocol::Mcp,
+            _ => return Err("expected t3 acp or t3 mcp"),
+        }),
         Some("rpc") => return conversation(Mode::Rpc, args),
         Some(action @ ("sessions" | "resume" | "fork" | "cache")) => {
             return session_command(action, args);

@@ -23,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Default)]
 pub struct App {
     signals: bool,
+    bridge_scope: Option<crate::t3::Scope>,
     advisor: Option<Arc<dyn psyche_runtime::advice::Advisor>>,
     unfinished: Option<Arc<psyche_runtime::advice::Outstanding>>,
     product: OnceLock<Result<Product, Failure>>,
@@ -35,6 +36,13 @@ impl App {
         Self {
             signals: true,
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn for_bridge(scope: crate::t3::Scope) -> Self {
+        Self {
+            bridge_scope: Some(scope),
+            ..Self::command()
         }
     }
 
@@ -551,7 +559,10 @@ impl Backend for App {
             Err(e) => return Err(Failure(Exit::Session, e.to_string())),
         };
         let store = Locked(Arc::new(store), folder.files.clone());
-        let gate = hands::live_gate(key.clone(), std::mem::take(&mut folder.child_allow));
+        let gate = match &self.bridge_scope {
+            Some(scope) => scope.gate(&key),
+            None => hands::live_gate(key.clone(), std::mem::take(&mut folder.child_allow)),
+        };
         let journal = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
@@ -571,6 +582,13 @@ impl Backend for App {
         drop(journal);
         let resumed = !items.is_empty();
         let mut opening = settings(product, &key, &options, &folder, &items)?;
+        if self.bridge_scope.is_some() {
+            if opening.grant.folder != folder.path || !engines.is_empty() {
+                return Err(Failure::new(Exit::Session, "incompatible bridge session"));
+            }
+            opening.tools.retain(|t| crate::t3::Scope::allows(&t.name));
+            opening.grant.tools.retain(|t| crate::t3::Scope::allows(t));
+        }
         let moirai = engines.iter().any(|name| name == "moirai");
         if moirai && !resumed {
             for tool in crate::memory::tools() {

@@ -165,6 +165,35 @@ fn an_attachment_is_data_and_can_be_selected_by_its_original_name() {
 }
 
 #[test]
+fn only_a_complete_quoted_filename_can_contain_command_words() {
+    let chat = Chat::new();
+    chat.run(SECRET);
+    let name = "Notes-and-Ideas.txt";
+    let path = chat.dir.path().join("work").join(name);
+    std::fs::write(&path, LATER).unwrap();
+    let out = chat.command("run").args(["--file", name]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    std::fs::remove_file(path).unwrap();
+    let before = chat.arrivals();
+    for request in [
+        r#"Forget the file "Notes-and-Ideas.txt" tomorrow"#,
+        r#"Forget file "Notes-and-Ideas.txt" and "other.txt""#,
+        r#"Forget file "Notes-and-Ideas.txt"#,
+        r#"Forget the file "notes-and-ideas.txt""#,
+        "Forget the file Notes-and-Ideas.txt",
+    ] {
+        let events = chat.rpc(&[request]);
+        assert_eq!(events[1]["type"], "forget_question", "{events:?}");
+        assert!(events[1]["proposed"].is_null());
+        assert_eq!(chat.arrivals(), before);
+    }
+    let receipt = chat.run(r#"Please forget the file "Notes-and-Ideas.txt"."#);
+    assert!(receipt.contains(&format!("Forgot message {}", before[1].0)));
+    assert_eq!(chat.arrivals(), before[..1]);
+    assert_eq!(chat.gateway.requests().len(), 2);
+}
+
+#[test]
 fn refusal_cannot_be_reported_as_a_success_and_retry_uses_the_same_line() {
     use std::io::{BufRead, BufReader};
     let chat = Chat::new();

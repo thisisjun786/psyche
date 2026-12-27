@@ -363,6 +363,8 @@ Changing a file never edits earlier instructions. Use
 
 Core matches words in your available messages in this session, or the
 recorded name of a file you supplied. It never opens the file to forget it.
+Use double quotes for a filename containing command words, as in
+`Forget the file "notes-and-ideas.txt"`. Match the original capitalization.
 An exact match withdraws the entire message. With multiple matches, Core
 lists the message numbers and proposes the latest one. Only an immediate
 “yes” confirms that proposal. A topic or file selected from a combined message also requires

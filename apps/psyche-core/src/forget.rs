@@ -90,6 +90,26 @@ pub(crate) fn parse(input: &str) -> Option<Target> {
     if rest.starts_with("to ") {
         return None;
     }
+    // Only the command prefix is ASCII and case-insensitive. Look up the
+    // original spelling, even when lowercasing changes the name's byte length.
+    let file = rest
+        .strip_prefix("the file ")
+        .or_else(|| rest.strip_prefix("file "))
+        .map(|suffix| input[lower.len() - suffix.len()..].trim());
+    if let Some(name) = file
+        && name.contains('"')
+    {
+        // The closing quote must end the command. A condition or second
+        // target outside the quotes never authorizes a withdrawal.
+        return Some(
+            match name.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                Some(literal) if !literal.is_empty() && !literal.contains('"') => {
+                    Target::File(literal.to_owned())
+                }
+                _ => Target::Unclear,
+            },
+        );
+    }
     if words(rest).any(|word| {
         matches!(
             word,
@@ -109,15 +129,7 @@ pub(crate) fn parse(input: &str) -> Option<Target> {
     }) {
         return Some(Target::Unclear);
     }
-    if let Some(file) = rest
-        .strip_prefix("the file ")
-        .or_else(|| rest.strip_prefix("file "))
-    {
-        // A file system can distinguish names differing only in case.
-        let name = input
-            .get(lower.len() - file.len()..)
-            .unwrap_or("")
-            .trim_matches('"');
+    if let Some(name) = file {
         return Some(if name.is_empty() {
             Target::Unclear
         } else {

@@ -276,7 +276,6 @@ struct GatedTools {
     next: AtomicU64,
     gate_tool: Option<&'static str>,
     started: Arc<Notify>,
-    release: Arc<Notify>,
 }
 
 impl GatedTools {
@@ -285,7 +284,6 @@ impl GatedTools {
             next: 1.into(),
             gate_tool: None,
             started: Arc::new(Notify::new()),
-            release: Arc::new(Notify::new()),
         })
     }
     fn gated(name: &'static str) -> Arc<Self> {
@@ -293,7 +291,6 @@ impl GatedTools {
             next: 1.into(),
             gate_tool: Some(name),
             started: Arc::new(Notify::new()),
-            release: Arc::new(Notify::new()),
         })
     }
 }
@@ -302,7 +299,6 @@ struct ToolRun {
     id: Identity,
     gated: bool,
     started: Arc<Notify>,
-    release: Arc<Notify>,
     output: String,
 }
 
@@ -319,12 +315,11 @@ impl Running for ToolRun {
     fn finish(&mut self) -> BoxFuture<'_, ActResult> {
         let gated = self.gated;
         let started = self.started.clone();
-        let release = self.release.clone();
         let output = self.output.clone();
         Box::pin(async move {
             if gated {
-                started.notify_waiters();
-                release.notified().await;
+                started.notify_one();
+                std::future::pending::<()>().await;
             }
             ActResult::Completed(output)
         })
@@ -347,7 +342,6 @@ impl Tools for GatedTools {
         let tool = begun.call().tool.clone();
         let gated = self.gate_tool == Some(tool.as_str());
         let started = self.started.clone();
-        let release = self.release.clone();
         Box::pin(async move {
             Ok(Box::new(ToolRun {
                 id: Identity {
@@ -357,7 +351,6 @@ impl Tools for GatedTools {
                 },
                 gated,
                 started,
-                release,
                 output: format!("ok:{tool}"),
             }) as Box<dyn Pending>)
         })

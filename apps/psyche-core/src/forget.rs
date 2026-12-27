@@ -286,11 +286,11 @@ pub(crate) fn receipt(id: u64, seq: u64, result: Result<(), psyche_runtime::Erro
             id: Some(id),
             run: None,
             code: "withdrawal_unconfirmed".into(),
-            cause: concat!(
-                "Withdrawal was not confirmed. Some work may be pending. ",
-                "Reopen this session and check /history before retrying."
-            )
-            .into(),
+            cause: format!(
+                "Withdrawal of message {seq} was not confirmed. Some work may be pending. \
+                 Check /history before retrying. To finish an interrupted deletion offline, \
+                 run 'Forget message {seq}' in this session."
+            ),
         },
     }
 }

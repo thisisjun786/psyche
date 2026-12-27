@@ -387,3 +387,43 @@ fn a_local_withdrawal_needs_no_gateway_and_never_restarts_work() {
     assert!(chat.arrivals().is_empty());
     assert_eq!(chat.gateway.requests().len(), 1);
 }
+
+#[test]
+fn an_offline_retry_finishes_a_sweep_interrupted_by_a_busy_fork() {
+    let chat = Chat::new();
+    chat.run(SECRET);
+    let seq = chat.arrivals()[0].0;
+    let out = support::binary()
+        .env("PSYCHE_HOME", chat.dir.path())
+        .args(["fork", "case", "branch"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let db = Sessions::at(chat.dir.path().join("sessions"));
+    let branch = SessionKey {
+        owner: Owner::new("psyche", "local", "core").unwrap(),
+        name: "branch".into(),
+    };
+    let store = db.resume(&branch).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _writer = rt
+        .block_on(psyche_record::Store::open(&store, branch.clone()))
+        .unwrap();
+    let out = chat
+        .command("run")
+        .args(["--jsonl", FORGET])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("withdrawal_unconfirmed"));
+    drop(store);
+    assert!(
+        chat.run(&format!("Forget message {seq}"))
+            .contains("Forgot message")
+    );
+    let store = db.resume(&branch).unwrap();
+    let opened = rt
+        .block_on(psyche_record::Store::open(&store, branch))
+        .unwrap();
+    assert!(opened.lines.iter().all(|l| !l.0.contains("4829")));
+}

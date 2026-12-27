@@ -418,6 +418,28 @@ impl Backend for App {
         if let Some(last) = items.last() {
             session.enter_run(&key, last.run, &gate).map_err(storage)?;
         }
+        let items = session.items().map_err(storage)?;
+        // An interrupted sweep has already hidden the line from normal
+        // selection. Only the exact number and its own durable marker can
+        // authorize retrying that same withdrawal.
+        if let Some(crate::forget::Target::Sequence(seq)) = crate::forget::parse(text)
+            && let Some(item) = items
+                .iter()
+                .find(|i| i.seq == seq && matches!(i.event, Entry::Words(_)))
+        {
+            let source = session.line_source(item, 0);
+            if items
+                .iter()
+                .any(|i| matches!(&i.event, Entry::Withdrawn { source: s } if *s == source))
+            {
+                let result = rt.block_on(psyche_runtime::forget_message(
+                    &mut session,
+                    seat.as_ref(),
+                    seq,
+                ));
+                return Ok(crate::forget::receipt(1, seq, result));
+            }
+        }
         let mut requests = Requests::default();
         requests.files.restore(session.read()).map_err(storage)?;
         match requests

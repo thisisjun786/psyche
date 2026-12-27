@@ -424,3 +424,65 @@ async fn forgetting_a_fork_only_line_protects_late_replies_in_the_requesting_ses
             .all(|l| !l.0.contains(OLD))
     );
 }
+
+#[tokio::test]
+async fn a_split_echo_is_erased_without_changing_user_words_or_recovery_state() {
+    let dir = Folder::new("purge-split");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let seq = say(&mut s, 2, "StillRunning").await - 1;
+    let source = s.line_source(s.items().unwrap().iter().find(|i| i.seq == seq).unwrap(), 0);
+    let later = say(&mut s, 3, "Explain StillRunning tomorrow").await - 1;
+    s.record(Entry::Answer {
+        request: 2,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![
+                Block::Text("It said Still".into()),
+                Block::Text("Running.".into()),
+            ],
+            end: Some(Stop::Done),
+            native_stop: None,
+        },
+    })
+    .await
+    .unwrap();
+    s.record(Entry::Ended {
+        why: "StillRunning".into(),
+        answer: Some("It said StillRunning.".into()),
+    })
+    .await
+    .unwrap();
+    s.record(Entry::Withdrawn {
+        source: source.clone(),
+    })
+    .await
+    .unwrap();
+    s.purge_withdrawals(&[source]).await.unwrap();
+    drop(s);
+    let reopened = resume(&db, &key()).await;
+    let items = reopened.items().unwrap();
+    assert!(items.iter().any(|i| i.seq == later
+        && matches!(&i.event,
+        Entry::Words(m) if m.text == "Explain StillRunning tomorrow")));
+    assert!(items.iter().any(|i| matches!(&i.event,
+        Entry::Ended { why, answer: Some(a) } if why == "StillRunning" && !a.contains("StillRunning"))));
+    let answer = items
+        .iter()
+        .find_map(|i| match &i.event {
+            Entry::Answer {
+                request: 2, answer, ..
+            } => Some(answer),
+            _ => None,
+        })
+        .unwrap();
+    let visible: String = answer
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(visible, format!("It said {WITHDRAWN}."));
+}

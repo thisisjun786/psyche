@@ -103,9 +103,11 @@ pub async fn forget_message<S: Store>(
         .find(|i| i.seq == seq && matches!(i.event, Entry::Words(_)))
         .ok_or(Error::Invalid("User message unavailable."))?;
     let source = session.line_source(item, 0);
-    seat.withdraw_source(&source.id)
-        .await
-        .map_err(|e| Error::Failure(e.0))?;
+    if !crate::host::history::known(session.items()?).contains(&source) {
+        seat.withdraw_source(&source.id)
+            .await
+            .map_err(|e| Error::Failure(e.0))?;
+    }
     record(session, seat, Some(source), &[]).await?;
     purge(session, seat).await?;
     Ok(())
@@ -126,14 +128,14 @@ async fn record<S: Store>(
     affected.dedup();
     let mut fallen = crate::host::fallen(seat, &affected)
         .await
-        .map_err(|e| Error::Failure(e.0))?;
+        .map_err(|_| Error::Failure(Error::SOURCE_CHECK_FAILED.into()))?;
     // The first arrival in a child is the delegated task. Treat it as
     // one sourced line, just like a note that cites several sources.
     if !task_sources.is_empty()
         && let Some(task) = items.iter().find(|i| matches!(i.event, Entry::Words(_)))
         && !crate::host::fallen(seat, task_sources)
             .await
-            .map_err(|e| Error::Failure(e.0))?
+            .map_err(|_| Error::Failure(Error::SOURCE_CHECK_FAILED.into()))?
             .is_empty()
     {
         let line = session.line_source(task, 0);

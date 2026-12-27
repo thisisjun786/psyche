@@ -20,7 +20,7 @@ pub const WITHDRAWN: &str = "[withdrawn by the user]";
 /// Retain only a length and a digest for matching later verbatim copies.
 /// This is a comparison token, not a guarantee against guessing short inputs.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct Copies(BTreeSet<(usize, [u8; 32], bool)>);
+pub(crate) struct Copies(BTreeSet<(usize, [u8; 32])>);
 
 impl Copies {
     pub(crate) fn read(lines: &[Json]) -> Result<Self, StoreError> {
@@ -35,34 +35,29 @@ impl Copies {
         )
     }
 
-    fn remember(&mut self, text: &str, derived: bool) {
+    fn remember(&mut self, text: &str) {
         if !text.is_empty() && text != WITHDRAWN {
-            self.0
-                .insert((text.len(), Sha256::digest(text).into(), derived));
+            self.0.insert((text.len(), Sha256::digest(text).into()));
         }
     }
 
     // A quoted sentence can be shorter than the arrival containing it.
     // Match fragments in replies and tools, never in independent evidence.
     fn remember_message(&mut self, text: &str) {
-        self.remember(text, false);
+        self.remember(text);
         for sentence in text.split(['.', '!', '?', '\n']) {
             let part = sentence.trim();
             if part != text && part.len() >= 8 && part.split_whitespace().nth(1).is_some() {
-                self.remember(part, true);
+                self.remember(part);
             }
         }
     }
 
     fn spans(&self, text: &str) -> Vec<(usize, usize)> {
-        self.matches(text, false)
-    }
-
-    fn matches(&self, text: &str, independent: bool) -> Vec<(usize, usize)> {
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let mut spans = Vec::new();
-        for &(size, digest, derived) in &self.0 {
-            if size == 0 || size > text.len() || (independent && derived) {
+        for &(size, digest) in &self.0 {
+            if size == 0 || size > text.len() {
                 continue;
             }
             for (start, _) in text
@@ -223,22 +218,59 @@ impl Copies {
         true
     }
 
+    // History joins text blocks. Apply matches across those boundaries too,
+    // keeping the block positions that identify independently sourced parts.
+    fn scrub_split_text(&self, answer: &mut Answer) {
+        let mut displayed = answer.clone();
+        crate::past::visible(&mut displayed);
+        let mut joined = String::new();
+        let mut boundaries = Vec::new();
+        for block in &displayed.blocks {
+            if let Block::Text(text) = block {
+                if !joined.is_empty() {
+                    boundaries.push(joined.len());
+                }
+                joined.push_str(text);
+            }
+        }
+        if boundaries.is_empty() {
+            return;
+        }
+        let spans = self.spans(&joined);
+        if !spans
+            .iter()
+            .any(|&(start, end)| boundaries.iter().any(|&b| start < b && b < end))
+        {
+            return;
+        }
+        let mut offset = 0;
+        for block in &mut displayed.blocks {
+            let Block::Text(text) = block else { continue };
+            let next = offset + text.len();
+            for &(start, end) in spans.iter().rev() {
+                if start < next && offset < end {
+                    let range = start.saturating_sub(offset)..end.min(next) - offset;
+                    text.replace_range(range, if start >= offset { WITHDRAWN } else { "" });
+                }
+            }
+            offset = next;
+        }
+        // Never retain or edit signed bytes containing a fragment.
+        answer.blocks = displayed.blocks;
+    }
+
     pub(super) fn scrub(&self, event: &mut Entry) {
         if self.0.is_empty() {
             return;
         }
-        let independent = !matches!(event, Entry::Note(_, n) if n.from.is_empty());
         match event {
-            // A later personal instruction or a separately supported note
-            // can establish the same fact as a discarded inference. Only
-            // match the withdrawn original in such independent evidence.
-            Entry::Words(Message { text, .. }) | Entry::Note(_, Note { text, .. }) => {
-                let spans = self.matches(text, independent);
-                if !spans.is_empty() {
-                    self.replace(text, &spans);
-                }
+            // An independent user message or sourced note can have identical
+            // wording. The journal removes them only by their source identity.
+            Entry::Note(_, n) if n.from.is_empty() => {
+                self.redact(&mut n.text);
             }
             Entry::Answer { answer, .. } => {
+                self.scrub_split_text(answer);
                 for block in &mut answer.blocks {
                     match block {
                         Block::Text(t) | Block::Result { text: t, .. } => {
@@ -277,7 +309,6 @@ impl Copies {
             }
             Entry::Shortened(s) => {
                 self.redact(&mut s.summary);
-                self.redact(&mut s.reason);
                 for note in &mut s.notes {
                     self.redact(&mut note.text);
                 }
@@ -285,11 +316,10 @@ impl Copies {
             Entry::RebuildProgress { summary, .. } => {
                 self.redact(summary);
             }
-            Entry::Ended { answer, why } => {
-                self.redact(why);
-                if let Some(text) = answer {
-                    self.redact(text);
-                }
+            Entry::Ended {
+                answer: Some(text), ..
+            } => {
+                self.redact(text);
             }
             Entry::Retrying { reason, .. }
             | Entry::ModelChanged { reason, .. }

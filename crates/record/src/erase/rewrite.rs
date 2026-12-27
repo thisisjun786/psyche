@@ -63,7 +63,7 @@ impl Snapshot {
                 }
                 Entry::Note(_, n) => {
                     if mark(&line) {
-                        copies.remember(&n.text, false);
+                        copies.remember(&n.text);
                     }
                     std::slice::from_ref(n)
                 }
@@ -79,17 +79,17 @@ impl Snapshot {
                                 item.revision,
                             ))
                         {
-                            copies.remember(text, false);
+                            copies.remember(text);
                         }
                     }
                     continue;
                 }
                 Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } if mark(&line) => {
-                    copies.remember(text, false);
+                    copies.remember(text);
                     continue;
                 }
                 Entry::ChildSettled(child) if mark(&line) => {
-                    copies.remember(&child.result, false);
+                    copies.remember(&child.result);
                     continue;
                 }
                 Entry::Shortened(s) => {
@@ -112,7 +112,7 @@ impl Snapshot {
                     lost |= mark(source);
                 }
                 if lost {
-                    copies.remember(&note.text, true);
+                    copies.remember(&note.text);
                 }
             }
         }
@@ -127,6 +127,11 @@ impl Snapshot {
         // a fork. Its marker alone cannot catch a reply after restart.
         let mut changed =
             requesting && !self.markers.is_empty() && Copies::read(&self.lines)? != *copies;
+        let child = self
+            .journal
+            .items
+            .first()
+            .is_some_and(|item| matches!(&item.event, Entry::Opened(o) if o.parent.is_some()));
         let mut results = BTreeMap::new();
         let mut invalid = BTreeSet::new();
         for (index, line) in self.lines.iter_mut().enumerate() {
@@ -150,6 +155,9 @@ impl Snapshot {
                 }
                 match &mut item.event {
                     Entry::Words(m) if self.losses.contains_key(&seq) => m.text = WITHDRAWN.into(),
+                    Entry::Words(m) if child => {
+                        copies.redact(&mut m.text);
+                    }
                     Entry::Note(_, n) if self.losses.contains_key(&seq) => {
                         n.text.clear();
                         // Keep only the tombstone needed by replay and Past.

@@ -143,11 +143,11 @@ impl Reader<'_> {
             return None;
         }
         self.line(PRODUCT, "name", &product.name);
-        self.check_version(&product.made_for);
+        self.check_version(&product.made_for)?;
         Some(product)
     }
 
-    fn check_version(&mut self, made_for: &Version) {
+    fn check_version(&mut self, made_for: &Version) -> Option<()> {
         let running = self.running;
         if let Some(remedy) = misfit(made_for, running) {
             self.startup = StartupError::Incompatible(running.clone());
@@ -155,7 +155,9 @@ impl Reader<'_> {
                 PRODUCT,
                 format!("made_for is {made_for}, and the running version is {running}: {remedy}"),
             );
+            return None;
         }
+        Some(())
     }
 
     fn world(&mut self) -> Option<Setting> {
@@ -321,8 +323,22 @@ impl Reader<'_> {
     fn yaml<T: DeserializeOwned>(&mut self, file: &str) -> Option<T> {
         let text = self.text(file)?;
         // Broken YAML gets its error from the second reading, which names the line.
-        let parsed = serde_norway::from_str::<Value>(&text);
-        if let Ok(value) = &parsed {
+        if let Ok(value) = &serde_norway::from_str::<Value>(&text) {
+            // A newer product can use names reserved by this release. Read
+            // its header before applying this release's field and duty rules.
+            if file == PRODUCT {
+                if let Some(format) = value.get("format").and_then(Value::as_str)
+                    && format != FORMAT
+                {
+                    self.refuse_format(format);
+                    return None;
+                }
+                if let Some(version) = value.get("made_for").and_then(Value::as_str)
+                    && let Ok(made_for) = Version::parse(version)
+                {
+                    self.check_version(&made_for)?;
+                }
+            }
             // A duty gets an answer of its own, not only "unknown field".
             if let Some(named) = duty_named(value) {
                 self.fault(
@@ -341,23 +357,6 @@ impl Reader<'_> {
         match serde_norway::from_str(&text) {
             Ok(value) => Some(value),
             Err(error) => {
-                // Newer products can add fields or features the current
-                // reader cannot decode. Still diagnose their version.
-                if file == PRODUCT
-                    && let Ok(value) = parsed
-                {
-                    if let Some(format) = value.get("format").and_then(Value::as_str)
-                        && format != FORMAT
-                    {
-                        self.refuse_format(format);
-                        return None;
-                    }
-                    if let Some(version) = value.get("made_for").and_then(Value::as_str)
-                        && let Ok(made_for) = Version::parse(version)
-                    {
-                        self.check_version(&made_for);
-                    }
-                }
                 self.fault(file, error.to_string());
                 None
             }

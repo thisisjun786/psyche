@@ -298,6 +298,19 @@ pub(super) fn brief(setting: &Setting, life: &Life, agent: &str) -> Value {
     json!({"always": always, "recent": recent(life, agent)})
 }
 
+/// A single reconsideration can be triggered by many simultaneous letters.
+/// Keep all original records and show the newest details within the brief's limit.
+pub(super) fn news<'a>(life: &'a Life, agent: &str, about: &[Seq]) -> Vec<&'a Known> {
+    let mut shown: Vec<_> = history(life, agent)
+        .iter()
+        .rev()
+        .filter(|k| about.contains(&k.seq))
+        .take(LIMIT)
+        .collect();
+    shown.reverse();
+    shown
+}
+
 pub(super) fn recent<'a>(life: &'a Life, agent: &str) -> Vec<&'a Known> {
     let mut recent = Vec::new();
     let mut days = usize::from(life.days.get(agent).is_some_and(|d| d.awake));

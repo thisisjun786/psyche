@@ -254,17 +254,21 @@ fn first_morning(setting: &Setting, seat: &mut Pages) -> (Living, Step, contract
     }
 }
 
-fn received(setting: &Setting, text: &str, to: &[&str]) -> Pages {
+fn incoming(setting: &Setting, seq: Seq, source: &str, text: &str, to: &[&str]) -> Record {
     let post = Body::In(In {
-        source: "post".into(),
+        source: source.into(),
         revision: 1,
         author: "visitor".into(),
         to: to.iter().map(|s| s.to_string()).collect(),
         text: text.into(),
         at: setting.begin,
     });
+    record(seq, &format!("in/{source}@1"), setting.begin, &post)
+}
+
+fn received(setting: &Setting, text: &str, to: &[&str]) -> Pages {
     Pages {
-        rows: vec![record(1, "in/post@1", setting.begin, &post)],
+        rows: vec![incoming(setting, 1, "post", text, to)],
         done: vec![1],
         ..Pages::default()
     }
@@ -502,6 +506,12 @@ fn resume_meeting(letter: &str) {
     let noon = at(0, 12, 0);
     let back = At(at(7, 12, 0));
     let mut pages = received(&s, letter, &["kite"]);
+    // The other participant received the proposed aim independently. A
+    // ledger-generated agreement repeating it must not block the close.
+    pages
+        .rows
+        .push(incoming(&s, 2, "other", "Chart the bay.", &["reed"]));
+    pages.done.push(2);
     let tick = Body::Tick(Tick {
         at: noon,
         verdicts: vec![],
@@ -513,8 +523,8 @@ fn resume_meeting(letter: &str) {
             sought_by: Some("kite".into()),
         }],
     });
-    pages.rows.push(record(2, "tick", noon, &tick));
-    pages.done.push(2);
+    pages.rows.push(record(3, "tick", noon, &tick));
+    pages.done.push(3);
     let restart = |pages: &Pages| Living::new(s.clone(), Arc::new(pages.clone())).unwrap();
     let Some(Todo::Ready(step, proposals)) =
         block(restart(&pages).next(&s.owner, At(noon))).unwrap()
@@ -565,7 +575,7 @@ fn resume_meeting(letter: &str) {
     let seen: serde_json::Value = serde_json::from_str(&runs.first.input).unwrap();
     assert_eq!(seen["turns"].as_array().unwrap().len(), 2);
     assert_eq!(seen["agreed"][0]["aim"], "Chart the bay.");
-    let scene = "They agreed to chart the bay.";
+    let scene = "They agreed to map the inlet.";
     let answers = [
         Json(json!({"what":scene}).to_string()),
         Json(json!({"manner":null,"told":["Private words."],"heard":[],"matters":{"held":[],"new":[]}}).to_string()),
@@ -709,12 +719,13 @@ fn bedtime_protects_even_a_post_from_outside_in_the_characters_own_name() {
 fn two_letters_cannot_be_spliced_into_a_new_event() {
     let s = setting();
     let mut pages = received(&s, "Go find the silver compass", &["reed"]);
-    let mut second = received(&s, "behind pier three in the morning", &["reed"])
-        .rows
-        .remove(0);
-    second.seq = 2;
-    second.key.0 = "in/second@1".into();
-    pages.rows.push(second);
+    pages.rows.push(incoming(
+        &s,
+        2,
+        "second",
+        "behind pier three in the morning",
+        &["reed"],
+    ));
     pages.done.push(2);
     let (living, step, runs) = first_morning(&s, &mut pages);
     assert!(
@@ -736,4 +747,67 @@ fn two_letters_cannot_be_spliced_into_a_new_event() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn large_mailboxes_keep_the_originals_but_bound_each_request() {
+    let s = setting();
+    let wake = Due::Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+    };
+    let mut life = Life::start(&s);
+    for seq in 1..=1000 {
+        life.posts.insert(
+            seq,
+            crate::life::ledger::Post {
+                author: "visitor".into(),
+                text: format!("Post {seq}."),
+                at: seq,
+                source: Some((format!("post-{seq}"), 1)),
+                comments: vec![],
+                read_by: Default::default(),
+            },
+        );
+        life.known.entry("reed".into()).or_default().push(Known {
+            seq: 1000 + seq,
+            event: 1000 + seq,
+            how: How::Told {
+                by: "visitor".into(),
+            },
+            occurred: seq,
+            learned: seq,
+            with: vec![],
+            place: None,
+            what: format!("Letter {seq}."),
+        });
+    }
+    let minds = vec!["reed".into()];
+    let morning = super::outside_words(&life, &wake, &minds);
+    assert_eq!(morning.len(), 128 + 24);
+    assert!(morning.contains_key(&1) && !morning.contains_key(&25));
+    for id in 1..=24 {
+        life.posts
+            .get_mut(&id)
+            .unwrap()
+            .read_by
+            .insert("reed".into());
+    }
+    let second = super::outside_words(&life, &wake, &minds);
+    assert!(!second.contains_key(&1) && second.contains_key(&25));
+    let due = Due::Rethink {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 8, 0),
+        about: (1001..=2000).collect(),
+    };
+    let news = super::outside_words(&life, &due, &minds);
+    assert_eq!(news.len(), 128);
+    let requests = crate::life::day::ask(&s, &life, &due, &[]).unwrap();
+    let input: serde_json::Value = serde_json::from_str(&requests.first.input).unwrap();
+    assert_eq!(input["news"].as_array().unwrap().len(), news.len());
+    assert_eq!(input["news"][0]["seq"], 1873);
+    assert_eq!(life.known["reed"].len(), 1000);
+    assert_eq!(life.posts.len(), 1000);
 }

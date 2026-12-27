@@ -325,7 +325,7 @@ impl Living {
             if !notes.is_empty() {
                 let mut written =
                     serde_json::to_value(&body).map_err(|e| WorkerError(e.to_string()))?;
-                omit_ids(&mut written);
+                omit_ledger_fields(&mut written);
                 if memory::copied(&written, &notes, &[]) {
                     return Err(WorkerError(memory::REASON.into()));
                 }
@@ -336,15 +336,25 @@ impl Living {
     }
 }
 
-/// Identifiers come from the setting or the ledger. A letter naming both
-/// participants must not block every turn carrying their meeting key.
-fn omit_ids(value: &mut Value) {
+/// Check new prose only. Keys, accepted agreements, the old step in a
+/// rewording and scheduled attempts all come from existing records.
+fn omit_ledger_fields(value: &mut Value) {
     match value {
         Value::Object(fields) => {
+            if fields.get("plan").is_some_and(Value::is_string) {
+                // A moved offer reuses its aim. Dated attempts take their text
+                // from the plan, whose new wording is checked separately.
+                fields.remove("aim");
+                if fields.contains_key("with") {
+                    fields.remove("what");
+                }
+            }
             fields.retain(|key, _| {
                 !matches!(
                     key.as_str(),
                     "kind"
+                        | "agreed"
+                        | "step"
                         | "agent"
                         | "agents"
                         | "meeting"
@@ -357,9 +367,9 @@ fn omit_ids(value: &mut Value) {
                         | "sought_by"
                 )
             });
-            fields.values_mut().for_each(omit_ids);
+            fields.values_mut().for_each(omit_ledger_fields);
         }
-        Value::Array(items) => items.iter_mut().for_each(omit_ids),
+        Value::Array(items) => items.iter_mut().for_each(omit_ledger_fields),
         _ => {}
     }
 }
@@ -410,13 +420,7 @@ fn outside_words<'a>(life: &'a Life, due: &Due, minds: &[AgentId]) -> BTreeMap<S
     for agent in minds {
         let mut shown = known::recent(life, agent);
         if let Due::Rethink { about, .. } = due {
-            shown.extend(
-                life.known
-                    .get(agent)
-                    .into_iter()
-                    .flatten()
-                    .filter(|k| about.contains(&k.seq)),
-            );
+            shown.extend(known::news(life, agent, about));
         }
         for k in shown {
             match k.how {

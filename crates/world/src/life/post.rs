@@ -81,6 +81,9 @@ pub(super) fn unread(life: &Life, agent: &str) -> Vec<Seq> {
     timeline(life, 0)
         .into_iter()
         .filter(|(_, post)| post.author != agent && !post.read_by.contains(agent))
+        // One morning has room for 24 comments. Later posts stay unread
+        // until the next waking, in their original publication order.
+        .take(24)
         .map(|(seq, _)| seq)
         .collect()
 }

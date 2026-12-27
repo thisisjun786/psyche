@@ -5,7 +5,7 @@ use psyche_outlets::{
     commit::Commit,
     past::{By, Past, What},
 };
-use psyche_record::{Entries, Sessions};
+use psyche_record::{Entries, Sessions, SummaryPage};
 use psyche_seat_pg::{Journal, PostgresSeat, local_config};
 use psyche_storage::recovery::Ledger;
 use psyche_types::{Entry, Owner, SessionKey};
@@ -20,6 +20,7 @@ use std::{
 
 pub const PRIVATE: &str = "My locker number is 839271";
 pub const KEPT: &str = "The orchard is in Bristol";
+const CARD: &str = "The visitor prefers the west lockers.";
 const FORGET: &str = "Forget the message where I told you my locker number.";
 const DIR: &str = "PSYCHE_RECOVERY_DIR";
 const CHECKPOINT: &str = "PSYCHE_RECOVERY_CHECKPOINT";
@@ -139,6 +140,7 @@ impl<'a> Core<'a> {
             .find(|item| matches!(&item.event, Entry::Words(m) if m.text.contains(PRIVATE)))
             .unwrap()
             .seq;
+        self.trace(true);
         self.remember().await;
         seq
     }
@@ -214,6 +216,81 @@ impl<'a> Core<'a> {
                 assert!(!request.to_string().contains("839271"));
             }
         }
+    }
+
+    fn trace(&self, present: bool) {
+        let trace = self.entries("source").summary_trace();
+        let latest = trace.latest().unwrap();
+        assert_eq!(latest.text.contains("839271"), present);
+        let mut found = false;
+        let mut todo = vec![latest.id];
+        while let Some(id) = todo.pop() {
+            match trace.expand(id, 0, usize::MAX).unwrap() {
+                SummaryPage::Summaries(nodes) => {
+                    for node in nodes {
+                        if !present {
+                            assert!(!node.text.contains("839271"));
+                        }
+                        todo.push(node.id);
+                    }
+                }
+                SummaryPage::Messages(items) => {
+                    found |= items.iter().any(
+                        |item| matches!(&item.event, Entry::Words(m) if m.text.contains("839271")),
+                    );
+                }
+            }
+        }
+        assert_eq!(found, present);
+    }
+
+    // A host can render an inference in different words on a private peer card.
+    // Bind it to the same actual sources as the memory used for delegation.
+    pub async fn add_card(&self) {
+        use psyche_permission::{Gate, Rules};
+        use psyche_types::{Call, Note, Seen};
+        struct Deny;
+        impl Rules for Deny {
+            fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+                Some(false)
+            }
+        }
+        let entries = self.entries("before");
+        let from = entries
+            .items
+            .iter()
+            .find_map(|item| match &item.event {
+                Entry::Note(_, note) if note.text.contains(PRIVATE) => Some(note.from.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(!from.is_empty());
+        let who = key("before");
+        let file = Sessions::at(self.home.join("sessions"))
+            .resume(&who)
+            .unwrap();
+        let gate = Gate::new(Box::new(Deny));
+        let mut session =
+            psyche_record::Session::open(who, entries.items.last().unwrap().run, &gate, file)
+                .await
+                .unwrap();
+        session
+            .record(Entry::Note(
+                "peer.card".into(),
+                Note {
+                    text: CARD.into(),
+                    seen: Seen::ModelOnly,
+                    from,
+                },
+            ))
+            .await
+            .unwrap();
+        assert!(
+            self.entries("before")
+                .items
+                .iter()
+                .any(|item| matches!(&item.event, Entry::Note(_, n) if n.text == CARD))
+        );
     }
 
     pub fn block_private_delegation(&self) {
@@ -375,6 +452,7 @@ impl<'a> Core<'a> {
                 _ => {}
             }
         }
+        self.trace(false);
         // Recheck the existing session that previously received the private
         // note, as well as a fresh session with no cached context.
         let server = Gateway::new(vec![answer("Done.")]);
@@ -384,7 +462,13 @@ impl<'a> Core<'a> {
         );
         let [request]: [Value; 1] = server.requests().try_into().unwrap();
         assert!(!request.to_string().contains("839271"));
+        assert!(!request.to_string().contains(CARD));
         let old = self.entries("before");
+        assert!(
+            !old.items
+                .iter()
+                .any(|item| matches!(&item.event, Entry::Note(_, n) if n.text == CARD))
+        );
         assert!(
             old.items
                 .iter()

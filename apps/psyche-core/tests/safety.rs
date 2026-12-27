@@ -23,6 +23,7 @@ async fn old_snapshot_cannot_revive_a_withdrawn_message() {
         let seq = live.record().await;
         live.delegate("before", true);
         live.block_private_delegation();
+        live.add_card().await;
         let world = source.world().await;
         source.index(live.approved()).await;
         source.check(true, &world).await;

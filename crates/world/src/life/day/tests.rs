@@ -418,6 +418,8 @@ fn there_is_always_time_to_get_there() {
             // The promise keeps its hour.
             ("pier", at(0, 12, 0), at(0, 13, 0)),
             ("cafe", at(0, 13, 20), at(0, 14, 0)),
+            // The way there would have eaten all of it.
+            ("pier", at(0, 14, 20), at(0, 14, 30)),
             ("pier", at(0, 15, 0), at(0, 16, 0)),
         ]
     );
@@ -480,7 +482,8 @@ fn bad_items_and_overlaps_leave_sorted_future_attempts() {
     };
     assert_eq!(
         w.tries.iter().map(|a| a.at).collect::<Vec<_>>(),
-        [at(0, 12, 0), at(0, 13, 0)]
+        // What overlaps begins once the other is over.
+        [at(0, 12, 0), at(0, 13, 0), at(0, 14, 30)]
     );
 }
 
@@ -688,9 +691,8 @@ fn what_a_date_runs_into_is_not_lost() {
         ("12:20", "12:40", vec![date(740), span(false, 740, 760)]),
         ("12:04", "12:40", vec![date(730), span(false, 730, 760)]),
         ("11:00", "12:20", vec![span(false, 660, 720), date(780)]),
-        ("12:00", "13:00", vec![date(730), span(false, 730, 780)]),
-        // It would be over too soon.
-        ("12:04", "12:09", vec![date(780)]),
+        ("12:00", "13:00", vec![date(780)]),
+        ("12:04", "12:09", vec![date(730), span(false, 730, 735)]),
     ] {
         let mut act = attempt(from, to);
         act["place"] = json!("pier");
@@ -701,7 +703,36 @@ fn what_a_date_runs_into_is_not_lost() {
     let mut same = attempt("12:00", "13:00");
     same["place"] = json!("pier");
     same["with"] = json!(["kite"]);
+    assert_eq!(day(json!([same.clone()])), [date(780)]);
+    same["with"] = json!([]);
+    same["what"] = json!("Unroll the chart.");
     assert_eq!(day(json!([same])), [date(780)]);
+}
+
+#[test]
+fn what_the_way_there_would_eat_begins_on_arrival() {
+    let (s, life) = booked();
+    let mut acts = [
+        attempt("08:00", "08:30"),
+        attempt("08:35", "08:45"),
+        attempt("08:45", "09:30"),
+    ];
+    acts[1]["place"] = json!("pier");
+    let v = json!({"tries":acts,"plans":[],"comments":[]});
+    let Body::Wake(w) = answer(&s, &life, &wake(), v).unwrap() else {
+        panic!()
+    };
+    let spans: Vec<_> = w
+        .tries
+        .iter()
+        .map(|a| {
+            (
+                (a.at - at(0, 8, 0)) / MINUTE,
+                (a.until - at(0, 8, 0)) / MINUTE,
+            )
+        })
+        .collect();
+    assert_eq!(spans[..3], [(0, 30), (50, 60), (80, 90)]);
 }
 
 #[test]

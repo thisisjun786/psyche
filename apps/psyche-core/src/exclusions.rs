@@ -16,6 +16,10 @@ use std::{
 };
 use words::Kinds;
 
+const PRIVATE: &str = "Core omitted the labeled digits from this message. The provider may receive them for one answer. The rule and other words remain. Earlier records are unchanged.";
+const RULE: &str = "Core will omit matching labeled numbers in this sessions folder. Earlier records and files are unchanged.";
+const RELEASE: &str =
+    "Core released this rule for future messages. Earlier values were not restored.";
 const UNAVAILABLE: &str = "Cannot verify exclusions. Nothing sent. Check the sessions folder.";
 
 #[derive(Clone)]
@@ -94,7 +98,7 @@ impl Exclusions {
         &self,
         text: String,
         instructions: Option<String>,
-    ) -> Result<String, &'static str> {
+    ) -> Result<(String, Option<&'static str>), &'static str> {
         if let Some(instructions) = instructions {
             // Only typed words may establish a rule beside a document.
             // Releasing a rule always requires a standalone instruction.
@@ -102,17 +106,26 @@ impl Exclusions {
             let (_lock, mut kinds) = self.load(false).map_err(|_| UNAVAILABLE)?;
             let mut additions = Kinds::new();
             words::prepare(instructions, &mut additions)?;
+            let instructed = !additions.is_empty();
             if !additions.is_subset(&kinds) {
                 kinds.extend(additions);
                 self.publish(&kinds).map_err(|_| UNAVAILABLE)?;
             }
-            Ok(words::prepare(text, &mut kinds)?.stored)
+            let turn = words::prepare(text, &mut kinds)?;
+            let notice = if turn.values.is_empty() {
+                instructed.then_some(RULE)
+            } else {
+                Some(
+                    "Core omitted the labeled digits from this input. The original file and earlier records are unchanged.",
+                )
+            };
+            Ok((turn.stored, notice))
         } else {
             self.prepare(text)
         }
     }
 
-    fn prepare(&self, text: String) -> Result<String, &'static str> {
+    fn prepare(&self, text: String) -> Result<(String, Option<&'static str>), &'static str> {
         let (_lock, mut kinds) = self.load(false).map_err(|_| UNAVAILABLE)?;
         let before = kinds.clone();
         let configured = self.hidden.iter().any(|secret| text.contains(secret));
@@ -126,7 +139,12 @@ impl Exclusions {
         let mut pending = self.pending.lock().map_err(|_| UNAVAILABLE)?;
         if turn.values.is_empty() {
             *pending = None;
-            Ok(turn.stored)
+            let notice = if kinds.len() < before.len() {
+                Some(RELEASE)
+            } else {
+                (kinds != before).then_some(RULE)
+            };
+            Ok((turn.stored, notice))
         } else {
             // The writer can further mask a label (for example a password
             // field). Bind the send to the exact text the model will see.
@@ -135,7 +153,7 @@ impl Exclusions {
             expected.push_str(&mask.finish());
             let stored = std::mem::replace(&mut turn.stored, expected);
             *pending = Some(Pending { turn, send: None });
-            Ok(stored)
+            Ok((stored, Some(PRIVATE)))
         }
     }
 

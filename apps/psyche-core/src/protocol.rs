@@ -171,6 +171,10 @@ pub enum Event {
     TakenBack {
         id: u64,
     },
+    PrivacyNotice {
+        id: u64,
+        scope: String,
+    },
     ForgetQuestion {
         id: u64,
         matches: Vec<u64>,

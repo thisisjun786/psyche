@@ -208,12 +208,13 @@ impl Bridge {
         db: Sessions,
         key: SessionKey,
         events: SyncSender<Input>,
-        (resumed, first, background, pending_folder, exclusions): (
+        (resumed, first, background, pending_folder, exclusions, notice): (
             bool,
             bool,
             crate::background::Background,
             Option<String>,
             crate::exclusions::Exclusions,
+            Option<&'static str>,
         ),
         interrupted: Option<crate::signals::Interrupted>,
     ) -> Result<Self, Failure> {
@@ -234,6 +235,12 @@ impl Bridge {
                     .latest()
                     .map_err(io::Error::other)?
                     .ok_or(io::ErrorKind::InvalidData)?;
+                if let Some(scope) = notice {
+                    announce(Event::PrivacyNotice {
+                        id: 1,
+                        scope: scope.into(),
+                    })?;
+                }
                 announce(Event::Accepted {
                     id: 1,
                     run: run.0.to_string(),
@@ -346,8 +353,8 @@ impl Bridge {
     async fn request(&self, request: Request) -> Result<Vec<Event>, Error> {
         let id = request.id();
         Ok(vec![match request {
-            Request::Prompt { text, .. } => self.say(id, text, Delivery::Immediate).await?,
-            Request::Words { text, when, .. } => self.say(id, text, when.into()).await?,
+            Request::Prompt { text, .. } => return self.say(id, text, Delivery::Immediate).await,
+            Request::Words { text, when, .. } => return self.say(id, text, when.into()).await,
             Request::TakeBack { message, .. } => {
                 let number = message
                     .parse()
@@ -445,8 +452,8 @@ impl Bridge {
         }])
     }
 
-    async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Event, Error> {
-        let text = self
+    async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Vec<Event>, Error> {
+        let (text, notice) = self
             .exclusions
             .input(text, self.forget.files.attachment_instructions())
             .map_err(Error::Invalid)?;
@@ -460,11 +467,19 @@ impl Bridge {
             .latest()?
             .filter(|(_, m)| *m == message)
             .ok_or(Error::Invalid("missing arrival"))?;
-        Ok(Event::Accepted {
+        let mut events = Vec::new();
+        if let Some(scope) = notice {
+            events.push(Event::PrivacyNotice {
+                id,
+                scope: scope.into(),
+            });
+        }
+        events.push(Event::Accepted {
             id,
             run: run.0.to_string(),
             message: message.0.to_string(),
-        })
+        });
+        Ok(events)
     }
 }
 

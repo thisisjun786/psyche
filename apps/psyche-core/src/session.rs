@@ -75,9 +75,10 @@ impl Mode {
                     writeln!(out)?;
                     out.flush()
                 }
-                Event::Ready { .. } | Event::Error { .. } | Event::Stopped { .. } => {
-                    lines::display(event, err)
-                }
+                Event::Ready { .. }
+                | Event::Error { .. }
+                | Event::Stopped { .. }
+                | Event::PrivacyNotice { .. } => lines::display(event, err),
                 _ => Ok(()),
             },
         }

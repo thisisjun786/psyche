@@ -128,6 +128,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             writeln!(out, "Accepted {} for {}", Safe(message), Safe(run))?;
         }
         Event::TakenBack { .. } => writeln!(out, "Message withdrawn")?,
+        Event::PrivacyNotice { scope, .. } => writeln!(out, "{}", Safe(scope))?,
         Event::ForgetQuestion {
             matches, proposed, ..
         } => {

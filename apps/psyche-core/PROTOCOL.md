@@ -89,6 +89,8 @@ withdraws its source from the commit seat before recording the withdrawal.
 Later requests replace the message with `[withdrawn by the user]` and
 rebuild affected summaries. The first receipt for the changed input reports
 `withdrawn`. An unavailable message cannot be selected.
+A `privacy_notice` before `accepted` describes the local scope of an exclusion
+or release. Discard the submitted text instead of echoing its private value.
 A direct forget instruction in `prompt` or `words` follows the same path.
 A `forget_question` lists matching sequences and the proposed whole message.
 An immediate affirmative reply refers only to that proposal. An empty list

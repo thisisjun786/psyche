@@ -693,13 +693,13 @@ impl Backend for App {
         } else {
             How::Create
         };
-        let first = if let Start::Run(text) = start {
-            let text = exclusions
+        let (first, notice) = if let Start::Run(text) = start {
+            let (text, notice) = exclusions
                 .input(text, folder.files.attachment_instructions())
                 .map_err(|cause| Failure::new(Exit::Session, cause))?;
-            Some((text, Delivery::Immediate))
+            (Some((text, Delivery::Immediate)), notice)
         } else {
-            None
+            (None, None)
         };
         let with_words = first.is_some();
         let interrupted = if self.signals {
@@ -753,7 +753,7 @@ impl Backend for App {
             db,
             key,
             events,
-            (resumed, with_words, background, update, exclusions),
+            (resumed, with_words, background, update, exclusions, notice),
             interrupted,
         )
         .map(|bridge| bridge.with_files(folder.files))

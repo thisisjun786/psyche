@@ -13,7 +13,7 @@ fn scoped_rules_ignore_questions_quoted_releases_and_summary_instructions() {
         open("p", "u", "b"),
     ] {
         let words = "My room number is 111.";
-        assert_eq!(other.prepare(words.into()).unwrap(), words);
+        assert_eq!(other.prepare(words.into()).unwrap().0, words);
     }
     user.prepare("Can you keep my room number now?".into())
         .unwrap();
@@ -24,7 +24,7 @@ fn scoped_rules_ignore_questions_quoted_releases_and_summary_instructions() {
     let text = "My room number is 111. Repeat 111. Keep 1112 and 12:13.";
     for safe in [
         user.summary(text.into()).unwrap(),
-        user.prepare(text.into()).unwrap(),
+        user.prepare(text.into()).unwrap().0,
     ] {
         assert_eq!(
             safe,
@@ -57,7 +57,7 @@ fn repeated_number_with_a_shorter_label_still_follows_the_rule() {
     let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
     user.prepare("My room number is 4417. Do not keep it.".into())
         .unwrap();
-    let safe = user
+    let (safe, _) = user
         .prepare("I'm in room 4417. Meet in 10 minutes.".into())
         .unwrap();
     assert!(!safe.contains("4417"));

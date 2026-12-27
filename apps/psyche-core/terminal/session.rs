@@ -174,6 +174,11 @@ impl Session {
             Event::Status { run: Some(run), .. } => {
                 self.run.get_or_insert(run);
             }
+            Event::PrivacyNotice { id, scope } => {
+                // The composer contains the raw input. Never echo it into the transcript.
+                self.sending.take_if(|(n, _)| *n == id);
+                self.log.notice(scope);
+            }
             Event::ForgetQuestion {
                 id,
                 matches,

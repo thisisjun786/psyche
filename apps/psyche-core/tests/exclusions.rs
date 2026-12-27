@@ -330,6 +330,10 @@ fn chat_masks_split_deltas_and_reloads_rules_written_after_open() {
         .join("\n");
     assert!(child.wait().unwrap().success(), "{lines}");
     assert!(
+        lines.contains("privacy_notice") && lines.contains("provider"),
+        "{lines}"
+    );
+    assert!(
         !lines.contains("9172") && lines.contains("is even."),
         "{lines}"
     );

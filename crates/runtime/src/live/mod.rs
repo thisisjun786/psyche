@@ -94,7 +94,7 @@ impl From<crate::host::session::Error> for Error {
 }
 impl Error {
     /// The next request cannot be sent until its sources can be checked.
-    pub const ENGINE_STORAGE: Self = Self::Invalid("unavailable engine storage");
+    pub const SOURCE_CHECK_FAILED: &str = "cannot check sources in engine storage";
 
     // The session factory can fail before a Session exists. Use the journal's
     // text policy here too, before an error leaves the runtime.

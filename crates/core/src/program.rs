@@ -33,12 +33,12 @@ impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
         // The live driver returns its terminal error through Connection::close.
         // Only expose this fixed diagnostic, never arbitrary I/O details.
-        if error
+        if let Some(psyche_runtime::Error::Failure(text)) = error
             .get_ref()
             .and_then(|e| e.downcast_ref::<psyche_runtime::Error>())
-            == Some(&psyche_runtime::Error::ENGINE_STORAGE)
+            && text == psyche_runtime::Error::SOURCE_CHECK_FAILED
         {
-            return Self::new(Exit::Failed, "cannot check sources in engine storage");
+            return Self::new(Exit::Failed, psyche_runtime::Error::SOURCE_CHECK_FAILED);
         }
         Self::new(Exit::Failed, "I/O failed")
     }

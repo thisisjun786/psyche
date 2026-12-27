@@ -39,9 +39,14 @@ See [the tests](tests/crash.rs) and [the adapter](tests/support/seat.rs).
   on candidate record references even when the projection is stale.
 
 Each sweep kills at `before`, `returned` (receipt withheld) and `reported`.
-It also times the first successful call and samples eight intervals across
-that duration, or eighty with `SEAT_KIT_LONG` set. The seed repeats the
-fraction chosen within each interval. Scheduling and storage latency vary.
+It also samples eight intervals across the first reported call's duration,
+or eighty with `SEAT_KIT_LONG` set. If a timed call reports a shorter
+duration before the kill, the remaining intervals use that shorter scale.
+The seed repeats the fraction chosen within each interval.
+All planned samples run even if an early kill lands `during`. If none do,
+the parent tries up to eight fresh calls with no delay after the entry
+marker, stopping at the first `during` kill. Every result is checked once.
+Failed checks stop the sweep. Scheduling and storage latency vary.
 `during` means the worker emitted its entry marker and no completion marker
 reached the pipe before SIGKILL. This measures the public call window.
 It cannot identify a private storage instruction or simulate a power failure.

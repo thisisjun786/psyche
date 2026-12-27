@@ -3,7 +3,29 @@ use super::*;
 use crate::mind::{ports::View, recall::Ranking};
 use serde_json::{Value, json};
 
-type Key = (Owner, String);
+// The host can drop a pending call without polling it again. Cancellation
+// alone is not evidence that the call was late.
+pub(super) struct NoteTimer<'a> {
+    pub sessions: &'a Sessions,
+    pub deadline: Instant,
+    pub opening: bool,
+}
+
+impl Drop for NoteTimer<'_> {
+    fn drop(&mut self) {
+        if crate::mind::now() >= self.deadline {
+            let mut counts = self
+                .sessions
+                .counts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            counts.note_late = counts.note_late.saturating_add(1);
+            if self.opening {
+                counts.opening_late = counts.opening_late.saturating_add(1);
+            }
+        }
+    }
+}
 
 impl Engine {
     /// Replace the visible set with just the retained engine notes.
@@ -82,19 +104,21 @@ impl Sessions {
         visible.retain(|r| r.start < r.end);
         visible.sort_unstable_by(|a, b| (&a.line, a.start, a.end).cmp(&(&b.line, b.start, b.end)));
         visible.dedup();
-        self.visible
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(key, Arc::new(visible));
+        let mut sessions = self.visible.lock().unwrap_or_else(PoisonError::into_inner);
+        let current = sessions.entry(key).or_default();
+        *current = Arc::new(Snapshot {
+            ranges: visible,
+            opening_owed: current.opening_owed,
+        });
     }
 
-    pub(super) fn snapshot(&self, key: &Key) -> Arc<Vec<Quote>> {
-        self.visible
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key.clone())
-            .or_default()
-            .clone()
+    pub(super) fn snapshot(&self, key: &Key, opening: bool) -> Arc<Snapshot> {
+        let mut sessions = self.visible.lock().unwrap_or_else(PoisonError::into_inner);
+        let current = sessions.entry(key.clone()).or_default();
+        if opening && !current.opening_owed {
+            Arc::make_mut(current).opening_owed = true;
+        }
+        current.clone()
     }
 
     pub(super) async fn recall(
@@ -103,6 +127,7 @@ impl Sessions {
         mut query: Query<'_>,
         deadline: Instant,
     ) -> Result<Option<(Note, Vec<Quote>)>, PlugError> {
+        let budget = query.chars;
         loop {
             query.timeout = deadline.saturating_duration_since(crate::mind::now());
             if query.timeout.is_zero() || query.cancel.is_cancelled() {
@@ -119,12 +144,12 @@ impl Sessions {
             let original = note.text.chars().count();
             let note = encode(note, &result.delivered)?;
             let total = note.text.chars().count();
-            if total <= Heard::MAX_CHARS {
+            if total <= budget {
                 return Ok(Some((note, result.delivered)));
             }
             // Re-select whole entries with the measured framing cost. Never
             // truncate JSON or reuse provenance from a discarded selection.
-            query.chars = Heard::MAX_CHARS.saturating_sub(total.saturating_sub(original));
+            query.chars = budget.saturating_sub(total.saturating_sub(original));
             if query.chars == 0 {
                 return Ok(None);
             }
@@ -133,15 +158,29 @@ impl Sessions {
 
     pub(super) async fn publish(
         &self,
-        (key, given): (Key, Arc<Vec<Quote>>),
-        (note, delivered): (Note, Vec<Quote>),
+        (key, given): (Key, Arc<Snapshot>),
+        answers: Vec<(Note, Vec<Quote>)>,
         seat: &dyn Withdrawals,
         cx: &Cx,
         deadline: Instant,
     ) -> Result<Vec<Note>, PlugError> {
-        if note.from.is_empty()
-            || !seat
-                .fallen(&note.from)
+        let mut notes = Vec::new();
+        let mut next = given.ranges.clone();
+        for (note, delivered) in answers {
+            if note.from.is_empty() {
+                return Err(PlugError("memory source unavailable".into()));
+            }
+            next.extend(delivered);
+            notes.push(note);
+        }
+        let sources = notes
+            .iter()
+            .flat_map(|n| &n.from)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !sources.is_empty()
+            && !seat
+                .fallen(&sources)
                 .await
                 .map_err(|e| PlugError(e.0))?
                 .is_empty()
@@ -156,10 +195,11 @@ impl Sessions {
         if !Arc::ptr_eq(current, &given) || stopped(cx) || crate::mind::now() >= deadline {
             return Ok(vec![]);
         }
-        let mut next = given.as_ref().clone();
-        next.extend(delivered);
-        *current = Arc::new(next);
-        Ok(vec![note])
+        *current = Arc::new(Snapshot {
+            ranges: next,
+            opening_owed: false,
+        });
+        Ok(notes)
     }
 }
 

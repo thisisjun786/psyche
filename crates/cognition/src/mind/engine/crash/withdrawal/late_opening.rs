@@ -120,6 +120,7 @@ fn dropped_opening_precedes_recall_with_both_ranges_visible() {
     let mut poll = Context::from_waker(std::task::Waker::noop());
     assert!(opening.as_mut().poll(&mut poll).is_pending());
     drop(opening);
+    assert_eq!(engine.path_counts().note_late, 0);
     let notes = listen(&engine, "new", "cats");
     assert_eq!(notes.len(), 2);
     assert!(notes[0].text.contains(REQUEST));
@@ -171,6 +172,36 @@ fn late_heard_leaves_request_for_the_following_heard() {
     let next = listen(&engine, "new", QUESTION);
     assert_eq!(next.len(), 1);
     assert!(next[0].text.contains(REQUEST));
+    let counts = engine.path_counts();
+    assert_eq!(
+        (counts.opening_late, counts.note_late, counts.late),
+        (1, 2, 0)
+    );
+}
+
+#[test]
+fn deadline_drop_and_failed_heard_preserve_the_request() {
+    let _clock = clock::freeze();
+    let (_dir, seat, engine) = standing();
+    let paused = paused(&engine);
+    let (input, cx) = (input(), context());
+    let mut opening = Plug::<Opening>::at(&paused, &input, &cx);
+    let mut poll = Context::from_waker(std::task::Waker::noop());
+    assert!(opening.as_mut().poll(&mut poll).is_pending());
+    clock::advance(Duration::from_millis(Opening::LIMIT_MS));
+    drop(opening);
+    assert_eq!(engine.path_counts().opening_late, 1);
+    let heard = HeardIn {
+        owner: owner(),
+        session: "new".into(),
+        words: QUESTION.into(),
+    };
+    seat.unavailable
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(block(Plug::<Heard>::at(&engine, &heard, &context())).is_err());
+    seat.unavailable
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(listen(&engine, "new", QUESTION)[0].text.contains(REQUEST));
 }
 
 #[test]

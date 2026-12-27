@@ -68,9 +68,9 @@ fn view(lines: Vec<Said>) -> MemoryView {
 
 fn search(sessions: &Sessions, view: &MemoryView) -> Option<(Note, Vec<Quote>)> {
     let owner = owner();
-    let visible = sessions.snapshot(&(owner.clone(), "here".into()));
+    let visible = sessions.snapshot(&(owner.clone(), "here".into()), false);
     let mut query = Query::new(&owner, "orchid", Moment(6));
-    query.given = &visible;
+    query.given = &visible.ranges;
     run(sessions.recall(view, query, Instant::now() + Duration::from_millis(1500))).unwrap()
 }
 
@@ -147,7 +147,7 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
     let key = (owner(), "here".to_owned());
     let view = view(vec![line(1, "orchid")]);
     let answer = search(&sessions, &view).unwrap();
-    let visible = sessions.snapshot(&key);
+    let visible = sessions.snapshot(&key, false);
     let cx = Cx {
         now: At(1),
         utc_offset_min: None,
@@ -157,7 +157,7 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
     let publish = |guard: Guard| {
         run(sessions.publish(
             (key.clone(), visible.clone()),
-            answer.clone(),
+            vec![answer.clone()],
             &guard,
             &cx,
             Instant::now() + Duration::from_secs(1),
@@ -171,12 +171,12 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
         std::slice::from_ref(&answer.0)
     );
     assert!(search(&sessions, &view).is_none());
-    let visible = sessions.snapshot(&key);
+    let visible = sessions.snapshot(&key, false);
     sessions.replace(key.clone(), &[], &[]);
     assert!(
         run(sessions.publish(
             (key.clone(), visible),
-            answer.clone(),
+            vec![answer.clone()],
             &Guard(Ok(vec![])),
             &cx,
             Instant::now() + Duration::from_secs(1)
@@ -187,8 +187,8 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
     cx.cancel.cancel();
     assert!(
         run(sessions.publish(
-            (key.clone(), sessions.snapshot(&key)),
-            answer.clone(),
+            (key.clone(), sessions.snapshot(&key, false)),
+            vec![answer.clone()],
             &Guard(Ok(vec![])),
             &cx,
             Instant::now() + Duration::from_secs(1)

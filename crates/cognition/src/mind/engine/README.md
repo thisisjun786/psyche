@@ -30,6 +30,14 @@ the surviving records.
 The [Icarus test](../../../../../tests/moirai-kit/tests/support/mod.rs)
 shows the host connections with a file seat and an in-memory index.
 
+If an opening times out, fails or is dropped, the next `Heard` for that
+owner and session selects current standing requests before recall. Both
+share the usual `Heard` limits. A failed retry leaves the opening pending.
+Engine clones share this state across `restore`, but a restart loses it.
+`path_counts().note_late` counts whole calls that reached the engine
+deadline, including the `opening_late` subset. A host can discard a call
+before that deadline without incrementing either counter.
+
 ## Recover from an embedding model change
 
 `Heard` and `Opening` still index new text when the configured model name

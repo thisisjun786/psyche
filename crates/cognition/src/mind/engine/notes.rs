@@ -42,13 +42,24 @@ pub struct PathCounts {
     pub embedding_mismatch: usize,
     /// Standing requests left out for lack of space across completed openings.
     pub opening_omitted: usize,
+    /// Opening calls that reached their engine deadline, included in `note_late`.
+    pub opening_late: usize,
+    /// Whole Opening or Heard calls that reached their deadline, including
+    /// pending futures dropped after it. Independent of individual path delays.
+    pub note_late: usize,
 }
 
-type Visible = HashMap<(Owner, String), Arc<Vec<Quote>>>;
+type Key = (Owner, String);
+
+#[derive(Clone, Default)]
+struct Snapshot {
+    ranges: Vec<Quote>,
+    opening_owed: bool,
+}
 
 #[derive(Default)]
 pub(super) struct Sessions {
-    visible: Mutex<Visible>,
+    visible: Mutex<HashMap<Key, Arc<Snapshot>>>,
     counts: Mutex<PathCounts>,
 }
 
@@ -71,27 +82,37 @@ impl Withdrawals for Seat<'_> {
 impl Engine {
     /// Select whole opening entries, always claims first. The character
     /// budget includes serialized provenance ranges and cannot raise the cap.
-    pub async fn opening(
+    pub fn opening(
         &self,
         input: &OpeningIn,
         cx: &Cx,
         max_chars: usize,
-    ) -> Result<Vec<Note>, PlugError> {
-        self.notes(Request::Opening(input, max_chars.min(Heard::MAX_CHARS)), cx)
-            .await
+    ) -> impl Future<Output = Result<Vec<Note>, PlugError>> {
+        // Even dropping the future before its first poll must leave a retry.
+        let key = (input.owner.clone(), input.session.clone());
+        let snapshot = self.sessions.snapshot(&key, true);
+        self.notes(
+            Request::Opening(input, max_chars.min(Heard::MAX_CHARS), snapshot),
+            cx,
+        )
     }
 
     async fn notes(&self, input: Request<'_>, cx: &Cx) -> Result<Vec<Note>, PlugError> {
-        if stopped(cx) {
-            return Ok(vec![]);
-        }
-        let (owner, session, limit) = match input {
-            Request::Opening(i, _) => (&i.owner, &i.session, Opening::LIMIT_MS),
+        let (owner, session, limit) = match &input {
+            Request::Opening(i, ..) => (&i.owner, &i.session, Opening::LIMIT_MS),
             Request::Heard(i) => (&i.owner, &i.session, Heard::LIMIT_MS),
         };
         let limit = Duration::from_millis(limit.min(cx.deadline.0.saturating_sub(cx.now.0)));
         let start = crate::mind::now();
         let deadline = start + limit;
+        let _timer = request::NoteTimer {
+            sessions: &self.sessions,
+            deadline,
+            opening: matches!(input, Request::Opening(..)),
+        };
+        if stopped(cx) {
+            return Ok(vec![]);
+        }
         // The question goes first. Stored text it leaves no time for is
         // embedded by the background follower.
         let embed_by = match self
@@ -110,12 +131,15 @@ impl Engine {
                 None
             }
         };
-        let vector = match (input, embed_by) {
+        let vector = match (&input, embed_by) {
             (Request::Heard(i), Some(by)) => self.question_vector(&i.words, cx, by).await,
             _ => vec![],
         };
         let key = (owner.clone(), session.clone());
-        let given = self.sessions.snapshot(&key);
+        let given = match &input {
+            Request::Opening(_, _, snapshot) => snapshot.clone(),
+            Request::Heard(_) => self.sessions.snapshot(&key, false),
+        };
         let seat = Seat(self.seat.as_ref());
         for attempt in 0..2 {
             let ended = self.past.ended(owner).await.map_err(|e| PlugError(e.0))?;
@@ -137,85 +161,95 @@ impl Engine {
                 .map_err(|e| PlugError(e.0))?;
             let mut omitted = 0;
             let result = async {
-                let answer = match input {
-                    Request::Opening(_, chars) => {
-                        let mut ledger = Ledger::load(self.seat.as_ref(), owner)
-                            .await
-                            .map_err(|e| PlugError(e.0))?;
-                        if ledger.withdrawal != mark.withdrawal {
-                            return Ok(None);
-                        }
-                        ledger.rows.retain(|row| row.seq <= mark.record);
-                        let talks = self.talks(owner).await.map_err(|e| PlugError(e.0))?;
-                        let ids: Vec<_> = ledger
-                            .rows
-                            .iter()
-                            .filter(|r| r.proposal.kind == super::kind::CLAIM)
-                            .map(|r| r.seq)
-                            .collect();
-                        let mut rows = self
-                            .view
-                            .claims(owner, &ids)
-                            .await
-                            .map_err(|e| PlugError(e.0))?;
-                        // Keep the person's standing request even while its redrawn
-                        // predecessor awaits comparison.
-                        pairs.mark(&mut rows);
-                        let now = moment(cx.now);
-                        for &(earlier, later) in &pairs.0 {
-                            if rows.iter().any(|r| {
-                                r.seq == later
-                                    && r.claim.always
-                                    && (r.claim.held.to.is_some_and(|end| end <= now)
-                                        || r.claim.held.from.is_some_and(|start| start > now))
-                            }) {
-                                continue;
-                            }
-                            rows.retain(|r| r.seq != earlier);
-                        }
-                        let selection = opening::select(
-                            owner,
-                            &talks,
-                            &rows,
-                            &ledger.rows,
-                            &given,
-                            chars,
-                            now,
-                        )?;
-                        omitted = selection.omitted;
-                        selection.note
+                let mut answers = Vec::new();
+                if given.opening_owed {
+                    let chars = match input {
+                        Request::Opening(_, chars, _) => chars,
+                        Request::Heard(_) => Heard::MAX_CHARS,
+                    };
+                    let mut ledger = Ledger::load(self.seat.as_ref(), owner)
+                        .await
+                        .map_err(|e| PlugError(e.0))?;
+                    if ledger.withdrawal != mark.withdrawal {
+                        return Ok(None);
                     }
-                    Request::Heard(i) => {
-                        let mut query = Query::new(owner, &i.words, moment(cx.now));
-                        query.utc_offset_min = cx.utc_offset_min;
-                        query.vector = &vector;
-                        query.given = &given;
-                        query.cancel = cx.cancel.clone();
-                        query.seat = Some(&seat);
-                        query.judge = self.judge.as_deref();
-                        let view = self
-                            .combined(owner, pairs.clone())
-                            .map_err(|e| PlugError(e.0))?;
-                        self.sessions.recall(view.as_ref(), query, deadline).await?
+                    ledger.rows.retain(|row| row.seq <= mark.record);
+                    let talks = self.talks(owner).await.map_err(|e| PlugError(e.0))?;
+                    let ids: Vec<_> = ledger
+                        .rows
+                        .iter()
+                        .filter(|r| r.proposal.kind == super::kind::CLAIM)
+                        .map(|r| r.seq)
+                        .collect();
+                    let mut rows = self
+                        .view
+                        .claims(owner, &ids)
+                        .await
+                        .map_err(|e| PlugError(e.0))?;
+                    // Keep the person's standing request even while its redrawn
+                    // predecessor awaits comparison.
+                    pairs.mark(&mut rows);
+                    let now = moment(cx.now);
+                    for &(earlier, later) in &pairs.0 {
+                        if rows.iter().any(|r| {
+                            r.seq == later
+                                && r.claim.always
+                                && (r.claim.held.to.is_some_and(|end| end <= now)
+                                    || r.claim.held.from.is_some_and(|start| start > now))
+                        }) {
+                            continue;
+                        }
+                        rows.retain(|r| r.seq != earlier);
                     }
-                };
-                let Some((note, delivered)) = answer else {
+                    if matches!(input, Request::Heard(_)) {
+                        rows.retain(|r| r.claim.always);
+                    }
+                    let selection = opening::select(
+                        owner,
+                        &talks,
+                        &rows,
+                        &ledger.rows,
+                        &given.ranges,
+                        chars,
+                        now,
+                    )?;
+                    omitted = selection.omitted;
+                    answers.extend(selection.note);
+                }
+                if let Request::Heard(i) = input {
+                    let mut query = Query::new(owner, &i.words, moment(cx.now));
+                    query.utc_offset_min = cx.utc_offset_min;
+                    query.vector = &vector;
+                    let mut visible;
+                    query.given = if let Some((note, ranges)) = answers.first() {
+                        query.chars = Heard::MAX_CHARS.saturating_sub(note.text.chars().count());
+                        visible = given.ranges.clone();
+                        visible.extend_from_slice(ranges);
+                        &visible
+                    } else {
+                        &given.ranges
+                    };
+                    query.cancel = cx.cancel.clone();
+                    query.seat = Some(&seat);
+                    query.judge = self.judge.as_deref();
+                    let view = self
+                        .combined(owner, pairs.clone())
+                        .map_err(|e| PlugError(e.0))?;
+                    if query.chars > 0 {
+                        answers.extend(self.sessions.recall(view.as_ref(), query, deadline).await?);
+                    }
+                }
+                if answers.is_empty() && !given.opening_owed {
                     return Ok(Some(vec![]));
-                };
-                if self.affected(owner, mark, &pairs, &note).await? {
+                }
+                if !answers.is_empty() && self.affected(owner, mark, &pairs, &answers).await? {
                     return Ok(None);
                 }
                 if stopped(cx) || crate::mind::now() >= deadline {
                     return Ok(Some(vec![]));
                 }
                 self.sessions
-                    .publish(
-                        (key.clone(), given.clone()),
-                        (note, delivered),
-                        &seat,
-                        cx,
-                        deadline,
-                    )
+                    .publish((key.clone(), given.clone()), answers, &seat, cx, deadline)
                     .await
                     .map(Some)
             }
@@ -255,7 +289,7 @@ impl Engine {
         owner: &Owner,
         mark: Mark,
         pairs: &Pairs,
-        note: &Note,
+        answers: &[(Note, Vec<Quote>)],
     ) -> Result<bool, PlugError> {
         let current = self.view.mark(owner).await.map_err(|e| PlugError(e.0))?;
         if current == mark {
@@ -264,9 +298,9 @@ impl Engine {
         if current.withdrawal != mark.withdrawal || current.record < mark.record {
             return Ok(true);
         }
-        let ids: Vec<u64> = note
-            .from
+        let ids: Vec<u64> = answers
             .iter()
+            .flat_map(|(note, _)| &note.from)
             .filter_map(|r| r.id.strip_prefix("record:")?.parse().ok())
             .collect();
         if ids.is_empty() {
@@ -321,9 +355,8 @@ impl Engine {
     }
 }
 
-#[derive(Clone, Copy)]
 enum Request<'a> {
-    Opening(&'a OpeningIn, usize),
+    Opening(&'a OpeningIn, usize, Arc<Snapshot>),
     Heard(&'a HeardIn),
 }
 

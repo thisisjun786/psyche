@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 from scripts.ci import check_module_graph as mod
@@ -14,26 +13,14 @@ ROOT = Path(__file__).resolve().parents[2]
 def _make_valid_repo(tmp: Path) -> dict:
     graph = json.loads((ROOT / mod.GRAPH_PATH).read_text(encoding="utf-8"))
     for entry in graph["modules"].values():
-        if entry["path"] is not None:
-            (tmp / entry["path"]).mkdir(parents=True, exist_ok=True)
+        for path in [entry["path"], *entry.get("additional_paths", [])]:
+            (tmp / path).mkdir(parents=True, exist_ok=True)
     (tmp / mod.GRAPH_PATH).write_text(json.dumps(graph, indent=2), encoding="utf-8")
     return graph
 
 
-def test_checkout_with_legacy_services_module_passes(tmp_path: Path) -> None:
-    # Preserve real module paths and dependencies, adding only the retired services tree.
-    graph = _make_valid_repo(tmp_path)
-    for name, entry in graph["modules"].items():
-        if name != "services":
-            assert (ROOT / entry["path"]).is_dir()
-    for _, manifest in mod._CARGO_MANIFESTS:
-        if (ROOT / manifest).is_file():
-            (tmp_path / manifest).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / manifest, tmp_path / manifest)
-    for _, directory, _ in mod._SCRIPT_SCANS:
-        if (ROOT / directory).is_dir():
-            shutil.copytree(ROOT / directory, tmp_path / directory)
-    assert mod.check_repo(tmp_path) == []
+def test_real_repository_checkout_passes() -> None:
+    assert mod.check_repo(ROOT) == []
 
 
 def test_seeded_cycle_fails_and_names_cycle(tmp_path: Path) -> None:
@@ -56,7 +43,7 @@ def test_undeclared_cross_module_cargo_and_import_edges_fail(tmp_path: Path) -> 
     _make_valid_repo(tmp_path)
     (tmp_path / "crates/storage" / "Cargo.toml").write_text(
         '[package]\nname = "storage"\nversion = "0.0.1"\n\n'
-        '[dependencies]\nfoo = { path = "../../core" }\n',
+        '[dependencies]\nfoo = { path = "../../apps/psyche-core" }\n',
         encoding="utf-8",
     )
     script = tmp_path / "apps" / "scripts" / "bad.ts"
@@ -74,7 +61,6 @@ def test_crate_paths_keep_their_module_owners(tmp_path: Path) -> None:
     graph = _make_valid_repo(tmp_path)
     graph["modules"]["apps"]["allowed_dependencies"] = []
     (tmp_path / mod.GRAPH_PATH).write_text(json.dumps(graph), encoding="utf-8")
-    (tmp_path / "crates/masking").mkdir()
     for owner, target in (("masking", "storage"), ("storage", "cognition"), ("cognition", "world")):
         (tmp_path / "crates" / owner / "Cargo.toml").write_text(
             f'[dependencies]\nother = {{ path = "../{target}" }}\n', encoding="utf-8"
@@ -88,12 +74,62 @@ def test_crate_paths_keep_their_module_owners(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     errors = mod.check_repo(tmp_path)
-    assert len(errors) == 5, errors
+    assert len(errors) == 6, errors
     for edge in (
         "contracts -> storage-engine",
         "storage-engine -> cognition-engine",
         "cognition-engine -> world-engine",
         "apps -> method-engine",
         "apps -> contracts",
+        "apps -> mock-gateway",
     ):
         assert any(edge in err for err in errors), errors
+
+
+def test_live_core_and_engine_manifests_cannot_cross_boundaries(tmp_path: Path) -> None:
+    _make_valid_repo(tmp_path)
+    for owner, target in (("apps/psyche-core", "../../crates/mock-gateway"),
+                          ("crates/world", "../../apps/psyche-core")):
+        (tmp_path / owner / "Cargo.toml").write_text(
+            f'[target.\'cfg(unix)\'.build-dependencies]\nother = {{ path = "{target}" }}\n'
+        )
+    errors = mod.check_repo(tmp_path)
+    assert any("core -> mock-gateway" in err for err in errors), errors
+    assert any("world-engine -> core" in err for err in errors), errors
+
+
+def test_core_mock_gateway_is_only_allowed_for_tests(tmp_path: Path) -> None:
+    _make_valid_repo(tmp_path)
+    manifest = tmp_path / "apps/psyche-core/Cargo.toml"
+    dep = 'mock = { path = "../../crates/mock-gateway" }'
+    manifest.write_text(f"[dev-dependencies]\n{dep}\n")
+    assert mod.check_repo(tmp_path) == []
+    manifest.write_text(f"[dev-dependencies]\n{dep}\n[dependencies]\n{dep}\n")
+    errors = mod.check_repo(tmp_path)
+    assert len(errors) == 1 and "core -> mock-gateway" in errors[0], errors
+
+
+def test_new_workspace_member_needs_a_module_owner(tmp_path: Path) -> None:
+    _make_valid_repo(tmp_path)
+    (tmp_path / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/new"]\n')
+    assert any("crates/new" in error and "no owner" in error for error in mod.check_repo(tmp_path))
+
+
+def test_only_used_workspace_dependencies_are_checked_relative_to_the_root(tmp_path: Path) -> None:
+    _make_valid_repo(tmp_path)
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["crates/storage", "crates/world"]\n'
+        '[workspace.dependencies]\nalias = { package = "psyche-world", path = "crates/world" }\n'
+    )
+    assert mod.check_repo(tmp_path) == []
+    (tmp_path / "crates/storage/Cargo.toml").write_text(
+        '[target.\'cfg(unix)\'.dev-dependencies]\nalias.workspace = true\n'
+    )
+    assert any("storage-engine -> world-engine" in error for error in mod.check_repo(tmp_path))
+
+
+def test_path_alias_cannot_hide_a_module_owner(tmp_path: Path) -> None:
+    graph = _make_valid_repo(tmp_path)
+    graph["modules"]["contracts"]["additional_paths"].append("crates/world/../storage")
+    (tmp_path / mod.GRAPH_PATH).write_text(json.dumps(graph))
+    assert any("module path" in error for error in mod.check_repo(tmp_path))

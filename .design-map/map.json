@@ -2600,6 +2600,8 @@
         "scripts/ci/check_design_map.sh",
         "tests/ci/",
         "scripts/ci/psyche_lanes.py",
+        ".github/psyche-crossings.txt",
+        "docs/development/not-running-yet.md",
         "scripts/ci/revert_status.py",
         "deny.toml"
       ],

@@ -41,6 +41,7 @@ RUST_EXCLUDED_PREFIXES: tuple[str, ...] = (
 )
 RUST_EXCLUDED_FILES: frozenset[str] = frozenset({
     ".github/psyche-crossings.txt",
+    ".github/ci-stages.yml",
 })
 
 RUST_KITS_ICARUS_ONLY_PREFIXES: tuple[str, ...] = (
@@ -87,6 +88,13 @@ POSTGRES_PREFIXES: tuple[str, ...] = (
     "crates/recall-pg/",
     "crates/cognition/",
     "crates/mind-cli/",
+    "apps/psyche-core/Cargo.toml",
+    "apps/psyche-core/src/live.rs",
+    "apps/psyche-core/src/seat.rs",
+    "apps/psyche-core/src/seat/",
+    "apps/psyche-core/tests/gateway_keys.rs",
+    "apps/psyche-core/tests/safety.rs",
+    "apps/psyche-core/tests/safety/",
     "tests/seat-kit/",
     *TOOLCHAIN_WIDE_FILES,
     *WIDE_PATHS,
@@ -97,6 +105,8 @@ IRREVERSIBLE_PREFIXES: tuple[str, ...] = (
     ".design-map/POLICY.md",
     "deny.toml",
     "crates/storage/postgres/migrations/",
+    "crates/seat-pg/migrations/",
+    "crates/recall-pg/migrations/",
     "contracts/",
     "crates/contract/",
     "crates/permission/",

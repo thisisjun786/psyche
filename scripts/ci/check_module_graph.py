@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate contracts/module-graph.json and cross-module dependencies (#2184).
+"""Validate contracts/module-graph.json and cross-module dependencies.
 
     python3 scripts/ci/check_module_graph.py [--repo <checkout>]
 """
@@ -21,21 +21,13 @@ EXPECTED_MODULES = frozenset({
     "world-engine",
     "storage-engine",
     "apps",
-    "services",
+    "icarus",
+    "postgres-seat",
+    "mock-gateway",
     "contracts",
     "method-engine",
 })
 
-_MASKING_PATH = "crates/masking"
-_CARGO_MANIFESTS = (
-    ("contracts", f"{_MASKING_PATH}/Cargo.toml"),
-    ("core", "core/Cargo.toml"),
-    ("storage-engine", "crates/storage/Cargo.toml"),
-    ("cognition-engine", "crates/cognition/Cargo.toml"),
-    ("apps", "apps/native/Cargo.toml"),
-    ("services", "services/node/Cargo.toml"),
-    ("services", "services/telegram/Cargo.toml"),
-)
 _SCRIPT_SCANS = (
     ("apps", "apps/scripts", ("*.mjs", "*.ts")),
 )
@@ -84,27 +76,18 @@ def _module_for_path(repo: Path, target: Path, path_map: dict[str, str]) -> str 
     return None
 
 
-def _iter_cargo_path_deps(data: object) -> list[str]:
-    paths: list[str] = []
-    if not isinstance(data, dict):
-        return paths
+def _cargo_path_deps(data: dict, directory: Path, inherited: dict[str, Path]) -> list[tuple[str, Path]]:
+    paths = []
     for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-        deps = data.get(section)
-        if isinstance(deps, dict):
-            for spec in deps.values():
-                if isinstance(spec, dict) and isinstance(spec.get("path"), str):
-                    paths.append(spec["path"])
-    workspace = data.get("workspace")
-    if isinstance(workspace, dict):
-        deps = workspace.get("dependencies")
-        if isinstance(deps, dict):
-            for spec in deps.values():
-                if isinstance(spec, dict) and isinstance(spec.get("path"), str):
-                    paths.append(spec["path"])
-    targets = data.get("target")
-    if isinstance(targets, dict):
-        for cfg in targets.values():
-            paths.extend(_iter_cargo_path_deps(cfg))
+        for name, spec in data.get(section, {}).items():
+            if not isinstance(spec, dict):
+                continue
+            if spec.get("workspace") is True and name in inherited:
+                paths.append((section, inherited[name]))
+            elif "path" in spec:
+                paths.append((section, directory / spec["path"]))
+    for cfg in data.get("target", {}).values():
+        paths.extend(_cargo_path_deps(cfg, directory, inherited))
     return paths
 
 
@@ -132,28 +115,41 @@ def check_repo(repo: Path) -> list[str]:
             errors.append(f"{GRAPH_PATH}: unexpected module(s): {', '.join(extra)}")
 
     allowed: dict[str, list[str]] = {}
-    # Masking is part of contracts even though it lives outside contracts/.
-    path_map = {_MASKING_PATH: "contracts"}
+    with_dev: dict[str, list[str]] = {}
+    path_map: dict[str, str] = {}
     for name, entry in sorted(modules.items()):
         if not isinstance(entry, dict):
             errors.append(f"{GRAPH_PATH}: module '{name}' must be an object")
             continue
-        mod_path = entry.get("path")
-        if mod_path is not None:
-            if not isinstance(mod_path, str) or not (repo / mod_path).is_dir():
+        extra_paths = entry.get("additional_paths", [])
+        if not isinstance(extra_paths, list):
+            errors.append(f"{GRAPH_PATH}: module '{name}' additional_paths must be a list")
+            extra_paths = []
+        for mod_path in [entry.get("path"), *extra_paths]:
+            if not isinstance(mod_path, str) or not mod_path or not (repo / mod_path).is_dir():
                 errors.append(f"{GRAPH_PATH}: module '{name}' path '{mod_path}' does not exist")
+            elif (Path(mod_path).is_absolute() or Path(mod_path).as_posix() != mod_path
+                  or (repo / mod_path).resolve() != repo.resolve() / mod_path):
+                errors.append(f"{GRAPH_PATH}: use a repository-relative module path for '{mod_path}'")
+            elif mod_path in path_map:
+                errors.append(f"{GRAPH_PATH}: duplicate owner for '{mod_path}'")
             else:
-                path_map[mod_path.rstrip("/")] = name
+                path_map[mod_path] = name
         deps = entry.get("allowed_dependencies")
         if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
             errors.append(f"{GRAPH_PATH}: module '{name}' allowed_dependencies must be a list of strings")
             continue
-        for dep in deps:
+        dev = entry.get("allowed_dev_dependencies", [])
+        if not isinstance(dev, list) or not all(isinstance(d, str) for d in dev):
+            errors.append(f"{GRAPH_PATH}: module '{name}' allowed_dev_dependencies must be a list of strings")
+            dev = []
+        with_dev[name] = deps + dev
+        for dep in with_dev[name]:
             if dep not in modules:
                 errors.append(f"{GRAPH_PATH}: module '{name}' references unknown dependency '{dep}'")
         allowed[name] = deps
 
-    cycle = _find_cycle(allowed)
+    cycle = _find_cycle(with_dev)
     if cycle:
         errors.append(f"{GRAPH_PATH}: cycle detected: {' -> '.join(cycle)}")
 
@@ -161,7 +157,7 @@ def check_repo(repo: Path) -> list[str]:
     isolated = list(invariants.get("isolated_group", ()))
     isolated_set = set(isolated)
     for mod in isolated:
-        forbidden = sorted(set(allowed.get(mod, ())) & (isolated_set - {mod}))
+        forbidden = sorted(set(with_dev.get(mod, ())) & (isolated_set - {mod}))
         if forbidden:
             errors.append(
                 f"{GRAPH_PATH}: invariant violated: '{mod}' may not depend on sibling(s) "
@@ -169,19 +165,33 @@ def check_repo(repo: Path) -> list[str]:
             )
 
     # Check actual Cargo path dependencies against allowed_dependencies.
-    for owner, manifest_rel in _CARGO_MANIFESTS:
+    workspace = repo / "Cargo.toml"
+    inherited = {}
+    if workspace.is_file():
+        config = tomllib.loads(workspace.read_text(encoding="utf-8"))["workspace"]
+        inherited = {
+            name: repo / spec["path"]
+            for name, spec in config.get("dependencies", {}).items()
+            if isinstance(spec, dict) and "path" in spec
+        }
+        for member in config["members"]:
+            if member not in path_map:
+                errors.append(f"{GRAPH_PATH}: workspace member '{member}' has no owner")
+    for directory, owner in path_map.items():
+        manifest_rel = f"{directory}/Cargo.toml"
         manifest = repo / manifest_rel
         if not manifest.is_file():
             continue
         parsed = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        for dep_path in _iter_cargo_path_deps(parsed):
-            target = _module_for_path(repo, manifest.parent / dep_path, path_map)
+        for section, dep_path in _cargo_path_deps(parsed, manifest.parent, inherited):
+            target = _module_for_path(repo, dep_path, path_map)
             if target is None or target == owner:
                 continue
-            if target not in allowed.get(owner, ()):
+            permitted = with_dev if section == "dev-dependencies" else allowed
+            if target not in permitted.get(owner, ()):
                 errors.append(
                     f"{manifest_rel}: undeclared or forbidden dependency {owner} -> {target} "
-                    f"(via path '{dep_path}')"
+                    f"(via path '{dep_path.resolve().relative_to(repo.resolve())}')"
                 )
 
     # Check relative cross-module imports in app scripts.

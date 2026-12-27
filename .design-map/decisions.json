@@ -2,6 +2,16 @@
   "version": 1,
   "entries": [
     {
+      "id": "moirai-peer-grounding",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Private interpretations require independent experiences",
+      "now": "The host identifies separate experiences and their reasons. Each observer keeps its own interpretation. A direct correction supersedes earlier evidence.",
+      "item_ids": [
+        "moirai/honcho-peer-reasoning"
+      ]
+    },
+    {
       "id": "external-worker-ownership",
       "kind": "decided",
       "date": "2026-12-28",
@@ -285,6 +295,16 @@
       "now": "모델·계정 선택은 코어가 결정하고 게이트웨이 모듈은 전달·사용량 영수증 반환만 맡는다. 임의 모델 폴백은 금지한다.",
       "item_ids": [
         "riya/core-routed-gateway",
+        "pillar/cost-model-tier"
+      ]
+    },
+    {
+      "id": "session-background-budget",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "배경 모델과 예산을 코어가 세션별로 관리한다",
+      "now": "대화와 배경 경로를 분리하고 판단 묶음도 배경 한도를 공유한다. 세션 또는 고정 시간 구간마다 전송 전에 검사한다. 취소·실패 시 확인한 사용량을 남기고, 한도에 닿으면 대화와 긴급 알림을 유지한 채 배경 작업만 보류한다.",
+      "item_ids": [
         "pillar/cost-model-tier"
       ]
     },

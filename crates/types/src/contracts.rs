@@ -3,7 +3,7 @@ use crate::Owner;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::{
     fmt,
-    sync::atomic::{AtomicBool, Ordering::SeqCst},
+    sync::atomic::{AtomicU8, Ordering::SeqCst},
 };
 #[cfg(feature = "std")]
 use std::{
@@ -25,22 +25,42 @@ pub struct Cancel(Arc<CancelState>);
 
 #[derive(Default)]
 struct CancelState {
-    cancelled: AtomicBool,
+    reason: AtomicU8,
     #[cfg(feature = "std")]
     waiters: Mutex<Waiters>,
 }
 
 impl Cancel {
-    pub fn cancel(&self) {
-        #[cfg(not(feature = "std"))]
-        self.0.cancelled.store(true, SeqCst);
+    const CANCELLED: u8 = 1;
+    const EXPIRED: u8 = 2;
 
+    pub fn cancel(&self) {
+        self.stop(Self::CANCELLED);
+    }
+
+    /// Stop at the host's deadline. The first stop reason wins.
+    pub fn expire(&self) {
+        self.stop(Self::EXPIRED);
+    }
+
+    pub fn expired(&self) -> bool {
+        self.0.reason.load(SeqCst) == Self::EXPIRED
+    }
+
+    fn stop(&self, reason: u8) {
+        if self
+            .0
+            .reason
+            .compare_exchange(0, reason, SeqCst, SeqCst)
+            .is_err()
+        {
+            return;
+        }
         #[cfg(feature = "std")]
         {
             let wakers = {
                 // Registration checks the flag under this same lock.
                 let mut waiters = self.0.waiters.lock().unwrap();
-                self.0.cancelled.store(true, SeqCst);
                 core::mem::take(&mut *waiters).slots
             };
             for waker in wakers.into_iter().flatten() {
@@ -50,7 +70,7 @@ impl Cancel {
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.cancelled.load(SeqCst)
+        self.0.reason.load(SeqCst) != 0
     }
 
     /// Resolves immediately if cancellation has already been requested.
@@ -242,6 +262,7 @@ pub struct Private {
 }
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum PrivateEnd {
+    BudgetDeferred(BudgetStop),
     /// Parsed as JSON and checked against the schema. Whether it is true is for the engine and the commit seat.
     Answer(Json),
     Unreadable,
@@ -384,8 +405,21 @@ pub enum Piece {
     Usage(Usage),
     End(Stop),
 }
+/// A local admission decision, never a provider refusal.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BudgetStop {
+    Tokens,
+    Cost,
+    Calls,
+    Retries,
+    Busy,
+    Unconfirmed,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ModelError {
+    /// No provider request was made. Keep the work pending.
+    BudgetDeferred(BudgetStop),
     Later {
         after_ms: Option<u64>,
     },

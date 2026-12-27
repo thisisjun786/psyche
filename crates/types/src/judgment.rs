@@ -163,6 +163,7 @@ impl Judgment {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FallbackReason {
+    BudgetDeferred(crate::BudgetStop),
     Unconfigured,
     TimedOut,
     LowConfidence,

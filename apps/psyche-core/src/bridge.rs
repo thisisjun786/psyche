@@ -4,6 +4,7 @@ use crate::guides::Snapshot;
 use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, Request, Role, VisibleMessage};
 use crate::session::Input;
+use psyche_model::budget::{Budget, Task, Totals};
 use psyche_record::{Entries, Sessions};
 use psyche_runtime::{Decision, Error, EventKind, Live, Status, Stopped};
 use psyche_types::{
@@ -11,12 +12,14 @@ use psyche_types::{
 };
 use std::collections::HashMap;
 use std::io;
+use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
+    budget: Arc<Budget>,
     forget: crate::forget::Requests,
     pending_folder: Option<String>,
     exclusions: crate::exclusions::Exclusions,
@@ -145,6 +148,14 @@ impl Projection {
                 after_ms,
                 reason,
             },
+            EventKind::SummaryUnavailable => {
+                eprintln!("psyche: Background summary unavailable.");
+                return Ok(None);
+            }
+            EventKind::SummaryDeferred(reason) => {
+                eprintln!("psyche: Summary deferred by background budget ({reason:?}).");
+                return Ok(None);
+            }
             EventKind::Shortened { reason } => Event::Shortened { seq, reason },
             EventKind::Used(receipt) => {
                 return Ok(protocol::usage(&Item {
@@ -190,6 +201,21 @@ fn snapshot(live: &Live) -> impl Iterator<Item = psyche_runtime::Event> {
 }
 
 impl Bridge {
+    /// Bind the host's dedicated probability provider to this session's
+    /// background allowance. The writing route never supplies judgments.
+    pub fn judgments(
+        &self,
+        provider: Arc<dyn psyche_outlets::judgment::JudgmentProvider>,
+        host: Arc<dyn psyche_runtime::judgment::JudgmentHost>,
+    ) -> psyche_runtime::judgment::JudgmentRunner {
+        psyche_runtime::judgment::JudgmentRunner::new(Some(provider), host)
+            .with_budget(self.budget.clone())
+    }
+
+    pub fn usage(&self, task: Task) -> Totals {
+        self.budget.totals(task)
+    }
+
     pub(crate) fn with_files(mut self, files: crate::forget::Files) -> Self {
         self.forget.files = files;
         self
@@ -205,11 +231,12 @@ impl Bridge {
         db: Sessions,
         key: SessionKey,
         events: SyncSender<Input>,
-        (resumed, first, background, pending_folder, exclusions, notice): (
+        (resumed, first, background, pending_folder, budget, exclusions, notice): (
             bool,
             bool,
             crate::background::Background,
             Option<String>,
+            Arc<Budget>,
             crate::exclusions::Exclusions,
             Option<&'static str>,
         ),
@@ -346,6 +373,7 @@ impl Bridge {
             }
         });
         Ok(Self {
+            budget,
             forget: Default::default(),
             pending_folder,
             exclusions,

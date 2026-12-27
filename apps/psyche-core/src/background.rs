@@ -87,6 +87,7 @@ pub(crate) struct Background {
     pub cancel: Cancel,
     pub wait: bool,
     pub live: Option<Live>,
+    pub window_seconds: Option<std::num::NonZeroU64>,
     jobs: Vec<JoinHandle<()>>,
 }
 
@@ -97,6 +98,7 @@ impl Background {
             cancel: Cancel::default(),
             wait,
             live: None,
+            window_seconds: None,
             jobs: Vec::new(),
         }
     }
@@ -136,6 +138,7 @@ impl Background {
     ) {
         let mut wakes = self.wake.subscribe();
         let report_wait = self.wait;
+        let window = self.window_seconds;
         let mut run = WorkerRun {
             live: self.live.clone(),
             cancel: self.cancel.clone(),
@@ -320,6 +323,29 @@ impl Background {
                             refused_until = Some(until);
                             (MODEL_REFUSED, true)
                         }
+                        // A deferred probe cannot certify an exhausted worker as healthy.
+                        Outcome::BudgetDeferred(_) if repair => return run.stop(module),
+                        Outcome::BudgetDeferred(psyche_types::BudgetStop::Busy) => {
+                            ("background model busy", false)
+                        }
+                        Outcome::BudgetDeferred(reason) => {
+                            eprintln!(
+                                "psyche: {} deferred by background budget ({reason:?}). Leaving work pending.",
+                                worker.name()
+                            );
+                            let Some(seconds) =
+                                window.filter(|_| reason != psyche_types::BudgetStop::Unconfirmed)
+                            else {
+                                return;
+                            };
+                            let width = seconds.get().saturating_mul(1000);
+                            let delay = width - clock.now().0 % width;
+                            tokio::select! {
+                                _ = cancel.cancelled() => return,
+                                _ = async { while wakes.changed().await.is_ok() {} } => return,
+                                _ = tokio::time::sleep(Duration::from_millis(delay)) => continue 'wake,
+                            }
+                        }
                         Outcome::ModelFailed(_) => ("model unavailable", false),
                         Outcome::Worker(_) => ("worker could not select work", false),
                         Outcome::Unsure(_) => ("engine storage could not confirm the step", false),
@@ -347,6 +373,7 @@ impl Background {
                         result.outcome,
                         Outcome::Unreadable
                             | Outcome::ModelRefused(..)
+                            | Outcome::BudgetDeferred(_)
                             | Outcome::Refused(
                                 Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn
                             )

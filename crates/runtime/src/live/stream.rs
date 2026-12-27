@@ -122,12 +122,18 @@ impl Attempt {
                 Err(ModelError::Cancelled)
             }
             _ = cancel.cancelled() => Err(ModelError::Cancelled),
-            _ = sleep(self.timeout) => {
-                cancel.cancel();
-                Err(ModelError::Later { after_ms: None })
-            }
+            // Mark the deadline before select drops the losing gateway send.
+            // Its drop guard settles the retry budget before handlers run.
+            _ = async {
+                sleep(self.timeout).await;
+                cancel.expire();
+            } => Err(ModelError::Later { after_ms: None }),
             result = receive => result,
         };
+        if matches!(result, Err(ModelError::BudgetDeferred(_))) {
+            report.error = result.err();
+            return report;
+        }
         report.receipt = Some(usage::receipt_after(
             usage::Attempt {
                 rejected: first_piece_ms.is_none()

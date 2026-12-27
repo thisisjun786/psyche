@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Bind one session to explicit foreground and background model routes.
+use super::*;
+use psyche_model::budget::{Budget, Limits, Task};
+use psyche_runtime::{drive::receipts::FileReceipts, host::private::PrivateHost};
+
+pub(super) struct Tiers {
+    pub background: String,
+    pub budget: Arc<Budget>,
+    gateway: Gateway,
+    receipts: Arc<FileReceipts>,
+    hidden: Vec<String>,
+}
+
+fn amount(name: &str) -> Result<Option<u64>, Failure> {
+    std::env::var_os(name)
+        .map(|value| {
+            value.to_str().and_then(|n| n.parse().ok()).ok_or_else(|| {
+                Failure::new(
+                    Exit::Config,
+                    format!("{name} must be a nonnegative integer"),
+                )
+            })
+        })
+        .transpose()
+}
+
+impl Tiers {
+    pub fn open(
+        dir: &Path,
+        key: &SessionKey,
+        gateway: Gateway,
+        hidden: &[String],
+    ) -> Result<Self, Failure> {
+        let background = std::env::var_os("PSYCHE_BACKGROUND_MODEL")
+            .unwrap_or_else(|| "deepseek-flash-latest".into())
+            .into_string()
+            .ok()
+            .filter(|s| {
+                !s.trim().is_empty()
+                    && !s.contains(char::is_control)
+                    && !hidden.iter().any(|v| s.contains(v))
+            })
+            .ok_or_else(|| Failure::new(Exit::Config, "invalid PSYCHE_BACKGROUND_MODEL"))?;
+        let limits = Limits {
+            window_seconds: amount("PSYCHE_BACKGROUND_WINDOW_SECONDS")?
+                .map(|n| {
+                    std::num::NonZeroU64::new(n).ok_or_else(|| {
+                        Failure::new(
+                            Exit::Config,
+                            "PSYCHE_BACKGROUND_WINDOW_SECONDS must be positive",
+                        )
+                    })
+                })
+                .transpose()?,
+            tokens: amount("PSYCHE_BACKGROUND_TOKENS")?.unwrap_or(100_000),
+            cost_micros: amount("PSYCHE_BACKGROUND_COST_MICROS")?,
+            calls: amount("PSYCHE_BACKGROUND_CALLS")?.unwrap_or(64),
+            retries: amount("PSYCHE_BACKGROUND_RETRIES")?.unwrap_or(2),
+        };
+        let mut digest = Sha256::new();
+        for part in [
+            key.owner.product(),
+            key.owner.person(),
+            key.owner.agent(),
+            &key.name,
+        ] {
+            digest.update((part.len() as u64).to_le_bytes());
+            digest.update(part.as_bytes());
+        }
+        let name = base16ct::lower::encode_string(&digest.finalize());
+        let file = dir.join(format!("budget-{name}.ledger"));
+        let budget = Budget::open(&file, limits)
+            .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
+        Ok(Self {
+            background,
+            budget: Arc::new(budget),
+            gateway,
+            receipts: Arc::new(FileReceipts::at(dir)),
+            hidden: hidden.to_vec(),
+        })
+    }
+
+    pub fn foreground(&self, model: &str) -> Arc<Gateway> {
+        Arc::new(
+            self.gateway
+                .metered(self.budget.clone(), Task::Foreground, model),
+        )
+    }
+
+    pub fn background(&self, task: Task) -> Arc<Gateway> {
+        Arc::new(
+            self.gateway
+                .metered(self.budget.clone(), task, &self.background),
+        )
+    }
+
+    pub fn host(&self, task: Task) -> Arc<PrivateHost> {
+        Arc::new(
+            PrivateHost::recording(self.background(task), 4096, self.receipts.clone())
+                .with_hidden(self.hidden.clone()),
+        )
+    }
+}

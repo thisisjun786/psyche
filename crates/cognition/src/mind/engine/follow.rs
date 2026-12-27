@@ -159,7 +159,8 @@ impl Engine {
         cancel: &Cancel,
         revisions: &mut revisions::Revisions,
         mut after: u64,
-    ) -> Result<bool, WorkerError> {
+    ) -> Result<(bool, crate::mind::ports::PeerRows), WorkerError> {
+        let mut peers = Vec::new();
         let mut joint = false;
         loop {
             running(cancel)?;
@@ -180,6 +181,11 @@ impl Engine {
                 if row.seq > batch.upto.record {
                     if live {
                         joint |= super::link::joint_link(&row)?;
+                        if row.proposal.kind == super::kind::PEER {
+                            let entry = super::peer::PeerEntry::decode(owner, &row.proposal)
+                                .ok_or_else(|| super::error("invalid peer entry"))?;
+                            peers.push((row.seq, entry));
+                        }
                         append(batch, owner, row)?;
                     } else {
                         batch.upto.record = row.seq;
@@ -205,7 +211,7 @@ impl Engine {
                 batch.fallen.push(Ref::from(&source));
             }
         }
-        Ok(joint)
+        Ok((joint, peers))
     }
 
     pub(super) async fn embedding_space(&self, owner: &Owner) -> Result<EmbeddingSpace, Unsure> {
@@ -304,7 +310,7 @@ impl Engine {
         } else {
             saved.mark.record.min(mark.record)
         };
-        let incoming = self
+        let (incoming, peers) = self
             .changes(owner, &mut batch, cancel, &mut revisions, after)
             .await?;
         let retired: Vec<_> = if revisions.retired.len() == saved.revisions.retired.len() {
@@ -367,6 +373,7 @@ impl Engine {
             .await?;
         running(cancel)?;
         let mut delta = JournalDelta {
+            peers,
             expected: mark,
             ..JournalDelta::default()
         };
@@ -378,7 +385,7 @@ impl Engine {
             }
         }
         // Even if all lines already exist, attach their stretch to pre-upgrade rows.
-        if !delta.revisions.is_empty() {
+        if !delta.revisions.is_empty() || !delta.peers.is_empty() {
             if !self
                 .seat
                 .fallen_since(batch.upto.withdrawal, 1)

@@ -12,6 +12,7 @@ enum Step {
     Long,
     Later(Option<u64>),
     Hold,
+    Stall(Arc<std::sync::atomic::AtomicBool>),
     Die,
 }
 
@@ -44,7 +45,7 @@ impl Model for Scenario {
     fn send<'a>(
         &'a self,
         wire: &'a Wire,
-        _: &'a Cancel,
+        cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         Box::pin(async move {
             self.sent.lock().unwrap().push(wire.clone());
@@ -75,6 +76,17 @@ impl Model for Scenario {
                     return Ok(Box::new(Pieces(batch.into_iter())) as Box<dyn Answering>);
                 }
                 Step::Text(s) => s,
+                Step::Stall(expired) => {
+                    // Observe the same instant a metered gateway settles its permit.
+                    struct OnDrop<'a>(&'a Cancel, Arc<std::sync::atomic::AtomicBool>);
+                    impl Drop for OnDrop<'_> {
+                        fn drop(&mut self) {
+                            self.1.store(self.0.expired(), SeqCst);
+                        }
+                    }
+                    let _guard = OnDrop(cancel, expired);
+                    std::future::pending().await
+                }
                 Step::Hold => {
                     self.entered.notify_one();
                     self.release.notified().await;

@@ -11,6 +11,7 @@ mod material;
 mod notes;
 mod order;
 mod pages;
+pub mod peer;
 mod reflect;
 mod think;
 pub mod usage;
@@ -40,6 +41,8 @@ use std::{
 pub const NAME: &str = "moirai";
 pub mod kind {
     pub const CLAIM: &str = "mind_claim";
+    pub const DEDUCTION: &str = "mind_deduction";
+    pub const PEER: &str = "mind_peer";
     pub const METHOD: &str = "mind_method";
     pub const DOUBT: &str = "mind_doubt";
     pub const LEFT_OUT: &str = "mind_left_out";
@@ -111,6 +114,7 @@ pub struct Engine {
     judge: Option<Arc<dyn Judge>>,
     sync: Arc<follow::SyncState>,
     sessions: Arc<notes::Sessions>,
+    dreamer: Option<Arc<peer::Dreamer>>,
     thoughts: Vec<Arc<dyn Thought>>,
     model: String,
     person_label: Option<(Owner, String)>,
@@ -136,6 +140,7 @@ impl Engine {
             judge: None,
             sync: Arc::default(),
             sessions: Arc::default(),
+            dreamer: None,
             thoughts: vec![],
             pending: Arc::default(),
             ledgers: Arc::default(),
@@ -332,6 +337,13 @@ impl Engine {
             work = self
                 .think(owner, &mut ledger, width, &pairs, &deferred)
                 .await?;
+        }
+        if work.is_empty()
+            && pairs.0.is_empty()
+            && let Some(policy) = self.dreamer.as_deref().filter(|p| p.owner == *owner)
+            && let Some(item) = self.dream(policy, &ledger).await?
+        {
+            work.push(item);
         }
         let selected = !work.is_empty();
         let mut available = Vec::new();

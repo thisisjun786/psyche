@@ -61,12 +61,17 @@ impl Measurement {
     }
 }
 
+#[derive(Clone)]
 struct Recorder {
     clock: Arc<dyn Clock>,
     emit: Arc<dyn Fn(Measurement) + Send + Sync>,
 }
 
 struct SendGuard<'a> {
+    cancel: &'a psyche_types::Cancel,
+    permit: Option<crate::budget::Permit>,
+    completion: crate::budget::Completion,
+    prompt: Option<u64>,
     rejected: bool,
     recorder: &'a Recorder,
     billing: Option<riya::Billing<'a>>,
@@ -79,8 +84,17 @@ struct SendGuard<'a> {
 }
 
 impl Recorder {
-    fn start(&self, model: String, format: Format) -> SendGuard<'_> {
+    fn start<'a>(
+        &'a self,
+        model: String,
+        format: Format,
+        cancel: &'a psyche_types::Cancel,
+    ) -> SendGuard<'a> {
         SendGuard {
+            cancel,
+            permit: None,
+            completion: crate::budget::Completion::Interrupted,
+            prompt: None,
             rejected: false,
             recorder: self,
             billing: None,
@@ -113,6 +127,25 @@ impl Drop for SendGuard<'_> {
             usage: std::mem::take(&mut self.usage),
             retry_reason: self.retry_reason,
         };
+        if let Some(permit) = self.permit.take() {
+            let billing = self.billing.as_ref();
+            let mut charge = crate::budget::Charge::measured(
+                &measurement.usage,
+                billing.and_then(|b| b.prompt).or(self.prompt),
+                billing.and_then(|b| b.cost.as_deref()),
+            );
+            if measurement.rejected {
+                // Pre-output refusal counts are diagnostic. Keep any explicit bill.
+                charge.tokens = 0;
+                charge.incomplete = false;
+            }
+            if self.cancel.expired()
+                && matches!(self.completion, crate::budget::Completion::Interrupted)
+            {
+                self.completion = crate::budget::Completion::Failed;
+            }
+            permit.finish(charge, self.completion);
+        }
         if let Some(billing) = self.billing.take() {
             billing.finish(&measurement);
         }

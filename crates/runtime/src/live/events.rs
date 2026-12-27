@@ -99,6 +99,8 @@ pub enum EventKind {
         why: String,
         answer: Option<String>,
     },
+    SummaryUnavailable,
+    SummaryDeferred(psyche_types::BudgetStop),
     Failure(String),
 }
 

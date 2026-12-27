@@ -27,6 +27,14 @@ lines and the six claim kinds. Hypotheses and methods stay in the commit seat.
 Withdrawn documents retain only an empty body after scrubbing. Separate
 journal markers retain a numeric revision to prevent stale replays.
 
+Migration 012 keeps peer entries outside search. The pool role should be a
+non-superuser without `BYPASSRLS`. Forced row security uses the authenticated
+owner and its agent as transaction-local settings. `peer_entries` selects one
+target in sequence order. The engine must recheck the seat and session access
+before delivery. Under the mark lock, a loss of the entry, a claim, a
+deduction or an original removes the whole entry and blocks delayed writes.
+An exact retirement leaves other revisions eligible.
+
 Each search uses a single statement snapshot. `known_by` checks both claims
 and the time of the verdict. `replaced` includes past versions, with the
 effective end clipped by any known Changed or Ended boundary. `Kept` retains
@@ -196,7 +204,8 @@ still apply at every cutoff.
 ## Reproduce
 
 Use separate disposable databases for the view tests, isolation test,
-timing run and crash test. Set `RECALL_ISOLATION_URL` for isolation and
+timing run and crash test. The peer isolation test creates a temporary role
+inside a transaction and requires role creation privileges. Set `RECALL_ISOLATION_URL` for isolation and
 `DATABASE_URL` for the other runs. Examples use a local connection without
 TLS. Run from the workspace root.
 

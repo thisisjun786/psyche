@@ -256,6 +256,22 @@ async fn even_a_counted_model_refusal_fails_the_only_repair_probe() {
 }
 
 #[tokio::test]
+async fn a_deferred_repair_cannot_release_the_waiting_message() {
+    let journal =
+        Journal::new(|_| Err(ModelError::BudgetDeferred(psyche_types::BudgetStop::Tokens)));
+    let live = journal.reopen(3, Some("hello")).await;
+    let bg = journal.launch(&live, journal.world(1));
+    assert_eq!(
+        timeout(LIMIT, live.health().stopped()).await.unwrap(),
+        Module::Cradle
+    );
+    assert_eq!(journal.calls(), 1);
+    assert_eq!(journal.done().await, 0);
+    bg.finish(false).await;
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+}
+
+#[tokio::test]
 async fn a_clean_idle_scan_clears_a_partial_failure_streak_across_restarts() {
     for failures in [1, 2] {
         let journal = Journal::new(away);

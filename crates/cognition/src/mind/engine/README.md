@@ -71,6 +71,37 @@ and a positive idle lifetime. Append `Used` only when the method was applied
 and `Refuted` when disproved. Reading or replaying a suggestion never renews
 it. The host decides when to propose and apply methods.
 
+## Build a private peer card
+
+A tutor and a writing assistant can use the same worker. The host binds
+`peer::Dreamer::new(owner, now)` to a background pass with `with_dreamer`.
+Supply the allowed original sessions, whether each permits observation of
+others, and the exact line revisions of witnessed experiences. Each needs
+a stable event ID across retellings, a target (the observer or the person)
+and the UTF-8 byte range explaining the response. Only authorize direct
+person lines with that evidence. Unknown origins, visit counters and
+copies cannot establish independent experiences. Keep IDs opaque and
+stable. Omit the policy to disable both reasoning and card delivery.
+
+After extraction, drive the same worker and past writer. Allow the
+`mind_deduction` and `mind_peer` record kinds in the host. One private
+request draws an observation from one verified passage. A second infers
+a pattern from the latest 2 to 32 independent observations on the same
+topic and facet. Each step has its own receipt. An invalid answer
+leaves the previous stage intact. Raise `retry` on a later pass after
+the driver exhausts its attempts. A successful empty answer settles
+that input. Fresh evidence changes the induction key.
+
+Call `peer_cards` with the authenticated owner, host-selected audience and
+knowledge cutoff. Only the answer audience receives separate self and
+person cards. Keep these interpretations out of search, instructions,
+work and permission decisions. Recheck the seat records and source
+revisions before dispatch. An edit supersedes prior evidence for the
+affected topic. Removing a session invalidates entries that depended on
+it and permits fresh induction from survivors. Restore the seat and its
+withdrawal log before opening a restored view. The answer outlet still
+needs host integration and relevance filtering.
+
 ## Recover from an embedding model change
 
 `Heard` and `Opening` still index new text when the configured model name

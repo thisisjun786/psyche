@@ -221,7 +221,7 @@
         "자기카드와 대상 카드를 구분하지 않거나 답변 컨텍스트에 실제 주입하지 않는 구현",
         "여러 에이전트의 서로 다른 시점(perspective)을 하나의 공용 프로필로 합쳐버리는 구현"
       ],
-      "current_gap": "현재 모이라이는 원문 추출·회상 장부 중심이다. 관찰자×대상 피어카드와 2단계 Dreamer LLM 추론 체계가 깊이 있게 구현되지 않았다.",
+      "current_gap": "관찰자별 카드와 2단계 추론은 엔진에 연결했다. 실제 답변에 관련 카드만 전달하는 경로, 감정 완화와 별도 스위치, 분위기별 작업 결과와 두 모델 대화 비교가 남았다.",
       "evidence": [
         "atlas-honcho-cards",
         "atlas-honcho-dream",
@@ -230,7 +230,8 @@
         "atlas-honcho-cursor",
         "atlas-honcho-asof",
         "atlas-honcho-removal",
-        "atlas-honcho-compare-observer"
+        "atlas-honcho-compare-observer",
+        "moirai-peer-grounding"
       ],
       "decision_lines": [
         {
@@ -2550,7 +2551,7 @@
       "title": "횡단 원칙 · 배경 LLM 비용 상한과 모델 티어",
       "refs": [],
       "adrs": [],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다.",
       "must_keep": [
@@ -2563,7 +2564,7 @@
         "배경 기억 추론에 상한 없이 대화용 고가 모델을 반복 호출해 비용이 폭주하는 구현",
         "실패한 추출·추론 작업이 백오프나 상한 없이 무한 재시도되는 구현"
       ],
-      "current_gap": "임베딩 재시도 상한(#239)은 들어갔으나 배경 추론 전체의 토큰 예산·티어 배정 규칙은 아직 고정되지 않았다.",
+      "current_gap": "사용량이 도착한 뒤 다음 전송을 막으므로 마지막 한 건은 한도를 넘을 수 있다. 누락된 토큰은 미확인으로 남고 비용 상한이 있을 때 금액 미확인 시 유예한다. 실결제 검증은 제외했다.",
       "evidence": [
         "atlas-honcho-cost",
         "atlas-honcho-length"
@@ -2580,6 +2581,9 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "apps/psyche-core/",
+        "crates/runtime/",
+        "crates/types/",
         "crates/model/",
         "crates/cognition/src/moirai/",
         "crates/world/src/life/"
@@ -2589,11 +2593,18 @@
       ],
       "done_when": [
         "배경 추론 작업이 배치·재시도 상한 초과 시 폭주하지 않고 유예 상태로 정지한다 (test)",
-        "배경 작업의 토큰 사용량이 세션 대화와 분리된 영수증으로 집계된다 (test)"
+        "배경 작업의 토큰 사용량이 세션 대화와 분리된 영수증으로 집계된다 (test)",
+        "취소·실패의 부분 사용량과 판단 묶음을 합산하고 재시작 후에도 같은 세션·구간의 한도를 유지한다 (test)",
+        "한도 도달 시 배경 모델을 대화 모델로 대체하지 않으며 대화 중지와 긴급 알림을 유지한다 (test)"
       ],
       "issues": [
         138
-      ]
+      ],
+      "proof": {
+        "commit": "df470be7b5b19bbe9af8ad63dc50b178c7b8739a",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 2489 passed, 56 skipped. 문서 예제 19개 통과. RIYA 경로 고정·요약 시간 초과와 복구·부분 사용량·판단 묶음·비용·재시도·재시작·시간 구간 갱신·중지·장애 알림을 검증했다."
+      }
     },
     {
       "id": "pillar/licence-boundary",

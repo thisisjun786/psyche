@@ -282,9 +282,9 @@
         240
       ],
       "proof": {
-        "commit": "ed1379dc1c31843d21fb8283f422492c1426b3b2",
+        "commit": "1631e5124415d6af19973941a5cbfbfd05368045",
         "checked_at": "2026-12-28",
-        "evidence": "cargo nextest run --locked --workspace 2633 passed, 63 skipped. 20 doctests. Child write parity and two live variants. PG 18.7 RLS, withdrawal, dump restore and upgrade passed."
+        "evidence": "Workspace 2634 passed, 63 skipped. 20 doctests. Cross-session correction with Mind, child write parity and two live variants. PG 18.7 RLS, withdrawal, dump restore and upgrade passed."
       }
     },
     {

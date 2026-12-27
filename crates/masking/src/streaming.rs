@@ -224,7 +224,7 @@ pub fn undecided_start(text: &str) -> usize {
         if PREFIX
             .rules
             .iter()
-            .any(|(prefix, _, _)| prefix.starts_with(tail) || tail.starts_with(prefix))
+            .any(|rule| rule.prefix.starts_with(tail) || tail.starts_with(rule.prefix))
         {
             start = start.min(at);
             break;

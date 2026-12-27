@@ -294,7 +294,7 @@ pub fn marker_len(text: &str) -> usize {
     let Some(rest) = text.strip_prefix("«redacted:") else {
         return 0;
     };
-    for &(prefix, _, _) in &PREFIX.rules {
+    for &PrefixRule { prefix, .. } in &PREFIX.rules {
         if rest
             .strip_prefix(prefix)
             .is_some_and(|tail| tail.starts_with("…»"))
@@ -309,11 +309,17 @@ fn token_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
 }
 
+struct PrefixRule {
+    prefix: &'static str,
+    body_idx: usize,
+    late: bool,
+    can_be_name: bool,
+}
+
 struct PrefixMatcher {
     starts: Box<[[u8; 128]; 128]>,
     buckets: Vec<Vec<usize>>,
-    /// The prefix, its body and whether it is one of [`LATE_PREFIX_GROUPS`].
-    rules: Vec<(&'static str, usize, bool)>,
+    rules: Vec<PrefixRule>,
     bodies: Vec<Regex>,
 }
 
@@ -339,7 +345,12 @@ static PREFIX: LazyLock<PrefixMatcher> = LazyLock::new(|| {
                 *slot = u8::try_from(buckets.len()).expect("prefix bucket count fits in u8");
             }
             let rule_idx = rules.len();
-            rules.push((prefix, body_idx, late));
+            rules.push(PrefixRule {
+                prefix,
+                body_idx,
+                late,
+                can_be_name: has_part(NAME_PREFIXES, prefix),
+            });
             buckets[usize::from(*slot - 1)].push(rule_idx);
         }
     }
@@ -570,7 +581,7 @@ pub fn file_content(text: &str, secret_file: bool) -> String {
     if text.contains("://") {
         text = url_credentials(&text);
     }
-    let text = masked_last(inline_credentials(&text));
+    let text = masked_last(inline_credentials(text));
     let text = json_fields(&text);
     // Inspect decoded fields as well as the original spelling. Keep the
     // original bytes, including whitespace, whenever nothing changed.
@@ -1432,17 +1443,22 @@ pub fn url_credentials(text: &str) -> String {
 /// Strips NUL bytes first because Postgres text columns reject them and a NUL must not split a secret.
 pub fn stored(text: &str) -> String {
     let text = url_credentials(&unjoined(&key_blocks(&text.replace('\0', "")), true));
-    masked_last(inline_credentials(&text))
+    masked_last(inline_credentials(text))
 }
 
-fn inline_credentials(text: &str) -> String {
+fn inline_credentials(text: String) -> String {
     static INLINE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?i)(?:^|\s)(?P<name>password|passwd|pw|api[_-]?key|access[_-]?token|token)=(?P<value>(?:\\.|[^\s,;&|"'\\])+)"#,
         )
         .unwrap()
     });
-    mask_fields(text, &INLINE, true).into_owned()
+    if text.contains('=')
+        && let Cow::Owned(masked) = mask_fields(&text, &INLINE, true)
+    {
+        return masked;
+    }
+    text
 }
 
 /// Masks what [`stored`] does and also card, bank account and national ID numbers, for text a device collected.
@@ -1569,7 +1585,7 @@ fn prefixed(text: &str, late_pass: bool) -> Cow<'_, str> {
                     buf.push_str(&text[last..i]);
                     let label = bucket
                         .iter()
-                        .map(|&idx| matcher.rules[idx].0)
+                        .map(|&idx| matcher.rules[idx].prefix)
                         .find(|p| text[i..end].starts_with(p))
                         .unwrap_or("");
                     buf.push_str("«redacted:");
@@ -1603,7 +1619,12 @@ fn match_prefix_at(
 ) -> Option<usize> {
     let rest = &text.as_bytes()[i..];
     for &idx in bucket {
-        let (prefix, body_idx, late) = matcher.rules[idx];
+        let PrefixRule {
+            prefix,
+            body_idx,
+            late,
+            can_be_name,
+        } = matcher.rules[idx];
         if !rest.starts_with(prefix.as_bytes()) {
             continue;
         }
@@ -1618,7 +1639,7 @@ fn match_prefix_at(
         }
         let name_end = names
             .as_deref_mut()
-            .filter(|_| has_part(NAME_PREFIXES, prefix))
+            .filter(|_| can_be_name)
             .map(|ends| &mut ends[body_idx]);
         if name_end
             .as_ref()

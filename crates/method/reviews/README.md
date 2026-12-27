@@ -1,8 +1,8 @@
 # Service reviews
 
-> [Method engine](../README.md)
+> [Larnax](../README.md)
 
-One record for each action LINA might take on an outside service, kept beside the kits so a reader can see why a kit is on or off. A record holds what [Evidence for each service](../README.md#evidence-for-each-service) asks for. It describes a service and grants nothing: a kit's [manifest](../kits/README.md#the-manifest) and the core decide what runs.
+Keep one record for each proposed action on an outside service. These reviews document inherited host integrations. A record holds what [Evidence for each service](../README.md#evidence-for-each-service) asks for. A review grants no access. The host decides what runs within the limits of the [manifest](../kits/README.md#the-manifest).
 
 | Record | Action | Status |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ Copy this into `<service>.md`.
 | Dependencies and versions | |
 | Licence, and parts under another licence | |
 | Change history | |
-| What LINA reuses | |
+| What the integration reuses | |
 | Official data source | |
 | Upstream's own limit on use | |
 | Terms of the data and permitted use | |

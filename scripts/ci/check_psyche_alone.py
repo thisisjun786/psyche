@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Fail when a file of Psyche points into a folder of LINA that is not already listed as known debt.
+"""Reject product names on public Psyche surfaces and new paths into the original product.
 
     python3 scripts/ci/check_psyche_alone.py                  # check the working tree
     python3 scripts/ci/check_psyche_alone.py --base HEAD^1    # also: the list gained nothing since that commit
     python3 scripts/ci/check_psyche_alone.py --shrink         # drop crossings the code no longer has
     python3 scripts/ci/check_psyche_alone.py --list           # print every crossing the code has, as lines for the list
 
-Psyche came out of LINA's repository (lina#3076), and LINA's files are not here. So a path is recognised by its folder,
-whether code opens it, a comment names it or a link points to it. .github/psyche-crossings.txt holds what came along,
+Recognise a path by its folder, whether code opens it, a comment names it or a link points to it. .github/psyche-crossings.txt holds what came along,
 one crossing per line: <file> <path> [<count>]. It only shrinks.
 
 A path that is put together at run time is not seen here. The build or a test then misses the file.
@@ -25,19 +24,31 @@ from pathlib import Path
 CROSSINGS = ".github/psyche-crossings.txt"
 # Where LINA keeps or kept files. A path in here is LINA's when this repository does not have it, as with the half of core/
 # that was deleted. A first part alone, such as core/ or apps/, is too common in other projects.
-LINA = (
+PRODUCT_PATHS = (
     "agents/prompts", "behavior-engine/prompts", "crates/behavior/base",
     "apps/client", "apps/dist", "apps/glasses", "apps/native", "apps/scripts", "apps/web", "contracts/openapi",
     "core/benches", "core/build.rs", "core/Cargo.toml", "core/src", "core/tests",
     "deploy/node", "deploy/server", "deploy/slot",
     "docs/releases", "services/browser", "services/helper", "services/node", "services/telegram",
 )
-PATH = re.compile(r"(?<![\w.-])(?:\.{1,2}/)*((?:" + "|".join(map(re.escape, LINA)) + r")(?:/[\w.\[\]-]+)*)(?![\w-])")
+PATH = re.compile(r"(?<![\w.-])(?:\.{1,2}/)*((?:" + "|".join(map(re.escape, PRODUCT_PATHS)) + r")(?:/[\w.\[\]-]+)*)(?![\w-])")
 # An applied migration never changes, and these licence files and this check name LINA's files on purpose.
 UNREAD = (
     "crates/storage/postgres/migrations/", "LICENSES/", "docs/licenses.md",
     CROSSINGS, "scripts/ci/check_psyche_alone.py", "tests/ci/test_check_psyche_alone.py",
 )
+
+# The original core, its protocol fixtures and immutable migrations still use
+# product identifiers. Keep those separate from the names presented by Psyche.
+PUBLIC = re.compile(
+    r"README\.md|Cargo\.toml|docs/(?:development/modules|licenses)\.md"
+    r"|(?:crates/[^/]+|apps/psyche-core)/(?:README\.md|Cargo\.toml)"
+    r"|(?:model-gateway|terminal|contracts)/README\.md"
+    r"|apps/psyche-core/(?:src|preset|terminal)/.+\.(?:rs|md|yaml|toml|txt)|crates/behavior/shared\.md"
+)
+PRODUCT = re.compile(r"(?i)(?<![a-z0-9])lina(?![a-z0-9])")
+BOUNDARY_ADR = "0035-lina-is-built-on-psyche.md"
+PROVENANCE_ROWS = ("| Storage server notices |", "| Hermes Agent |", "| LCM-X table layout |", "| Work-instruction skills |")
 
 Key = tuple[str, str]
 
@@ -108,7 +119,26 @@ def grown(before: Counter[Key], now: Counter[Key], root: Path) -> Counter[Key]:
     return +more
 
 
+def product_names(root: Path) -> list[str]:
+    errors = []
+    for path in git(root, "ls-files", "-z").split("\0"):
+        if not PUBLIC.fullmatch(path):
+            continue
+        file = root / path
+        if file.is_symlink() or not file.is_file():
+            continue
+        for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
+            if path == "docs/licenses.md" and line.startswith(PROVENANCE_ROWS):
+                continue
+            if PRODUCT.search(line.replace(BOUNDARY_ADR, "")):
+                errors.append(f"{path}:{number}: use Psyche or the name supplied by the product")
+    return errors
+
+
 def check(root: Path, base: str | None, shrink: bool) -> int:
+    names = product_names(root)
+    for error in names:
+        print(error)
     listing = root / CROSSINGS
     where = scan(root)
     found = Counter({key: len(lines) for key, lines in where.items()})
@@ -149,10 +179,9 @@ def check(root: Path, base: str | None, shrink: bool) -> int:
     for key, count in sorted(more.items()):
         print(f"{CROSSINGS}: the list only shrinks, and this is not in it at {base}: {entry(key, count)}")
     if new or more:
-        print("\nPsyche works without LINA. Take what the file needs into Psyche, or let the product hand it in. In a comment, say "
-              "what the thing does instead of where LINA keeps it.")
+        print("\nKeep shared files in Psyche or have the product supply its own files.")
     print(f"check_psyche_alone: {found.total()} known crossing(s) in {len(found)} entries, {new.total()} new, {gone.total()} gone")
-    return 1 if new or gone or more else 0
+    return 1 if names or new or gone or more else 0
 
 
 def main() -> int:

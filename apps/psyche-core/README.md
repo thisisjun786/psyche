@@ -2,7 +2,12 @@
 
 # Psyche Core
 
-The `psyche-core` crate provides command dispatch, plug assembly and the [JSONL protocol](PROTOCOL.md).
+Psyche Core fills the **Core Slot**. The `psyche-core` crate dispatches commands,
+registers each **Plug** at its **Outlet** and provides the [JSONL protocol](PROTOCOL.md).
+
+Icarus runs the session. The `--engines` option selects Pieria (instructions),
+Moirai (memory) and Cradle (daily life). The [module map](../../docs/development/modules.md)
+also covers Mnemosyne (storage), Larnax (methods) and RIYA (the planned model gateway).
 See the [Psyche Core license](LICENSE).
 From the repository root, use the pinned Rust toolchain to install and
 start the command interface. Put Cargo's install directory on your `PATH`.
@@ -162,7 +167,7 @@ expire when this invocation ends. They cover new acts and one recovery
 case. An earlier command or write can proceed if it was already approved,
 recovery confirms it never started and this invocation grants it again.
 `run` refuses unanswered questions left by an earlier invocation. Chat
-and RPC ask again. Policy and plug restrictions still hold. `run` tells
+and RPC ask again. Policy and Plug restrictions still hold. `run` tells
 the model about refusals so it can finish its answer.
 
 ## Known limit with Opus through Magpie
@@ -472,9 +477,9 @@ let mut line = &b"{\"type\":\"status\",\"id\":7}\n"[..];
 assert_eq!(receive(&mut line).unwrap(), Some(Ok(Request::Status { id: 7 })));
 ```
 
-To register engine plugs before the caller and folder contributions, pass
+To register engine Plugs before the caller and folder contributions, pass
 the ordered collection to [`assemble`](src/assembly.rs). See the
-[plug examples](tests/assembly.rs) for both opening outlets.
+[Plug examples](tests/assembly.rs) for both opening Outlets.
 
 ## Paired memory evaluation
 

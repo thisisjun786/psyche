@@ -351,7 +351,7 @@ impl Store {
 pub const STORE_FAILED: &str = "the store failed; the core's log has the detail";
 
 pub fn report(error: &StoreError) {
-    eprintln!("lina-core: {}", detail(error));
+    eprintln!("psyche-storage: {}", detail(error));
 }
 
 pub fn detail(error: &dyn Error) -> String {

@@ -7,11 +7,34 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Moment(pub i64);
 
+impl Moment {
+    /// Shift only for calendar calculations. Stored instants stay in UTC.
+    pub(super) fn local(self, offset: Option<i32>) -> Self {
+        let delta = i64::from(offset.unwrap_or_default()) * 60_000;
+        Self(self.0.saturating_add(delta))
+    }
+}
+
 /// When something held. `from` is included and `to` is not. `None` is unknown or still open.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     pub from: Option<Moment>,
     pub to: Option<Moment>,
+}
+
+impl Span {
+    /// Convert local calendar boundaries back to UTC without closing open ends.
+    pub(super) fn into_utc(self, offset: Option<i32>) -> Option<Self> {
+        let delta = i64::from(offset.unwrap_or_default()) * 60_000;
+        let bound = |at: Option<Moment>| match at {
+            Some(t) => t.0.checked_sub(delta).map(|ms| Some(Moment(ms))),
+            None => Some(None),
+        };
+        Some(Self {
+            from: bound(self.from)?,
+            to: bound(self.to)?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

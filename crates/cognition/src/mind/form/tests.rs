@@ -66,6 +66,82 @@ fn finish(draft: &Draft, verdicts: Value) -> Formed {
 }
 
 #[test]
+fn local_yesterday_at_five_in_the_morning_is_leap_day() {
+    let mut rows = lines(&["I arrived yesterday."]);
+    rows[0].at = Moment(1_709_236_800_000);
+    rows[0].utc_offset_min = Some(540);
+    let chunk = &chunks(&rows, 0, false)[0];
+    let owner = Owner::new("one", "two", "three").unwrap();
+    let request = chunk.request(&model(&owner));
+    let input: Value = serde_json::from_str(&request.input).unwrap();
+    assert_eq!(input["new"][0]["date"], "2024-03-01");
+    assert!(request.instructions.contains("local date"));
+    let mut raw = item(1, &rows[0].text);
+    raw["text"] = json!("I arrived on 2024-02-29.");
+    raw["from"] = json!("2024-02-29");
+    raw["through"] = json!("2024-02-29");
+    raw["always"] = json!(true);
+    let draft = draw(chunk, json!([raw]));
+    let check = &draft.checks()[0];
+    let input: Value = serde_json::from_str(&check.input).unwrap();
+    assert_eq!(input["date"], "2024-03-01");
+    assert!(check.instructions.contains("local date"));
+    let result = finish(&draft, json!([{"number":1,"verdict":"supported"}]));
+    let claim = &result.claims[0];
+    assert_eq!(claim.said_at, Some(rows[0].at));
+    assert_eq!(claim.utc_offset_min, Some(540));
+    assert_eq!(claim.held.from, Some(Moment(1_709_132_400_000)));
+    assert_eq!(claim.held.to, Some(Moment(1_709_218_800_000)));
+}
+
+#[test]
+fn local_today_changes_at_year_end_between_eleven_and_one() {
+    let mut rows = lines(&["Today", "Today", "Today"]);
+    for (row, (ms, offset)) in rows.iter_mut().zip([
+        (1_735_653_600_000, 540),
+        (1_735_660_800_000, 540),
+        (1_735_660_800_000, -210),
+    ]) {
+        row.at = Moment(ms);
+        row.utc_offset_min = Some(offset);
+    }
+    let items: Vec<_> = ["2024-12-31", "2025-01-01", "2024-12-31"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, day)| {
+            let mut raw = item(i + 1, "Today");
+            raw["always"] = json!(true);
+            raw["from"] = json!(day);
+            raw["through"] = json!(day);
+            raw
+        })
+        .collect();
+    let draft = draw(&chunks(&rows, 0, false)[0], json!(items));
+    let input: Value = serde_json::from_str(&draft.checks()[0].input).unwrap();
+    assert_eq!(input["lines"][1][3], "2025-01-01");
+    assert_eq!(input["lines"][2].as_array().unwrap().len(), 3);
+    let starts = [1_735_570_800_000, 1_735_657_200_000, 1_735_615_800_000];
+    for (entry, start) in draft.entries.iter().zip(starts) {
+        assert_eq!(entry.claim.held.from, Some(Moment(start)));
+        assert_eq!(entry.claim.held.to, Some(Moment(start + 86_400_000)));
+    }
+}
+
+#[test]
+fn local_midnights_include_fractional_hours_and_open_bounds() {
+    for offset in [-210, 330, 345, 0] {
+        let mut rows = lines(&["Today"]);
+        rows[0].utc_offset_min = Some(offset);
+        let mut raw = item(1, "Today");
+        raw["from"] = json!("1970-01");
+        let draft = draw(&chunks(&rows, 0, false)[0], json!([raw]));
+        let span = draft.entries[0].claim.held;
+        assert_eq!(span.from, Some(Moment(-i64::from(offset) * 60_000)));
+        assert_eq!(span.to, None);
+    }
+}
+
+#[test]
 fn each_turn_once_as_new_with_bounded_context_and_stable_prefix() {
     let mut rows = lines(&["turn"; 54]);
     rows[25].text = "界".repeat(3000);

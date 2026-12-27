@@ -22,8 +22,8 @@ Return JSON {"verdicts":[{"number":1,"verdict":"supported"}]} once per claim num
 
 impl Model<'_> {
     fn line(&self, said: &Said) -> Value {
-        let mut row =
-            json!({"speaker":said.speaker,"date":calendar::date(said.at),"text":said.text});
+        let date = calendar::date(said.at.local(said.utc_offset_min));
+        let mut row = json!({"speaker":said.speaker,"date":date,"text":said.text});
         if said.speaker == self.owner.agent() {
             row["role"] = json!("assistant");
         } else if said.speaker == self.owner.person() {
@@ -60,6 +60,19 @@ impl Model<'_> {
 }
 
 impl Chunk<'_> {
+    fn instructions(&self, guide: &str, range: std::ops::Range<usize>) -> String {
+        let local = self
+            .background
+            .into_iter()
+            .chain(range)
+            .any(|i| self.lines[i].utc_offset_min.unwrap_or_default() != 0);
+        if local {
+            guide.replace("UTC date", "local date")
+        } else {
+            guide.into()
+        }
+    }
+
     pub(super) fn check(&self, model: &Model<'_>, claims: Vec<Value>) -> Private {
         let session = &self.lines[self.new.start].session;
         let adjacent = |i: usize| self.lines.get(i).is_some_and(|s| &s.session == session);
@@ -72,7 +85,9 @@ impl Chunk<'_> {
         if adjacent(range.end) && claims.iter().any(|c| c["line"] == range.end) {
             range.end += 1;
         }
-        let date = calendar::date(self.lines[self.new.start].at);
+        let local_date = |s: &Said| calendar::date(s.at.local(s.utc_offset_min));
+        let date = local_date(&self.lines[self.new.start]);
+        let instructions = self.instructions(CHECK, range.clone());
         let lines: Vec<_> = self
             .background
             .filter(|&i| i < range.start)
@@ -80,7 +95,7 @@ impl Chunk<'_> {
             .chain(range)
             .map(|i| {
                 let s = &self.lines[i];
-                let at = calendar::date(s.at);
+                let at = local_date(s);
                 if at == date {
                     json!([i + 1, s.speaker, s.text])
                 } else {
@@ -90,7 +105,7 @@ impl Chunk<'_> {
             .collect();
         model.run(
             "form_check",
-            CHECK,
+            &instructions,
             json!({
                 "type":"object","required":["verdicts"],"additionalProperties":false,
                 "properties":{"verdicts":{"type":"array","items":{
@@ -126,7 +141,7 @@ impl Chunk<'_> {
         let list = json!({"type":["array","null"],"items":string});
         model.run(
             "form_draw",
-            DRAW,
+            &self.instructions(DRAW, self.context..self.new.end),
             json!({
                 "type":"object","required":["claims"],"additionalProperties":false,
                 "properties":{"claims":{"type":"array","maxItems":64,"items":{

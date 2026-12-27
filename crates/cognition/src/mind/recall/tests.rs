@@ -164,6 +164,23 @@ fn reference_satisfies_view_contract() {
 }
 
 #[test]
+fn local_yesterday_ranks_by_the_askers_calendar() {
+    let mut earlier = line(1, "first");
+    earlier.at = Moment(1_709_110_000_000);
+    let mut later = line(2, "second");
+    later.at = Moment(1_709_200_000_000);
+    later.utc_offset_min = Some(-210);
+    let view = load(vec![earlier, later], vec![]);
+    let o = owner("a");
+    let mut q = Query::new(&o, "yesterday", Moment(1_709_236_800_000));
+    for (offset, id) in [(None, 1), (Some(540), 2)] {
+        q.utc_offset_min = offset;
+        let found = run(recall(&view, &q)).unwrap();
+        assert_eq!(found.ranking.hits[0].item, Item::Said(line(id, "").source));
+    }
+}
+
+#[test]
 fn temporal_hint_does_not_filter_words_or_links() {
     let view = load(
         vec![line(1, "orchid"), line(2, "iris")],

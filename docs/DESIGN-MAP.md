@@ -3,14 +3,14 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 27 items — 대담 필요 5 · 겉핥기 1 · 구현 중 14 · 구현 전 11 · 검증됨 1
+- **Totals:** 27 items — 대담 필요 5 · 겉핥기 1 · 구현 중 14 · 구현 전 10 · 검증됨 2
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 1 | 8 | 0 | 1 | 10 |
-| P1 | 0 | 6 | 10 | 0 | 16 |
+| P1 | 0 | 6 | 9 | 1 | 16 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Modules & Pillars
@@ -82,7 +82,7 @@
 | ID | Tier | Dialogue | Code Status | Title | Focus |
 | --- | --- | --- | --- | --- | --- |
 | `cradle/people-autonomous-life` | P1 | 대담 완료 | `in_progress` | People식 자율 일상 · 복귀 후 대화 연결 | 자리를 비운 사이 에이전트가 스스로 일하고 누군가를 만나며, 돌아왔을 때 자연스럽게 이야기하되 월드를 꺼도 업무와 기억은 그대로 돌아간다. |
-| `cradle/risuai-turn-order` | P1 | 대담 완료 | `planned` | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
+| `cradle/risuai-turn-order` | P1 | 대담 완료 | `verified` | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
 
 ### 므네모시네 (Storage) — `module`
 

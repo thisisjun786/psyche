@@ -7,7 +7,11 @@ pub struct StreamingMasker {
     hidden: Vec<String>,
     raw: String,
     sent: String,
+    scan_at: usize,
+    joined_line: bool,
     long_field: bool,
+    #[cfg(test)]
+    scanned: usize,
 }
 
 impl StreamingMasker {
@@ -24,31 +28,52 @@ impl StreamingMasker {
             hidden,
             raw: String::new(),
             sent: String::new(),
+            scan_at: 0,
+            joined_line: false,
             long_field: false,
+            #[cfg(test)]
+            scanned: 0,
         }
     }
 
-    /// Return newly decided text. A later piece can still extend a hidden
-    /// value, complete an escape, or decide a key's right boundary.
+    /// Return newly decided text, batching small pieces on long lines.
+    /// A later piece can still extend a hidden value, complete an escape,
+    /// or decide a key's right boundary.
     pub fn push(&mut self, piece: &str) -> String {
         let mut out = String::new();
         for part in piece.split_inclusive('\n') {
             self.raw.push_str(part);
-            // Skip only plain continuations of a long open field. A quote,
-            // space or other delimiter may release the next words immediately.
-            if !self.long_field || !part.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            // No need to rescan a long open field while it simply grows.
+            // Remember a delimiter even if this piece is batched.
+            if self.long_field && part.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                continue;
+            }
+            self.long_field = false;
+            let line_end = part.ends_with('\n');
+            // A newline can release the entire buffer. Allow one early scan
+            // per batch, even if a multiline field keeps the buffer alive.
+            if self.raw.len() >= self.scan_at || (line_end && !self.joined_line) {
                 self.emit(&mut out);
+                self.joined_line = line_end && !self.raw.is_empty();
+                // Keep the writer's context intact. For every 128 retained
+                // bytes, require one new byte before scanning them again.
+                let retained = self.raw.len();
+                self.scan_at = retained + retained.div_ceil(128);
             }
         }
         out
     }
 
     fn emit(&mut self, out: &mut String) {
+        #[cfg(test)]
+        {
+            self.scanned += self.raw.len();
+        }
         let cut = escapes::pending(&self.raw, &self.hidden, 8);
         let configured = configured(&self.raw[..cut], &self.hidden, None);
         let ready = psyche_masking::undecided_start(&configured);
-        // Measure only the undecided field. A pending configured literal
-        // or escape can be decided even by a single letter.
+        // A pending configured literal or escape can be decided even by
+        // a single letter. Only skip continuations of a recognized field.
         self.long_field = cut == self.raw.len()
             && configured.len() - ready > 512
             && configured.ends_with(char::is_alphanumeric);
@@ -107,6 +132,58 @@ impl StreamingMasker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_lines_keep_streaming_with_linear_scan_work() {
+        let prose = ["vio", "let meadow and gh", "p_12345678901234 done!\n"];
+        let json = [
+            "{\"note\":\"vio",
+            "let meadow and gh",
+            "p_12345678901234\"}]\n",
+        ];
+        for (head, piece, hidden, tail) in [
+            ("Summary: ", "words! ", vec![], prose),
+            ("요약: ", "한글. ", vec!["violet meadow".into()], prose),
+            ("[", r#"{"id":1},"#, vec!["violet meadow".into()], json),
+        ] {
+            let mut stream = StreamingMasker::new(hidden);
+            let mut input = head.to_owned();
+            let mut shown = stream.push(head);
+            for _ in 0..1024 {
+                input.push_str(piece);
+                shown.push_str(&stream.push(piece));
+                assert!(input.starts_with(&shown));
+                assert!(input.len() - shown.len() <= input.len().div_ceil(128));
+            }
+            // Count bytes handed to the scanner, independent of machine speed.
+            assert!(
+                stream.scanned <= 129 * input.len(),
+                "{head} scanned {} bytes for {} input bytes",
+                stream.scanned,
+                input.len()
+            );
+            let expected = stored(&format!("{input}{}", tail.concat()), &stream.hidden, None);
+            for piece in tail {
+                shown.push_str(&stream.push(piece));
+                assert!(expected.starts_with(&shown));
+            }
+            assert_eq!(shown, expected);
+            assert!(stream.hidden.is_empty() || !shown.contains("vio"));
+            assert!(!shown.contains("12345678901234"));
+            assert_eq!(stream.push("next "), "next ");
+            assert_eq!(stream.finish(), "");
+        }
+    }
+
+    #[test]
+    fn newlines_inside_an_open_field_do_not_force_repeated_scans() {
+        let mut stream = StreamingMasker::new(vec![]);
+        let head = format!("password=\"{}", "x".repeat(2048));
+        assert_eq!(stream.push(&head), "password=\"");
+        assert_eq!(stream.push(&"\n".repeat(512)), "");
+        assert!(stream.scanned <= 2 * 129 * (head.len() + 512));
+        assert_eq!(stream.finish(), "«redacted-secret»");
+    }
 
     #[test]
     fn inconsistent_prefix_never_exposes_a_tail() {

@@ -119,6 +119,10 @@ text block with the same configured values as the writer. Display each
 `push(piece)` return value and finally `finish()`. A partial value,
 escape or possible key may need another piece before it can be shown.
 The masker releases completed lines when their ending is unambiguous.
+When earlier text still supplies context, the masker groups small deltas
+before checking it again. For example, with 8 KiB retained it waits for
+64 new bytes. A line ending can trigger an earlier check. This keeps the
+total input to the masking passes proportional to the reply length.
 Long fields and multiline credentials may wait for a line ending or
 `finish()`. If a new rendering disagrees with an already emitted prefix,
 the masker withholds the suffix. The journal remains authoritative.

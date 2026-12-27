@@ -158,9 +158,12 @@ pub fn continues_line(text: &str) -> bool {
     {
         return true;
     }
-    // A YAML tag or anchor can precede a quoted field on the next line.
+    // Only trailing YAML marks can bind a quoted field on the next line.
+    // A heading's colon and punctuation later in the prose cannot.
+    static MARKS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r":(?:\s*{}){{1,2}}\z", super::YAML_MARK)).unwrap());
     let line = tail.rsplit('\n').next().unwrap_or_default();
-    line.contains(':') && line.contains(['!', '&'])
+    MARKS.is_match(line)
 }
 
 /// Bytes a stream can forget after emitting unchanged, decided prose.

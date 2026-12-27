@@ -279,3 +279,42 @@ fn an_existing_quote_leaves_the_last_slot_for_a_new_range() {
         );
     }
 }
+
+#[test]
+fn a_retained_sourceless_obligation_leaves_room_for_omitted_evidence() {
+    let report = offer("desk", "report", &[]);
+    let notes = [report.clone(), offer("desk", "day", &[])];
+    let retained = [report, offer("weather", "rain", &[])];
+    assert_eq!(
+        assembler(5).select(&input(), request(), &retained, &notes),
+        Ok(vec![1])
+    );
+    assert_eq!(
+        assembler(100).select(&input(), request(), &notes, &notes),
+        Ok(vec![])
+    );
+}
+
+#[test]
+fn a_sourceless_snapshot_can_change_back_after_an_intervening_update() {
+    let calm = offer("mood", "calm", &[]);
+    let retained = [calm.clone(), offer("mood", "excited", &[])];
+    assert_eq!(
+        assembler(6).select(&input(), request(), &retained, &[calm]),
+        Ok(vec![0])
+    );
+}
+
+#[test]
+fn interleaved_snapshots_match_only_the_same_plug_text_and_visibility() {
+    let day = offer("desk", "day", &[]);
+    let calm = offer("desk", "calm", &[]);
+    let retained = [day.clone(), offer("room", "rain", &[]), calm.clone()];
+    let mut public = day.clone();
+    public.1.seen = Seen::Everyone;
+    let offers = [day, calm, public, offer("room", "day", &[])];
+    assert_eq!(
+        assembler(100).select(&input(), request(), &retained, &offers),
+        Ok(vec![2, 3])
+    );
+}

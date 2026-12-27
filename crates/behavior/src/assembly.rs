@@ -2,7 +2,7 @@
 //! Select intact offers for one replayed request. No session state or delivery writes.
 use psyche_outlets::{
     model::{Block, Request},
-    outlets::{HeardIn, NeedsCompaction, Note, SelectNotes, SourceRef},
+    outlets::{HeardIn, NeedsCompaction, Note, Seen, SelectNotes, SourceRef},
 };
 use std::{
     cmp::Reverse,
@@ -103,8 +103,12 @@ impl SelectNotes for Assembler<'_> {
             .checked_sub(request.max_output.into())
             .ok_or(NeedsCompaction)?;
         let mut ranked = Vec::new();
+        let mut offered = BTreeSet::new();
         for (i, (plug, note)) in candidates.iter().enumerate() {
             if let Some((priority, sources)) = self.evidence(input, plug, note) {
+                if sources.is_empty() {
+                    offered.insert((plug, &note.text, note.seen == Seen::Everyone));
+                }
                 ranked.push((i, priority, sources));
             }
         }
@@ -118,27 +122,39 @@ impl SelectNotes for Assembler<'_> {
         let mut corrected = BTreeMap::<String, u64>::new();
         let mut provenance = BTreeSet::new();
         let mut texts = BTreeSet::new();
+        let mut snapshots = BTreeSet::new();
+        let mut changed = BTreeSet::new();
         if !ranked.is_empty() {
-            for (plug, note) in retained {
+            for (plug, note) in retained.iter().rev() {
                 let Some((priority, sources)) = self.evidence(input, plug, note) else {
                     continue;
                 };
+                if sources.is_empty() {
+                    // Duties persist across changes to the plug's optional snapshot.
+                    let key = (plug, &note.text, note.seen == Seen::Everyone);
+                    if !offered.contains(&key) {
+                        changed.insert(plug);
+                    } else if !matches!(priority, Priority::Optional { .. })
+                        || !changed.contains(plug)
+                    {
+                        snapshots.insert(key);
+                    }
+                } else {
+                    texts.insert((&note.text, sources.clone()));
+                    provenance.insert(sources);
+                }
                 if let Priority::Correction { subject, version } = priority {
                     corrected
                         .entry(subject)
                         .and_modify(|v| *v = (*v).max(version))
                         .or_insert(version);
                 }
-                if !sources.is_empty() {
-                    texts.insert((&note.text, sources.clone()));
-                    provenance.insert(sources);
-                }
             }
         }
         let mut chosen = vec![];
         let mut required = 0;
         for (i, priority, sources) in ranked {
-            let note = &candidates[i].1;
+            let (plug, note) = &candidates[i];
             let optional = matches!(priority, Priority::Optional { .. });
             if let Priority::Correction { subject, version } = priority {
                 if corrected
@@ -151,7 +167,11 @@ impl SelectNotes for Assembler<'_> {
             }
             // Distinct duties can share a source. Do not let an ordinary
             // paraphrase displace a duty or repeat its provenance.
-            if !texts.insert((&note.text, sources.clone())) {
+            if sources.is_empty() {
+                if !snapshots.insert((plug, &note.text, note.seen == Seen::Everyone)) {
+                    continue;
+                }
+            } else if !texts.insert((&note.text, sources.clone())) {
                 continue;
             }
             let repeated = !sources.is_empty() && !provenance.insert(sources);

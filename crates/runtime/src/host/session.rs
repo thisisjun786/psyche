@@ -378,11 +378,16 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
             {
                 continue;
             }
+            let Some(policy) = policy else {
+                batch.extend(
+                    notes
+                        .into_iter()
+                        .map(|note| Entry::Note(name.clone(), note)),
+                );
+                continue;
+            };
+            let mut group = Vec::new();
             for note in notes {
-                let Some(policy) = policy else {
-                    batch.push(Entry::Note(name.clone(), note));
-                    continue;
-                };
                 if !survives(&note.from, &gone)
                     || !note.from.iter().all(|s| policy.allows(&input, s))
                 {
@@ -394,16 +399,38 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
                     text: self.session.stored_text(&note.text),
                     ..note.clone()
                 };
-                if !stored.from.is_empty()
-                    && retained
-                        .deliveries()
-                        .iter()
-                        .any(|(plug, old)| plug == &name && old == &stored)
-                {
-                    continue;
+                group.push((note, stored));
+            }
+            // A ranked answer may span placements and other plugs. An
+            // intervening snapshot outside this answer ends the match, so
+            // a mood can change back to an earlier value.
+            let snapshots: HashSet<_> = group
+                .iter()
+                .filter(|(_, n)| n.from.is_empty())
+                .map(|(_, n)| (n.text.as_str(), n.seen == Seen::Everyone))
+                .collect();
+            let prior = retained
+                .deliveries()
+                .iter()
+                .rev()
+                .filter(|(plug, _)| plug == &name)
+                .map(|(_, n)| n);
+            let repeated: HashSet<_> = prior
+                .clone()
+                .filter(|n| n.from.is_empty())
+                .map(|n| (n.text.as_str(), n.seen == Seen::Everyone))
+                .take_while(|key| snapshots.contains(key))
+                .collect();
+            for (note, stored) in group {
+                let duplicate = if stored.from.is_empty() {
+                    repeated.contains(&(stored.text.as_str(), stored.seen == Seen::Everyone))
+                } else {
+                    prior.clone().any(|old| old == &stored)
+                };
+                if !duplicate {
+                    preview.push((name.clone(), stored));
+                    offers.push((name.clone(), note));
                 }
-                preview.push((name.clone(), stored));
-                offers.push((name.clone(), note));
             }
         }
         if let Some(policy) = policy {
@@ -770,6 +797,73 @@ mod selection_tests {
             );
             (self.0)(retained)?;
             Ok((0..candidates.len().min(1)).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_sourceless_answers_resume_without_repeating_or_freezing_snapshots() {
+        struct Desk;
+        impl Plug<Heard> for Desk {
+            fn name(&self) -> &str {
+                "desk"
+            }
+            fn at<'a>(
+                &'a self,
+                input: &'a HeardIn,
+                _: &'a Cx,
+            ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+                Box::pin(async move {
+                    let texts = match input.words.as_str() {
+                        "ask 4" => vec!["excited"],
+                        "ask 5" => vec!["calm"],
+                        _ => vec!["report", "calm"],
+                    };
+                    Ok(texts
+                        .into_iter()
+                        .map(|text| Note {
+                            text: text.into(),
+                            seen: Seen::ModelOnly,
+                            from: vec![],
+                        })
+                        .collect())
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal");
+        let dispatcher = Dispatcher::new(Plugs {
+            heard: vec![Box::new(Desk)],
+            ..Default::default()
+        })
+        .unwrap();
+        for (id, expected) in [
+            (1, vec!["report"]),
+            (2, vec!["calm"]),
+            (3, vec![]),
+            (4, vec!["excited"]),
+            (5, vec!["calm"]),
+        ] {
+            let mut session = open(&path).await.with_hidden(vec!["desk".into()]);
+            session.record(words(id)).await.unwrap();
+            let start = session.items().unwrap().len();
+            let mut host = SessionOutlets {
+                session: &mut session,
+                plugs: &dispatcher,
+                cancel: &Cancel::default(),
+            };
+            let result = host
+                .place_with(MessageId(id), &Pick(&|_| Ok(()), &|| true), &|_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(result, Placement::Recorded);
+            let notes: Vec<_> = session.items().unwrap()[start..]
+                .iter()
+                .filter_map(|item| match &item.event {
+                    Entry::Note(_, note) => Some(note.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(notes, expected, "turn {id}");
         }
     }
 

@@ -267,12 +267,14 @@ impl Living {
             _ => None,
         };
         if let Some(body) = ready {
-            step.basis.clone_from(&made_from);
+            step.basis = said(&life, &due);
+            step.basis.extend(made_from.iter().cloned());
             let proposal = self.proposal(&body, at, made_from)?;
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         }
         let minds = minds(&life, &due);
-        step.basis = outside_records(&life, &minds);
+        step.basis = said(&life, &due);
+        step.basis.extend(outside_records(&life, &minds));
         let remembered = self.remember(&minds, at, &mut step.basis).await?;
         step.basis.sort();
         step.basis.dedup();
@@ -341,6 +343,24 @@ fn minds(life: &Life, due: &Due) -> Vec<AgentId> {
     }
 }
 
+/// The lines a turn answers or an ending is made of. Withdrawing one while the step is out
+/// refuses the commit. Afterwards the step stands without it.
+fn said(life: &Life, due: &Due) -> Vec<SourceRef> {
+    match (due, &life.meeting) {
+        (Due::Turn { .. } | Due::Close { .. }, Some(running)) => {
+            running.records.iter().map(|seq| source(*seq)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn source(seq: Seq) -> SourceRef {
+    SourceRef {
+        id: format!("record:{seq}"),
+        revision: 1,
+    }
+}
+
 /// Records of outside words these characters may be shown. Withdrawing one
 /// while a model reads it refuses the commit.
 fn outside_records(life: &Life, minds: &[AgentId]) -> Vec<SourceRef> {
@@ -355,13 +375,7 @@ fn outside_records(life: &Life, minds: &[AgentId]) -> Vec<SourceRef> {
         .flatten()
         .filter(|known| matches!(known.how, How::Told { .. }))
         .map(|known| known.seq);
-    posts
-        .chain(told)
-        .map(|seq| SourceRef {
-            id: format!("record:{seq}"),
-            revision: 1,
-        })
-        .collect()
+    posts.chain(told).map(source).collect()
 }
 
 impl Worker for Living {

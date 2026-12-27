@@ -1005,9 +1005,9 @@
         260
       ],
       "proof": {
-        "commit": "4dc74ad25b0f54dc244fa79e21657c03016fb749",
+        "commit": "36213a24bdbf4716ed6464ad6867d826ec4f3e09",
         "checked_at": "2026-12-28",
-        "evidence": "cargo nextest run --locked --workspace: 1924 passed, 47 skipped (record trace: 5, compact cursor: 1, recall automatic: 6). cargo test --locked --workspace --doc: 15 passed."
+        "evidence": "cargo nextest run --locked --workspace: 2008 passed, 47 skipped (record trace: 11, compact cursor: 1, recall automatic: 6). cargo test --locked --workspace --doc: 15 passed."
       }
     },
     {

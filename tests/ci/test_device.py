@@ -10,7 +10,10 @@ import pytest
 from ruamel.yaml import YAML
 
 from scripts.ci import device, revert_run
+from tests.ci.test_revert_probe import LIBTEST, NEXTEST, POSTGRES_STEP
 from tests.ci.test_revert_search import git, green, merge  # noqa: F401
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
 
 class Actions:
@@ -91,15 +94,11 @@ def test_retry_to_output(green, tmp_path, monkeypatch, case):
             assert not seen
 
 
-NEXTEST = "    FAIL [   0.042s] ( 21/155) suite::unit tests::goal"
-LIBTEST = "     Running tests/seat.rs (target/debug/deps/seat-abc123)\ntest tests::goal ... FAILED"
-
-
 @pytest.mark.parametrize("lane_id,gate_id,step,log", [
     ("rust-workspace", "rust", "Test workspace", NEXTEST),
     ("rust-kits-icarus", "rust", "Test Icarus kit", NEXTEST),
     ("rust-kits-storage", "rust", "Test seat kit", NEXTEST),
-    ("postgres-seat-run", "postgres-seat", "Check PostgreSQL migrations and seat contracts", LIBTEST),
+    ("postgres-seat-run", "postgres-seat", POSTGRES_STEP, LIBTEST),
 ], ids=["workspace", "icarus", "storage", "postgres"])
 def test_repeated_lane_failure_with_summary(green, tmp_path, monkeypatch, lane_id, gate_id, step, log):
     workflow = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]
@@ -227,9 +226,6 @@ def test_dispatch_cannot_investigate(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     monkeypatch.setattr(device, "handle", lambda *args: pytest.fail("Unexpected investigation"))
     device.main()
-
-
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
 
 def test_device_revision_precedes_the_suspect(green, tmp_path):

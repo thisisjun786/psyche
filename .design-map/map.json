@@ -2042,9 +2042,9 @@
         240
       ],
       "proof": {
-        "commit": "f5125473f30ca4ad01a66c5168f6701b11953ceb",
+        "commit": "56bd5640f9e328c55cd91280ef8e65ce8d54b265",
         "checked_at": "2026-12-28",
-        "evidence": "2240 passed, 51 skipped. Child and approval isolation, missing identity and action denial passed. PG18 + pgvector passed old_snapshot_cannot_revive_a_withdrawn_message and 20 recovery tests."
+        "evidence": "2307 passed, 53 skipped. 19 doctests passed. Covered child and approval isolation, identity and action denial, long quotes and PG18 + pgvector old_snapshot_cannot_revive_a_withdrawn_message."
       }
     },
     {

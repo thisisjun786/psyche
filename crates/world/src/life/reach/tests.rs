@@ -397,6 +397,45 @@ fn a_plan_whose_step_was_kept_is_open_but_not_undone() {
     assert!(!text.contains("not done yet"));
 }
 
+#[test]
+fn an_hour_that_is_over_is_not_what_comes_next() {
+    let mut s = setting();
+    for (minute, pending, ahead) in [
+        (1, false, false),
+        (5, false, false),
+        (5, true, true),
+        (6, false, true),
+    ] {
+        s.promises = vec![promise("Read the gauge."), promise("Chart")];
+        s.promises[1].next.at = at(0, 0, minute);
+        // The day is told at 00:05, after a tick that judged only the first of them.
+        let mut life = fold(&s, &[trip(0, "Read the gauge.", Outcome::Went)]);
+        let mut day = DayState {
+            day: 0,
+            awake: true,
+            until: at(0, 23, 0),
+            tries: vec![],
+        };
+        if pending {
+            day.tries = crate::life::plan::today(&life, "reed", at(0, 0, 5), at(0, 23, 0));
+            assert_eq!(day.tries.len(), 1);
+        }
+        life.days.insert("reed".into(), day);
+        let text = today(&s, &life, "reed").unwrap().text;
+        let (_, open) = text.split_once("Chart.").unwrap();
+        assert_eq!(
+            open.contains(" Next, 2026-03-02 Monday 00:0"),
+            ahead,
+            "{minute} {pending}"
+        );
+        assert_eq!(
+            open.contains(" It was set for 2026-03-02 Monday 00:0"),
+            !ahead
+        );
+        assert_eq!(open.contains("That hour is over."), !ahead);
+    }
+}
+
 fn new_plan(aim: &str) -> PlanMove {
     PlanMove::New {
         aim: aim.into(),

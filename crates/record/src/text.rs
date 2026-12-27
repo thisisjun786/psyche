@@ -123,12 +123,16 @@ pub(super) fn check_copy(line: &str, hidden: &[String], seq: u64) -> Result<(), 
 
 // A note can contain a collection of facts, or several labelled lines of
 // prose. Compare the individual texts as well as the original envelope.
-fn private_text(text: &str, out: &mut Vec<String>) {
-    fn fields(value: Value, out: &mut Vec<String>) {
+fn private_text(text: &str, sources: &[SourceRef], out: &mut Vec<String>) {
+    fn fields(value: Value, sources: &[SourceRef], out: &mut Vec<String>) {
         match value {
-            Value::String(s) if !s.trim().is_empty() => out.push(s),
-            Value::Array(values) => values.into_iter().for_each(|v| fields(v, out)),
-            Value::Object(map) => map.into_values().for_each(|v| fields(v, out)),
+            // A correction can refer to a source by its recorded ID. Keep
+            // checking its contents, including the original quote.
+            Value::String(s) if !s.trim().is_empty() && !sources.iter().any(|r| r.id == s) => {
+                out.push(s)
+            }
+            Value::Array(values) => values.into_iter().for_each(|v| fields(v, sources, out)),
+            Value::Object(map) => map.into_values().for_each(|v| fields(v, sources, out)),
             _ => {}
         }
     }
@@ -137,7 +141,7 @@ fn private_text(text: &str, out: &mut Vec<String>) {
     }
     out.push(text.into());
     if let Ok(value) = serde_json::from_str(text) {
-        fields(value, out);
+        fields(value, sources, out);
     } else {
         for line in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
             if line != text {
@@ -181,7 +185,7 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
                     (o.fixed.get(caller[0]..), o.tail.split_at_checked(caller[1]))
                 {
                     for text in [extra, tail, session] {
-                        private_text(text, &mut private);
+                        private_text(text, &[], &mut private);
                     }
                 } else {
                     return true;
@@ -193,7 +197,7 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
             _ => continue,
         };
         for note in notes.iter().filter(|n| n.seen == Seen::ModelOnly) {
-            private_text(&note.text, &mut private);
+            private_text(&note.text, &note.from, &mut private);
         }
     }
     let inspect = Inspect(&private);

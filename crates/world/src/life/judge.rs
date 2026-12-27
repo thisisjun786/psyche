@@ -19,6 +19,7 @@ fn home(life: &mut Life, person: &Character, from: Ms) {
             from,
             busy_until: from,
             talk_until: from,
+            back_at: 0,
             plan: None,
         },
     );
@@ -32,6 +33,7 @@ fn together(life: &mut Life, encounter: &Encounter, at: Ms, until: Ms) {
             from: at,
             busy_until: until,
             talk_until: until,
+            back_at: 0,
             plan: None,
         });
         if stay.place != encounter.place {
@@ -73,6 +75,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                             from: tick.at,
                             busy_until: v.attempt.until,
                             talk_until: tick.at,
+                            back_at: 0,
                             plan: v.attempt.plan.clone(),
                         },
                     );
@@ -168,6 +171,59 @@ fn outcome(setting: &Setting, (origin, free): (&str, Ms), attempt: &Attempt) -> 
     }
 }
 
+/// When they can leave where they are for this. A promise ends an own activity early, but not
+/// before it was made.
+fn leaves(life: &Life, agent: &str, attempt: &Attempt, available: Ms) -> Ms {
+    attempt.plan.as_ref().map_or(available, |id| {
+        let talk = life.stays.get(agent).map_or(available, |s| s.talk_until);
+        let set = life.plans.get(id).map_or(0, |p| p.set);
+        available.min(talk).max(set)
+    })
+}
+
+/// When they left for where they have to be next, if they are on the way at `at`. Whoever would
+/// find closed doors or can no longer make it never sets out.
+fn departed(setting: &Setting, life: &Life, agent: &str, at: Ms) -> Option<Ms> {
+    let day = life.days.get(agent).filter(|d| d.awake)?;
+    let stay = life.stays.get(agent)?;
+    let mut talks = life.meeting.iter().map(|m| &m.open);
+    if talks.any(|o| o.held && o.encounter.agents.iter().any(|a| a == agent)) {
+        return None;
+    }
+    let next = day
+        .tries
+        .iter()
+        .filter(|t| t.at >= at)
+        .min_by_key(|t| t.at)?;
+    let from = (&*stay.place, leaves(life, agent, next, stay.busy_until));
+    let makes_it = outcome(setting, from, &clipped(setting, next)) == Outcome::Went;
+    let left = next
+        .at
+        .saturating_sub(setting.travel(&stay.place, &next.place));
+    (next.at > at && next.place != stay.place && makes_it && left <= at).then_some(left)
+}
+
+/// Whoever was on the way and has nowhere to be any more turns round, and needs as long to come
+/// back.
+pub(super) fn turn_back(life: &mut Life, before: &Life, setting: &Setting, at: Ms) {
+    let turned: Vec<_> = before
+        .days
+        .keys()
+        .filter_map(|a| {
+            let left = departed(setting, before, a, at)?;
+            let same = |l: &Life| l.stays.get(a).map(|s| (s.from, s.place.clone()));
+            let round = same(life) == same(before) && departed(setting, life, a, at).is_none();
+            round.then(|| (a.clone(), at.saturating_add(at - left)))
+        })
+        .collect();
+    for (agent, back) in turned {
+        if let Some(stay) = life.stays.get_mut(&agent) {
+            (stay.what, stay.plan) = (None, None);
+            (stay.busy_until, stay.talk_until, stay.back_at) = (back, back, back);
+        }
+    }
+}
+
 pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
     let mut verdicts = Vec::new();
     let mut present = BTreeMap::new();
@@ -182,27 +238,22 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
             .as_ref()
             .map(|m| &m.open)
             .filter(|o| o.held && o.encounter.agents.contains(agent));
-        let (mut place, available, talk) = life
+        let (mut place, available) = life
             .stays
             .get(agent)
-            .map_or((&person.home, life.now, life.now), |s| {
-                (&s.place, s.busy_until, s.talk_until)
-            });
+            .map_or((&person.home, life.now), |s| (&s.place, s.busy_until));
         if let Some(open) = running {
             place = &open.encounter.place;
         }
-        // A promise ends an own activity early, but not before it was made.
-        let leaves = |attempt: &Attempt| {
-            attempt.plan.as_ref().map_or(available, |id| {
-                let set = life.plans.get(id).map_or(0, |p| p.set);
-                available.min(talk).max(set)
-            })
-        };
         let mut free = day.awake && running.is_none() && at >= life.now;
         for attempt in day.tries.iter().filter(|t| t.at == at) {
             let step = clipped(setting, attempt);
             let result = if free {
-                outcome(setting, (place, leaves(attempt)), &step)
+                outcome(
+                    setting,
+                    (place, leaves(life, agent, attempt, available)),
+                    &step,
+                )
             } else {
                 Outcome::NotFree
             };
@@ -224,14 +275,8 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
                 missed: vec![],
             });
         }
-        // Whoever has to be elsewhere by now is on the way, not here to be met. Whoever can no
-        // longer make it never left.
-        let next = day.tries.iter().filter(|t| t.at >= at).min_by_key(|t| t.at);
-        let gone = running.is_none()
-            && next.is_some_and(|t| {
-                let departs = t.at.saturating_sub(setting.travel(place, &t.place));
-                t.at > at && t.place != *place && (leaves(t)..=at).contains(&departs)
-            });
+        let gone = life.stays.get(agent).is_some_and(|s| s.back_at > at)
+            || departed(setting, life, agent, at).is_some();
         if day.awake && !gone {
             present.insert(agent, place);
         }

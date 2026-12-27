@@ -295,9 +295,11 @@ fn follow_plans(
     d.tries.sort_by_key(|a| a.at);
     let tries = |life: &Life| life.days.get(agent).map_or(vec![], |d| d.tries.clone());
     for step in now {
-        let apart = |a: &Attempt| a.until <= step.at || step.until <= a.at;
         // Where two dates collide, the day was written down with one of them.
-        if tries(life).iter().all(|a| a.plan.is_none() || apart(a)) {
+        if tries(life)
+            .iter()
+            .all(|a| a.plan.is_none() || apart(a, &step))
+        {
             date(life, setting, at, agent, step);
         }
     }
@@ -470,6 +472,11 @@ pub(super) fn lay(
     day
 }
 
+/// Whether two dates leave each other their whole hour, however short a layout made them.
+fn apart(a: &Attempt, b: &Attempt) -> bool {
+    a.at.abs_diff(b.at) >= HOUR
+}
+
 /// Puts a date into the day of someone awake. Another date in its way is gone, anything else
 /// makes room.
 fn date(life: &mut Life, setting: &Setting, at: Ms, agent: &str, step: Attempt) {
@@ -482,7 +489,7 @@ fn date(life: &mut Life, setting: &Setting, at: Ms, agent: &str, step: Attempt) 
     let (mut dates, ordinary): (Vec<_>, Vec<_>) = std::mem::take(&mut d.tries)
         .into_iter()
         .partition(|a| a.plan.is_some());
-    dates.retain(|a| a.until <= step.at || step.until <= a.at);
+    dates.retain(|a| apart(a, &step));
     let new = Some(step.at);
     dates.push(step);
     d.tries = lay(setting, here, d.until, dates, ordinary, new);

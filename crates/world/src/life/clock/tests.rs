@@ -1091,11 +1091,11 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
             vec![
                 Attempt {
                     plan: Some("old".into()),
-                    ..own("pier", 800, 810)
+                    ..own("pier", 780, 795)
                 },
-                own("cafe", 830, 870),
+                own("cafe", 815, 855),
             ],
-            vec![(true, 800, 840), (true, 840, 900), (false, 920, 960)],
+            vec![(true, 780, 840), (true, 840, 900), (false, 920, 960)],
         ),
         (
             vec![Attempt {
@@ -1508,5 +1508,40 @@ fn what_could_not_be_done_is_thought_about_with_the_rest_of_the_day() {
             .iter()
             .any(|k| news.contains(&k.seq) && k.what.ends_with(": Draw the boat."));
         assert_eq!(told, asked, "{result:?}");
+    }
+}
+
+#[test]
+fn a_date_cut_short_still_collides_like_a_whole_one() {
+    const M: Ms = 60_000;
+    let s = setting();
+    let agents = ["reed".to_owned(), "kite".to_owned()];
+    let step = |from: Ms, to: Ms, plan: Option<&str>| Attempt {
+        at: MIDNIGHT + from * M,
+        until: MIDNIGHT + to * M,
+        place: "pier".into(),
+        what: "Draw.".into(),
+        with: vec![],
+        plan: plan.map(Into::into),
+    };
+    for (until, new, both) in [(855, 870, false), (900, 870, false), (855, 900, true)] {
+        let mut life = Life::start(&s);
+        let day = DayState {
+            day: 0,
+            awake: true,
+            until: MIDNIGHT + 1380 * M,
+            tries: vec![step(840, until, Some("old")), step(1000, 1030, None)],
+        };
+        life.days.insert("reed".into(), day);
+        let next = Next {
+            at: MIDNIGHT + new * M,
+            place: "pier".into(),
+            what: "Read.".into(),
+        };
+        let now = MIDNIGHT + 720 * M;
+        super::schedule(&mut life, (&s, now), &agents, "reed", "new", &next);
+        let tries = &life.days["reed"].tries;
+        let old = tries.iter().any(|a| a.plan.as_deref() == Some("old"));
+        assert_eq!(old, both, "{until} {new}");
     }
 }

@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: MIT
+use super::{Chunk, Reason, calendar};
+use crate::mind::claim::{Claim, Kind, Moment, Quote, Relation, Span};
+use serde_json::Value;
+
+// A folded byte can come from a wider character or an entire run of spaces.
+// Map its boundaries back to the source rather than slicing by folded length.
+fn fold(text: &str) -> (String, Vec<usize>) {
+    let mut folded = String::new();
+    let mut offsets = Vec::new();
+    for (index, c) in text.char_indices() {
+        if c.is_whitespace() {
+            if folded.ends_with(' ') {
+                continue;
+            }
+            folded.push(' ');
+        } else {
+            folded.extend(c.to_lowercase());
+        }
+        offsets.resize(folded.len(), index);
+    }
+    offsets.push(text.len());
+    (folded, offsets)
+}
+
+fn locate(text: &str, quote: &str) -> Option<(u32, u32)> {
+    let (source, offsets) = fold(text);
+    let needle = fold(quote).0;
+    let start = source.match_indices(&needle).map(|(i, _)| i).find(|&i| {
+        let end = i + needle.len();
+        (i == 0 || offsets[i - 1] != offsets[i]) && offsets[end - 1] != offsets[end]
+    })?;
+    let end = start + needle.len();
+    Some((
+        offsets[start].try_into().ok()?,
+        offsets[end].try_into().ok()?,
+    ))
+}
+
+fn words(v: &Value) -> Option<&str> {
+    v.as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn name(v: &Value) -> Option<&str> {
+    words(v).filter(|s| s.chars().count() <= 128 && !s.contains(char::is_control))
+}
+
+fn relation(value: &Value, text: &str, speaker: &str) -> Option<Relation> {
+    let [s, p, o] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    let (subject, predicate, object) = (name(s)?, name(p)?, name(o)?);
+    let sentence = text.to_lowercase();
+    let mentioned = |s: &str| s == speaker || sentence.contains(&s.to_lowercase());
+    (mentioned(subject) && mentioned(object)).then(|| Relation {
+        subject: subject.into(),
+        predicate: predicate.into(),
+        object: object.into(),
+    })
+}
+
+fn held(raw: &Value) -> Option<Span> {
+    let start = &raw["from"];
+    let end = &raw["through"];
+    if (!start.is_null() && !start.is_string()) || (!end.is_null() && !end.is_string()) {
+        return None;
+    }
+    calendar::span(start.as_str(), end.as_str())
+}
+
+pub(super) fn lower(claim: &mut Claim) {
+    if matches!(claim.kind, Kind::Fact | Kind::Event) {
+        claim.kind = Kind::Opinion;
+    }
+    claim.always = false;
+    claim.held = Span::default();
+    claim.relation = None;
+}
+
+// A rendered calendar bound can add digits even in a faithful paraphrase.
+// Other new numbers and low overlap merit review, never automatic rejection.
+fn doubtful(claim: &Claim, quote: &str, raw: &Value) -> bool {
+    let mut text = claim.text.to_lowercase();
+    let source = quote.to_lowercase();
+    if source == text {
+        return false;
+    }
+    // Deleting a qualifier from the middle can invert an otherwise verbatim statement.
+    let parts = |c: char| !c.is_alphanumeric();
+    let mut tokens = source.split(parts).filter(|s| !s.is_empty());
+    if !source.contains(text.trim_end_matches(parts))
+        && text
+            .split(parts)
+            .filter(|s| !s.is_empty())
+            .all(|word| tokens.any(|s| s == word))
+    {
+        return true;
+    }
+    if claim.held != Span::default() {
+        for field in ["from", "through"] {
+            if let Some(date) = raw[field].as_str().filter(|d| d.len() == 10) {
+                text = text.replace(date, " ");
+            }
+        }
+    }
+    let numbers = |c: char| !c.is_numeric();
+    if text
+        .split(numbers)
+        .filter(|n| !n.is_empty())
+        .any(|n| !source.split(numbers).any(|s| s == n))
+    {
+        return true;
+    }
+    let speaker = claim.holder.to_lowercase();
+    let mut total = 0;
+    let mut missing = 0;
+    for token in text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty() && *s != speaker)
+    {
+        total += 1;
+        missing += usize::from(!source.contains(token));
+    }
+    total == 0 || missing * 2 > total
+}
+
+impl Chunk<'_> {
+    pub(super) fn extract(
+        &self,
+        index: usize,
+        raw: &Value,
+        learned_at: Moment,
+        owner: &psyche_types::Owner,
+    ) -> Result<(Claim, bool), Reason> {
+        let line = &self.lines[index];
+        let quote = words(&raw["quote"]).ok_or(Reason::MissingQuote)?;
+        let text = words(&raw["text"]).ok_or(Reason::MissingText)?;
+        let quote = if quote.chars().count() <= 1024 {
+            quote
+        } else if text.chars().count() <= 512 && quote.contains(text) && line.text.contains(quote) {
+            text
+        } else {
+            return Err(Reason::NoBoundedEvidence);
+        };
+        let (start, end) = locate(&line.text, quote).ok_or(Reason::QuoteNotFound)?;
+        let kind = match raw["kind"].as_str() {
+            Some("fact") => Some(Kind::Fact),
+            Some("event") => Some(Kind::Event),
+            Some("opinion") => Some(Kind::Opinion),
+            Some("hearsay") => Some(Kind::Hearsay),
+            _ => None,
+        };
+        let origin =
+            name(&raw["origin"]).filter(|n| quote.contains(n) && kind == Some(Kind::Hearsay));
+        let span = held(raw);
+        let oversized = text.chars().count() > 512 || text.contains('\0');
+        // Never truncate a sentence into a stronger assertion. Retain the
+        // original quoted words when the proposed paraphrase cannot fit.
+        if oversized && (quote.chars().count() > 512 || quote.contains('\0')) {
+            return Err(Reason::NoBoundedEvidence);
+        }
+        let text = if oversized { quote } else { text };
+        let mut claim = Claim {
+            kind: kind.unwrap_or(Kind::Opinion),
+            holder: line.speaker.clone(),
+            origin: origin.map(String::from),
+            text: text.into(),
+            relation: relation(&raw["relation"], text, &line.speaker),
+            about: raw["about"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(name)
+                .filter(|n| line.text.contains(n) || line.speaker == *n)
+                .take(16)
+                .map(String::from)
+                .collect(),
+            held: span.unwrap_or_default(),
+            said_at: Some(line.at),
+            learned_at,
+            fiction: self.fiction,
+            always: raw["always"] == true
+                && !self.fiction
+                && !line.speaker.is_empty()
+                && line.speaker != owner.agent()
+                && matches!(kind, Some(Kind::Opinion | Kind::Fact)),
+            evidence: vec![Quote {
+                line: line.source.clone(),
+                start,
+                end,
+            }],
+            derived_from: vec![],
+            replaces: None,
+        };
+        let wrong_holder = raw["holder"].as_str() != Some(&line.speaker);
+        if wrong_holder || kind.is_none() || span.is_none() || oversized {
+            lower(&mut claim);
+        }
+        let review = wrong_holder
+            || claim.always
+            || (line.speaker.is_empty() && text != quote)
+            || doubtful(&claim, quote, raw);
+        Ok((claim, review))
+    }
+}

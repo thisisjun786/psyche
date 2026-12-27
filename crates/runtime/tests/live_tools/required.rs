@@ -485,6 +485,12 @@ async fn fail_during_answer_sync(
 ) -> (Icarus, Arc<Script>, Arc<Counts>) {
     use psyche_runtime::{Error, Module};
     let (mut parts, model, counts) = fixture(path, Script::new("send", How::Create), false);
+    // This host performs memory lookup inline, without a reporting worker.
+    parts.plugs = Dispatcher::new(Plugs {
+        heard: vec![Box::new(Search("moirai.heard", Arc::default(), 0))],
+        ..Default::default()
+    })
+    .unwrap();
     parts.world = true;
     let app = Icarus::new(parts);
     let live = app
@@ -588,6 +594,7 @@ async fn check_saved_end(marker: &'static str) {
     ));
     let live = reopen().await.unwrap();
     assert!(live.pending_repair(Module::Cradle));
+    assert!(!live.pending_repair(Module::Moirai));
     let mut replay = live.events_after(0);
     live.worker_progress(Module::Cradle, Err(Module::Cradle))
         .await

@@ -155,15 +155,7 @@ impl Driver {
                 })
                 && Publication::pending(session.read(), run_id)
             {
-                // A crash may precede recording the failed worker's identity.
-                // Require fresh confirmation even if only the pending end survived.
-                held = Some(
-                    WORKERS
-                        .into_iter()
-                        .map(|(part, _)| part)
-                        .filter(|part| app.health.required().contains(part))
-                        .collect(),
-                );
+                held = Some(Vec::new());
             } else if !app.child && end.is_some() {
                 run_id = RunId(
                     run_id
@@ -283,6 +275,12 @@ impl Driver {
                 })
                 .unwrap_or_default(),
         };
+        // Only a worker that exhausted its retries owes a probe. Some
+        // required engines run inline and have no worker to report progress.
+        // If a crash left no failure count, recheck every possible worker.
+        if d.held.is_some() && !d.needs_repair() {
+            d.held = Some(d.worker_counts().map(|(part, _)| part).collect());
+        }
         let finished = d.app.child && items.iter().any(|i| matches!(i.event, Entry::Ended { .. }));
         if finished {
             d.active = false;

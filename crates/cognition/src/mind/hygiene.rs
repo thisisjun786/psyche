@@ -52,8 +52,10 @@ pub struct Stored {
     pub memory: Memory,
     pub decision: Option<Decision>,
     pub usage: Usage,
-    /// IDs of the latest applied events, oldest first.
+    /// IDs of the latest applied events, oldest first. Exposures are frequent
+    /// and must not push out the ones that count.
     events: Vec<String>,
+    exposures: Vec<String>,
 }
 
 /// How many event IDs a record remembers to recognize a retry.
@@ -79,6 +81,7 @@ impl Stored {
             decision,
             usage: Usage::default(),
             events: Vec::new(),
+            exposures: Vec::new(),
         }
     }
 
@@ -101,17 +104,26 @@ impl Stored {
 
     /// Apply one event under the host's stable ID for it. A blank ID, or one
     /// of the last [`EVENTS_KEPT`] applied to this record, changes nothing.
+    /// Exposures are counted separately.
     #[must_use]
     pub fn apply(&mut self, event: &str, signal: Signal, now: Moment) -> bool {
-        if event.trim().is_empty() || self.events.iter().any(|e| e == event) {
+        let seen = |s: &Self| match signal {
+            Signal::Exposed => s.exposures.iter().any(|e| e == event),
+            _ => s.events.iter().any(|e| e == event),
+        };
+        if event.trim().is_empty() || seen(self) {
             return false;
         }
         let changed = self.change(signal, now);
         if changed {
-            if self.events.len() == EVENTS_KEPT {
-                self.events.remove(0);
+            let ids = match signal {
+                Signal::Exposed => &mut self.exposures,
+                _ => &mut self.events,
+            };
+            if ids.len() == EVENTS_KEPT {
+                ids.remove(0);
             }
-            self.events.push(event.into());
+            ids.push(event.into());
         }
         changed
     }
@@ -138,5 +150,42 @@ impl Stored {
             u.last_used_at = Some(u.last_used_at.map_or(now, |t| t.max(now)));
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exposures_do_not_push_a_confirmed_use_out_of_the_retry_window() {
+        let source = Ref {
+            id: "a".into(),
+            revision: 1,
+        };
+        let mut row = Stored::new(Memory {
+            source,
+            text: "a".into(),
+            created_at: Moment(0),
+            prune_at: Moment(0),
+            private: false,
+            retention: Retention::Standard,
+            opening: Opening::None,
+        });
+        assert!(row.apply("use", Signal::ConfirmedUse, Moment(1)));
+        for n in 0..=EVENTS_KEPT {
+            let id = n.to_string();
+            assert!(row.apply(&id, Signal::Exposed, Moment(1)));
+            assert!(!row.apply(&id, Signal::Exposed, Moment(1)));
+        }
+        assert!(!row.apply("use", Signal::ConfirmedUse, Moment(2)));
+        assert!(!row.apply(" ", Signal::ConfirmedUse, Moment(2)));
+        assert_eq!(row.usage.confirmed, 1);
+        for n in 1..EVENTS_KEPT {
+            assert!(row.apply(&n.to_string(), Signal::HandoffAttached, Moment(3)));
+            assert!(!row.apply("use", Signal::ConfirmedUse, Moment(3)));
+        }
+        assert_eq!(row.events.len(), EVENTS_KEPT);
+        assert_eq!(row.exposures.len(), EVENTS_KEPT);
     }
 }

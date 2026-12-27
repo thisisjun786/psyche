@@ -20,6 +20,11 @@ fn mismatch() -> Unsure {
     Unsure("memory could not be verified".into())
 }
 
+/// Names the item, so that the host can fix or remove it.
+fn refused(m: &Memory) -> Unsure {
+    Unsure(format!("memory {:?} cannot be stored", m.source.id))
+}
+
 /// Bind the authenticated scope once. The host supplies the live withdrawal
 /// authority even when reading a restored snapshot of the seat database.
 pub struct MemoryBook<'a> {
@@ -94,19 +99,32 @@ impl<'a> MemoryBook<'a> {
         working: bool,
         words: Option<&str>,
     ) -> Result<Vec<(Entry, f64)>> {
-        let rows = tx
-            .query(
-                "SELECT m.source,m.revision,m.private,m.working,m.payload,
-                    ts_rank(w.words,plainto_tsquery('simple',$8))
+        // The parser takes quadratic time on some long runs of text without
+        // spaces. Blank the punctuation it treats specially and split the rest.
+        let split = |text| {
+            format!(
+                r##"regexp_replace(translate(left({text},65536),
+                $$!"#$%&'()*+,-./:;<=>?@[\]^_`{{|}}~$$,repeat(' ',32)),'(\S{{255}})','\1 ','g')"##
+            )
+        };
+        let (text, query) = (split("m.payload->'memory'->>'text'"), split("$8::text"));
+        // OFFSET 0 parses each text once for both the filter and the rank.
+        let sql = format!(
+            "SELECT m.source,m.revision,m.private,m.working,m.payload,ts_rank(w.words,w.query)
              FROM psyche_seat.memories m JOIN psyche_seat.sources s
                ON (s.seat,s.id,s.revision)=(m.seat,m.source,m.revision)
-             CROSS JOIN LATERAL (SELECT CASE WHEN $8::text IS NOT NULL THEN
-               to_tsvector('simple',left(m.payload->'memory'->>'text',65536)) END AS words) w
+             CROSS JOIN LATERAL (SELECT
+               CASE WHEN $8::text IS NOT NULL THEN to_tsvector('simple',{text}) END AS words,
+               plainto_tsquery('simple',{query}) AS query OFFSET 0) w
              WHERE m.seat=$1 AND m.owner=$2 AND m.project=$3 AND (NOT m.private OR $4)
                AND ($5::text IS NULL OR (m.source,m.revision)=($5,$6))
                AND (NOT $7 OR m.working) AND m.payload IS NOT NULL AND s.fallen IS NULL
-               AND ($8::text IS NULL OR w.words @@ plainto_tsquery('simple',$8))
-             ORDER BY m.source,m.revision",
+               AND ($8::text IS NULL OR w.words @@ w.query)
+             ORDER BY m.source,m.revision"
+        );
+        let rows = tx
+            .query(
+                &sql,
                 &[
                     &self.seat,
                     &self.owner,
@@ -234,14 +252,17 @@ impl<'a> MemoryBook<'a> {
     async fn persist(&self, tx: &Transaction<'_>, m: &Memory) -> Result<bool> {
         let source = tx
             .query_opt(
-                "SELECT fallen IS NOT NULL OR revision>$3 FROM psyche_seat.sources WHERE seat=$1 AND id=$2",
-                &[&self.seat, &m.source.id, &(m.source.revision as i64)],
+                "SELECT fallen IS NOT NULL,revision FROM psyche_seat.sources WHERE seat=$1 AND id=$2",
+                &[&self.seat, &m.source.id],
             )
             .await
             .map_err(unavailable)?
-            .ok_or_else(mismatch)?;
-        if source.get(0) {
-            return Ok(false);
+            .ok_or_else(|| refused(m))?;
+        match m.source.revision as i64 {
+            _ if source.get(0) => return Ok(false),
+            revision if revision < source.get(1) => return Ok(false),
+            revision if revision > source.get(1) => return Err(refused(m)),
+            _ => {}
         }
         let payload = json!(Stored::new(m.clone()));
         tx.execute("INSERT INTO psyche_seat.memories(seat,owner,project,source,revision,private,working,payload)
@@ -253,7 +274,7 @@ impl<'a> MemoryBook<'a> {
         // A retry may encounter later usage, a settled decision or an
         // already-archived row. Never overwrite those with the initial state.
         if self.one(tx, &m.source).await?.stored.memory != *m {
-            return Err(mismatch());
+            return Err(refused(m));
         }
         Ok(true)
     }
@@ -273,14 +294,15 @@ impl<'a> MemoryBook<'a> {
     /// The next conversation write and idle sweep share one entry point.
     /// Keep the pending buffer until this returns success. The result names
     /// the items left out because their source was withdrawn or replaced.
-    /// Text that cannot be stored fails with the item's ID and writes nothing.
+    /// An item that conflicts with the seat, the scope or its stored copy, or
+    /// whose text cannot be stored, fails with its ID and writes nothing.
     /// Retention that lapsed while idle hides a record from reads and cannot
     /// block the flush.
     pub async fn resume(&self, now: Moment, pending: &[Memory], next: &Memory) -> Result<Vec<Ref>> {
         let incoming = || pending.iter().chain([next]);
         for m in incoming() {
             if m.text.trim().is_empty() || m.text.contains('\0') || m.private && !self.private {
-                return Err(Unsure(format!("memory {:?} cannot be stored", m.source.id)));
+                return Err(refused(m));
             }
         }
         let is_due = |row: &Entry| {
@@ -349,6 +371,9 @@ impl<'a> MemoryBook<'a> {
         event: &str,
         signal: Signal,
     ) -> Result<bool> {
+        if event.trim().is_empty() || event.contains('\0') {
+            return Err(Unsure("an event needs a printable ID".into()));
+        }
         self.verify_live(source).await?;
         let mut db = self.pool.get().await.map_err(unavailable)?;
         let tx = self.begin(&mut db, true).await?;

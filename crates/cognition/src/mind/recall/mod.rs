@@ -174,7 +174,6 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
             .filter(|r| evidence.text(&r.item).is_some())
             .count();
         ranking.hits.retain(|r| evidence.text(&r.item).is_some());
-        evidence.break_ties(&mut ranking.hits[..direct], query);
         if let Some(judge) = query.judge
             && !ranking.hits.is_empty()
         {
@@ -215,8 +214,10 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
                                 .partial_cmp(&a.judged)
                                 .unwrap_or(std::cmp::Ordering::Equal)
                         });
-                        evidence.break_ties(scored, query);
-                        evidence.rank_support(scored);
+                        let relevance = evidence.rank_support(scored);
+                        evidence.break_ties(scored, query, relevance);
+                        let rest = &mut ranking.hits[texts.len()..];
+                        evidence.break_ties(rest, query, |hit| hit.score);
                         Status::Complete
                     } else {
                         Status::Failed("incomplete relevance scores".into())
@@ -227,6 +228,10 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
             if ranking.judge != Some(Status::Complete) {
                 ranking.hits.truncate(direct);
             }
+        }
+        // Usage must not influence what the judge sees or its context.
+        if ranking.judge != Some(Status::Complete) {
+            evidence.break_ties(&mut ranking.hits, query, |hit| hit.score);
         }
         let page = until(
             deadline - budget / 20,

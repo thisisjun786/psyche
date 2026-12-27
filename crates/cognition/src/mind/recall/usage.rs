@@ -20,7 +20,8 @@ pub struct RankReason {
     pub decay: u8,
     pub recency: Moment,
     /// Judge score plus speaker support for the scored prefix, fused path
-    /// score otherwise. The judge score alone picks the first scored hit.
+    /// score otherwise. The best judge score comes first even if
+    /// support lifts another hit above it.
     pub relevance: f64,
 }
 
@@ -68,7 +69,12 @@ pub struct RankAudit {
 impl Evidence {
     /// Only compare candidates within the same scoring pass. A bounded
     /// judge's scores and the remaining fusion scores have different scales.
-    pub fn break_ties(&self, hits: &mut [Ranked], query: &Query<'_>) {
+    pub fn break_ties(
+        &self,
+        hits: &mut [Ranked],
+        query: &Query<'_>,
+        relevance: impl Fn(&Ranked) -> f64,
+    ) {
         let Some(usage) = query.usage else { return };
         let cutoff = query.scope.known_by.unwrap_or(query.now).min(query.now);
         for hit in hits.iter_mut() {
@@ -76,7 +82,7 @@ impl Evidence {
                 Item::Claim(id) => self.claims[id].claim.learned_at,
                 Item::Said(id) => self.lines[id].at,
             };
-            let relevance = hit.judged.map_or(hit.score, f64::from);
+            let relevance = relevance(hit);
             // A newer aggregate cannot tell us the count at the cutoff.
             // Discard it entirely, including the raw band in the audit.
             let counts = usage

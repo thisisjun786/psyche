@@ -216,11 +216,20 @@ async fn exact_demotion_and_idle_resume_rollback_every_partial_write() {
     let mut buffer = vec![memory("moved", 1), memory("gone", 1), edge.clone()];
     let left_out = book.resume(day(102), &buffer, &talk).await.unwrap();
     assert_eq!(left_out, [reference("moved"), reference("gone")]);
-    // Text that PostgreSQL cannot hold is named instead of dropped.
-    buffer.push(memory("long", 1));
-    buffer[3].text = "a\0b".into();
-    let error = book.resume(day(102), &buffer, &talk).await.unwrap_err();
-    assert!(error.0.contains("\"long\""), "{error:?}");
+    // What cannot be stored is named instead of dropped.
+    let mut bad = [(); 4].map(|()| memory("long", 1));
+    bad[0].text = "a\0b".into();
+    bad[1].source.id = "unknown".into();
+    bad[2].source.revision = 2;
+    bad[3] = edge.clone();
+    bad[3].prune_at = day(300);
+    for item in bad {
+        let id = format!("{:?}", item.source.id);
+        buffer.push(item);
+        let error = book.resume(day(102), &buffer, &talk).await.unwrap_err();
+        assert!(error.0.contains(&id), "{error:?}");
+        buffer.pop();
+    }
     let working = async |now| {
         let rows = book.read(now).await.unwrap();
         let row = rows.iter().find(|row| row.stored.memory == edge);
@@ -238,6 +247,26 @@ async fn exact_demotion_and_idle_resume_rollback_every_partial_write() {
     assert_eq!(found, [edge]);
     let found = book.search(day(112), "w000007", 5).await.unwrap().selected;
     assert_eq!(found, [long]);
+    // PostgreSQL's parser alone needs many seconds for each of these.
+    let (conn, mut slow) = (db.get().await.unwrap(), Vec::new());
+    for (n, run) in ["a_", "a-b.", "<!--", "aZ3_x-", "snake_case_"]
+        .iter()
+        .enumerate()
+    {
+        let id = format!("run{n}");
+        conn.execute(
+            "INSERT INTO psyche_seat.sources VALUES (1,$1,1,NULL)",
+            &[&id],
+        )
+        .await
+        .unwrap();
+        slow.push(memory(&id, 112));
+        slow[n].text = format!("snake_case needle {}", run.repeat(65_536 / run.len()));
+    }
+    book.resume(day(112), &slow, &talk).await.unwrap();
+    let search = book.search(day(112), "snake_case needle", 9);
+    let found = tokio::time::timeout(std::time::Duration::from_secs(4), search).await;
+    assert_eq!(found.expect("search stalled").unwrap().selected.len(), 5);
     drop_database(&name).await;
 }
 

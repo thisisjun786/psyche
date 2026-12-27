@@ -120,18 +120,23 @@ impl Evidence {
     // The best match may introduce an unnamed participant. Other lines
     // by that speaker can resolve references across sessions. Weight this
     // clue by its rarity so a ubiquitous narrator contributes little.
-    pub fn rank_support(&self, hits: &mut [super::Ranked]) {
+    // The best judged match stays first. Returns the combined relevance.
+    pub fn rank_support<'a>(
+        &'a self,
+        hits: &mut [super::Ranked],
+    ) -> impl Fn(&super::Ranked) -> f64 + use<'a> {
         let speaker = |hit: &super::Ranked| match &hit.item {
             Item::Said(id) => self.lines[id].speaker.as_str(),
             Item::Claim(id) => self.claims[id].claim.holder.as_str(),
         };
         let anchor = speaker(&hits[0]);
-        if anchor.is_empty() {
-            return;
-        }
         let count = hits.iter().filter(|hit| speaker(hit) == anchor).count();
-        let weight = (hits.len() as f64 / count as f64).ln();
-        let score = |hit: &super::Ranked| {
+        let weight = if anchor.is_empty() {
+            0.0
+        } else {
+            (hits.len() as f64 / count as f64).ln()
+        };
+        let score = move |hit: &super::Ranked| {
             let support = if speaker(hit) == anchor && hit.ranks.contains_key(&super::Path::Links) {
                 weight
             } else {
@@ -139,14 +144,8 @@ impl Evidence {
             };
             f64::from(hit.judged.unwrap()) + support
         };
-        for hit in hits.iter_mut() {
-            let relevance = score(hit);
-            if let Some(audit) = &mut hit.audit {
-                audit.reason.relevance = relevance;
-            }
-        }
-        // Stable, so equal scores keep the order that usage gave them.
         hits[1..].sort_by(|a, b| score(b).total_cmp(&score(a)));
+        score
     }
 
     pub fn text(&self, item: &Item) -> Option<&str> {

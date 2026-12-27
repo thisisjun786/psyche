@@ -63,12 +63,14 @@ project, and pass the live withdrawal authority, also for a restored database.
 - `resume` stores the pending buffer, removes due rows from the working set and
   writes the next record in one transaction. Clear the buffer only on success.
   It returns the items left out because their source was withdrawn or replaced.
-  An error that names an item means its text cannot be stored.
+  An error that names an item means that it conflicts with the seat, the scope
+  or its stored copy, or that its text cannot be stored. Fix or remove it.
 - `demote` removes one exact record from the working set. It stays readable
   under the same scope.
 - `record` applies one event confirmed by the host: an exposure, a use, a
   handoff or a decision event. Give each event a stable ID and retry an
-  uncertain result with it. A record remembers its last 64 IDs.
+  uncertain result with it. A record remembers its last 64
+  IDs, and separately those of its last 64 exposures.
 - `read` and `search` include archived rows. Pass rows with `Stored::due` to
   Pieria. `Stored::doctor` is a warning and must not fail a health check.
 

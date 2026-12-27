@@ -74,7 +74,9 @@ a Plug in it unless the product asked for that Outlet by name:
 the expected answer. It returns the rules that the Plug breaks, and an empty
 list for a sound one. It checks the name, equal answers to equal input, the
 time and character limits, cancellation, an answer dropped half way, and that
-an `ActBefore` Plug leaves a standing objection in place. Implement
+an `ActBefore` Plug leaves a standing objection in place. A cancelled call
+or a call past its deadline may return `PlugError`. Panicking or hanging
+in either case fails the test. Implement
 `plug_test::Bench` instead of the tuple if the Plug needs a runtime of its own.
 [repair_shop](examples/repair_shop.rs) is a whole Plug that uses nothing but
 this crate. Test it with `cargo test -p psyche-outlets --example repair_shop`.

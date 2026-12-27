@@ -1778,8 +1778,19 @@ async fn stop_returns_queued_ids_on_live_and_replay() {
     live.close().await.unwrap();
     let reopened = app.open(key(), opening(), How::Resume, None).await.unwrap();
     let replay = through_end(&mut reopened.events_after(0)).await;
-    reopened.close().await.unwrap();
     assert_eq!(seen, replay);
+    reopened.close().await.unwrap();
+    // Unread and Ended share one journal cursor. Check each complete
+    // position, including the last, where there must be nothing left.
+    assert!(seen.first().unwrap().seq < seen.last().unwrap().seq);
+    for group in seen.chunk_by(|a, b| a.seq == b.seq) {
+        let cursor = group[0].seq.unwrap();
+        let mut resumed = reopened.events_after(cursor);
+        for expected in seen.iter().filter(|e| e.seq > Some(cursor)) {
+            assert_eq!(resumed.recv().await.as_ref(), Some(expected));
+        }
+        assert_eq!(resumed.recv().await, None);
+    }
     let ids: Vec<_> = seen
         .iter()
         .filter_map(|e| match e.kind {

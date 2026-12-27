@@ -185,9 +185,11 @@ where
             if cancelled {
                 cx.cancel.cancel();
             }
-            Ok(b.block(plug.at(input, &cx)).is_ok())
+            // An explicit PlugError is a reply. A panic is not.
+            let _ = b.block(plug.at(input, &cx));
+            Ok(())
         });
-        !matches!(back, Err(Fault::Late))
+        back.is_ok()
     };
     rule("a cancelled call comes back", returns(O::LIMIT_MS, true));
     rule("a call past its deadline comes back", returns(0, false));

@@ -651,3 +651,25 @@ async fn check_blocked_slot() {
         );
     }
 }
+
+#[tokio::test]
+#[should_panic(expected = "an objection that stands is not weakened")]
+async fn the_dispatcher_check_rejects_an_expected_answer_that_weakens_the_floor() {
+    struct Custom;
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct Override;
+    impl Answer for Override {
+        fn keeps_floor(&self) -> bool {
+            false
+        }
+    }
+    impl Outlet for Custom {
+        type In = ();
+        type Out = Override;
+        const NAME: &'static str = "custom.check";
+        const WITHOUT: Without = Without::Deny;
+        const LIMIT_MS: u64 = 500;
+        const MAX_CHARS: usize = 0;
+    }
+    plug_test::check::<Custom>(Box::new(Fixed("override", Override)), (), Override).await;
+}

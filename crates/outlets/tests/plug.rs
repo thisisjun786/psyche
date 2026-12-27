@@ -45,7 +45,10 @@ impl Plug<Sorting> for Sorter {
             "late" => cx.deadline <= cx.now,
             _ => false,
         };
-        if self.0 == "panic" {
+        if self.0 == "panic"
+            || self.0 == "panic_cancelled" && cx.cancel.is_cancelled()
+            || self.0 == "panic_late" && cx.deadline <= cx.now
+        {
             panic!("no shelf");
         }
         Box::pin(async move {
@@ -114,6 +117,8 @@ fn each_missing_rule_is_caught() {
         ),
         ("loose", "an objection that stands is not weakened"),
         ("cancelled", "a cancelled call comes back"),
+        ("panic_cancelled", "a cancelled call comes back"),
+        ("panic_late", "a call past its deadline comes back"),
         ("late", "a call past its deadline comes back"),
         (
             "dropped",
@@ -126,8 +131,13 @@ fn each_missing_rule_is_caught() {
             scope.spawn(move || {
                 let found = check(fault);
                 assert!(found.contains(&rule), "{fault}: {found:?}");
-                // A plug that never answers cannot come back from the other calls either.
-                assert!(fault == "slow" || found.len() == 1, "{fault}: {found:?}");
+                // An unconditional panic also breaks both early-exit rules.
+                let expected = if matches!(fault, "slow" | "panic") {
+                    3
+                } else {
+                    1
+                };
+                assert_eq!(found.len(), expected, "{fault}: {found:?}");
             });
         }
     });

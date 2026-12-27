@@ -229,6 +229,7 @@ impl Model for Script {
 
 #[derive(Default)]
 struct Counts {
+    pause_before_start: std::sync::atomic::AtomicBool,
     pause_at_receipt: std::sync::atomic::AtomicBool,
     pause_after: std::sync::Mutex<Option<&'static str>>,
     syncs: AtomicUsize,
@@ -402,6 +403,12 @@ impl Store for Counted {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
+            if self.counts.pause_before_start.load(SeqCst)
+                && lines.iter().any(|line| line.0.contains(r#""allowed":["#))
+            {
+                self.counts.first_started.notify_one();
+                self.counts.last_finished.notified().await;
+            }
             let seq = self.file.append(writer, after, lines).await?;
             self.counts.syncs.fetch_add(1, SeqCst);
             let pause = *self.counts.pause_after.lock().unwrap();
@@ -716,7 +723,13 @@ async fn resumed_permission_keeps_the_question_and_proposal_and_accepts_yes_once
         assert_eq!(call_id, "call_1");
         assert_ne!(proposed, 0);
         assert_eq!(counts.launches.load(SeqCst), 0);
+        counts.pause_before_start.store(true, SeqCst);
         assert_eq!(resumed.answer(id, Decision::Yes).await, Ok(Status::Taken));
+        // The decision is accepted but its start record has not reached disk.
+        counts.first_started.notified().await;
+        assert_eq!(counts.launches.load(SeqCst), 0);
+        assert_eq!(counts.releases.load(SeqCst), 0);
+        counts.last_finished.notify_one();
         assert_eq!(resumed.answer(id, Decision::Yes).await, Ok(Status::Late));
         assert_eq!(
             next_action(&mut events).await,

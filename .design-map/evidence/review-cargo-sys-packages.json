@@ -1,0 +1,11 @@
+{
+  "ref": "cargo-sys-packages",
+  "kind": "공식 문서 대조",
+  "date": "2026-12-28",
+  "finding": "Cargo 문서는 네이티브 라이브러리를 연결하고 저수준 외부 함수 인터페이스를 제공하는 패키지에 -sys 접미사를 쓰는 관례를 설명한다.",
+  "takeaway": "시스템 전체의 이름과 네이티브 라이브러리 연결을 나타내는 이름을 구별한다.",
+  "avoid": "시스템을 줄여 쓴다는 이유로 관련 없는 패키지에 -sys를 붙이지 않는다.",
+  "question": "패키지 이름을 보고 저수준 라이브러리 연결용으로 오해할 여지가 있는가?",
+  "limit": "생태계의 명명 관례다. 등록소가 그 접미사를 일괄 금지하거나 예약한다는 뜻은 아니다.",
+  "url": "https://doc.rust-lang.org/cargo/reference/build-scripts.html#-sys-packages"
+}

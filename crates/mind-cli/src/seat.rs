@@ -36,7 +36,8 @@ impl Seat {
     }
 
     pub fn engine(self: &Arc<Self>, view: Arc<dyn View>, model: String) -> Engine {
-        let engine = Engine::new(self.clone(), self.clone(), view, model);
+        let engine =
+            Engine::new(self.clone(), self.clone(), view, model).with_past_epoch(past::EPOCH);
         match &self.person_label {
             Some(label) => engine.with_person_label(self.owner.clone(), label.clone()),
             None => engine,

@@ -82,7 +82,7 @@ pub(super) fn select(
     chars: usize,
     now: Moment,
 ) -> Result<Selection, PlugError> {
-    let last = talks.iter().map(|talk| moment(talk.at)).max();
+    let last = talks.iter().map(|talk| talk.at).max();
     let lines: BTreeMap<_, _> = talks
         .iter()
         .flat_map(|talk| &talk.lines)

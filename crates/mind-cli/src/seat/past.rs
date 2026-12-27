@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::Seat;
 use crate::ledger::Ledger;
+use psyche_cognition::mind::claim::Moment;
 use psyche_outlets::{
     At, BoxFuture, Owner,
     commit::Unsure,
@@ -10,9 +11,12 @@ use psyche_outlets::{
 
 const PREFIX: &str = "stretch:";
 
-// The ledger accepts pre-epoch dates, but At starts at the Unix epoch.
+// Count from the earliest representable Moment so Past's unsigned clock
+// preserves both ordering and the full range of imported timestamps.
+pub(super) const EPOCH: Moment = Moment(i64::MIN);
+
 fn at(millis: i64) -> At {
-    At(u64::try_from(millis).unwrap_or_default())
+    At(millis.abs_diff(EPOCH.0))
 }
 
 // Deletion loses the session label and can roll max(added) back. Advance

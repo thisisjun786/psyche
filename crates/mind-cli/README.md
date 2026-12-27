@@ -56,7 +56,7 @@ one JSON report per space as work finishes. Progress and errors go to
 standard error. `stats` alone counts spaces.
 
 The timestamp's UTC offset sets the speaker's local date for words like
-“tomorrow”. Reuse the same offset when replaying a line. Older ledgers
+“tomorrow”, even before 1970. Replay with the same offset. Older ledgers
 that kept only the instant continue to use UTC for those lines.
 
 Set the optional boolean `person` to `true` only when the host has

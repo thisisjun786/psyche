@@ -177,7 +177,7 @@ async fn oversized_opening_keeps_standing_requests_before_readings() -> Result<(
 #[tokio::test]
 async fn fitting_opening_is_byte_identical() -> Result<()> {
     let (_dir, seat, view) = fixture(0, &ALWAYS, 2, None).await?;
-    let engine = Engine::new(seat.clone(), seat.clone(), view.clone(), String::new());
+    let engine = seat.engine(view.clone(), String::new());
     let input = OpeningIn {
         owner: seat.owner.clone(),
         session: "cli".into(),

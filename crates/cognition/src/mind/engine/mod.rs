@@ -100,6 +100,7 @@ impl Work {
 pub struct Engine {
     seat: Arc<dyn Commit>,
     past: Arc<dyn Past>,
+    past_epoch: Moment,
     view: Arc<dyn View>,
     embed: Option<Arc<dyn Embed>>,
     judge: Option<Arc<dyn Judge>>,
@@ -122,6 +123,7 @@ impl Engine {
         Self {
             seat,
             past,
+            past_epoch: Moment(0),
             view,
             model,
             person_label: None,
@@ -133,6 +135,13 @@ impl Engine {
             pending: Arc::default(),
             ledgers: Arc::default(),
         }
+    }
+
+    /// Set the origin of the unsigned timestamps supplied by `Past` for
+    /// imported conversations. Live clocks and deadlines still use Unix time.
+    pub fn with_past_epoch(mut self, epoch: Moment) -> Self {
+        self.past_epoch = epoch;
+        self
     }
 
     /// Display a host's speaker label for this owner's confirmed `By::Person`

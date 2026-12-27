@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{
-    Engine, HashMap, HashSet, Owner, PAGE, Ref, Said, SourceRef, Talk, WorkerError, moment,
+    Engine, HashMap, HashSet, Moment, Owner, PAGE, Ref, Said, SourceRef, Talk, WorkerError,
     running, unsure,
 };
 use psyche_outlets::{
@@ -48,9 +48,14 @@ impl Fresh {
     }
 }
 
+fn past_time(epoch: Moment, at: psyche_outlets::At) -> Moment {
+    Moment(epoch.0.saturating_add_unsigned(at.0))
+}
+
 fn convert(
     owner: &Owner,
     person_label: &str,
+    epoch: Moment,
     stretch: Stretch,
     place: &mut u64,
 ) -> Result<Vec<Said>, WorkerError> {
@@ -78,7 +83,7 @@ fn convert(
             place: *place,
             speaker,
             person,
-            at: moment(line.at),
+            at: past_time(epoch, line.at),
             utc_offset_min: line.utc_offset_min,
             text,
         });
@@ -122,7 +127,7 @@ impl Engine {
             let session = stretch.session.clone();
             let place = places.entry(session.clone()).or_default();
             let start = *place;
-            let lines = convert(owner, person_label, stretch, place)?;
+            let lines = convert(owner, person_label, self.past_epoch, stretch, place)?;
             positions.insert(
                 source.clone(),
                 Position {
@@ -140,7 +145,11 @@ impl Engine {
                     }
                 }
             } else {
-                talks.push(Talk { source, at, lines });
+                talks.push(Talk {
+                    source,
+                    at: past_time(self.past_epoch, at),
+                    lines,
+                });
             }
         }
         if let Some(new) = fresh {
@@ -217,7 +226,7 @@ mod tests {
         stretch.lines[0].of = Some(origin.clone());
         stretch.lines[0].utc_offset_min = Some(345);
         let mut place = 5;
-        let lines = convert(&owner, owner.person(), stretch, &mut place).unwrap();
+        let lines = convert(&owner, owner.person(), Moment(0), stretch, &mut place).unwrap();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].of, Some(origin));
         assert_eq!(lines[1].of, None);
@@ -270,7 +279,7 @@ mod tests {
                     what: what.clone(),
                 }],
             };
-            let rows = convert(&owner, owner.person(), stretch, &mut 0).unwrap();
+            let rows = convert(&owner, owner.person(), Moment(0), stretch, &mut 0).unwrap();
             let model = Model {
                 owner: &owner,
                 model: "local",
@@ -287,7 +296,7 @@ mod tests {
                 run: &run,
                 answer: &answer,
             };
-            let draft = chunk.read(&model, &asked, moment(At(50))).unwrap();
+            let draft = chunk.read(&model, &asked, Moment(50)).unwrap();
             let verdict = Json(r#"{"verdicts":[{"number":1,"verdict":"supported"}]}"#.into());
             let checks: Vec<_> = draft
                 .checks()

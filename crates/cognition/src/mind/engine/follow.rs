@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Follow the two independent seat cursors. Past has no cursor, so remember
 //! which revisions were applied, never the words themselves.
-use super::{Engine, NAME, moment, record};
+use super::{Engine, NAME, record};
 use crate::mind::{
-    claim::Ref,
+    claim::{Moment, Ref},
     ports::{Batch, EmbeddingSpace, Item, Mark, Said},
 };
 use psyche_outlets::{
@@ -39,7 +39,7 @@ pub struct Followed {
 
 pub(super) struct Talk {
     pub source: SourceRef,
-    pub at: At,
+    pub at: Moment,
     pub lines: Vec<Said>,
 }
 

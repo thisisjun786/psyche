@@ -70,9 +70,7 @@ async fn restarting_skips_completed_empty_steps_and_preserves_pending_lines() ->
         String::from_utf8(INPUT.to_vec())?.replace("\"s\",\"id\":\"b\"", "\"t\",\"id\":\"b\"");
     ledger.stage(input.as_bytes())?;
     let seat = Arc::new(seat::Seat::new(ledger)?);
-    let engine = psyche_cognition::mind::engine::Engine::new(
-        seat.clone(),
-        seat.clone(),
+    let engine = seat.engine(
         Arc::new(psyche_cognition::mind::recall::MemoryView::default()),
         "local".into(),
     );
@@ -304,5 +302,54 @@ fn opening_a_legacy_ledger_keeps_unknown_offsets_unknown() -> Result<()> {
     let new = br#"{"session":"s","id":"c","speaker":"Mira","at":"2025-01-02T01:00:00+05:45","text":"Today"}"#;
     assert_eq!(ledger.stage(new.as_slice())?, 1);
     assert_eq!(ledger.lines()?[2].0.utc_offset_min, Some(345));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pre_epoch_sources_keep_their_date_through_review() -> Result<()> {
+    use psyche_cognition::mind::recall::MemoryView;
+    let dir = tempfile::tempdir()?;
+    let mut ledger = Ledger::open(dir.path(), "history")?;
+    let input = r#"{"session":"s","id":"1","speaker":"Mira","at":"1969-01-02T23:30:00-05:00","text":"I have two cats."}"#;
+    ledger.stage(input.as_bytes())?;
+    let original = ledger.lines()?[0].0.at;
+    assert!(original.0 < 0);
+    let seat = Arc::new(seat::Seat::new(ledger)?);
+    let engine = seat.engine(Arc::new(MemoryView::default()), "local".into());
+    let draw = json!({"claims":[{"line":1,"quote":"I have two cats.","text":"I have 2 cats.",
+        "holder":"Mira","kind":"fact","about":[]}]});
+    let review = json!({"verdicts":[{"number":1,"verdict":"supported"}]});
+    for (label, answer) in [("form_draw", draw), ("form_check", review)] {
+        let Some(Todo::Ask(step, runs)) = engine.next(&seat.owner, At(1)).await.unwrap() else {
+            panic!("expected {label}");
+        };
+        assert_eq!(runs.first.label, label);
+        let request: Value = serde_json::from_str(&runs.first.input)?;
+        let date = if label == "form_draw" {
+            &request["new"][0]["date"]
+        } else {
+            &request["date"]
+        };
+        assert_eq!(date, "1969-01-02");
+        let Claimed::Yours(claim) = seat.claim(step.clone(), At(1), 100, 1).await.unwrap() else {
+            panic!("not claimed")
+        };
+        let proposals = engine
+            .read(
+                &step,
+                &[Asked {
+                    run: &runs.first,
+                    answer: &Json(answer.to_string()),
+                }],
+            )
+            .unwrap();
+        assert!(matches!(
+            seat.commit(claim, proposals).await.unwrap(),
+            Committed::Written(_)
+        ));
+    }
+    let claims = seat.lock().unwrap().claims()?;
+    assert_eq!(claims[0].1.said_at, Some(original));
+    assert_eq!(claims[0].1.learned_at, original);
     Ok(())
 }

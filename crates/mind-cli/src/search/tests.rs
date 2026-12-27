@@ -97,6 +97,7 @@ async fn fixture(
                 held: Span::default(),
                 said_at: None,
                 utc_offset_min: None,
+                held_utc_offset_min: None,
                 learned_at: line.at,
                 fiction: false,
                 always: standing,

@@ -26,7 +26,7 @@ pub async fn acquire(model: &str) -> Result<Option<File>, ModelError> {
     std::fs::create_dir_all(&dir).map_err(|_| invalid())?;
     let slots = slot_limit()
         .map_err(|e| ModelError::Fatal(e.to_string()))?
-        .unwrap_or(if model == super::OPUS { 6 } else { 8 });
+        .unwrap_or(8);
     let mut waiting = false;
     loop {
         for i in 0..slots {

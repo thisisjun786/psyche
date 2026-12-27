@@ -19,11 +19,11 @@ the key through your environment or secret manager. The CLI does not take
 keys as arguments, write them to the ledger or print them in reports.
 Keep secrets out of conversation text, questions and space names.
 
-The default model uses the Responses API. `PSYCHE_MEMORY_MODEL` and
-`PSYCHE_ANSWER_MODEL` select the extraction and answering models independently.
-The client accepts two model IDs, one for Responses and one for Messages,
-listed in [the client](src/client.rs). The endpoint must support the selected
-ID and protocol.
+`PSYCHE_MEMORY_MODEL` and `PSYCHE_ANSWER_MODEL` name the extraction and
+answering models. There is no default. As in the app, `PSYCHE_FORMAT` is
+`openai-responses` or `anthropic-messages`. When unset, a name containing
+`astra` or `opus` selects the matching format and any other name is an error.
+The endpoint must support the model and format.
 
 `fetch` downloads and verifies model files. `search` embeds and reranks
 locally and never sends a question to the generation endpoint. The optional
@@ -31,8 +31,8 @@ database connection described below can send text and vectors off the machine.
 
 ## Try a conversation
 
-Build from the workspace root. Make sure the endpoint and key are already
-in the environment before running `ingest` or `answer`.
+Build from the workspace root. Make sure the endpoint, key and model names
+are already in the environment before running `ingest` or `answer`.
 
 ```sh
 cargo build --release --locked -p psyche-mind-cli
@@ -164,7 +164,7 @@ all live lines and claims in the local view lack vectors.
 `--jobs` limits concurrent model requests across spaces (1–256, default 8).
 For a shared limit across processes set `PSYCHE_SLOT_ROOT` to the same
 directory and `PSYCHE_SLOT_LIMIT` to the same number (1–64) per model.
-Defaults are 8 for Responses and 6 for Messages. `calls` summarizes
+The default is 8. `calls` summarizes
 attempts, retries, failures and token usage. `calls.by_stage` separates
 the stages. Unknown provider token counts can be null. Times ending in
 `_us` are microseconds and those ending in `_ms` are milliseconds.

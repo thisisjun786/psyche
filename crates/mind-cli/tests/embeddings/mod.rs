@@ -199,7 +199,7 @@ fn answer_sends_the_exact_search_text() {
             format!("http://{}", listener.local_addr().unwrap()),
         )
         .env("ICARUS_API_KEY", "private-test-token")
-        .env("PSYCHE_ANSWER_MODEL", "hub/claude/claude-opus-5-6")
+        .env("PSYCHE_ANSWER_MODEL", "test/opus")
         .spawn()
         .unwrap();
     let (socket, body) = receive_body(&listener);

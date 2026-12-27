@@ -26,7 +26,8 @@ use std::{env, path::PathBuf, process::ExitCode};
     name = "psyche-mind",
     about = "Store and search conversations in single-owner spaces",
     after_help = "Ingest and answer send text to the model endpoint set by ICARUS_BASE_URL. \
-                  Supply ICARUS_API_KEY through the environment. Search uses local models. \
+                  Supply ICARUS_API_KEY through the environment. Name the models with \
+                  PSYCHE_MEMORY_MODEL and PSYCHE_ANSWER_MODEL. Search uses local models. \
                   Set PSYCHE_HOME to choose the storage directory."
 )]
 enum Command {

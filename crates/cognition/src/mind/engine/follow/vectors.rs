@@ -30,6 +30,7 @@ impl Engine {
         batch: &mut Batch,
         cancel: &Cancel,
         embed_by: Option<Instant>,
+        embed_now: bool,
     ) -> Result<(), WorkerError> {
         let mut fallen: HashSet<_> = batch.fallen.iter().map(|r| r.id.clone()).collect();
         let lines = batch.said.iter_mut().map(|(line, vector)| Input {
@@ -70,7 +71,7 @@ impl Engine {
                     fallen.insert(input.source.id.clone());
                 }
             }
-            let Some(embed) = &self.embed else {
+            let Some(embed) = self.embed.as_ref().filter(|_| embed_now) else {
                 continue;
             };
             group.retain(|input| input.vector.is_empty() && !fallen.contains(&input.source.id));

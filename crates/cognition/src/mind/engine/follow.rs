@@ -4,7 +4,7 @@
 use super::{Engine, NAME, moment, record};
 use crate::mind::{
     claim::Ref,
-    ports::{Batch, Mark, Said},
+    ports::{Batch, Item, Mark, Said},
 };
 use psyche_outlets::{
     At, Cancel, Owner,
@@ -47,9 +47,6 @@ struct Progress {
     pairs: super::link::Pairs,
     stretches: HashMap<SourceRef, journal::Position>,
     witness: Option<Ref>,
-    retry_lines: Vec<Ref>,
-    retry_claims: Vec<u64>,
-    pending: pending::Supplement,
 }
 
 fn unsure(error: Unsure) -> WorkerError {
@@ -95,7 +92,7 @@ impl Engine {
         ended: &[(SourceRef, At)],
     ) -> Result<Vec<Talk>, WorkerError> {
         let (mut talks, _) = self
-            .journal(owner, ended, &HashMap::new(), &Cancel::default())
+            .journal(owner, ended, &HashMap::new(), &Cancel::default(), None)
             .await?;
         let sources: Vec<_> = talks
             .iter()
@@ -133,7 +130,6 @@ impl Engine {
         }
         // A lines-only view has the same mark before and after clear().
         if mark == Mark::default()
-            && saved.pending.lines.is_empty()
             && let Some(line) = &saved.witness
             && self
                 .view
@@ -205,6 +201,28 @@ impl Engine {
         ended: &[(SourceRef, At)],
         embed_by: Option<Instant>,
     ) -> Result<Followed, WorkerError> {
+        loop {
+            running(cancel)?;
+            if let Some(embed) = &self.embed {
+                self.view
+                    .bind_embedding(owner, embed.name(), embed.dims())
+                    .await
+                    .map_err(unsure)?;
+            }
+            if let Some(result) = self.sync_once(owner, cancel, ended, embed_by).await? {
+                return Ok(result);
+            }
+            // Another apply or a withdrawal raced the fill. Read both cursors anew.
+        }
+    }
+
+    async fn sync_once(
+        &self,
+        owner: &Owner,
+        cancel: &Cancel,
+        ended: &[(SourceRef, At)],
+        embed_by: Option<Instant>,
+    ) -> Result<Option<Followed>, WorkerError> {
         let mark = self.view.mark(owner).await.map_err(unsure)?;
         let previous = self
             .sync
@@ -219,20 +237,18 @@ impl Engine {
         } else {
             previous.clone()
         };
-        let (talks, stretches) = self.journal(owner, ended, &saved.stretches, cancel).await?;
+        let mut fresh = journal::Fresh::default();
+        let (_, stretches) = self
+            .journal(owner, ended, &saved.stretches, cancel, Some(&mut fresh))
+            .await?;
         let mut batch = Batch {
             upto: mark,
+            said: fresh.lines,
             ..Batch::default()
         };
         // A different follower may already have advanced the shared view.
         // Local copies still need every withdrawal since our own last follow.
         batch.upto.withdrawal = saved.mark.withdrawal;
-        batch.said.extend(
-            talks
-                .into_iter()
-                .flat_map(|talk| talk.lines)
-                .map(|line| (line, Vec::new())),
-        );
         let incoming = self.changes(owner, &mut batch, cancel).await?;
         // A shared view can have moved while this engine was offline. In
         // that case our incremental read did not see every link.
@@ -258,32 +274,36 @@ impl Engine {
                     })
             });
         }
-        let new_lines: HashSet<_> = batch
-            .said
-            .iter()
-            .map(|(line, _)| line.source.clone())
-            .collect();
-        if batch.upto != mark {
-            batch.said.extend(saved.pending.lines.iter().cloned());
-        }
-        if self.embed.is_some() {
-            self.retry(owner, &saved, &mut batch).await?;
-        }
-        self.index_vectors(&mut batch, cancel, embed_by).await?;
+        self.index_vectors(&mut batch, cancel, embed_by, embed_by.is_some())
+            .await?;
         running(cancel)?;
         if batch.upto != mark {
             self.view.apply(owner, &batch).await.map_err(unsure)?;
+        } else if !batch.said.is_empty() {
+            let lines: Vec<_> = batch.said.iter().map(|(l, _)| l.clone()).collect();
+            if !self.fill(owner, &batch, &lines).await? {
+                return Ok(None);
+            }
         }
+        let result = if embed_by.is_none() && self.embed.is_some() {
+            let Some(missing_vectors) = self.recover(owner, batch.upto, cancel).await? else {
+                return Ok(None);
+            };
+            Followed { missing_vectors }
+        } else {
+            Followed {
+                missing_vectors: batch.said.iter().filter(|(_, v)| v.is_empty()).count()
+                    + batch.claims.iter().filter(|(_, _, v)| v.is_empty()).count(),
+            }
+        };
         if batch.upto == mark
             && batch.fallen.is_empty()
             && batch.said.is_empty()
             && batch.claims.is_empty()
             && Arc::ptr_eq(&saved, &previous)
             && stretches.len() == saved.stretches.len()
-            && saved.retry_claims.is_empty()
-            && saved.retry_lines.is_empty()
         {
-            return Ok(Followed::default());
+            return Ok(Some(result));
         }
         let pairs = if joint && batch.upto.withdrawal != 0 && batch.upto != saved.mark {
             super::link::Pairs::load(self.seat.as_ref(), owner, batch.upto, self.view.as_ref())
@@ -291,43 +311,14 @@ impl Engine {
         } else {
             saved.pairs.clone()
         };
-        let pending = saved
-            .pending
-            .update(owner, &batch, &new_lines, mark)
-            .await?;
-
-        let mut next = Progress {
+        let next = Progress {
             mark: batch.upto,
             joint,
             pairs,
             stretches,
-            pending,
-            witness: batch
-                .said
-                .first()
-                .map(|(line, _)| line.source.clone())
-                .or_else(|| saved.witness.clone()),
-            ..Progress::default()
+            witness: fresh.witness.or_else(|| saved.witness.clone()),
         };
-        let mut missing_vectors = 0;
-        for (line, v) in batch.said {
-            if v.is_empty() {
-                missing_vectors += 1;
-                if self.embed.is_some() {
-                    next.retry_lines.push(line.source);
-                }
-            }
-        }
-        for (seq, _, v) in batch.claims {
-            if v.is_empty() {
-                missing_vectors += 1;
-                if self.embed.is_some() {
-                    next.retry_claims.push(seq);
-                }
-            }
-        }
-        // Publish only after apply succeeds. Never overwrite a concurrent
-        // follower's retry list with a snapshot taken before its apply.
+        // Never overwrite a concurrent follower's newer journal positions.
         let mut owners = self
             .sync
             .0
@@ -339,39 +330,105 @@ impl Engine {
         {
             owners.insert(owner.clone(), Arc::new(next));
         }
-        Ok(Followed { missing_vectors })
+        Ok(Some(result))
     }
 
-    async fn retry(
+    async fn fill(
         &self,
         owner: &Owner,
-        saved: &Progress,
-        batch: &mut Batch,
-    ) -> Result<(), WorkerError> {
-        if !saved.retry_lines.is_empty() {
-            let mut seen: HashSet<_> = batch
-                .said
-                .iter()
-                .map(|(line, _)| line.source.clone())
-                .collect();
-            for refs in saved.retry_lines.chunks(PAGE) {
-                for line in self
-                    .read_view(owner)?
-                    .lines(owner, refs, 0)
-                    .await
-                    .map_err(unsure)?
-                {
-                    if seen.insert(line.source.clone()) {
-                        batch.said.push((line, Vec::new()));
-                    }
+        batch: &Batch,
+        lines: &[Said],
+    ) -> Result<bool, WorkerError> {
+        let vectors: Vec<_> = batch
+            .said
+            .iter()
+            .map(|(l, v)| (Item::Said(l.source.clone()), v))
+            .chain(
+                batch
+                    .claims
+                    .iter()
+                    .map(|(seq, _, v)| (Item::Claim(*seq), v)),
+            )
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(item, v)| (item, v.clone()))
+            .collect();
+        if !self
+            .seat
+            .fallen_since(batch.upto.withdrawal, 1)
+            .await
+            .map_err(unsure)?
+            .is_empty()
+        {
+            return Ok(false);
+        }
+        self.view
+            .supplement(owner, batch.upto, lines, &vectors)
+            .await
+            .map_err(unsure)
+    }
+
+    async fn recover(
+        &self,
+        owner: &Owner,
+        upto: Mark,
+        cancel: &Cancel,
+    ) -> Result<Option<usize>, WorkerError> {
+        let mut after = None;
+        let mut missing = 0;
+        loop {
+            running(cancel)?;
+            let keys = self
+                .view
+                .missing(owner, after.as_ref(), PAGE)
+                .await
+                .map_err(unsure)?;
+            if keys.is_empty() {
+                break;
+            }
+            let mut refs = Vec::new();
+            let mut seqs = Vec::new();
+            for key in &keys {
+                match key {
+                    Item::Said(r) => refs.push(r.clone()),
+                    Item::Claim(n) => seqs.push(*n),
                 }
             }
-        }
-        for seqs in saved.retry_claims.chunks(PAGE) {
-            for row in self.view.claims(owner, seqs).await.map_err(unsure)? {
-                batch.claims.push((row.seq, row.claim, Vec::new()));
+            let mut batch = Batch {
+                upto,
+                ..Batch::default()
+            };
+            if !refs.is_empty() {
+                batch.said = self
+                    .view
+                    .lines(owner, &refs, 0)
+                    .await
+                    .map_err(unsure)?
+                    .into_iter()
+                    .map(|l| (l, vec![]))
+                    .collect();
             }
+            if !seqs.is_empty() {
+                batch.claims = self
+                    .view
+                    .claims(owner, &seqs)
+                    .await
+                    .map_err(unsure)?
+                    .into_iter()
+                    .map(|k| (k.seq, k.claim, vec![]))
+                    .collect();
+            }
+            self.index_vectors(&mut batch, cancel, None, true).await?;
+            running(cancel)?;
+            if !self.fill(owner, &batch, &[]).await? {
+                return Ok(None);
+            }
+            missing += batch.said.iter().filter(|(_, v)| v.is_empty()).count()
+                + batch.claims.iter().filter(|(_, _, v)| v.is_empty()).count();
+            if keys.len() < PAGE {
+                break;
+            }
+            after = keys.last().cloned();
         }
-        Ok(())
+        Ok(Some(missing))
     }
 }

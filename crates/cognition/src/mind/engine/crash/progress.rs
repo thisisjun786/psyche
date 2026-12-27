@@ -469,3 +469,33 @@ fn a_slow_embedding_costs_only_its_own_results() {
         assert_eq!(hits.len(), 1);
     }
 }
+
+#[test]
+fn reopening_after_a_late_note_recovers_claims_once() {
+    let _clock = crate::mind::clock::freeze();
+    let (_dir, seat) = setup();
+    let store = Arc::new(MemoryView::default());
+    let open = || Engine::new(seat.clone(), talks(4), store.clone(), "test".into());
+    draw(&open(), &seat, 1);
+    let input = HeardIn {
+        owner: owner(),
+        session: "new".into(),
+        words: "collected".into(),
+    };
+    let cx = Cx {
+        now: At(50),
+        utc_offset_min: None,
+        deadline: At(5000),
+        cancel: Cancel::default(),
+    };
+    let slow = open().with_embed(Arc::new(Slow(Use::Stored)));
+    let notes = block(Plug::<Heard>::at(&slow, &input, &cx)).unwrap();
+    assert!(!notes.is_empty());
+    drop(slow);
+    let worker = open().with_embed(Arc::new(Slow(Use::Stored)));
+    block(worker.follow(&owner(), &cx.cancel)).unwrap();
+    drop(worker);
+    use crate::mind::ports::View;
+    let hits = block(store.by_meaning(&owner(), &[1., 0.], Scope::default(), 10)).unwrap();
+    assert_eq!(hits.len(), 5);
+}

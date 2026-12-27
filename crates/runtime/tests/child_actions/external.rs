@@ -108,6 +108,17 @@ struct Scene {
 
 impl Scene {
     async fn start(mode: &'static str, protocol: Protocol) -> Self {
+        Self::start_with(mode, protocol, |settings| {
+            settings.tail = "private parent memory".into();
+        })
+        .await
+    }
+
+    async fn start_with(
+        mode: &'static str,
+        protocol: Protocol,
+        instruct: fn(&mut Opening),
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_owned();
         let program = root.join("worker");
@@ -138,7 +149,7 @@ impl Scene {
             key.owner = Owner::new("editor", "author", "reviewer").unwrap();
             settings.affinity = key.clone();
         }
-        settings.tail = "private parent memory".into();
+        instruct(&mut settings);
         let app = Icarus::new(parts);
         let live = app
             .open(
@@ -259,6 +270,49 @@ async fn only_a_matching_receipt_and_actual_file_count() {
                 |i| matches!(&i.event,Entry::ToolResult{id,how:How::Unknown,..} if id=="retry")
             ));
         }
+    }
+}
+
+/// Layer 0 of issue #338. Neither core receives any instructions, so the
+/// receipt and the file on disk alone decide what the journal calls done.
+#[tokio::test]
+async fn without_instructions_a_missing_artifact_is_never_recorded_as_done() {
+    // "skip" claims completion in prose without ever calling the worker.
+    for (mode, receipt, end) in [
+        ("ok", Some(How::Done), ChildHow::Done),
+        ("missing", Some(How::Unknown), ChildHow::Unknown),
+        ("changed", Some(How::Unknown), ChildHow::Unknown),
+        ("prose", Some(How::Unknown), ChildHow::Unknown),
+        ("skip", None, ChildHow::Failed),
+    ] {
+        let scene = Scene::start_with(mode, Protocol::JsonLines, |settings| {
+            settings.fixed.clear();
+        })
+        .await;
+        let child = scene.finish().await;
+        let parent = journal(scene.dir.path(), scene.key.clone()).await;
+        for items in [&parent, &child] {
+            assert!(matches!(&items[0].event, Entry::Opened(o)
+                if o.fixed.is_empty() && o.tail.is_empty()));
+        }
+        let recorded: Vec<_> = child
+            .iter()
+            .filter_map(|i| match &i.event {
+                Entry::ToolResult { how, .. } | Entry::LateTool { how, .. } => Some(*how),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(recorded, Vec::from_iter(receipt), "{mode}");
+        let settled: Vec<_> = parent
+            .iter()
+            .filter_map(|i| match &i.event {
+                Entry::ChildSettled(end) => Some(end),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(settled.len(), 1, "{mode}");
+        assert_eq!(settled[0].how, end, "{mode}");
+        assert_eq!(settled[0].result.is_empty(), end != ChildHow::Done);
     }
 }
 

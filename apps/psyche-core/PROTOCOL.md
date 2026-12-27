@@ -67,6 +67,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"replay","id":11,"after":32}
 {"type":"change_model","id":12,"model":"example"}
 {"type":"forget","id":13,"seq":2}
+{"type":"decision","id":14,"run":"r3","act":1,"revision":1,"permission":"p3","allow":false,"refusal_reason":"Keep my draft."}
 ```
 
 `Prompt` starts work while idle. `TakeBack` retracts only unsent input.
@@ -83,6 +84,38 @@ same session. Act numbers restart in each run. Only the
 recorded action can run. The question contains the exact JSON arguments
 as a string. The reply carries no replacement arguments. `taken:false`
 means the answer arrived late. Resume reissues unanswered questions.
+
+Only a refusal can include a string in `refusal_reason`. Omission, null
+and blank text mean no reason. On an accepted refusal, Core records the
+words in the matching `decision` receipt, preserving whitespace and applying
+the session's exclusions and secret masks. If filtering fails, Core omits
+the words and the refusal still stands. Late decisions have no reason in
+their receipt. Only the decision is durable. The words stay out of the
+journal, replay, conversation history and model requests.
+
+In `psyche-terminal`, Enter alone refuses. Press `r` to type or paste a
+reason, then Enter to refuse. In this editor Tab cannot grant permission
+and Esc refuses without the note. A new question clears the draft.
+
+### File changes and undo
+
+Core has no standalone undo command. A proposed restoration can use an
+exact `edit`. Its `permission.arguments` is the loss preview contract for
+both forward and inverse edits. Show `path` and every pair in `edits` in
+order. Each `oldText` is the text that would be lost and `newText` is its
+replacement, including an empty string for deletion. For example, restoring
+a draft might replace `"draft"` with `"original"` in `notes.txt`.
+The worker requires a unique exact match for each change and rejects the
+batch if a match is missing, ambiguous or overlaps another change.
+
+Use Core's proposal, never a local file comparison. Show the full arguments
+as well as the preview. Start on Refuse and keep Allow locked until the last
+page has been shown. Tab selects Allow once and Enter confirms it. A changed
+proposal starts review over. Each file needs its own decision. Never infer
+that an arbitrary write has a safe inverse.
+
+### Other requests
+
 `Status` and `History` return snapshots. `Shorten` and `Close` require idle.
 `Forget` takes the sequence of a user message from `History`. The runtime
 withdraws its source from the commit seat before recording the withdrawal.
@@ -141,6 +174,8 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"permission","seq":22,"reason":"permission","proposed":19,"run":"r1","act":2,"revision":1,"permission":"p1","call":"c2","tool":"write","arguments":"{\"file\":\"notes.txt\"}"}
 {"type":"permission","seq":42,"reason":"unknown","proposed":34,"run":"r2","act":1,"revision":1,"permission":"p2","call":"c3","tool":"write","arguments":"{\"file\":\"notes.txt\"}"}
 {"type":"decision","id":6,"taken":true}
+{"type":"permission","seq":52,"reason":"permission","proposed":51,"run":"r3","act":1,"revision":1,"permission":"p3","call":"c4","tool":"edit","arguments":"{\"path\":\"notes.txt\",\"edits\":[{\"oldText\":\"draft\",\"newText\":\"original\"}]}"}
+{"type":"decision","id":14,"taken":true,"refusal_reason":"Keep my draft."}
 {"type":"permission_closed","seq":23,"run":"r1","act":2,"revision":1,"permission":"p1"}
 {"type":"tool_ended","seq":24,"run":"r1","call":"c2","tool":"write","outcome":"blocked"}
 {"type":"retrying","run":"r1","after_ms":500,"reason":"unavailable"}

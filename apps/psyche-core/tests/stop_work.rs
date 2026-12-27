@@ -260,3 +260,76 @@ fn messages_stop_during_delegated_work() {
 fn responses_stop_during_delegated_work() {
     scene(Format::Responses, true);
 }
+
+#[test]
+fn refusal_words_belong_only_to_the_accepted_decision_receipt() {
+    let format = Format::Responses;
+    for (reason, expected) in [
+        (None, None),
+        (Some(""), None),
+        (
+            Some("  keep my draft\nfor now  "),
+            Some("  keep my draft\nfor now  "),
+        ),
+        (Some("avoid fixture-only"), Some("avoid «redacted-secret»")),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join("work");
+        fs::create_dir(&work).unwrap();
+        let gateway = Gateway::new(vec![
+            reply(
+                format,
+                Some(("w", "write", json!({"path":"draft","content":"new"}))),
+            ),
+            reply(format, None),
+        ]);
+        let mut rpc = Rpc::open(root.path(), &gateway, format);
+        let run = rpc.prompt("propose a write");
+        let q = rpc.until("permission");
+        let mut decision = json!({"type":"decision","id":2,"run":run,"act":q["act"],
+            "revision":q["revision"],"permission":q["permission"],"allow":false});
+        if let Some(words) = reason {
+            decision["refusal_reason"] = json!(words);
+        }
+        rpc.send(decision);
+        let receipt = rpc.until("decision");
+        assert_eq!(receipt["taken"], true);
+        assert_eq!(
+            receipt.get("refusal_reason").and_then(Value::as_str),
+            expected
+        );
+        assert_eq!(rpc.until("tool_ended")["outcome"], "blocked");
+        rpc.until("done");
+        rpc.send(json!({"type":"history","id":3}));
+        assert!(!rpc.until("history").to_string().contains("keep my draft"));
+        rpc.send(json!({"type":"replay","id":4,"after":0}));
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let event = rpc.next_event(deadline);
+            assert!(!event.to_string().contains("keep my draft"));
+            if event["type"] == "replayed" {
+                break;
+            }
+        }
+        rpc.finish(0);
+        let (_, bytes) = cuts::journal(&root.path().join("sessions"), &cuts::parent());
+        assert!(!String::from_utf8(bytes).unwrap().contains("keep my draft"));
+        assert!(!work.join("draft").exists());
+        let entries = Sessions::at(root.path().join("sessions"))
+            .entries(&cuts::parent())
+            .unwrap();
+        assert!(entries.launches.is_empty());
+        assert!(
+            entries
+                .items
+                .iter()
+                .any(|i| matches!(i.event, Entry::QuestionClosed { yes: false, .. }))
+        );
+        assert!(
+            !gateway
+                .requests()
+                .iter()
+                .any(|request| request.to_string().contains("keep my draft"))
+        );
+    }
+}

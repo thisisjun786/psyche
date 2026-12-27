@@ -15,6 +15,30 @@ struct Call {
     arguments: String,
 }
 
+fn check_arguments(mut raw: &str, secret: &str) -> Result<(), ModelError> {
+    validate_arguments(raw)?;
+    if raw.contains(secret) {
+        return Err(malformed());
+    }
+    // Tools see decoded strings. Inspect every key and value, including
+    // duplicate fields that deserializing into a map would discard.
+    if raw.contains('\\') {
+        while let Some(start) = raw.find('"') {
+            raw = &raw[start..];
+            let mut strings = serde_json::Deserializer::from_str(raw).into_iter::<String>();
+            let decoded = strings
+                .next()
+                .ok_or_else(malformed)?
+                .map_err(|_| malformed())?;
+            if decoded.contains(secret) {
+                return Err(malformed());
+            }
+            raw = &raw[strings.byte_offset()..];
+        }
+    }
+    Ok(())
+}
+
 /// A finish reason can precede a separate usage chunk. Only [DONE] releases
 /// calls, after checking the entire batch and any trailing error.
 #[derive(Default)]
@@ -158,11 +182,10 @@ impl Chat {
                     || !ids.insert(call.id.clone())
                     || call.tool.contains(secret)
                     || call.id.contains(secret)
-                    || call.arguments.contains(secret)
                 {
                     return Err(malformed());
                 }
-                validate_arguments(&call.arguments)?;
+                check_arguments(&call.arguments, secret)?;
                 pieces.push(Piece::Block(Block::Call {
                     id: call.id,
                     item_id: None,

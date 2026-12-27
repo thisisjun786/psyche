@@ -368,6 +368,45 @@ async fn a_reflected_credential_never_becomes_an_answer_or_a_record() {
 }
 
 #[tokio::test]
+async fn escaped_credentials_are_rejected_before_any_tool_is_released() {
+    let mut f = Fixture::new().await;
+    for (arguments, allowed) in [
+        (r#"{"path":"\u0074est-only-credential"}"#, false),
+        (
+            r#"{"nested":[{"prefix-test-only-\u0063redential":true}]}"#,
+            false,
+        ),
+        (
+            r#"{"path":"test-only-credenti\u0061l","path":"note.txt"}"#,
+            false,
+        ),
+        (r#"{"path":"a\"quote\/and\u0020space.txt"}"#, true),
+    ] {
+        let tools = json!([
+            {"index":0,"id":"a","function":{"name":"read","arguments":"{}"}},
+            {"index":1,"id":"b","function":{"name":"read","arguments":arguments}},
+        ]);
+        let row = json!({"choices":[{"index":0,"delta":{"tool_calls":tools},"finish_reason":"tool_calls"}],"usage":{"completion_tokens":5}});
+        let attempt = f.exchange(&format!("{HEAD}data: {row}\n\n{DONE}")).await;
+        assert_eq!(attempt.journal.output, Some(5));
+        if allowed {
+            let pieces = attempt.result.unwrap();
+            assert!(
+                matches!(&pieces[..], [.., Piece::Block(Block::Call { args, .. }), Piece::End(Stop::Calls)] if args.0 == arguments)
+            );
+            continue;
+        }
+        assert!(matches!(attempt.result, Err(ModelError::Fatal(_))));
+        assert!(
+            attempt
+                .observed
+                .iter()
+                .all(|p| matches!(p, Piece::Usage(_)))
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_connection_loss_before_headers_still_identifies_the_attempt() {
     let mut f = Fixture::new().await;
     let lost = f.exchange("").await;

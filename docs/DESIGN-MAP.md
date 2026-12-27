@@ -3,7 +3,7 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 26 items — 겉핥기·보완 필요 1 · 진행 중 14 · 설계 전 11 · 깊이 검증됨 0
+- **Totals:** 26 items — 대담 필요 6 · 겉핥기 1 · 구현 중 14 · 구현 전 11 · 검증됨 0
 
 ## Status by Tier
 
@@ -21,11 +21,11 @@
 
 - **Live paths:** `crates/contract/`, `crates/outlets/`, `crates/permission/`
 
-| ID | Tier | Status | Title | Focus |
-| --- | --- | --- | --- | --- |
-| `core-slot/propose-commit-safety` | P0 | `in_progress` | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
-| `core-slot/product-contract-host-api` | P0 | `in_progress` | 제품 연결 규격 (Product Contract & Host API) | 새 앱을 프시케 위에 얹을 때 프시케 내부를 뜯지 않고 제품 계약(contract) 폴더와 고정 호스트 인터페이스만으로 바로 연결한다. |
-| `core-slot/inter-app-handoff` | P2 | `planned` | 프시케 앱 간 에이전트 작업 핸드오프 | 프시케 기반 A앱의 에이전트가 B앱의 에이전트에게 필요한 자료만 넘겨 일을 맡기고, 기억·권한은 섞지 않은 채 결과와 근거만 돌려받는다. |
+| ID | Tier | Dialogue | Code Status | Title | Focus |
+| --- | --- | --- | --- | --- | --- |
+| `core-slot/propose-commit-safety` | P0 | 대담 완료 | `in_progress` | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
+| `core-slot/product-contract-host-api` | P0 | 대담 완료 | `in_progress` | 제품 연결 규격 (Product Contract & Host API) | 새 앱을 프시케 위에 얹을 때 프시케 내부를 뜯지 않고 제품 계약(contract) 폴더와 고정 호스트 인터페이스만으로 바로 연결한다. |
+| `core-slot/inter-app-handoff` | P2 | 대담 필요 | `planned` | 프시케 앱 간 에이전트 작업 핸드오프 | 프시케 기반 A앱의 에이전트가 B앱의 에이전트에게 필요한 자료만 넘겨 일을 맡기고, 기억·권한은 섞지 않은 채 결과와 근거만 돌려받는다. |
 
 ### 프시케 코어 (Psyche Core · SUL 1.0) — `module`
 
@@ -33,10 +33,10 @@
 
 - **Live paths:** `apps/psyche-core/`, `terminal/`
 
-| ID | Tier | Status | Title | Focus |
-| --- | --- | --- | --- | --- |
-| `psyche-core/reference-assembly` | P0 | `in_progress` | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
-| `psyche-core/work-orchestration` | P1 | `planned` | 한 컴퓨터에서 작업 분할·순서 조율·결과 검증 | 자료를 나눠 검토하고 합쳐 보고서를 만들 때 프시케 코어가 독립된 검토를 나눠 맡기고, 필요한 결과가 확인된 뒤에만 다음 일을 시작한다. |
+| ID | Tier | Dialogue | Code Status | Title | Focus |
+| --- | --- | --- | --- | --- | --- |
+| `psyche-core/reference-assembly` | P0 | 대담 필요 | `in_progress` | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
+| `psyche-core/work-orchestration` | P1 | 대담 필요 | `planned` | 한 컴퓨터에서 작업 분할·순서 조율·결과 검증 | 자료를 나눠 검토하고 합쳐 보고서를 만들 때 프시케 코어가 독립된 검토를 나눠 맡기고, 필요한 결과가 확인된 뒤에만 다음 일을 시작한다. |
 
 ### 이카루스 (Runtime) — `module`
 
@@ -44,9 +44,9 @@
 
 - **Live paths:** `crates/runtime/`, `crates/loop/`, `crates/record/`, `crates/model/`, `crates/children/`, `crates/compact/`, `crates/tools/`, `crates/types/`, `crates/masking/`
 
-| ID | Tier | Status | Title | Focus |
-| --- | --- | --- | --- | --- |
-| `icarus/rust-session-loop` | P0 | `in_progress` | Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약 | 세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다. |
+| ID | Tier | Dialogue | Code Status | Title | Focus |
+| --- | --- | --- | --- | --- | --- |
+| `icarus/rust-session-loop` | P0 | 대담 완료 | `in_progress` | Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약 | 세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다. |
 
 ### 피에리아 (Behavior) — `module`
 
@@ -54,10 +54,10 @@
 
 - **Live paths:** `crates/behavior/`
 
-| ID | Tier | Status | Title | Focus |
-| --- | --- | --- | --- | --- |
-| `pieria/role-prompt-assembly` | P1 | `in_progress` | 행동·역할 지시문 조립 · 위임 책임 경계 | 제품이 넘긴 캐릭터·역할 정의로 에이전트 말투와 지시문을 조립하고, 위임은 제안만 하며 책임 이전은 코어 수락에만 맡긴다. |
-| `pieria/behavior-adaptation` | P1 | `planned` | 정정에서 배우는 행동 원칙과 상대별 적용 범위 | 정산표를 한 번 고치면 그 표만 바뀐다. 같은 정정이 반복되면 다음 정산에도 반영하되 특정 상대에게 고친 인사말은 다른 사람에게 옮기지 않는다. |
+| ID | Tier | Dialogue | Code Status | Title | Focus |
+| --- | --- | --- | --- | --- | --- |
+| `pieria/role-prompt-assembly` | P1 | 대담 필요 | `in_progress` | 행동·역할 지시문 조립 · 위임 책임 경계 | 제품이 넘긴 캐릭터·역할 정의로 에이전트 말투와 지시문을 조립하고, 위임은 제안만 하며 책임 이전은 코어 수락에만 맡긴다. |
+| `pieria/behavior-adaptation` | P1 | 대담 필요 | `planned` | 정정에서 배우는 행동 원칙과 상대별 적용 범위 | 정산표를 한 번 고치면 그 표만 바뀐다. 같은 정정이 반복되면 다음 정산에도 반영하되 특정 상대에게 고친 인사말은 다른 사람에게 옮기지 않는다. |
 
 ### 모이라이 (Cognition) — `module`
 
@@ -65,13 +65,13 @@
 
 - **Live paths:** `crates/cognition/src/mind/`, `crates/cognition/src/moirai/`, `crates/recall-pg/`, `crates/embed/`
 
-| ID | Tier | Status | Title | Focus |
-| --- | --- | --- | --- | --- |
-| `moirai/honcho-peer-reasoning` | P0 | `shallow` | Honcho 피어카드 · LLM 기억 추론 체계 | 현재 모이라이는 원문 추출·회상 장부 중심이다. 관찰자×대상 피어카드와 2단계 Dreamer LLM 추론 체계가 깊이 있게 구현되지 않았다. |
-| `moirai/hindsight-recall` | P0 | `in_progress` | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다. |
-| `moirai/lcm-x-trace` | P1 | `in_progress` | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
-| `moirai/gbrain-time-lineage` | P1 | `planned` | GBrain · Graphiti 시간 유효기간 · 공동 지식 계보 | 사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다. |
-| `moirai/three-loop-write-authority` | P1 | `in_progress` | 하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리 | 정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다. |
+| ID | Tier | Dialogue | Code Status | Title | Focus |
+| --- | --- | --- | --- | --- | --- |
+| `moirai/honcho-peer-reasoning` | P0 | 대담 완료 | `shallow` | Honcho 피어카드 · LLM 기억 추론 체계 | 현재 모이라이는 원문 추출·회상 장부 중심이다. 관찰자×대상 피어카드와 2단계 Dreamer LLM 추론 체계가 깊이 있게 구현되지 않았다. |
+| `moirai/hindsight-recall` | P0 | 대담 완료 | `in_progress` | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다. |
+| `moirai/lcm-x-trace` | P1 | 대담 완료 | `in_progress` | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
+| `moirai/gbrain-time-lineage` | P1 | 대담 완료 | `planned` | GBrain · Graphiti 시간 유효기간 · 공동 지식 계보 | 사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다. |
+| `moirai/three-loop-write-authority` | P1 | 대담 완료 | `in_progress` | 하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리 | 정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다. |
 
 ### 크래들 (World) — `module`
 
@@ -79,10 +79,10 @@
 
 - **Live paths:** `crates/world/src/life/`, `crates/world/src/draw/`
 
-| ID | Tier | Status | Title | Focus |
-| --- | --- | --- | --- | --- |
-| `cradle/people-autonomous-life` | P1 | `in_progress` | People식 자율 일상 · 복귀 후 대화 연결 | 자리를 비운 사이 에이전트가 스스로 일하고 누군가를 만나며, 돌아왔을 때 자연스럽게 이야기하되 월드를 꺼도 업무와 기억은 그대로 돌아간다. |
-| `cradle/risuai-turn-order` | P1 | `planned` | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
+| ID | Tier | Dialogue | Code Status | Title | Focus |
+| --- | --- | --- | --- | --- | --- |
+| `cradle/people-autonomous-life` | P1 | 대담 완료 | `in_progress` | People식 자율 일상 · 복귀 후 대화 연결 | 자리를 비운 사이 에이전트가 스스로 일하고 누군가를 만나며, 돌아왔을 때 자연스럽게 이야기하되 월드를 꺼도 업무와 기억은 그대로 돌아간다. |
+| `cradle/risuai-turn-order` | P1 | 대담 완료 | `planned` | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
 
 ### 므네모시네 (Storage) — `module`
 
@@ -90,9 +90,9 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 - **Live paths:** `crates/storage/`, `crates/seat-pg/`, `crates/recall-pg/`
 
-| ID | Tier | Status | Title | Focus |
-| --- | --- | --- | --- | --- |
-| `mnemosyne/pg-single-backup` | P1 | `in_progress` | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
+| ID | Tier | Dialogue | Code Status | Title | Focus |
+| --- | --- | --- | --- | --- | --- |
+| `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `in_progress` | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
 
 ### 라르낙스 (Method) — `module`
 
@@ -100,9 +100,9 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 - **Live paths:** `crates/method/`
 
-| ID | Tier | Status | Title | Focus |
-| --- | --- | --- | --- | --- |
-| `larnax/agent-skills-layers` | P1 | `planned` | Agent Skills 계층 · 지연 로딩 · 검증 후 활성화 | 공식·에이전트·사용자·팀 스킬을 같은 형식으로 다루되 목록에는 이름과 설명만 올리고, 에이전트가 새로 쓴 스킬은 검증 통과 후에만 활성화한다. |
+| ID | Tier | Dialogue | Code Status | Title | Focus |
+| --- | --- | --- | --- | --- | --- |
+| `larnax/agent-skills-layers` | P1 | 대담 완료 | `planned` | Agent Skills 계층 · 지연 로딩 · 검증 후 활성화 | 공식·에이전트·사용자·팀 스킬을 같은 형식으로 다루되 목록에는 이름과 설명만 올리고, 에이전트가 새로 쓴 스킬은 검증 통과 후에만 활성화한다. |
 
 ### 모델 게이트웨이 (Gateway (이름 미정)) — `module`
 
@@ -110,9 +110,9 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 - **Live paths:** `model-gateway/`, `crates/mock-gateway/`
 
-| ID | Tier | Status | Title | Focus |
-| --- | --- | --- | --- | --- |
-| `riya/core-routed-gateway` | P1 | `planned` | 코어 지정 모델 게이트웨이 · 사용량 영수증 | 게이트웨이는 모델이나 계정을 스스로 고르지 않고 코어가 지정한 경로로만 호출을 전달하며, 응답과 정확한 사용량 영수증을 돌려준다. |
+| ID | Tier | Dialogue | Code Status | Title | Focus |
+| --- | --- | --- | --- | --- | --- |
+| `riya/core-routed-gateway` | P1 | 대담 완료 | `planned` | 코어 지정 모델 게이트웨이 · 사용량 영수증 | 게이트웨이는 모델이나 계정을 스스로 고르지 않고 코어가 지정한 경로로만 호출을 전달하며, 응답과 정확한 사용량 영수증을 돌려준다. |
 
 ### 횡단 개념 · 원칙 (Platform Pillars) — `pillar`
 
@@ -120,16 +120,16 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 - **Live paths:** `docs/decisions/`
 
-| ID | Tier | Status | Title | Focus |
-| --- | --- | --- | --- | --- |
-| `pillar/safety-isolation` | P0 | `in_progress` | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수, 철회 데이터 부활이 구조적으로 불가능해야 한다. |
-| `pillar/failure-mode-policy` | P0 | `in_progress` | 활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
-| `pillar/eval-and-trace` | P0 | `planned` | 횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트 | 프시케 엔진을 고칠 때마다 겉핥기나 품질 후퇴를 사람 눈이 아니라 싼 모델 페어 비교와 장기 기억 회귀 벤치로 자동 적발한다. |
-| `pillar/version-compat` | P1 | `planned` | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
-| `pillar/cost-model-tier` | P1 | `planned` | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
-| `pillar/licence-boundary` | P1 | `in_progress` | 횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계 | 엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다. |
-| `pillar/naming-positioning` | P1 | `planned` | 횡단 원칙 · 네이밍 · 상표 충돌 · 용어 통일 | 공개 전 이름·상표 충돌과 미확정 엔진명(7번째 게이트웨이)을 정리하고, 코드·문서·CLI 어디서나 Core Slot·Outlet·Plug 용어를 하나로 쓴다. |
-| `pillar/ci-cd-delivery-gate` | P0 | `in_progress` | 횡단 원칙 · CI/CD 빠른 레인과 전달 게이트 | Merge Queue 없이 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main은 전체 검증·2회 재현 자동 롤백·Scope Canary로 자가 개선하며 공통 CI는 design-map에서 재사용한다. |
+| ID | Tier | Dialogue | Code Status | Title | Focus |
+| --- | --- | --- | --- | --- | --- |
+| `pillar/safety-isolation` | P0 | 대담 완료 | `in_progress` | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수, 철회 데이터 부활이 구조적으로 불가능해야 한다. |
+| `pillar/failure-mode-policy` | P0 | 대담 완료 | `in_progress` | 활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
+| `pillar/eval-and-trace` | P0 | 대담 완료 | `planned` | 횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트 | 프시케 엔진을 고칠 때마다 겉핥기나 품질 후퇴를 사람 눈이 아니라 싼 모델 페어 비교와 장기 기억 회귀 벤치로 자동 적발한다. |
+| `pillar/version-compat` | P1 | 대담 완료 | `planned` | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
+| `pillar/cost-model-tier` | P1 | 대담 완료 | `planned` | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
+| `pillar/licence-boundary` | P1 | 대담 완료 | `in_progress` | 횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계 | 엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다. |
+| `pillar/naming-positioning` | P1 | 대담 필요 | `planned` | 횡단 원칙 · 네이밍 · 상표 충돌 · 용어 통일 | 공개 전 이름·상표 충돌과 미확정 엔진명(7번째 게이트웨이)을 정리하고, 코드·문서·CLI 어디서나 Core Slot·Outlet·Plug 용어를 하나로 쓴다. |
+| `pillar/ci-cd-delivery-gate` | P0 | 대담 완료 | `in_progress` | 횡단 원칙 · CI/CD 빠른 레인과 전달 게이트 | Merge Queue 없이 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main은 전체 검증·2회 재현 자동 롤백·Scope Canary로 자가 개선하며 공통 CI는 design-map에서 재사용한다. |
 
 ## Decisions & Open Gates
 

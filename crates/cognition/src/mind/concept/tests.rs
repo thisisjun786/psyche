@@ -167,6 +167,31 @@ fn stated_alias_and_distinct_versions_need_no_model_and_fall_independently() {
 }
 
 #[test]
+fn alias_quotes_require_two_whole_names_and_a_link() {
+    let t = Concept::default();
+    for (text, labels) in [
+        ("Bob = Robert", ["Bob", "Robert"]),
+        ("Robert — Bob", ["Bob", "Robert"]),
+        ("Ann = Anne", ["Ann", "Anne"]),
+        ("Anne - Ann", ["Ann", "Anne"]),
+    ] {
+        let m = material(vec![fact(1, text, &labels)]);
+        let q = t.ask(&m, NOW).remove(0);
+        let reply = answer(json!([decision(0, "same_as", text)]));
+        let offer = t.read(&m, &q, &reply, NOW).unwrap();
+        assert_eq!(offer.claims[0].derived_from, [record(1)]);
+    }
+}
+
+#[test]
+fn lists_and_partial_names_cannot_establish_identity() {
+    for text in ["Ann, Anne", "Ann Anne", "JoAnn = Anne", "Annette = Anne"] {
+        let m = material(vec![fact(1, text, &["Ann", "Anne"])]);
+        assert!(Concept::default().ask(&m, NOW).is_empty(), "{text}");
+    }
+}
+
+#[test]
 fn no_evidence_from_spelling_or_a_busy_neighbour() {
     let t = Concept::default();
     let list = material(vec![

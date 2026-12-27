@@ -26,9 +26,15 @@ impl Driver {
             .ok_or(Error::Invalid("forget requires a commit seat"))?;
         // A crash after this await must leave all new claims fenced. Retrying
         // the same call completes a missing journal entry without duplicating it.
-        seat.withdraw_source(&source.id)
-            .await
-            .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
+        seat.withdraw_source(&source.id).await.map_err(|_| {
+            if self.active {
+                Error::Unavailable(Module::Mnemosyne)
+            } else {
+                // No run to stop. Keep the owner channel open for an explicit
+                // retry of this same idempotent withdrawal.
+                Error::Failure("Withdrawal unconfirmed. Retry the same message.".into())
+            }
+        })?;
         self.sync_withdrawals(Some(source)).await
     }
 

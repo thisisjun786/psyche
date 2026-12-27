@@ -59,3 +59,18 @@ fn missing_wrong_truncated_and_rolled_back_ledger_fail_closed() {
             .is_err()
     );
 }
+
+#[test]
+fn a_live_reader_rejects_joint_rollback_of_the_log_and_its_witness() {
+    let dir = Temp::new();
+    let log = Ledger::create(&dir.0).unwrap();
+    let reader = log.clone();
+    let file = dir.0.join("recovery.log");
+    let witness = dir.0.join("recovery.head");
+    let previous = (fs::read(&file).unwrap(), fs::read(&witness).unwrap());
+    log.withdraw(&log.id().to_string(), "seat", "source")
+        .unwrap();
+    fs::write(file, previous.0).unwrap();
+    fs::write(witness, previous.1).unwrap();
+    assert!(matches!(reader.checkpoint(), Err(Error::Ledger)));
+}

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use std::cmp::Reverse;
 
 const MINUTE: Ms = 60_000;
 
@@ -21,7 +20,47 @@ fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
     }
 }
 
+/// What someone does or is after. The notes on written days are for reading only.
+fn plain(value: &Value) -> Option<String> {
+    text(value)
+        .map(|t| ask::undated(&t))
+        .filter(|t| !t.trim().is_empty())
+}
+
 impl Day<'_> {
+    /// The steps of today that were worded before it and speak of a day as theirs. One past
+    /// midnight has another yesterday than this morning, so it keeps its words.
+    pub(super) fn leaning(&self) -> impl Iterator<Item = (&PlanId, &Plan)> {
+        let wakes = matches!(self.due, Due::Wake { .. });
+        let today = self.at..self.until();
+        self.life.plans.iter().filter(move |(_, p)| {
+            let same = |at: Ms| self.setting.day(at) == self.setting.day(self.at);
+            let due = p.next.as_ref();
+            let due = due.is_some_and(|n| today.contains(&n.at) && same(n.at));
+            wakes && due && p.state == PlanState::Open && p.active_for(&self.who.id) && p.leans()
+        })
+    }
+
+    /// Those steps in the words of today. Nothing but the words can change.
+    fn reworded(&self, answer: &Value, done: &Changes) -> Vec<PlanMove> {
+        let new = |id: &PlanId| {
+            let mut said = items(answer, "reworded").iter();
+            plain(&said.find(|v| v["plan"] == id.as_str())?["what"])
+        };
+        self.leaning()
+            .filter(|(id, _)| !done.plans.contains(*id))
+            .filter_map(|(id, p)| {
+                let (plan, step, what) = (id.clone(), p.next.clone()?, new(id)?);
+                // The one who wakes first words it for both, with only their own mind before them.
+                let days = self.setting.day(self.at) - self.setting.day(p.worded?);
+                if p.agents.len() > 1 && !ask::only_the_day_moved(&step.what, &what, days) {
+                    return None;
+                }
+                Some(PlanMove::Worded { plan, step, what })
+            })
+            .collect()
+    }
+
     fn ordinary(&self, v: &Value, people: &BTreeSet<&str>) -> Option<Attempt> {
         let at = self.setting.upcoming(self.at, ask::minute(&v["at"])?);
         let until = self.setting.upcoming(self.at, ask::minute(&v["until"])?);
@@ -34,7 +73,7 @@ impl Day<'_> {
             at,
             until,
             place: self.setting.place(v["place"].as_str()?)?.id.clone(),
-            what: text(&v["what"])?,
+            what: plain(&v["what"])?,
             with,
             plan: None,
         })
@@ -44,7 +83,7 @@ impl Day<'_> {
         Some(Next {
             at: ask::when(self.setting, self.at, v)?,
             place: self.setting.place(v["place"].as_str()?)?.id.clone(),
-            what: text(&v["what"])?,
+            what: plain(&v["what"])?,
         })
     }
 
@@ -58,11 +97,7 @@ impl Day<'_> {
     pub(super) fn promised(&self, changed: &BTreeSet<PlanId>) -> Vec<Attempt> {
         let mut tries = vec![];
         let mut today = self.today();
-        // Where two dates collide, what was agreed with someone comes first, the latest word before older ones.
-        today.sort_by_key(|a| {
-            let plan = a.plan.as_ref().and_then(|id| self.life.plans.get(id));
-            (a.with.is_empty(), Reverse(plan.map_or(0, |p| p.set)))
-        });
+        today.sort_by_key(|a| plan::precedence(self.life, a));
         // Waking and new words come before the tick of a step due at the same instant.
         for mut a in today {
             if let Some(id) = &a.plan
@@ -98,7 +133,7 @@ impl Day<'_> {
 
     fn change(&self, v: &Value, done: &mut Changes) -> Option<PlanMove> {
         if v["move"] == "new" {
-            let aim = text(&v["purpose"])?;
+            let aim = plain(&v["purpose"])?;
             let own = std::slice::from_ref(&self.who.id);
             // A first step that cannot be leaves the plan without a date.
             let next = self
@@ -162,7 +197,7 @@ impl Day<'_> {
                         .collect();
                     (plan.clone(), next, with)
                 }
-                PlanMove::Drop { .. } | PlanMove::Done { .. } => continue,
+                PlanMove::Worded { .. } | PlanMove::Drop { .. } | PlanMove::Done { .. } => continue,
             };
             if next.at < self.until() {
                 steps.push(Attempt {
@@ -210,7 +245,7 @@ impl Day<'_> {
         let (drops, rest): (Vec<_>, Vec<_>) = written.iter().enumerate().partition(|(i, v)| {
             v["move"] == "drop" && written[..*i].iter().all(|w| w["plan"] != v["plan"])
         });
-        let plans: Vec<_> = drops
+        let mut plans: Vec<_> = drops
             .into_iter()
             .chain(rest)
             .filter_map(|(_, v)| self.change(v, &mut done))
@@ -218,6 +253,11 @@ impl Day<'_> {
         let mut tries = self.promised(&done.plans);
         for a in self.dated(&plans) {
             insert(&mut tries, a);
+        }
+        for change in self.reworded(answer, &done) {
+            let change = std::slice::from_ref(&change);
+            tries.iter_mut().for_each(|a| clock::reword(a, change));
+            plans.extend_from_slice(change);
         }
         let people = self.people();
         let mut ordinary: Vec<_> = items(answer, "tries")

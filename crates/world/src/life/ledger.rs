@@ -297,6 +297,12 @@ pub enum PlanMove {
         plan: PlanId,
         next: Next,
     },
+    /// Other words for a step, as long as it still stands. Nothing moves and nobody is told.
+    Worded {
+        plan: PlanId,
+        step: Next,
+        what: String,
+    },
     /// Counts only if an attempt for this plan was judged to have happened.
     Done {
         plan: PlanId,
@@ -312,6 +318,12 @@ pub struct Next {
     pub at: Ms,
     pub place: PlaceId,
     pub what: String,
+}
+
+impl Next {
+    pub(super) fn is(&self, a: &Attempt) -> bool {
+        (self.at, &self.place, &self.what) == (a.at, &a.place, &a.what)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -649,7 +661,11 @@ pub struct Running {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Plan {
     pub agents: Vec<AgentId>,
+    /// As it was written. What anyone reads later is `told`.
     pub aim: String,
+    /// When, unless it stood from the start.
+    #[serde(skip)]
+    pub written: Option<Ms>,
     pub next: Option<Next>,
     pub state: PlanState,
     /// Ticks in which a step of it happened as meant.
@@ -662,6 +678,9 @@ pub struct Plan {
     pub trail: Vec<Seq>,
     /// World time of the last of them.
     pub changed: Ms,
+    /// When the words of the next step were written, unless they are those of its own day.
+    #[serde(skip)]
+    pub worded: Option<Ms>,
     /// When the next step was set. Nobody sets out for it before that.
     #[serde(skip)]
     pub set: Ms,

@@ -493,6 +493,54 @@ fn background_is_citable_once_and_available_to_independent_later_chunks() {
 }
 
 #[test]
+fn review_sees_the_whole_line_even_when_the_quote_is_clipped() {
+    let text = "I speak French.";
+    for line in [
+        "It is not true that I speak French.",
+        "Bob thinks that I speak French.",
+        "Imagine I speak French.",
+        "I speak French only if asked.",
+        "I speak French?",
+    ] {
+        let rows = lines(&[line]);
+        for quote in [line, text.trim_end_matches('.')] {
+            let mut raw = item(1, text);
+            raw["quote"] = json!(quote);
+            let draft = draw(&chunks(&rows, 0, false)[0], json!([raw]));
+            assert_eq!(draft.checks().len(), 1, "{line} / {quote}");
+            let input: Value = serde_json::from_str(&draft.checks()[0].input).unwrap();
+            assert_eq!(input["lines"][0][2], line);
+            assert_eq!(input["claims"][0]["text"], text);
+            let kept = finish(&draft, json!([{"number":1,"verdict":"supported"}]));
+            assert_eq!(kept.claims[0].kind, Kind::Fact);
+        }
+    }
+}
+
+#[test]
+fn exact_clipped_quote_cannot_bypass_review() {
+    let rows = lines(&["It is not true that I speak French."]);
+    let draft = draw(
+        &chunks(&rows, 0, false)[0],
+        json!([item(1, "I speak French.")]),
+    );
+    let input: Value = serde_json::from_str(&draft.checks()[0].input).unwrap();
+    assert_eq!(input["lines"][0][2], rows[0].text);
+    assert_eq!(finish(&draft, json!([])).claims.len(), 1);
+}
+
+#[test]
+fn complete_sentence_inside_a_line_needs_no_extra_check() {
+    let rows = lines(&["Hello! I speak French. Welcome."]);
+    for quote in [&rows[0].text[..], "I speak French."] {
+        let mut raw = item(1, "I speak French.");
+        raw["quote"] = json!(quote);
+        let draft = draw(&chunks(&rows, 0, false)[0], json!([raw]));
+        assert_eq!(draft.finish(&[]).unwrap().claims.len(), 1);
+    }
+}
+
+#[test]
 fn dropping_a_qualifier_needs_review_even_with_high_overlap() {
     let rows = lines(&["I do not speak French."]);
     let mut raw = item(1, &rows[0].text);
@@ -519,7 +567,11 @@ fn length_limits_preserve_bounded_evidence_and_report_missing_support() {
         &chunks(&rows, 0, false)[0],
         json!([raw, item(2, "B"), item(3, &rows[2].text), long]),
     );
-    let result = draft.finish(&[]).unwrap();
+    let check: Value = serde_json::from_str(&draft.checks()[0].input).unwrap();
+    assert_eq!(check["claims"].as_array().unwrap().len(), 1);
+    assert_eq!(check["claims"][0]["line"], 4);
+    assert_eq!(check["lines"][3][2], rows[3].text);
+    let result = finish(&draft, json!([{"number":1,"verdict":"supported"}]));
     assert_eq!(result.claims.len(), 3);
     assert_eq!(result.claims[2].evidence[0].start, 3076);
     assert_eq!(result.claims[0].text, "A");

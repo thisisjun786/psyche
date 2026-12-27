@@ -69,6 +69,7 @@ fn source(id: &str) -> SourceRef {
 fn said(id: &str, by: By, text: &str) -> Line {
     Line {
         source: source(id),
+        of: None,
         at: SPOKEN,
         what: What::Said {
             by,
@@ -237,6 +238,7 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
     let note = "I prefer window seats.";
     let noted = Line {
         source: source("note-line"),
+        of: None,
         at: SPOKEN,
         what: What::Noted {
             plug: "opening".into(),
@@ -251,6 +253,7 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
     {
         lines.push(Line {
             source: source(&format!("act-{i}")),
+            of: None,
             at: SPOKEN,
             what: What::Did {
                 tool: "schedule".into(),
@@ -447,6 +450,7 @@ fn verify_correction(withdraw_before_replacement: bool) {
     let change = said("update", By::Person, "The ferry leaves Tuesday.");
     let note = Line {
         source: source("given"),
+        of: None,
         at: SPOKEN,
         what: What::Noted {
             plug: "moirai.heard".into(),
@@ -670,6 +674,7 @@ fn fallen_batch_filters_lines_and_notes_on_draw_retry_and_verify() {
             said("forgotten", By::Person, "Private sentence."),
             Line {
                 source: source("echo"),
+                of: None,
                 at: SPOKEN,
                 what: What::Noted {
                     plug: "opening".into(),
@@ -960,6 +965,7 @@ fn supplied_fact(seat: &Arc<Seat>, owner: &Owner, id: &str, words: &str, query: 
     let note = heard(&Recall::new(seat.clone()), owner, "previous", query).remove(0);
     Line {
         source: source(&format!("note-{id}")),
+        of: None,
         at: SPOKEN,
         what: What::Noted {
             plug: "moirai.heard".into(),
@@ -1203,6 +1209,7 @@ fn review_preserves_exact_padded_multiline_act_result() {
     let text = "  Route 7\nvia Québec.  ";
     let line = Line {
         source: source("receipt"),
+        of: None,
         at: SPOKEN,
         what: What::Did {
             tool: "send".into(),

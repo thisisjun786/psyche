@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use super::*;
+use std::{sync::mpsc, time::Duration};
+
+// Leave accepted, placed words with no answer or outstanding tools.
+fn pending(root: &Path) {
+    let (sent, request) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let limit = Duration::from_secs(15);
+    let gateway = Gateway::routed(1, move |_| {
+        sent.send(()).unwrap();
+        wait.recv_timeout(limit).unwrap();
+        None
+    });
+    let mut app = run(root, &gateway, "source")
+        .args(["--engines", "none", "Review the orchard"])
+        .spawn()
+        .unwrap();
+    let arrived = request.recv_timeout(limit);
+    app.kill().unwrap();
+    app.wait().unwrap();
+    arrived.unwrap();
+    release.send(()).unwrap();
+}
+
+#[tokio::test]
+async fn delegated_task_leaves_new_village_news_for_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let prepared = tempfile::tempdir_in(root).unwrap();
+    fs::write(
+        root.join("cradle.json"),
+        morning(prepared.path()).await.to_string(),
+    )
+    .unwrap();
+    // Publish the morning snapshot after the person's words have been
+    // placed but before the model asks for a delegated task.
+    let mut morning = Some(prepared.path().join("sessions/engines.json"));
+    let seat = root.join("sessions/engines.json");
+    let delegate = response(json!({
+        "type":"function_call","call_id":"review","name":"delegate",
+        "arguments":json!({"name":"critic","task":"Review the fruit","tools":[]}).to_string()
+    }));
+    let gateway = Gateway::observed(vec![delegate, answer(), answer()], move |_| {
+        if let Some(snapshot) = morning.take() {
+            let lock = fs::File::open(seat.with_added_extension("lock")).unwrap();
+            lock.lock().unwrap();
+            fs::rename(snapshot, &seat).unwrap();
+        }
+        true
+    });
+    finish(
+        run(root, &gateway, "source").args(["--engines", "cradle", "--allow", "delegate"]),
+        "Continue",
+    );
+    let db = Sessions::at(root.join("sessions"));
+    let child = db
+        .entries(&key("source"))
+        .unwrap()
+        .items
+        .into_iter()
+        .find_map(|item| match item.event {
+            Entry::ChildStarted(start) => Some(start.child),
+            _ => None,
+        })
+        .expect("delegated session");
+    let child_notes = notes(root, &child.name);
+    work(root, "source", "cradle");
+    let person = notes(root, "source");
+    assert!(
+        child_notes.is_empty(),
+        "child: {child_notes:?}, parent: {person:?}"
+    );
+    let requests = gateway.requests();
+    let task = requests
+        .iter()
+        .find(|r| r["tools"].as_array().is_none_or(Vec::is_empty))
+        .unwrap();
+    assert!(!task.to_string().contains("Map the garden."));
+    assert!(person.iter().any(
+        |(name, note)| name == "cradle.heard" && note.text.contains("Dropped: Map the garden.")
+    ));
+}
+
+#[test]
+fn resumed_fork_ends_an_exchange_without_new_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    pending(root);
+    let gateway = Gateway::new(vec![answer()]);
+    let command = |args: &[&str]| {
+        let output = support::binary()
+            .current_dir(root.join("work"))
+            .env("PSYCHE_HOME", root)
+            .env("PSYCHE_ENGINES", "none")
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    command(&["fork", "source", "branch"]);
+    command(&["resume", "branch"]);
+    let db = Sessions::at(root.join("sessions"));
+    let branch = key("branch");
+    let entries = db.entries(&branch).unwrap();
+    let cut = entries.origins.last().unwrap().0;
+    let words = entries
+        .items
+        .iter()
+        .find(|i| matches!(i.event, Entry::Words(_)))
+        .unwrap();
+    assert!(words.seq <= cut);
+    assert!(
+        !entries
+            .items
+            .iter()
+            .any(|i| i.seq > cut && matches!(i.event, Entry::Words(_)))
+    );
+    let end = entries
+        .items
+        .iter()
+        .find(|i| matches!(i.event, Entry::Ended { .. }))
+        .unwrap();
+    assert!(end.seq > cut && end.run == words.run);
+    command(&["fork", "branch", "finished"]);
+    let ended = db.ended_exchanges(&branch.owner).unwrap();
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].1, end.at);
+    assert!(ended[0].0.contains("\"name\":\"branch\""));
+}

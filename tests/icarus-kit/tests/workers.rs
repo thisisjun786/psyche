@@ -17,6 +17,7 @@ fn conversation(k: u64) -> Stretch {
     let source = |id| SourceRef { id, revision: 1 };
     let line = |i: u64, by, text: &str| Line {
         source: source(format!("line-{k}-{i}")),
+        of: None,
         at: At(MIDNIGHT + k * HOUR + i),
         what: What::Said {
             by,

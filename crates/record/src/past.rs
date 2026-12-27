@@ -124,6 +124,7 @@ fn stretches(
             } else {
                 stretch.lines.push(Line {
                     source,
+                    of: None,
                     at: item.at,
                     what,
                 });

@@ -370,6 +370,7 @@ mod tests {
 
     fn person(id: &str, text: &str) -> Line {
         Line {
+            of: None,
             source: SourceRef {
                 id: id.into(),
                 revision: 1,

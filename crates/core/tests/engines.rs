@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 mod support;
+#[path = "engines/talks.rs"]
+mod talks;
 
 use psyche_outlets::commit::Commit;
 use psyche_record::Sessions;

@@ -149,6 +149,7 @@ mod tests {
                 args: args.to_string(),
             },
             Line {
+                of: None,
                 source: SourceRef {
                     id: if correct { "two" } else { "one" }.into(),
                     revision: 1,

@@ -26,9 +26,9 @@ crates/storage/postgres/server/build-in-container.sh linux-x86_64 out
 Use `linux-arm64` on ARM64 Linux. To build directly on a suitable host, use
 `crates/storage/postgres/server/build.sh <target> out`. It needs Bash, a C compiler, GNU
 Make, Bison, Flex, Perl, zlib headers, curl, tar, gzip, bzip2 and Python 3.
-Linux also needs binutils and patchelf. For `macos-arm64` use Xcode command
-line tools and put a recent Bison and Flex on PATH. The macOS build targets
-Apple silicon from macOS 11 and has not been run yet.
+Linux also needs binutils and patchelf. For `macos-arm64` the Xcode command
+line tools are enough, including their Bison 2.3 and Flex. The macOS build
+targets Apple silicon from macOS 11. It has been built and tested on macOS 27.
 
 ## Output
 

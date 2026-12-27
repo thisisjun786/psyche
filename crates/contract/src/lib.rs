@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What a product tells a core. The README beside this crate shows the folder a product writes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use semver::Version;
@@ -23,6 +23,8 @@ pub struct Contract {
     pub made_for: Version,
     /// What the product may use. A switch the person has still decides.
     pub features: BTreeSet<Feature>,
+    /// PostgreSQL schema names and their SQL migrations in version order, starting at 1.
+    pub schemas: BTreeMap<String, Vec<String>>,
     /// Sorted by id.
     pub agents: Vec<AgentEntry>,
     pub world: Option<Setting>,

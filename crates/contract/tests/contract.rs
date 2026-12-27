@@ -54,6 +54,7 @@ fn reads_every_part_of_the_example() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("example");
     let contract = Contract::read(&folder, &running("0.1.0-alpha.2")).unwrap();
     assert_eq!(contract.name, "Harbor");
+    assert!(contract.schemas.is_empty());
     assert!(contract.features.contains(&Feature::World));
     let [mara, oskar] = &contract.agents[..] else {
         panic!("two agents: {:?}", contract.agents)
@@ -297,5 +298,56 @@ fn stable_and_unstable_version_boundaries() {
         let folder = Folder::new(&[("product.yaml", &product)]);
         let read = Contract::read(&folder.0, &running(version));
         assert_eq!(read.is_ok(), fits, "{made_for} on {version}: {read:?}");
+    }
+}
+
+#[test]
+fn accepts_independent_schema_histories() {
+    let longest = format!("product_{}", "a".repeat(55));
+    let product = format!(
+        "{PRODUCT}schemas:
+  product_a1_b:
+    - CREATE TABLE items (body text)
+    - ALTER TABLE items ADD COLUMN title text
+  {longest}:
+    - CREATE TABLE notes (body text)
+"
+    );
+    let contract = Folder::new(&[("product.yaml", &product)]).read().unwrap();
+    assert_eq!(contract.schemas.len(), 2);
+    assert_eq!(
+        contract.schemas["product_a1_b"],
+        [
+            "CREATE TABLE items (body text)",
+            "ALTER TABLE items ADD COLUMN title text",
+        ]
+    );
+    assert_eq!(
+        contract.schemas[&longest],
+        ["CREATE TABLE notes (body text)"]
+    );
+}
+
+#[test]
+fn rejects_invalid_schema_declarations() {
+    for declaration in [
+        "public: [sql]",
+        "product_: [sql]",
+        "product_1a: [sql]",
+        "product_aB: [sql]",
+        "product_a-b: [sql]",
+        "product_é: [sql]",
+        &format!("product_{}: [sql]", "a".repeat(56)),
+        "product_a: []",
+        "product_a: [sql, '   ']",
+        "product_a: [42]",
+        "product_a: [sql]\n  product_a: [other]",
+    ] {
+        let product = format!("{PRODUCT}schemas:\n  {declaration}\n");
+        let (files, _) = refused(&[("product.yaml", &product)]);
+        assert!(
+            files.iter().any(|file| file == "product.yaml"),
+            "{declaration}"
+        );
     }
 }

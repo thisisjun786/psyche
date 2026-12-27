@@ -177,6 +177,183 @@ fn projected(items: &[Item]) -> (Request, Option<Reset>) {
     (request, reset)
 }
 
+// Include every transmitted byte before the conversation, even cache controls.
+fn sent_prefix(wire: &Wire, format: Format) -> &str {
+    let boundary = match format {
+        Format::Messages => r#","messages":["#,
+        Format::Responses => r#","input":["#,
+    };
+    let sent = std::str::from_utf8(&wire.bytes).unwrap();
+    &sent[..sent.find(boundary).unwrap() + boundary.len()]
+}
+
+fn harness_journal(format: Format, name: &str) -> Vec<Item> {
+    let mut items = journal();
+    let Entry::Opened(open) = &mut items[0].event else {
+        unreachable!()
+    };
+    open.format = format;
+    open.fixed = "shared workflow".into();
+    open.tools.push(Tool {
+        name: "list".into(),
+        about: "list files".into(),
+        schema: Json(r#"{"type":"object"}"#.into()),
+    });
+    if name == "worker" {
+        open.grant.tools = vec!["read".into(), "list".into()];
+        open.parent = Some(ChildFirst {
+            parent: key("parent"),
+            call_id: "delegate".into(),
+            grant: open.grant.clone(),
+        });
+        open.affinity = key(name);
+        open.fixed = "shared worker kit".into();
+        open.tail.clear();
+    }
+    words(&mut items, "inspect");
+    items
+}
+
+fn send_turn(items: &mut Vec<Item>, name: &str, number: u64) -> (Wire, String) {
+    use psyche_model::usage::{Attempt, receipt_after};
+    use psyche_model::wire::{cache_key, previous, wire_after};
+
+    let (format, request, reset) = replay(&key(name), items).unwrap();
+    assert_eq!(reset, None);
+    let prior = previous(items, RunId(3), number);
+    let account = affinity(&request, b"installation");
+    let encode = |r: &Request| wire_after(r, format, &account, prior).unwrap();
+    let sent = encode(&request);
+    let cache = cache_key(&request);
+    let prefix = sent_prefix(&sent, format);
+    assert!(prefix.contains(&request.instructions.fixed));
+    assert!(prefix.contains(&request.instructions.session));
+
+    let mut reversed = request.clone();
+    reversed.tools.reverse();
+    assert_eq!(sent.bytes, encode(&reversed).bytes);
+    assert_eq!(cache, cache_key(&reversed));
+
+    let mut fixed = request.clone();
+    fixed.instructions.fixed.push('x');
+    let mut schema = request.clone();
+    schema.tools[0].schema.0.push(' ');
+    for changed in [fixed, schema] {
+        let control = encode(&changed);
+        let changed_prefix = sent_prefix(&control, format);
+        assert_ne!(prefix, changed_prefix);
+        // A changed prompt_cache_key alone could hide a dropped field in Responses.
+        assert!(changed_prefix.contains(&changed.instructions.fixed));
+        assert!(changed_prefix.contains(&changed.tools[0].schema.0));
+        assert_ne!(cache, cache_key(&changed));
+    }
+
+    let used = receipt_after(
+        Attempt {
+            rejected: false,
+            request: number,
+            attempt: 1,
+            model: &request.model,
+            format,
+            sent_ms: number,
+            first_piece_ms: None,
+            ended_ms: number + 1,
+            reset,
+        },
+        &sent,
+        Usage::default(),
+        prior,
+    );
+    push(items, Entry::Used(Box::new(used)));
+    (sent, cache)
+}
+
+const SKILL: &str = "requested skill body";
+
+fn check_turn(
+    items: &mut Vec<Item>,
+    name: &str,
+    format: Format,
+    number: u64,
+    notes: &[&str],
+    previous_note: Option<&str>,
+) -> (String, String) {
+    for entry in notes {
+        push(items, Entry::Note("context".into(), note(entry)));
+    }
+    let (sent, cache) = send_turn(items, name, number);
+    let prefix = sent_prefix(&sent, format);
+    assert!(!prefix.contains(SKILL));
+    let tail = std::str::from_utf8(&sent.bytes[prefix.len()..]).unwrap();
+    assert_eq!(tail.matches(SKILL).count(), usize::from(number >= 2));
+
+    let body: serde_json::Value = serde_json::from_slice(&sent.bytes).unwrap();
+    let messages = match format {
+        Format::Messages => {
+            let messages = body["messages"].as_array().unwrap();
+            // The moving breakpoint must follow the previous turn's last note.
+            let marked: Vec<_> = messages
+                .iter()
+                .flat_map(|m| m["content"].as_array().unwrap())
+                .filter(|block| block["cache_control"]["type"] == "ephemeral")
+                .map(|block| block["text"].as_str().unwrap())
+                .collect();
+            assert_eq!(marked, previous_note.as_slice());
+            if number >= 2 {
+                assert_eq!(messages[1]["content"][0]["type"], "tool_use");
+                assert_eq!(messages[2]["content"][0]["type"], "tool_result");
+            }
+            messages
+        }
+        Format::Responses => {
+            assert_eq!(body["prompt_cache_key"], cache);
+            let input = body["input"].as_array().unwrap();
+            if number >= 2 {
+                assert_eq!(input[1]["type"], "function_call");
+                assert_eq!(input[2]["type"], "function_call_output");
+            }
+            input
+        }
+    };
+    let latest: Vec<_> = messages.last().unwrap()["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .collect();
+    assert!(latest.ends_with(notes));
+    (prefix.to_owned(), cache)
+}
+
+#[test]
+fn session_and_worker_notes_preserve_the_sent_prefix_and_cache_key() {
+    for format in [Format::Messages, Format::Responses] {
+        for name in ["parent", "worker"] {
+            let mut items = harness_journal(format, name);
+            let mut previous_note = None;
+            let mut baseline = None;
+            let turns: [&[&str]; 3] = [
+                &["mode default", "path /a", "recall one"],
+                &["mode plan", "path /b", "pending question", SKILL],
+                &["mode default", "path /c", "recall two"],
+            ];
+            for (number, notes) in (1..).zip(turns) {
+                if number == 2 {
+                    push(&mut items, answer(vec![call("lookup")], Some(Stop::Calls)));
+                    push(&mut items, result("lookup"));
+                }
+                let current = check_turn(&mut items, name, format, number, notes, previous_note);
+                if let Some(first) = &baseline {
+                    assert_eq!(first, &current, "{name} {format:?} turn {number}");
+                } else {
+                    baseline = Some(current);
+                }
+                previous_note = notes.last().copied();
+            }
+        }
+    }
+}
+
 #[test]
 fn ready_seals_words_even_when_power_fails_before_the_receipt() {
     use events::Event;

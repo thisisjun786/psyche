@@ -38,6 +38,10 @@ struct Client {
 
 impl Client {
     fn start(root: &Path, gateway: &Gateway, mode: &str) -> Self {
+        Self::with_capabilities(root, gateway, mode, json!({"elicitation":{}}))
+    }
+
+    fn with_capabilities(root: &Path, gateway: &Gateway, mode: &str, capabilities: Value) -> Self {
         let work = root.join("work");
         fs::create_dir_all(&work).unwrap();
         fs::write(work.join("AGENTS.md"), PRIVATE).unwrap();
@@ -75,7 +79,7 @@ impl Client {
         } else {
             json!("2025-06-18")
         };
-        client.call(1,"initialize",json!({"protocolVersion":version,"capabilities":{"elicitation":{}},"clientInfo":{"name":"fixture","version":"1"}}));
+        client.call(1,"initialize",json!({"protocolVersion":version,"capabilities":capabilities,"clientInfo":{"name":"fixture","version":"1"}}));
         assert_eq!(client.result(1)["protocolVersion"], version);
         if !client.acp {
             client.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
@@ -193,7 +197,9 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        self.child.stdin.take();
+        if self.child.stdin.take().is_none() {
+            return;
+        }
         let status = self.child.wait().unwrap();
         if !std::thread::panicking() {
             assert!(status.success())
@@ -313,4 +319,110 @@ fn cancelling_one_live_turn_revokes_its_question_and_keeps_the_other() {
         assert!(root.path().join("work/keep").exists());
         assert!(!root.path().join("work/late").exists());
     }
+}
+
+#[test]
+fn mcp_recovery_requires_a_new_decision_and_never_assumes_client_consent() {
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![
+        write("recover"),
+        text("recovered"),
+        write("no-ui"),
+        text("refused"),
+    ]);
+    let mut c = Client::start(root.path(), &server, "mcp");
+    let s = c.open(3, root.path());
+    c.prompt(4, &s, "before crash");
+    let old = c.question("recover");
+    c.child.kill().unwrap();
+    c.child.wait().unwrap();
+    c.child.stdin.take();
+    drop(c);
+
+    let mut c = Client::start(root.path(), &server, "mcp");
+    let load = json!({"name":"psyche_open","arguments":{"sessionId":s}});
+    c.call(3, "tools/call", load.clone());
+    let current = c.question("recover");
+    assert_ne!(current, old);
+    c.decide(&old, true);
+    c.decide(&current, false);
+    let result = c.result(3);
+    assert_eq!(result["structuredContent"]["sessionId"], s);
+    assert_eq!(result["structuredContent"]["answer"], "recovered");
+    assert!(!root.path().join("work/recover").exists());
+    drop(c);
+
+    let mut c = Client::with_capabilities(root.path(), &server, "mcp", json!({}));
+    c.call(3, "tools/call", load);
+    c.result(3);
+    c.prompt(4, &s, "without elicitation");
+    c.finished(4, "refused");
+    assert!(!root.path().join("work/no-ui").exists());
+    assert!(server.requests()[2].to_string().contains("before crash"));
+}
+
+#[test]
+fn cancellation_interrupts_a_pending_model_request_before_the_gateway_replies() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, rx) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let mut first = true;
+    let server = Gateway::routed(1, move |_| {
+        if first {
+            first = false;
+            started.send(()).unwrap();
+            let _ = gate.recv_timeout(Duration::from_secs(20));
+            return None;
+        }
+        Some(text("after cancel"))
+    });
+    let mut c = Client::start(root.path(), &server, "acp");
+    let s = c.open(3, root.path());
+    c.prompt(4, &s, "wait");
+    rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    c.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":s}}));
+    assert_eq!(c.result(4)["stopReason"], "cancelled");
+    release.send(()).unwrap();
+    c.prompt(5, &s, "another turn");
+    c.finished(5, "after cancel");
+}
+
+#[test]
+fn a_replacement_folder_cannot_receive_a_previously_proposed_write_or_resume() {
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![write("draft"), text("denied")]);
+    let mut c = Client::start(root.path(), &server, "acp");
+    let session = c.open(3, root.path());
+    c.prompt(4, &session, "write draft");
+    let question = c.question("draft");
+    let work = root.path().join("work");
+    let old = root.path().join("original");
+    fs::rename(&work, &old).unwrap();
+    fs::create_dir(&work).unwrap();
+    c.decide(&question, true);
+    c.finished(4, "denied");
+    assert!(!work.join("draft").exists() && !old.join("draft").exists());
+    drop(c);
+    let mut c = Client::start(root.path(), &server, "acp");
+    c.call(
+        3,
+        "session/load",
+        json!({"sessionId":session,"cwd":work,"mcpServers":[]}),
+    );
+    assert!(c.next().get("error").is_some());
+}
+
+#[test]
+fn identifiers_and_malformed_packets_cannot_echo_credentials() {
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![]);
+    let mut c = Client::start(root.path(), &server, "mcp");
+    c.send(json!({"jsonrpc":"2.0","id":KEY,"method":"ping"}));
+    assert!(c.next()["id"].is_null());
+    writeln!(c.child.stdin.as_mut().unwrap(), "bad {KEY}").unwrap();
+    assert!(c.next().get("error").is_some());
+    let s = c.open(3, root.path());
+    c.call(4,"tools/call",json!({"name":"psyche_prompt","arguments":{"sessionId":s,"text":"test"},"_meta":{"progressToken":KEY}}));
+    assert!(c.next().get("error").is_some());
+    assert!(server.requests().is_empty());
 }

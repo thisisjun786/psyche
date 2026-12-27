@@ -32,7 +32,7 @@ pub(super) struct Session {
 
 impl Session {
     pub fn open(
-        cwd: &Path,
+        workspace: &Scope,
         dir: &Path,
         name: &str,
         resume: bool,
@@ -43,8 +43,11 @@ impl Session {
             engines: Some("none".into()),
             ..Default::default()
         };
-        let folder = Folder::at(cwd, vec![], &options).ok()?;
-        let scope = Scope::default();
+        let folder = Folder::at(&workspace.folder, vec![], &options).ok()?;
+        let scope = Scope {
+            revoked: Default::default(),
+            ..workspace.clone()
+        };
         let (events, rx) = mpsc::sync_channel(32);
         let start = if resume { Start::Resume } else { Start::Either };
         let connection = App::for_bridge(scope.clone())
@@ -113,7 +116,7 @@ impl Session {
             });
             Ok(())
         } else {
-            wire.opened(id, name, resume)
+            wire.opened(id, name, resume, None)
         }
     }
 
@@ -163,8 +166,12 @@ impl Session {
         Ok(true)
     }
 
-    pub fn cancel(&mut self) -> io::Result<()> {
+    pub fn revoke(&self) {
         self.scope.revoke();
+    }
+
+    pub fn cancel(&mut self) -> io::Result<()> {
+        self.revoke();
         self.questions.clear();
         let Some(turn) = &mut self.turn else {
             return Ok(());
@@ -262,10 +269,10 @@ impl Session {
                     }
                     return wire.reply(id, json!({"stopReason":"cancelled"}));
                 }
-                if turn.loading {
-                    return wire.opened(id, name, true);
-                }
                 if let Event::Done { answer, .. } = event {
+                    if turn.loading {
+                        return wire.opened(id, name, true, Some(&answer));
+                    }
                     let result = match wire.mode {
                         Acp => json!({"stopReason":"end_turn"}),
                         Mcp => json!({"content":[{"type":"text","text":answer}]}),

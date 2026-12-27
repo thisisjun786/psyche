@@ -17,39 +17,64 @@ use session::Session;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
-use std::path::Path;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
     mpsc,
 };
-use wire::{Wire, field, token};
+use wire::{Wire, field};
 
-#[derive(Clone, Default)]
-pub(crate) struct Scope(Arc<AtomicBool>);
+#[derive(Clone)]
+pub(crate) struct Scope {
+    revoked: Arc<AtomicBool>,
+    folder: PathBuf,
+    identity: (u64, u64),
+}
+
+fn identity(path: &Path) -> io::Result<(u64, u64)> {
+    let metadata = path.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
+}
 
 impl Scope {
+    fn new(cwd: &Path) -> io::Result<Self> {
+        Ok(Self {
+            revoked: Arc::default(),
+            folder: cwd.to_owned(),
+            identity: identity(cwd)?,
+        })
+    }
+
     pub fn allows(tool: &str) -> bool {
         matches!(tool, "read" | "edit" | "write")
     }
     fn revoke(&self) {
-        self.0.store(true, Ordering::Release)
+        self.revoked.store(true, Ordering::Release)
     }
     fn enable(&self) {
-        self.0.store(false, Ordering::Release)
+        self.revoked.store(false, Ordering::Release)
     }
     pub fn gate(&self, key: &SessionKey) -> Gate {
-        Gate::new(Box::new(Access(key.clone(), self.clone())))
+        Gate::new(Box::new(Access {
+            key: key.clone(),
+            scope: self.clone(),
+        }))
     }
 }
 
-struct Access(SessionKey, Scope);
+struct Access {
+    key: SessionKey,
+    scope: Scope,
+}
 impl Rules for Access {
     fn may(&self, key: &SessionKey, call: &Call, approved: bool) -> Option<bool> {
-        if key != &self.0
-            || self.1.0.load(Ordering::Acquire)
+        if key != &self.key
+            || self.scope.revoked.load(Ordering::Acquire)
             || !Scope::allows(&call.tool)
             || call.act.kind != crate::hands::classify(&call.tool)
+            || identity(&self.scope.folder).ok() != Some(self.scope.identity)
         {
             return Some(false);
         }
@@ -94,22 +119,40 @@ fn read(mut input: impl BufRead, tx: mpsc::SyncSender<Packet>) -> io::Result<()>
 
 struct Server<'a> {
     wire: Wire<'a>,
-    cwd: &'a Path,
+    scope: Scope,
     dir: &'a Path,
     tx: mpsc::SyncSender<Packet>,
     sessions: HashMap<String, Session>,
     initialized: bool,
+    hidden: Vec<String>,
 }
 
 impl Server<'_> {
+    // Correlation tokens are echoed verbatim. Reject one that would require masking.
+    fn token(&self, id: &Value) -> bool {
+        if id.is_i64() {
+            return true;
+        }
+        let Some(text) = id.as_str().filter(|s| !s.is_empty() && s.len() <= 256) else {
+            return false;
+        };
+        let mut masker = psyche_record::StreamingMasker::new(self.hidden.clone());
+        let mut safe = masker.push(text);
+        safe.push_str(&masker.finish());
+        safe == text
+    }
+
     fn dispatch(&mut self, msg: Value) -> io::Result<()> {
         let id = &msg["id"];
         let params = &msg["params"];
         let mode = self.wire.mode;
-        if msg["jsonrpc"] != "2.0" || msg.get("id").is_some() && !token(id) {
+        if msg["jsonrpc"] != "2.0" || msg.get("id").is_some() && !self.token(id) {
             return self.wire.error(&Value::Null, -32600, "Invalid request");
         }
         let Some(method) = msg["method"].as_str() else {
+            if msg.get("method").is_some() || msg.get("params").is_some() {
+                return self.wire.error(id, -32600, "Invalid request");
+            }
             if let Some(key) = id.as_str() {
                 let approved = self.wire.approved(&msg);
                 for session in self.sessions.values_mut() {
@@ -155,7 +198,7 @@ impl Server<'_> {
         let (args, load, text) = match (mode, method) {
             (_, "ping") => return self.wire.reply(id, serde_json::json!({})),
             (Acp, "session/new" | "session/load") => {
-                if field(params, "cwd").map(Path::new) != Some(self.cwd)
+                if field(params, "cwd").map(Path::new) != Some(self.scope.folder.as_path())
                     || params
                         .get("mcpServers")
                         .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
@@ -195,14 +238,17 @@ impl Server<'_> {
         };
         let name = field(args, "sessionId");
         if let Some(text) = text {
+            let progress = &params["_meta"]["progressToken"];
+            if !progress.is_null() && !self.token(progress) {
+                return invalid(&mut self.wire);
+            }
             let Some(session) = name.and_then(|n| self.sessions.get_mut(n)) else {
                 return invalid(&mut self.wire);
             };
-            let progress = &params["_meta"]["progressToken"];
-            if !progress.is_null() && !token(progress) {
-                return invalid(&mut self.wire);
-            }
             return session.prompt(&mut self.wire, id, text, progress.clone());
+        }
+        if identity(&self.scope.folder).ok() != Some(self.scope.identity) {
+            return invalid(&mut self.wire);
         }
         let name = match name {
             Some(n) if load && n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()) => {
@@ -214,7 +260,7 @@ impl Server<'_> {
         if self.sessions.len() >= 16 || self.sessions.contains_key(&name) {
             return invalid(&mut self.wire);
         }
-        let Some(mut session) = Session::open(self.cwd, self.dir, &name, load, self.tx.clone())
+        let Some(mut session) = Session::open(&self.scope, self.dir, &name, load, self.tx.clone())
         else {
             return self.wire.error(id, -32000, "Session unavailable");
         };
@@ -254,10 +300,22 @@ pub(crate) fn serve(
     }
     let cwd = cwd.canonicalize()?;
     let home = crate::config::home().map_err(config)?;
-    let digest = Sha256::digest(cwd.as_os_str().as_encoded_bytes());
+    let scope = Scope::new(&cwd)?;
+    let digest = Sha256::new()
+        .chain_update(cwd.as_os_str().as_encoded_bytes())
+        .chain_update(scope.identity.0.to_be_bytes())
+        .chain_update(scope.identity.1.to_be_bytes())
+        .finalize();
     let dir = home
         .join("t3")
         .join(base16ct::lower::encode_string(&digest));
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&home)?;
+    if home.canonicalize()?.starts_with(&cwd) {
+        return Err(config("keep the Psyche home outside the working folder"));
+    }
     let (tx, rx) = mpsc::sync_channel(64);
     let mut server = Server {
         wire: Wire {
@@ -265,17 +323,21 @@ pub(crate) fn serve(
             out,
             elicit: false,
         },
-        cwd: &cwd,
+        scope,
         dir: &dir,
         tx: tx.clone(),
         sessions: HashMap::new(),
         initialized: false,
+        hidden: settings.into_hidden(),
     };
     std::thread::spawn(move || {
         let _ = read(input, tx.clone());
         let _ = tx.send(Packet::End);
     });
     let result = server.run(rx);
+    for session in server.sessions.values() {
+        session.revoke();
+    }
     let mut closed = Ok(());
     for session in server.sessions.into_values() {
         closed = closed.and(session.close());

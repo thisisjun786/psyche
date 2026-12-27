@@ -15,10 +15,6 @@ pub(super) fn field<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
     params[key].as_str().filter(|s| !s.trim().is_empty())
 }
 
-pub(super) fn token(id: &Value) -> bool {
-    id.is_i64() || id.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 256)
-}
-
 pub(super) fn prompt(p: &Value) -> Option<String> {
     let blocks = p["prompt"].as_array()?;
     let mut text = String::new();
@@ -69,8 +65,17 @@ impl Wire<'_> {
         self.reply(id, result)
     }
 
-    pub fn opened(&mut self, id: &Value, session: &str, resume: bool) -> io::Result<()> {
-        let handle = json!({"sessionId":session});
+    pub fn opened(
+        &mut self,
+        id: &Value,
+        session: &str,
+        resume: bool,
+        recovered: Option<&str>,
+    ) -> io::Result<()> {
+        let mut handle = json!({"sessionId":session});
+        if let Some(answer) = recovered {
+            handle["answer"] = json!(answer)
+        }
         let result = match self.mode {
             Acp if resume => json!({}),
             Acp => handle,

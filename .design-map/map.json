@@ -752,9 +752,9 @@
         335
       ],
       "proof": {
-        "commit": "5418f397b924988d82ee356ad0dd83b01b3e229f",
+        "commit": "052a0e574a7e85c8b5b2e8ae3eea907508439659",
         "checked_at": "2026-12-28",
-        "evidence": "2505 workspace tests passed, 60 skipped. All 20 doctests and 22 bridge tests passed, including 20 subprocess tests. ACP and MCP SDK clients confirmed approval, writes and streamed replies."
+        "evidence": "2507 workspace tests passed, 60 skipped. All 20 doctests and 24 bridge tests passed, including 21 subprocess tests. ACP and MCP SDK clients confirmed approval, writes, streaming and withdrawal."
       }
     },
     {

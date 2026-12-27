@@ -832,7 +832,7 @@ fn an_early_date_wakes_them_the_first_time_and_after_a_gap_too() {
 #[test]
 fn a_day_thought_over_holds_no_step_of_a_plan_that_is_gone() {
     let mut s = setting();
-    s.promises = [15, 20]
+    s.promises = [15, 20, 21]
         .map(|hour| Promise {
             agents: vec!["reed".into(), "kite".into()],
             aim: "Read the gauge.".into(),
@@ -873,6 +873,11 @@ fn a_day_thought_over_holds_no_step_of_a_plan_that_is_gone() {
             step(15, Some("promise#0")),
             // Moved there by such a line.
             step(16, Some("promise#1")),
+            // The same hour, but moved to another place by such a line.
+            Attempt {
+                place: "pier".into(),
+                ..step(21, Some("promise#2"))
+            },
             step(17, Some(&own)),
         ],
         plans: vec![PlanMove::New {
@@ -889,7 +894,9 @@ fn a_day_thought_over_holds_no_step_of_a_plan_that_is_gone() {
         ],
     );
     let hours: Vec<_> = life.days["reed"].tries.iter().map(|a| a.at).collect();
-    assert_eq!(hours, [10, 15, 17, 20].map(|h| at(0, h, 0)));
+    assert_eq!(hours, [10, 15, 17, 20, 21].map(|h| at(0, h, 0)));
+    let mut places = life.days["reed"].tries.iter().map(|a| a.place.as_str());
+    assert!(places.all(|place| place == "cafe"));
 }
 
 #[test]

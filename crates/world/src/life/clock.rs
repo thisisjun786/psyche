@@ -262,7 +262,7 @@ fn follow_plans(life: &mut Life, before: &Life, key: &str, agent: &str, moves: &
             return true;
         };
         let next = before.plans.get(id).and_then(|p| p.next.as_ref());
-        let holds = next.is_some_and(|n| n.at == a.at);
+        let holds = next.is_some_and(|n| (n.at, &n.place, &n.what) == (a.at, &a.place, &a.what));
         if !holds {
             stale.push(id.clone());
         }
